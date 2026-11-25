@@ -140,6 +140,14 @@ namespace itexam_v2.Controllers
         public async Task<ActionResult> Manage()
         {
             var currentUser = _sessionHelper.GetCurrentSession();
+            if (currentUser.IsAdmin && !currentUser.SchoolId.HasValue)
+            {
+                ViewBag.SchoolOptions = await _db.Schools.AsNoTracking()
+                    .OrderBy(s => s.SchoolName)
+                    .Select(s => new SelectListItem { Value = s.Id.ToString(), Text = s.SchoolName })
+                    .ToListAsync();
+            }
+
             var initialResult = await _practiceService.GetPracticeTopicsForManageAsync(new PracticeTopicFilterInputModel(), currentUser);
             var list = initialResult.IsSuccess
                 ? initialResult.Data

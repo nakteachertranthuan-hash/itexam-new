@@ -438,7 +438,8 @@ namespace itexam_v2.Services.Practices
                     t.AppType,
                     t.Title,
                     t.DefaultDurationMinutes,
-                    t.InstructionsHtml
+                    t.InstructionsHtml,
+                    t.SchoolId
                 })
                 .FirstOrDefaultAsync();
 
@@ -454,7 +455,8 @@ namespace itexam_v2.Services.Practices
                 AppType = topic.AppType,
                 Title = topic.Title,
                 DefaultDurationMinutes = topic.DefaultDurationMinutes,
-                InstructionsHtml = topic.InstructionsHtml
+                InstructionsHtml = topic.InstructionsHtml,
+                SchoolId = topic.SchoolId
             });
         }
 
@@ -481,20 +483,31 @@ namespace itexam_v2.Services.Practices
                 ? 45
                 : model.DefaultDurationMinutes;
 
+            PracticeTopic existing = null;
             if (model.Id.HasValue && model.Id.Value > 0)
             {
                 int editId = model.Id.Value;
-                var existing = await GetAccessibleTopicQuery(currentUser).FirstOrDefaultAsync(t => t.Id == editId);
+                existing = await GetAccessibleTopicQuery(currentUser).FirstOrDefaultAsync(t => t.Id == editId);
                 if (existing == null)
                 {
                     return model_Result<int>.Fail("Không tìm thấy bài thực hành cần cập nhật.");
                 }
+            }
 
+            int? schoolId = ResolveTopicSchoolId(currentUser, existing?.SchoolId, model.SchoolId);
+            if (!schoolId.HasValue || (schoolId != existing?.SchoolId && !await _db.Schools.AnyAsync(s => s.Id == schoolId)))
+            {
+                return model_Result<int>.Fail("Vui lòng chọn một trường hợp lệ. Không thể chuyển bài đã gán trường sang trường khác.");
+            }
+
+            if (existing != null)
+            {
                 existing.Grade = model.Grade;
                 existing.AppType = model.AppType;
                 existing.Title = cleanTitle;
                 existing.DefaultDurationMinutes = duration;
                 existing.InstructionsHtml = model.InstructionsHtml;
+                existing.SchoolId = schoolId;
 
                 await _db.SaveChangesAsync();
                 return model_Result<int>.Success(existing.Id, "Cập nhật bài thực hành thành công!");
@@ -509,7 +522,7 @@ namespace itexam_v2.Services.Practices
                 InstructionsHtml = model.InstructionsHtml,
                 CreatedByUserId = currentUser.UserId,
                 CreatedAt = DateTime.Now,
-                SchoolId = currentUser.SchoolId,
+                SchoolId = schoolId,
                 SubjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser)
             };
 
@@ -517,6 +530,17 @@ namespace itexam_v2.Services.Practices
             await _db.SaveChangesAsync();
 
             return model_Result<int>.Success(newTopic.Id, "Đã thêm bài thực hành mới thành công!");
+        }
+
+        internal static int? ResolveTopicSchoolId(UserSessionModel user, int? existingSchoolId, int? selectedSchoolId)
+        {
+            if (user.IsAdmin && !user.SchoolId.HasValue)
+            {
+                return selectedSchoolId > 0 && (!existingSchoolId.HasValue || existingSchoolId == selectedSchoolId)
+                    ? selectedSchoolId : null;
+            }
+
+            return user.SchoolId;
         }
 
         public async Task<model_Result<bool>> DeletePracticeTopicAsync(int topicId, UserSessionModel currentUser)

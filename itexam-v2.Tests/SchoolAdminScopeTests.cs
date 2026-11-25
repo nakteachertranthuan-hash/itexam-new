@@ -7,6 +7,7 @@ using itexam_v2.Services.Auth;
 using itexam_v2.Services.Dashboard;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Lessons;
+using itexam_v2.Services.Practices;
 using NUnit.Framework;
 
 namespace itexam_v2.Tests
@@ -186,6 +187,19 @@ namespace itexam_v2.Tests
 
             Assert.That(AccessScopeService.PracticeTopicsInSchool(topics, OwnSchool).Select(t => t.Id), Is.EqualTo(new[] { 1 }));
             Assert.That(AccessScopeService.PracticeTopicsInSchool(topics, null), Is.Empty);
+        }
+
+        [TestCase(null, null, null)]
+        [TestCase(null, OwnSchool, OwnSchool)]
+        [TestCase(OwnSchool, null, null)]
+        [TestCase(OwnSchool, OwnSchool, OwnSchool)]
+        [TestCase(OwnSchool, OtherSchool, null)]
+        public void SystemAdminMustSelectAValidSchoolAndCannotTransferOwnedTopics(int? existing, int? selected, int? expected)
+        {
+            var admin = new UserSessionModel { Role = UserRole.Admin };
+            var teacher = new UserSessionModel { Role = UserRole.Teacher, SchoolId = OwnSchool };
+            Assert.That(PracticeWorkspaceService.ResolveTopicSchoolId(admin, existing, selected), Is.EqualTo(expected));
+            Assert.That(PracticeWorkspaceService.ResolveTopicSchoolId(teacher, null, OtherSchool), Is.EqualTo(OwnSchool));
         }
 
         [Test]
