@@ -60,6 +60,7 @@ namespace itexam_v2.Models.Exams
         /// Câu trả lời học sinh đã lưu nháp trước đó (phục vụ khôi phục bài làm khi F5 hoặc mất kết nối).
         /// </summary>
         public string SavedStudentAnswerJson { get; set; }
+        public string SavedAnswerVersion { get; set; }
     }
 
     /// <summary>

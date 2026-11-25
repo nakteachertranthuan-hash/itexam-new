@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data.Entity;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
@@ -17,7 +18,7 @@ namespace itexam_v2.Services.Exams
     {
         Task<model_Result<List<ExamCatalogItemViewModel>>> GetAvailableExamsForStudentAsync(UserSessionModel currentUser);
         Task<model_Result<ExamPaperViewModel>> StartOrResumeAttemptAsync(int examId, string accessCode = null, bool resumeOnly = false);
-        Task<model_Result<bool>> SaveSingleAnswerAsync(SaveAnswerInputModel input);
+        Task<model_Result<string>> SaveSingleAnswerAsync(SaveAnswerInputModel input);
         Task<model_Result<ExamAttemptResultViewModel>> SubmitAndGradeExamAsync(SubmitExamInputModel input);
         Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser);
     }
@@ -266,17 +267,17 @@ namespace itexam_v2.Services.Exams
             }
         }
 
-        public async Task<model_Result<bool>> SaveSingleAnswerAsync(SaveAnswerInputModel input)
+        public async Task<model_Result<string>> SaveSingleAnswerAsync(SaveAnswerInputModel input)
         {
             if (input == null || input.AttemptId <= 0 || input.QuestionId <= 0)
             {
-                return model_Result<bool>.Fail("Dữ liệu lưu câu trả lời không hợp lệ.");
+                return model_Result<string>.Fail("Dữ liệu lưu câu trả lời không hợp lệ.");
             }
 
             var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: false, requireCompletedProfile: true);
             if (!verifySession.IsSuccess)
             {
-                return model_Result<bool>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
+                return model_Result<string>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
             }
 
             using (var transaction = _db.Database.BeginTransaction())
@@ -284,18 +285,18 @@ namespace itexam_v2.Services.Exams
                 var attempt = await LockStudentAttemptAsync(input.AttemptId, verifySession.Data);
                 if (attempt == null)
                 {
-                    return model_Result<bool>.Fail("Không tìm thấy lượt làm bài của bạn.");
+                    return model_Result<string>.Fail("Không tìm thấy lượt làm bài của bạn.");
                 }
 
                 if (attempt.Status != ExamAttemptStatus.Doing)
                 {
-                    return model_Result<bool>.Fail("Bài kiểm tra này đã được nộp, không thể chỉnh sửa thêm.");
+                    return model_Result<string>.Fail("Bài kiểm tra này đã được nộp, không thể chỉnh sửa thêm.");
                 }
 
                 DateTime now = DateTime.Now;
                 if (!AcceptsAnswers(attempt, now))
                 {
-                    return model_Result<bool>.Fail("Đã hết thời gian làm bài.");
+                    return model_Result<string>.Fail("Đã hết thời gian làm bài.");
                 }
 
                 var answerRecord = await _db.ExamAttemptAnswers
@@ -303,14 +304,15 @@ namespace itexam_v2.Services.Exams
 
                 if (answerRecord == null)
                 {
-                    return model_Result<bool>.Fail("Câu hỏi không thuộc đề kiểm tra này.");
+                    return model_Result<string>.Fail("Câu hỏi không thuộc đề kiểm tra này.");
                 }
 
                 answerRecord.StudentAnswerJson = input.StudentAnswerJson;
                 answerRecord.UpdatedAt = now;
                 await _db.SaveChangesAsync();
+                await _db.Entry(answerRecord).ReloadAsync();
                 transaction.Commit();
-                return model_Result<bool>.Success(true, "Đã lưu câu trả lời.");
+                return model_Result<string>.Success(AnswerVersion(answerRecord), "Đã lưu câu trả lời.");
             }
         }
 
@@ -429,6 +431,11 @@ namespace itexam_v2.Services.Exams
         internal static bool MatchesExamSchool(int? viewerSchoolId, int? examSchoolId)
         {
             return !examSchoolId.HasValue || examSchoolId == viewerSchoolId;
+        }
+
+        private static string AnswerVersion(ExamAttemptAnswer answer)
+        {
+            return answer.UpdatedAt.Ticks.ToString(CultureInfo.InvariantCulture);
         }
 
         internal static bool AcceptsAnswers(ExamAttempt attempt, DateTime now)
@@ -577,7 +584,8 @@ namespace itexam_v2.Services.Exams
                     MaxScore = ansRecord.MaxScoreAtStart,
                     ContentHtml = eq.Question.ContentHtml,
                     ClientOptionsJson = clientOptionsJson,
-                    SavedStudentAnswerJson = ansRecord.StudentAnswerJson
+                    SavedStudentAnswerJson = ansRecord.StudentAnswerJson,
+                    SavedAnswerVersion = AnswerVersion(ansRecord)
                 });
             }
 

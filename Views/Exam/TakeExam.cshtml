@@ -119,6 +119,7 @@
                              id="question-card-@q.QuestionId"
                              data-question-id="@q.QuestionId"
                              data-question-type="@((int)q.QuestionType)"
+                             data-answer-version="@q.SavedAnswerVersion"
                              data-display-order="@q.DisplayOrder">
                             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                                 <span class="fw-bold text-primary">
@@ -215,6 +216,7 @@
 
         // Lưu trữ chuỗi JSON câu trả lời hiện tại của từng câu hỏi
         const studentAnswersMap = {};
+        const savedVersions = new Map();
         const pendingAnswers = new Map();
         const savingQuestions = new Set();
         const retryTimers = new Map();
@@ -246,12 +248,16 @@
                 const qId = parseInt($card.data('question-id'), 10);
                 const qType = parseInt($card.data('question-type'), 10);
                 const optionsData = parseJsonSafe($('#options-json-' + qId).text()) || {};
-                const savedJson = $('#saved-ans-' + qId).text();
+                const serverAnswer = parseJsonSafe($('#saved-ans-' + qId).text());
+                const version = $card.attr('data-answer-version');
+                savedVersions.set(qId, version);
                 const draftJson = readDraft(qId);
-                const draft = typeof draftJson === 'string' ? parseJsonSafe(draftJson) : null;
-                const savedAns = draft || parseJsonSafe(savedJson);
-                if (draft && JSON.stringify(draft) !== JSON.stringify(parseJsonSafe(savedJson))) {
-                    pendingAnswers.set(qId, { json: draftJson, retries: 0, failed: false });
+                const stored = parseJsonSafe(draftJson);
+                const draft = stored && stored.baseVersion === version && typeof stored.json === 'string'
+                    ? parseJsonSafe(stored.json) : null;
+                const savedAns = draft || serverAnswer;
+                if (draft && JSON.stringify(draft) !== JSON.stringify(serverAnswer)) {
+                    pendingAnswers.set(qId, { json: stored.json, stored: draftJson, retries: 0, failed: false });
                 } else if (draftJson) {
                     discardDraft(qId, draftJson);
                 }
@@ -544,8 +550,9 @@
             const jsonString = JSON.stringify(answerObj);
             studentAnswersMap[questionId] = jsonString;
             cancelRetry(questionId);
-            pendingAnswers.set(questionId, { json: jsonString, retries: 0, failed: false });
-            writeDraft(questionId, jsonString);
+            const entry = { json: jsonString, retries: 0, failed: false };
+            writeDraft(questionId, entry);
+            pendingAnswers.set(questionId, entry);
             updatePaletteProgress();
             saveQuestion(questionId);
         }
@@ -559,9 +566,11 @@
             }
         }
 
-        function writeDraft(questionId, json) {
+        function writeDraft(questionId, entry) {
             try {
-                localStorage.setItem(draftKey + ':' + questionId, json);
+                const serialized = JSON.stringify({ json: entry.json, baseVersion: savedVersions.get(questionId) });
+                localStorage.setItem(draftKey + ':' + questionId, serialized);
+                entry.stored = serialized;
                 storageAvailable = true;
             } catch (e) {
                 storageAvailable = false;
@@ -608,12 +617,17 @@
                     StudentAnswerJson: entry.json
                 },
                 success: function (res) {
-                    if (pendingAnswers.get(questionId) !== entry) return;
+                    const latest = pendingAnswers.get(questionId);
                     if (res && res.IsSuccess) {
-                        pendingAnswers.delete(questionId);
+                        savedVersions.set(questionId, res.Data);
                         lastSavedAt = new Date();
-                        discardDraft(questionId, entry.json);
-                    } else {
+                        if (latest === entry) {
+                            pendingAnswers.delete(questionId);
+                            discardDraft(questionId, entry.stored);
+                        } else if (latest && readDraft(questionId) === latest.stored) {
+                            writeDraft(questionId, latest);
+                        }
+                    } else if (latest === entry) {
                         entry.failed = true;
                     }
                 },

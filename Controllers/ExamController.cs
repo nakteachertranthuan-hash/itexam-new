@@ -81,7 +81,7 @@ namespace itexam_v2.Controllers
         {
             if (!ModelState.IsValid)
             {
-                return Json(model_Result<bool>.Fail("Dữ liệu câu trả lời không hợp lệ."));
+                return Json(model_Result<string>.Fail("Dữ liệu câu trả lời không hợp lệ."));
             }
 
             var result = await _examService.SaveSingleAnswerAsync(input);
