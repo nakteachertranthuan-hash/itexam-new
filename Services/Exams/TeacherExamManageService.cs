@@ -386,6 +386,11 @@ namespace itexam_v2.Services.Exams
                 return model_Result<int>.Fail("Chỉ Giáo viên hoặc Quản trị viên mới có quyền thêm/sửa câu hỏi.");
             }
 
+            if (model.QuestionType == QuestionType.Ordering && model.ScoringRule == QuestionScoringRule.PartialProgressive)
+            {
+                return model_Result<int>.Fail("Câu sắp xếp thứ tự chỉ hỗ trợ \"Đúng hết mới có điểm\" hoặc \"Chia đều từng vị trí\".");
+            }
+
             IQuestionStrategy strategy = _questionStrategyFactory.GetStrategy(model.QuestionType);
             var payloadValidation = strategy.ValidatePayload(model.OptionsJson, model.AnswerKeyJson);
             if (!payloadValidation.IsSuccess)
@@ -918,6 +923,8 @@ namespace itexam_v2.Services.Exams
                     return "Điền từ kéo thả";
                 case QuestionType.Matching:
                     return "Ghép nối cột A - B";
+                case QuestionType.Ordering:
+                    return "Sắp xếp thứ tự";
                 default:
                     return qType.ToString();
             }

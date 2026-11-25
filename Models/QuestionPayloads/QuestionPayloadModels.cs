@@ -147,4 +147,35 @@ namespace itexam_v2.Models.QuestionPayloads
         [JsonProperty("pairs")]
         public Dictionary<string, string> Pairs { get; set; } = new Dictionary<string, string>();
     }
+
+    // =========================================================================
+    // 8. CÂU HỎI SẮP XẾP THỨ TỰ (Ordering)
+    // =========================================================================
+
+    public class OrderingItem
+    {
+        [JsonProperty("id")]
+        public string Id { get; set; } // Mã ngẫu nhiên, không tiết lộ vị trí đúng
+
+        [JsonProperty("content")]
+        public string Content { get; set; }
+    }
+
+    /// <summary>
+    /// Cấu trúc OptionsJson cho câu Sắp xếp thứ tự (3 - 8 bước, lưu theo thứ tự đúng; luôn được trộn khi giao đề).
+    /// </summary>
+    public class OrderingOptionsPayload
+    {
+        [JsonProperty("items")]
+        public List<OrderingItem> Items { get; set; } = new List<OrderingItem>();
+    }
+
+    /// <summary>
+    /// Cấu trúc AnswerKeyJson và StudentAnswerJson cho câu Sắp xếp thứ tự: danh sách mã bước theo thứ tự.
+    /// </summary>
+    public class OrderingAnswerPayload
+    {
+        [JsonProperty("order")]
+        public List<string> Order { get; set; } = new List<string>();
+    }
 }

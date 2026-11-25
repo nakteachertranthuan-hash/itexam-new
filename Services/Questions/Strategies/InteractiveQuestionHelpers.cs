@@ -234,4 +234,91 @@ namespace itexam_v2.Services.Questions.Strategies
             return model_Result<QuestionGradeResult>.Success(result);
         }
     }
+
+    /// <summary>
+    /// Helper xử lý loại câu hỏi Sắp xếp thứ tự (3 - 8 bước văn bản, học sinh sắp lại đúng trình tự).
+    /// </summary>
+    public class OrderingQuestionHelper : QuestionStrategyBase, IQuestionStrategy
+    {
+        internal const int MinItems = 3;
+        internal const int MaxItems = 8;
+
+        public QuestionType SupportedType => QuestionType.Ordering;
+
+        public model_Result<bool> ValidatePayload(string optionsJson, string answerKeyJson)
+        {
+            if (!TryDeserialize(optionsJson, out OrderingOptionsPayload options) || options.Items == null)
+                return model_Result<bool>.Fail("Cấu trúc danh sách bước sắp xếp không hợp lệ.");
+
+            if (options.Items.Count < MinItems || options.Items.Count > MaxItems)
+                return model_Result<bool>.Fail($"Câu sắp xếp thứ tự phải có từ {MinItems} đến {MaxItems} bước.");
+
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            var contents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in options.Items)
+            {
+                if (item == null || string.IsNullOrWhiteSpace(item.Id) || string.IsNullOrWhiteSpace(item.Content))
+                    return model_Result<bool>.Fail("Mã và nội dung từng bước không được để trống.");
+
+                if (!ids.Add(item.Id))
+                    return model_Result<bool>.Fail("Mã các bước sắp xếp bị trùng nhau.");
+
+                if (!contents.Add(item.Content.Trim()))
+                    return model_Result<bool>.Fail($"Bước \"{item.Content.Trim()}\" bị trùng nội dung với bước khác.");
+            }
+
+            if (!TryDeserialize(answerKeyJson, out OrderingAnswerPayload key) || key.Order == null)
+                return model_Result<bool>.Fail("Cấu trúc đáp án sắp xếp thứ tự không hợp lệ.");
+
+            if (!key.Order.SequenceEqual(options.Items.Select(i => i.Id), StringComparer.Ordinal))
+                return model_Result<bool>.Fail("Thứ tự đúng phải gồm đủ các bước, đúng theo trình tự đã nhập.");
+
+            return model_Result<bool>.Success(true);
+        }
+
+        public string BuildClientOptionsJson(string optionsJson, bool shuffleOptions)
+        {
+            if (!TryDeserialize(optionsJson, out OrderingOptionsPayload payload) || payload.Items == null)
+                return optionsJson;
+
+            // Thứ tự gốc chính là đáp án nên luôn trộn (kể cả khi tắt trộn phương án) và không trả lại đúng thứ tự gốc
+            var correct = payload.Items.Select(i => i.Id).ToList();
+            if (correct.Distinct(StringComparer.Ordinal).Count() > 1)
+            {
+                do
+                {
+                    ShuffleList(payload.Items);
+                } while (payload.Items.Select(i => i.Id).SequenceEqual(correct, StringComparer.Ordinal));
+            }
+
+            return JsonConvert.SerializeObject(payload);
+        }
+
+        public model_Result<QuestionGradeResult> Grade(
+            string answerKeyJson,
+            string studentAnswerJson,
+            decimal maxScore,
+            QuestionScoringRule scoringRule)
+        {
+            if (!TryDeserialize(answerKeyJson, out OrderingAnswerPayload key) || key.Order == null || key.Order.Count == 0)
+                return model_Result<QuestionGradeResult>.Fail("Dữ liệu đáp án gốc câu sắp xếp bị lỗi.");
+
+            var result = new QuestionGradeResult { TotalSubItems = key.Order.Count };
+
+            // Chưa thao tác hoặc thứ tự không phải hoán vị đầy đủ của các bước thì xem như chưa trả lời
+            if (!TryDeserialize(studentAnswerJson, out OrderingAnswerPayload student) || student.Order == null ||
+                student.Order.Count != key.Order.Count ||
+                !new HashSet<string>(student.Order, StringComparer.Ordinal).SetEquals(key.Order))
+                return model_Result<QuestionGradeResult>.Success(result);
+
+            int correctCount = key.Order.Where((id, index) => string.Equals(id, student.Order[index], StringComparison.Ordinal)).Count();
+
+            var rule = scoringRule == QuestionScoringRule.AllOrNothing ? QuestionScoringRule.AllOrNothing : QuestionScoringRule.PartialEqual;
+            result.CorrectSubItems = correctCount;
+            result.IsFullCorrect = (correctCount == key.Order.Count);
+            result.EarnedScore = CalculateScoreByRule(correctCount, key.Order.Count, maxScore, rule);
+
+            return model_Result<QuestionGradeResult>.Success(result);
+        }
+    }
 }

@@ -11,6 +11,16 @@ namespace itexam_v2.Services.Exams
     {
         internal const int MaxLength = 500;
 
+        private static readonly HashSet<QuestionType> DrawableTypes = new HashSet<QuestionType>
+        {
+            QuestionType.SingleChoice,
+            QuestionType.MultipleChoice,
+            QuestionType.TrueFalseCluster,
+            QuestionType.FillInBlankDragDrop,
+            QuestionType.Matching,
+            QuestionType.Ordering
+        };
+
         internal static bool TryParse(string json, out Dictionary<QuestionType, int> counts)
         {
             counts = null;
@@ -29,7 +39,7 @@ namespace itexam_v2.Services.Exams
                 foreach (var entry in matrix.Properties())
                 {
                     if (!int.TryParse(entry.Name, NumberStyles.None, CultureInfo.InvariantCulture, out int type) ||
-                        type < (int)QuestionType.SingleChoice || type > (int)QuestionType.Matching ||
+                        !DrawableTypes.Contains((QuestionType)type) ||
                         parsed.ContainsKey((QuestionType)type) || entry.Value.Type != JTokenType.Integer ||
                         !int.TryParse(entry.Value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) ||
                         count < 0)

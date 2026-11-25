@@ -26,7 +26,8 @@ namespace itexam_v2.Services.Questions
                 new MultipleChoiceQuestionHelper(),
                 new TrueFalseClusterQuestionHelper(),
                 new FillInBlankDragDropHelper(),
-                new MatchingQuestionHelper()
+                new MatchingQuestionHelper(),
+                new OrderingQuestionHelper()
             };
 
             _strategies = new Dictionary<QuestionType, IQuestionStrategy>();

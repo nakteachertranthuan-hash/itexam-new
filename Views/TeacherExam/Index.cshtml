@@ -203,7 +203,7 @@
                                         <option value="3">3. Đúng / Sai (Chùm 4 nhận định)</option>
                                         <option value="4">4. Điền từ vào chỗ trống (Kéo thả vào {{1}}, {{2}})</option>
                                         <option value="5">5. Ghép nối cặp giá trị (Cột A - Cột B)</option>
-                                        <option value="6" disabled>6. Sắp xếp thứ tự</option>
+                                        <option value="8">6. Sắp xếp thứ tự (3 - 8 bước)</option>
                                     </select>
                                 </div>
 
@@ -259,7 +259,7 @@
                                             <option value="3">Đúng / Sai (4 ý)</option>
                                             <option value="4">Điền từ kéo thả</option>
                                             <option value="5">Ghép nối cột A - B</option>
-                                            <option value="6" disabled>Sắp xếp thứ tự</option>
+                                            <option value="8">Sắp xếp thứ tự</option>
                                         </select>
                                     </div>
                                     <div class="col-md-3">
@@ -518,7 +518,8 @@
             MultipleChoice: 2,
             TrueFalseCluster: 3,
             FillInBlankDragDrop: 4,
-            Matching: 5
+            Matching: 5,
+            Ordering: 8
         };
 
         const DifficultyLabels = {
@@ -539,8 +540,22 @@
             2: "Nhiều lựa chọn đúng",
             3: "Đúng / Sai (4 nhận định)",
             4: "Điền từ kéo thả",
-            5: "Ghép nối cột A - B"
+            5: "Ghép nối cột A - B",
+            8: "Sắp xếp thứ tự"
         };
+
+        function newOrderingItemId() {
+            const bytes = new Uint8Array(6);
+            window.crypto.getRandomValues(bytes);
+            return Array.from(bytes, function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+        }
+
+        function syncScoringRuleForType(qType) {
+            const $rule = $('#q-scoring-rule');
+            const isOrdering = qType === QuestionType.Ordering;
+            $rule.find('option[value="3"]').prop('disabled', isOrdering);
+            if (isOrdering && $rule.val() === '3') $rule.val('2');
+        }
 
         // Lưu danh sách câu hỏi được chọn vào đề: questionId -> { id, contentHtml, typeName, grade, score }
         const pickedExamQuestions = {};
@@ -856,6 +871,71 @@
                     }
                 });
             }
+            // -----------------------------------------------------------------
+            // LOẠI 8: SẮP XẾP THỨ TỰ (3 - 8 BƯỚC, NHẬP THEO THỨ TỰ ĐÚNG)
+            // -----------------------------------------------------------------
+            else if (qType === QuestionType.Ordering) {
+                $box.append(
+                    '<div class="d-flex justify-content-between align-items-center mb-2">' +
+                    '<span class="small fw-bold">Nhập các bước theo đúng thứ tự (3 - 8 bước, hệ thống tự trộn khi giao đề):</span>' +
+                    '<button type="button" class="btn btn-outline-primary btn-sm py-0" id="btn-add-order-step">+ Thêm bước</button>' +
+                    '</div>'
+                );
+                const $orderList = $('<div id="order-rows-container"></div>');
+                $box.append($orderList);
+
+                function refreshOrderRows() {
+                    const $rows = $orderList.find('.order-builder-row');
+                    $rows.each(function (i) {
+                        $(this).find('.order-step-no').text((i + 1) + '.');
+                        $(this).find('.order-step-text').attr('aria-label', 'Bước ' + (i + 1));
+                        $(this).find('.btn-order-up').prop('disabled', i === 0);
+                        $(this).find('.btn-order-down').prop('disabled', i === $rows.length - 1);
+                        $(this).find('.btn-order-remove').prop('disabled', $rows.length <= 3);
+                    });
+                    $('#btn-add-order-step').prop('disabled', $rows.length >= 8);
+                }
+
+                function appendOrderRow(id, text) {
+                    const $row = $('<div class="input-group input-group-sm mb-2 order-builder-row"></div>').attr('data-item-id', id || newOrderingItemId());
+                    $row.append('<span class="input-group-text order-step-no"></span>');
+                    $row.append($('<input type="text" class="form-control order-step-text" placeholder="Nội dung bước..." />').val(text || ''));
+                    $row.append('<button type="button" class="btn btn-outline-secondary btn-order-up" aria-label="Đưa bước lên">▲</button>');
+                    $row.append('<button type="button" class="btn btn-outline-secondary btn-order-down" aria-label="Đưa bước xuống">▼</button>');
+                    $row.append('<button type="button" class="btn btn-outline-danger btn-order-remove" aria-label="Xóa bước">✕</button>');
+                    $orderList.append($row);
+                }
+
+                const prefillItems = (prefillOptions && Array.isArray(prefillOptions.items)) ? prefillOptions.items : [];
+                if (prefillItems.length > 0) {
+                    const byId = {};
+                    prefillItems.forEach(function (item) { byId[item.id] = item; });
+                    const keyOrder = (prefillAnswerKey && Array.isArray(prefillAnswerKey.order)) ? prefillAnswerKey.order : [];
+                    const ordered = keyOrder.filter(function (id) { return byId[id]; }).map(function (id) { return byId[id]; });
+                    (ordered.length === prefillItems.length ? ordered : prefillItems).forEach(function (item) {
+                        appendOrderRow(item.id, item.content);
+                    });
+                } else {
+                    for (let i = 0; i < 3; i++) appendOrderRow(null, '');
+                }
+                refreshOrderRows();
+
+                $('#btn-add-order-step').on('click', function () {
+                    if ($orderList.find('.order-builder-row').length < 8) {
+                        appendOrderRow(null, '');
+                        refreshOrderRows();
+                    }
+                });
+                $orderList.on('click', '.btn-order-up, .btn-order-down, .btn-order-remove', function () {
+                    const $row = $(this).closest('.order-builder-row');
+                    if ($(this).hasClass('btn-order-up')) $row.insertBefore($row.prev());
+                    else if ($(this).hasClass('btn-order-down')) $row.insertAfter($row.next());
+                    else if ($orderList.find('.order-builder-row').length > 3) $row.remove();
+                    refreshOrderRows();
+                    $(this).trigger('focus');
+                });
+            }
+            syncScoringRuleForType(qType);
         }
 
         // Thu thập dữ liệu trên giao diện thành OptionsJson & AnswerKeyJson
@@ -951,6 +1031,19 @@
                 return {
                     optionsJson: JSON.stringify({ leftColumn: leftColumn, rightColumn: rightColumn }),
                     answerKeyJson: JSON.stringify({ pairs: pairs })
+                };
+            }
+
+            if (qType === QuestionType.Ordering) {
+                const items = [];
+                $('.order-builder-row').each(function () {
+                    const content = $(this).find('.order-step-text').val().trim();
+                    if (content) items.push({ id: String($(this).data('item-id')), content: content });
+                });
+
+                return {
+                    optionsJson: JSON.stringify({ items: items }),
+                    answerKeyJson: JSON.stringify({ order: items.map(function (item) { return item.id; }) })
                 };
             }
 
@@ -1064,6 +1157,15 @@
 
                     $table.append($tbody);
                     $ansArea.append($table);
+                }
+                else if (q.QuestionType === QuestionType.Ordering) {
+                    const contentById = {};
+                    (optionsObj.items || []).forEach(function (item) { contentById[item.id] = item.content; });
+                    const $list = $('<ol class="list-group list-group-numbered mb-0"></ol>');
+                    (keyObj.order || []).forEach(function (id) {
+                        $list.append($('<li class="list-group-item"></li>').text(contentById[id] || ''));
+                    });
+                    $ansArea.append('<div class="small fw-bold mb-1">Thứ tự đúng:</div>').append($list);
                 }
 
                 if (q.ExplanationHtml && q.ExplanationHtml.trim() !== '') {
