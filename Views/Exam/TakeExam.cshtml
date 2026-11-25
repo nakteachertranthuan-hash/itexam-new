@@ -660,7 +660,7 @@
                 $frameBox.empty().append($frame,
                     $('<a target="_blank" rel="noopener" class="small d-inline-block mt-1">Mở trong tab mới</a>').attr('href', newTabUrl));
                 if (isDrawIo) {
-                    $drawFrame = $frame;
+                    $drawFrame = $frame.addClass('drawio-frame');
                     $exportPng.removeClass('d-none');
                 }
             }
@@ -988,6 +988,8 @@
                 },
                 success: function (res) {
                     if (res && res.IsSuccess && res.Data && res.Data.redirectUrl) {
+                        // Bài đã nộp (ảnh PNG đã lưu); gỡ draw.io để khung không hỏi "Leave site?" khi chuyển trang.
+                        $('iframe.drawio-frame').remove();
                         window.location.href = res.Data.redirectUrl;
                     } else {
                         isSubmitting = false;
