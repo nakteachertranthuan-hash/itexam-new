@@ -211,7 +211,8 @@
             TrueFalseCluster: 3,
             FillInBlankDragDrop: 4,
             Matching: 5,
-            CloudPractice: 7
+            CloudPractice: 7,
+            Ordering: 8
         };
         const PracticeAppLabels = { 1: 'Google Docs', 2: 'Google Sheets', 3: 'Google Slides', 4: 'draw.io' };
 
@@ -282,6 +283,9 @@
                         break;
                     case QuestionType.CloudPractice:
                         renderCloudPractice(qId, optionsData, serverAnswer, $container);
+                        break;
+                    case QuestionType.Ordering:
+                        renderOrdering(qId, optionsData, savedAns, $container);
                         break;
                 }
                 if (savedAns) {
@@ -546,6 +550,72 @@
             }
         }
 
+        // Loại 8: Sắp xếp thứ tự (▲/▼ hoặc kéo thả; chưa thao tác thì xem như chưa trả lời)
+        function renderOrdering(qId, optionsData, savedAns, $container) {
+            const items = optionsData.items || [];
+            const byId = {};
+            items.forEach(function (item) { byId[item.id] = item; });
+            const savedOrder = (savedAns && Array.isArray(savedAns.order)) ? savedAns.order : [];
+            const restored = savedOrder.length === items.length &&
+                new Set(savedOrder).size === items.length &&
+                savedOrder.every(function (id) { return byId[id]; });
+            let order = restored ? savedOrder.slice() : items.map(function (item) { return item.id; });
+            let dragIndex = null;
+
+            const $hint = $('<div class="small text-muted mb-2"></div>')
+                .text('Dùng nút ▲/▼ (hoặc kéo thả) để sắp xếp các bước theo đúng thứ tự.');
+            const $list = $('<ol class="list-unstyled mb-2 ordering-list"></ol>').attr('aria-label', 'Danh sách bước cần sắp xếp');
+            const $status = $('<div class="visually-hidden" aria-live="polite"></div>');
+            const $keep = $('<button type="button" class="btn btn-sm btn-outline-primary"></button>').text('Giữ thứ tự này');
+
+            function commit(message) {
+                recordAndAutoSave(qId, { order: order.slice() });
+                $keep.prop('hidden', true);
+                if (message) $status.text(message);
+            }
+
+            function move(from, to) {
+                if (to < 0 || to >= order.length || from === to) return;
+                const id = order.splice(from, 1)[0];
+                order.splice(to, 0, id);
+                draw();
+                commit('Đã chuyển "' + byId[id].content + '" tới vị trí ' + (to + 1));
+                $list.children().eq(to).find(from > to ? '.btn-order-up' : '.btn-order-down').filter(':enabled').trigger('focus');
+            }
+
+            function draw() {
+                $list.empty();
+                order.forEach(function (id, index) {
+                    const $li = $('<li class="d-flex align-items-center gap-2 p-2 border rounded mb-2 bg-white ordering-item" draggable="true"></li>');
+                    $li.append($('<span class="badge bg-secondary"></span>').text(index + 1));
+                    $li.append($('<span class="flex-grow-1"></span>').text(byId[id].content));
+                    $li.append($('<button type="button" class="btn btn-sm btn-outline-secondary btn-order-up">▲</button>')
+                        .attr('aria-label', 'Đưa "' + byId[id].content + '" lên').prop('disabled', index === 0)
+                        .on('click', function () { move(index, index - 1); }));
+                    $li.append($('<button type="button" class="btn btn-sm btn-outline-secondary btn-order-down">▼</button>')
+                        .attr('aria-label', 'Đưa "' + byId[id].content + '" xuống').prop('disabled', index === order.length - 1)
+                        .on('click', function () { move(index, index + 1); }));
+                    $li.on('dragstart', function (e) {
+                        dragIndex = index;
+                        e.originalEvent.dataTransfer.effectAllowed = 'move';
+                        e.originalEvent.dataTransfer.setData('text/plain', id);
+                    }).on('dragover', function (e) {
+                        if (dragIndex !== null) e.preventDefault();
+                    }).on('drop', function (e) {
+                        e.preventDefault();
+                        const from = dragIndex;
+                        dragIndex = null;
+                        if (from !== null) move(from, index);
+                    }).on('dragend', function () { dragIndex = null; });
+                    $list.append($li);
+                });
+            }
+
+            $keep.prop('hidden', restored).on('click', function () { commit('Đã lưu thứ tự hiện tại'); });
+            draw();
+            $container.append($hint).append($list).append($keep).append($status);
+        }
+
         // =====================================================================
         // 2. LƯU NHÁP TỰ ĐỘNG (AUTO-SAVE) & CẬP NHẬT BẢNG ĐIỀU HƯỚNG
         // =====================================================================
@@ -749,7 +819,7 @@
         function hasAnswer(json) {
             const answer = parseJsonSafe(json);
             return !!answer && (!!answer.selectedId || answer.practice === 'uploaded' || answer.practice === 'opened' ||
-                [answer.selectedIds, answer.answers, answer.filledBlanks, answer.pairs]
+                [answer.selectedIds, answer.answers, answer.filledBlanks, answer.pairs, answer.order]
                     .some(function (value) { return value && Object.keys(value).length > 0; }));
         }
 

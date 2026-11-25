@@ -14,8 +14,6 @@ namespace ItExam.Tests
     [TestFixture]
     public class ExamPracticeTests
     {
-        private static readonly QuestionType Ordering = (QuestionType)8;
-
         [Test]
         public void ExamsWithoutPracticeKeepFreeScores()
         {
@@ -36,7 +34,7 @@ namespace ItExam.Tests
         [Test]
         public void OrderingQuestionsCountTowardTheSevenAutoGradedPoints()
         {
-            var picked = new[] { (QuestionType.SingleChoice, 5m), (Ordering, 2m), (QuestionType.CloudPractice, 3m) };
+            var picked = new[] { (QuestionType.SingleChoice, 5m), (QuestionType.Ordering, 2m), (QuestionType.CloudPractice, 3m) };
             Assert.That(ExamPracticeRules.ValidateMixedScore(picked, null), Is.Null);
         }
 
@@ -73,6 +71,30 @@ namespace ItExam.Tests
             var picked = new[] { (QuestionType.SingleChoice, 3.5m), (QuestionType.CloudPractice, 9m) };
             var matrix = new Dictionary<QuestionType, int> { [QuestionType.SingleChoice] = 1, [QuestionType.CloudPractice] = 0 };
             Assert.That(ExamPracticeRules.ValidateMixedScore(picked, matrix), Is.Null);
+        }
+
+        [Test]
+        public void MatrixWithOrderingAndPracticeNeedsSevenPlusThree()
+        {
+            Assert.That(ExamQuestionMatrix.TryParse("{\"1\":3,\"8\":2,\"7\":1}", out var counts), Is.True);
+            var picked = new[]
+            {
+                (QuestionType.SingleChoice, 1m), (QuestionType.SingleChoice, 1m), (QuestionType.SingleChoice, 1m), (QuestionType.SingleChoice, 1m),
+                (QuestionType.Ordering, 2m), (QuestionType.Ordering, 2m), (QuestionType.Ordering, 2m),
+                (QuestionType.CloudPractice, 3m)
+            };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, counts), Is.Null);
+
+            counts[QuestionType.Ordering] = 1;
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, counts), Does.Contain("5 điểm tự chấm"));
+        }
+
+        [Test]
+        public void OrderingAndPracticeStrategiesAreBothRegistered()
+        {
+            var factory = new QuestionStrategyFactory();
+            Assert.That(factory.GetStrategy(QuestionType.Ordering).SupportedType, Is.EqualTo(QuestionType.Ordering));
+            Assert.That(factory.GetStrategy(QuestionType.CloudPractice).SupportedType, Is.EqualTo(QuestionType.CloudPractice));
         }
 
         [Test]

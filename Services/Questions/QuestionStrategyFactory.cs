@@ -27,6 +27,7 @@ namespace itexam_v2.Services.Questions
                 new TrueFalseClusterQuestionHelper(),
                 new FillInBlankDragDropHelper(),
                 new MatchingQuestionHelper(),
+                new OrderingQuestionHelper(),
                 new CloudPracticeQuestionHelper()
             };
 
