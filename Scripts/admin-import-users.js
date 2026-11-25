@@ -128,11 +128,16 @@
         return '"' + s.replace(/"/g, '""') + '"';
     }
 
+    function csvTextCell(value) {
+        var s = value === null || value === undefined ? '' : String(value);
+        return /^[A-Za-z0-9_.\-]+$/.test(s) ? '"=""' + s + '"""' : csvCell(s);
+    }
+
     function downloadCodes() {
         if (!lastCreated.length) return;
         var lines = [['Tên đăng nhập', 'Họ và tên', 'Vai trò', 'Lớp / Mã môn', 'Mã kích hoạt'].map(csvCell).join(',')];
         lastCreated.forEach(function (r) {
-            lines.push([r.Username, r.FullName, r.Role, r.ClassOrSubject, r.ActivationCode].map(csvCell).join(','));
+            lines.push([csvTextCell(r.Username), csvCell(r.FullName), csvCell(r.Role), csvCell(r.ClassOrSubject), csvTextCell(r.ActivationCode)].join(','));
         });
         var blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
         var a = document.createElement('a');
