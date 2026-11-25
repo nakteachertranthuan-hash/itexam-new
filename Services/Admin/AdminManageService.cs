@@ -631,7 +631,7 @@ namespace itexam_v2.Services.Admin
                     return model_Result<int>.Fail($"Tên đăng nhập \"{username}\" đã tồn tại.");
                 }
 
-                string editEmailError = await CheckEmailAsync(email, editId, currentUser);
+                string editEmailError = email == user.Email ? null : await CheckEmailAsync(email, editId, currentUser);
                 if (editEmailError != null)
                 {
                     return model_Result<int>.Fail(editEmailError);
