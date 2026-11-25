@@ -55,6 +55,7 @@
     <Compile Include="PracticeDriveTests.cs" />
     <Compile Include="AccountActivationTests.cs" />
     <Compile Include="AdminUserImportTests.cs" />
+    <Compile Include="ActivationReissueTests.cs" />
     <Compile Include="SchoolAdminScopeTests.cs" />
     <Compile Include="Program.cs" />
     <None Include="packages.config" />

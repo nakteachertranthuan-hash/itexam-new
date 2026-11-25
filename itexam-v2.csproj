@@ -292,6 +292,8 @@
     <Compile Include="Services\Admin\AdminManageService.cs" />
     <Compile Include="Services\Admin\AdminUserImport.cs" />
     <Compile Include="Services\Admin\AdminUserImportService.cs" />
+    <Compile Include="Services\Admin\ActivationReissueService.cs" />
+    <Compile Include="Services\Dashboard\ExamResultsExport.cs" />
     <Compile Include="Services\Auth\AccessScopeService.cs" />
     <Compile Include="Services\Auth\AccountOrchestratorService.cs" />
     <Compile Include="Services\Auth\AuthProviders.cs" />
@@ -365,6 +367,7 @@
     <Content Include="AppSettings.config" />
     <Content Include="Scripts\admin-import-users.js" />
     <Content Include="Scripts\customFetch.js" />
+    <Content Include="Scripts\activation-codes.js" />
     <Content Include="Scripts\main_js.js" />
     <Content Include="Scripts\requiredJS\bootstrap.bundle.js" />
     <Content Include="Scripts\requiredJS\bootstrap.bundle.min.js" />

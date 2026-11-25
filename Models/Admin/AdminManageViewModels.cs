@@ -113,6 +113,7 @@ namespace itexam_v2.Models.Admin
         public int? SubjectId { get; set; }
         public string SubjectName { get; set; }
         public bool IsActive { get; set; }
+        public bool IsPendingActivation { get; set; }
     }
 
     public class AdminUserUpsertInputModel

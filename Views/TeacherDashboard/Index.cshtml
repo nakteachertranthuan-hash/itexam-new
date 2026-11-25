@@ -201,6 +201,17 @@
                             </div>
                         </div>
 
+                        <div class="d-flex flex-wrap gap-2 mt-2">
+                            <button type="button" id="btn-export-exam-results" class="btn btn-sm btn-outline-success" disabled
+                                    title="Xuất kết quả đề đang chọn cho tất cả lớp được phân công, mỗi lớp một sheet">
+                                Xuất Excel (mỗi lớp 1 sheet)
+                            </button>
+                            <button type="button" id="btn-reissue-class-codes" class="btn btn-sm btn-outline-secondary" disabled
+                                    title="Cấp lại mã kích hoạt cho học sinh lớp đang chọn chưa kích hoạt tài khoản">
+                                Cấp lại mã kích hoạt
+                            </button>
+                        </div>
+
                         <div id="exam-roster-summary" class="small text-muted mt-2 pt-2 border-top">
                             Chọn đồng thời <strong>Lớp</strong> và <strong>Đề kiểm tra</strong> để xem danh sách.
                         </div>
@@ -374,6 +385,7 @@
     </div>
 </main>
 @section scripts {
+    <script src="@Url.Content("~/Scripts/activation-codes.js")"></script>
     <script>
     (function ($) {
         const examResultDetailBaseUrl = '@Url.Action("Result", "Exam")';
@@ -474,6 +486,64 @@
             if (currentExamRosterData.length > 0) {
                 renderClassExamRosterTable(currentExamRosterData);
             }
+        });
+
+        const exportExamResultsUrl = '@Url.Action("ExportExamResults", "TeacherDashboard")';
+        const pendingActivationUrl = '@Url.Action("PendingActivationStudents", "TeacherDashboard")';
+        const reissueCodesUrl = '@Url.Action("ReissueActivationCodes", "TeacherDashboard")';
+
+        function refreshExamActions() {
+            $('#btn-export-exam-results').prop('disabled', !$('#exam-filter-exam').val());
+            $('#btn-reissue-class-codes').prop('disabled', !$('#exam-filter-class').val());
+        }
+        $('#exam-filter-class, #exam-filter-exam').on('change', refreshExamActions);
+
+        $('#btn-export-exam-results').on('click', function () {
+            const examId = $('#exam-filter-exam').val();
+            if (examId) window.location.href = exportExamResultsUrl + '?examId=' + encodeURIComponent(examId);
+        });
+
+        $('#btn-reissue-class-codes').on('click', function () {
+            const classId = $('#exam-filter-class').val();
+            if (!classId) return;
+            $.getJSON(pendingActivationUrl, { classId: classId, _t: Date.now() }).done(function (res) {
+                if (!res || !res.IsSuccess) {
+                    Swal.fire('Không tải được danh sách', ActivationCodes.esc((res && res.Message) || 'Có lỗi xảy ra.'), 'error');
+                    return;
+                }
+                if (!res.Data || res.Data.length === 0) {
+                    Swal.fire('Không có tài khoản chờ kích hoạt', 'Tất cả học sinh lớp này đã kích hoạt tài khoản.', 'info');
+                    return;
+                }
+                const list = res.Data.map(function (s) {
+                    return '<label class="d-flex gap-2 align-items-center py-1">' +
+                        '<input type="checkbox" class="form-check-input reissue-pick" value="' + s.Id + '" checked>' +
+                        '<span><b>' + ActivationCodes.esc(s.Username) + '</b> – ' + ActivationCodes.esc(s.FullName) + '</span></label>';
+                }).join('');
+                Swal.fire({
+                    title: 'Cấp lại mã kích hoạt',
+                    html: '<div class="text-start small mb-2">Học sinh chưa kích hoạt tài khoản. Mã cũ của các em được chọn sẽ hết hiệu lực.</div>' +
+                        '<div class="text-start" style="max-height:300px;overflow:auto">' + list + '</div>',
+                    showCancelButton: true,
+                    confirmButtonText: 'Cấp lại mã',
+                    cancelButtonText: 'Hủy',
+                    preConfirm: function () {
+                        const ids = $(Swal.getPopup()).find('.reissue-pick:checked')
+                            .map(function () { return parseInt(this.value, 10); }).get();
+                        if (ids.length === 0) {
+                            Swal.showValidationMessage('Chọn ít nhất một học sinh.');
+                            return false;
+                        }
+                        return ids;
+                    }
+                }).then(function (r) {
+                    if (!r.isConfirmed) return;
+                    ActivationCodes.reissue(reissueCodesUrl,
+                        $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val(), r.value);
+                });
+            }).fail(function () {
+                Swal.fire('Lỗi', 'Không kết nối được máy chủ.', 'error');
+            });
         });
 
         $('#btn-reload-exam-roster').on('click', function () {

@@ -142,6 +142,10 @@
                             <button type="button" id="btn-open-import-users" class="btn btn-sm btn-outline-success fw-semibold">
                                 Nhập từ Excel
                             </button>
+                            <button type="button" id="btn-reissue-pending" class="btn btn-sm btn-outline-secondary fw-semibold"
+                                    title="Cấp lại mã cho các tài khoản chưa kích hoạt trong danh sách đang lọc">
+                                Cấp lại mã (chờ kích hoạt)
+                            </button>
                             <button type="button" id="btn-open-create-user" class="btn btn-sm btn-success fw-semibold">
                                 + Tạo tài khoản
                             </button>
@@ -367,11 +371,13 @@
 
 @section scripts {
     <script src="@Url.Content("~/Scripts/customFetch.js")"></script>
+    <script src="@Url.Content("~/Scripts/activation-codes.js")"></script>
     <script>
 (function ($) {
     const isSuperAdmin = @(Model.IsSuperAdmin ? "true" : "false");
     const roleTeacher = @((int)UserRole.Teacher);
     const roleAdmin = @((int)UserRole.Admin);
+    const reissueUrl = '@Url.Action("ReissueActivationCodes", "AdminManage")';
     const roleStudent = @((int)UserRole.Student);
 
     let cachedClasses = [];
@@ -589,6 +595,26 @@
     $('#btn-open-bulk-create-class').on('click', openBulkCreateClassesModal);
 
     // ==================== 2. TÀI KHOẢN ====================
+    let lastLoadedUsers = [];
+    $('#btn-reissue-pending').on('click', function () {
+        const ids = lastLoadedUsers.filter(function (u) { return u.IsPendingActivation && u.Role !== roleAdmin; })
+            .map(function (u) { return u.Id; });
+        if (ids.length === 0) {
+            Swal.fire('Không có tài khoản chờ kích hoạt', 'Danh sách đang lọc không có tài khoản nào chưa kích hoạt.', 'info');
+            return;
+        }
+        Swal.fire({
+            title: 'Cấp lại mã cho ' + ids.length + ' tài khoản?',
+            text: 'Chỉ áp dụng cho tài khoản chưa kích hoạt trong danh sách đang lọc. Mã cũ sẽ hết hiệu lực.',
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: 'Cấp lại mã',
+            cancelButtonText: 'Hủy'
+        }).then(function (r) {
+            if (r.isConfirmed) ActivationCodes.reissue(reissueUrl, getToken(), ids);
+        });
+    });
+
     function loadUsers() {
         $.getJSON('@Url.Action("GetUsers", "AdminManage")', {
             SchoolId: getSchoolId(),
@@ -599,6 +625,7 @@
         }).done(function (res) {
             const $tb = $('#tbody-users').empty();
             if (!res || !res.IsSuccess || !Array.isArray(res.Data)) return;
+            lastLoadedUsers = res.Data;
             if (res.Data.length === 0) {
                 $tb.append('<tr><td colspan="6" class="text-center text-muted py-4">Không tìm thấy tài khoản nào.</td></tr>');
                 return;
@@ -609,7 +636,7 @@
                 $tr.append($('<td></td>').text(u.FullName));
                 $tr.append($('<td class="text-center"></td>').html(u.Role === roleAdmin ? '<span class="badge bg-warning text-dark">Quản trị</span>' : u.Role === roleTeacher ? '<span class="badge bg-info text-dark">Giáo viên</span>' : '<span class="badge bg-light text-dark border">Học sinh</span>'));
                 $tr.append($('<td class="small"></td>').text(u.Role === roleAdmin ? '-' : u.Role === roleTeacher ? (u.SubjectName || 'Tin học') : (u.ClassName ? 'Lớp ' + u.ClassName : '-')));
-                $tr.append($('<td class="text-center"></td>').html(u.IsActive ? '<span class="badge bg-success">Hoạt động</span>' : '<span class="badge bg-danger">Đã khóa</span>'));
+                $tr.append($('<td class="text-center"></td>').html((u.IsActive ? '<span class="badge bg-success">Hoạt động</span>' : '<span class="badge bg-danger">Đã khóa</span>') + (u.IsPendingActivation ? ' <span class="badge bg-secondary">Chờ kích hoạt</span>' : '')));
 
                 const $act = $('<td class="text-end"></td>');
                 $('<button class="btn btn-sm btn-outline-warning text-dark me-1">Sửa</button>').on('click', function () {
@@ -624,6 +651,21 @@
                     $('#user-modal-title').text('Cập nhật tài khoản ' + u.Username);
                     bootstrap.Modal.getOrCreateInstance(document.getElementById('userModal')).show();
                 }).appendTo($act);
+
+                if (u.IsPendingActivation && u.Role !== roleAdmin) {
+                    $('<button class="btn btn-sm btn-outline-secondary me-1">Cấp lại mã</button>').on('click', function () {
+                        Swal.fire({
+                            title: 'Cấp lại mã kích hoạt?',
+                            html: 'Mã cũ của <b>' + ActivationCodes.esc(u.Username) + '</b> sẽ hết hiệu lực.',
+                            icon: 'question',
+                            showCancelButton: true,
+                            confirmButtonText: 'Cấp lại mã',
+                            cancelButtonText: 'Hủy'
+                        }).then(function (r) {
+                            if (r.isConfirmed) ActivationCodes.reissue(reissueUrl, getToken(), [u.Id]);
+                        });
+                    }).appendTo($act);
+                }
 
                 $('<button class="btn btn-sm btn-outline-primary me-1">Đổi MK</button>').on('click', function () {
                     Swal.fire({
