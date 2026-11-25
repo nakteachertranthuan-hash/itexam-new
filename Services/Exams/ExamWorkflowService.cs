@@ -577,6 +577,29 @@ namespace itexam_v2.Services.Exams
             return result;
         }
 
+        /// <summary>
+        /// Chấm các lượt đã hết giờ nhưng học sinh bỏ dở có chứa câu hỏi này, theo đáp án hiện tại trong CSDL.
+        /// </summary>
+        internal async Task FinalizeAbandonedAttemptsAsync(int questionId, DateTime now)
+        {
+            DateTime cutoff = now.AddSeconds(-NetworkGracePeriodSeconds);
+            var abandoned = await _db.ExamAttempts
+                .Include(a => a.Answers)
+                .Where(a => a.Status == ExamAttemptStatus.Doing && a.ExpiresAt < cutoff &&
+                    a.Answers.Any(ans => ans.QuestionId == questionId))
+                .ToListAsync();
+
+            foreach (var attempt in abandoned)
+            {
+                var examQuestions = await _db.ExamQuestions
+                    .Include(eq => eq.Question)
+                    .AsNoTracking()
+                    .Where(eq => eq.ExamId == attempt.ExamId)
+                    .ToListAsync();
+                await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, true, now);
+            }
+        }
+
         private async Task GradeAndFinalizeAttemptInternalAsync(
             ExamAttempt attempt,
             IList<ExamQuestion> examQuestions,

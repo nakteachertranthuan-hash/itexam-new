@@ -416,7 +416,14 @@ namespace itexam_v2.Services.Exams
                         return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa câu hỏi thuộc trường hoặc môn học khác.");
                     }
 
-                    if (ChangesOrderingGradingDefinition(entity, model) &&
+                    bool changesOrderingGrading = ChangesOrderingGradingDefinition(entity, model);
+                    if (changesOrderingGrading)
+                    {
+                        await new ExamWorkflowService(_db, _authVerificationService, _questionStrategyFactory, _accessScope)
+                            .FinalizeAbandonedAttemptsAsync(entity.Id, DateTime.Now);
+                    }
+
+                    if (changesOrderingGrading &&
                         await _db.ExamAttemptAnswers.AnyAsync(a => a.QuestionId == entity.Id &&
                             a.Attempt.Status == ExamAttemptStatus.Doing))
                     {
