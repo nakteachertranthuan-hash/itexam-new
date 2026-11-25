@@ -7,6 +7,8 @@ using itexam_v2.Helpers.Session;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Dashboard;
+using itexam_v2.Services.Exams;
+using itexam_v2.Services.Questions;
 
 namespace itexam_v2.Controllers
 {
@@ -61,6 +63,7 @@ namespace itexam_v2.Controllers
         private readonly ItExamDbContext _db;
         private readonly ISessionHelper _sessionHelper;
         private readonly IDashboardService _dashboardService;
+        private readonly IExamWorkflowService _examService;
 
         public TeacherDashboardController()
         {
@@ -69,6 +72,8 @@ namespace itexam_v2.Controllers
             var authVerify = new AuthVerificationService(_db, _sessionHelper);
             var cloudProvider = new GoogleDriveStorageProvider();
             _dashboardService = new DashboardService(_db, authVerify, cloudProvider);
+            _examService = new ExamWorkflowService(_db, authVerify, new QuestionStrategyFactory(),
+                practiceService: new ExamPracticeService(_db, authVerify, cloudProvider));
         }
 
         [HttpGet]
@@ -76,6 +81,7 @@ namespace itexam_v2.Controllers
         public async Task<ActionResult> Index()
         {
             var currentUser = _sessionHelper.GetCurrentSession();
+            await _examService.FinalizeExpiredAttemptsAsync(currentUser);
             var result = await _dashboardService.GetTeacherDashboardAsync(currentUser);
             return View(result.Data);
         }
@@ -99,6 +105,7 @@ namespace itexam_v2.Controllers
         public async Task<JsonResult> GetClassExamResults(int classId, int examId)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
+            await _examService.FinalizeExpiredAttemptsAsync(currentUser);
             var result = await _dashboardService.GetClassExamRosterStatusAsync(classId, examId, currentUser);
             return Json(result, JsonRequestBehavior.AllowGet);
         }

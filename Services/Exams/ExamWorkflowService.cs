@@ -25,6 +25,7 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser);
         Task<model_Result<ExamPracticeArtifactFile>> GetPracticeArtifactAsync(int attemptId, int questionId, UserSessionModel currentUser);
         Task<model_Result<decimal>> GradePracticeAnswerAsync(PracticeGradeInputModel input, UserSessionModel currentUser);
+        Task<int> FinalizeExpiredAttemptsAsync(UserSessionModel currentUser);
     }
 
     public class ExamWorkflowService : IExamWorkflowService
@@ -513,10 +514,12 @@ namespace itexam_v2.Services.Exams
             if (currentUser == null)
                 return model_Result<ExamPracticeArtifactFile>.Fail("Vui lòng đăng nhập.");
             var query = _db.ExamAttempts.AsNoTracking().Where(a => a.Id == attemptId);
-            if (currentUser.IsStudent)
+            bool isStudent = currentUser.IsStudent;
+            if (isStudent)
             {
                 int? schoolId = currentUser.SchoolId;
-                query = StudentFinalizedAttempts(query, currentUser).Where(a => schoolId.HasValue && a.Exam.SchoolId == schoolId);
+                int studentId = currentUser.UserId;
+                query = query.Where(a => a.StudentId == studentId && schoolId.HasValue && a.Exam.SchoolId == schoolId);
             }
             else
             {
@@ -525,9 +528,11 @@ namespace itexam_v2.Services.Exams
                     return model_Result<ExamPracticeArtifactFile>.Fail("Bạn không có quyền xem bài làm này.");
             }
 
-            var file = await query.Where(a => CanReviewStatuses.Contains(a.Status))
+            // Trong giờ thi học sinh chỉ xem lại ảnh PNG mình vừa nộp; bản thu Drive chỉ có sau khi nộp bài.
+            var file = await query.Where(a => CanReviewStatuses.Contains(a.Status) || (isStudent && a.Status == ExamAttemptStatus.Doing))
                 .SelectMany(a => _db.ExamPracticeArtifacts.Where(f => f.AttemptId == a.Id && f.QuestionId == questionId &&
-                    f.SchoolId == a.Exam.SchoolId && f.StudentId == a.StudentId && f.Content != null))
+                    f.SchoolId == a.Exam.SchoolId && f.StudentId == a.StudentId && f.Content != null &&
+                    (a.Status != ExamAttemptStatus.Doing || f.AppType == WorkspaceAppType.DrawIO)))
                 .Select(f => new ExamPracticeArtifactFile { Content = f.Content, ContentType = f.ContentType })
                 .FirstOrDefaultAsync();
             return file == null
@@ -562,6 +567,56 @@ namespace itexam_v2.Services.Exams
                 await _db.SaveChangesAsync();
                 transaction.Commit();
                 return model_Result<decimal>.Success(attempt.TotalScore, "Đã lưu điểm thực hành.");
+            }
+        }
+
+        /// <summary>
+        /// Chốt các lượt thi đã hết giờ mà học sinh đóng trình duyệt (chưa ai nộp), trong phạm vi giáo viên/quản trị được xem.
+        /// Giờ nộp ghi nhận là giờ hết hạn, rồi thu bài thực hành theo mốc đó.
+        /// </summary>
+        public async Task<int> FinalizeExpiredAttemptsAsync(UserSessionModel currentUser)
+        {
+            if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
+                return 0;
+            DateTime now = DateTime.Now;
+            var scoped = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking()
+                .Where(a => a.Status == ExamAttemptStatus.Doing && a.ExpiresAt <= now), currentUser);
+            if (scoped == null)
+                return 0;
+            var ids = await scoped.OrderBy(a => a.ExpiresAt).Select(a => a.Id).Take(50).ToListAsync();
+            int finalized = 0;
+            foreach (int id in ids)
+            {
+                try
+                {
+                    if (!await FinalizeExpiredAttemptAsync(id))
+                        continue;
+                }
+                catch (Exception)
+                {
+                    continue;
+                }
+                finalized++;
+                await CapturePracticeArtifactsSafeAsync(id);
+            }
+            return finalized;
+        }
+
+        private async Task<bool> FinalizeExpiredAttemptAsync(int attemptId)
+        {
+            using (var transaction = _db.Database.BeginTransaction())
+            {
+                await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", attemptId)
+                    .ToListAsync();
+                var attempt = await _db.ExamAttempts.FirstOrDefaultAsync(a => a.Id == attemptId);
+                if (attempt == null || attempt.Status != ExamAttemptStatus.Doing || !HasExpired(attempt, DateTime.Now))
+                    return false;
+                await _db.Entry(attempt).Collection(a => a.Answers).LoadAsync();
+                var examQuestions = await _db.ExamQuestions.Include(eq => eq.Question).AsNoTracking()
+                    .Where(eq => eq.ExamId == attempt.ExamId).ToListAsync();
+                await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, true, attempt.ExpiresAt);
+                transaction.Commit();
+                return true;
             }
         }
 
