@@ -11,6 +11,7 @@ namespace itexam_v2.Migrations
 
         public override void Down()
         {
+            Sql("UPDATE dbo.Users SET IsActive = 0 WHERE ActivationCodeHash IS NOT NULL");
             DropColumn("dbo.Users", "ActivationCodeHash");
         }
     }
