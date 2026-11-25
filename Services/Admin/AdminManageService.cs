@@ -644,6 +644,7 @@ namespace itexam_v2.Services.Admin
                 if (!string.IsNullOrWhiteSpace(model.Password))
                 {
                     user.PasswordHash = PasswordHasherHelper.HashPassword(model.Password.Trim());
+                    user.ActivationCodeHash = null;
                     user.SecurityStamp = Guid.NewGuid().ToString("N");
                 }
                 else if (roleChanged)
