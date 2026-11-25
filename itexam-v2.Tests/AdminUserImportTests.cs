@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
 using System.Web.Mvc;
@@ -99,6 +100,27 @@ namespace itexam_v2.Tests
                 var parsed = AdminUserImport.Parse(new MemoryStream(ms.ToArray()));
                 Assert.That(parsed.IsSuccess, Is.False);
                 Assert.That(parsed.Message, Does.Contain("không đúng mẫu"));
+            }
+        }
+
+        [Test]
+        public void HighlyCompressedWorkbooksAreRejectedBeforeLoading()
+        {
+            using (var ms = new MemoryStream())
+            {
+                using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, true))
+                using (var entry = zip.CreateEntry("xl/worksheets/sheet1.xml").Open())
+                {
+                    var chunk = new byte[1024 * 1024];
+                    for (long written = 0; written <= AdminUserImport.MaxUncompressedBytes; written += chunk.Length)
+                        entry.Write(chunk, 0, chunk.Length);
+                }
+                Assert.That(ms.Length, Is.LessThan(AdminUserImport.MaxFileBytes));
+
+                var parsed = AdminUserImport.Parse(new MemoryStream(ms.ToArray()));
+
+                Assert.That(parsed.IsSuccess, Is.False);
+                Assert.That(parsed.Message, Does.Contain("quá lớn"));
             }
         }
 

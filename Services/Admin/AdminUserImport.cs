@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -89,6 +90,7 @@ namespace itexam_v2.Services.Admin
     {
         public const int MaxRows = 1000;
         public const int MaxFileBytes = 2 * 1024 * 1024;
+        public const long MaxUncompressedBytes = 40L * 1024 * 1024;
         public const string DefaultPassword = "123456";
         public const string EmailDomain = "@itexam.online";
         public const string DataSheet = "DanhSach";
@@ -198,8 +200,41 @@ namespace itexam_v2.Services.Admin
             }
         }
 
+        private static long UncompressedSize(Stream stream)
+        {
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Read, true))
+            {
+                long total = 0;
+                foreach (var entry in zip.Entries)
+                {
+                    total += entry.Length;
+                    if (total > MaxUncompressedBytes) break;
+                }
+                return total;
+            }
+        }
+
         public static model_Result<List<AdminImportRow>> Parse(Stream stream)
         {
+            const string unreadable = "Không đọc được tệp. Vui lòng dùng tệp Excel .xlsx tải từ nút \"Tải tệp mẫu\".";
+            if (!stream.CanSeek)
+            {
+                var copy = new MemoryStream();
+                stream.CopyTo(copy);
+                stream = copy;
+            }
+            stream.Position = 0;
+            try
+            {
+                if (UncompressedSize(stream) > MaxUncompressedBytes)
+                    return model_Result<List<AdminImportRow>>.Fail("Tệp có dữ liệu quá lớn. Mỗi tệp tối đa " + MaxRows + " tài khoản.");
+            }
+            catch (Exception)
+            {
+                return model_Result<List<AdminImportRow>>.Fail(unreadable);
+            }
+            stream.Position = 0;
+
             XLWorkbook wb;
             try
             {
@@ -207,7 +242,7 @@ namespace itexam_v2.Services.Admin
             }
             catch (Exception)
             {
-                return model_Result<List<AdminImportRow>>.Fail("Không đọc được tệp. Vui lòng dùng tệp Excel .xlsx tải từ nút \"Tải tệp mẫu\".");
+                return model_Result<List<AdminImportRow>>.Fail(unreadable);
             }
 
             using (wb)
