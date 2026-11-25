@@ -234,6 +234,29 @@ namespace itexam_v2.Tests
             }
         }
 
+        [Test]
+        public async Task ExamCaptureLocksTheStudentBeforeReadingAndExportingTheFile()
+        {
+            var http = new FakeDriveHandler();
+            ExpectRoleUpdate(http, "reader");
+            http.Expect("GET", "/files/workspace", @"{""id"":""workspace"",""modifiedTime"":""2026-11-25T02:00:00Z""}",
+                query: "fields=id%2CmodifiedTime");
+            http.Expect("GET", "/files/workspace/export", "%PDF-exam", query: "mimeType=application%2Fpdf");
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                await provider.SetPracticeFileEditableAsync("workspace", "u:student", false);
+                Assert.That(await provider.GetPracticeFileModifiedUtcAsync("workspace"),
+                    Is.EqualTo(new DateTime(2026, 11, 25, 2, 0, 0, DateTimeKind.Utc)));
+                using (var stream = await provider.ExportPracticePdfAsync("workspace", usesPrivateStorage: true))
+                using (var reader = new StreamReader(stream))
+                {
+                    Assert.That(await reader.ReadToEndAsync(), Is.EqualTo("%PDF-exam"));
+                }
+                http.AssertDone();
+            }
+        }
+
         private static void ExpectRoleUpdate(FakeDriveHandler http, string role)
         {
             http.Expect("GET", "/files/workspace", PrivateFile("workspace"));
