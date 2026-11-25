@@ -1137,11 +1137,21 @@
         // =====================================================================
         // 3. HIỂN THỊ NGÂN HÀNG CÂU HỎI & CHỌN CÂU HỎI VÀO ĐỀ KIỂM TRA
         // =====================================================================
+        let bankRequest = null;
+        let editingExamSchoolId = null;
+        const $examSchool = $('#exam-school-id');
+
+        function currentExamSchool() {
+            return $('#exam-id').val() ? editingExamSchoolId : $examSchool.val();
+        }
+
         function loadBankFromServer() {
-            $.getJSON('@Url.Action("FilterQuestions", "TeacherExam")', {
+            if (bankRequest) bankRequest.abort();
+            bankRequest = $.getJSON('@Url.Action("FilterQuestions", "TeacherExam")', {
                 Grade: $('#filter-grade').val(),
                 QuestionType: $('#filter-type').val(),
-                Keyword: $('#filter-keyword').val()
+                Keyword: $('#filter-keyword').val(),
+                ExamSchoolId: currentExamSchool() || ''
             }, function (res) {
                 if (res && res.IsSuccess && Array.isArray(res.Data)) {
                     renderQuestionBankList(res.Data);
@@ -1198,6 +1208,8 @@
                 const $btnPick = $('<button type="button" class="btn btn-sm w-100"></button>')
                     .addClass(isPicked ? 'btn-success' : 'btn-outline-primary')
                     .text(isPicked ? 'Đã chọn' : '+ Chọn vào đề');
+                if ($examSchool.length && !currentExamSchool())
+                    $btnPick.prop('disabled', true).text('Chọn trường của đề trước');
 
                 $btnPick.on('click', function () {
                     if (pickedExamQuestions[q.Id]) {
@@ -1643,6 +1655,7 @@
 
                 const d = res.Data;
                 $('#exam-id').val(d.Id);
+                editingExamSchoolId = d.SchoolId;
                 $('#exam-school-field').addClass('d-none');
                 $('#exam-title').val(d.Title);
                 $('#exam-access-code').val(d.AccessCode || '');
@@ -1677,6 +1690,7 @@
                 }
                 $('#exam-use-matrix').prop('checked', hasMatrix);
                 renderSelectedExamQuestions();
+                $('#question-bank-list').empty();
                 loadBankFromServer();
 
                 $('#exam-builder-title').text('Chỉnh sửa Kỳ kiểm tra #' + d.Id);
@@ -1691,8 +1705,16 @@
             });
         }
 
+        $examSchool.on('change', function () {
+            Object.keys(pickedExamQuestions).forEach(function (k) { delete pickedExamQuestions[k]; });
+            renderSelectedExamQuestions();
+            $('#question-bank-list').empty();
+            loadBankFromServer();
+        });
+
         $('#btn-cancel-edit-exam').on('click', function () {
             $('#exam-id').val('');
+            editingExamSchoolId = null;
             $('#exam-school-id').val('');
             $('#exam-school-field').removeClass('d-none');
             $('#exam-title').val('');
@@ -1701,6 +1723,7 @@
             Object.keys(pickedExamQuestions).forEach(function (k) { delete pickedExamQuestions[k]; });
             $('#exam-use-matrix').prop('checked', false);
             renderSelectedExamQuestions();
+            $('#question-bank-list').empty();
             loadBankFromServer();
 
             $('#exam-builder-title').text('Thông tin chung Đề kiểm tra');

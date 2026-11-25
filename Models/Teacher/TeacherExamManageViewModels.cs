@@ -11,6 +11,7 @@ namespace itexam_v2.Models.Teacher
     /// </summary>
     public class QuestionFilterInputModel
     {
+        public int? ExamSchoolId { get; set; }
         public GradeLevel? Grade { get; set; }
         public QuestionType? QuestionType { get; set; }
         public QuestionDifficulty? Difficulty { get; set; }
@@ -171,6 +172,7 @@ namespace itexam_v2.Models.Teacher
     public class ExamDetailForEditViewModel
     {
         public int Id { get; set; }
+        public int? SchoolId { get; set; }
         public GradeLevel Grade { get; set; }
         public string Title { get; set; }
         public string Description { get; set; }

@@ -250,6 +250,9 @@ namespace itexam_v2.Services.Exams
 
             if (filter != null)
             {
+                if (filter.ExamSchoolId.HasValue)
+                    query = QuestionsForExamSchool(query, filter.ExamSchoolId);
+
                 if (filter.Grade.HasValue)
                 {
                     GradeLevel targetGrade = filter.Grade.Value;
@@ -461,10 +464,12 @@ namespace itexam_v2.Services.Exams
                 validQuestionQuery = validQuestionQuery.Where(q => q.SubjectId == subjectId);
             }
 
-            var validTypes = await validQuestionQuery.Select(q => q.QuestionType).ToListAsync();
-            if (validTypes.Count != pickedIds.Count)
+            var validQuestions = await validQuestionQuery.Select(q => new { q.Id, q.QuestionType }).ToListAsync();
+            var invalidIds = pickedIds.Except(validQuestions.Select(q => q.Id)).ToList();
+            if (invalidIds.Count > 0)
             {
-                return model_Result<int>.Fail("Một số câu hỏi được chọn không tồn tại hoặc nằm ngoài phạm vi trường/môn học của bạn.");
+                return model_Result<int>.Fail("Các câu hỏi sau không khả dụng hoặc ngoài phạm vi trường/môn học: #" +
+                    string.Join(", #", invalidIds) + ".");
             }
 
             if (!ExamQuestionMatrix.TryParse(model.QuestionMatrixJson, out var matrix))
@@ -473,7 +478,7 @@ namespace itexam_v2.Services.Exams
             string normalizedMatrix = null;
             if (matrix != null)
             {
-                var pool = validTypes.ToLookup(type => type);
+                var pool = validQuestions.ToLookup(q => q.QuestionType);
                 foreach (var entry in matrix)
                 {
                     int available = pool[entry.Key].Count();
@@ -705,6 +710,7 @@ namespace itexam_v2.Services.Exams
             var detailVm = new ExamDetailForEditViewModel
             {
                 Id = exam.Id,
+                SchoolId = exam.SchoolId,
                 Grade = exam.Grade,
                 Title = exam.Title,
                 Description = exam.Description,
