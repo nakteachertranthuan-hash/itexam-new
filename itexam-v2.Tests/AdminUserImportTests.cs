@@ -125,6 +125,24 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void ActivationCodesWorkbookKeepsUsernamesAsText()
+        {
+            var bytes = AdminUserImport.BuildActivationCodesWorkbook(new[]
+            {
+                new AdminImportRowResult { Username = "001234", FullName = "Nguyễn An", Role = "Học sinh", ClassOrSubject = "6A1", ActivationCode = "23456-78923" }
+            });
+
+            using (var wb = new XLWorkbook(new MemoryStream(bytes)))
+            {
+                var ws = wb.Worksheet(1);
+                Assert.That(ws.Cell(2, 1).DataType, Is.EqualTo(XLDataType.Text));
+                Assert.That(ws.Cell(2, 1).GetString(), Is.EqualTo("001234"));
+                Assert.That(ws.Cell(2, 1).Style.NumberFormat.Format, Is.EqualTo("@"));
+                Assert.That(ws.Cell(2, 5).GetString(), Is.EqualTo("23456-78923"));
+            }
+        }
+
+        [Test]
         public void RowLimitIsEnforced()
         {
             var rows = Enumerable.Range(1, AdminUserImport.MaxRows + 1)

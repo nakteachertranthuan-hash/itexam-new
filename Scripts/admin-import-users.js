@@ -5,7 +5,7 @@
         credentials: 'same-origin',
         headers: { 'X-Requested-With': 'XMLHttpRequest' }
     });
-    var lastCreated = [];
+    var lastCodesWorkbook = null;
     var previewedFile = null;
     var previewedDestination = null;
 
@@ -64,7 +64,7 @@
     function destinationKey() { return getSchoolId() + '|' + getSchoolYear(); }
 
     function resetState() {
-        lastCreated = [];
+        lastCodesWorkbook = null;
         previewedFile = null;
         previewedDestination = null;
         $('#btn-import-execute').prop('disabled', true);
@@ -113,8 +113,8 @@
                     renderRows(res.Data.Rows);
                     setSummary(res.Message, res.Data.ErrorRows ? 'text-danger fw-semibold' : 'text-success fw-semibold');
                     previewedFile = null;
-                    lastCreated = res.Data.Rows.filter(function (r) { return r.Status === 'created'; });
-                    $('#import-users-codes-box').toggleClass('d-none', lastCreated.length === 0);
+                    lastCodesWorkbook = res.Data.ActivationCodesXlsxBase64 || null;
+                    $('#import-users-codes-box').toggleClass('d-none', !lastCodesWorkbook);
                     if (typeof window.AdminManageRefreshAfterImport === 'function') window.AdminManageRefreshAfterImport();
                 },
                 error: function () { setSummary(''); fail('Không thể lưu danh sách. Vui lòng tải lại trang và kiểm tra bảng Tài khoản.'); $btn.prop('disabled', false); }
@@ -122,27 +122,15 @@
         });
     }
 
-    function csvCell(value) {
-        var s = value === null || value === undefined ? '' : String(value);
-        if (/^[=+\-@]/.test(s)) s = "'" + s;
-        return '"' + s.replace(/"/g, '""') + '"';
-    }
-
-    function csvTextCell(value) {
-        var s = value === null || value === undefined ? '' : String(value);
-        return /^[A-Za-z0-9_.\-]+$/.test(s) ? '"=""' + s + '"""' : csvCell(s);
-    }
-
     function downloadCodes() {
-        if (!lastCreated.length) return;
-        var lines = [['Tên đăng nhập', 'Họ và tên', 'Vai trò', 'Lớp / Mã môn', 'Mã kích hoạt'].map(csvCell).join(',')];
-        lastCreated.forEach(function (r) {
-            lines.push([csvTextCell(r.Username), csvCell(r.FullName), csvCell(r.Role), csvCell(r.ClassOrSubject), csvTextCell(r.ActivationCode)].join(','));
-        });
-        var blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+        if (!lastCodesWorkbook) return;
+        var binary = atob(lastCodesWorkbook);
+        var bytes = new Uint8Array(binary.length);
+        for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        var blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
         var a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
-        a.download = 'ma_kich_hoat_' + new Date().toISOString().slice(0, 10) + '.csv';
+        a.download = 'ma_kich_hoat_' + new Date().toISOString().slice(0, 10) + '.xlsx';
         document.body.appendChild(a);
         a.click();
         setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 0);

@@ -121,6 +121,10 @@ namespace itexam_v2.Services.Admin
                 }
             }
 
+            var created = vm.Rows.Where(r => r.Status == "created").ToList();
+            if (created.Count > 0)
+                vm.ActivationCodesXlsxBase64 = Convert.ToBase64String(AdminUserImport.BuildActivationCodesWorkbook(created));
+
             return model_Result<AdminImportResultViewModel>.Success(vm,
                 "Đã tạo " + vm.CreatedRows + " tài khoản, " + vm.ErrorRows + " dòng lỗi.");
         }

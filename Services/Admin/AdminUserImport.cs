@@ -48,6 +48,7 @@ namespace itexam_v2.Services.Admin
         public int ErrorRows { get; set; }
         public int CreatedRows { get; set; }
         public List<AdminImportRowResult> Rows { get; set; } = new List<AdminImportRowResult>();
+        public string ActivationCodesXlsxBase64 { get; set; }
     }
 
     public class AdminImportLookup
@@ -136,6 +137,36 @@ namespace itexam_v2.Services.Admin
             uint number = BitConverter.ToUInt32(bytes, 0) % 100000000u;
             string prefix = role == UserRole.Teacher ? "nak.gv." : "nak.hs.";
             return prefix + number.ToString("D8") + EmailDomain;
+        }
+
+        public static byte[] BuildActivationCodesWorkbook(IEnumerable<AdminImportRowResult> created)
+        {
+            using (var wb = new XLWorkbook())
+            {
+                var ws = wb.Worksheets.Add("MaKichHoat");
+                string[] headers = { "Tên đăng nhập", "Họ và tên", "Vai trò", "Lớp / Mã môn", "Mã kích hoạt" };
+                for (int c = 0; c < headers.Length; c++) ws.Cell(1, c + 1).SetValue(headers[c]);
+                ws.Row(1).Style.Font.Bold = true;
+                int r = 2;
+                foreach (var row in created)
+                {
+                    string[] values = { row.Username, row.FullName, row.Role, row.ClassOrSubject, row.ActivationCode };
+                    for (int c = 0; c < values.Length; c++)
+                    {
+                        var cell = ws.Cell(r, c + 1);
+                        cell.Style.NumberFormat.Format = "@";
+                        cell.SetValue(values[c] ?? string.Empty);
+                        cell.DataType = XLDataType.Text;
+                    }
+                    r++;
+                }
+                ws.Columns(1, headers.Length).Width = 22;
+                using (var ms = new MemoryStream())
+                {
+                    wb.SaveAs(ms);
+                    return ms.ToArray();
+                }
+            }
         }
 
         public static byte[] BuildTemplate(string schoolName, string schoolYear,
