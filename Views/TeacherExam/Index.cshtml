@@ -75,7 +75,7 @@
         {
             <details class="card card-body mb-4">
                 <summary>Gán trường cho đề cũ theo danh sách đã xác minh</summary>
-                <label class="form-label mt-3" for="exam-school-mapping">Dán CSV (examId,schoolId[,evidence note]), tối đa 200 dòng.</label>
+                <label class="form-label mt-3" for="exam-school-mapping">Dán CSV (examId,schoolId,evidenceNote), tối đa 200 dòng.</label>
                 <p class="small text-muted">Trường hiện tại của người tạo và học sinh chỉ là thông tin tham khảo, không chứng minh quyền sở hữu.</p>
                 <textarea id="exam-school-mapping" class="form-control mb-2" rows="4"></textarea>
                 <div>
@@ -586,7 +586,7 @@
             $.post('@Url.Action("ApplySchoolAssignment")', {
                 __RequestVerificationToken: getAntiForgeryToken(), token: token
             }).done(function (res) {
-                $mappingStatus.text(res.IsSuccess ? ('Đã gán trường cho ' + res.Data + ' đề.') : res.Message);
+                $mappingStatus.text(res.IsSuccess ? ('Đã gán trường cho ' + res.Data + ' đề. ' + res.Message) : res.Message);
             }).fail(function () {
                 $mappingStatus.text('Không nhận được xác nhận. Xem trước lại để kiểm tra trạng thái hiện tại.');
             }).always(function () { $('#preview-exam-schools').add($mapping).prop('disabled', false); });

@@ -37,6 +37,7 @@ namespace itexam_v2.Data
         // 4. Phân hệ Ngân hàng câu hỏi & Kiểm tra
         public DbSet<Question> Questions { get; set; }
         public DbSet<Exam> Exams { get; set; }
+        public DbSet<ExamSchoolAssignment> ExamSchoolAssignments { get; set; }
         public DbSet<ExamQuestion> ExamQuestions { get; set; }
         public DbSet<ExamAttempt> ExamAttempts { get; set; }
         public DbSet<ExamAttemptAnswer> ExamAttemptAnswers { get; set; }
@@ -62,6 +63,7 @@ namespace itexam_v2.Data
 
             modelBuilder.Configurations.Add(new QuestionConfiguration());
             modelBuilder.Configurations.Add(new ExamConfiguration());
+            modelBuilder.Configurations.Add(new ExamSchoolAssignmentConfiguration());
             modelBuilder.Configurations.Add(new ExamQuestionConfiguration());
             modelBuilder.Configurations.Add(new ExamAttemptConfiguration());
             modelBuilder.Configurations.Add(new ExamAttemptAnswerConfiguration());

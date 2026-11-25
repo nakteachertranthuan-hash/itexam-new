@@ -2,6 +2,15 @@
 -- Set afterExamId to the last examId from the previous page. Keep only independently
 -- verified rows and fill schoolId/evidenceNote before pasting into the review workflow.
 -- Current school membership is evidence only, never authorization to assign.
+-- Rollout gate (not paged): a nonzero count means stop before enabling isolation.
+-- ExpiresAt uses the application's local time, including its 30-second answer grace.
+SELECT COUNT_BIG(*) AS activeUnresolvedAttempts
+FROM dbo.Exams AS e
+JOIN dbo.ExamAttempts AS a ON a.ExamId = e.Id
+WHERE e.SchoolId IS NULL
+  AND a.Status = 1
+  AND a.ExpiresAt >= DATEADD(second, -30, GETDATE());
+
 WITH ExamPage AS (
     SELECT TOP (200) e.Id, e.SchoolId, e.CreatedByUserId
     FROM dbo.Exams AS e

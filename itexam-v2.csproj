@@ -240,6 +240,10 @@
     <Compile Include="Migrations\202611250234240_AddAttemptAnswerMaxScore.Designer.cs">
       <DependentUpon>202611250234240_AddAttemptAnswerMaxScore.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202611250449082_AddExamSchoolAssignmentAudit.cs" />
+    <Compile Include="Migrations\202611250449082_AddExamSchoolAssignmentAudit.Designer.cs">
+      <DependentUpon>202611250449082_AddExamSchoolAssignmentAudit.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\Configuration.cs" />
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -564,6 +568,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611250234240_AddAttemptAnswerMaxScore.resx">
       <DependentUpon>202611250234240_AddAttemptAnswerMaxScore.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611250449082_AddExamSchoolAssignmentAudit.resx">
+      <DependentUpon>202611250449082_AddExamSchoolAssignmentAudit.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

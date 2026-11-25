@@ -206,20 +206,20 @@ namespace itexam_v2.Services.Dashboard
 
             var lessonQuery = _db.Lessons.AsNoTracking().AsQueryable();
             var topicQuery = _db.PracticeTopics.AsNoTracking().AsQueryable();
-            var questionQuery = _db.Questions.AsNoTracking().Where(q => q.IsActive);
+            var questionQuery = TeacherExamManageService.QuestionsInBankScope(_db.Questions.AsNoTracking(), currentUser)
+                .Where(q => q.IsActive);
             var examQuery = AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), currentUser);
 
             if (adminSchoolId.HasValue)
             {
                 lessonQuery = lessonQuery.Where(l => l.SchoolId == null || l.SchoolId == adminSchoolId);
                 topicQuery = topicQuery.Where(t => t.SchoolId == null || t.SchoolId == adminSchoolId);
-                questionQuery = questionQuery.Where(q => q.SchoolId == null || q.SchoolId == adminSchoolId);
             }
             else if (!currentUser.IsAdmin)
             {
                 lessonQuery = lessonQuery.Where(l => l.SubjectId == teacherSubjectId && (l.SchoolId == null || l.SchoolId == teacherSchoolId));
                 topicQuery = topicQuery.Where(t => t.SubjectId == teacherSubjectId && (t.SchoolId == null || t.SchoolId == teacherSchoolId));
-                questionQuery = questionQuery.Where(q => q.SubjectId == teacherSubjectId && (q.SchoolId == null || q.SchoolId == teacherSchoolId));
+                questionQuery = questionQuery.Where(q => q.SubjectId == teacherSubjectId);
                 examQuery = examQuery.Where(e => e.SubjectId == teacherSubjectId);
             }
 

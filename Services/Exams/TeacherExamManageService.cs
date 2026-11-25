@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Entity;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -78,6 +77,7 @@ namespace itexam_v2.Services.Exams
             if (candidates.Count == 0)
                 return model_Result<int>.Fail("Không có dòng OK để áp dụng.");
 
+            var batchId = Guid.NewGuid();
             using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
             {
                 var current = candidates.Select(r => new ExamSchoolMappingRow
@@ -98,13 +98,27 @@ namespace itexam_v2.Services.Exams
                     if (changed != 1)
                         return model_Result<int>.Fail("Đề đã thay đổi. Chưa có đề nào được gán; hãy xem trước lại.");
                 }
+                _db.ExamSchoolAssignments.AddRange(BuildAssignmentAudit(current, batchId, session.Data.UserId, DateTime.UtcNow));
+                await _db.SaveChangesAsync();
                 transaction.Commit();
             }
 
-            Trace.TraceInformation("Exam school assignment: user={0}; utc={1:O}; mapping={2}",
-                session.Data.UserId, DateTime.UtcNow,
-                string.Join(",", candidates.Select(r => r.ExamId + ":" + r.SchoolId)));
-            return model_Result<int>.Success(candidates.Count);
+            return model_Result<int>.Success(candidates.Count, "Mã đợt gán: " + batchId);
+        }
+
+        internal static IEnumerable<ExamSchoolAssignment> BuildAssignmentAudit(
+            IEnumerable<ExamSchoolMappingRow> applied, Guid batchId, int actorId, DateTime appliedAtUtc)
+        {
+            return applied.Select(row => new ExamSchoolAssignment
+            {
+                BatchId = batchId,
+                AppliedByUserId = actorId,
+                AppliedAtUtc = appliedAtUtc,
+                ExamId = row.ExamId,
+                OldSchoolId = null,
+                NewSchoolId = row.SchoolId,
+                EvidenceNote = row.EvidenceNote
+            });
         }
 
         internal static bool MatchesReviewedAssignment(ExamSchoolMappingRow reviewed, ExamSchoolMappingRow current)
@@ -202,6 +216,11 @@ namespace itexam_v2.Services.Exams
                 row.Status = "Conflict";
                 row.Message = duplicate ? "Mã đề xuất hiện nhiều lần." : "Đề đã được gán trường.";
             }
+            else if (string.IsNullOrWhiteSpace(row.EvidenceNote) || row.EvidenceNote.Length > 500)
+            {
+                row.Status = "Invalid";
+                row.Message = "Cần ghi nguồn xác minh quyền sở hữu (tối đa 500 ký tự).";
+            }
             else
             {
                 row.Status = "OK";
@@ -213,22 +232,7 @@ namespace itexam_v2.Services.Exams
             QuestionFilterInputModel filter,
             UserSessionModel currentUser = null)
         {
-            IQueryable<Question> query = _db.Questions
-                .AsNoTracking()
-                .Where(q => q.IsActive);
-
-            var adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
-            if (adminSchoolId.HasValue)
-            {
-                query = query.Where(q => q.SchoolId == null || q.SchoolId == adminSchoolId);
-            }
-            else if (currentUser != null && !currentUser.IsAdmin)
-            {
-                int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
-                int? schoolId = currentUser.SchoolId;
-                query = query.Where(q => q.SubjectId == subjectId
-                                         && (q.SchoolId == null || q.SchoolId == schoolId));
-            }
+            var query = ManagedQuestions(currentUser).AsNoTracking().Where(q => q.IsActive);
 
             if (filter != null)
             {
@@ -317,7 +321,7 @@ namespace itexam_v2.Services.Exams
             Question entity;
             if (model.Id.HasValue && model.Id.Value > 0)
             {
-                entity = await _db.Questions.FirstOrDefaultAsync(q => q.Id == model.Id.Value && q.IsActive);
+                entity = await ManagedQuestions(currentUser).FirstOrDefaultAsync(q => q.Id == model.Id.Value && q.IsActive);
                 if (entity == null)
                 {
                     return model_Result<int>.Fail("Không tìm thấy câu hỏi cần cập nhật.");
@@ -356,6 +360,9 @@ namespace itexam_v2.Services.Exams
             }
             else
             {
+                if (!currentUser.SchoolId.HasValue && !AccessScopeService.IsSystemAdmin(currentUser))
+                    return model_Result<int>.Fail("Bạn cần được gán trường trước khi tạo câu hỏi.");
+
                 entity = new Question
                 {
                     Grade = model.Grade,
@@ -548,7 +555,25 @@ namespace itexam_v2.Services.Exams
 
         internal static IQueryable<Question> QuestionsForExamSchool(IQueryable<Question> questions, int? schoolId)
         {
-            return questions.Where(q => q.SchoolId == null || q.SchoolId == schoolId);
+            if (!schoolId.HasValue)
+                return questions.Where(q => false);
+            return questions.Where(q => q.SchoolId == schoolId);
+        }
+
+        private IQueryable<Question> ManagedQuestions(UserSessionModel user)
+        {
+            var questions = QuestionsInBankScope(_db.Questions, user);
+            if (user != null && user.IsTeacher)
+            {
+                int subjectId = _accessScope.GetEffectiveTeacherSubjectId(user);
+                return questions.Where(q => q.SubjectId == subjectId);
+            }
+            return questions;
+        }
+
+        internal static IQueryable<Question> QuestionsInBankScope(IQueryable<Question> questions, UserSessionModel user)
+        {
+            return AccessScopeService.IsSystemAdmin(user) ? questions : QuestionsForExamSchool(questions, user?.SchoolId);
         }
 
         private IQueryable<Exam> ManagedExams(UserSessionModel user)
@@ -801,7 +826,7 @@ namespace itexam_v2.Services.Exams
                 return model_Result<QuestionUpsertViewModel>.Fail("Mã câu hỏi không hợp lệ.");
             }
 
-            var question = await _db.Questions
+            var question = await ManagedQuestions(currentUser)
                 .AsNoTracking()
                 .Where(q => q.Id == questionId && q.IsActive)
                 .Select(q => new

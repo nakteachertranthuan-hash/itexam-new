@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
@@ -174,9 +175,9 @@ namespace itexam_v2.Tests
             Assert.That(TeacherExamManageService.GetNewExamSchool(user, requested), Is.EqualTo(expected));
         }
 
-        [TestCase(OwnSchool, new[] { 1, 2 })]
-        [TestCase(null, new[] { 1 })]
-        public void ExamQuestionsMustBeSharedOrFromTheExamSchool(int? schoolId, int[] expected)
+        [TestCase(OwnSchool, new[] { 2 })]
+        [TestCase(null, new int[0])]
+        public void ExamQuestionsMustBeExplicitlyOwnedByTheExamSchool(int? schoolId, int[] expected)
         {
             var questions = new[]
             {
@@ -184,6 +185,22 @@ namespace itexam_v2.Tests
                 new Question { Id = 3, SchoolId = OtherSchool }
             }.AsQueryable();
             Assert.That(TeacherExamManageService.QuestionsForExamSchool(questions, schoolId).Select(q => q.Id), Is.EqualTo(expected));
+        }
+
+        [TestCase(UserRole.Admin, null, new[] { 1, 2, 3 })]
+        [TestCase(UserRole.Admin, OwnSchool, new[] { 2 })]
+        [TestCase(UserRole.Teacher, OwnSchool, new[] { 2 })]
+        [TestCase(UserRole.Teacher, null, new int[0])]
+        public void OnlySystemAdminsCanReadUnownedQuestionsInTheBank(UserRole role, int? schoolId, int[] expected)
+        {
+            var viewer = new UserSessionModel { Role = role, SchoolId = schoolId };
+            var bank = new[]
+            {
+                new Question { Id = 1 }, new Question { Id = 2, SchoolId = OwnSchool },
+                new Question { Id = 3, SchoolId = OtherSchool }
+            };
+            Assert.That(TeacherExamManageService.QuestionsInBankScope(bank.AsQueryable(), viewer).Select(q => q.Id),
+                Is.EqualTo(expected));
         }
 
         [Test]
@@ -203,9 +220,40 @@ namespace itexam_v2.Tests
         [TestCase(false, true, false, false, "Invalid")]
         public void MappingClassifiesExplicitRows(bool examExists, bool schoolExists, bool schoolless, bool duplicate, string expected)
         {
-            var row = new ExamSchoolMappingRow { SchoolExists = schoolExists, ExamIsSchoolless = schoolless };
+            var row = new ExamSchoolMappingRow
+            {
+                SchoolExists = schoolExists, ExamIsSchoolless = schoolless, EvidenceNote = "Dated archive"
+            };
             TeacherExamManageService.ClassifySchoolAssignment(row, examExists, duplicate);
             Assert.That(row.Status, Is.EqualTo(expected));
+        }
+
+        [TestCase(null)]
+        [TestCase("   ")]
+        public void MappingRequiresAnEvidenceReference(string note)
+        {
+            var row = new ExamSchoolMappingRow { SchoolExists = true, ExamIsSchoolless = true, EvidenceNote = note };
+            TeacherExamManageService.ClassifySchoolAssignment(row, true, false);
+            Assert.That(row.Status, Is.EqualTo("Invalid"));
+        }
+
+        [Test]
+        public void AssignmentAuditPreservesEachMappingAndItsEvidence()
+        {
+            var rows = new[]
+            {
+                new ExamSchoolMappingRow { ExamId = 10, SchoolId = OwnSchool, EvidenceNote = "Dated register A" },
+                new ExamSchoolMappingRow { ExamId = 20, SchoolId = OtherSchool, EvidenceNote = "Dated register B" }
+            };
+            var time = new DateTime(2026, 11, 25, 4, 49, 0, DateTimeKind.Utc);
+            var batch = Guid.NewGuid();
+            var records = TeacherExamManageService.BuildAssignmentAudit(rows, batch, 42, time).ToList();
+
+            Assert.That(records.Select(x => x.ExamId), Is.EqualTo(new[] { 10, 20 }));
+            Assert.That(records.Select(x => x.NewSchoolId), Is.EqualTo(new[] { OwnSchool, OtherSchool }));
+            Assert.That(records.Select(x => x.EvidenceNote), Is.EqualTo(rows.Select(x => x.EvidenceNote)));
+            Assert.That(records.All(x => x.OldSchoolId == null && x.BatchId == batch &&
+                x.AppliedByUserId == 42 && x.AppliedAtUtc == time), Is.True);
         }
 
         [Test]
