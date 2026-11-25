@@ -361,13 +361,22 @@ namespace itexam_v2.Services.Auth
                 return model_Result<bool>.Fail(invalid);
             }
 
-            var user = await _db.Users.FirstOrDefaultAsync(u => u.Username.ToLower() == username);
+            var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Username.ToLower() == username);
+            string pendingCodeHash = user?.ActivationCodeHash;
             if (!AccountActivation.TryActivate(user, model.ActivationCode, model.NewPassword))
             {
                 return model_Result<bool>.Fail(invalid);
             }
 
-            await _db.SaveChangesAsync();
+            // Chỉ request đầu tiên khớp mã còn hiệu lực được ghi; request đồng thời dùng lại mã sẽ cập nhật 0 dòng.
+            int changed = await _db.Database.ExecuteSqlCommandAsync(
+                "UPDATE dbo.Users SET PasswordHash = @p0, ActivationCodeHash = NULL, SecurityStamp = @p1, UpdatedAt = @p2 " +
+                "WHERE Id = @p3 AND ActivationCodeHash = @p4 AND IsActive = 1",
+                user.PasswordHash, user.SecurityStamp, user.UpdatedAt, user.Id, pendingCodeHash);
+            if (changed != 1)
+            {
+                return model_Result<bool>.Fail(invalid);
+            }
             return model_Result<bool>.Success(true, "Kích hoạt thành công! Hãy đăng nhập bằng tên đăng nhập và mật khẩu mới.");
         }
 
