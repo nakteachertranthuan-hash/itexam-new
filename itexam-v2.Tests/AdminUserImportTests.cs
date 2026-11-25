@@ -17,6 +17,27 @@ namespace itexam_v2.Tests
     [TestFixture]
     public class AdminUserImportTests
     {
+        [TestCase(1, 1, true)]
+        [TestCase(1, 2, false)]
+        [TestCase(1, null, false)]
+        [TestCase(null, 2, true)]
+        public void EmailConflictOnlyConfirmedWithinTheAdminsSchool(int? adminSchool, int? conflictSchool, bool confirmed)
+        {
+            var admin = new UserSessionModel { Role = UserRole.Admin, SchoolId = adminSchool };
+
+            string message = AdminManageService.EmailConflictMessage("x@synthetic.test", conflictSchool, admin);
+
+            if (confirmed)
+            {
+                Assert.That(message, Does.Contain("x@synthetic.test"));
+            }
+            else
+            {
+                Assert.That(message, Is.EqualTo(AdminManageService.UnusableEmailMessage));
+                Assert.That(message, Does.Not.Contain("x@synthetic.test"));
+            }
+        }
+
         [Test]
         public void TemplateHasTheDataHeaderAndListsTheSchoolsClassesAndSubjects()
         {

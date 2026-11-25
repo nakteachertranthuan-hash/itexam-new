@@ -610,11 +610,6 @@ namespace itexam_v2.Services.Admin
             string username = model.Username.Trim();
             string fullName = model.FullName.Trim();
             string email = string.IsNullOrWhiteSpace(model.Email) ? null : model.Email.Trim();
-            int currentId = model.Id ?? 0;
-            if (email != null && await _db.Users.AnyAsync(u => u.Email == email && u.Id != currentId))
-            {
-                return model_Result<int>.Fail($"Email \"{email}\" đã được dùng cho tài khoản khác.");
-            }
 
             if (model.Id.HasValue && model.Id.Value > 0)
             {
@@ -634,6 +629,12 @@ namespace itexam_v2.Services.Admin
                 if (duplicateUser)
                 {
                     return model_Result<int>.Fail($"Tên đăng nhập \"{username}\" đã tồn tại.");
+                }
+
+                string editEmailError = await CheckEmailAsync(email, editId, currentUser);
+                if (editEmailError != null)
+                {
+                    return model_Result<int>.Fail(editEmailError);
                 }
 
                 bool roleChanged = user.Role != model.Role;
@@ -672,6 +673,12 @@ namespace itexam_v2.Services.Admin
                 return model_Result<int>.Fail($"Tên đăng nhập \"{username}\" đã tồn tại.");
             }
 
+            string newEmailError = await CheckEmailAsync(email, 0, currentUser);
+            if (newEmailError != null)
+            {
+                return model_Result<int>.Fail(newEmailError);
+            }
+
             if (email == null)
             {
                 email = await GenerateUnusedEmailAsync(model.Role);
@@ -699,6 +706,26 @@ namespace itexam_v2.Services.Admin
             _db.Users.Add(newUser);
             await _db.SaveChangesAsync();
             return model_Result<int>.Success(newUser.Id, $"Đã tạo tài khoản \"{username}\" thành công!");
+        }
+
+        public const string UnusableEmailMessage = "Email không hợp lệ hoặc không dùng được, vui lòng nhập email khác.";
+
+        public static string EmailConflictMessage(string email, int? conflictingSchoolId, UserSessionModel currentUser)
+        {
+            bool conflictInScope = !currentUser.SchoolId.HasValue || conflictingSchoolId == currentUser.SchoolId;
+            return conflictInScope ? $"Email \"{email}\" đã được dùng cho tài khoản khác." : UnusableEmailMessage;
+        }
+
+        private async Task<string> CheckEmailAsync(string email, int excludeUserId, UserSessionModel currentUser)
+        {
+            if (email == null) return null;
+            if (email.IndexOf('@') <= 0) return UnusableEmailMessage;
+
+            var conflict = await _db.Users
+                .Where(u => u.Email == email && u.Id != excludeUserId)
+                .Select(u => new { u.SchoolId })
+                .FirstOrDefaultAsync();
+            return conflict == null ? null : EmailConflictMessage(email, conflict.SchoolId, currentUser);
         }
 
         private async Task<string> GenerateUnusedEmailAsync(UserRole role)
