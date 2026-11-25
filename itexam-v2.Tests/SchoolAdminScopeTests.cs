@@ -187,6 +187,24 @@ namespace itexam_v2.Tests
             Assert.That(TeacherExamManageService.QuestionsForExamSchool(questions, schoolId).Select(q => q.Id), Is.EqualTo(expected));
         }
 
+        [Test]
+        public void ExistingSchoollessQuestionCanStayButAnotherCannotBeAdded()
+        {
+            var questions = new[]
+            {
+                new Question { Id = 1 }, new Question { Id = 2 },
+                new Question { Id = 3, SchoolId = OwnSchool }
+            }.AsQueryable();
+            var savedIds = new[] { 1 };
+            var newlyAdded = TeacherExamManageService.NewExamQuestionIds(new[] { 1, 2, 3 }, savedIds);
+            var allowedAdditions = TeacherExamManageService.QuestionsForExamSchool(questions, OwnSchool)
+                .Where(q => newlyAdded.Contains(q.Id)).Select(q => q.Id);
+
+            Assert.That(TeacherExamManageService.NewExamQuestionIds(new[] { 1 }, savedIds), Is.Empty);
+            Assert.That(newlyAdded, Is.EqualTo(new[] { 2, 3 }));
+            Assert.That(allowedAdditions, Is.EqualTo(new[] { 3 }));
+        }
+
         [TestCase(UserRole.Admin, null, new[] { 1, 2, 3 })]
         [TestCase(UserRole.Admin, OwnSchool, new[] { 2 })]
         [TestCase(UserRole.Teacher, OwnSchool, new[] { 2 })]

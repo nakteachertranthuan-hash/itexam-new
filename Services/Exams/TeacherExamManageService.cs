@@ -514,9 +514,12 @@ namespace itexam_v2.Services.Exams
                 .ToList();
 
             var pickedIds = distinctPicked.Select(x => x.QuestionId).ToList();
+            var existingLinks = examEntity?.ExamQuestions.ToDictionary(q => q.QuestionId) ??
+                new Dictionary<int, ExamQuestion>();
+            var newIds = NewExamQuestionIds(pickedIds, existingLinks.Keys);
 
             var validQuestionQuery = QuestionsForExamSchool(_db.Questions.AsNoTracking(), targetSchoolId)
-                .Where(q => pickedIds.Contains(q.Id) && q.IsActive);
+                .Where(q => newIds.Contains(q.Id) && q.IsActive);
             if (currentUser.IsTeacher)
             {
                 int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
@@ -524,7 +527,7 @@ namespace itexam_v2.Services.Exams
             }
 
             var validQuestions = await validQuestionQuery.Select(q => new { q.Id, q.QuestionType }).ToListAsync();
-            var invalidIds = pickedIds.Except(validQuestions.Select(q => q.Id)).ToList();
+            var invalidIds = newIds.Except(validQuestions.Select(q => q.Id)).ToList();
             if (invalidIds.Count > 0)
             {
                 return model_Result<int>.Fail("Các câu hỏi sau không khả dụng hoặc ngoài phạm vi trường/môn học: #" +
@@ -537,7 +540,9 @@ namespace itexam_v2.Services.Exams
             string normalizedMatrix = null;
             if (matrix != null)
             {
-                var pool = validQuestions.ToLookup(q => q.QuestionType);
+                var retainedTypes = pickedIds.Where(id => existingLinks.ContainsKey(id) && existingLinks[id].Question.IsActive)
+                    .Select(id => existingLinks[id].Question.QuestionType);
+                var pool = validQuestions.Select(q => q.QuestionType).Concat(retainedTypes).ToLookup(type => type);
                 foreach (var entry in matrix)
                 {
                     int available = pool[entry.Key].Count();
@@ -553,10 +558,15 @@ namespace itexam_v2.Services.Exams
                 {
                     if (examEntity != null)
                     {
-                        if (!targetSchoolId.HasValue && (await _db.Database.SqlQuery<int>(
-                            "SELECT Id FROM dbo.Exams WITH (UPDLOCK) WHERE Id = @p0 AND SchoolId IS NULL",
-                            examEntity.Id).ToListAsync()).Count == 0)
+                        var currentSchool = await _db.Database.SqlQuery<int?>(
+                            "SELECT SchoolId FROM dbo.Exams WITH (UPDLOCK) WHERE Id = @p0", examEntity.Id).ToListAsync();
+                        if (currentSchool.Count != 1 || currentSchool[0] != targetSchoolId)
                             return model_Result<int>.Fail("Trường của đề đã thay đổi. Vui lòng tải lại đề trước khi lưu.");
+
+                        var currentIds = await _db.ExamQuestions.AsNoTracking().Where(q => q.ExamId == examEntity.Id)
+                            .Select(q => q.QuestionId).ToListAsync();
+                        if (!new HashSet<int>(currentIds).SetEquals(existingLinks.Keys))
+                            return model_Result<int>.Fail("Kho câu hỏi của đề đã thay đổi. Vui lòng tải lại đề trước khi lưu.");
 
                         examEntity.AccessCode = string.IsNullOrWhiteSpace(model.AccessCode) ? null : model.AccessCode.Trim();
                         examEntity.QuestionMatrixJson = normalizedMatrix;
@@ -569,8 +579,8 @@ namespace itexam_v2.Services.Exams
                         examEntity.ShuffleOptions = model.ShuffleOptions;
                         examEntity.IsPublished = model.IsPublished;
 
-                        _db.ExamQuestions.RemoveRange(examEntity.ExamQuestions);
-                        await _db.SaveChangesAsync();
+                        var retainedIds = new HashSet<int>(pickedIds);
+                        _db.ExamQuestions.RemoveRange(existingLinks.Values.Where(q => !retainedIds.Contains(q.QuestionId)));
                     }
                     else
                     {
@@ -598,13 +608,13 @@ namespace itexam_v2.Services.Exams
                     int orderIdx = 1;
                     foreach (var item in distinctPicked)
                     {
-                        _db.ExamQuestions.Add(new ExamQuestion
+                        if (!existingLinks.TryGetValue(item.QuestionId, out var link))
                         {
-                            ExamId = examEntity.Id,
-                            QuestionId = item.QuestionId,
-                            Score = item.Score > 0 ? item.Score : 1.0m,
-                            OrderIndex = item.OrderIndex > 0 ? item.OrderIndex : orderIdx++
-                        });
+                            link = new ExamQuestion { ExamId = examEntity.Id, QuestionId = item.QuestionId };
+                            _db.ExamQuestions.Add(link);
+                        }
+                        link.Score = item.Score > 0 ? item.Score : 1.0m;
+                        link.OrderIndex = item.OrderIndex > 0 ? item.OrderIndex : orderIdx++;
                     }
 
                     await _db.SaveChangesAsync();
@@ -618,6 +628,11 @@ namespace itexam_v2.Services.Exams
                     return model_Result<int>.Fail($"Lỗi hệ thống khi lưu đề kiểm tra: {ex.Message}");
                 }
             }
+        }
+
+        internal static List<int> NewExamQuestionIds(IEnumerable<int> pickedIds, IEnumerable<int> savedIds)
+        {
+            return pickedIds.Except(savedIds).ToList();
         }
 
         internal static bool CanReplaceExamPool(UserSessionModel currentUser, IEnumerable<ExamQuestion> examQuestions)
