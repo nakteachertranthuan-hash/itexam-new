@@ -204,6 +204,7 @@
                                         <option value="4">4. Điền từ vào chỗ trống (Kéo thả vào {{1}}, {{2}})</option>
                                         <option value="5">5. Ghép nối cặp giá trị (Cột A - Cột B)</option>
                                         <option value="6" disabled>6. Sắp xếp thứ tự</option>
+                                        <option value="7">7. Bài thực hành (Google Docs, Sheets, Slides, draw.io)</option>
                                     </select>
                                 </div>
 
@@ -260,6 +261,7 @@
                                             <option value="4">Điền từ kéo thả</option>
                                             <option value="5">Ghép nối cột A - B</option>
                                             <option value="6" disabled>Sắp xếp thứ tự</option>
+                                            <option value="7">Bài thực hành</option>
                                         </select>
                                     </div>
                                     <div class="col-md-3">
@@ -518,8 +520,10 @@
             MultipleChoice: 2,
             TrueFalseCluster: 3,
             FillInBlankDragDrop: 4,
-            Matching: 5
+            Matching: 5,
+            CloudPractice: 7
         };
+        const PracticeAppLabels = { 1: 'Google Docs', 2: 'Google Sheets', 3: 'Google Slides', 4: 'draw.io (vẽ sơ đồ, nộp ảnh PNG)' };
 
         const DifficultyLabels = {
             1: "Nhận biết",
@@ -539,7 +543,8 @@
             2: "Nhiều lựa chọn đúng",
             3: "Đúng / Sai (4 nhận định)",
             4: "Điền từ kéo thả",
-            5: "Ghép nối cột A - B"
+            5: "Ghép nối cột A - B",
+            7: "Thực hành (Docs/Sheets/Slides/draw.io)"
         };
 
         // Lưu danh sách câu hỏi được chọn vào đề: questionId -> { id, contentHtml, typeName, grade, score }
@@ -620,6 +625,25 @@
         function renderDynamicBuilder(qType, prefillOptions, prefillAnswerKey) {
             const $box = $('#dynamic-options-builder');
             $box.empty();
+
+            if (qType === QuestionType.CloudPractice) {
+                const opts = prefillOptions || {};
+                const $app = $('<select id="practice-app-type" class="form-select form-select-sm"></select>');
+                Object.keys(PracticeAppLabels).forEach(function (k) { $app.append($('<option></option>').val(k).text(PracticeAppLabels[k])); });
+                $app.val(String(opts.appType || 1));
+                const $template = $('<input type="text" id="practice-template-id" class="form-control form-control-sm" placeholder="Mã tệp mẫu Google Drive (không bắt buộc)" />')
+                    .val(opts.templateFileId || '');
+                const $rubric = $('<textarea id="practice-rubric" rows="3" maxlength="4000" class="form-control form-control-sm" placeholder="Tiêu chí chấm cho giáo viên (học sinh không thấy)"></textarea>')
+                    .val((prefillAnswerKey && prefillAnswerKey.rubric) || '');
+                function syncTemplate() { $template.prop('disabled', $app.val() === '4'); }
+                $app.on('change', syncTemplate);
+                syncTemplate();
+                $box.append($('<label class="form-label small fw-bold">Ứng dụng thực hành</label>'), $app,
+                    $('<label class="form-label small fw-bold mt-2">Tệp mẫu</label>'), $template,
+                    $('<label class="form-label small fw-bold mt-2">Tiêu chí chấm</label>'), $rubric,
+                    $('<div class="small text-muted mt-2"></div>').text('Câu thực hành do giáo viên chấm tay. Đề có câu thực hành phải gồm đúng 7 điểm câu tự chấm và 3 điểm thực hành.'));
+                return;
+            }
 
             // -----------------------------------------------------------------
             // LOẠI 1 & 2: MỘT LỰA CHỌN / NHIỀU LỰA CHỌN (4 - 6 PHƯƠNG ÁN)
@@ -927,6 +951,15 @@
                 return {
                     optionsJson: JSON.stringify({ blankKeys: blankKeys, wordBank: wordBank }),
                     answerKeyJson: JSON.stringify({ filledBlanks: filledBlanks })
+                };
+            }
+
+            if (qType === QuestionType.CloudPractice) {
+                const appType = parseInt($('#practice-app-type').val(), 10) || 1;
+                const templateId = appType === 4 ? '' : ($('#practice-template-id').val() || '').trim();
+                return {
+                    optionsJson: JSON.stringify({ appType: appType, templateFileId: templateId || null }),
+                    answerKeyJson: JSON.stringify({ rubric: ($('#practice-rubric').val() || '').trim() })
                 };
             }
 
@@ -1296,6 +1329,18 @@
             });
 
             $('#exam-total-score').text(totalScore.toFixed(2));
+            let autoScore = 0, practiceScore = 0;
+            keys.forEach(function (qId) {
+                const item = pickedExamQuestions[qId];
+                const score = parseFloat(item.score || 0);
+                if (item.questionType === QuestionType.CloudPractice) practiceScore += score; else autoScore += score;
+            });
+            if (practiceScore > 0) {
+                const ok = Math.abs(autoScore - 7) < 0.001 && Math.abs(practiceScore - 3) < 0.001;
+                $container.append($('<div class="small fw-semibold mt-2"></div>').addClass(ok ? 'text-success' : 'text-danger')
+                    .text('Tự chấm: ' + autoScore.toFixed(2) + '/7 đ • Thực hành: ' + practiceScore.toFixed(2) + '/3 đ' +
+                        (ok ? '' : ' — đề có bài thực hành phải đúng 7 + 3 điểm (khi không dùng ma trận)')));
+            }
             renderExamMatrixBuilder();
         }
 
