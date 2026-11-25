@@ -504,7 +504,7 @@
 
     async function openBulkCreateClassesModal() {
         const grades = [6, 7, 8, 9];
-        const $form = $('<div class="text-start small"></div>');
+        const $form = $('<div class="text-start small" style="margin:5px;"></div>');
         const $nameFields = $('<div class="row g-2 mb-3"></div>').appendTo($form);
         const $year = $('<input type="text" class="form-control form-control-sm" maxlength="20">').val(getSchoolYear());
         const $prefix = $('<input type="text" class="form-control form-control-sm text-uppercase" maxlength="48">').val('A');
@@ -518,7 +518,7 @@
             return $count;
         });
         const $addTh = $('<input type="checkbox" class="form-check-input me-2">');
-        $form.append($('<label class="d-block"></label>').append($addTh, 'Tự động thêm TH1 và TH2 cho mỗi khối có số lượng lớn hơn 0'));
+        $form.append($('<label class="d-block small"></label>').append($addTh, 'Tự động thêm <b>TH1</b> và <b>TH2</b> cho mỗi khối có số lượng lớn hơn 0'));
         const { value } = await Swal.fire({
             title: 'Tạo lớp học hàng loạt', width: 560, html: $form[0],
             focusConfirm: false, showCancelButton: true, confirmButtonText: 'Bắt đầu tạo lớp', cancelButtonText: 'Hủy',

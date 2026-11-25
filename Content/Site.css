@@ -17,6 +17,10 @@ main {
 main .nav{
     position:unset;
 }
+
+.btn[class*="btn-outline-"] {
+    border: 0 !important;
+}
 /*************************************
     Biểu mẫu đăng ký / đăng nhập
 *************************************/
@@ -242,4 +246,166 @@ form#register {
     form#register::-webkit-scrollbar {
         display: none;
     }
-/*****               Kết thúc Biểu mẫu đăng ký / đăng nhập                      ****/
+/*****
+    Kết thúc Biểu mẫu đăng ký / đăng nhập                      
+****/
+
+/* =========================================================
+   KHUNG MODAL CHUNG CHO BOOTSTRAP & SWEETALERT2
+   (Viền đổi màu theo :root + Vết cắt thẳng góc trên trái)
+   ========================================================= */
+
+.modal-content,
+.swal2-popup {
+    --cut-size: 36px; /* Độ lớn vết cắt góc trên bên trái */
+    --border-width: 3px; /* Độ dày đường viền */
+
+    position: relative !important;
+    isolation: isolate;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important; /* Để lộ lớp viền ::before bên dưới */
+    overflow: hidden;
+    /* Vết cắt thẳng góc trên bên trái */
+    clip-path: polygon( var(--cut-size) 0, 100% 0, 100% 100%, 0 100%, 0 var(--cut-size) );
+}
+
+    /* Lớp 1 (::before): ĐƯỜNG VIỀN ĐỔI MÀU */
+    .modal-content::before,
+    .swal2-popup::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -2;
+        pointer-events: none;
+        /* Dùng background-image và KHÔNG dùng !important để animation chạy mượt */
+        background-image: linear-gradient( 120deg, var(--blue-soft), var(--green-soft), var(--honey-light), var(--amber), var(--blue-soft) );
+        background-size: 300% 300%;
+        animation: modalBorderShift 4s ease infinite;
+    }
+
+    /* Lớp 2 (::after): NỀN TRẮNG BÊN TRONG */
+    .modal-content::after,
+    .swal2-popup::after {
+        content: "";
+        position: absolute;
+        inset: var(--border-width);
+        z-index: -1;
+        pointer-events: none;
+        background-color: var(--white);
+        /* Cắt khớp chuẩn độ dày viền ở góc 45 độ */
+        clip-path: polygon( calc(var(--cut-size) - var(--border-width) * 0.586) 0, 100% 0, 100% 100%, 0 100%, 0 calc(var(--cut-size) - var(--border-width) * 0.586) );
+    }
+
+/* Hiệu ứng chạy màu viền */
+@keyframes modalBorderShift {
+    0% {
+        background-position: 0% 50%;
+    }
+
+    50% {
+        background-position: 100% 50%;
+    }
+
+    100% {
+        background-position: 0% 50%;
+    }
+}
+
+/* --- Tinh chỉnh riêng cho Bootstrap Modal --- */
+.modal-dialog {
+    filter: drop-shadow(0 16px 36px rgba(15, 23, 42, 0.2));
+}
+
+.modal-content {
+    padding: var(--border-width) !important;
+}
+
+.modal-header {
+    border-bottom: 1px solid var(--honey-glow) !important;
+    border-radius: 0 !important;
+    padding: 20px 24px 16px 36px; /* Đẩy chữ sang phải một chút để thoáng hơn */
+    /* Cắt góc trên bên trái của header khớp với khung nền trắng bên trong */
+    clip-path: polygon( calc(var(--cut-size) - var(--border-width) * 0.586) 0, 100% 0, 100% 100%, 0 100%, 0 calc(var(--cut-size) - var(--border-width) * 0.586) );
+}
+
+.modal-title {
+    font-family: var(--font-display);
+    font-weight: 800;
+    color: var(--dark-soft);
+}
+
+.modal-body {
+    font-family: var(--font-body);
+    color: var(--brown);
+    padding: 20px 24px;
+}
+
+.modal-footer {
+    border-top: 1px solid var(--honey-glow) !important;
+    padding: 16px 24px;
+}
+
+/* --- Tinh chỉnh riêng cho SweetAlert2 --- */
+.swal2-popup {
+    padding: 28px 24px 24px !important;
+    font-family: var(--font-body) !important;
+    color: var(--brown) !important;
+}
+
+.swal2-title {
+    font-family: var(--font-display) !important;
+    color: var(--dark-soft) !important;
+    font-weight: 800 !important;
+}
+
+.swal2-html-container {
+    color: var(--brown) !important;
+}
+/* =========================================================
+   ĐỒNG BỘ VỊ TRÍ & KÍCH THƯỚC NÚT BẤM (MODAL & SWAL)
+   ========================================================= */
+
+/* 1. Căn vị trí khu vực nút bấm của Modal & Swal giống nhau (căn phải) */
+.modal-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+}
+
+.swal2-actions {
+    width: 100% !important;
+    margin: 24px 0 0 0 !important;
+    padding: 16px 0 0 0 !important;
+    border-top: 1px solid var(--honey-glow);
+    display: flex !important;
+    align-items: center !important;
+    gap: 10px !important;
+    /* Đảo thứ tự để nút Hủy nằm trái, nút Xác nhận nằm sát phải giống Modal */
+    flex-direction: row-reverse !important;
+    justify-content: flex-start !important;
+}
+
+    /* 2. Đồng bộ độ rộng, chiều cao và kiểu chữ cho tất cả nút trong Modal & Swal */
+    .modal-footer .btn,
+    .swal2-actions button.swal2-styled {
+        min-width: 115px !important;
+        height: 42px !important;
+        padding: 0 22px !important;
+        margin: 0 !important;
+        font-family: var(--font-display) !important;
+        font-size: 0.95rem !important;
+        font-weight: 700 !important;
+        line-height: 1 !important;
+        border-radius: var(--radius-full) !important;
+        box-shadow: none !important;
+        transition: transform 0.25s var(--bounce), filter 0.2s ease !important;
+    }
+
+    .modal-footer .btn {
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+    }
