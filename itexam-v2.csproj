@@ -214,6 +214,7 @@
       <DependentUpon>Global.asax</DependentUpon>
     </Compile>
     <Compile Include="Helpers\Encryption.cs" />
+    <Compile Include="Helpers\Security\AccountActivation.cs" />
     <Compile Include="Helpers\Security\PasswordHasherHelper.cs" />
     <Compile Include="Helpers\Session\SessionHelper.cs" />
     <Compile Include="Migrations\202611130411486_InitialItExamV2Schema.cs" />
@@ -247,6 +248,10 @@
     <Compile Include="Migrations\202611250800000_AddExamPracticeArtifacts.cs" />
     <Compile Include="Migrations\202611250800000_AddExamPracticeArtifacts.Designer.cs">
       <DependentUpon>202611250800000_AddExamPracticeArtifacts.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Migrations\202611251700000_AddUserActivationCode.cs" />
+    <Compile Include="Migrations\202611251700000_AddUserActivationCode.Designer.cs">
+      <DependentUpon>202611251700000_AddUserActivationCode.cs</DependentUpon>
     </Compile>
     <Compile Include="Migrations\Configuration.cs" />
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
@@ -507,6 +512,7 @@
     <Content Include="Views\Home\Contact.cshtml" />
     <Content Include="Views\Home\Index.cshtml" />
     <Content Include="Views\Auth\Login.cshtml" />
+    <Content Include="Views\Account\Activate.cshtml" />
     <Content Include="Views\Account\Login.cshtml" />
     <Content Include="Views\Account\CompleteProfile.cshtml" />
     <Content Include="Views\Exam\TakeExam.cshtml" />
@@ -578,6 +584,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611250800000_AddExamPracticeArtifacts.resx">
       <DependentUpon>202611250800000_AddExamPracticeArtifacts.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611251700000_AddUserActivationCode.resx">
+      <DependentUpon>202611251700000_AddUserActivationCode.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

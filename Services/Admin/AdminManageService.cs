@@ -786,6 +786,7 @@ namespace itexam_v2.Services.Admin
             }
 
             user.PasswordHash = PasswordHasherHelper.HashPassword(newPassword.Trim());
+            user.ActivationCodeHash = null;
             user.SecurityStamp = Guid.NewGuid().ToString("N");
             user.UpdatedAt = DateTime.Now;
             await _db.SaveChangesAsync();

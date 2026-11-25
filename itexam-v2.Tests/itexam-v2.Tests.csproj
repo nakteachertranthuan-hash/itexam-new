@@ -41,6 +41,7 @@
     <Compile Include="ExamPracticeTests.cs" />
     <Compile Include="OrderingQuestionTests.cs" />
     <Compile Include="PracticeDriveTests.cs" />
+    <Compile Include="AccountActivationTests.cs" />
     <Compile Include="SchoolAdminScopeTests.cs" />
     <Compile Include="Program.cs" />
     <None Include="packages.config" />
