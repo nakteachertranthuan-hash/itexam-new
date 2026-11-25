@@ -698,17 +698,20 @@ namespace itexam_v2.Services.Exams
         {
             return _db.ExamPracticeArtifacts.AsNoTracking()
                 .Where(a => a.AttemptId == attemptId)
-                .Select(a => new ExamPracticeArtifactSummary
-                {
-                    QuestionId = a.QuestionId,
-                    AppType = a.AppType,
-                    HasDriveFile = a.CloudFileId != null,
-                    HasContent = a.Content != null,
-                    ContentType = a.ContentType,
-                    CapturedAt = a.CapturedAt,
-                    CaptureError = a.CaptureError
-                });
+                .Select(ArtifactSummary);
         }
+
+        internal static readonly System.Linq.Expressions.Expression<Func<ExamPracticeArtifact, ExamPracticeArtifactSummary>> ArtifactSummary =
+            a => new ExamPracticeArtifactSummary
+            {
+                QuestionId = a.QuestionId,
+                AppType = a.AppType,
+                HasDriveFile = a.CloudFileId != null,
+                HasContent = a.Content != null,
+                ContentType = a.ContentType,
+                CapturedAt = a.CapturedAt,
+                CaptureError = a.CaptureError
+            };
 
         /// <summary>
         /// Chỉ chốt hộ khi đã qua cả thời gian ân hạn mạng, để bài nộp đúng giờ còn đang gửi không bị bỏ đáp án.

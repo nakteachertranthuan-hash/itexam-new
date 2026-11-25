@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -15,6 +15,7 @@ using itexam_v2.Common.Models;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
+using itexam_v2.Services.Exams;
 using itexam_v2.Services.Practices;
 using NUnit.Framework;
 
@@ -237,24 +238,85 @@ namespace itexam_v2.Tests
         [Test]
         public async Task ExamCaptureLocksTheStudentBeforeReadingAndExportingTheFile()
         {
+            DateTime cutoff = DateTime.Now;
             var http = new FakeDriveHandler();
             ExpectRoleUpdate(http, "reader");
-            http.Expect("GET", "/files/workspace", @"{""id"":""workspace"",""modifiedTime"":""2026-11-25T02:00:00Z""}",
-                query: "fields=id%2CmodifiedTime");
+            http.Expect("GET", "/files/workspace", ModifiedFile(cutoff.AddMinutes(-1)), query: "fields=id%2CmodifiedTime");
             http.Expect("GET", "/files/workspace/export", "%PDF-exam", query: "mimeType=application%2Fpdf");
+            var artifact = ExamArtifact();
+
             using (var drive = NewDrive(http))
+                await ExamPracticeService.CaptureArtifactAsync(new GoogleDriveStorageProvider(() => drive), artifact, cutoff);
+
+            http.AssertDone();
+            Assert.That(artifact.CaptureError, Is.Null);
+            Assert.That(artifact.CapturedAt, Is.Not.Null);
+            Assert.That(System.Text.Encoding.ASCII.GetString(artifact.Content), Is.EqualTo("%PDF-exam"));
+            var summary = ExamWorkflowService.ArtifactSummary.Compile()(artifact);
+            Assert.That(summary.BlocksGrading, Is.False);
+            Assert.That(ExamPracticeRules.ValidatePracticeGrade(PracticeAnswer(), summary, 2m), Is.Null);
+        }
+
+        [Test]
+        public async Task ExamCaptureKeepsGradingPendingWhenTheLockFails()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace",
+                @"{""id"":""workspace"",""mimeType"":""application/vnd.google-apps.document"",""ownedByMe"":false,""writersCanShare"":false}");
+            var artifact = ExamArtifact();
+
+            using (var drive = NewDrive(http))
+                await ExamPracticeService.CaptureArtifactAsync(new GoogleDriveStorageProvider(() => drive), artifact, DateTime.Now);
+
+            http.AssertDone();
+            Assert.That(artifact.CaptureError, Does.StartWith("Không thu được bài làm"));
+            Assert.That(artifact.CapturedAt, Is.Null);
+            Assert.That(artifact.Content, Is.Null);
+            var summary = ExamWorkflowService.ArtifactSummary.Compile()(artifact);
+            Assert.That(summary.BlocksGrading, Is.True);
+            foreach (decimal score in new[] { 0m, 3m })
+                Assert.That(ExamPracticeRules.ValidatePracticeGrade(PracticeAnswer(), summary, score),
+                    Is.EqualTo(ExamPracticeRules.NoVerifiedCopyMessage));
+        }
+
+        [Test]
+        public async Task ExamCaptureKeepsGradingPendingForAnEditAfterTheCutoff()
+        {
+            DateTime cutoff = DateTime.Now.AddMinutes(-10);
+            var http = new FakeDriveHandler();
+            ExpectRoleUpdate(http, "reader");
+            http.Expect("GET", "/files/workspace", ModifiedFile(cutoff.AddMinutes(5)), query: "fields=id%2CmodifiedTime");
+            http.Expect("GET", "/files/workspace/export", "%PDF-late", query: "mimeType=application%2Fpdf");
+            var artifact = ExamArtifact();
+
+            using (var drive = NewDrive(http))
+                await ExamPracticeService.CaptureArtifactAsync(new GoogleDriveStorageProvider(() => drive), artifact, cutoff);
+
+            http.AssertDone();
+            Assert.That(artifact.CaptureError, Does.StartWith("Tệp bị sửa lúc"));
+            var summary = ExamWorkflowService.ArtifactSummary.Compile()(artifact);
+            Assert.That(ExamPracticeRules.ValidatePracticeGrade(PracticeAnswer(), summary, 0m),
+                Is.EqualTo(ExamPracticeRules.NoVerifiedCopyMessage));
+        }
+
+        private static ExamPracticeArtifact ExamArtifact()
+        {
+            return new ExamPracticeArtifact
             {
-                var provider = new GoogleDriveStorageProvider(() => drive);
-                await provider.SetPracticeFileEditableAsync("workspace", "u:student", false);
-                Assert.That(await provider.GetPracticeFileModifiedUtcAsync("workspace"),
-                    Is.EqualTo(new DateTime(2026, 11, 25, 2, 0, 0, DateTimeKind.Utc)));
-                using (var stream = await provider.ExportPracticePdfAsync("workspace", usesPrivateStorage: true))
-                using (var reader = new StreamReader(stream))
-                {
-                    Assert.That(await reader.ReadToEndAsync(), Is.EqualTo("%PDF-exam"));
-                }
-                http.AssertDone();
-            }
+                AttemptId = 5, QuestionId = 9, SchoolId = 1, StudentId = 3,
+                AppType = WorkspaceAppType.GoogleDocs, CloudFileId = "workspace", PermissionId = "u:student"
+            };
+        }
+
+        private static ExamAttemptAnswer PracticeAnswer()
+        {
+            return new ExamAttemptAnswer { RequiresManualGrading = true, MaxScoreAtStart = 3m };
+        }
+
+        private static string ModifiedFile(DateTime local)
+        {
+            return @"{""id"":""workspace"",""modifiedTime"":""" +
+                   local.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture) + @"""}";
         }
 
         private static void ExpectRoleUpdate(FakeDriveHandler http, string role)

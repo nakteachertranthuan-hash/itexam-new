@@ -162,29 +162,34 @@ namespace itexam_v2.Services.Exams
                 .ToListAsync();
             foreach (var artifact in pending)
             {
-                try
-                {
-                    await _storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
-                    // Đọc thời điểm sửa cuối sau khi đã khóa quyền sửa, nên mọi lần sửa muộn (kể cả trước một lần thu lại) đều bị phát hiện.
-                    string lateEdit = ExamPracticeRules.LateEditError(
-                        await _storage.GetPracticeFileModifiedUtcAsync(artifact.CloudFileId), cutoff);
-                    using (var pdf = await _storage.ExportPracticePdfAsync(artifact.CloudFileId, usesPrivateStorage: true))
-                    using (var buffer = new MemoryStream())
-                    {
-                        await pdf.CopyToAsync(buffer);
-                        artifact.Content = buffer.ToArray();
-                    }
-                    artifact.ContentType = "application/pdf";
-                    artifact.CapturedAt = DateTime.Now;
-                    artifact.CaptureError = lateEdit;
-                }
-                catch (Exception ex)
-                {
-                    artifact.CaptureError = ExamPracticeRules.Truncate("Không thu được bài làm: " + ex.Message, 500);
-                }
-                artifact.UpdatedAt = DateTime.Now;
+                await CaptureArtifactAsync(_storage, artifact, cutoff);
                 await _db.SaveChangesAsync();
             }
+        }
+
+        internal static async Task CaptureArtifactAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact, DateTime cutoff)
+        {
+            try
+            {
+                await storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
+                // Đọc thời điểm sửa cuối sau khi đã khóa quyền sửa, nên mọi lần sửa muộn (kể cả trước một lần thu lại) đều bị phát hiện.
+                string lateEdit = ExamPracticeRules.LateEditError(
+                    await storage.GetPracticeFileModifiedUtcAsync(artifact.CloudFileId), cutoff);
+                using (var pdf = await storage.ExportPracticePdfAsync(artifact.CloudFileId, usesPrivateStorage: true))
+                using (var buffer = new MemoryStream())
+                {
+                    await pdf.CopyToAsync(buffer);
+                    artifact.Content = buffer.ToArray();
+                }
+                artifact.ContentType = "application/pdf";
+                artifact.CapturedAt = DateTime.Now;
+                artifact.CaptureError = lateEdit;
+            }
+            catch (Exception ex)
+            {
+                artifact.CaptureError = ExamPracticeRules.Truncate("Không thu được bài làm: " + ex.Message, 500);
+            }
+            artifact.UpdatedAt = DateTime.Now;
         }
 
         private sealed class OpenPracticeContext
