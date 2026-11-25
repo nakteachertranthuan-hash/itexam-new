@@ -670,7 +670,7 @@
                     $drawFrame[0].contentWindow.postMessage(JSON.stringify(message), drawIoOrigin);
             }
             const $exportPng = $('<button type="button" class="btn btn-outline-success btn-sm ms-2 d-none">Tải ảnh PNG về máy</button>')
-                .on('click', function () { postToDrawIo({ action: 'export', format: 'png', spinKey: 'export' }); });
+                .on('click', function () { postToDrawIo({ action: 'export', format: 'png', currentPage: true, spinKey: 'export' }); });
             if (isDrawIo) {
                 $open.after($exportPng);
                 window.addEventListener('message', function (evt) {
