@@ -505,11 +505,19 @@ namespace itexam_v2.Services.Exams
                 !SameJson(existing.AnswerKeyJson, model.AnswerKeyJson);
         }
 
+        private static JToken ParseJsonVerbatim(string json)
+        {
+            using (var reader = new JsonTextReader(new StringReader(json ?? "null")) { DateParseHandling = DateParseHandling.None })
+            {
+                return JToken.ReadFrom(reader);
+            }
+        }
+
         private static bool SameJson(string left, string right)
         {
             try
             {
-                return JToken.DeepEquals(JToken.Parse(left ?? "null"), JToken.Parse(right ?? "null"));
+                return JToken.DeepEquals(ParseJsonVerbatim(left), ParseJsonVerbatim(right));
             }
             catch (JsonException)
             {

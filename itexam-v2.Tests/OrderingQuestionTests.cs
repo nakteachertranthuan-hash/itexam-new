@@ -177,6 +177,35 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void RewordingATimestampStepCountsAsAGradingChange()
+        {
+            string Steps(string first) => JsonConvert.SerializeObject(new OrderingOptionsPayload
+            {
+                Items = new List<OrderingItem>
+                {
+                    new OrderingItem { Id = "a", Content = first },
+                    new OrderingItem { Id = "b", Content = "Bước b" },
+                    new OrderingItem { Id = "c", Content = "Bước c" }
+                }
+            });
+            var question = new Question
+            {
+                QuestionType = QuestionType.Ordering,
+                ScoringRule = QuestionScoringRule.PartialEqual,
+                OptionsJson = Steps("2026-11-25T08:00:00+07:00"),
+                AnswerKeyJson = Order("a", "b", "c")
+            };
+            var edit = new QuestionUpsertViewModel
+            {
+                QuestionType = QuestionType.Ordering,
+                ScoringRule = QuestionScoringRule.PartialEqual,
+                OptionsJson = Steps("2026-11-25T01:00:00Z"),
+                AnswerKeyJson = Order("a", "b", "c")
+            };
+            Assert.That(TeacherExamManageService.ChangesOrderingGradingDefinition(question, edit), Is.True);
+        }
+
+        [Test]
         public void EditGuardLeavesOtherQuestionTypesUnchanged()
         {
             var single = new Question
