@@ -74,8 +74,14 @@ namespace itexam_v2.Controllers
         [CustomAuth(UserRole.Teacher, UserRole.Admin)]
         public async Task<ActionResult> Manage()
         {
-            var allLessons = await _db.Lessons
-                .AsNoTracking()
+            var lessons = _db.Lessons.AsNoTracking().AsQueryable();
+            var adminSchoolId = AccessScopeService.GetSchoolAdminId(_sessionHelper.GetCurrentSession());
+            if (adminSchoolId.HasValue)
+            {
+                lessons = lessons.Where(l => l.SchoolId == null || l.SchoolId == adminSchoolId);
+            }
+
+            var allLessons = await lessons
                 .OrderBy(l => l.Grade)
                 .ThenBy(l => l.OrderIndex)
                 .ToListAsync();

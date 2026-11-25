@@ -52,7 +52,12 @@ namespace itexam_v2.Services.Exams
                 .AsNoTracking()
                 .Where(q => q.IsActive);
 
-            if (currentUser != null && !currentUser.IsAdmin)
+            var adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
+            if (adminSchoolId.HasValue)
+            {
+                query = query.Where(q => q.SchoolId == null || q.SchoolId == adminSchoolId);
+            }
+            else if (currentUser != null && !currentUser.IsAdmin)
             {
                 int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
                 int? schoolId = currentUser.SchoolId;
@@ -154,7 +159,7 @@ namespace itexam_v2.Services.Exams
                     return model_Result<int>.Fail("Không tìm thấy câu hỏi cần cập nhật.");
                 }
 
-                if (!_accessScope.CanAccessTeachingMaterial(currentUser, entity.SchoolId, entity.SubjectId))
+                if (!_accessScope.CanModifyTeachingMaterial(currentUser, entity.SchoolId, entity.SubjectId))
                 {
                     return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa câu hỏi thuộc trường hoặc môn học khác.");
                 }
@@ -198,7 +203,7 @@ namespace itexam_v2.Services.Exams
                     AnswerKeyJson = model.AnswerKeyJson.Trim(),
                     ExplanationHtml = model.ExplanationHtml?.Trim(),
                     IsActive = true,
-                    SchoolId = currentUser.IsAdmin ? (int?)null : currentUser.SchoolId,
+                    SchoolId = currentUser.SchoolId,
                     SubjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser),
                     CreatedByUserId = currentUser.UserId,
                     CreatedAt = DateTime.Now
@@ -240,7 +245,12 @@ namespace itexam_v2.Services.Exams
                 .AsNoTracking()
                 .Where(q => pickedIds.Contains(q.Id) && q.IsActive);
 
-            if (!currentUser.IsAdmin)
+            var adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
+            if (adminSchoolId.HasValue)
+            {
+                validQuestionQuery = validQuestionQuery.Where(q => q.SchoolId == null || q.SchoolId == adminSchoolId);
+            }
+            else if (!currentUser.IsAdmin)
             {
                 int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
                 int? schoolId = currentUser.SchoolId;
@@ -286,7 +296,7 @@ namespace itexam_v2.Services.Exams
                             return model_Result<int>.Fail("Không tìm thấy đề kiểm tra cần chỉnh sửa.");
                         }
 
-                        if (!_accessScope.CanAccessTeachingMaterial(currentUser, examEntity.SchoolId, examEntity.SubjectId))
+                        if (!_accessScope.CanModifyTeachingMaterial(currentUser, examEntity.SchoolId, examEntity.SubjectId))
                         {
                             return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa đề kiểm tra thuộc trường hoặc môn học khác.");
                         }
@@ -319,7 +329,7 @@ namespace itexam_v2.Services.Exams
                             ShuffleQuestions = model.ShuffleQuestions,
                             ShuffleOptions = model.ShuffleOptions,
                             IsPublished = model.IsPublished,
-                            SchoolId = currentUser.IsAdmin ? (int?)null : currentUser.SchoolId,
+                            SchoolId = currentUser.SchoolId,
                             SubjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser),
                             CreatedByUserId = currentUser.UserId,
                             CreatedAt = DateTime.Now
@@ -359,7 +369,12 @@ namespace itexam_v2.Services.Exams
         {
             IQueryable<Exam> query = _db.Exams.AsNoTracking();
 
-            if (currentUser != null && !currentUser.IsAdmin)
+            var adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
+            if (adminSchoolId.HasValue)
+            {
+                query = query.Where(e => e.SchoolId == null || e.SchoolId == adminSchoolId);
+            }
+            else if (currentUser != null && !currentUser.IsAdmin)
             {
                 int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
                 int? schoolId = currentUser.SchoolId;
@@ -401,11 +416,14 @@ namespace itexam_v2.Services.Exams
                     e.DurationMinutes,
                     e.MaxAttempts,
                     e.IsPublished,
-                    QuestionCount = e.ExamQuestions.Count(),
-                    ActiveTypes = e.ExamQuestions.Where(eq => e.QuestionMatrixJson != null && eq.Question.IsActive)
+                    QuestionCount = e.ExamQuestions.Count(eq => !adminSchoolId.HasValue || eq.Question.SchoolId == null || eq.Question.SchoolId == adminSchoolId),
+                    ActiveTypes = e.ExamQuestions.Where(eq => e.QuestionMatrixJson != null && eq.Question.IsActive &&
+                            (!adminSchoolId.HasValue || eq.Question.SchoolId == null || eq.Question.SchoolId == adminSchoolId))
                         .Select(eq => eq.Question.QuestionType),
-                    TotalScore = e.ExamQuestions.Select(eq => (decimal?)eq.Score).Sum() ?? 0m,
-                    AttemptCount = e.ExamAttempts.Count(),
+                    TotalScore = e.ExamQuestions
+                        .Where(eq => !adminSchoolId.HasValue || eq.Question.SchoolId == null || eq.Question.SchoolId == adminSchoolId)
+                        .Select(eq => (decimal?)eq.Score).Sum() ?? 0m,
+                    AttemptCount = e.ExamAttempts.Count(a => !adminSchoolId.HasValue || a.Student.SchoolId == adminSchoolId),
                     e.CreatedAt
                 })
                 .ToListAsync();
@@ -469,7 +487,7 @@ namespace itexam_v2.Services.Exams
                 ShuffleOptions = exam.ShuffleOptions,
                 IsPublished = exam.IsPublished,
                 Questions = exam.ExamQuestions
-                    .Where(eq => eq.Question != null)
+                    .Where(eq => eq.Question != null && AccessScopeService.CanSchoolAdminReadMaterial(currentUser, eq.Question.SchoolId))
                     .OrderBy(eq => eq.OrderIndex)
                     .Select(eq => new ExamQuestionDetailPickItem
                     {
@@ -507,7 +525,7 @@ namespace itexam_v2.Services.Exams
                 return model_Result<bool>.Fail("Không tìm thấy kỳ kiểm tra.");
             }
 
-            if (!_accessScope.CanAccessTeachingMaterial(currentUser, exam.SchoolId, exam.SubjectId))
+            if (!_accessScope.CanModifyTeachingMaterial(currentUser, exam.SchoolId, exam.SubjectId))
             {
                 return model_Result<bool>.Fail("Bạn không có quyền bật/tắt kỳ kiểm tra thuộc trường hoặc môn học khác.");
             }
@@ -548,7 +566,7 @@ namespace itexam_v2.Services.Exams
                 return model_Result<string>.Fail("Không tìm thấy kỳ kiểm tra.");
             }
 
-            if (!_accessScope.CanAccessTeachingMaterial(currentUser, exam.SchoolId, exam.SubjectId))
+            if (!_accessScope.CanModifyTeachingMaterial(currentUser, exam.SchoolId, exam.SubjectId))
             {
                 return model_Result<string>.Fail("Bạn không có quyền cập nhật mã kỳ kiểm tra thuộc trường hoặc môn học khác.");
             }

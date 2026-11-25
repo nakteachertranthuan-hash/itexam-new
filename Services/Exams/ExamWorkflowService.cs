@@ -378,12 +378,17 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamAttemptResultViewModel>.Fail("Bạn không có quyền xem kết quả bài kiểm tra này.");
             }
 
+            if (!AccessScopeService.CanSchoolAdminReadMaterial(currentUser, attempt.Exam?.SchoolId))
+            {
+                return model_Result<ExamAttemptResultViewModel>.Fail("Bạn không có quyền xem kết quả bài kiểm tra này.");
+            }
+
             if (!CanReviewAttempt(attempt.Status))
             {
                 return model_Result<ExamAttemptResultViewModel>.Fail("Chỉ có thể xem kết quả sau khi nộp bài.");
             }
 
-            return model_Result<ExamAttemptResultViewModel>.Success(BuildAttemptResult(attempt));
+            return model_Result<ExamAttemptResultViewModel>.Success(BuildAttemptResult(attempt, currentUser));
         }
 
         #region --- Các hàm xử lý nội bộ ---
@@ -393,16 +398,20 @@ namespace itexam_v2.Services.Exams
             return status == ExamAttemptStatus.Submitted || status == ExamAttemptStatus.TimeoutSubmitted;
         }
 
-        internal static ExamAttemptResultViewModel BuildAttemptResult(ExamAttempt attempt)
+        internal static ExamAttemptResultViewModel BuildAttemptResult(ExamAttempt attempt, UserSessionModel currentUser = null)
         {
-            var answers = attempt.Answers.OrderBy(a => a.Id).ToList();
+            var answers = attempt.Answers
+                .Where(a => AccessScopeService.CanSchoolAdminReadMaterial(currentUser, a.Question?.SchoolId))
+                .OrderBy(a => a.Id)
+                .ToList();
             var result = new ExamAttemptResultViewModel
             {
                 AttemptId = attempt.Id,
                 ExamId = attempt.ExamId,
                 ExamTitle = attempt.Exam?.Title,
                 StudentFullName = attempt.Student?.FullName,
-                ClassName = attempt.Student?.SchoolClass?.ClassName,
+                ClassName = AccessScopeService.CanSchoolAdminReadMaterial(currentUser, attempt.Student?.SchoolClass?.SchoolId)
+                    ? attempt.Student?.SchoolClass?.ClassName : null,
                 AttemptNumber = attempt.AttemptNumber,
                 StartTime = attempt.StartTime,
                 SubmitTime = attempt.SubmitTime ?? DateTime.Now,

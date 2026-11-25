@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
+using itexam_v2.Models.Entities;
 
 namespace itexam_v2.Services.Auth
 {
@@ -14,7 +15,7 @@ namespace itexam_v2.Services.Auth
     public interface IAccessScopeService
     {
         /// <summary>
-        /// Trả về null nếu là Admin (không giới hạn lớp).
+        /// Trả về null nếu là Admin hệ thống (không giới hạn lớp).
         /// Trả về danh sách ClassId được phân công (IsActive = true) nếu là Giáo viên.
         /// Trả về danh sách rỗng nếu không có quyền hoặc chưa được phân công lớp nào.
         /// </summary>
@@ -35,6 +36,8 @@ namespace itexam_v2.Services.Auth
         /// Quy tắc: Giáo viên dùng chung toàn bộ học liệu cùng Trường (hoặc dùng chung toàn hệ thống) và cùng Môn học.
         /// </summary>
         bool CanAccessTeachingMaterial(UserSessionModel currentUser, int? resourceSchoolId, int resourceSubjectId);
+
+        bool CanModifyTeachingMaterial(UserSessionModel currentUser, int? resourceSchoolId, int resourceSubjectId);
 
         /// <summary>
         /// Kiểm tra Học sinh có quyền xem học liệu/đề kiểm tra đang mở hay không.
@@ -57,6 +60,45 @@ namespace itexam_v2.Services.Auth
             _db = db;
         }
 
+        internal static int? GetSchoolAdminId(UserSessionModel user)
+        {
+            return user != null && user.IsAdmin ? user.SchoolId : null;
+        }
+
+        internal static bool CanSchoolAdminReadMaterial(UserSessionModel user, int? resourceSchoolId)
+        {
+            int? schoolId = GetSchoolAdminId(user);
+            return !schoolId.HasValue || !resourceSchoolId.HasValue || resourceSchoolId == schoolId;
+        }
+
+        internal static bool CanSchoolAdminModifyMaterial(UserSessionModel user, int? resourceSchoolId)
+        {
+            int? schoolId = GetSchoolAdminId(user);
+            return !schoolId.HasValue || resourceSchoolId == schoolId;
+        }
+
+        internal static IQueryable<SchoolClass> ClassesInSchool(IQueryable<SchoolClass> classes, int schoolId)
+        {
+            return classes.Where(c => c.SchoolId == schoolId);
+        }
+
+        internal static IQueryable<AppUser> UsersInSchool(IQueryable<AppUser> users, int schoolId)
+        {
+            return users.Where(u => u.SchoolId == schoolId);
+        }
+
+        internal static IQueryable<ExamAttempt> ExamAttemptsInSchool(IQueryable<ExamAttempt> attempts, int schoolId)
+        {
+            return attempts.Where(a => a.Student.SchoolId == schoolId &&
+                                       (a.Exam.SchoolId == null || a.Exam.SchoolId == schoolId));
+        }
+
+        internal static IQueryable<StudentPractice> StudentPracticesInSchool(IQueryable<StudentPractice> practices, int schoolId)
+        {
+            return practices.Where(p => p.Student.SchoolId == schoolId &&
+                                        (p.Topic.SchoolId == null || p.Topic.SchoolId == schoolId));
+        }
+
         public async Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser)
         {
             if (currentUser == null)
@@ -66,8 +108,11 @@ namespace itexam_v2.Services.Auth
 
             if (currentUser.IsAdmin)
             {
-                // Null đại diện cho toàn quyền trên mọi lớp học
-                return null;
+                if (!currentUser.SchoolId.HasValue) return null;
+
+                return await ClassesInSchool(_db.Classes.AsNoTracking(), currentUser.SchoolId.Value)
+                    .Select(c => c.Id)
+                    .ToListAsync();
             }
 
             if (!currentUser.IsTeacher)
@@ -105,7 +150,9 @@ namespace itexam_v2.Services.Auth
 
             if (currentUser.IsAdmin)
             {
-                return true;
+                return !currentUser.SchoolId.HasValue ||
+                    await ClassesInSchool(_db.Classes.AsNoTracking(), currentUser.SchoolId.Value)
+                        .AnyAsync(c => c.Id == classId);
             }
 
             if (!currentUser.IsTeacher)
@@ -141,7 +188,9 @@ namespace itexam_v2.Services.Auth
 
             if (currentUser.IsAdmin)
             {
-                return true;
+                return !currentUser.SchoolId.HasValue ||
+                    await UsersInSchool(_db.Users.AsNoTracking(), currentUser.SchoolId.Value)
+                        .AnyAsync(u => u.Id == studentId && u.Role == UserRole.Student);
             }
 
             // Học sinh chỉ được truy cập dữ liệu của chính mình
@@ -183,7 +232,7 @@ namespace itexam_v2.Services.Auth
 
             if (currentUser.IsAdmin)
             {
-                return true;
+                return CanSchoolAdminReadMaterial(currentUser, resourceSchoolId);
             }
 
             if (!currentUser.IsTeacher)
@@ -197,6 +246,12 @@ namespace itexam_v2.Services.Auth
                                  || (currentUser.SchoolId.HasValue && resourceSchoolId.Value == currentUser.SchoolId.Value);
 
             return subjectMatched && schoolMatched;
+        }
+
+        public bool CanModifyTeachingMaterial(UserSessionModel currentUser, int? resourceSchoolId, int resourceSubjectId)
+        {
+            return CanSchoolAdminModifyMaterial(currentUser, resourceSchoolId) &&
+                CanAccessTeachingMaterial(currentUser, resourceSchoolId, resourceSubjectId);
         }
 
         public bool CanStudentAccessMaterial(

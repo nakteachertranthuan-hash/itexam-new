@@ -25,6 +25,7 @@
     </ProjectReference>
     <Compile Include="AdminDeletionTests.cs" />
     <Compile Include="ExamMatrixTests.cs" />
+    <Compile Include="SchoolAdminScopeTests.cs" />
     <Compile Include="Program.cs" />
     <None Include="packages.config" />
   </ItemGroup>

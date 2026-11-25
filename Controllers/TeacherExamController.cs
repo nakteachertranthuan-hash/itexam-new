@@ -36,7 +36,12 @@ namespace itexam_v2.Controllers
             var currentUser = _sessionHelper.GetCurrentSession();
             var examQuery = _db.Exams.AsNoTracking().AsQueryable();
 
-            if (currentUser != null && !currentUser.IsAdmin)
+            var adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
+            if (adminSchoolId.HasValue)
+            {
+                examQuery = examQuery.Where(e => e.SchoolId == null || e.SchoolId == adminSchoolId);
+            }
+            else if (currentUser != null && !currentUser.IsAdmin)
             {
                 int subjectId = (currentUser.SubjectId.HasValue && currentUser.SubjectId.Value > 0)
                     ? currentUser.SubjectId.Value
@@ -56,8 +61,8 @@ namespace itexam_v2.Controllers
                     e.DurationMinutes,
                     e.MaxAttempts,
                     e.IsPublished,
-                    QuestionCount = e.ExamQuestions.Count(),
-                    AttemptCount = e.ExamAttempts.Count()
+                    QuestionCount = e.ExamQuestions.Count(eq => !adminSchoolId.HasValue || eq.Question.SchoolId == null || eq.Question.SchoolId == adminSchoolId),
+                    AttemptCount = e.ExamAttempts.Count(a => !adminSchoolId.HasValue || a.Student.SchoolId == adminSchoolId)
                 })
                 .ToListAsync();
 

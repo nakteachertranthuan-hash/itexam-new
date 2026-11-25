@@ -166,6 +166,14 @@ namespace itexam_v2.Services.Practices
             }
         }
 
+        private IQueryable<StudentPractice> GetAccessiblePracticeQuery(UserSessionModel currentUser)
+        {
+            var schoolId = AccessScopeService.GetSchoolAdminId(currentUser);
+            return schoolId.HasValue
+                ? AccessScopeService.StudentPracticesInSchool(_db.StudentPractices, schoolId.Value)
+                : _db.StudentPractices;
+        }
+
         public async Task<model_Result<bool>> CloseAndDowngradePracticeAsync(int practiceId, UserSessionModel currentUser, bool markAsSubmitted = true)
         {
             if (currentUser == null)
@@ -175,7 +183,7 @@ namespace itexam_v2.Services.Practices
 
             try
             {
-                var practice = await _db.StudentPractices.FirstOrDefaultAsync(p => p.Id == practiceId);
+                var practice = await GetAccessiblePracticeQuery(currentUser).FirstOrDefaultAsync(p => p.Id == practiceId);
                 if (practice == null)
                 {
                     return model_Result<bool>.Fail("Không tìm thấy bài thực hành.");
@@ -221,7 +229,7 @@ namespace itexam_v2.Services.Practices
                 return model_Result<StudentPractice>.SessionFail(SessionVerifyStatus.SessionExpired, "Vui lòng đăng nhập.");
             }
 
-            var practice = await _db.StudentPractices
+            var practice = await GetAccessiblePracticeQuery(currentUser)
                 .Include(p => p.Student)
                 .Include(p => p.Topic)
                 .AsNoTracking()
@@ -295,7 +303,7 @@ namespace itexam_v2.Services.Practices
                 return model_Result<object>.Fail("Lời nhận xét không được vượt quá 1000 ký tự.");
             }
 
-            var practice = await _db.StudentPractices.FirstOrDefaultAsync(p => p.Id == practiceId);
+            var practice = await GetAccessiblePracticeQuery(currentUser).FirstOrDefaultAsync(p => p.Id == practiceId);
             if (practice == null)
             {
                 return model_Result<object>.Fail("Không tìm thấy bài thực hành của học sinh.");
@@ -349,7 +357,12 @@ namespace itexam_v2.Services.Practices
         {
             IQueryable<PracticeTopic> query = _db.PracticeTopics.AsNoTracking();
 
-            if (currentUser != null && !currentUser.IsAdmin)
+            var adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
+            if (adminSchoolId.HasValue)
+            {
+                query = query.Where(t => t.SchoolId == null || t.SchoolId == adminSchoolId);
+            }
+            else if (currentUser != null && !currentUser.IsAdmin)
             {
                 int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
                 int? schoolId = currentUser.SchoolId;
@@ -388,7 +401,8 @@ namespace itexam_v2.Services.Practices
                     t.AppType,
                     t.Title,
                     t.DefaultDurationMinutes,
-                    SubmissionCount = _db.StudentPractices.Count(p => p.TopicId == t.Id),
+                    SubmissionCount = _db.StudentPractices.Count(p => p.TopicId == t.Id &&
+                        (!adminSchoolId.HasValue || p.Student.SchoolId == adminSchoolId)),
                     t.CreatedAt
                 })
                 .ToListAsync();
@@ -485,7 +499,7 @@ namespace itexam_v2.Services.Practices
                     return model_Result<int>.Fail("Không tìm thấy bài thực hành cần cập nhật.");
                 }
 
-                if (!_accessScope.CanAccessTeachingMaterial(currentUser, existing.SchoolId, existing.SubjectId))
+                if (!_accessScope.CanModifyTeachingMaterial(currentUser, existing.SchoolId, existing.SubjectId))
                 {
                     return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa bài thực hành thuộc trường hoặc môn học khác.");
                 }
@@ -509,7 +523,7 @@ namespace itexam_v2.Services.Practices
                 InstructionsHtml = model.InstructionsHtml,
                 CreatedByUserId = currentUser.UserId,
                 CreatedAt = DateTime.Now,
-                SchoolId = currentUser.IsAdmin ? (int?)null : currentUser.SchoolId,
+                SchoolId = currentUser.SchoolId,
                 SubjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser)
             };
 
@@ -532,7 +546,7 @@ namespace itexam_v2.Services.Practices
                 return model_Result<bool>.Fail("Không tìm thấy bài thực hành cần xóa.");
             }
 
-            if (!_accessScope.CanAccessTeachingMaterial(currentUser, topic.SchoolId, topic.SubjectId))
+            if (!_accessScope.CanModifyTeachingMaterial(currentUser, topic.SchoolId, topic.SubjectId))
             {
                 return model_Result<bool>.Fail("Bạn không có quyền xóa bài thực hành thuộc trường hoặc môn học khác.");
             }

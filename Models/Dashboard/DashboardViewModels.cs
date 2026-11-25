@@ -99,12 +99,16 @@ namespace itexam_v2.Models.Dashboard
     /// </summary>
     public class AdminDashboardViewModel
     {
+        public string SchoolName { get; set; }
         public int TotalSchools { get; set; }
         public int TotalClasses { get; set; }
         public int TotalTeachers { get; set; }
         public int TotalStudents { get; set; }
         public int TotalQuestions { get; set; }
         public int TotalExams { get; set; }
+        public int TotalLessons { get; set; }
+        public int TotalExamSubmissions { get; set; }
+        public int TotalPracticeSubmissions { get; set; }
     }
     /// <summary>
     /// Mục chọn Lớp học hiển thị trên Dropdown bộ lọc của Giáo viên.

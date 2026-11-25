@@ -97,6 +97,11 @@ namespace itexam_v2.Services.Lessons
                 return model_Result<LessonDetailViewModel>.Fail("Không tìm thấy bài học hoặc bài học chưa được xuất bản.");
             }
 
+            if (!AccessScopeService.CanSchoolAdminReadMaterial(currentUser, lesson.SchoolId))
+            {
+                return model_Result<LessonDetailViewModel>.Fail("Bạn không có quyền xem bài giảng của trường khác.");
+            }
+
             if (!currentUser.CanAccessGrade(lesson.Grade))
             {
                 return model_Result<LessonDetailViewModel>.Fail($"Bài học này dành cho {lesson.Grade}, không thuộc khối lớp của bạn.");
@@ -138,9 +143,11 @@ namespace itexam_v2.Services.Lessons
             }
 
             // Tìm ID bài học trước và bài học tiếp theo trong cùng Khối để làm nút điều hướng
+            var adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
             var siblingIds = await _db.Lessons
                 .AsNoTracking()
-                .Where(l => l.Grade == lesson.Grade && l.IsPublished)
+                .Where(l => l.Grade == lesson.Grade && l.IsPublished &&
+                    (!adminSchoolId.HasValue || l.SchoolId == null || l.SchoolId == adminSchoolId))
                 .OrderBy(l => l.OrderIndex)
                 .ThenBy(l => l.Id)
                 .Select(l => l.Id)
@@ -246,6 +253,7 @@ namespace itexam_v2.Services.Lessons
                 return model_Result<int>.Fail("Bạn không có quyền biên soạn bài học.");
             }
 
+            var adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
             Lesson entity;
             if (model.Id.HasValue && model.Id.Value > 0)
             {
@@ -253,6 +261,11 @@ namespace itexam_v2.Services.Lessons
                 if (entity == null)
                 {
                     return model_Result<int>.Fail("Không tìm thấy bài học cần chỉnh sửa.");
+                }
+
+                if (!AccessScopeService.CanSchoolAdminModifyMaterial(currentUser, entity.SchoolId))
+                {
+                    return model_Result<int>.Fail("Bạn chỉ có thể chỉnh sửa bài giảng của trường mình.");
                 }
 
                 entity.Grade = model.Grade;
@@ -273,6 +286,7 @@ namespace itexam_v2.Services.Lessons
                     ContentHtml = model.ContentHtml,
                     OrderIndex = model.OrderIndex,
                     IsPublished = model.IsPublished,
+                    SchoolId = adminSchoolId,
                     CreatedByUserId = currentUser.UserId,
                     CreatedAt = DateTime.Now
                 };
