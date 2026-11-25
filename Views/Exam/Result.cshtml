@@ -188,6 +188,10 @@
                                 var artifact = item.Artifact;
                                 string artifactUrl = Url.Action("PracticeArtifact", "Exam", new { attemptId = Model.AttemptId, questionId = item.QuestionId });
                                 <div class="practice-review mb-3">
+                                    @if (artifact != null && artifact.HasContent && !string.IsNullOrWhiteSpace(artifact.CaptureError) && isTeacherOrAdmin)
+                                    {
+                                        <div class="alert alert-danger small">@artifact.CaptureError</div>
+                                    }
                                     @if (artifact != null && artifact.HasContent)
                                     {
                                         if (artifact.ContentType == "image/png")
@@ -224,7 +228,7 @@
                                             <div class="col-sm-3">
                                                 <label class="form-label small fw-bold" for="grade-score-@item.QuestionId">Điểm (tối đa @(item.MaxScore?.ToString("0.##")))</label>
                                                 <input type="number" class="form-control form-control-sm" id="grade-score-@item.QuestionId" name="Score"
-                                                       min="0" max="@(item.MaxScore?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))" step="0.25" required
+                                                       min="0" max="@(item.MaxScore?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))" step="0.01" required
                                                        value="@(item.IsManuallyGraded ? item.EarnedScore.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) : "")" />
                                             </div>
                                             <div class="col-sm-7">
