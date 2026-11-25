@@ -1,4 +1,6 @@
-﻿using System.Data.Entity;
+﻿using System;
+using System.Collections.Generic;
+using System.Data.Entity;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Web.Mvc;
@@ -34,40 +36,55 @@ namespace itexam_v2.Controllers
         public async Task<ActionResult> Index()
         {
             var currentUser = _sessionHelper.GetCurrentSession();
-            var examQuery = _db.Exams.AsNoTracking().AsQueryable();
-
-            var adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
-            if (adminSchoolId.HasValue)
+            if (AccessScopeService.IsSystemAdmin(currentUser))
             {
-                examQuery = examQuery.Where(e => e.SchoolId == null || e.SchoolId == adminSchoolId);
+                ViewBag.ExamSchools = await _db.Schools.AsNoTracking().Where(s => s.IsActive)
+                    .OrderBy(s => s.SchoolName).Select(s => new SelectListItem
+                    {
+                        Value = s.Id.ToString(),
+                        Text = s.SchoolName
+                    }).ToListAsync();
             }
-            else if (currentUser != null && !currentUser.IsAdmin)
-            {
-                int subjectId = (currentUser.SubjectId.HasValue && currentUser.SubjectId.Value > 0)
-                    ? currentUser.SubjectId.Value
-                    : 1;
-                int? schoolId = currentUser.SchoolId;
-                examQuery = examQuery.Where(e => e.SubjectId == subjectId
-                                                 && (e.SchoolId == null || e.SchoolId == schoolId));
-            }
-
-            ViewBag.ExistingExams = await examQuery
-                .OrderByDescending(e => e.CreatedAt)
-                .Select(e => new
-                {
-                    e.Id,
-                    e.Title,
-                    e.Grade,
-                    e.DurationMinutes,
-                    e.MaxAttempts,
-                    e.IsPublished,
-                    QuestionCount = e.ExamQuestions.Count(eq => !adminSchoolId.HasValue || eq.Question.SchoolId == null || eq.Question.SchoolId == adminSchoolId),
-                    AttemptCount = e.ExamAttempts.Count(a => !adminSchoolId.HasValue || a.Student.SchoolId == adminSchoolId)
-                })
-                .ToListAsync();
-
             var initialBank = await _teacherExamService.GetQuestionBankAsync(new QuestionFilterInputModel(), currentUser);
             return View(initialBank.Data);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> PreviewSchoolAssignment(string csv)
+        {
+            var user = _sessionHelper.GetCurrentSession();
+            if (!AccessScopeService.IsSystemAdmin(user))
+                return Json(model_Result<int>.Fail("Chỉ quản trị viên hệ thống được gán trường cho đề kiểm tra."));
+
+            string key = "ExamSchoolAssignment:" + user.UserId;
+            Session.Remove(key);
+            Session.Remove(key + ":Token");
+            var result = await _teacherExamService.PreviewSchoolAssignmentAsync(csv);
+            if (!result.IsSuccess) return Json(result);
+
+            string token = Guid.NewGuid().ToString("N");
+            Session[key] = result.Data;
+            Session[key + ":Token"] = token;
+            return Json(new { result.IsSuccess, result.Data, Token = token });
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ApplySchoolAssignment(string token)
+        {
+            var user = _sessionHelper.GetCurrentSession();
+            if (!AccessScopeService.IsSystemAdmin(user))
+                return Json(model_Result<int>.Fail("Chỉ quản trị viên hệ thống được gán trường cho đề kiểm tra."));
+
+            string key = "ExamSchoolAssignment:" + user.UserId;
+            var rows = Session[key] as List<ExamSchoolMappingRow>;
+            if (rows == null || string.IsNullOrEmpty(token) || (string)Session[key + ":Token"] != token)
+                return Json(model_Result<int>.Fail("Bản xem trước không còn hiệu lực. Vui lòng xem trước lại."));
+
+            Session.Remove(key);
+            Session.Remove(key + ":Token");
+            return Json(await _teacherExamService.ApplySchoolAssignmentAsync(rows));
         }
 
         [HttpGet]

@@ -155,6 +155,7 @@ namespace itexam_v2.Models.Exams
     /// </summary>
     public class ExamAttemptResultViewModel
     {
+        public bool ReceiptOnly { get; set; }
         public int AttemptId { get; set; }
         public int ExamId { get; set; }
         public string ExamTitle { get; set; }

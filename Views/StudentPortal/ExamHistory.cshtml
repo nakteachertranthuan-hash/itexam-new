@@ -1,0 +1,44 @@
+@model itexam_v2.Models.Dashboard.StudentExamHistoryViewModel
+@using itexam_v2.Common.Enums
+@{
+    ViewBag.Title = "Lịch sử Kiểm tra";
+}
+<main class="container py-4">
+    <h1 class="h3">Lịch sử Kiểm tra</h1>
+    <a href="@Url.Action("Index")">Về cổng học tập</a>
+    @if (!Model.Attempts.Any())
+    {
+        <p class="mt-3">Không có bài kiểm tra đã nộp trên trang này.</p>
+    }
+    else
+    {
+        <div class="table-responsive mt-3">
+            <table class="table align-middle">
+                <thead><tr><th>Đề kiểm tra</th><th>Giờ nộp</th><th>Hình thức nộp</th><th>Điểm</th><th>Kết quả</th></tr></thead>
+                <tbody>
+                    @foreach (var attempt in Model.Attempts)
+                    {
+                        <tr>
+                            <td>@attempt.ExamTitle</td>
+                            <td>@(attempt.SubmitTime?.ToString("HH:mm:ss dd/MM/yyyy") ?? "—")</td>
+                            <td>@(attempt.Status == ExamAttemptStatus.TimeoutSubmitted ? "Tự động thu" : "Chủ động nộp")</td>
+                            <td>@attempt.TotalScore.ToString("0.##")</td>
+                            <td><a href="@Url.Action("Result", "Exam", new { id = attempt.AttemptId, returnUrl = Request.RawUrl })">Xem kết quả</a></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    <nav class="d-flex gap-3 align-items-center" aria-label="Phân trang lịch sử kiểm tra">
+        @if (Model.Page > 1)
+        {
+            <a href="@Url.Action("ExamHistory", new { page = Model.Page - 1 })">Trang trước</a>
+        }
+        <span>Trang @Model.Page</span>
+        @if (Model.HasNextPage)
+        {
+            <a href="@Url.Action("ExamHistory", new { page = Model.Page + 1 })">Trang sau</a>
+        }
+    </nav>
+</main>

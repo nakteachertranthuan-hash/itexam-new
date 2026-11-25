@@ -11,6 +11,7 @@ namespace itexam_v2.Models.Teacher
     /// </summary>
     public class QuestionFilterInputModel
     {
+        public int? ExamSchoolId { get; set; }
         public GradeLevel? Grade { get; set; }
         public QuestionType? QuestionType { get; set; }
         public QuestionDifficulty? Difficulty { get; set; }
@@ -39,6 +40,7 @@ namespace itexam_v2.Models.Teacher
     public class QuestionUpsertViewModel
     {
         public int? Id { get; set; }
+        public int? SchoolId { get; set; }
 
         [Required(ErrorMessage = "Vui lòng chọn Khối lớp.")]
         public GradeLevel Grade { get; set; }
@@ -86,6 +88,7 @@ namespace itexam_v2.Models.Teacher
     public class ExamUpsertViewModel
     {
         public int? Id { get; set; }
+        public int? SchoolId { get; set; }
 
         [Required(ErrorMessage = "Vui lòng chọn Khối lớp cho đề kiểm tra.")]
         public GradeLevel Grade { get; set; }
@@ -125,6 +128,24 @@ namespace itexam_v2.Models.Teacher
         public string Keyword { get; set; }
     }
 
+    [System.Serializable]
+    public class ExamSchoolMappingRow
+    {
+        public int Line { get; set; }
+        public int ExamId { get; set; }
+        public int SchoolId { get; set; }
+        public string EvidenceNote { get; set; }
+        public bool ExamIsSchoolless { get; set; }
+        public bool SchoolExists { get; set; }
+        public int? CreatorSchoolId { get; set; }
+        public List<int> AttemptSchoolIds { get; set; } = new List<int>();
+        public int UnknownSchoolAttempts { get; set; }
+        public int OpenAttempts { get; set; }
+        public List<int> IncompatibleQuestionIds { get; set; } = new List<int>();
+        public string Status { get; set; }
+        public string Message { get; set; }
+    }
+
     /// <summary>
     /// Thông tin hiển thị một kỳ kiểm tra trong bảng Quản lý Kỳ kiểm tra.
     /// </summary>
@@ -152,6 +173,7 @@ namespace itexam_v2.Models.Teacher
     public class ExamDetailForEditViewModel
     {
         public int Id { get; set; }
+        public int? SchoolId { get; set; }
         public GradeLevel Grade { get; set; }
         public string Title { get; set; }
         public string Description { get; set; }

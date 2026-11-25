@@ -72,10 +72,24 @@
 <main>
     <div class="container-fluid py-4 px-lg-5">
         <div class="alert alert-success" role="status">
-            <strong>Đã nhận bài nộp</strong> — Lượt @Model.AttemptNumber,
+            <strong>Đã nhận bài nộp</strong> —
+            @if (!Model.ReceiptOnly)
+            {
+                <text>Lượt @Model.AttemptNumber, </text>
+            }
             @(Model.Status == ExamAttemptStatus.TimeoutSubmitted ? "tự động thu khi hết giờ" : "học sinh chủ động nộp").
             <div>Giờ máy chủ ghi nhận: <strong>@(Model.SubmittedAt?.ToString("HH:mm:ss dd/MM/yyyy") ?? "Không có dữ liệu")</strong></div>
         </div>
+        @if (Model.ReceiptOnly)
+        {
+            <div class="card border-0 shadow-sm p-4">
+                <p>Điểm đã ghi nhận: <strong>@Model.TotalScore.ToString("0.##")</strong></p>
+                <p>Chỉ hiển thị biên nhận. Chi tiết đề và câu trả lời không khả dụng.</p>
+                <a href="@backUrl">@backText</a>
+            </div>
+        }
+        else
+        {
         <!-- Thẻ tổng hợp điểm số và thông tin lượt thi -->
         <div class="card border-0 shadow-sm mb-4">
             <div class="card-body p-4">
@@ -258,6 +272,7 @@
                 </div>
             </div>
         </div>
+        }
     </div>
 </main>
 @section scripts {

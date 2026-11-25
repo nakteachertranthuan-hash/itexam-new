@@ -2,6 +2,7 @@
 @using itexam_v2.Common.Enums
 @{
     ViewBag.Title = "Quản trị Ngân hàng Câu hỏi & Đề kiểm tra - ITExam";
+    var examSchools = ViewBag.ExamSchools as IEnumerable<SelectListItem>;
 }
 
 <style>
@@ -70,6 +71,27 @@
             </div>
         </div>
 
+        @if (examSchools != null)
+        {
+            <details class="card card-body mb-4">
+                <summary>Gán trường cho đề cũ theo danh sách đã xác minh</summary>
+                <label class="form-label mt-3" for="exam-school-mapping">Dán CSV (examId,schoolId,evidenceNote), tối đa 200 dòng.</label>
+                <p class="small text-muted">Trường hiện tại của người tạo và học sinh chỉ là thông tin tham khảo, không chứng minh quyền sở hữu.</p>
+                <textarea id="exam-school-mapping" class="form-control mb-2" rows="4"></textarea>
+                <div>
+                    <button type="button" class="btn btn-outline-primary" id="preview-exam-schools">Xem trước (không ghi dữ liệu)</button>
+                    <button type="button" class="btn btn-danger d-none" id="apply-exam-schools">Xác nhận gán các dòng OK</button>
+                </div>
+                <p class="mt-2 mb-0" id="exam-school-mapping-status" role="status"></p>
+                <div class="table-responsive d-none" id="exam-school-mapping-preview">
+                    <table class="table table-sm">
+                        <thead><tr><th>Dòng</th><th>Đề</th><th>Trường đích</th><th>Chưa gán</th><th>Trường tồn tại</th><th>Trường người tạo</th><th>Trường học sinh</th><th>Lượt đang mở</th><th>Căn cứ</th><th>Câu hỏi không phù hợp</th><th>Trạng thái</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </details>
+        }
+
         <!-- Thanh điều hướng 2 phân hệ: Ngân hàng câu hỏi & Lắp ghép Đề thi -->
         <ul class="nav nav-tabs mb-4" id="teacherExamTabs" role="tablist">
             <li class="nav-item" role="presentation">
@@ -130,6 +152,19 @@
                             <div class="card-body">
                                 <!-- Lưu Id câu hỏi khi ở chế độ Chỉnh sửa (Rỗng khi Thêm mới) -->
                                 <input type="hidden" id="q-id" value="" />
+                                @if (examSchools != null)
+                                {
+                                    <div class="mb-3" id="q-school-field">
+                                        <label for="q-school-id" class="form-label small fw-bold">Trường của câu hỏi</label>
+                                        <select id="q-school-id" class="form-select" required>
+                                            <option value="">-- Chọn trường --</option>
+                                            @foreach (var school in examSchools)
+                                            {
+                                                <option value="@school.Value">@school.Text</option>
+                                            }
+                                        </select>
+                                    </div>
+                                }
 
                                 <div class="row g-2 mb-3">
                                     <div class="col-md-4">
@@ -259,6 +294,19 @@
                             </div>
                             <div class="card-body">
                                 <input type="hidden" id="exam-id" value="" />
+                                @if (examSchools != null)
+                                {
+                                    <div class="mb-3" id="exam-school-field">
+                                        <label for="exam-school-id" class="form-label small fw-bold">Trường của đề kiểm tra</label>
+                                        <select id="exam-school-id" class="form-select" required>
+                                            <option value="">-- Chọn trường --</option>
+                                            @foreach (var school in examSchools)
+                                            {
+                                                <option value="@school.Value">@school.Text</option>
+                                            }
+                                        </select>
+                                    </div>
+                                }
 
                                 <div class="mb-3">
                                     <label for="exam-title" class="form-label small fw-bold">Tên kỳ kiểm tra / Đề thi</label>
@@ -502,6 +550,61 @@
         function getAntiForgeryToken() {
             return $('#teacher-antiforgery-form input[name="__RequestVerificationToken"]').val();
         }
+
+        let schoolMappingToken = null;
+        const $mapping = $('#exam-school-mapping');
+        const $mappingPreview = $('#exam-school-mapping-preview');
+        const $mappingStatus = $('#exam-school-mapping-status');
+        const $mappingApply = $('#apply-exam-schools');
+
+        function clearSchoolMappingPreview() {
+            schoolMappingToken = null;
+            $mappingApply.addClass('d-none');
+            $mappingPreview.addClass('d-none').find('tbody').empty();
+        }
+
+        $mapping.on('input', clearSchoolMappingPreview);
+        $('#preview-exam-schools').on('click', function () {
+            const $button = $(this);
+            clearSchoolMappingPreview();
+            $mappingStatus.text('Đang xem trước…');
+            $button.add($mapping).prop('disabled', true);
+            $.post('@Url.Action("PreviewSchoolAssignment")', {
+                __RequestVerificationToken: getAntiForgeryToken(), csv: $mapping.val()
+            }).done(function (res) {
+                $mappingStatus.text(res.Message || '');
+                if (!res.IsSuccess) return;
+                schoolMappingToken = res.Token;
+                const $body = $mappingPreview.removeClass('d-none').find('tbody');
+                res.Data.forEach(function (row) {
+                    const $row = $('<tr>').appendTo($body);
+                    [row.Line, row.ExamId, row.SchoolId, row.ExamIsSchoolless ? 'Có' : 'Không',
+                        row.SchoolExists ? 'Có' : 'Không', row.CreatorSchoolId || '—',
+                        (row.AttemptSchoolIds.join(', ') || '—') + ' (' + row.UnknownSchoolAttempts + ' lượt không rõ trường)',
+                        row.OpenAttempts, row.EvidenceNote || '—', row.IncompatibleQuestionIds.join(', ') || '—',
+                        row.Status + ': ' + row.Message
+                    ].forEach(function (value) { $('<td>').text(value).appendTo($row); });
+                });
+                $mappingApply.toggleClass('d-none', !res.Data.some(function (r) { return r.Status === 'OK'; }));
+            }).fail(function () {
+                $mappingStatus.text('Không thể xem trước. Vui lòng kiểm tra CSV và thử lại.');
+            }).always(function () { $button.add($mapping).prop('disabled', false); });
+        });
+
+        $mappingApply.on('click', function () {
+            if (!schoolMappingToken || !window.confirm('Bạn đã xác minh quyền sở hữu cho tất cả dòng OK và muốn gán trường?')) return;
+            const token = schoolMappingToken;
+            schoolMappingToken = null;
+            $mappingApply.addClass('d-none');
+            $('#preview-exam-schools').add($mapping).prop('disabled', true);
+            $.post('@Url.Action("ApplySchoolAssignment")', {
+                __RequestVerificationToken: getAntiForgeryToken(), token: token
+            }).done(function (res) {
+                $mappingStatus.text(res.IsSuccess ? ('Đã gán trường cho ' + res.Data + ' đề. ' + res.Message) : res.Message);
+            }).fail(function () {
+                $mappingStatus.text('Không nhận được xác nhận. Xem trước lại để kiểm tra trạng thái hiện tại.');
+            }).always(function () { $('#preview-exam-schools').add($mapping).prop('disabled', false); });
+        });
 
         function parseJsonSafe(raw) {
             try {
@@ -979,6 +1082,7 @@
 
         function applyQuestionDataToEditor(q) {
             $('#q-id').val(q.Id);
+            $('#q-school-field').addClass('d-none');
             $('#q-grade').val(q.Grade);
             $('#q-difficulty').val(q.Difficulty);
             $('#q-scoring-rule').val(q.ScoringRule);
@@ -1025,6 +1129,8 @@
 
         function resetQuestionEditorToCreateMode() {
             $('#q-id').val('');
+            $('#q-school-id').val('');
+            $('#q-school-field').removeClass('d-none');
             EditorHelper.setContent('#q-content-html', '');
             EditorHelper.setContent('#q-explanation-html', '');
 
@@ -1047,11 +1153,21 @@
         // =====================================================================
         // 3. HIỂN THỊ NGÂN HÀNG CÂU HỎI & CHỌN CÂU HỎI VÀO ĐỀ KIỂM TRA
         // =====================================================================
+        let bankRequest = null;
+        let editingExamSchoolId = null;
+        const $examSchool = $('#exam-school-id');
+
+        function currentExamSchool() {
+            return $('#exam-id').val() ? editingExamSchoolId : $examSchool.val();
+        }
+
         function loadBankFromServer() {
-            $.getJSON('@Url.Action("FilterQuestions", "TeacherExam")', {
+            if (bankRequest) bankRequest.abort();
+            bankRequest = $.getJSON('@Url.Action("FilterQuestions", "TeacherExam")', {
                 Grade: $('#filter-grade').val(),
                 QuestionType: $('#filter-type').val(),
-                Keyword: $('#filter-keyword').val()
+                Keyword: $('#filter-keyword').val(),
+                ExamSchoolId: currentExamSchool() || ''
             }, function (res) {
                 if (res && res.IsSuccess && Array.isArray(res.Data)) {
                     renderQuestionBankList(res.Data);
@@ -1108,6 +1224,8 @@
                 const $btnPick = $('<button type="button" class="btn btn-sm w-100"></button>')
                     .addClass(isPicked ? 'btn-success' : 'btn-outline-primary')
                     .text(isPicked ? 'Đã chọn' : '+ Chọn vào đề');
+                if ($examSchool.length && !currentExamSchool())
+                    $btnPick.prop('disabled', true).text('Chọn trường của đề trước');
 
                 $btnPick.on('click', function () {
                     if (pickedExamQuestions[q.Id]) {
@@ -1253,6 +1371,11 @@
         // =====================================================================
         $('#btn-save-question').on('click', function () {
             const editingId = $('#q-id').val();
+            const $school = $('#q-school-id');
+            if (!editingId && $school.length && !$school.val()) {
+                Swal.fire({ icon: 'warning', text: 'Vui lòng chọn trường cho câu hỏi.' });
+                return;
+            }
             const qType = parseInt($('#q-type-selector').val(), 10);
             const contentHtml = EditorHelper.getContent('#q-content-html');//$('#q-content-html').val();
             const payloads = buildQuestionPayloads(qType);
@@ -1263,6 +1386,7 @@
                 data: {
                     __RequestVerificationToken: getAntiForgeryToken(),
                     Id: editingId ? parseInt(editingId, 10) : null,
+                    SchoolId: editingId ? null : $school.val(),
                     Grade: $('#q-grade').val(),
                     QuestionType: qType,
                     Difficulty: $('#q-difficulty').val(),
@@ -1330,6 +1454,11 @@
             }
 
             const editingExamId = $('#exam-id').val();
+            const schoolId = $('#exam-school-id').val();
+            if (!editingExamId && $('#exam-school-id').length && !schoolId) {
+                Swal.fire({ icon: 'warning', text: 'Vui lòng chọn trường cho đề kiểm tra.' });
+                return;
+            }
             let matrixJson = '';
             if ($('#exam-use-matrix').is(':checked')) {
                 const matrix = {};
@@ -1357,6 +1486,7 @@
                 data: {
                     __RequestVerificationToken: getAntiForgeryToken(),
                     Id: editingExamId ? parseInt(editingExamId, 10) : null,
+                    SchoolId: editingExamId ? null : schoolId,
                     Grade: $('#exam-grade').val(),
                     Title: $('#exam-title').val(),
                     AccessCode: $('#exam-access-code').val(),
@@ -1547,6 +1677,8 @@
 
                 const d = res.Data;
                 $('#exam-id').val(d.Id);
+                editingExamSchoolId = d.SchoolId;
+                $('#exam-school-field').addClass('d-none');
                 $('#exam-title').val(d.Title);
                 $('#exam-access-code').val(d.AccessCode || '');
                 $('#exam-grade').val(d.Grade);
@@ -1580,6 +1712,7 @@
                 }
                 $('#exam-use-matrix').prop('checked', hasMatrix);
                 renderSelectedExamQuestions();
+                $('#question-bank-list').empty();
                 loadBankFromServer();
 
                 $('#exam-builder-title').text('Chỉnh sửa Kỳ kiểm tra #' + d.Id);
@@ -1594,14 +1727,25 @@
             });
         }
 
+        $examSchool.on('change', function () {
+            Object.keys(pickedExamQuestions).forEach(function (k) { delete pickedExamQuestions[k]; });
+            renderSelectedExamQuestions();
+            $('#question-bank-list').empty();
+            loadBankFromServer();
+        });
+
         $('#btn-cancel-edit-exam').on('click', function () {
             $('#exam-id').val('');
+            editingExamSchoolId = null;
+            $('#exam-school-id').val('');
+            $('#exam-school-field').removeClass('d-none');
             $('#exam-title').val('');
             $('#exam-access-code').val('');
             $('#exam-description').val('');
             Object.keys(pickedExamQuestions).forEach(function (k) { delete pickedExamQuestions[k]; });
             $('#exam-use-matrix').prop('checked', false);
             renderSelectedExamQuestions();
+            $('#question-bank-list').empty();
             loadBankFromServer();
 
             $('#exam-builder-title').text('Thông tin chung Đề kiểm tra');
