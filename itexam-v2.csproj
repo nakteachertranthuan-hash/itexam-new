@@ -530,10 +530,6 @@
     <Content Include="Views\AdminManage\Index.cshtml" />
   </ItemGroup>
   <ItemGroup>
-    <Analyzer Include="packages\AWSSDK.S3.4.1.0\analyzers\dotnet\cs\AWSSDK.S3.CodeAnalysis.dll" />
-    <Analyzer Include="packages\AWSSDK.S3.4.1.0\analyzers\dotnet\cs\SharedAnalysisCode.dll" />
-  </ItemGroup>
-  <ItemGroup>
     <Content Include="Content\requiredCSS\bootstrap.rtl.min.css.map" />
     <Content Include="Content\requiredCSS\bootstrap.rtl.css.map" />
     <Content Include="Content\requiredCSS\bootstrap.min.css.map" />
