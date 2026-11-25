@@ -17,14 +17,39 @@ namespace itexam_v2.Tests
         private const int OwnSchool = 1;
         private const int OtherSchool = 2;
 
-        [TestCase(OwnSchool, true)]
-        [TestCase(OtherSchool, false)]
-        [TestCase(null, true)]
-        public void TeacherCanOnlyEditSchoolOwnedLessonsFromTheirOwnSchool(int? schoolId, bool canEdit)
+        [TestCase(UserRole.Teacher)]
+        [TestCase(UserRole.Admin)]
+        public void StaffManageAndSaveCanOnlyFindOwnSchoolLessons(UserRole role)
         {
-            var teacher = new UserSessionModel { Role = UserRole.Teacher, SchoolId = OwnSchool };
+            var user = new UserSessionModel { Role = role, SchoolId = OwnSchool };
+            var lessons = LessonScope.ForUser(Lessons(), user);
 
-            Assert.That(LessonService.CanEditLesson(teacher, schoolId), Is.EqualTo(canEdit));
+            Assert.That(lessons.Select(l => l.Id), Is.EqualTo(new[] { 11, 12, 13 }));
+            Assert.That(lessons.SingleOrDefault(l => l.Id == 21), Is.Null);
+            Assert.That(lessons.SingleOrDefault(l => l.Id == 31), Is.Null);
+            Assert.That(LessonScope.CanCreate(user), Is.True);
+        }
+
+        [Test]
+        public void StudentCatalogAndStudyOnlyFindPublishedLessonsForTheirSchoolAndGrade()
+        {
+            var student = new UserSessionModel { Role = UserRole.Student, SchoolId = OwnSchool, Grade = GradeLevel.Grade6 };
+            var lessons = LessonScope.ForStudent(Lessons(), student);
+
+            Assert.That(lessons.Select(l => l.Id), Is.EqualTo(new[] { 11 }));
+            Assert.That(lessons.SingleOrDefault(l => l.Id == 21), Is.Null);
+            Assert.That(lessons.SingleOrDefault(l => l.Id == 31), Is.Null);
+        }
+
+        [TestCase(UserRole.Student)]
+        [TestCase(UserRole.Teacher)]
+        public void NonAdminWithoutASchoolCannotFindOrCreateLessons(UserRole role)
+        {
+            var user = new UserSessionModel { Role = role, Grade = GradeLevel.Grade6 };
+
+            Assert.That(LessonScope.ForUser(Lessons(), user), Is.Empty);
+            Assert.That(LessonScope.ForStudent(Lessons(), user), Is.Empty);
+            Assert.That(LessonScope.CanCreate(user), Is.False);
         }
 
         [TestCase(OwnSchool, true, true)]
@@ -37,7 +62,6 @@ namespace itexam_v2.Tests
 
             Assert.That(scope.CanAccessTeachingMaterial(admin, schoolId, 7), Is.EqualTo(canRead));
             Assert.That(scope.CanModifyTeachingMaterial(admin, schoolId, 7), Is.EqualTo(canModify));
-            Assert.That(LessonService.CanEditLesson(admin, schoolId), Is.EqualTo(canModify));
         }
 
         [TestCase(OwnSchool)]
@@ -53,7 +77,8 @@ namespace itexam_v2.Tests
             Assert.That(await scope.CanAccessStudentAsync(admin, 100), Is.True);
             Assert.That(scope.CanAccessTeachingMaterial(admin, schoolId, 7), Is.True);
             Assert.That(scope.CanModifyTeachingMaterial(admin, schoolId, 7), Is.True);
-            Assert.That(LessonService.CanEditLesson(admin, schoolId), Is.True);
+            Assert.That(LessonScope.ForUser(Lessons(), admin).Any(l => l.SchoolId == schoolId), Is.True);
+            Assert.That(LessonScope.CanCreate(admin), Is.True);
         }
 
         [Test]
@@ -191,6 +216,18 @@ namespace itexam_v2.Tests
                 Exam = new Exam { SchoolId = examSchool },
                 Status = status
             };
+        }
+
+        private static IQueryable<Lesson> Lessons()
+        {
+            return new[]
+            {
+                new Lesson { Id = 11, SchoolId = OwnSchool, Grade = GradeLevel.Grade6, IsPublished = true },
+                new Lesson { Id = 12, SchoolId = OwnSchool, Grade = GradeLevel.Grade6, IsPublished = false },
+                new Lesson { Id = 13, SchoolId = OwnSchool, Grade = GradeLevel.Grade7, IsPublished = true },
+                new Lesson { Id = 21, SchoolId = OtherSchool, Grade = GradeLevel.Grade6, IsPublished = true },
+                new Lesson { Id = 31, Grade = GradeLevel.Grade6, IsPublished = true }
+            }.AsQueryable();
         }
 
         private static StudentPractice Practice(int id, int studentSchool, int? topicSchool, PracticeStatus status)
