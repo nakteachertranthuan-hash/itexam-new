@@ -4,6 +4,18 @@ using itexam_v2.Common.Enums;
 
 namespace itexam_v2.Models.Entities
 {
+    public class ExamSchoolAssignment
+    {
+        public long Id { get; set; }
+        public Guid BatchId { get; set; }
+        public int AppliedByUserId { get; set; }
+        public DateTime AppliedAtUtc { get; set; }
+        public int ExamId { get; set; }
+        public int? OldSchoolId { get; set; }
+        public int NewSchoolId { get; set; }
+        public string EvidenceNote { get; set; }
+    }
+
     /// <summary>
     /// Thực thể Câu hỏi trong ngân hàng câu hỏi (Lưu trữ đa hình qua JSON).
     /// </summary>

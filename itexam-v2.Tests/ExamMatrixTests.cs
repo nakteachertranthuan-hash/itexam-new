@@ -4,6 +4,7 @@ using System.Linq;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Models.Entities;
+using itexam_v2.Services.Auth;
 using itexam_v2.Services.Exams;
 using NUnit.Framework;
 
@@ -81,6 +82,24 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void RetainedMatrixCountsUseTheCurrentQuestionTypes()
+        {
+            const string matrix = "{\"1\":1}";
+            var loadedQuestion = new Question { Id = 1, IsActive = true, QuestionType = QuestionType.SingleChoice };
+            var currentQuestions = new[]
+            {
+                new Question { Id = 1, IsActive = true, QuestionType = QuestionType.TrueFalseCluster },
+                new Question { Id = 2, IsActive = false, QuestionType = QuestionType.SingleChoice },
+                new Question { Id = 3, IsActive = true, QuestionType = QuestionType.SingleChoice }
+            }.AsQueryable();
+            var currentTypes = TeacherExamManageService.ActiveQuestionTypes(currentQuestions, new List<int> { 1, 2 });
+
+            Assert.That(ExamQuestionMatrix.GetEffectiveCount(matrix, 2, new[] { loadedQuestion.QuestionType }), Is.EqualTo(1));
+            Assert.That(currentTypes, Is.EqualTo(new[] { QuestionType.TrueFalseCluster }));
+            Assert.That(ExamQuestionMatrix.GetEffectiveCount(matrix, 2, currentTypes), Is.Zero);
+        }
+
+        [Test]
         public void AttemptTotalsUseOnlyTheDrawnQuestions()
         {
             var exam = new Exam { QuestionMatrixJson = "{\"1\":2,\"3\":1}" };
@@ -114,26 +133,46 @@ namespace ItExam.Tests
         [TestCase(7, 7, true)]
         [TestCase(7, 8, false)]
         [TestCase(null, 8, false)]
-        [TestCase(7, null, true)]
-        [TestCase(null, null, true)]
-        public void ResultSchoolScopeAllowsOnlySameSchoolOrSharedExams(int? viewerSchool, int? examSchool, bool allowed)
+        [TestCase(7, null, false)]
+        [TestCase(null, null, false)]
+        public void StudentDetailRequiresAnOwnedSchool(int? viewerSchool, int? examSchool, bool allowed)
         {
-            Assert.That(ExamWorkflowService.MatchesExamSchool(viewerSchool, examSchool), Is.EqualTo(allowed));
+            var student = new UserSessionModel { Role = UserRole.Student, SchoolId = viewerSchool };
+            Assert.That(AccessScopeService.CanAccessExamSchool(student, examSchool), Is.EqualTo(allowed));
         }
 
-        [TestCase(7, 7, 42, true)]
-        [TestCase(7, 7, 43, false)]
-        [TestCase(7, 8, 42, false)]
-        [TestCase(null, 7, 42, false)]
-        [TestCase(7, null, 42, true)]
-        [TestCase(null, null, 42, true)]
-        [TestCase(7, null, 43, false)]
-        public void StudentResultRequiresOwnAttemptAndSameSchoolOrSharedExam(
-            int? studentSchool, int? examSchool, int attemptStudentId, bool allowed)
+        [TestCase(7, 42, ExamAttemptStatus.Submitted, true, true)]
+        [TestCase(null, 42, ExamAttemptStatus.TimeoutSubmitted, true, false)]
+        [TestCase(8, 42, ExamAttemptStatus.Submitted, true, false)]
+        [TestCase(null, 42, ExamAttemptStatus.Doing, false, false)]
+        [TestCase(7, 43, ExamAttemptStatus.Submitted, false, false)]
+        [TestCase(null, 43, ExamAttemptStatus.Submitted, false, false)]
+        public void StudentResultRequiresOwnershipAndFinalizationWithDetailOnlyForSameSchool(
+            int? examSchool, int attemptStudentId, ExamAttemptStatus status, bool allowed, bool detailed)
         {
-            var student = new UserSessionModel { UserId = 42, Role = UserRole.Student, SchoolId = studentSchool };
+            var student = new UserSessionModel { UserId = 42, Role = UserRole.Student, SchoolId = 7 };
+            var attempt = new ExamAttempt
+            {
+                Exam = new Exam { Id = 19, SchoolId = examSchool, Title = "Private exam" },
+                ExamId = 19, StudentId = attemptStudentId, Status = status,
+                Id = 11, TotalScore = 6, SubmitTime = new DateTime(2026, 11, 25, 10, 0, 0)
+            };
+            attempt.Answers.Add(new ExamAttemptAnswer { StudentAnswerJson = "private" });
+            var visible = ExamWorkflowService.StudentFinalizedAttempts(new[] { attempt }.AsQueryable(), student);
 
-            Assert.That(ExamWorkflowService.CanStudentViewResult(student, attemptStudentId, examSchool), Is.EqualTo(allowed));
+            Assert.That(visible.Any(), Is.EqualTo(allowed));
+            Assert.That(visible.Any(a => AccessScopeService.CanAccessExamSchool(student, a.Exam.SchoolId)), Is.EqualTo(detailed));
+            if (allowed && !detailed)
+            {
+                var receipt = ExamWorkflowService.BuildReceiptOnly(attempt);
+                Assert.That(receipt.ReceiptOnly, Is.True);
+                Assert.That(receipt.ExamId, Is.Zero);
+                Assert.That(receipt.ExamTitle, Is.Not.EqualTo(attempt.Exam.Title));
+                Assert.That(receipt.QuestionReviews, Is.Empty);
+                Assert.That(receipt.TotalScore, Is.EqualTo(attempt.TotalScore));
+                Assert.That(receipt.SubmittedAt, Is.EqualTo(attempt.SubmitTime));
+                Assert.That(receipt.Status, Is.EqualTo(attempt.Status));
+            }
         }
 
         [Test]

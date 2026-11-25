@@ -1,8 +1,10 @@
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Models.Entities;
+using itexam_v2.Models.Teacher;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Dashboard;
 using itexam_v2.Services.Exams;
@@ -98,8 +100,10 @@ namespace itexam_v2.Tests
             question.ExamQuestions.Add(new ExamQuestion { Exam = new Exam() });
             var questions = new[] { question }.AsQueryable();
 
-            Assert.That(TeacherExamManageService.ProjectQuestionBank(questions, OwnSchool).Single().UsageCount, Is.EqualTo(2));
-            Assert.That(TeacherExamManageService.ProjectQuestionBank(questions, null).Single().UsageCount, Is.EqualTo(3));
+            var schoolAdmin = new UserSessionModel { Role = UserRole.Admin, SchoolId = OwnSchool };
+            var systemAdmin = new UserSessionModel { Role = UserRole.Admin };
+            Assert.That(TeacherExamManageService.ProjectQuestionBank(questions, schoolAdmin).Single().UsageCount, Is.EqualTo(1));
+            Assert.That(TeacherExamManageService.ProjectQuestionBank(questions, systemAdmin).Single().UsageCount, Is.EqualTo(3));
         }
 
         [Test]
@@ -120,7 +124,7 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public void SubmissionCountsIncludeSharedMaterialButNotUnsubmittedOrOtherSchoolActivity()
+        public void ExamSubmissionCountsExcludeUnresolvedExamsWithoutChangingPracticeCounts()
         {
             var attempts = new[]
             {
@@ -140,8 +144,190 @@ namespace itexam_v2.Tests
                 Practice(22, OwnSchool, OtherSchool, PracticeStatus.Submitted)
             }.AsQueryable();
 
-            Assert.That(DashboardService.SchoolExamSubmissions(attempts, OwnSchool).Select(a => a.Id), Is.EqualTo(new[] { 11, 12 }));
+            Assert.That(DashboardService.SchoolExamSubmissions(attempts, OwnSchool).Select(a => a.Id), Is.EqualTo(new[] { 11 }));
             Assert.That(DashboardService.SchoolPracticeSubmissions(practices, OwnSchool).Select(p => p.Id), Is.EqualTo(new[] { 11, 12, 13 }));
+        }
+
+        [TestCase(UserRole.Student, OwnSchool, new[] { 11 })]
+        [TestCase(UserRole.Teacher, OwnSchool, new[] { 11 })]
+        [TestCase(UserRole.Admin, OwnSchool, new[] { 11 })]
+        [TestCase(UserRole.Teacher, null, new int[0])]
+        [TestCase(UserRole.Admin, null, new[] { 11, 21, 31 })]
+        public void ExamOwnershipNeverFollowsTheCreatorsCurrentSchool(UserRole role, int? schoolId, int[] expected)
+        {
+            var user = new UserSessionModel { Role = role, SchoolId = schoolId };
+            var exams = new[]
+            {
+                new Exam { Id = 11, SchoolId = OwnSchool },
+                new Exam { Id = 21, SchoolId = OtherSchool, CreatedByUser = new AppUser { SchoolId = OwnSchool } },
+                new Exam { Id = 31, CreatedByUser = new AppUser { SchoolId = OwnSchool } }
+            };
+            Assert.That(AccessScopeService.ExamsInScope(exams.AsQueryable(), user).Select(e => e.Id), Is.EqualTo(expected));
+        }
+
+        [TestCase(UserRole.Admin, null, null, null)]
+        [TestCase(UserRole.Admin, null, OtherSchool, OtherSchool)]
+        [TestCase(UserRole.Admin, OwnSchool, OtherSchool, OwnSchool)]
+        [TestCase(UserRole.Teacher, OwnSchool, OtherSchool, OwnSchool)]
+        public void SystemAdminMustSupplySchoolAndOtherAuthorsArePinned(UserRole role, int? school, int? requested, int? expected)
+        {
+            var user = new UserSessionModel { Role = role, SchoolId = school };
+            Assert.That(TeacherExamManageService.GetAuthoredSchoolId(user, requested), Is.EqualTo(expected));
+        }
+
+        [TestCase(OwnSchool, new[] { 2 })]
+        [TestCase(null, new int[0])]
+        public void ExamQuestionsMustBeExplicitlyOwnedByTheExamSchool(int? schoolId, int[] expected)
+        {
+            var questions = new[]
+            {
+                new Question { Id = 1 }, new Question { Id = 2, SchoolId = OwnSchool },
+                new Question { Id = 3, SchoolId = OtherSchool }
+            }.AsQueryable();
+            Assert.That(TeacherExamManageService.QuestionsForExamSchool(questions, schoolId).Select(q => q.Id), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void ExistingSchoollessQuestionCanStayButAnotherCannotBeAdded()
+        {
+            var questions = new[]
+            {
+                new Question { Id = 1 }, new Question { Id = 2 },
+                new Question { Id = 3, SchoolId = OwnSchool }
+            }.AsQueryable();
+            var savedIds = new[] { 1 };
+            var newlyAdded = TeacherExamManageService.NewExamQuestionIds(new[] { 1, 2, 3 }, savedIds);
+            var allowedAdditions = TeacherExamManageService.QuestionsForExamSchool(questions, OwnSchool)
+                .Where(q => newlyAdded.Contains(q.Id)).Select(q => q.Id);
+
+            Assert.That(TeacherExamManageService.NewExamQuestionIds(new[] { 1 }, savedIds), Is.Empty);
+            Assert.That(newlyAdded, Is.EqualTo(new[] { 2, 3 }));
+            Assert.That(allowedAdditions, Is.EqualTo(new[] { 3 }));
+        }
+
+        [TestCase(UserRole.Admin, null, new[] { 1, 2, 3 })]
+        [TestCase(UserRole.Admin, OwnSchool, new[] { 2 })]
+        [TestCase(UserRole.Teacher, OwnSchool, new[] { 2 })]
+        [TestCase(UserRole.Teacher, null, new int[0])]
+        public void OnlySystemAdminsCanReadUnownedQuestionsInTheBank(UserRole role, int? schoolId, int[] expected)
+        {
+            var viewer = new UserSessionModel { Role = role, SchoolId = schoolId };
+            var bank = new[]
+            {
+                new Question { Id = 1 }, new Question { Id = 2, SchoolId = OwnSchool },
+                new Question { Id = 3, SchoolId = OtherSchool }
+            };
+            Assert.That(TeacherExamManageService.QuestionsInBankScope(bank.AsQueryable(), viewer).Select(q => q.Id),
+                Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void OlderStudentHistoryPagesKeepOwnReceiptsButNotForeignTitles()
+        {
+            var student = new UserSessionModel { UserId = 42, Role = UserRole.Student, SchoolId = OwnSchool };
+            var attempts = Enumerable.Range(1, 23).Select(id => new ExamAttempt
+            {
+                Id = id,
+                StudentId = id == 23 ? 43 : 42,
+                Status = id == 22 ? ExamAttemptStatus.Doing : ExamAttemptStatus.Submitted,
+                Exam = new Exam { SchoolId = id == 1 ? (int?)null : OwnSchool, Title = "School-only title" }
+            }).AsQueryable();
+
+            var older = DashboardService.StudentExamHistoryPage(attempts, student, 20, 20).Single();
+            Assert.That(older.AttemptId, Is.EqualTo(1));
+            Assert.That(older.ExamTitle, Is.EqualTo("Biên nhận nộp bài"));
+            Assert.That(older.ExamId, Is.Zero);
+        }
+
+        [Test]
+        public void MappingCsvAcceptsInventoryColumnsAndQuotedEvidenceButDoesNotInferSchool()
+        {
+            var rows = TeacherExamManageService.ParseSchoolAssignments(
+                "examId,schoolId,evidenceNote,creatorCurrentSchoolId\r\n10,2,\"Archive, signed\",1\r\n11,,,1");
+            Assert.That(rows.Select(r => r.ExamId), Is.EqualTo(new[] { 10, 11 }));
+            Assert.That(rows.Select(r => r.SchoolId), Is.EqualTo(new[] { 2, 0 }));
+            Assert.That(rows[0].EvidenceNote, Is.EqualTo("Archive, signed"));
+        }
+
+        [Test]
+        public void MappingCsvPreservesMultilineEvidenceAndEscapedQuotes()
+        {
+            var rows = TeacherExamManageService.ParseSchoolAssignments(
+                "\uFEFFexamId,schoolId,evidenceNote\r\n10,2,\"Archive, dated\r\nPage \"\"3\"\"\"\r\n11,1,\"Register\n2025\"");
+            Assert.That(rows.Select(r => r.ExamId), Is.EqualTo(new[] { 10, 11 }));
+            Assert.That(rows.Select(r => r.Line), Is.EqualTo(new[] { 2, 4 }));
+            Assert.That(rows[0].EvidenceNote, Is.EqualTo("Archive, dated\r\nPage \"3\""));
+            Assert.That(rows[1].EvidenceNote, Is.EqualTo("Register\n2025"));
+        }
+
+        [TestCase(true, true, true, false, "OK")]
+        [TestCase(true, true, false, false, "Conflict")]
+        [TestCase(true, true, true, true, "Conflict")]
+        [TestCase(true, false, true, false, "Invalid")]
+        [TestCase(false, true, false, false, "Invalid")]
+        public void MappingClassifiesExplicitRows(bool examExists, bool schoolExists, bool schoolless, bool duplicate, string expected)
+        {
+            var row = new ExamSchoolMappingRow
+            {
+                SchoolExists = schoolExists, ExamIsSchoolless = schoolless, EvidenceNote = "Dated archive"
+            };
+            TeacherExamManageService.ClassifySchoolAssignment(row, examExists, duplicate);
+            Assert.That(row.Status, Is.EqualTo(expected));
+        }
+
+        [TestCase(null)]
+        [TestCase("   ")]
+        public void MappingRequiresAnEvidenceReference(string note)
+        {
+            var row = new ExamSchoolMappingRow { SchoolExists = true, ExamIsSchoolless = true, EvidenceNote = note };
+            TeacherExamManageService.ClassifySchoolAssignment(row, true, false);
+            Assert.That(row.Status, Is.EqualTo("Invalid"));
+        }
+
+        [Test]
+        public void MappingCannotExposeIncompatibleQuestionsFromThePoolOrHistoricalAnswers()
+        {
+            var row = new ExamSchoolMappingRow
+            {
+                SchoolExists = true, ExamIsSchoolless = true, EvidenceNote = "Verified archive",
+                IncompatibleQuestionIds = { 19, 52 }
+            };
+            TeacherExamManageService.ClassifySchoolAssignment(row, true, false);
+            Assert.That(row.Status, Is.EqualTo("Conflict"));
+            Assert.That(TeacherExamManageService.MatchesReviewedAssignment(
+                new ExamSchoolMappingRow { Status = "OK" }, row), Is.False);
+        }
+
+        [Test]
+        public void AssignmentAuditPreservesEachMappingAndItsEvidence()
+        {
+            var rows = new[]
+            {
+                new ExamSchoolMappingRow { ExamId = 10, SchoolId = OwnSchool, EvidenceNote = "Dated register A" },
+                new ExamSchoolMappingRow { ExamId = 20, SchoolId = OtherSchool, EvidenceNote = "Dated register B" }
+            };
+            var time = new DateTime(2026, 11, 25, 4, 49, 0, DateTimeKind.Utc);
+            var batch = Guid.NewGuid();
+            var records = TeacherExamManageService.BuildAssignmentAudit(rows, batch, 42, time).ToList();
+
+            Assert.That(records.Select(x => x.ExamId), Is.EqualTo(new[] { 10, 20 }));
+            Assert.That(records.Select(x => x.NewSchoolId), Is.EqualTo(new[] { OwnSchool, OtherSchool }));
+            Assert.That(records.Select(x => x.EvidenceNote), Is.EqualTo(rows.Select(x => x.EvidenceNote)));
+            Assert.That(records.All(x => x.OldSchoolId == null && x.BatchId == batch &&
+                x.AppliedByUserId == 42 && x.AppliedAtUtc == time), Is.True);
+        }
+
+        [Test]
+        public void MappingCannotApplyStaleReview()
+        {
+            var reviewed = new ExamSchoolMappingRow { Status = "OK", CreatorSchoolId = OwnSchool };
+            var current = new ExamSchoolMappingRow { Status = "OK", CreatorSchoolId = OwnSchool };
+            Assert.That(TeacherExamManageService.MatchesReviewedAssignment(reviewed, current), Is.True);
+            current.OpenAttempts = 1;
+            Assert.That(TeacherExamManageService.MatchesReviewedAssignment(reviewed, current), Is.False);
+            current.OpenAttempts = 0;
+            current.Status = "Conflict";
+            Assert.That(TeacherExamManageService.MatchesReviewedAssignment(reviewed, current), Is.False);
         }
 
         [Test]

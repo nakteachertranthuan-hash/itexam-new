@@ -90,7 +90,26 @@ namespace itexam_v2.Services.Auth
         internal static IQueryable<ExamAttempt> ExamAttemptsInSchool(IQueryable<ExamAttempt> attempts, int schoolId)
         {
             return attempts.Where(a => a.Student.SchoolId == schoolId &&
-                                       (a.Exam.SchoolId == null || a.Exam.SchoolId == schoolId));
+                                       a.Exam.SchoolId == schoolId);
+        }
+
+        internal static bool IsSystemAdmin(UserSessionModel user)
+        {
+            return user != null && user.IsAdmin && !user.SchoolId.HasValue;
+        }
+
+        internal static bool CanAccessExamSchool(UserSessionModel user, int? examSchoolId)
+        {
+            return IsSystemAdmin(user) ||
+                (user != null && user.SchoolId.HasValue && user.SchoolId == examSchoolId);
+        }
+
+        internal static IQueryable<Exam> ExamsInScope(IQueryable<Exam> exams, UserSessionModel user)
+        {
+            if (IsSystemAdmin(user)) return exams;
+            if (user == null || !user.SchoolId.HasValue) return exams.Where(e => false);
+            int schoolId = user.SchoolId.Value;
+            return exams.Where(e => e.SchoolId == schoolId);
         }
 
         internal static IQueryable<StudentPractice> StudentPracticesInSchool(IQueryable<StudentPractice> practices, int schoolId)
