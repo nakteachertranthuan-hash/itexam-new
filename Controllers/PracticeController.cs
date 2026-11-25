@@ -1,0 +1,215 @@
+﻿using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
+using itexam_v2.Data;
+using itexam_v2.Filters;
+using itexam_v2.Helpers.Session;
+using itexam_v2.Models.Practices;
+using itexam_v2.Services.Auth;
+using itexam_v2.Services.CloudStorage;
+using itexam_v2.Services.Practices;
+using System.Data.Entity;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Web.Mvc;
+
+namespace itexam_v2.Controllers
+{
+    [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin)]
+    public class PracticeController : Controller
+    {
+        private readonly ItExamDbContext _db;
+        private readonly ISessionHelper _sessionHelper;
+        private readonly IAuthVerificationService _authVerificationService;
+        private readonly IPracticeWorkspaceService _practiceService;
+
+        public PracticeController()
+        {
+            _db = new ItExamDbContext();
+            _sessionHelper = new SessionHelper();
+            _authVerificationService = new AuthVerificationService(_db, _sessionHelper);
+            ICloudStorageProvider cloudProvider = new GoogleDriveStorageProvider();
+            _practiceService = new PracticeWorkspaceService(_db, cloudProvider);
+        }
+
+        [HttpGet]
+        [CustomAuth(UserRole.Student)]
+        public async Task<ActionResult> Index()
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            if (currentUser?.Grade == null)
+            {
+                return RedirectToAction("CompleteProfile", "Account");
+            }
+
+            GradeLevel grade = currentUser.Grade.Value;
+            int? studentSchoolId = currentUser.SchoolId;
+
+            ViewBag.MyPractices = await _db.StudentPractices
+                .AsNoTracking()
+                .Where(p => p.StudentId == currentUser.UserId)
+                .OrderByDescending(p => p.CreatedAt)
+                .ToListAsync();
+
+            var topics = await _db.PracticeTopics
+                .AsNoTracking()
+                .Where(t => t.Grade == grade
+                            && t.IsPublished
+                            && (t.SchoolId == null || t.SchoolId == studentSchoolId))
+                .OrderByDescending(t => t.CreatedAt)
+                .ToListAsync();
+
+            return View(topics);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+        public async Task<JsonResult> GradePractice(int practiceId, string score, string teacherFeedback)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _practiceService.GradePracticeAsync(practiceId, score, teacherFeedback, currentUser);
+            return Json(result);
+        }
+
+        [HttpGet]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        public async Task<ActionResult> Workspace(int topicId)
+        {
+            var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: true);
+            if (!verifySession.IsSuccess)
+            {
+                return RedirectToAction("Login", "Account");
+            }
+
+            var result = await _practiceService.StartOrResumePracticeAsync(topicId, verifySession.Data);
+            if (!result.IsSuccess)
+            {
+                TempData["ErrorMessage"] = result.Message;
+                return RedirectToAction("Index");
+            }
+
+            return View(result.Data);
+        }
+
+        [HttpPost]
+        [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> CloseSession(int practiceId, bool markAsSubmitted = true)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _practiceService.CloseAndDowngradePracticeAsync(practiceId, currentUser, markAsSubmitted);
+            return Json(result);
+        }
+
+        [HttpGet]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin, UserRole.Student)]
+        public async Task<ActionResult> Review(int id, string returnUrl = null)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            string safeBackUrl = ResolveSafeBackUrl(currentUser, returnUrl);
+
+            var result = await _practiceService.GetPracticeForReviewAsync(id, currentUser);
+            if (!result.IsSuccess)
+            {
+                TempData["ErrorMessage"] = result.Message;
+                return Redirect(safeBackUrl);
+            }
+
+            ViewBag.BackUrl = safeBackUrl;
+            ViewBag.BackButtonText = (currentUser != null && (currentUser.IsTeacher || currentUser.IsAdmin))
+                ? "Quay lại Bàn làm việc GV"
+                : "Quay lại danh sách";
+
+            return View(result.Data);
+        }
+
+        private string ResolveSafeBackUrl(UserSessionModel currentUser, string returnUrl)
+        {
+            if (!string.IsNullOrWhiteSpace(returnUrl) && Url.IsLocalUrl(returnUrl))
+            {
+                return returnUrl;
+            }
+
+            if (currentUser != null && (currentUser.IsTeacher || currentUser.IsAdmin))
+            {
+                return Url.Action("Index", "TeacherDashboard");
+            }
+
+            return Url.Action("Index", "Practice");
+        }
+
+        [HttpGet]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+        public async Task<ActionResult> Manage()
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var initialResult = await _practiceService.GetPracticeTopicsForManageAsync(new PracticeTopicFilterInputModel(), currentUser);
+            var list = initialResult.IsSuccess
+                ? initialResult.Data
+                : new System.Collections.Generic.List<PracticeTopicListItemViewModel>();
+
+            return View(list);
+        }
+
+        [HttpGet]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+        public async Task<JsonResult> FilterTopics(PracticeTopicFilterInputModel filter)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _practiceService.GetPracticeTopicsForManageAsync(filter, currentUser);
+            return Json(result, JsonRequestBehavior.AllowGet);
+        }
+
+        [HttpGet]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+        public async Task<JsonResult> GetTopicDetail(int id)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _practiceService.GetPracticeTopicDetailAsync(id, currentUser);
+            return Json(result, JsonRequestBehavior.AllowGet);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+        public async Task<JsonResult> SaveTopic(PracticeTopicUpsertViewModel model)
+        {
+            if (!ModelState.IsValid)
+            {
+                string firstError = "Dữ liệu nhập chưa hợp lệ. Vui lòng kiểm tra lại.";
+                foreach (var state in ModelState.Values)
+                {
+                    if (state.Errors.Count > 0)
+                    {
+                        firstError = state.Errors[0].ErrorMessage;
+                        break;
+                    }
+                }
+                return Json(model_Result<int>.Fail(firstError));
+            }
+
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _practiceService.SavePracticeTopicAsync(model, currentUser);
+            return Json(result);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+        public async Task<JsonResult> DeleteTopic(int id)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _practiceService.DeletePracticeTopicAsync(id, currentUser);
+            return Json(result);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _db?.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

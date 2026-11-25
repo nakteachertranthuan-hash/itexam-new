@@ -1,0 +1,297 @@
+﻿@model itexam_v2.Common.Models.UserSessionModel
+@using itexam_v2.Common.Enums
+@{
+    ViewBag.Title = "Khu vực giới hạn quyền truy cập";
+
+    string dashboardUrl = Url.Action("Index", "Home");
+    string dashboardButtonText = "Về Trang chủ ITExam";
+    string currentRoleBadge = "Khách (Chưa đăng nhập)";
+
+    if (Model != null)
+    {
+        if (Model.IsAdmin)
+        {
+            dashboardUrl = Url.Action("Index", "AdminDashboard");
+            dashboardButtonText = "Về Bảng điều khiển Admin";
+            currentRoleBadge = "Quản trị viên (Admin)";
+        }
+        else if (Model.IsTeacher)
+        {
+            dashboardUrl = Url.Action("Index", "TeacherDashboard");
+            dashboardButtonText = "Về Bàn làm việc Giáo viên";
+            currentRoleBadge = "Giáo viên";
+        }
+        else if (Model.IsStudent)
+        {
+            dashboardUrl = Url.Action("Index", "StudentPortal");
+            dashboardButtonText = "Về Cổng học tập Học sinh";
+            currentRoleBadge = !string.IsNullOrWhiteSpace(Model.ClassName)
+                ? $"Học sinh — Lớp {Model.ClassName}"
+                : "Học sinh";
+        }
+    }
+}
+
+<style>
+    .access-denied-section {
+        min-height: calc(100vh - 180px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 40px 16px;
+        position: relative;
+        overflow: hidden;
+    }
+
+    .access-denied-card {
+        max-width: 620px;
+        width: 100%;
+        background: #ffffff;
+        border-radius: 24px;
+        box-shadow: 0 20px 50px rgba(3, 164, 237, 0.08), 0 4px 16px rgba(0, 0, 0, 0.04);
+        border: 1px solid rgba(3, 164, 237, 0.14);
+        padding: 40px 36px;
+        text-align: center;
+        position: relative;
+        z-index: 2;
+    }
+
+    .ad-illustration-wrap {
+        width: 150px;
+        height: 150px;
+        margin: 0 auto 20px;
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .ad-shield-svg {
+        width: 100%;
+        height: 100%;
+        animation: floatShield 3.2s ease-in-out infinite;
+    }
+
+    @@keyframes floatShield {
+        0%, 100% {
+            transform: translateY(0px);
+        }
+
+        50% {
+            transform: translateY(-8px);
+        }
+    }
+
+    .ad-code-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 14px;
+        border-radius: 999px;
+        background: rgba(254, 63, 64, 0.1);
+        color: rgb(254, 63, 64);
+        font-weight: 700;
+        font-size: 0.82rem;
+        letter-spacing: 0.4px;
+        text-transform: uppercase;
+        margin-bottom: 12px;
+    }
+
+    .ad-title {
+        font-family: 'Baloo 2', cursive, sans-serif;
+        font-weight: 800;
+        font-size: 1.9rem;
+        color: #1e293b;
+        margin-bottom: 10px;
+    }
+
+    .ad-desc {
+        font-family: 'Nunito', sans-serif;
+        color: #64748b;
+        font-size: 1rem;
+        line-height: 1.6;
+        margin-bottom: 24px;
+    }
+
+    .ad-user-context {
+        background: #f8fafc;
+        border: 1px dashed #cbd5e1;
+        border-radius: 16px;
+        padding: 16px 20px;
+        margin-bottom: 28px;
+        text-align: left;
+    }
+
+    .ad-btn-primary {
+        background: linear-gradient(135deg, rgb(3, 164, 237) 0%, #0284c7 100%);
+        color: #fff !important;
+        border: none;
+        border-radius: 12px;
+        padding: 11px 22px;
+        font-weight: 700;
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+        .ad-btn-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 20px rgba(3, 164, 237, 0.28);
+        }
+
+    .ad-btn-outline {
+        border: 1.5px solid #cbd5e1;
+        background: #ffffff;
+        color: #334155;
+        border-radius: 12px;
+        padding: 10px 18px;
+        font-weight: 600;
+        transition: all 0.2s ease;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+        .ad-btn-outline:hover {
+            border-color: #94a3b8;
+            background: #f1f5f9;
+            color: #0f172a;
+        }
+</style>
+
+<main class="access-denied-section">
+    <div class="access-denied-card">
+        <!-- Minh họa Vector SVG tùy chỉnh theo bảng màu ITExam -->
+        <div class="ad-illustration-wrap">
+            <svg class="ad-shield-svg" viewBox="0 0 160 160" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <!-- Vòng tròn nền phát sáng -->
+                <circle cx="80" cy="80" r="64" fill="#03A4ED" fill-opacity="0.08" />
+                <circle cx="80" cy="80" r="48" fill="#FFBA08" fill-opacity="0.12" />
+
+                <!-- Các ngôi sao/hạt trang trí -->
+                <circle cx="34" cy="44" r="5" fill="#FFBA08" />
+                <circle cx="130" cy="52" r="4" fill="#03A4ED" />
+                <circle cx="30" cy="112" r="4" fill="#FE3F40" />
+
+                <!-- Khiên bảo vệ chính -->
+                <path d="M80 24L126 42V76C126 108.5 106.4 135.8 80 144C53.6 135.8 34 108.5 34 76V42L80 24Z"
+                      fill="url(#shieldGrad)" stroke="#03A4ED" stroke-width="3" stroke-linejoin="round" />
+
+                <!-- Ổ khóa trung tâm -->
+                <rect x="62" y="74" width="36" height="28" rx="7" fill="#FFFFFF" stroke="#1E293B" stroke-width="3" />
+                <path d="M70 74V64C70 58.4772 74.4772 54 80 54C85.5228 54 90 58.4772 90 64V74"
+                      stroke="#1E293B" stroke-width="3.5" stroke-linecap="round" />
+                <circle cx="80" cy="86" r="3.5" fill="#FE3F40" />
+                <path d="M80 89.5V95" stroke="#FE3F40" stroke-width="3" stroke-linecap="round" />
+
+                <!-- Huy hiệu cảnh báo góc phải -->
+                <circle cx="116" cy="112" r="16" fill="#FE3F40" stroke="#FFFFFF" stroke-width="3" />
+                <path d="M116 104V113" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" />
+                <circle cx="116" cy="119" r="2" fill="#FFFFFF" />
+
+                <defs>
+                    <linearGradient id="shieldGrad" x1="34" y1="24" x2="126" y2="144" gradientUnits="userSpaceOnUse">
+                        <stop stop-color="#E0F2FE" />
+                        <stop offset="1" stop-color="#BAE6FD" />
+                    </linearGradient>
+                </defs>
+            </svg>
+        </div>
+
+        <!-- Nhãn mã trạng thái -->
+        <div class="ad-code-pill">
+            <span class="iconify" data-icon="bi:shield-lock-fill"></span>
+            <span>Mã bảo vệ 403 — Khu vực phân quyền riêng</span>
+        </div>
+
+        <h1 class="ad-title">Ối! Khu vực này không dành cho vai trò hiện tại</h1>
+
+        <p class="ad-desc">
+            Trang bạn vừa truy cập yêu cầu quyền hạn khác trên hệ thống <strong>ITExam</strong>.
+            Nếu bạn có nhiều tài khoản (ví dụ vừa có tài khoản Giáo viên vừa có tài khoản Học sinh để thử bài), hãy kiểm tra lại tài khoản đang đăng nhập bên dưới nhé!
+        </p>
+
+        <!-- Hộp thông tin ngữ cảnh tài khoản hiện tại -->
+        <div class="ad-user-context">
+            @if (Model != null)
+            {
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <div>
+                        <div class="text-muted small">Đang đăng nhập với tài khoản:</div>
+                        <div class="fw-bold text-dark fs-6">
+                            <span class="iconify text-primary me-1" data-icon="bi:person-check-fill"></span>
+                            @Model.FullName <span class="text-secondary fw-normal">(@Model.Username)</span>
+                        </div>
+                    </div>
+                    <span class="badge bg-primary rounded-pill px-3 py-2">
+                        @currentRoleBadge
+                    </span>
+                </div>
+            }
+            else
+            {
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <div class="small text-secondary">
+                        <span class="iconify text-primary me-1" data-icon="bi:info-circle"></span>
+                        Bạn hiện chưa đăng nhập vào hệ thống.
+                    </div>
+                    <span class="badge bg-secondary rounded-pill px-3 py-2">Khách</span>
+                </div>
+            }
+        </div>
+
+        <!-- Cụm nút điều hướng thông minh -->
+        <div class="d-flex justify-content-center align-items-center flex-wrap gap-2">
+            <a href="@dashboardUrl" class="ad-btn-primary">
+                <span class="iconify" data-icon="bi:house-heart-fill"></span>
+                <span>@dashboardButtonText</span>
+            </a>
+
+            <button type="button" onclick="goBackSafely()" class="ad-btn-outline">
+                <span class="iconify" data-icon="bi:arrow-left"></span>
+                <span>Quay lại trang trước</span>
+            </button>
+
+            @if (Model != null)
+            {
+                <button type="button"
+                        onclick="switchAccountLogout()"
+                        class="ad-btn-outline text-danger border-danger border-opacity-25">
+                    <span class="iconify" data-icon="bi:arrow-left-right"></span>
+                    <span>Đổi tài khoản khác</span>
+                </button>
+            }
+            else
+            {
+                <a href="@Url.Action("Login", "Account")" class="ad-btn-outline">
+                    <span class="iconify" data-icon="bi:box-arrow-in-right"></span>
+                    <span>Đăng nhập ngay</span>
+                </a>
+            }
+        </div>
+    </div>
+</main>
+
+@section scripts {
+    <script>
+    function goBackSafely() {
+        if (window.history.length > 1 && document.referrer && document.referrer.indexOf(window.location.host) !== -1) {
+            window.history.back();
+        } else {
+            window.location.href = '@dashboardUrl';
+        }
+    }
+
+    function switchAccountLogout() {
+        var logoutForm = document.getElementById('global-logout-form');
+        if (logoutForm) {
+            logoutForm.submit();
+        } else {
+            window.location.href = '@Url.Action("Login", "Account")';
+        }
+    }
+    </script>
+}

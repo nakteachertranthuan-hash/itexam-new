@@ -1,0 +1,552 @@
+﻿using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
+using itexam_v2.Data;
+using itexam_v2.Models.Cloud;
+using itexam_v2.Models.Entities;
+using itexam_v2.Models.Practices;
+using itexam_v2.Services.Auth;
+using itexam_v2.Services.CloudStorage;
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Data.Entity;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace itexam_v2.Services.Practices
+{
+    public interface IPracticeWorkspaceService
+    {
+        Task<model_Result<StudentPractice>> StartOrResumePracticeAsync(int topicId, UserSessionModel currentUser);
+        Task<model_Result<bool>> CloseAndDowngradePracticeAsync(int practiceId, UserSessionModel currentUser, bool markAsSubmitted = true);
+        Task<model_Result<StudentPractice>> GetPracticeForReviewAsync(int practiceId, UserSessionModel currentUser);
+        Task<model_Result<object>> GradePracticeAsync(int practiceId, string scoreRaw, string teacherFeedback, UserSessionModel currentUser);
+        Task<model_Result<List<PracticeTopicListItemViewModel>>> GetPracticeTopicsForManageAsync(PracticeTopicFilterInputModel filter, UserSessionModel currentUser = null);
+        Task<model_Result<PracticeTopicUpsertViewModel>> GetPracticeTopicDetailAsync(int topicId, UserSessionModel currentUser = null);
+        Task<model_Result<int>> SavePracticeTopicAsync(PracticeTopicUpsertViewModel model, UserSessionModel currentUser);
+        Task<model_Result<bool>> DeletePracticeTopicAsync(int topicId, UserSessionModel currentUser);
+    }
+
+    public class PracticeWorkspaceService : IPracticeWorkspaceService
+    {
+        private static readonly ConcurrentDictionary<string, SemaphoreSlim> _studentTopicLocks
+            = new ConcurrentDictionary<string, SemaphoreSlim>();
+
+        private readonly ItExamDbContext _db;
+        private readonly ICloudStorageProvider _cloudProvider;
+        private readonly IAccessScopeService _accessScope;
+
+        public PracticeWorkspaceService(ItExamDbContext db, ICloudStorageProvider cloudProvider, IAccessScopeService accessScope = null)
+        {
+            _db = db ?? throw new ArgumentNullException(nameof(db));
+            _cloudProvider = cloudProvider ?? throw new ArgumentNullException(nameof(cloudProvider));
+            _accessScope = accessScope ?? new AccessScopeService(_db);
+        }
+
+        public async Task<model_Result<StudentPractice>> StartOrResumePracticeAsync(int topicId, UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsStudent || !currentUser.Grade.HasValue)
+            {
+                return model_Result<StudentPractice>.Fail("Chỉ tài khoản Học sinh đã cập nhật Khối lớp mới có thể thực hiện bài thực hành.");
+            }
+
+            string lockKey = $"{currentUser.UserId}_{topicId}";
+            var semaphore = _studentTopicLocks.GetOrAdd(lockKey, _ => new SemaphoreSlim(1, 1));
+
+            await semaphore.WaitAsync();
+            try
+            {
+                var topic = await _db.PracticeTopics
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(t => t.Id == topicId && t.IsPublished);
+
+                if (topic == null)
+                {
+                    return model_Result<StudentPractice>.Fail("Không tìm thấy chủ đề thực hành hoặc chủ đề đã bị khóa.");
+                }
+
+                if (!_accessScope.CanStudentAccessMaterial(currentUser, topic.SchoolId, topic.Grade, currentUser.Grade.Value))
+                {
+                    return model_Result<StudentPractice>.Fail("Bài thực hành này không thuộc Khối hoặc Trường học của bạn.");
+                }
+
+                var existingPractice = await _db.StudentPractices
+                    .Where(p => p.TopicId == topic.Id && p.StudentId == currentUser.UserId)
+                    .OrderByDescending(p => p.Id)
+                    .FirstOrDefaultAsync();
+
+                int durationMins = topic.DefaultDurationMinutes > 0 ? topic.DefaultDurationMinutes : 45;
+
+                if (existingPractice != null)
+                {
+                    if (existingPractice.Status == PracticeStatus.Graded)
+                    {
+                        return model_Result<StudentPractice>.Fail(
+                            "Bài thực hành này đã được Giáo viên chấm điểm và khóa chỉnh sửa. Vui lòng xem lại bài ở chế độ Chỉ xem.");
+                    }
+
+                    if (existingPractice.Status == PracticeStatus.Submitted
+                        && existingPractice.AccessMode == WorkspaceAccessMode.AnyoneViewOnly)
+                    {
+                        return model_Result<StudentPractice>.Fail(
+                            "Bài thực hành đã nộp và khóa quyền chỉnh sửa. Bạn chỉ có thể xem lại bài làm.");
+                    }
+
+                    await _cloudProvider.SetFileReadOnlyAsync(existingPractice.CloudFileId, isReadOnly: false);
+                    var permResult = await _cloudProvider.SetFilePermissionAsync(
+                        existingPractice.CloudFileId,
+                        DrivePermissionRole.AnyoneWriter,
+                        existingPermissionId: existingPractice.PermissionId);
+
+                    existingPractice.AccessMode = WorkspaceAccessMode.AnyoneCanEdit;
+                    existingPractice.PermissionId = permResult.PermissionId ?? GoogleDriveStorageProvider.PublicLinkPermissionId;
+                    existingPractice.EditExpiresAt = DateTime.Now.AddMinutes(durationMins);
+                    existingPractice.Status = PracticeStatus.InProgress;
+
+                    existingPractice.Topic = null;
+                    await _db.SaveChangesAsync();
+
+                    _db.Entry(existingPractice).State = EntityState.Detached;
+                    existingPractice.Topic = topic;
+
+                    return model_Result<StudentPractice>.Success(existingPractice, "Đã mở lại quyền chỉnh sửa bài thực hành.");
+                }
+
+                string safeClassName = !string.IsNullOrWhiteSpace(currentUser.ClassName) ? currentUser.ClassName : $"K{(int)topic.Grade}";
+                string cloudFileName = $"[{safeClassName}]_{currentUser.FullName}_{topic.Title}";
+
+                CloudFileMetadata cloudMeta;
+                if (!string.IsNullOrWhiteSpace(topic.TemplateFileId))
+                {
+                    cloudMeta = await _cloudProvider.CopyTemplateFileAsync(topic.TemplateFileId, cloudFileName);
+                }
+                else
+                {
+                    CloudNativeDocType nativeType = MapWorkspaceAppToDocType(topic.AppType);
+                    cloudMeta = await _cloudProvider.CreateEmptyNativeDocumentAsync(cloudFileName, nativeType);
+                }
+
+                var createdPerm = await _cloudProvider.SetFilePermissionAsync(
+                    cloudMeta.CloudFileId,
+                    DrivePermissionRole.AnyoneWriter);
+
+                var newPractice = new StudentPractice
+                {
+                    TopicId = topic.Id,
+                    Topic = null,
+                    StudentId = currentUser.UserId,
+                    PracticeTitle = cloudFileName,
+                    AppType = topic.AppType,
+                    CloudFileId = cloudMeta.CloudFileId,
+                    FileUrl = cloudMeta.EmbedEditUrl ?? cloudMeta.WebViewLink,
+                    EmbedUrl = cloudMeta.EmbedPreviewUrl ?? cloudMeta.WebViewLink,
+                    AccessMode = WorkspaceAccessMode.AnyoneCanEdit,
+                    PermissionId = createdPerm.PermissionId ?? GoogleDriveStorageProvider.PublicLinkPermissionId,
+                    EditExpiresAt = DateTime.Now.AddMinutes(durationMins),
+                    Status = PracticeStatus.InProgress,
+                    CreatedAt = DateTime.Now
+                };
+
+                _db.StudentPractices.Add(newPractice);
+                await _db.SaveChangesAsync();
+
+                _db.Entry(newPractice).State = EntityState.Detached;
+                newPractice.Topic = topic;
+
+                return model_Result<StudentPractice>.Success(newPractice, "Khởi tạo không gian thực hành thành công.");
+            }
+            catch (Exception ex)
+            {
+                return model_Result<StudentPractice>.Fail($"Lỗi khởi tạo bài thực hành trên đám mây: {ex.Message}");
+            }
+            finally
+            {
+                semaphore.Release();
+            }
+        }
+
+        public async Task<model_Result<bool>> CloseAndDowngradePracticeAsync(int practiceId, UserSessionModel currentUser, bool markAsSubmitted = true)
+        {
+            if (currentUser == null)
+            {
+                return model_Result<bool>.SessionFail(SessionVerifyStatus.SessionExpired, "Phiên đăng nhập đã hết hạn.");
+            }
+
+            try
+            {
+                var practice = await _db.StudentPractices.FirstOrDefaultAsync(p => p.Id == practiceId);
+                if (practice == null)
+                {
+                    return model_Result<bool>.Fail("Không tìm thấy bài thực hành.");
+                }
+
+                if (!await _accessScope.CanAccessStudentAsync(currentUser, practice.StudentId))
+                {
+                    return model_Result<bool>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
+                }
+
+                await _cloudProvider.SetFilePermissionAsync(
+                    practice.CloudFileId,
+                    DrivePermissionRole.AnyoneReader,
+                    existingPermissionId: practice.PermissionId);
+
+                await _cloudProvider.SetFileReadOnlyAsync(
+                    practice.CloudFileId,
+                    isReadOnly: true,
+                    reason: "Học sinh đã đóng/nộp bài thực hành trên hệ thống itexam_v2.");
+
+                practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
+                practice.EditExpiresAt = null;
+                practice.ClosedOrSubmittedAt = DateTime.Now;
+
+                if (markAsSubmitted && practice.Status == PracticeStatus.InProgress)
+                {
+                    practice.Status = PracticeStatus.Submitted;
+                }
+
+                await _db.SaveChangesAsync();
+                return model_Result<bool>.Success(true, "Đã đóng bài thực hành và chuyển sang chế độ Chỉ xem (View-Only).");
+            }
+            catch (Exception ex)
+            {
+                return model_Result<bool>.Fail($"Lỗi khi thu hồi quyền chỉnh sửa bài thực hành: {ex.Message}");
+            }
+        }
+
+        public async Task<model_Result<StudentPractice>> GetPracticeForReviewAsync(int practiceId, UserSessionModel currentUser)
+        {
+            if (currentUser == null)
+            {
+                return model_Result<StudentPractice>.SessionFail(SessionVerifyStatus.SessionExpired, "Vui lòng đăng nhập.");
+            }
+
+            var practice = await _db.StudentPractices
+                .Include(p => p.Student)
+                .Include(p => p.Topic)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.Id == practiceId);
+
+            if (practice == null)
+            {
+                return model_Result<StudentPractice>.Fail("Không tìm thấy bài thực hành.");
+            }
+
+            if (!await _accessScope.CanAccessStudentAsync(currentUser, practice.StudentId))
+            {
+                return model_Result<StudentPractice>.Fail("Bạn không có quyền xem bài thực hành này.");
+            }
+
+            return model_Result<StudentPractice>.Success(practice);
+        }
+
+        private static CloudNativeDocType MapWorkspaceAppToDocType(WorkspaceAppType appType)
+        {
+            switch (appType)
+            {
+                case WorkspaceAppType.GoogleDocs:
+                    return CloudNativeDocType.Document;
+                case WorkspaceAppType.GoogleSheets:
+                    return CloudNativeDocType.Spreadsheet;
+                default:
+                    return CloudNativeDocType.Document;
+            }
+        }
+
+        public async Task<model_Result<object>> GradePracticeAsync(int practiceId, string scoreRaw, string teacherFeedback, UserSessionModel currentUser)
+        {
+            if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
+            {
+                return model_Result<object>.Fail("Chỉ Giáo viên hoặc Quản trị viên mới có quyền chấm điểm bài thực hành.");
+            }
+
+            if (practiceId <= 0)
+            {
+                return model_Result<object>.Fail("Mã bài thực hành không hợp lệ.");
+            }
+
+            decimal? parsedScore = null;
+            if (!string.IsNullOrWhiteSpace(scoreRaw))
+            {
+                string normalized = scoreRaw.Trim().Replace(',', '.');
+                if (!decimal.TryParse(
+                        normalized,
+                        System.Globalization.NumberStyles.AllowDecimalPoint | System.Globalization.NumberStyles.AllowLeadingSign,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        out decimal val))
+                {
+                    return model_Result<object>.Fail("Giá trị điểm số không hợp lệ. Vui lòng nhập số từ 0 đến 10.");
+                }
+
+                if (val < 0m || val > 10m)
+                {
+                    return model_Result<object>.Fail("Điểm số phải nằm trong khoảng từ 0 đến 10.");
+                }
+
+                parsedScore = Math.Round(val, 2, MidpointRounding.AwayFromZero);
+            }
+
+            string cleanFeedback = string.IsNullOrWhiteSpace(teacherFeedback)
+                ? null
+                : teacherFeedback.Trim();
+
+            if (cleanFeedback != null && cleanFeedback.Length > 1000)
+            {
+                return model_Result<object>.Fail("Lời nhận xét không được vượt quá 1000 ký tự.");
+            }
+
+            var practice = await _db.StudentPractices.FirstOrDefaultAsync(p => p.Id == practiceId);
+            if (practice == null)
+            {
+                return model_Result<object>.Fail("Không tìm thấy bài thực hành của học sinh.");
+            }
+
+            if (!await _accessScope.CanAccessStudentAsync(currentUser, practice.StudentId))
+            {
+                return model_Result<object>.Fail("Bạn không có quyền chấm điểm bài thực hành của học sinh lớp khác.");
+            }
+
+            if (practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && !string.IsNullOrWhiteSpace(practice.CloudFileId))
+            {
+                await _cloudProvider.SetFilePermissionAsync(
+                    practice.CloudFileId,
+                    DrivePermissionRole.AnyoneReader,
+                    existingPermissionId: practice.PermissionId);
+
+                await _cloudProvider.SetFileReadOnlyAsync(
+                    practice.CloudFileId,
+                    isReadOnly: true,
+                    reason: "Bài thực hành đã được Giáo viên chấm điểm trên hệ thống ITExam.");
+
+                practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
+                practice.EditExpiresAt = null;
+                if (!practice.ClosedOrSubmittedAt.HasValue)
+                {
+                    practice.ClosedOrSubmittedAt = DateTime.Now;
+                }
+            }
+
+            practice.Score = parsedScore;
+            practice.TeacherFeedback = cleanFeedback;
+            practice.GradedAt = DateTime.Now;
+            practice.GradedByUserId = currentUser.UserId;
+            practice.Status = PracticeStatus.Graded;
+
+            await _db.SaveChangesAsync();
+
+            return model_Result<object>.Success(new
+            {
+                PracticeId = practice.Id,
+                Score = practice.Score,
+                TeacherFeedback = practice.TeacherFeedback,
+                GradedAtText = practice.GradedAt.Value.ToString("dd/MM/yyyy HH:mm")
+            }, "Đã lưu điểm và lời nhận xét bài thực hành.");
+        }
+
+        public async Task<model_Result<List<PracticeTopicListItemViewModel>>> GetPracticeTopicsForManageAsync(
+            PracticeTopicFilterInputModel filter,
+            UserSessionModel currentUser = null)
+        {
+            IQueryable<PracticeTopic> query = _db.PracticeTopics.AsNoTracking();
+
+            if (currentUser != null && !currentUser.IsAdmin)
+            {
+                int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
+                int? schoolId = currentUser.SchoolId;
+                query = query.Where(t => t.SubjectId == subjectId
+                                         && (t.SchoolId == null || t.SchoolId == schoolId));
+            }
+
+            if (filter != null)
+            {
+                if (filter.Grade.HasValue)
+                {
+                    GradeLevel targetGrade = filter.Grade.Value;
+                    query = query.Where(t => t.Grade == targetGrade);
+                }
+
+                if (filter.AppType.HasValue)
+                {
+                    WorkspaceAppType targetApp = filter.AppType.Value;
+                    query = query.Where(t => t.AppType == targetApp);
+                }
+
+                if (!string.IsNullOrWhiteSpace(filter.Keyword))
+                {
+                    string kw = filter.Keyword.Trim();
+                    query = query.Where(t => t.Title.Contains(kw));
+                }
+            }
+
+            var rawList = await query
+                .OrderBy(t => t.Grade)
+                .ThenByDescending(t => t.CreatedAt)
+                .Select(t => new
+                {
+                    t.Id,
+                    t.Grade,
+                    t.AppType,
+                    t.Title,
+                    t.DefaultDurationMinutes,
+                    SubmissionCount = _db.StudentPractices.Count(p => p.TopicId == t.Id),
+                    t.CreatedAt
+                })
+                .ToListAsync();
+
+            var items = rawList.Select(t => new PracticeTopicListItemViewModel
+            {
+                Id = t.Id,
+                Grade = t.Grade,
+                AppType = t.AppType,
+                AppTypeName = t.AppType == WorkspaceAppType.GoogleDocs ? "Google Docs" : "Google Sheets",
+                Title = t.Title,
+                DefaultDurationMinutes = t.DefaultDurationMinutes,
+                SubmissionCount = t.SubmissionCount,
+                CreatedAtText = t.CreatedAt.ToString("dd/MM/yyyy HH:mm")
+            }).ToList();
+
+            return model_Result<List<PracticeTopicListItemViewModel>>.Success(items);
+        }
+
+        public async Task<model_Result<PracticeTopicUpsertViewModel>> GetPracticeTopicDetailAsync(
+            int topicId,
+            UserSessionModel currentUser = null)
+        {
+            if (topicId <= 0)
+            {
+                return model_Result<PracticeTopicUpsertViewModel>.Fail("Mã bài thực hành không hợp lệ.");
+            }
+
+            var topic = await _db.PracticeTopics
+                .AsNoTracking()
+                .Where(t => t.Id == topicId)
+                .Select(t => new
+                {
+                    t.Id,
+                    t.Grade,
+                    t.AppType,
+                    t.Title,
+                    t.DefaultDurationMinutes,
+                    t.InstructionsHtml,
+                    t.SchoolId,
+                    t.SubjectId
+                })
+                .FirstOrDefaultAsync();
+
+            if (topic == null)
+            {
+                return model_Result<PracticeTopicUpsertViewModel>.Fail("Không tìm thấy chủ đề thực hành.");
+            }
+
+            if (currentUser != null && !_accessScope.CanAccessTeachingMaterial(currentUser, topic.SchoolId, topic.SubjectId))
+            {
+                return model_Result<PracticeTopicUpsertViewModel>.Fail("Bạn không có quyền xem chi tiết bài thực hành thuộc trường hoặc môn học khác.");
+            }
+
+            return model_Result<PracticeTopicUpsertViewModel>.Success(new PracticeTopicUpsertViewModel
+            {
+                Id = topic.Id,
+                Grade = topic.Grade,
+                AppType = topic.AppType,
+                Title = topic.Title,
+                DefaultDurationMinutes = topic.DefaultDurationMinutes,
+                InstructionsHtml = topic.InstructionsHtml
+            });
+        }
+
+        public async Task<model_Result<int>> SavePracticeTopicAsync(PracticeTopicUpsertViewModel model, UserSessionModel currentUser)
+        {
+            if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
+            {
+                return model_Result<int>.Fail("Chỉ Giáo viên hoặc Quản trị viên mới có quyền quản lý bài thực hành.");
+            }
+
+            if (model == null || string.IsNullOrWhiteSpace(model.Title))
+            {
+                return model_Result<int>.Fail("Vui lòng nhập đầy đủ tiêu đề bài thực hành.");
+            }
+
+            if (string.IsNullOrWhiteSpace(model.InstructionsHtml))
+            {
+                return model_Result<int>.Fail("Vui lòng nhập nội dung hướng dẫn thực hành.");
+            }
+
+            string cleanTitle = model.Title.Trim();
+            int duration = (model.DefaultDurationMinutes < 5 || model.DefaultDurationMinutes > 180)
+                ? 45
+                : model.DefaultDurationMinutes;
+
+            if (model.Id.HasValue && model.Id.Value > 0)
+            {
+                int editId = model.Id.Value;
+                var existing = await _db.PracticeTopics.FirstOrDefaultAsync(t => t.Id == editId);
+                if (existing == null)
+                {
+                    return model_Result<int>.Fail("Không tìm thấy bài thực hành cần cập nhật.");
+                }
+
+                if (!_accessScope.CanAccessTeachingMaterial(currentUser, existing.SchoolId, existing.SubjectId))
+                {
+                    return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa bài thực hành thuộc trường hoặc môn học khác.");
+                }
+
+                existing.Grade = model.Grade;
+                existing.AppType = model.AppType;
+                existing.Title = cleanTitle;
+                existing.DefaultDurationMinutes = duration;
+                existing.InstructionsHtml = model.InstructionsHtml;
+
+                await _db.SaveChangesAsync();
+                return model_Result<int>.Success(existing.Id, "Cập nhật bài thực hành thành công!");
+            }
+
+            var newTopic = new PracticeTopic
+            {
+                Grade = model.Grade,
+                AppType = model.AppType,
+                Title = cleanTitle,
+                DefaultDurationMinutes = duration,
+                InstructionsHtml = model.InstructionsHtml,
+                CreatedByUserId = currentUser.UserId,
+                CreatedAt = DateTime.Now,
+                SchoolId = currentUser.IsAdmin ? (int?)null : currentUser.SchoolId,
+                SubjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser)
+            };
+
+            _db.PracticeTopics.Add(newTopic);
+            await _db.SaveChangesAsync();
+
+            return model_Result<int>.Success(newTopic.Id, "Đã thêm bài thực hành mới thành công!");
+        }
+
+        public async Task<model_Result<bool>> DeletePracticeTopicAsync(int topicId, UserSessionModel currentUser)
+        {
+            if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
+            {
+                return model_Result<bool>.Fail("Bạn không có quyền xóa bài thực hành.");
+            }
+
+            var topic = await _db.PracticeTopics.FirstOrDefaultAsync(t => t.Id == topicId);
+            if (topic == null)
+            {
+                return model_Result<bool>.Fail("Không tìm thấy bài thực hành cần xóa.");
+            }
+
+            if (!_accessScope.CanAccessTeachingMaterial(currentUser, topic.SchoolId, topic.SubjectId))
+            {
+                return model_Result<bool>.Fail("Bạn không có quyền xóa bài thực hành thuộc trường hoặc môn học khác.");
+            }
+
+            bool hasSubmissions = await _db.StudentPractices.AnyAsync(p => p.TopicId == topicId);
+            if (hasSubmissions)
+            {
+                return model_Result<bool>.Fail("Không thể xóa bài thực hành này vì đã có học sinh tạo tệp hoặc nộp bài.");
+            }
+
+            _db.PracticeTopics.Remove(topic);
+            await _db.SaveChangesAsync();
+
+            return model_Result<bool>.Success(true, "Đã xóa bài thực hành khỏi hệ thống.");
+        }
+    }
+}

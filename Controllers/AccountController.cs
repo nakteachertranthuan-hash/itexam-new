@@ -1,0 +1,275 @@
+﻿using System.Data.Entity;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Web.Mvc;
+using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
+using itexam_v2.Data;
+using itexam_v2.Filters;
+using itexam_v2.Helpers.Session;
+using itexam_v2.Models.Auth;
+using itexam_v2.Services.Auth;
+
+namespace itexam_v2.Controllers
+{
+    /// <summary>
+    /// Controller quản lý Đăng nhập, Đăng ký, Liên kết Google và Hoàn thiện hồ sơ theo kiến trúc Thin Controller.
+    /// </summary>
+    public class AccountController : Controller
+    {
+        private readonly ItExamDbContext _db;
+        private readonly ISessionHelper _sessionHelper;
+        private readonly IAccountOrchestratorService _accountService;
+
+        public AccountController()
+        {
+            _db = new ItExamDbContext();
+            _sessionHelper = new SessionHelper();
+            var providerFactory = new AuthProviderFactory();
+            var verificationService = new AuthVerificationService(_db, _sessionHelper);
+            _accountService = new AccountOrchestratorService(_db, _sessionHelper, providerFactory, verificationService);
+        }
+
+        [HttpGet]
+        [AllowAnonymous]
+        public async Task<ActionResult> Login(string returnUrl)
+        {
+            if (_sessionHelper.GetCurrentSession() != null)
+            {
+                return RedirectToDefaultDashboard();
+            }
+
+            await PopulateSchoolsForViewAsync();
+            ViewBag.ActiveTab = "login";
+            return View(new LoginViewModel { ReturnUrl = returnUrl });
+        }
+
+        /// <summary>
+        /// Xử lý đăng nhập bằng tài khoản nội bộ (Local).
+        /// </summary>
+        [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        public async Task<ActionResult> Login(LoginViewModel model)
+        {
+            ViewBag.ActiveTab = "login";
+
+            if (!ModelState.IsValid)
+            {
+                await PopulateSchoolsForViewAsync();
+                return View(model);
+            }
+
+            var result = await _accountService.SignInLocalAsync(model);
+            if (!result.IsSuccess)
+            {
+                ModelState.AddModelError(string.Empty, result.Message);
+                await PopulateSchoolsForViewAsync();
+                return View(model);
+            }
+            // ==============================================================
+            // Cấp Cookie sau khi Service báo đăng nhập thành công
+            // ==============================================================
+            _sessionHelper.SetAuthCookie(result.Data.Username);
+
+            if (result.Data.IsStudent && !result.Data.IsProfileCompleted)
+            {
+                return RedirectToAction("CompleteProfile");
+            }
+
+            if (!string.IsNullOrWhiteSpace(model.ReturnUrl) && Url.IsLocalUrl(model.ReturnUrl))
+            {
+                return Redirect(model.ReturnUrl);
+            }
+
+            return RedirectToDefaultDashboard();
+        }
+
+        /// <summary>
+        /// Xử lý Học sinh đăng ký tài khoản mới ngay trên tab Đăng ký của cùng giao diện.
+        /// </summary>
+        [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        public async Task<ActionResult> Register(RegisterViewModel model)
+        {
+            // Giữ người dùng ở lại tab "Đăng ký" nếu có lỗi nhập liệu
+            ViewBag.ActiveTab = "register";
+            ViewBag.RegisterData = model;
+
+            if (!ModelState.IsValid)
+            {
+                await PopulateSchoolsForViewAsync();
+                return View("Login", new LoginViewModel());
+            }
+
+            var result = await _accountService.RegisterLocalStudentAsync(model);
+            if (!result.IsSuccess)
+            {
+                ModelState.AddModelError(string.Empty, result.Message);
+                await PopulateSchoolsForViewAsync();
+                return View("Login", new LoginViewModel());
+            }
+            // ==================================================
+            // Tự động cấp Cookie sau khi đăng ký thành công
+            // ==================================================
+            _sessionHelper.SetAuthCookie(result.Data.Username);
+
+            return RedirectToDefaultDashboard();
+        }
+
+        /// <summary>
+        /// Nạp danh sách Trường học đang hoạt động xuống View để hiển thị trong Dropdown đăng ký.
+        /// </summary>
+        private async Task PopulateSchoolsForViewAsync()
+        {
+            ViewBag.Schools = await _db.Schools
+                .AsNoTracking()
+                .Where(s => s.IsActive)
+                .OrderBy(s => s.SchoolName)
+                .ToListAsync();
+        }
+
+        /// <summary>
+        /// Xử lý đăng nhập hoặc tự động tạo mới tài khoản thông qua Google ID Token (gọi qua AJAX).
+        /// </summary>
+        [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> GoogleLogin(string idToken, string returnUrl)
+        {
+            var result = await _accountService.SignInOrProvisionGoogleAsync(idToken);
+            if (!result.IsSuccess)
+            {
+                return Json(model_Result<object>.Fail(result.Message));
+            }
+
+            // ==============================================================
+            // Cấp Cookie cho user đăng nhập bằng Google
+            // ==============================================================
+            _sessionHelper.SetAuthCookie(result.Data.Username);
+
+            string redirectUrl = (result.Data.IsStudent && !result.Data.IsProfileCompleted)
+                ? Url.Action("CompleteProfile", "Account")
+                : (!string.IsNullOrWhiteSpace(returnUrl) && Url.IsLocalUrl(returnUrl)
+                    ? returnUrl
+                    : GetDashboardUrlByRole(result.Data.Role));
+
+            return Json(model_Result<object>.Success(new { redirectUrl }, result.Message));
+        }
+
+        /// <summary>
+        /// Liên kết tài khoản Google vào tài khoản Local đang đăng nhập.
+        /// </summary>
+        [HttpPost]
+        [CustomAuth(UserRole.Admin, UserRole.Teacher, UserRole.Student, RequireCompletedProfile = false)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> LinkGoogleAccount(string idToken)
+        {
+            var result = await _accountService.LinkGoogleToCurrentAccountAsync(idToken);
+            return Json(result);
+        }
+
+        /// <summary>
+        /// Trang cập nhật Trường và Lớp cho học sinh mới đăng nhập lần đầu qua Google.
+        /// </summary>
+        [HttpGet]
+        [CustomAuth(UserRole.Student, RequireCompletedProfile = false)]
+        public async Task<ActionResult> CompleteProfile()
+        {
+            var session = _sessionHelper.GetCurrentSession();
+            if (session.IsProfileCompleted)
+            {
+                return RedirectToDefaultDashboard();
+            }
+
+            ViewBag.Schools = await _db.Schools
+                .AsNoTracking()
+                .Where(s => s.IsActive)
+                .OrderBy(s => s.SchoolName)
+                .ToListAsync();
+
+            return View(new CompleteProfileViewModel { FullName = session.FullName });
+        }
+
+        [HttpPost]
+        [CustomAuth(UserRole.Student, RequireCompletedProfile = false)]
+        [ValidateAntiForgeryToken]
+        public async Task<ActionResult> CompleteProfile(CompleteProfileViewModel model)
+        {
+            if (!ModelState.IsValid)
+            {
+                ViewBag.Schools = await _db.Schools.AsNoTracking().Where(s => s.IsActive).ToListAsync();
+                return View(model);
+            }
+
+            var result = await _accountService.CompleteStudentProfileAsync(model);
+            if (!result.IsSuccess)
+            {
+                ModelState.AddModelError(string.Empty, result.Message);
+                ViewBag.Schools = await _db.Schools.AsNoTracking().Where(s => s.IsActive).ToListAsync();
+                return View(model);
+            }
+
+            return RedirectToDefaultDashboard();
+        }
+
+        /// <summary>
+        /// API lấy danh sách Lớp học theo Trường học (phục vụ Dropdown chọn Trường -> Lớp).
+        /// </summary>
+        [HttpGet]
+        [AllowAnonymous]
+        public async Task<JsonResult> GetClassesBySchool(int schoolId)
+        {
+            var classes = await _db.Classes
+                .AsNoTracking()
+                .Where(c => c.SchoolId == schoolId && c.IsActive)
+                .OrderBy(c => c.Grade)
+                .ThenBy(c => c.ClassName)
+                .Select(c => new
+                {
+                    c.Id,
+                    c.ClassName,
+                    Grade = (int)c.Grade
+                })
+                .ToListAsync();
+
+            return Json(model_Result<object>.Success(classes), JsonRequestBehavior.AllowGet);
+        }
+        [HttpPost]
+        [CustomAuth(UserRole.Admin, UserRole.Teacher, UserRole.Student, RequireCompletedProfile = false)]
+        public ActionResult Logout()
+        {
+            _accountService.SignOut();
+            return RedirectToAction("Index", "Home");
+        }
+
+        private ActionResult RedirectToDefaultDashboard()
+        {
+            var session = _sessionHelper.GetCurrentSession();
+            return Redirect(GetDashboardUrlByRole(session?.Role ?? UserRole.Student));
+        }
+
+        private string GetDashboardUrlByRole(UserRole role)
+        {
+            switch (role)
+            {
+                case UserRole.Admin:
+                    return Url.Action("Index", "AdminDashboard");
+                case UserRole.Teacher:
+                    return Url.Action("Index", "TeacherDashboard");
+                default:
+                    return Url.Action("Index", "StudentPortal");
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _db?.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

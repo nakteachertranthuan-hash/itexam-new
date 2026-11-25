@@ -1,0 +1,764 @@
+﻿using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
+using itexam_v2.Data;
+using itexam_v2.Models.Dashboard;
+using itexam_v2.Services.Auth;
+using itexam_v2.Services.CloudStorage;
+using System;
+using System.Collections.Generic;
+using System.Data.Entity;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace itexam_v2.Services.Dashboard
+{
+    public interface IDashboardService
+    {
+        Task<model_Result<StudentDashboardViewModel>> GetStudentDashboardAsync(UserSessionModel currentUser);
+        Task<model_Result<TeacherDashboardViewModel>> GetTeacherDashboardAsync(UserSessionModel currentUser);
+        Task<model_Result<AdminDashboardViewModel>> GetAdminDashboardAsync(UserSessionModel currentUser);
+        Task<model_Result<int>> LockExpiredPracticesAsync();
+        Task<model_Result<List<ClassExamStudentStatusItem>>> GetClassExamRosterStatusAsync(
+            int classId,
+            int examId,
+            UserSessionModel currentUser);
+        Task<model_Result<List<TeacherPracticeFilterItem>>> FilterStudentPracticesAsync(
+            int? classId,
+            int? topicId,
+            UserSessionModel currentUser);
+        Task<model_Result<int>> LockOpenPracticesByClassAndTopicAsync(
+            int classId,
+            int topicId,
+            UserSessionModel currentUser);
+    }
+
+    public class DashboardService : IDashboardService
+    {
+        private readonly ItExamDbContext _db;
+        private readonly IAuthVerificationService _authVerificationService;
+        private readonly ICloudStorageProvider _cloudProvider;
+        private readonly IAccessScopeService _accessScope;
+
+        public DashboardService(
+            ItExamDbContext db,
+            IAuthVerificationService authVerificationService,
+            ICloudStorageProvider cloudProvider,
+            IAccessScopeService accessScope = null)
+        {
+            _db = db ?? throw new ArgumentNullException(nameof(db));
+            _authVerificationService = authVerificationService ?? throw new ArgumentNullException(nameof(authVerificationService));
+            _cloudProvider = cloudProvider ?? throw new ArgumentNullException(nameof(cloudProvider));
+            _accessScope = accessScope ?? new AccessScopeService(_db);
+        }
+
+        // =====================================================================
+        // 1. DASHBOARD HỌC SINH (THEO ĐÚNG KHỐI LỚP & TRƯỜNG HIỆN TẠI)
+        // =====================================================================
+        public async Task<model_Result<StudentDashboardViewModel>> GetStudentDashboardAsync(UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsStudent || !currentUser.Grade.HasValue)
+            {
+                return model_Result<StudentDashboardViewModel>.Fail("Chưa có thông tin Khối lớp của học sinh.");
+            }
+
+            int studentId = currentUser.UserId;
+            GradeLevel grade = currentUser.Grade.Value;
+            int? studentSchoolId = currentUser.SchoolId;
+            DateTime now = DateTime.Now;
+
+            var userRecord = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == studentId)
+                .Select(u => new
+                {
+                    HasPassword = u.PasswordHash != null && u.PasswordHash != "",
+                    HasGoogle = u.UserLogins.Any(l => l.Provider == AuthProviderType.Google)
+                })
+                .FirstOrDefaultAsync();
+
+            var vm = new StudentDashboardViewModel
+            {
+                FullName = currentUser.FullName,
+                Username = currentUser.Username,
+                Email = currentUser.Email,
+                SchoolName = currentUser.SchoolName,
+                ClassName = currentUser.ClassName,
+                Grade = grade,
+                HasLocalPassword = userRecord != null && userRecord.HasPassword,
+                IsGoogleLinked = userRecord != null && userRecord.HasGoogle
+            };
+
+            // Thống kê Bài học lý thuyết theo Khối & Trường
+            vm.TotalLessonsInGrade = await _db.Lessons
+                .AsNoTracking()
+                .CountAsync(l => l.Grade == grade && l.IsPublished && (l.SchoolId == null || l.SchoolId == studentSchoolId));
+
+            vm.CompletedLessonsCount = await _db.StudentLessons
+                .AsNoTracking()
+                .CountAsync(sl => sl.StudentId == studentId &&
+                                  sl.Status == LearningStatus.Completed &&
+                                  sl.Lesson.Grade == grade &&
+                                  sl.Lesson.IsPublished &&
+                                  (sl.Lesson.SchoolId == null || sl.Lesson.SchoolId == studentSchoolId));
+
+            // Thống kê Thực hành Cloud theo Khối & Trường
+            vm.TotalPracticeTopicsInGrade = await _db.PracticeTopics
+                .AsNoTracking()
+                .CountAsync(t => t.Grade == grade && t.IsPublished && (t.SchoolId == null || t.SchoolId == studentSchoolId));
+
+            vm.SubmittedPracticesCount = await _db.StudentPractices
+                .AsNoTracking()
+                .CountAsync(p => p.StudentId == studentId && p.Status != PracticeStatus.InProgress);
+
+            // Thống kê Kiểm tra theo Khối & Trường
+            vm.TotalExamsInGrade = await _db.Exams
+                .AsNoTracking()
+                .CountAsync(e => e.Grade == grade && e.IsPublished && (e.SchoolId == null || e.SchoolId == studentSchoolId));
+
+            vm.CompletedExamsCount = await _db.ExamAttempts
+                .AsNoTracking()
+                .Where(a => a.StudentId == studentId && a.Status != ExamAttemptStatus.Doing)
+                .Select(a => a.ExamId)
+                .Distinct()
+                .CountAsync();
+
+            vm.AverageExamScore = await _db.ExamAttempts
+                .AsNoTracking()
+                .Where(a => a.StudentId == studentId && a.Status != ExamAttemptStatus.Doing)
+                .AverageAsync(a => (decimal?)a.TotalScore);
+
+            var activeAttempt = await _db.ExamAttempts
+                .AsNoTracking()
+                .Where(a => a.StudentId == studentId &&
+                            a.Status == ExamAttemptStatus.Doing &&
+                            a.ExpiresAt > now)
+                .Select(a => new
+                {
+                    a.ExamId,
+                    ExamTitle = a.Exam.Title,
+                    a.ExpiresAt
+                })
+                .FirstOrDefaultAsync();
+
+            if (activeAttempt != null)
+            {
+                vm.ActiveExamId = activeAttempt.ExamId;
+                vm.ActiveExamTitle = activeAttempt.ExamTitle;
+                vm.ActiveExamExpiresAt = activeAttempt.ExpiresAt;
+            }
+
+            vm.RecentAttempts = await _db.ExamAttempts
+                .AsNoTracking()
+                .Where(a => a.StudentId == studentId)
+                .OrderByDescending(a => a.StartTime)
+                .Take(5)
+                .Select(a => new RecentExamAttemptItem
+                {
+                    AttemptId = a.Id,
+                    ExamId = a.ExamId,
+                    ExamTitle = a.Exam.Title,
+                    TotalScore = a.TotalScore,
+                    Status = a.Status,
+                    StartTime = a.StartTime,
+                    SubmitTime = a.SubmitTime
+                })
+                .ToListAsync();
+
+            vm.RecentPractices = await _db.StudentPractices
+                .AsNoTracking()
+                .Where(p => p.StudentId == studentId)
+                .OrderByDescending(p => p.CreatedAt)
+                .Take(5)
+                .Select(p => new RecentPracticeItem
+                {
+                    PracticeId = p.Id,
+                    TopicId = p.TopicId,
+                    PracticeTitle = p.PracticeTitle,
+                    AppType = p.AppType,
+                    AccessMode = p.AccessMode,
+                    Status = p.Status,
+                    CreatedAt = p.CreatedAt,
+                    Score = p.Score,
+                    TeacherFeedback = p.TeacherFeedback
+                })
+                .ToListAsync();
+
+            return model_Result<StudentDashboardViewModel>.Success(vm);
+        }
+
+        // =====================================================================
+        // 2. DASHBOARD GIÁO VIÊN (PHẠM VI LỚP PHỤ TRÁCH + TRƯỜNG + MÔN HỌC)
+        // =====================================================================
+        public async Task<model_Result<TeacherDashboardViewModel>> GetTeacherDashboardAsync(UserSessionModel currentUser)
+        {
+            if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
+            {
+                return model_Result<TeacherDashboardViewModel>.Fail("Bạn không có quyền truy cập bàn làm việc của Giáo viên.");
+            }
+
+            var accessibleClassIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser);
+            int teacherSubjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
+            bool isAdmin = currentUser.IsAdmin;
+            int? teacherSchoolId = currentUser.SchoolId;
+
+            var lessonQuery = _db.Lessons.AsNoTracking().AsQueryable();
+            var topicQuery = _db.PracticeTopics.AsNoTracking().AsQueryable();
+            var questionQuery = _db.Questions.AsNoTracking().Where(q => q.IsActive);
+            var examQuery = _db.Exams.AsNoTracking().AsQueryable();
+
+            if (!isAdmin)
+            {
+                lessonQuery = lessonQuery.Where(l => l.SubjectId == teacherSubjectId && (l.SchoolId == null || l.SchoolId == teacherSchoolId));
+                topicQuery = topicQuery.Where(t => t.SubjectId == teacherSubjectId && (t.SchoolId == null || t.SchoolId == teacherSchoolId));
+                questionQuery = questionQuery.Where(q => q.SubjectId == teacherSubjectId && (q.SchoolId == null || q.SchoolId == teacherSchoolId));
+                examQuery = examQuery.Where(e => e.SubjectId == teacherSubjectId && (e.SchoolId == null || e.SchoolId == teacherSchoolId));
+            }
+
+            var openPracticeQuery = _db.StudentPractices
+                .AsNoTracking()
+                .Where(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit);
+
+            var recentAttemptsQuery = _db.ExamAttempts
+                .AsNoTracking()
+                .Where(a => a.Status != ExamAttemptStatus.Doing);
+
+            var recentPracticesQuery = _db.StudentPractices.AsNoTracking().AsQueryable();
+
+            if (accessibleClassIds != null)
+            {
+                openPracticeQuery = openPracticeQuery.Where(p => p.Student.ClassId.HasValue && accessibleClassIds.Contains(p.Student.ClassId.Value));
+                recentAttemptsQuery = recentAttemptsQuery.Where(a => a.Student.ClassId.HasValue && accessibleClassIds.Contains(a.Student.ClassId.Value));
+                recentPracticesQuery = recentPracticesQuery.Where(p => p.Student.ClassId.HasValue && accessibleClassIds.Contains(p.Student.ClassId.Value));
+            }
+
+            var vm = new TeacherDashboardViewModel
+            {
+                TeacherName = currentUser.FullName,
+                SchoolName = currentUser.SchoolName ?? "Hệ thống ITExam",
+                TotalLessons = await lessonQuery.CountAsync(),
+                TotalPracticeTopics = await topicQuery.CountAsync(),
+                TotalQuestionsInBank = await questionQuery.CountAsync(),
+                TotalPublishedExams = await examQuery.CountAsync(e => e.IsPublished),
+                OpenEditablePracticesCount = await openPracticeQuery.CountAsync()
+            };
+
+            vm.RecentStudentAttempts = await recentAttemptsQuery
+                .OrderByDescending(a => a.SubmitTime)
+                .Take(8)
+                .Select(a => new RecentExamAttemptItem
+                {
+                    AttemptId = a.Id,
+                    ExamId = a.ExamId,
+                    ExamTitle = a.Exam.Title,
+                    StudentName = a.Student.FullName,
+                    ClassName = a.Student.SchoolClass.ClassName,
+                    TotalScore = a.TotalScore,
+                    Status = a.Status,
+                    StartTime = a.StartTime,
+                    SubmitTime = a.SubmitTime
+                })
+                .ToListAsync();
+
+            vm.RecentStudentPractices = await recentPracticesQuery
+                .OrderByDescending(p => p.CreatedAt)
+                .Take(8)
+                .Select(p => new RecentPracticeItem
+                {
+                    PracticeId = p.Id,
+                    TopicId = p.TopicId,
+                    PracticeTitle = p.PracticeTitle,
+                    StudentName = p.Student.FullName,
+                    AppType = p.AppType,
+                    AccessMode = p.AccessMode,
+                    Status = p.Status,
+                    CreatedAt = p.CreatedAt,
+                    EditExpiresAt = p.EditExpiresAt
+                })
+                .ToListAsync();
+
+            var classQuery = _db.Classes.AsNoTracking().Where(c => c.IsActive);
+            if (accessibleClassIds != null)
+            {
+                classQuery = classQuery.Where(c => accessibleClassIds.Contains(c.Id));
+            }
+
+            vm.Classes = await classQuery
+                .OrderBy(c => c.Grade)
+                .ThenBy(c => c.ClassName)
+                .Select(c => new DashboardClassOption
+                {
+                    Id = c.Id,
+                    ClassName = c.ClassName,
+                    Grade = c.Grade,
+                    SchoolName = c.School != null ? c.School.SchoolName : string.Empty,
+                    StudentCount = _db.Users.Count(u => u.ClassId == c.Id && u.Role == UserRole.Student && u.IsActive)
+                })
+                .ToListAsync();
+
+            vm.Exams = await examQuery
+                .OrderBy(e => e.Grade)
+                .ThenByDescending(e => e.CreatedAt)
+                .Select(e => new DashboardExamOption { Id = e.Id, Title = e.Title, Grade = e.Grade })
+                .ToListAsync();
+
+            vm.PracticeTopics = await topicQuery
+                .OrderBy(t => t.Grade)
+                .ThenByDescending(t => t.CreatedAt)
+                .Select(t => new DashboardPracticeTopicOption { Id = t.Id, Title = t.Title, Grade = t.Grade })
+                .ToListAsync();
+
+            return model_Result<TeacherDashboardViewModel>.Success(vm);
+        }
+
+        public async Task<model_Result<int>> LockOpenPracticesByClassAndTopicAsync(
+            int classId,
+            int topicId,
+            UserSessionModel currentUser)
+        {
+            if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
+            {
+                return model_Result<int>.Fail("Bạn không có quyền thu bài và khóa tệp thực hành.");
+            }
+
+            if (classId <= 0 || topicId <= 0)
+            {
+                return model_Result<int>.Fail("Vui lòng chọn đầy đủ Lớp học và Bài thực hành cần khóa.");
+            }
+
+            if (!await _accessScope.CanAccessClassAsync(currentUser, classId))
+            {
+                return model_Result<int>.Fail("Bạn không được phân công phụ trách lớp học này.");
+            }
+
+            var targetClass = await _db.Classes
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Id == classId && c.IsActive);
+
+            if (targetClass == null)
+            {
+                return model_Result<int>.Fail("Không tìm thấy lớp học được chọn.");
+            }
+
+            var targetTopic = await _db.PracticeTopics
+                .AsNoTracking()
+                .FirstOrDefaultAsync(t => t.Id == topicId);
+
+            if (targetTopic == null || !_accessScope.CanAccessTeachingMaterial(currentUser, targetTopic.SchoolId, targetTopic.SubjectId))
+            {
+                return model_Result<int>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
+            }
+
+            var openPractices = await _db.StudentPractices
+                .Where(p => p.TopicId == topicId
+                         && p.Student.ClassId == classId
+                         && p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit)
+                .ToListAsync();
+
+            if (openPractices.Count == 0)
+            {
+                return model_Result<int>.Success(
+                    0,
+                    $"Lớp {targetClass.ClassName} hiện không có tệp thực hành nào đang mở quyền sửa cho bài \"{targetTopic.Title}\".");
+            }
+
+            int lockedCount = 0;
+            foreach (var practice in openPractices)
+            {
+                await _cloudProvider.SetFilePermissionAsync(
+                    practice.CloudFileId,
+                    DrivePermissionRole.AnyoneReader,
+                    existingPermissionId: practice.PermissionId);
+
+                await _cloudProvider.SetFileReadOnlyAsync(
+                    practice.CloudFileId,
+                    isReadOnly: true,
+                    reason: $"Giáo viên thu bài và khóa tệp lớp {targetClass.ClassName} trên hệ thống ITExam.");
+
+                practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
+                practice.EditExpiresAt = null;
+                practice.ClosedOrSubmittedAt = DateTime.Now;
+
+                if (practice.Status == PracticeStatus.InProgress)
+                {
+                    practice.Status = PracticeStatus.Submitted;
+                }
+
+                lockedCount++;
+            }
+
+            await _db.SaveChangesAsync();
+
+            return model_Result<int>.Success(
+                lockedCount,
+                $"Đã thu bài và khóa quyền sửa của {lockedCount} tệp thực hành thuộc lớp {targetClass.ClassName}.");
+        }
+
+        // =====================================================================
+        // 3. DASHBOARD QUẢN TRỊ VIÊN (ADMIN)
+        // =====================================================================
+        public async Task<model_Result<AdminDashboardViewModel>> GetAdminDashboardAsync(UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin)
+            {
+                return model_Result<AdminDashboardViewModel>.Fail("Chức năng chỉ dành cho Quản trị viên.");
+            }
+
+            var vm = new AdminDashboardViewModel
+            {
+                TotalSchools = await _db.Schools.AsNoTracking().CountAsync(),
+                TotalClasses = await _db.Classes.AsNoTracking().CountAsync(),
+                TotalTeachers = await _db.Users.AsNoTracking().CountAsync(u => u.Role == UserRole.Teacher),
+                TotalStudents = await _db.Users.AsNoTracking().CountAsync(u => u.Role == UserRole.Student),
+                TotalQuestions = await _db.Questions.AsNoTracking().CountAsync(q => q.IsActive),
+                TotalExams = await _db.Exams.AsNoTracking().CountAsync()
+            };
+
+            return model_Result<AdminDashboardViewModel>.Success(vm);
+        }
+
+        // =====================================================================
+        // 4. THU HỒI QUYỀN SỬA CÁC BÀI THỰC HÀNH QUÁ HẠN HOẶC CUỐI TIẾT HỌC
+        // =====================================================================
+        public async Task<model_Result<int>> LockExpiredPracticesAsync()
+        {
+            var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: false);
+            if (!verifySession.IsSuccess)
+            {
+                return model_Result<int>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
+            }
+
+            var currentUser = verifySession.Data;
+            if (!currentUser.IsTeacher && !currentUser.IsAdmin)
+            {
+                return model_Result<int>.Fail("Chỉ Giáo viên hoặc Quản trị viên mới được phép khóa tệp thực hành.");
+            }
+
+            var accessibleClassIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser);
+            var query = _db.StudentPractices.Where(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit);
+            if (accessibleClassIds != null)
+            {
+                query = query.Where(p => p.Student.ClassId.HasValue && accessibleClassIds.Contains(p.Student.ClassId.Value));
+            }
+
+            var openPractices = await query.ToListAsync();
+
+            int lockedCount = 0;
+            foreach (var item in openPractices)
+            {
+                try
+                {
+                    await _cloudProvider.SetFilePermissionAsync(
+                        item.CloudFileId,
+                        DrivePermissionRole.AnyoneReader,
+                        existingPermissionId: item.PermissionId);
+
+                    await _cloudProvider.SetFileReadOnlyAsync(
+                        item.CloudFileId,
+                        isReadOnly: true,
+                        reason: "Giáo viên đã thu bài và khóa quyền chỉnh sửa.");
+
+                    item.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
+                    item.EditExpiresAt = null;
+                    item.ClosedOrSubmittedAt = DateTime.Now;
+                    if (item.Status == PracticeStatus.InProgress)
+                    {
+                        item.Status = PracticeStatus.Submitted;
+                    }
+                    lockedCount++;
+                }
+                catch
+                {
+                    // Bỏ qua tệp lỗi kết nối đơn lẻ để tiếp tục khóa các tệp còn lại
+                }
+            }
+
+            if (lockedCount > 0)
+            {
+                await _db.SaveChangesAsync();
+            }
+
+            return model_Result<int>.Success(lockedCount, $"Đã thu hồi quyền sửa và chuyển sang View-Only cho {lockedCount} bài thực hành.");
+        }
+
+        // =====================================================================
+        // 5. LẤY DANH SÁCH TOÀN BỘ HỌC SINH CỦA LỚP THEO ĐỀ KIỂM TRA CỤ THỂ
+        // =====================================================================
+        public async Task<model_Result<List<ClassExamStudentStatusItem>>> GetClassExamRosterStatusAsync(
+            int classId,
+            int examId,
+            UserSessionModel currentUser)
+        {
+            if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
+            {
+                return model_Result<List<ClassExamStudentStatusItem>>.Fail("Bạn không có quyền xem bảng điểm lớp học.");
+            }
+
+            if (classId <= 0 || examId <= 0)
+            {
+                return model_Result<List<ClassExamStudentStatusItem>>.Fail("Vui lòng chọn đầy đủ Lớp học và Đề kiểm tra.");
+            }
+
+            if (!await _accessScope.CanAccessClassAsync(currentUser, classId))
+            {
+                return model_Result<List<ClassExamStudentStatusItem>>.Fail("Bạn không được phân công phụ trách lớp học này.");
+            }
+
+            var examScope = await _db.Exams
+                .AsNoTracking()
+                .Where(e => e.Id == examId)
+                .Select(e => new { e.SchoolId, e.SubjectId })
+                .FirstOrDefaultAsync();
+
+            if (examScope == null || !_accessScope.CanAccessTeachingMaterial(currentUser, examScope.SchoolId, examScope.SubjectId))
+            {
+                return model_Result<List<ClassExamStudentStatusItem>>.Fail("Bạn không có quyền xem kết quả của đề kiểm tra này.");
+            }
+
+            var targetClass = await _db.Classes
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Id == classId && c.IsActive);
+
+            if (targetClass == null)
+            {
+                return model_Result<List<ClassExamStudentStatusItem>>.Fail("Không tìm thấy lớp học được chọn.");
+            }
+
+            var studentsInClass = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Role == UserRole.Student && u.ClassId == classId && u.IsActive)
+                .OrderBy(u => u.FullName)
+                .Select(u => new
+                {
+                    u.Id,
+                    u.FullName,
+                    u.Username
+                })
+                .ToListAsync();
+
+            if (studentsInClass.Count == 0)
+            {
+                return model_Result<List<ClassExamStudentStatusItem>>.Success(new List<ClassExamStudentStatusItem>());
+            }
+
+            var studentIds = studentsInClass.Select(s => s.Id).ToList();
+
+            var attempts = await _db.ExamAttempts
+                .AsNoTracking()
+                .Where(a => a.ExamId == examId && studentIds.Contains(a.StudentId))
+                .Select(a => new
+                {
+                    a.Id,
+                    a.StudentId,
+                    a.AttemptNumber,
+                    a.TotalScore,
+                    a.Status,
+                    a.SubmitTime
+                })
+                .ToListAsync();
+
+            var attemptsByStudent = attempts
+                .GroupBy(a => a.StudentId)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            var rosterResult = new List<ClassExamStudentStatusItem>();
+
+            foreach (var st in studentsInClass)
+            {
+                if (!attemptsByStudent.TryGetValue(st.Id, out var studentAttempts) || studentAttempts.Count == 0)
+                {
+                    rosterResult.Add(new ClassExamStudentStatusItem
+                    {
+                        StudentId = st.Id,
+                        StudentName = st.FullName,
+                        Username = st.Username,
+                        ClassName = targetClass.ClassName,
+                        StatusCode = "NotStarted",
+                        AttemptId = null,
+                        TotalScore = null,
+                        SubmitTimeText = "-"
+                    });
+                    continue;
+                }
+
+                var latestCompleted = studentAttempts
+                    .Where(a => a.Status != ExamAttemptStatus.Doing)
+                    .OrderByDescending(a => a.SubmitTime)
+                    .ThenByDescending(a => a.Id)
+                    .FirstOrDefault();
+
+                bool hasDoingAttempt = studentAttempts.Any(a => a.Status == ExamAttemptStatus.Doing);
+
+                if (latestCompleted != null)
+                {
+                    rosterResult.Add(new ClassExamStudentStatusItem
+                    {
+                        StudentId = st.Id,
+                        StudentName = st.FullName,
+                        Username = st.Username,
+                        ClassName = targetClass.ClassName,
+                        StatusCode = "Completed",
+                        AttemptId = latestCompleted.Id,
+                        AttemptNumber = latestCompleted.AttemptNumber,
+                        TotalScore = latestCompleted.TotalScore,
+                        IsCurrentlyRetaking = hasDoingAttempt,
+                        SubmitTimeText = latestCompleted.SubmitTime.HasValue
+                            ? latestCompleted.SubmitTime.Value.ToString("dd/MM/yyyy HH:mm")
+                            : "-"
+                    });
+                }
+                else
+                {
+                    rosterResult.Add(new ClassExamStudentStatusItem
+                    {
+                        StudentId = st.Id,
+                        StudentName = st.FullName,
+                        Username = st.Username,
+                        ClassName = targetClass.ClassName,
+                        StatusCode = "Doing",
+                        AttemptId = null,
+                        TotalScore = null,
+                        SubmitTimeText = "Đang trong giờ làm bài"
+                    });
+                }
+            }
+
+            return model_Result<List<ClassExamStudentStatusItem>>.Success(rosterResult);
+        }
+
+        // =====================================================================
+        // 6. LẤY DANH SÁCH TOÀN BỘ HỌC SINH CỦA LỚP THEO CHỦ ĐỀ THỰC HÀNH CỤ THỂ
+        // =====================================================================
+        public async Task<model_Result<List<TeacherPracticeFilterItem>>> FilterStudentPracticesAsync(
+            int? classId,
+            int? topicId,
+            UserSessionModel currentUser)
+        {
+            if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
+            {
+                return model_Result<List<TeacherPracticeFilterItem>>.Fail("Bạn không có quyền truy cập danh sách bài thực hành.");
+            }
+
+            if (!classId.HasValue || classId.Value <= 0 || !topicId.HasValue || topicId.Value <= 0)
+            {
+                return model_Result<List<TeacherPracticeFilterItem>>.Fail("Vui lòng chọn đầy đủ Lớp học và Bài thực hành.");
+            }
+
+            int targetClassId = classId.Value;
+            int targetTopicId = topicId.Value;
+
+            if (!await _accessScope.CanAccessClassAsync(currentUser, targetClassId))
+            {
+                return model_Result<List<TeacherPracticeFilterItem>>.Fail("Bạn không được phân công phụ trách lớp học này.");
+            }
+
+            var targetClass = await _db.Classes
+                .AsNoTracking()
+                .FirstOrDefaultAsync(c => c.Id == targetClassId && c.IsActive);
+
+            if (targetClass == null)
+            {
+                return model_Result<List<TeacherPracticeFilterItem>>.Fail("Không tìm thấy lớp học được chọn.");
+            }
+
+            var targetTopic = await _db.PracticeTopics
+                .AsNoTracking()
+                .FirstOrDefaultAsync(t => t.Id == targetTopicId);
+
+            if (targetTopic == null || !_accessScope.CanAccessTeachingMaterial(currentUser, targetTopic.SchoolId, targetTopic.SubjectId))
+            {
+                return model_Result<List<TeacherPracticeFilterItem>>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
+            }
+
+            var studentsInClass = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Role == UserRole.Student && u.ClassId == targetClassId && u.IsActive)
+                .OrderBy(u => u.FullName)
+                .Select(u => new
+                {
+                    u.Id,
+                    u.FullName,
+                    u.Username
+                })
+                .ToListAsync();
+
+            if (studentsInClass.Count == 0)
+            {
+                return model_Result<List<TeacherPracticeFilterItem>>.Success(new List<TeacherPracticeFilterItem>());
+            }
+
+            var studentIds = studentsInClass.Select(s => s.Id).ToList();
+
+            var practices = await _db.StudentPractices
+                .AsNoTracking()
+                .Where(p => p.TopicId == targetTopicId && studentIds.Contains(p.StudentId))
+                .Select(p => new
+                {
+                    p.Id,
+                    p.StudentId,
+                    p.PracticeTitle,
+                    p.AppType,
+                    p.AccessMode,
+                    p.Status,
+                    p.Score,
+                    p.TeacherFeedback,
+                    p.CreatedAt,
+                    p.ClosedOrSubmittedAt
+                })
+                .ToListAsync();
+
+            var practiceByStudent = practices
+                .GroupBy(p => p.StudentId)
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.Id).First());
+
+            var rosterResult = new List<TeacherPracticeFilterItem>();
+
+            foreach (var st in studentsInClass)
+            {
+                if (!practiceByStudent.TryGetValue(st.Id, out var pr))
+                {
+                    rosterResult.Add(new TeacherPracticeFilterItem
+                    {
+                        StudentId = st.Id,
+                        StudentName = st.FullName,
+                        Username = st.Username,
+                        ClassName = targetClass.ClassName,
+                        PracticeId = null,
+                        TopicId = targetTopicId,
+                        PracticeTitle = targetTopic.Title,
+                        StatusCode = "NotStarted",
+                        AppType = targetTopic.AppType,
+                        AccessMode = WorkspaceAccessMode.AnyoneViewOnly,
+                        Status = null,
+                        Score = null,
+                        TeacherFeedback = null,
+                        UpdatedTimeText = "-"
+                    });
+                    continue;
+                }
+
+                bool isCompleted = (pr.Status == PracticeStatus.Submitted || pr.Status == PracticeStatus.Graded);
+                DateTime displayTime = pr.ClosedOrSubmittedAt ?? pr.CreatedAt;
+
+                rosterResult.Add(new TeacherPracticeFilterItem
+                {
+                    StudentId = st.Id,
+                    StudentName = st.FullName,
+                    Username = st.Username,
+                    ClassName = targetClass.ClassName,
+                    PracticeId = pr.Id,
+                    TopicId = targetTopicId,
+                    PracticeTitle = pr.PracticeTitle,
+                    StatusCode = isCompleted ? "Completed" : "Doing",
+                    AppType = pr.AppType,
+                    AccessMode = pr.AccessMode,
+                    Status = pr.Status,
+                    Score = pr.Score,
+                    TeacherFeedback = pr.TeacherFeedback,
+                    UpdatedTimeText = displayTime.ToString("dd/MM/yyyy HH:mm")
+                });
+            }
+
+            return model_Result<List<TeacherPracticeFilterItem>>.Success(rosterResult);
+        }
+    }
+}

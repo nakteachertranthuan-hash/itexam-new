@@ -1,0 +1,93 @@
+﻿using System;
+using System.Collections.Generic;
+using itexam_v2.Common.Enums;
+
+namespace itexam_v2.Models.Entities
+{
+    /// <summary>
+    /// Thực thể Chủ đề / Đề bài thực hành theo Khối.
+    /// </summary>
+    public class PracticeTopic
+    {
+        public int Id { get; set; }
+        public GradeLevel Grade { get; set; }
+        public string Title { get; set; }
+        public string InstructionsHtml { get; set; }
+        public WorkspaceAppType AppType { get; set; }
+
+        /// <summary>
+        /// ID file mẫu trên Google Drive của Service Account (Nếu GV muốn copy từ file mẫu cho HS).
+        /// </summary>
+        public string TemplateFileId { get; set; }
+
+        public int DefaultDurationMinutes { get; set; } = 45;
+        public bool IsPublished { get; set; } = true;
+
+        public int CreatedByUserId { get; set; }
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+
+        // Navigation properties
+        public virtual AppUser CreatedByUser { get; set; }
+        public virtual ICollection<StudentPractice> StudentPractices { get; set; } = new HashSet<StudentPractice>();
+        /// <summary>
+        /// Môn học của học liệu (Mặc định 1 = Tin học).
+        /// </summary>
+        public int SubjectId { get; set; } = 1;
+        /// <summary>
+        /// Phạm vi Trường học sở hữu học liệu (Null = học liệu mẫu dùng chung toàn hệ thống).
+        /// </summary>
+        public int? SchoolId { get; set; }
+
+        // Bổ sung vào phần Navigation properties của cả 4 lớp:
+        public virtual School School { get; set; }
+        public virtual Subject Subject { get; set; }
+    }
+
+    /// <summary>
+    /// Thực thể Bài thực hành đám mây do từng học sinh tự quản lý.
+    /// </summary>
+    public class StudentPractice
+    {
+        public int Id { get; set; }
+        public int? TopicId { get; set; }
+        public int StudentId { get; set; }
+        public string PracticeTitle { get; set; }
+        public WorkspaceAppType AppType { get; set; }
+
+        /// <summary>
+        /// ID của file thực tế trên Google Drive do Service Account khởi tạo.
+        /// </summary>
+        public string CloudFileId { get; set; }
+        public string FileUrl { get; set; }
+        public string EmbedUrl { get; set; }
+
+        /// <summary>
+        /// Trạng thái quyền hiện tại (AnyoneCanEdit khi đang làm -> AnyoneViewOnly khi đóng bài).
+        /// </summary>
+        public WorkspaceAccessMode AccessMode { get; set; } = WorkspaceAccessMode.AnyoneCanEdit;
+
+        /// <summary>
+        /// Lưu PermissionId trên Google Drive (mặc định là "anyoneWithLink") để hạ quyền nhanh.
+        /// </summary>
+        public string PermissionId { get; set; } = "anyoneWithLink";
+
+        public DateTime? EditExpiresAt { get; set; }
+        public PracticeStatus Status { get; set; } = PracticeStatus.InProgress;
+        public string TeacherComment { get; set; }
+
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+        public DateTime? ClosedOrSubmittedAt { get; set; }
+
+        // Navigation properties
+        public virtual PracticeTopic Topic { get; set; }
+        public virtual AppUser Student { get; set; }
+        // Kết quả chấm điểm & nhận xét của Giáo viên
+        public decimal? Score { get; set; }
+        public string TeacherFeedback { get; set; }
+        public DateTime? GradedAt { get; set; }
+        public int? GradedByUserId { get; set; }
+
+        // Navigation property tới tài khoản Giáo viên đã chấm
+        public virtual AppUser GradedByUser { get; set; }
+    }
+}

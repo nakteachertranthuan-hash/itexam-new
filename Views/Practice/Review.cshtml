@@ -1,0 +1,220 @@
+﻿@model itexam_v2.Models.Entities.StudentPractice
+@using itexam_v2.Common.Enums
+@using itexam_v2.Helpers.Session
+@using System.Globalization
+@{
+    ViewBag.Title = "Xem bài thực hành: " + Model.PracticeTitle;
+
+    var currentUser = new SessionHelper().GetCurrentSession();
+    bool isTeacherOrAdmin = currentUser != null && (currentUser.IsTeacher || currentUser.IsAdmin);
+
+    string backUrl = ViewBag.BackUrl as string
+        ?? (isTeacherOrAdmin ? Url.Action("Index", "TeacherDashboard") : Url.Action("Index", "Practice"));
+
+    string backText = ViewBag.BackButtonText as string
+        ?? (isTeacherOrAdmin ? "Quay lại Bàn làm việc GV" : "Quay lại danh sách");
+
+    string scoreInputValue = Model.Score.HasValue
+        ? Model.Score.Value.ToString("0.##", CultureInfo.InvariantCulture)
+        : string.Empty;
+}
+
+<main>
+    <div class="container-fluid py-3 px-lg-4">
+        @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "review-antiforgery-form", style = "display:none;" }))
+        {
+            @Html.AntiForgeryToken()
+        }
+
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <div>
+                <h5 class="fw-bold mb-1 d-flex align-items-center gap-2">
+                    <span class="iconify text-success" data-icon="mdi:eye-check-outline" data-width="24"></span>
+                    <span>@Model.PracticeTitle</span>
+                </h5>
+                <div class="text-muted small">
+                    Học sinh: <strong>@(Model.Student?.FullName ?? "Học sinh")</strong> |
+                    Cập nhật lần cuối: @(Model.ClosedOrSubmittedAt?.ToString("dd/MM/yyyy HH:mm") ?? Model.CreatedAt.ToString("dd/MM/yyyy HH:mm"))
+                </div>
+            </div>
+
+            <div class="d-flex align-items-center gap-2">
+                @if (Model.Status == PracticeStatus.Graded)
+                {
+                    <span class="badge bg-primary px-3 py-2">
+                        Đã chấm điểm@(Model.Score.HasValue ? $": {Model.Score.Value:0.##} đ" : "")
+                    </span>
+                }
+                <span class="badge bg-success px-3 py-2">
+                    Chế độ Chỉ xem (View-Only)
+                </span>
+                @if (isTeacherOrAdmin)
+                {
+                    <a href="javascript:void(0);" onclick="window.close();" class="btn btn-secondary">
+                        @backText
+                    </a>
+                }
+                else
+                {
+                    <a href="@backUrl" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1">
+                        <i class="bi bi-arrow-left"></i>
+                        <span>@backText</span>
+                    </a>
+                }
+            </div>
+        </div>
+
+        <div class="row g-3">
+            <!-- Cột trái: Khung nhúng Google Docs / Sheets -->
+            <div class="@(isTeacherOrAdmin ? "col-lg-9" : "col-12")">
+                @if (!isTeacherOrAdmin && (Model.Score.HasValue || !string.IsNullOrWhiteSpace(Model.TeacherFeedback)))
+                {
+                    <div class="alert alert-success border-0 shadow-sm mb-3">
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-1">
+                            <strong class="d-flex align-items-center gap-1">
+                                <span class="iconify" data-icon="mdi:check-decagram" data-width="20"></span>
+                                <span>Nhận xét đánh giá của Giáo viên</span>
+                            </strong>
+                            @if (Model.Score.HasValue)
+                            {
+                                <span class="badge bg-primary fs-6">Điểm: @Model.Score.Value.ToString("0.##") / 10</span>
+                            }
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(Model.TeacherFeedback))
+                        {
+                            <div class="small text-dark mt-1" style="white-space: pre-line;">@Model.TeacherFeedback</div>
+                        }
+                    </div>
+                }
+
+                <div class="card border-0 shadow-sm overflow-hidden" style="height: calc(100vh - 165px);">
+                    <iframe src="@Model.EmbedUrl"
+                            style="width: 100%; height: 100%; border: 0;"
+                            allowfullscreen>
+                    </iframe>
+                </div>
+            </div>
+
+            <!-- Cột phải: Bảng Chấm điểm & Nhận xét dành riêng cho Giáo viên / Admin -->
+            @if (isTeacherOrAdmin)
+            {
+                <div class="col-lg-3">
+                    <div class="card border-0 shadow-sm h-100">
+                        <div class="card-header bg-primary text-white py-3">
+                            <h6 class="fw-bold mb-0 d-flex align-items-center gap-2">
+                                <span class="iconify" data-icon="mdi:clipboard-edit-outline" data-width="20"></span>
+                                <span>Đánh giá &amp; Chấm điểm</span>
+                            </h6>
+                        </div>
+                        <div class="card-body d-flex flex-column">
+                            <div class="mb-3">
+                                <label for="review-practice-score" class="form-label small fw-bold text-secondary">
+                                    Điểm số (Thang 10 — có thể để trống)
+                                </label>
+                                <div class="input-group">
+                                    <input type="number"
+                                           id="review-practice-score"
+                                           class="form-control fw-bold text-primary fs-5"
+                                           min="0"
+                                           max="10"
+                                           step="0.25"
+                                           value="@scoreInputValue"
+                                           placeholder="Ví dụ: 8.5" />
+                                    <span class="input-group-text">/ 10</span>
+                                </div>
+                            </div>
+
+                            <div class="mb-3 flex-grow-1 d-flex flex-column">
+                                <label for="review-teacher-feedback" class="form-label small fw-bold text-secondary">
+                                    Lời nhận xét của Giáo viên
+                                </label>
+                                <textarea id="review-teacher-feedback"
+                                          class="form-control flex-grow-1"
+                                          rows="7"
+                                          maxlength="1000"
+                                          placeholder="Nhập lời khen, góp ý định dạng văn bản hoặc công thức bảng tính cho học sinh...">@Model.TeacherFeedback</textarea>
+                                <div class="form-text small">Tối đa 1000 ký tự.</div>
+                            </div>
+
+                            <div id="review-grade-status" class="small mb-2">
+                                @if (Model.GradedAt.HasValue)
+                                {
+                                    <span class="text-success">
+                                        <i class="bi bi-check-circle-fill me-1"></i>Đã chấm lúc @Model.GradedAt.Value.ToString("dd/MM/yyyy HH:mm")
+                                    </span>
+                                }
+                            </div>
+
+                            <button type="button"
+                                    id="btn-save-review-grade"
+                                    class="btn btn-primary w-100 fw-bold py-2 d-flex align-items-center justify-content-center gap-2">
+                                <span class="iconify" data-icon="mdi:content-save-check-outline" data-width="20"></span>
+                                <span>Lưu điểm &amp; Nhận xét</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+</main>
+
+@if (isTeacherOrAdmin)
+{
+    @section scripts {
+        <script>
+        (function ($) {
+            $('#btn-save-review-grade').on('click', function () {
+                const $btn = $(this);
+                const originalHtml = $btn.html();
+                const token = $('#review-antiforgery-form input[name="__RequestVerificationToken"]').val();
+                const scoreVal = $('#review-practice-score').val();
+                const feedbackVal = $('#review-teacher-feedback').val();
+
+                $btn.prop('disabled', true).text('Đang lưu đánh giá...');
+
+                $.ajax({
+                    url: '@Url.Action("GradePractice", "Practice")',
+                    type: 'POST',
+                    data: {
+                        __RequestVerificationToken: token,
+                        practiceId: @Model.Id,
+                        score: scoreVal,
+                        teacherFeedback: feedbackVal
+                    }
+                })
+                .done(function (res) {
+                    if (res && res.IsSuccess) {
+                        $('#review-grade-status').html(
+                            $('<span class="text-success fw-semibold"></span>')
+                                .text('✓ ' + res.Message + (res.Data && res.Data.GradedAtText ? ' (' + res.Data.GradedAtText + ')' : ''))
+                        );
+                        if (window.Swal) {
+                            Swal.fire({
+                                icon: 'success',
+                                title: 'Đã lưu đánh giá',
+                                text: res.Message,
+                                timer: 1600,
+                                showConfirmButton: false
+                            });
+                        }
+                    } else {
+                        const errMsg = (res && res.Message) ? res.Message : 'Không thể lưu điểm và nhận xét.';
+                        if (window.Swal) {
+                            Swal.fire({ icon: 'error', text: errMsg, confirmButtonText: 'Đóng' });
+                        } else {
+                            alert(errMsg);
+                        }
+                    }
+                })
+                .fail(function () {
+                    alert('Lỗi kết nối máy chủ khi lưu điểm.');
+                })
+                .always(function () {
+                    $btn.prop('disabled', false).html(originalHtml);
+                });
+            });
+        })(jQuery);
+        </script>
+    }
+}

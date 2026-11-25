@@ -1,0 +1,98 @@
+﻿using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using itexam_v2.Common.Enums;
+using itexam_v2.Models.Cloud;
+
+namespace itexam_v2.Services.CloudStorage
+{
+    /// <summary>
+    /// Giao diện chuẩn hóa các thao tác lưu trữ và quản lý tài liệu thực hành trên đám mây.
+    /// Thiết kế đa hình giúp dễ dàng bổ sung nhà cung cấp mới (như OneDrive/Office 365) về sau.
+    /// </summary>
+    public interface ICloudStorageProvider
+    {
+        /// <summary>
+        /// Định danh nhà cung cấp đám mây hiện tại.
+        /// </summary>
+        CloudProviderType ProviderType { get; }
+
+        // 1. NGHIỆP VỤ UPLOAD
+        Task<CloudUploadSessionResult> CreateResumableUploadSessionAsync(
+            CloudUploadSessionRequest request,
+            CancellationToken cancellationToken = default(CancellationToken));
+
+        // 2. NGHIỆP VỤ QUẢN LÝ FILE & THƯ MỤC
+        Task<CloudFileMetadata> GetFileMetadataAsync(
+            string cloudFileId,
+            CancellationToken cancellationToken = default(CancellationToken));
+
+        Task<bool> DeleteFileAsync(
+            string cloudFileId,
+            CancellationToken cancellationToken = default(CancellationToken));
+
+        Task<IList<CloudFolderItem>> GetSubFoldersTreeAsync(
+            string rootFolderId = null,
+            CancellationToken cancellationToken = default(CancellationToken));
+
+        // 3. NGHIỆP VỤ ĐỌC & KẾT XUẤT (READ / EXPORT)
+        Task<Stream> DownloadFileStreamAsync(
+            string cloudFileId,
+            CancellationToken cancellationToken = default(CancellationToken));
+
+        Task<Stream> ExportNativeFileStreamAsync(
+            string cloudFileId,
+            string exportMimeType,
+            CancellationToken cancellationToken = default(CancellationToken));
+
+        Task<string> ReadFileAsTextAsync(
+            string cloudFileId,
+            bool isNativeDoc,
+            CancellationToken cancellationToken = default(CancellationToken));
+
+        // 4. NGHIỆP VỤ TẠO MỚI, NHÂN BẢN FILE MẪU & CẬP NHẬT
+        Task<CloudFileMetadata> CreateEmptyNativeDocumentAsync(
+            string fileName,
+            CloudNativeDocType docType,
+            string parentFolderId = null,
+            CancellationToken cancellationToken = default(CancellationToken));
+
+        /// <summary>
+        /// Nhân bản (Copy) một tệp mẫu của Giáo viên thành tệp bài làm riêng của Học sinh.
+        /// </summary>
+        Task<CloudFileMetadata> CopyTemplateFileAsync(
+            string templateFileId,
+            string newFileName,
+            string parentFolderId = null,
+            CancellationToken cancellationToken = default(CancellationToken));
+
+        Task<CloudFileMetadata> UpdateFileContentAsync(
+            string cloudFileId,
+            Stream newContentStream,
+            string contentMimeType,
+            CancellationToken cancellationToken = default(CancellationToken));
+
+        // 5. NGHIỆP VỤ PHÂN QUYỀN & KHÓA NỘI DUNG
+        Task<CloudPermissionResult> SetFilePermissionAsync(
+            string cloudFileId,
+            DrivePermissionRole role,
+            string targetEmail = null,
+            string existingPermissionId = null,
+            CancellationToken cancellationToken = default(CancellationToken));
+
+        Task<bool> RevokePermissionAsync(
+            string cloudFileId,
+            string permissionId,
+            CancellationToken cancellationToken = default(CancellationToken));
+
+        /// <summary>
+        /// Khóa hoặc mở khóa chỉnh sửa nội dung tệp tức thì bằng ContentRestriction.
+        /// </summary>
+        Task SetFileReadOnlyAsync(
+            string cloudFileId,
+            bool isReadOnly,
+            string reason = null,
+            CancellationToken cancellationToken = default(CancellationToken));
+    }
+}

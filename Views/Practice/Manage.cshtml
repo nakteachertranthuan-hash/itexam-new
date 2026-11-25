@@ -1,0 +1,523 @@
+﻿@model List<itexam_v2.Models.Practices.PracticeTopicListItemViewModel>
+@using itexam_v2.Common.Enums
+@{
+    ViewBag.Title = "Quản lý Bài thực hành Google Docs & Sheets - ITExam";
+}
+
+<style>
+    .topic-scroll-list {
+        max-height: 650px;
+        overflow-y: auto;
+    }
+
+    .editor-card-editing {
+        border: 2px solid #ffc107 !important;
+    }
+</style>
+
+<main>
+    <div class="container-fluid py-4 px-lg-5">
+        @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "practice-manage-token-form", style = "display:none;" }))
+        {
+            @Html.AntiForgeryToken()
+        }
+
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+            <div>
+                <h3 class="fw-bold mb-1 d-flex align-items-center gap-2">
+                    <span class="iconify text-success" data-icon="mdi:google-drive" data-width="30"></span>
+                    <span>Quản lý &amp; Biên soạn Bài thực hành Cloud</span>
+                </h3>
+                <p class="text-muted mb-0">
+                    Tạo mới, chỉnh sửa hướng dẫn thực hành Google Docs &amp; Google Sheets theo từng Khối lớp chương trình GDPT 2018.
+                </p>
+            </div>
+
+            <a href="@Url.Action("Index", "TeacherDashboard")" class="btn btn-outline-secondary d-flex align-items-center gap-1">
+                <span class="iconify" data-icon="mdi:arrow-left" data-width="18"></span>
+                <span>Về Bàn làm việc GV</span>
+            </a>
+        </div>
+
+        <div class="row g-4">
+            <!-- ================================================================= -->
+            <!-- CỘT TRÁI: FORM TẠO MỚI / CHỈNH SỬA BÀI THỰC HÀNH                  -->
+            <!-- ================================================================= -->
+            <div class="col-lg-5">
+                <div class="card border-0 shadow-sm" id="topic-editor-card">
+                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                        <h5 class="fw-bold mb-0 text-success" id="topic-editor-title">
+                            Thêm bài thực hành mới
+                        </h5>
+                        <button type="button"
+                                id="btn-cancel-edit-topic"
+                                class="btn btn-sm btn-outline-secondary d-none">
+                            Hủy sửa
+                        </button>
+                    </div>
+                    <div class="card-body">
+                        <input type="hidden" id="topic-id" value="" />
+
+                        <div class="row g-2 mb-3">
+                            <div class="col-md-4">
+                                <label for="topic-grade" class="form-label small fw-bold">Khối lớp</label>
+                                <select id="topic-grade" class="form-select form-select-sm">
+                                    <option value="6">Khối 6</option>
+                                    <option value="7">Khối 7</option>
+                                    <option value="8">Khối 8</option>
+                                    <option value="9">Khối 9</option>
+                                </select>
+                            </div>
+
+                            <div class="col-md-5">
+                                <label for="topic-app-type" class="form-label small fw-bold">Ứng dụng Cloud</label>
+                                <select id="topic-app-type" class="form-select form-select-sm fw-semibold">
+                                    <option value="@((int)WorkspaceAppType.GoogleDocs)">Google Docs (Soạn thảo)</option>
+                                    <option value="@((int)WorkspaceAppType.GoogleSheets)">Google Sheets (Bảng tính)</option>
+                                </select>
+                            </div>
+
+                            <div class="col-md-3">
+                                <label for="topic-duration" class="form-label small fw-bold">Thời lượng (Phút)</label>
+                                <input type="number"
+                                       id="topic-duration"
+                                       class="form-control form-control-sm"
+                                       value="45"
+                                       min="5"
+                                       max="180" />
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="topic-title" class="form-label small fw-bold">Tên bài thực hành</label>
+                            <input type="text"
+                                   id="topic-title"
+                                   class="form-control"
+                                   maxlength="300"
+                                   placeholder="Ví dụ: Thực hành 3: Tạo bảng thời khóa biểu trên Google Docs" />
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="topic-instructions-html" class="form-label small fw-bold">
+                                Yêu cầu &amp; Hướng dẫn thực hành (Hỗ trợ HTML)
+                            </label>
+                            <div id="topic-instructions-html"
+                                      class="form-control tinymce-editor"
+                                      contenteditable="true"
+                                      placeholder="Nhập yêu cầu chi tiết từng bước để học sinh thực hiện trên khung hướng dẫn bên cạnh bài làm..."></div>
+                        </div>
+
+                        <button type="button"
+                                id="btn-save-topic"
+                                class="btn btn-success w-100 fw-bold py-2 d-flex align-items-center justify-content-center gap-2">
+                            <span class="iconify" data-icon="mdi:content-save-check-outline" data-width="20"></span>
+                            <span id="btn-save-topic-text">Lưu bài thực hành</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ================================================================= -->
+            <!-- CỘT PHẢI: BỘ LỌC & DANH SÁCH BÀI THỰC HÀNH HIỆN CÓ                -->
+            <!-- ================================================================= -->
+            <div class="col-lg-7">
+                <div class="card border-0 shadow-sm">
+                    <div class="card-header bg-white py-3">
+                        <div class="row g-2 align-items-center">
+                            <div class="col-md-3">
+                                <select id="filter-topic-grade" class="form-select form-select-sm">
+                                    <option value="">-- Tất cả Khối --</option>
+                                    <option value="6">Khối 6</option>
+                                    <option value="7">Khối 7</option>
+                                    <option value="8">Khối 8</option>
+                                    <option value="9">Khối 9</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <select id="filter-topic-app" class="form-select form-select-sm">
+                                    <option value="">-- Tất cả Ứng dụng --</option>
+                                    <option value="@((int)WorkspaceAppType.GoogleDocs)">Google Docs</option>
+                                    <option value="@((int)WorkspaceAppType.GoogleSheets)">Google Sheets</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <input type="text"
+                                       id="filter-topic-keyword"
+                                       class="form-control form-control-sm"
+                                       placeholder="Tìm tên bài..." />
+                            </div>
+                            <div class="col-md-2">
+                                <button type="button" id="btn-filter-topics" class="btn btn-sm btn-primary w-100">
+                                    <span class="iconify" data-icon="bi:funnel"></span>Lọc
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card-body topic-scroll-list" id="practice-topics-list">
+                        @if (Model == null || !Model.Any())
+                        {
+                            <div class="text-center text-muted py-5">
+                                Chưa có bài thực hành nào. Hãy tạo bài thực hành đầu tiên ở khung bên trái.
+                            </div>
+                        }
+                        else
+                        {
+                            foreach (var item in Model)
+                            {
+                                bool isDocs = item.AppType == WorkspaceAppType.GoogleDocs;
+                                <div class="p-3 border rounded mb-2 bg-white d-flex justify-content-between align-items-start gap-3 topic-list-card"
+                                     data-topic-id="@item.Id">
+                                    <div class="flex-grow-1">
+                                        <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                                            <span class="badge bg-secondary">#@item.Id - Khối @((int)item.Grade)</span>
+                                            <span class="badge @(isDocs ? "bg-primary" : "bg-success")">@item.AppTypeName</span>
+                                            <span class="text-muted small">• @item.DefaultDurationMinutes phút</span>
+                                            <span class="text-muted small">• @item.SubmissionCount học sinh đã mở bài</span>
+                                        </div>
+                                        <div class="fw-bold text-dark">@item.Title</div>
+                                        <div class="text-muted small mt-1">Ngày tạo: @item.CreatedAtText</div>
+                                    </div>
+
+                                    <div class="d-flex gap-1 flex-shrink-0">
+                                        <button type="button"
+                                                class="btn btn-sm btn-outline-secondary btn-preview-topic"
+                                                data-id="@item.Id"
+                                                title="Xem trước nội dung đề bài">
+                                            <span class="iconify" data-icon="bi:eye"></span>
+                                        </button>
+                                        <button type="button"
+                                                class="btn btn-sm btn-outline-warning btn-edit-topic"
+                                                data-id="@item.Id"
+                                                title="Chỉnh sửa bài thực hành">
+                                            <span class="iconify" data-icon="bi:pencil"></span>
+                                        </button>
+                                        <button type="button"
+                                                class="btn btn-sm btn-outline-danger btn-delete-topic"
+                                                data-id="@item.Id"
+                                                data-title="@item.Title"
+                                                title="Xóa bài thực hành">
+                                            <span class="iconify" data-icon="bi:trash"></span>
+                                        </button>
+                                    </div>
+                                </div>
+                            }
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Xem trước Hướng dẫn Bài thực hành -->
+    <div class="modal fade" id="previewTopicModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content border-0 shadow">
+                <div class="modal-header bg-success text-white">
+                    <h5 class="modal-title fw-bold" id="preview-topic-modal-title">Chi tiết Bài thực hành</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div class="d-flex flex-wrap gap-2 mb-3" id="preview-topic-badges"></div>
+                    <div class="p-3 bg-light rounded border" id="preview-topic-instructions"></div>
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Đóng</button>
+                    <button type="button" id="btn-modal-edit-topic" class="btn btn-warning fw-bold">
+                        Chỉnh sửa bài này
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</main>
+
+@section scripts {
+    <script src="~/Scripts/tinymce/tinymce.min.js"></script>
+    <script>
+        $(document).ready(function () {
+            EditorHelper.init(".tinymce-editor")
+        });
+    </script>
+
+    <script>
+    (function ($) {
+        const AppTypeDocs = @((int)WorkspaceAppType.GoogleDocs);
+        let currentPreviewTopic = null;
+
+        function getAntiForgeryToken() {
+            return $('#practice-manage-token-form input[name="__RequestVerificationToken"]').val();
+        }
+
+        // Hỗ trợ lấy/gán nội dung đồng bộ cho cả TinyMCE (nếu _Layout tự kích hoạt) và textarea thường
+        function getInstructionsHtml() {
+            if (window.tinymce && tinymce.get('topic-instructions-html')) {
+                return tinymce.get('topic-instructions-html').getContent();
+            }
+            return $('#topic-instructions-html').val();
+        }
+
+        function setInstructionsHtml(htmlContent) {
+            const val = htmlContent || '';
+            if (window.tinymce && tinymce.get('topic-instructions-html')) {
+                tinymce.get('topic-instructions-html').setContent(val);
+            }
+            $('#topic-instructions-html').val(val);
+        }
+
+        // =====================================================================
+        // 1. LỌC & KẾT XUẤT DANH SÁCH BÀI THỰC HÀNH
+        // =====================================================================
+        function loadTopicsList() {
+            $.getJSON('@Url.Action("FilterTopics", "Practice")', {
+                Grade: $('#filter-topic-grade').val(),
+                AppType: $('#filter-topic-app').val(),
+                Keyword: $('#filter-topic-keyword').val(),
+                _t: new Date().getTime()
+            })
+            .done(function (res) {
+                if (res && res.IsSuccess && Array.isArray(res.Data)) {
+                    renderTopicsList(res.Data);
+                }
+            });
+        }
+
+        function renderTopicsList(items) {
+            const $list = $('#practice-topics-list').empty();
+            const currentEditingId = String($('#topic-id').val() || '');
+
+            if (!items || items.length === 0) {
+                $list.append('<div class="text-center text-muted py-5">Không tìm thấy bài thực hành nào phù hợp.</div>');
+                return;
+            }
+
+            items.forEach(function (item) {
+                const isDocs = (item.AppType === AppTypeDocs);
+                const $card = $('<div class="p-3 border rounded mb-2 bg-white d-flex justify-content-between align-items-start gap-3 topic-list-card"></div>');
+                if (currentEditingId && currentEditingId === String(item.Id)) {
+                    $card.addClass('border-warning bg-warning bg-opacity-10');
+                }
+
+                const $info = $('<div class="flex-grow-1"></div>');
+                const $meta = $('<div class="d-flex flex-wrap align-items-center gap-2 mb-1"></div>');
+                $meta.append($('<span class="badge bg-secondary"></span>').text('#' + item.Id + ' - Khối ' + item.Grade));
+                $meta.append($('<span class="badge"></span>').addClass(isDocs ? 'bg-primary' : 'bg-success').text(item.AppTypeName));
+                $meta.append($('<span class="text-muted small"></span>').text('• ' + item.DefaultDurationMinutes + ' phút'));
+                $meta.append($('<span class="text-muted small"></span>').text('• ' + item.SubmissionCount + ' học sinh đã mở bài'));
+
+                const $title = $('<div class="fw-bold text-dark"></div>').text(item.Title);
+                const $date = $('<div class="text-muted small mt-1"></div>').text('Ngày tạo: ' + item.CreatedAtText);
+                $info.append($meta).append($title).append($date);
+
+                const $actions = $('<div class="d-flex gap-1 flex-shrink-0"></div>');
+                $actions.append(
+                    $('<button type="button" class="btn btn-sm btn-outline-secondary btn-preview-topic" title="Xem trước đề bài"><i class="bi bi-eye"></i> Xem</button>')
+                        .attr('data-id', item.Id)
+                );
+                $actions.append(
+                    $('<button type="button" class="btn btn-sm btn-outline-warning text-dark btn-edit-topic" title="Chỉnh sửa"><i class="bi bi-pencil-square"></i> Sửa</button>')
+                        .attr('data-id', item.Id)
+                );
+                $actions.append(
+                    $('<button type="button" class="btn btn-sm btn-outline-danger btn-delete-topic" title="Xóa bài thực hành"><i class="bi bi-trash"></i></button>')
+                        .attr('data-id', item.Id)
+                        .attr('data-title', item.Title)
+                );
+
+                $card.append($info).append($actions);
+                $list.append($card);
+            });
+        }
+
+        // =====================================================================
+        // 2. XEM TRƯỚC & NẠP DỮ LIỆU CHỈNH SỬA LÊN FORM
+        // =====================================================================
+        function applyTopicToEditor(t) {
+            $('#topic-id').val(t.Id);
+            $('#topic-grade').val(t.Grade);
+            $('#topic-app-type').val(t.AppType);
+            $('#topic-duration').val(t.DefaultDurationMinutes);
+            $('#topic-title').val(t.Title);
+            setInstructionsHtml(t.InstructionsHtml);
+
+            $('#topic-editor-card').addClass('editor-card-editing');
+            $('#topic-editor-title')
+                .removeClass('text-success')
+                .addClass('text-warning')
+                .text('Chỉnh sửa Bài thực hành #' + t.Id);
+            $('#btn-cancel-edit-topic').removeClass('d-none');
+            $('#btn-save-topic')
+                .removeClass('btn-success')
+                .addClass('btn-warning')
+                .find('#btn-save-topic-text')
+                .text('Lưu cập nhật Bài thực hành #' + t.Id);
+
+            loadTopicsList();
+            const cardEl = document.getElementById('topic-editor-card');
+            if (cardEl) cardEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        function resetTopicEditorToCreateMode() {
+            $('#topic-id').val('');
+            $('#topic-title').val('');
+            $('#topic-duration').val(45);
+            setInstructionsHtml('');
+
+            $('#topic-editor-card').removeClass('editor-card-editing');
+            $('#topic-editor-title')
+                .removeClass('text-warning')
+                .addClass('text-success')
+                .text('Thêm bài thực hành mới');
+            $('#btn-cancel-edit-topic').addClass('d-none');
+            $('#btn-save-topic')
+                .removeClass('btn-warning')
+                .addClass('btn-success')
+                .find('#btn-save-topic-text')
+                .text('Lưu bài thực hành');
+
+            loadTopicsList();
+        }
+
+        $(document).on('click', '.btn-preview-topic', function () {
+            const id = $(this).data('id');
+            $.getJSON('@Url.Action("GetTopicDetail", "Practice")', { id: id }, function (res) {
+                if (!res || !res.IsSuccess || !res.Data) {
+                    Swal.fire({ icon: 'error', text: (res && res.Message) ? res.Message : 'Không tải được chi tiết bài thực hành.' });
+                    return;
+                }
+
+                const t = res.Data;
+                currentPreviewTopic = t;
+                const isDocs = (t.AppType === AppTypeDocs);
+
+                $('#preview-topic-modal-title').text('#' + t.Id + ' - ' + t.Title);
+                const $badges = $('#preview-topic-badges').empty();
+                $badges.append($('<span class="badge bg-secondary"></span>').text('Khối ' + t.Grade));
+                $badges.append($('<span class="badge"></span>').addClass(isDocs ? 'bg-primary' : 'bg-success').text(isDocs ? 'Google Docs' : 'Google Sheets'));
+                $badges.append($('<span class="badge bg-light text-dark border"></span>').text('Thời lượng: ' + t.DefaultDurationMinutes + ' phút'));
+
+                $('#preview-topic-instructions').html(t.InstructionsHtml || '<em class="text-muted">Chưa có nội dung hướng dẫn.</em>');
+
+                const modalEl = document.getElementById('previewTopicModal');
+                if (modalEl && window.bootstrap) {
+                    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                }
+            });
+        });
+
+        $('#btn-modal-edit-topic').on('click', function () {
+            if (!currentPreviewTopic) return;
+            const modalEl = document.getElementById('previewTopicModal');
+            if (modalEl && window.bootstrap) {
+                bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            }
+            applyTopicToEditor(currentPreviewTopic);
+        });
+
+        $(document).on('click', '.btn-edit-topic', function () {
+            const id = $(this).data('id');
+            $.getJSON('@Url.Action("GetTopicDetail", "Practice")', { id: id }, function (res) {
+                if (!res || !res.IsSuccess || !res.Data) {
+                    Swal.fire({ icon: 'error', text: (res && res.Message) ? res.Message : 'Không tải được dữ liệu để sửa.' });
+                    return;
+                }
+                applyTopicToEditor(res.Data);
+            });
+        });
+
+        $('#btn-cancel-edit-topic').on('click', resetTopicEditorToCreateMode);
+
+        // =====================================================================
+        // 3. LƯU MỚI / CẬP NHẬT & XÓA BÀI THỰC HÀNH
+        // =====================================================================
+        $('#btn-save-topic').on('click', function () {
+            const $btn = $(this);
+            const editId = $('#topic-id').val();
+            const instructions = getInstructionsHtml();
+
+            $btn.prop('disabled', true);
+
+            $.ajax({
+                url: '@Url.Action("SaveTopic", "Practice")',
+                type: 'POST',
+                data: {
+                    __RequestVerificationToken: getAntiForgeryToken(),
+                    Id: editId ? parseInt(editId, 10) : null,
+                    Grade: $('#topic-grade').val(),
+                    AppType: $('#topic-app-type').val(),
+                    Title: $('#topic-title').val(),
+                    DefaultDurationMinutes: $('#topic-duration').val(),
+                    InstructionsHtml: instructions
+                }
+            })
+            .done(function (res) {
+                if (res && res.IsSuccess) {
+                    Swal.fire({
+                        icon: 'success',
+                        text: res.Message,
+                        timer: 1500,
+                        showConfirmButton: false
+                    });
+                    resetTopicEditorToCreateMode();
+                } else {
+                    Swal.fire({
+                        icon: 'error',
+                        text: (res && res.Message) ? res.Message : 'Không thể lưu bài thực hành.',
+                        confirmButtonText: 'Đóng'
+                    });
+                }
+            })
+            .fail(function () {
+                Swal.fire({ icon: 'error', text: 'Lỗi kết nối máy chủ khi lưu bài thực hành.', confirmButtonText: 'Đóng' });
+            })
+            .always(function () {
+                $btn.prop('disabled', false);
+            });
+        });
+
+        $(document).on('click', '.btn-delete-topic', function () {
+            const id = $(this).data('id');
+            const title = $(this).data('title') || '';
+
+            Swal.fire({
+                icon: 'warning',
+                title: 'Xác nhận xóa bài thực hành',
+                text: 'Bạn có chắc chắn muốn xóa bài "' + title + '" khỏi hệ thống?',
+                showCancelButton: true,
+                confirmButtonText: 'Xóa ngay',
+                cancelButtonText: 'Hủy',
+                confirmButtonColor: '#dc3545'
+            }).then(function (result) {
+                if (!result.isConfirmed) return;
+
+                $.post('@Url.Action("DeleteTopic", "Practice")', {
+                    __RequestVerificationToken: getAntiForgeryToken(),
+                    id: id
+                })
+                .done(function (res) {
+                    Swal.fire({
+                        icon: (res && res.IsSuccess) ? 'success' : 'error',
+                        text: (res && res.Message) ? res.Message : 'Đã xử lý.',
+                        confirmButtonText: 'Đóng'
+                    });
+                    if (res && res.IsSuccess) {
+                        if (String($('#topic-id').val()) === String(id)) {
+                            resetTopicEditorToCreateMode();
+                        } else {
+                            loadTopicsList();
+                        }
+                    }
+                });
+            });
+        });
+
+        $('#btn-filter-topics').on('click', loadTopicsList);
+        $('#filter-topic-keyword').on('keypress', function (e) {
+            if (e.which === 13) {
+                e.preventDefault();
+                loadTopicsList();
+            }
+        });
+    })(jQuery);
+    </script>
+}

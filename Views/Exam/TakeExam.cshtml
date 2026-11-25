@@ -1,0 +1,665 @@
+﻿@model itexam_v2.Models.Exams.ExamPaperViewModel
+@using Newtonsoft.Json
+@{
+    ViewBag.Title = "Làm bài: " + Model.ExamTitle;
+}
+
+<style>
+    .exam-sticky-sidebar {
+        position: sticky;
+        top: 75px;
+        z-index:999;
+    }
+        /* Khi ở trạng thái bình thường */
+/*        .exam-sticky-sidebar span {
+            display: block;
+        }*/
+
+        /* Khi đã chuyển sang sticky */
+        .exam-sticky-sidebar.is-pinned span {
+            display: none;
+        }
+
+    .palette-btn {
+        width: 40px;
+        height: 40px;
+        font-weight: 600;
+        border-radius: 8px;
+        transition: all 0.2s ease;
+    }
+
+        .palette-btn.answered {
+            background-color: #198754;
+            color: #fff;
+            border-color: #198754;
+        }
+
+    .blank-dropzone {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 130px;
+        min-height: 34px;
+        padding: 2px 12px;
+        margin: 0 4px;
+        border: 2px dashed #0d6efd;
+        border-radius: 6px;
+        background-color: #f8f9fa;
+        color: #0d6efd;
+        font-weight: 600;
+        cursor: pointer;
+        vertical-align: middle;
+    }
+
+        .blank-dropzone.filled {
+            border-style: solid;
+            background-color: #e7f1ff;
+        }
+
+    .word-chip {
+        display: inline-block;
+        padding: 6px 14px;
+        margin: 4px;
+        background-color: #fff;
+        border: 1px solid #ced4da;
+        border-radius: 20px;
+        cursor: grab;
+        font-weight: 500;
+        user-select: none;
+        box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+    }
+
+        .word-chip.selected-chip {
+            border-color: #0d6efd;
+            background-color: #e7f1ff;
+            color: #0d6efd;
+        }
+</style>
+
+<main>
+    <div class="container-fluid py-4 px-lg-5">
+        @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "exam-antiforgery-form" }))
+        {
+            @Html.AntiForgeryToken()
+        }
+
+        <div class="row g-4">
+            <!-- Cột trái: Danh sách câu hỏi đa hình -->
+            <div class="col-lg-9">
+                <div class="card shadow-sm border-0 mb-4 exam-sticky-sidebar">
+                    <div class="card-body d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <div>
+                            <h4 class="fw-bold mb-1 text-blue-to-green d-flex">@Model.ExamTitle</h4>
+                            <span class="badge bg-primary">Lượt thi thứ @Model.AttemptNumber</span>
+                            <span class="text-muted small ms-2">Tổng số: @Model.Questions.Count câu hỏi</span>
+                        </div>
+                        <div id="autosave-indicator" class="text-muted small d-flex align-items-center gap-1">
+                            <span class="iconify" data-icon="bi:cloud"></span>
+                            <span>Tự động lưu nháp</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="questions-container">
+                    @foreach (var q in Model.Questions)
+                    {
+                        <div class="card shadow-sm border-0 mb-4 question-card"
+                             id="question-card-@q.QuestionId"
+                             data-question-id="@q.QuestionId"
+                             data-question-type="@((int)q.QuestionType)"
+                             data-display-order="@q.DisplayOrder">
+                            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                                <span class="fw-bold text-primary">
+                                    Câu @q.DisplayOrder
+                                </span>
+                                <span class="badge bg-light text-dark border">@q.MaxScore điểm</span>
+                            </div>
+                            <div class="card-body">
+                                <!-- Nội dung câu dẫn HTML do giáo viên biên soạn -->
+                                <div class="question-stem mb-3" id="stem-@q.QuestionId">
+                                    @Html.Raw(q.ContentHtml)
+                                </div>
+
+                                <!-- Vùng hiển thị phương án tương tác theo từng QuestionType -->
+                                <div class="question-interactive-area" id="interactive-@q.QuestionId"></div>
+
+                                <!-- Lưu trữ JSON an toàn để script khởi tạo giao diện -->
+                                <script type="application/json" id="options-json-@q.QuestionId">
+                                @Html.Raw(q.ClientOptionsJson ?? "{}")
+                                </script>
+                                <script type="application/json" id="saved-ans-@q.QuestionId">
+                                @Html.Raw(string.IsNullOrWhiteSpace(q.SavedStudentAnswerJson) ? "null" : q.SavedStudentAnswerJson)
+                                </script>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+
+            <!-- Cột phải: Đồng hồ đếm ngược & Bảng điều hướng câu hỏi -->
+            <div class="col-lg-3">
+                <div class="card shadow-sm border-0 exam-sticky-sidebar">
+                    <div class="card-body">
+                        <div class="text-center p-3 bg-light rounded-3 mb-3">
+                            <div class="text-muted small mb-1">THỜI GIAN CÒN LẠI</div>
+                            <div id="countdown-timer" class="display-6 fw-bold text-danger">00:00</div>
+                        </div>
+
+                        <div class="mb-3">
+                            <div class="d-flex justify-content-between small text-muted mb-2">
+                                <span>Danh sách câu hỏi</span>
+                                <span id="answered-counter">0/@Model.Questions.Count đã làm</span>
+                            </div>
+                            <div class="d-flex flex-wrap gap-2" id="question-palette">
+                                @foreach (var q in Model.Questions)
+                                {
+                                    <button type="button"
+                                            class="btn btn-outline-secondary palette-btn"
+                                            id="palette-btn-@q.QuestionId"
+                                            onclick="scrollToQuestion(@q.QuestionId)">
+                                        @q.DisplayOrder
+                                    </button>
+                                }
+                            </div>
+                        </div>
+
+                        <button type="button"
+                                id="btn-submit-exam"
+                                class="btn btn-success w-100 py-2 fw-bold d-flex align-items-center justify-content-center gap-2">
+                            <span class="iconify" data-icon="bi:send"></span>
+                            <span>Nộp bài kiểm tra</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</main>
+
+@section scripts {
+    <script>
+    (function ($) {
+        const attemptId = @Model.AttemptId;
+        let remainingSeconds = @Model.RemainingSeconds;
+        let isSubmitting = false;
+        let selectedWordForClickFill = null;
+
+        // Ánh xạ hằng số QuestionType từ AppEnums.cs
+        const QuestionType = {
+            SingleChoice: 1,
+            MultipleChoice: 2,
+            TrueFalseCluster: 3,
+            FillInBlankDragDrop: 4,
+            Matching: 5
+        };
+
+        // Lưu trữ chuỗi JSON câu trả lời hiện tại của từng câu hỏi
+        const studentAnswersMap = {};
+
+        function getAntiForgeryToken() {
+            return $('#exam-antiforgery-form input[name="__RequestVerificationToken"]').val();
+        }
+
+        function parseJsonSafe(rawText) {
+            try {
+                return JSON.parse((rawText || "").trim());
+            } catch (e) {
+                return null;
+            }
+        }
+
+        // =====================================================================
+        // 1. DỰNG GIAO DIỆN ĐA HÌNH CHO 5 LOẠI CÂU HỎI
+        // =====================================================================
+        function initAllQuestions() {
+            $('.question-card').each(function () {
+                const $card = $(this);
+                const qId = parseInt($card.data('question-id'), 10);
+                const qType = parseInt($card.data('question-type'), 10);
+                const optionsData = parseJsonSafe($('#options-json-' + qId).text()) || {};
+                const savedAns = parseJsonSafe($('#saved-ans-' + qId).text());
+                const $container = $('#interactive-' + qId);
+
+                switch (qType) {
+                    case QuestionType.SingleChoice:
+                        renderSingleChoice(qId, optionsData, savedAns, $container);
+                        break;
+                    case QuestionType.MultipleChoice:
+                        renderMultipleChoice(qId, optionsData, savedAns, $container);
+                        break;
+                    case QuestionType.TrueFalseCluster:
+                        renderTrueFalseCluster(qId, optionsData, savedAns, $container);
+                        break;
+                    case QuestionType.FillInBlankDragDrop:
+                        renderFillInBlank(qId, optionsData, savedAns, $container, $('#stem-' + qId));
+                        break;
+                    case QuestionType.Matching:
+                        renderMatching(qId, optionsData, savedAns, $container);
+                        break;
+                }
+            });
+            updatePaletteProgress();
+        }
+
+        // Loại 1: Một lựa chọn đúng (4-6 phương án)
+        function renderSingleChoice(qId, optionsData, savedAns, $container) {
+            const list = optionsData.options || [];
+            const selectedId = (savedAns && savedAns.selectedId) ? String(savedAns.selectedId) : null;
+
+            list.forEach(function (opt) {
+                const inputId = 'sc_' + qId + '_' + opt.id;
+                const $wrapper = $('<div class="d-flex form-check p-2 rounded border mb-2"></div>');
+                const $input = $('<input class="form-check-input ms-1" type="radio" />')
+                    .attr('name', 'sc_group_' + qId)
+                    .attr('id', inputId)
+                    .val(opt.id);
+
+                if (selectedId && selectedId === String(opt.id)) {
+                    $input.prop('checked', true);
+                }
+
+                const $label = $('<label class="form-check-label ms-2 w-100" style="cursor:pointer;"></label>')
+                    .attr('for', inputId)
+                    .text(opt.id + '. ' + opt.text);
+
+                $input.on('change', function () {
+                    const payload = { selectedId: $(this).val() };
+                    recordAndAutoSave(qId, payload);
+                });
+
+                $wrapper.append($input).append($label);
+                $container.append($wrapper);
+            });
+
+            if (selectedId) {
+                studentAnswersMap[qId] = JSON.stringify({ selectedId: selectedId });
+            }
+        }
+
+        // Loại 2: Nhiều lựa chọn đúng (4-6 phương án)
+        function renderMultipleChoice(qId, optionsData, savedAns, $container) {
+            const list = optionsData.options || [];
+            const savedIds = (savedAns && Array.isArray(savedAns.selectedIds)) ? savedAns.selectedIds.map(String) : [];
+
+            list.forEach(function (opt) {
+                const inputId = 'mc_' + qId + '_' + opt.id;
+                const $wrapper = $('<div class="d-flex form-check p-2 rounded border mb-2"></div>');
+                const $input = $('<input class="form-check-input ms-1" type="checkbox" />')
+                    .attr('id', inputId)
+                    .val(opt.id);
+
+                if (savedIds.indexOf(String(opt.id)) !== -1) {
+                    $input.prop('checked', true);
+                }
+
+                const $label = $('<label class="form-check-label ms-2 w-100" style="cursor:pointer;"></label>')
+                    .attr('for', inputId)
+                    .text(opt.id + '. ' + opt.text);
+
+                $input.on('change', function () {
+                    const picked = [];
+                    $container.find('input[type="checkbox"]:checked').each(function () {
+                        picked.push($(this).val());
+                    });
+                    recordAndAutoSave(qId, { selectedIds: picked });
+                });
+
+                $wrapper.append($input).append($label);
+                $container.append($wrapper);
+            });
+
+            if (savedIds.length > 0) {
+                studentAnswersMap[qId] = JSON.stringify({ selectedIds: savedIds });
+            }
+        }
+
+        // Loại 3: Đúng / Sai chùm 4 nhận định
+        function renderTrueFalseCluster(qId, optionsData, savedAns, $container) {
+            const statements = optionsData.statements || [];
+            const savedMap = (savedAns && savedAns.answers) ? savedAns.answers : {};
+            const currentMap = $.extend({}, savedMap);
+
+            const $table = $('<table class="table table-bordered align-middle mb-0"></table>');
+            $table.append('<thead class="table-light"><tr><th>Phát biểu / Nhận định</th><th class="text-center" style="width:90px;">Đúng</th><th class="text-center" style="width:90px;">Sai</th></tr></thead>');
+            const $tbody = $('<tbody></tbody>');
+
+            statements.forEach(function (stmt) {
+                const $tr = $('<tr></tr>');
+                const $tdText = $('<td></td>').text(stmt.id + ') ' + stmt.content);
+
+                const nameAttr = 'tf_' + qId + '_' + stmt.id;
+                const $radioTrue = $('<input type="radio" class="form-check-input" />').attr('name', nameAttr).val('true');
+                const $radioFalse = $('<input type="radio" class="form-check-input" />').attr('name', nameAttr).val('false');
+
+                if (Object.prototype.hasOwnProperty.call(currentMap, stmt.id)) {
+                    if (currentMap[stmt.id] === true) $radioTrue.prop('checked', true);
+                    if (currentMap[stmt.id] === false) $radioFalse.prop('checked', true);
+                }
+
+                function onTfChange(val) {
+                    currentMap[stmt.id] = val;
+                    recordAndAutoSave(qId, { answers: currentMap });
+                }
+
+                $radioTrue.on('change', function () { onTfChange(true); });
+                $radioFalse.on('change', function () { onTfChange(false); });
+
+                $tr.append($tdText)
+                   .append($('<td class="text-center"></td>').append($radioTrue))
+                   .append($('<td class="text-center"></td>').append($radioFalse));
+                $tbody.append($tr);
+            });
+
+            $table.append($tbody);
+            $container.append($table);
+
+            if (Object.keys(currentMap).length > 0) {
+                studentAnswersMap[qId] = JSON.stringify({ answers: currentMap });
+            }
+        }
+
+        // Loại 4: Điền từ vào chỗ trống (Kéo thả hoặc Chạm để điền vào {{1}}, {{2}})
+        function renderFillInBlank(qId, optionsData, savedAns, $container, $stem) {
+            const wordBank = optionsData.wordBank || [];
+            const filledBlanks = (savedAns && savedAns.filledBlanks) ? $.extend({}, savedAns.filledBlanks) : {};
+
+            // Thay thế ký hiệu {{key}} trong câu dẫn bằng ô thả từ (Dropzone)
+            let stemHtml = $stem.html();
+            stemHtml = stemHtml.replace(/\{\{(\w+)\}\}/g, function (match, blankKey) {
+                return '<span class="blank-dropzone" data-blank-key="' + blankKey + '" data-q-id="' + qId + '">(' + blankKey + ') Kéo từ vào đây</span>';
+            });
+            $stem.html(stemHtml);
+
+            // Khôi phục các từ đã điền trước đó
+            $stem.find('.blank-dropzone').each(function () {
+                const $zone = $(this);
+                const key = String($zone.data('blank-key'));
+                if (filledBlanks[key]) {
+                    $zone.text(filledBlanks[key]).addClass('filled');
+                }
+
+                // Hỗ trợ kéo thả HTML5
+                $zone.on('dragover', function (e) { e.preventDefault(); });
+                $zone.on('drop', function (e) {
+                    e.preventDefault();
+                    const droppedWord = e.originalEvent.dataTransfer.getData('text/plain');
+                    if (droppedWord) {
+                        applyWordToBlank(qId, $zone, key, droppedWord, filledBlanks);
+                    }
+                });
+
+                // Hỗ trợ click để điền (thuận tiện trên máy tính bảng hoặc chuột phòng máy)
+                $zone.on('click', function () {
+                    if (selectedWordForClickFill) {
+                        applyWordToBlank(qId, $zone, key, selectedWordForClickFill, filledBlanks);
+                        $('.word-chip').removeClass('selected-chip');
+                        selectedWordForClickFill = null;
+                    } else if (filledBlanks[key]) {
+                        delete filledBlanks[key];
+                        $zone.text('(' + key + ') Kéo từ vào đây').removeClass('filled');
+                        recordAndAutoSave(qId, { filledBlanks: filledBlanks });
+                    }
+                });
+            });
+
+            const $bankBox = $('<div class="p-3 bg-light rounded border"></div>');
+            $bankBox.append('<div class="small text-muted mb-2">Kéo từ bên dưới thả vào ô trống (hoặc bấm chọn từ rồi bấm vào ô trống):</div>');
+
+            wordBank.forEach(function (word) {
+                const $chip = $('<span class="word-chip" draggable="true"></span>').text(word);
+                $chip.on('dragstart', function (e) {
+                    e.originalEvent.dataTransfer.setData('text/plain', word);
+                });
+                $chip.on('click', function () {
+                    $('.word-chip').removeClass('selected-chip');
+                    selectedWordForClickFill = word;
+                    $(this).addClass('selected-chip');
+                });
+                $bankBox.append($chip);
+            });
+
+            $container.append($bankBox);
+
+            if (Object.keys(filledBlanks).length > 0) {
+                studentAnswersMap[qId] = JSON.stringify({ filledBlanks: filledBlanks });
+            }
+        }
+
+        function applyWordToBlank(qId, $zone, key, word, filledBlanks) {
+            filledBlanks[key] = word;
+            $zone.text(word).addClass('filled');
+            recordAndAutoSave(qId, { filledBlanks: filledBlanks });
+        }
+
+        // Loại 5: Ghép nối cặp giá trị (Cột A ghép với Cột B)
+        function renderMatching(qId, optionsData, savedAns, $container) {
+            const leftCol = optionsData.leftColumn || [];
+            const rightCol = optionsData.rightColumn || [];
+            const currentPairs = (savedAns && savedAns.pairs) ? $.extend({}, savedAns.pairs) : {};
+
+            const $row = $('<div class="row g-3"></div>');
+            const $colLeft = $('<div class="col-md-7"></div>');
+            const $colRight = $('<div class="col-md-5"></div>');
+
+            // Hiển thị danh sách Cột B để học sinh đối chiếu
+            const $rightCard = $('<div class="p-3 bg-light rounded border h-100"></div>');
+            //$rightCard.append('<div class="fw-bold small text-secondary mb-2">CỘT B (Phương án ghép)</div>');
+            rightCol.forEach(function (rItem) {
+                const $p = $('<div class="mb-2 p-2 bg-white rounded border small"></div>')
+                    .text(rItem.id + '. ' + rItem.content);
+                $rightCard.append($p);
+            });
+            $colRight.append($rightCard);
+
+            // Hiển thị Cột A kèm ô chọn đáp án Cột B tương ứng
+            leftCol.forEach(function (lItem) {
+                const $itemBox = $('<div class="p-2 border rounded mb-2 d-flex align-items-center justify-content-between gap-2"></div>');
+                const $leftText = $('<div class="fw-medium"></div>').text(lItem.id + '. ' + lItem.content);
+
+                const $select = $('<select class="form-select form-select-sm" style="max-width: 170px;"></select>');
+                $select.append('<option value="">-- Ghép với --</option>');
+
+                rightCol.forEach(function (rItem) {
+                    const $opt = $('<option></option>').val(rItem.id).text('Ghép với ' + rItem.id);
+                    if (currentPairs[lItem.id] === rItem.id) {
+                        $opt.prop('selected', true);
+                    }
+                    $select.append($opt);
+                });
+
+                $select.on('change', function () {
+                    const val = $(this).val();
+                    if (val) {
+                        currentPairs[lItem.id] = val;
+                    } else {
+                        delete currentPairs[lItem.id];
+                    }
+                    recordAndAutoSave(qId, { pairs: currentPairs });
+                });
+
+                $itemBox.append($leftText).append($select);
+                $colLeft.append($itemBox);
+            });
+
+            $row.append($colLeft).append($colRight);
+            $container.append($row);
+
+            if (Object.keys(currentPairs).length > 0) {
+                studentAnswersMap[qId] = JSON.stringify({ pairs: currentPairs });
+            }
+        }
+
+        // =====================================================================
+        // 2. LƯU NHÁP TỰ ĐỘNG (AUTO-SAVE) & CẬP NHẬT BẢNG ĐIỀU HƯỚNG
+        // =====================================================================
+        function recordAndAutoSave(questionId, answerObj) {
+            const jsonString = JSON.stringify(answerObj);
+            studentAnswersMap[questionId] = jsonString;
+            updatePaletteProgress();
+
+            $('#autosave-indicator').html('<span class="iconify" data-icon="bi:cloud-arrow-up"></span><span>Đang lưu...</span>');
+
+            $.ajax({
+                url: '@Url.Action("SaveAnswer", "Exam")',
+                type: 'POST',
+                data: {
+                    __RequestVerificationToken: getAntiForgeryToken(),
+                    AttemptId: attemptId,
+                    QuestionId: questionId,
+                    StudentAnswerJson: jsonString
+                },
+                success: function (res) {
+                    if (res && res.IsSuccess) {
+                        $('#autosave-indicator').html('<span class="iconify text-success" data-icon="bi:cloud-check"></span><span class="text-success">Đã lưu nháp</span>');
+                    } else {
+                        $('#autosave-indicator').html('<span class="iconify text-warning" data-icon="bi:cloud-slash"></span><span class="text-warning">Chưa lưu được</span>');
+                    }
+                }
+            });
+        }
+
+        function updatePaletteProgress() {
+            let count = 0;
+            $('.question-card').each(function () {
+                const qId = parseInt($(this).data('question-id'), 10);
+                const ans = studentAnswersMap[qId];
+                const $btn = $('#palette-btn-' + qId);
+
+                if (ans && ans !== '{}' && ans !== '{"selectedIds":[]}' && ans !== '{"answers":{}}' && ans !== '{"filledBlanks":{}}' && ans !== '{"pairs":{}}') {
+                    $btn.addClass('answered');
+                    count++;
+                } else {
+                    $btn.removeClass('answered');
+                }
+            });
+            $('#answered-counter').text(count + '/@Model.Questions.Count đã làm');
+        }
+
+        // =====================================================================
+        // 3. ĐỒNG HỒ ĐẾM NGƯỢC & NỘP BÀI CHẤM ĐIỂM TỰ ĐỘNG
+        // =====================================================================
+        function startCountdown() {
+            function renderClock() {
+                const mins = Math.floor(remainingSeconds / 60);
+                const secs = remainingSeconds % 60;
+                const display = (mins < 10 ? '0' + mins : mins) + ':' + (secs < 10 ? '0' + secs : secs);
+                $('#countdown-timer').text(display);
+            }
+
+            renderClock();
+            const timerInterval = setInterval(function () {
+                if (isSubmitting) {
+                    clearInterval(timerInterval);
+                    return;
+                }
+                remainingSeconds--;
+                if (remainingSeconds <= 0) {
+                    remainingSeconds = 0;
+                    renderClock();
+                    clearInterval(timerInterval);
+                    submitExamNow(true);
+                } else {
+                    renderClock();
+                }
+            }, 1000);
+        }
+
+        function submitExamNow(isTimeout) {
+            if (isSubmitting) return;
+            isSubmitting = true;
+
+            $('#btn-submit-exam').prop('disabled', true).text('Đang chấm điểm...');
+
+            const finalAnswers = [];
+            Object.keys(studentAnswersMap).forEach(function (qId) {
+                finalAnswers.push({
+                    AttemptId: attemptId,
+                    QuestionId: parseInt(qId, 10),
+                    StudentAnswerJson: studentAnswersMap[qId]
+                });
+            });
+
+            $.ajax({
+                url: '@Url.Action("SubmitExam", "Exam")',
+                type: 'POST',
+                data: {
+                    __RequestVerificationToken: getAntiForgeryToken(),
+                    AttemptId: attemptId,
+                    IsTimeoutAutoSubmit: isTimeout,
+                    FinalAnswers: finalAnswers
+                },
+                success: function (res) {
+                    if (res && res.IsSuccess && res.Data && res.Data.redirectUrl) {
+                        window.location.href = res.Data.redirectUrl;
+                    } else {
+                        isSubmitting = false;
+                        $('#btn-submit-exam').prop('disabled', false).text('Nộp bài kiểm tra');
+                        Swal.fire({
+                            icon: 'error',
+                            text: (res && res.Message) ? res.Message : 'Không thể nộp bài. Vui lòng thử lại.',
+                            confirmButtonText: 'Đóng'
+                        });
+                    }
+                },
+                error: function () {
+                    isSubmitting = false;
+                    $('#btn-submit-exam').prop('disabled', false).text('Nộp bài kiểm tra');
+                    Swal.fire({
+                        icon: 'error',
+                        text: 'Lỗi kết nối mạng khi nộp bài. Vui lòng bấm Nộp bài lại.',
+                        confirmButtonText: 'Đóng'
+                    });
+                }
+            });
+        }
+
+        window.scrollToQuestion = function (qId) {
+            const el = document.getElementById('question-card-' + qId);
+            if (el) {
+                el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        };
+        // =====================================================================
+        // Hàm khởi tạo khi DOM đã sẵn sàng
+        // =====================================================================
+        $(function () {
+            initAllQuestions();
+            startCountdown();
+
+            $('#btn-submit-exam').on('click', function () {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Xác nhận nộp bài',
+                    text: 'Bạn có chắc chắn muốn nộp bài kiểm tra ngay bây giờ?',
+                    showCancelButton: true,
+                    confirmButtonText: 'Nộp bài',
+                    cancelButtonText: 'Hủy'
+                }).then(function (result) {
+                    if (result.isConfirmed) {
+                        submitExamNow(false);
+                    }
+                });
+            });
+
+            // =====================================================================
+            // 4. Ghim thanh sidebar khi cuộn trang
+            // =====================================================================
+
+            const el = document.querySelector('.exam-sticky-sidebar');
+            const observer = new IntersectionObserver(
+                ([e]) => e.target.classList.toggle('is-pinned', e.intersectionRatio < 1),
+                {
+                    // Ngưỡng phát hiện: trừ đi 1px so với giá trị 'top' của phần tử
+                    rootMargin: '-76px 0px 0px 0px',
+                    threshold: [1]
+                }
+            );
+
+            observer.observe(el);
+        });
+        })(jQuery);
+
+
+
+    </script>
+}

@@ -1,0 +1,720 @@
+﻿@model itexam_v2.Models.Admin.AdminManageIndexViewModel
+@using itexam_v2.Common.Enums
+@{
+    ViewBag.Title = "Quản trị Trường học, Lớp học & Tài khoản - ITExam";
+    int defaultSchoolId = Model.ManagedSchoolId ?? (Model.Schools.FirstOrDefault()?.Id ?? 0);
+}
+
+<main>
+    <div class="container-fluid py-4 px-lg-5">
+        @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "admin-manage-token-form", style = "display:none;" }))
+        {
+            @Html.AntiForgeryToken()
+        }
+
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+            <div>
+                <h3 class="fw-bold mb-1 d-flex align-items-center gap-2">
+                    <span class="iconify text-primary" data-icon="mdi:shield-account-outline" data-width="30"></span>
+                    <span>Quản trị hệ thống — @Model.ManagedSchoolName</span>
+                </h3>
+                <p class="text-muted small mb-0">
+                    @(Model.IsSuperAdmin
+                        ? "Chế độ Quản trị viên hệ thống (có thể quản lý nhiều trường)."
+                        : "Chế độ Quản trị viên Trường học (phạm vi dữ liệu được cô lập riêng cho trường của bạn).")
+                </p>
+            </div>
+            <a href="@Url.Action("Index", "AdminDashboard")" class="btn btn-outline-secondary d-flex align-items-center gap-1">
+                <span class="iconify" data-icon="mdi:arrow-left" data-width="18"></span>
+                <span>Về Dashboard Admin</span>
+            </a>
+        </div>
+
+        <!-- Thanh chọn Trường dùng chung (chỉ mở chọn nếu là SuperAdmin) -->
+        <div class="card border-0 shadow-sm mb-3">
+            <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <div class="d-flex align-items-center gap-2">
+                    <span class="small fw-bold text-secondary">Trường đang quản lý:</span>
+                    @if (Model.IsSuperAdmin)
+                    {
+                        <select id="global-school-selector" class="form-select form-select-sm" style="min-width: 260px;">
+                            @foreach (var sc in Model.Schools)
+                            {
+                                <option value="@sc.Id">@sc.SchoolName (@sc.SchoolCode)</option>
+                            }
+                        </select>
+                    }
+                    else
+                    {
+                        <input type="hidden" id="global-school-selector" value="@defaultSchoolId" />
+                        <span class="badge bg-primary fs-6">@Model.ManagedSchoolName</span>
+                    }
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <label for="global-school-year" class="small fw-bold text-secondary mb-0">Năm học:</label>
+                    <input type="text" id="global-school-year" class="form-control form-control-sm" style="width: 120px;" value="@Model.CurrentSchoolYear" />
+                </div>
+            </div>
+        </div>
+
+        <!-- 4 Tab quản trị -->
+        <ul class="nav nav-tabs mb-3" id="adminManageTabs" role="tablist">
+            <li class="nav-item">
+                <button class="nav-link active fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-classes" type="button">
+                    1. Lớp học
+                </button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-users" type="button">
+                    2. Tài khoản (GV &amp; HS)
+                </button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-assign" type="button">
+                    3. Phân công Giáo viên
+                </button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-schools" type="button">
+                    4. Thông tin Trường
+                </button>
+            </li>
+        </ul>
+
+        <div class="tab-content">
+            <!-- TAB 1: QUẢN LÝ LỚP HỌC -->
+            <div class="tab-pane fade show active" id="tab-classes">
+                <div class="card border-0 shadow-sm">
+                    <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div class="d-flex flex-wrap gap-2">
+                            <select id="filter-class-grade" class="form-select form-select-sm" style="width: 140px;">
+                                <option value="">-- Tất cả Khối --</option>
+                                <option value="6">Khối 6</option>
+                                <option value="7">Khối 7</option>
+                                <option value="8">Khối 8</option>
+                                <option value="9">Khối 9</option>
+                            </select>
+                            <button type="button" id="btn-reload-classes" class="btn btn-sm btn-outline-primary">Tải danh sách</button>
+                        </div>
+                        <button type="button" id="btn-open-create-class" class="btn btn-sm btn-primary fw-semibold">
+                            + Thêm lớp học
+                        </button>
+                    </div>
+                    <div class="card-body p-0">
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Tên lớp</th>
+                                        <th class="text-center">Khối</th>
+                                        <th class="text-center">Năm học</th>
+                                        <th class="text-center">Sĩ số</th>
+                                        <th>GV phụ trách</th>
+                                        <th class="text-center">Trạng thái</th>
+                                        <th class="text-end">Thao tác</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="tbody-classes"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 2: QUẢN LÝ TÀI KHOẢN -->
+            <div class="tab-pane fade" id="tab-users">
+                <div class="card border-0 shadow-sm">
+                    <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div class="d-flex flex-wrap gap-2">
+                            <select id="filter-user-role" class="form-select form-select-sm" style="width: 140px;">
+                                <option value="">-- Tất cả Vai trò --</option>
+                                <option value="@((int)UserRole.Teacher)">Giáo viên</option>
+                                <option value="@((int)UserRole.Student)">Học sinh</option>
+                            </select>
+                            <select id="filter-user-class" class="form-select form-select-sm" style="width: 160px;">
+                                <option value="">-- Tất cả Lớp --</option>
+                            </select>
+                            <input type="text" id="filter-user-keyword" class="form-control form-control-sm" style="width: 200px;" placeholder="Tìm tên / username..." />
+                            <button type="button" id="btn-reload-users" class="btn btn-sm btn-outline-primary">Lọc</button>
+                        </div>
+                        <button type="button" id="btn-open-create-user" class="btn btn-sm btn-success fw-semibold">
+                            + Tạo tài khoản
+                        </button>
+                    </div>
+                    <div class="card-body p-0">
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Tài khoản</th>
+                                        <th>Họ và tên</th>
+                                        <th class="text-center">Vai trò</th>
+                                        <th>Lớp / Môn dạy</th>
+                                        <th class="text-center">Trạng thái</th>
+                                        <th class="text-end">Thao tác</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="tbody-users"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 3: PHÂN CÔNG GIÁO VIÊN -->
+            <div class="tab-pane fade" id="tab-assign">
+                <div class="card border-0 shadow-sm">
+                    <div class="card-body">
+                        <div class="row g-2 align-items-end mb-3">
+                            <div class="col-md-4">
+                                <label class="form-label small fw-bold">1. Chọn Giáo viên</label>
+                                <select id="assign-teacher-select" class="form-select form-select-sm"></select>
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label small fw-bold">2. Môn giảng dạy</label>
+                                <select id="assign-subject-select" class="form-select form-select-sm">
+                                    @foreach (var sb in Model.Subjects)
+                                    {
+                                        <option value="@sb.Id">@sb.SubjectName</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-md-2">
+                                <button type="button" id="btn-load-assign-matrix" class="btn btn-sm btn-outline-primary w-100">
+                                    Tải danh sách lớp
+                                </button>
+                            </div>
+                            <div class="col-md-3 text-end">
+                                <button type="button" id="btn-save-assign-matrix" class="btn btn-sm btn-primary fw-bold px-4" disabled>
+                                    Lưu phân công
+                                </button>
+                            </div>
+                        </div>
+                        <div id="assign-matrix-container" class="border rounded p-3 bg-light text-muted small">
+                            Chọn Giáo viên và Môn giảng dạy để phân công lớp phụ trách.
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TAB 4: THÔNG TIN TRƯỜNG HỌC -->
+            <div class="tab-pane fade" id="tab-schools">
+                <div class="card border-0 shadow-sm">
+                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                        <span class="fw-bold">Thông tin Trường học</span>
+                        @if (Model.IsSuperAdmin)
+                        {
+                            <button type="button" id="btn-open-create-school" class="btn btn-sm btn-primary fw-semibold">
+                                + Thêm trường mới
+                            </button>
+                        }
+                    </div>
+                    <div class="card-body p-0">
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Mã trường</th>
+                                        <th>Tên trường</th>
+                                        <th>Địa chỉ</th>
+                                        <th class="text-center">Quy mô</th>
+                                        <th class="text-center">Trạng thái</th>
+                                        <th class="text-end">Thao tác</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="tbody-schools"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL LỚP HỌC -->
+    <div class="modal fade" id="classModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content border-0 shadow">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title fw-bold" id="class-modal-title">Thêm lớp học</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="cls-id" value="" />
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">Tên lớp</label>
+                        <input type="text" id="cls-name" class="form-control" placeholder="VD: 6A1" />
+                    </div>
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <label class="form-label small fw-bold">Khối</label>
+                            <select id="cls-grade" class="form-select">
+                                <option value="6">Khối 6</option>
+                                <option value="7">Khối 7</option>
+                                <option value="8">Khối 8</option>
+                                <option value="9">Khối 9</option>
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-bold">Năm học</label>
+                            <input type="text" id="cls-year" class="form-control" value="@Model.CurrentSchoolYear" />
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Hủy</button>
+                    <button type="button" id="btn-save-class" class="btn btn-primary fw-bold">Lưu lớp học</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL TÀI KHOẢN -->
+    <div class="modal fade" id="userModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content border-0 shadow">
+                <div class="modal-header bg-success text-white">
+                    <h5 class="modal-title fw-bold" id="user-modal-title">Tạo tài khoản</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="usr-id" value="" />
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label small fw-bold">Tên đăng nhập</label>
+                            <input type="text" id="usr-username" class="form-control form-control-sm" />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-bold">Vai trò</label>
+                            <select id="usr-role" class="form-select form-select-sm">
+                                <option value="@((int)UserRole.Student)">Học sinh</option>
+                                <option value="@((int)UserRole.Teacher)">Giáo viên</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-bold">Họ và tên</label>
+                        <input type="text" id="usr-fullname" class="form-control form-control-sm" />
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-bold">Email (không bắt buộc)</label>
+                        <input type="email" id="usr-email" class="form-control form-control-sm" />
+                    </div>
+                    <div class="mb-2" id="usr-class-group">
+                        <label class="form-label small fw-bold">Lớp học (dành cho Học sinh)</label>
+                        <select id="usr-class-id" class="form-select form-select-sm"></select>
+                    </div>
+                    <div class="mb-2 d-none" id="usr-subject-group">
+                        <label class="form-label small fw-bold">Môn giảng dạy (dành cho Giáo viên)</label>
+                        <select id="usr-subject-id" class="form-select form-select-sm">
+                            @foreach (var sb in Model.Subjects)
+                            {
+                                <option value="@sb.Id">@sb.SubjectName</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="mb-0">
+                        <label class="form-label small fw-bold">Mật khẩu (bắt buộc khi tạo mới, để trống nếu giữ nguyên)</label>
+                        <input type="password" id="usr-password" class="form-control form-control-sm" placeholder="Tối thiểu 6 ký tự" />
+                    </div>
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Hủy</button>
+                    <button type="button" id="btn-save-user" class="btn btn-success fw-bold">Lưu tài khoản</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL TRƯỜNG HỌC -->
+    <div class="modal fade" id="schoolModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content border-0 shadow">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title fw-bold" id="school-modal-title">Thông tin Trường học</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="sch-id" value="" />
+                    <div class="mb-2">
+                        <label class="form-label small fw-bold">Mã trường</label>
+                        <input type="text" id="sch-code" class="form-control" placeholder="VD: THCS_NAK" />
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-bold">Tên trường</label>
+                        <input type="text" id="sch-name" class="form-control" />
+                    </div>
+                    <div class="mb-0">
+                        <label class="form-label small fw-bold">Địa chỉ</label>
+                        <input type="text" id="sch-address" class="form-control" />
+                    </div>
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Hủy</button>
+                    <button type="button" id="btn-save-school" class="btn btn-primary fw-bold">Lưu trường học</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</main>
+
+@section scripts {
+    <script>
+(function ($) {
+    const isSuperAdmin = @(Model.IsSuperAdmin ? "true" : "false");
+    const roleTeacher = @((int)UserRole.Teacher);
+    const roleStudent = @((int)UserRole.Student);
+
+    let cachedClasses = [];
+
+    function getToken() {
+        return $('#admin-manage-token-form input[name="__RequestVerificationToken"]').val();
+    }
+    function getSchoolId() {
+        return $('#global-school-selector').val() || '';
+    }
+    function getSchoolYear() {
+        return ($('#global-school-year').val() || '').trim();
+    }
+
+    // ==================== 1. LỚP HỌC ====================
+    function loadClasses() {
+        $.getJSON('@Url.Action("GetClasses", "AdminManage")', {
+            schoolId: getSchoolId(),
+            grade: $('#filter-class-grade').val(),
+            schoolYear: getSchoolYear(),
+            _t: new Date().getTime()
+        }).done(function (res) {
+            const $tb = $('#tbody-classes').empty();
+            if (!res || !res.IsSuccess || !Array.isArray(res.Data)) return;
+            cachedClasses = res.Data;
+            syncClassDropdowns();
+
+            if (res.Data.length === 0) {
+                $tb.append('<tr><td colspan="7" class="text-center text-muted py-4">Chưa có lớp học nào.</td></tr>');
+                return;
+            }
+            res.Data.forEach(function (c) {
+                const $tr = $('<tr></tr>');
+                $tr.append($('<td class="fw-bold"></td>').text(c.ClassName));
+                $tr.append($('<td class="text-center"></td>').text('Khối ' + c.Grade));
+                $tr.append($('<td class="text-center"></td>').text(c.SchoolYear || '-'));
+                $tr.append($('<td class="text-center fw-semibold"></td>').text(c.StudentCount));
+                $tr.append($('<td class="small"></td>').text((c.AssignedTeachers && c.AssignedTeachers.length) ? c.AssignedTeachers.join(', ') : 'Chưa phân công'));
+                $tr.append($('<td class="text-center"></td>').html(c.IsActive ? '<span class="badge bg-success">Hoạt động</span>' : '<span class="badge bg-secondary">Đã khóa</span>'));
+
+                const $act = $('<td class="text-end"></td>');
+                $('<button class="btn btn-sm btn-outline-warning text-dark me-1">Sửa</button>').on('click', function () {
+                    $('#cls-id').val(c.Id);
+                    $('#cls-name').val(c.ClassName);
+                    $('#cls-grade').val(c.Grade);
+                    $('#cls-year').val(c.SchoolYear || getSchoolYear());
+                    $('#class-modal-title').text('Chỉnh sửa lớp ' + c.ClassName);
+                    bootstrap.Modal.getOrCreateInstance(document.getElementById('classModal')).show();
+                }).appendTo($act);
+
+                $('<button class="btn btn-sm btn-outline-secondary"></button>').text(c.IsActive ? 'Khóa' : 'Mở').on('click', function () {
+                    $.post('@Url.Action("ToggleClassStatus", "AdminManage")', { __RequestVerificationToken: getToken(), classId: c.Id })
+                        .done(function (r) { Swal.fire({ icon: r.IsSuccess ? 'success' : 'error', text: r.Message, timer: 1400, showConfirmButton: false }); loadClasses(); });
+                }).appendTo($act);
+
+                $tr.append($act);
+                $tb.append($tr);
+            });
+        });
+    }
+
+    function syncClassDropdowns() {
+        const $filterCls = $('#filter-user-class').empty().append('<option value="">-- Tất cả Lớp --</option>');
+        const $modalCls = $('#usr-class-id').empty().append('<option value="">-- Chọn lớp --</option>');
+        cachedClasses.filter(function (c) { return c.IsActive; }).forEach(function (c) {
+            const label = 'Lớp ' + c.ClassName + ' (Khối ' + c.Grade + ')';
+            $filterCls.append($('<option></option>').val(c.Id).text(label));
+            $modalCls.append($('<option></option>').val(c.Id).text(label));
+        });
+    }
+
+    $('#btn-open-create-class').on('click', function () {
+        $('#cls-id').val('');
+        $('#cls-name').val('');
+        $('#cls-grade').val('6');
+        $('#cls-year').val(getSchoolYear());
+        $('#class-modal-title').text('Thêm lớp học mới');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('classModal')).show();
+    });
+
+    $('#btn-save-class').on('click', function () {
+        $.post('@Url.Action("SaveClass", "AdminManage")', {
+            __RequestVerificationToken: getToken(),
+            Id: $('#cls-id').val() || null,
+            SchoolId: getSchoolId(),
+            ClassName: $('#cls-name').val(),
+            Grade: $('#cls-grade').val(),
+            SchoolYear: $('#cls-year').val()
+        }).done(function (res) {
+            Swal.fire({ icon: res.IsSuccess ? 'success' : 'error', text: res.Message });
+            if (res.IsSuccess) {
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('classModal')).hide();
+                loadClasses();
+            }
+        });
+    });
+
+    // ==================== 2. TÀI KHOẢN ====================
+    function loadUsers() {
+        $.getJSON('@Url.Action("GetUsers", "AdminManage")', {
+            SchoolId: getSchoolId(),
+            Role: $('#filter-user-role').val(),
+            ClassId: $('#filter-user-class').val(),
+            Keyword: $('#filter-user-keyword').val(),
+            _t: new Date().getTime()
+        }).done(function (res) {
+            const $tb = $('#tbody-users').empty();
+            if (!res || !res.IsSuccess || !Array.isArray(res.Data)) return;
+            if (res.Data.length === 0) {
+                $tb.append('<tr><td colspan="6" class="text-center text-muted py-4">Không tìm thấy tài khoản nào.</td></tr>');
+                return;
+            }
+            res.Data.forEach(function (u) {
+                const $tr = $('<tr></tr>');
+                $tr.append($('<td class="fw-semibold"></td>').text(u.Username));
+                $tr.append($('<td></td>').text(u.FullName));
+                $tr.append($('<td class="text-center"></td>').html(u.Role === roleTeacher ? '<span class="badge bg-info text-dark">Giáo viên</span>' : '<span class="badge bg-light text-dark border">Học sinh</span>'));
+                $tr.append($('<td class="small"></td>').text(u.Role === roleTeacher ? (u.SubjectName || 'Tin học') : (u.ClassName ? 'Lớp ' + u.ClassName : '-')));
+                $tr.append($('<td class="text-center"></td>').html(u.IsActive ? '<span class="badge bg-success">Hoạt động</span>' : '<span class="badge bg-danger">Đã khóa</span>'));
+
+                const $act = $('<td class="text-end"></td>');
+                $('<button class="btn btn-sm btn-outline-warning text-dark me-1">Sửa</button>').on('click', function () {
+                    $('#usr-id').val(u.Id);
+                    $('#usr-username').val(u.Username);
+                    $('#usr-fullname').val(u.FullName);
+                    $('#usr-email').val(u.Email || '');
+                    $('#usr-role').val(u.Role).trigger('change');
+                    $('#usr-class-id').val(u.ClassId || '');
+                    $('#usr-subject-id').val(u.SubjectId || 1);
+                    $('#usr-password').val('');
+                    $('#user-modal-title').text('Cập nhật tài khoản ' + u.Username);
+                    bootstrap.Modal.getOrCreateInstance(document.getElementById('userModal')).show();
+                }).appendTo($act);
+
+                $('<button class="btn btn-sm btn-outline-primary me-1">Đổi MK</button>').on('click', function () {
+                    Swal.fire({
+                        title: 'Đặt lại mật khẩu cho ' + u.Username,
+                        input: 'password',
+                        inputPlaceholder: 'Nhập mật khẩu mới (>= 6 ký tự)',
+                        showCancelButton: true,
+                        confirmButtonText: 'Lưu mật khẩu'
+                    }).then(function (r) {
+                        if (!r.isConfirmed || !r.value) return;
+                        $.post('@Url.Action("ResetUserPassword", "AdminManage")', {
+                            __RequestVerificationToken: getToken(),
+                            userId: u.Id,
+                            newPassword: r.value
+                        }).done(function (resPwd) { Swal.fire({ icon: resPwd.IsSuccess ? 'success' : 'error', text: resPwd.Message }); });
+                    });
+                }).appendTo($act);
+
+                $('<button class="btn btn-sm btn-outline-secondary"></button>').text(u.IsActive ? 'Khóa' : 'Mở').on('click', function () {
+                    $.post('@Url.Action("ToggleUserStatus", "AdminManage")', { __RequestVerificationToken: getToken(), userId: u.Id })
+                        .done(function (r) { Swal.fire({ icon: r.IsSuccess ? 'success' : 'error', text: r.Message, timer: 1400, showConfirmButton: false }); loadUsers(); });
+                }).appendTo($act);
+
+                $tr.append($act);
+                $tb.append($tr);
+            });
+        });
+    }
+
+    $('#usr-role').on('change', function () {
+        const isTeacher = parseInt($(this).val(), 10) === roleTeacher;
+        $('#usr-class-group').toggleClass('d-none', isTeacher);
+        $('#usr-subject-group').toggleClass('d-none', !isTeacher);
+    });
+
+    $('#btn-open-create-user').on('click', function () {
+        $('#usr-id').val('');
+        $('#usr-username, #usr-fullname, #usr-email, #usr-password').val('');
+        $('#usr-role').val(roleStudent).trigger('change');
+        $('#user-modal-title').text('Tạo tài khoản mới');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('userModal')).show();
+    });
+
+    $('#btn-save-user').on('click', function () {
+        $.post('@Url.Action("SaveUser", "AdminManage")', {
+            __RequestVerificationToken: getToken(),
+            Id: $('#usr-id').val() || null,
+            Username: $('#usr-username').val(),
+            FullName: $('#usr-fullname').val(),
+            Email: $('#usr-email').val(),
+            Role: $('#usr-role').val(),
+            SchoolId: getSchoolId(),
+            ClassId: $('#usr-class-id').val() || null,
+            SubjectId: $('#usr-subject-id').val() || null,
+            Password: $('#usr-password').val()
+        }).done(function (res) {
+            Swal.fire({ icon: res.IsSuccess ? 'success' : 'error', text: res.Message });
+            if (res.IsSuccess) {
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('userModal')).hide();
+                loadUsers();
+                loadTeachersForAssign();
+            }
+        });
+    });
+
+    // ==================== 3. PHÂN CÔNG GIÁO VIÊN ====================
+    function loadTeachersForAssign() {
+        $.getJSON('@Url.Action("GetUsers", "AdminManage")', {
+            SchoolId: getSchoolId(),
+            Role: roleTeacher,
+            IsActive: true,
+            _t: new Date().getTime()
+        }).done(function (res) {
+            const $sel = $('#assign-teacher-select').empty().append('<option value="">-- Chọn Giáo viên --</option>');
+            if (res && res.IsSuccess && Array.isArray(res.Data)) {
+                res.Data.forEach(function (t) {
+                    $sel.append($('<option></option>').val(t.Id).text(t.FullName + ' (' + t.Username + ')'));
+                });
+            }
+        });
+    }
+
+    $('#btn-load-assign-matrix').on('click', function () {
+        const teacherId = $('#assign-teacher-select').val();
+        const subjectId = $('#assign-subject-select').val();
+        if (!teacherId) {
+            Swal.fire({ icon: 'info', text: 'Vui lòng chọn Giáo viên cần phân công.' });
+            return;
+        }
+        $.getJSON('@Url.Action("GetTeacherAssignmentMatrix", "AdminManage")', {
+            teacherId: teacherId,
+            subjectId: subjectId,
+            schoolYear: getSchoolYear(),
+            _t: new Date().getTime()
+        }).done(function (res) {
+            const $box = $('#assign-matrix-container').empty();
+            if (!res || !res.IsSuccess || !res.Data) {
+                $box.text((res && res.Message) ? res.Message : 'Không tải được danh sách lớp.');
+                $('#btn-save-assign-matrix').prop('disabled', true);
+                return;
+            }
+            const classes = res.Data.Classes || [];
+            if (classes.length === 0) {
+                $box.text('Không có lớp học nào thuộc năm học ' + getSchoolYear() + '.');
+                $('#btn-save-assign-matrix').prop('disabled', true);
+                return;
+            }
+            const grades = [6, 7, 8, 9];
+            grades.forEach(function (g) {
+                const inGrade = classes.filter(function (c) { return c.Grade === g; });
+                if (inGrade.length === 0) return;
+                const $row = $('<div class="mb-3"></div>');
+                $row.append($('<div class="fw-bold text-primary mb-1"></div>').text('Khối ' + g));
+                const $wrap = $('<div class="d-flex flex-wrap gap-3"></div>');
+                inGrade.forEach(function (c) {
+                    const chkId = 'chk-assign-cls-' + c.ClassId;
+                    const $item = $('<div class="form-check"></div>');
+                    $('<input class="form-check-input assign-class-chk" type="checkbox">').attr('id', chkId).val(c.ClassId).prop('checked', c.IsAssigned).appendTo($item);
+                    $('<label class="form-check-label fw-semibold"></label>').attr('for', chkId).text('Lớp ' + c.ClassName).appendTo($item);
+                    $wrap.append($item);
+                });
+                $row.append($wrap);
+                $box.append($row);
+            });
+            $('#btn-save-assign-matrix').prop('disabled', false);
+        });
+    });
+
+    $('#btn-save-assign-matrix').on('click', function () {
+        const classIds = [];
+        $('.assign-class-chk:checked').each(function () { classIds.push(parseInt($(this).val(), 10)); });
+
+        $.ajax({
+            url: '@Url.Action("SaveTeacherAssignments", "AdminManage")',
+            type: 'POST',
+            traditional: true,
+            data: {
+                __RequestVerificationToken: getToken(),
+                TeacherId: $('#assign-teacher-select').val(),
+                SubjectId: $('#assign-subject-select').val(),
+                SchoolYear: getSchoolYear(),
+                ClassIds: classIds
+            }
+        }).done(function (res) {
+            Swal.fire({ icon: res.IsSuccess ? 'success' : 'error', text: res.Message });
+            if (res.IsSuccess) loadClasses();
+        });
+    });
+
+    // ==================== 4. TRƯỜNG HỌC ====================
+    function loadSchools() {
+        $.getJSON('@Url.Action("GetSchools", "AdminManage")', { _t: new Date().getTime() }).done(function (res) {
+            const $tb = $('#tbody-schools').empty();
+            if (!res || !res.IsSuccess || !Array.isArray(res.Data)) return;
+            res.Data.forEach(function (s) {
+                const $tr = $('<tr></tr>');
+                $tr.append($('<td class="fw-bold"></td>').text(s.SchoolCode));
+                $tr.append($('<td></td>').text(s.SchoolName));
+                $tr.append($('<td class="small text-muted"></td>').text(s.Address || '-'));
+                $tr.append($('<td class="text-center small"></td>').text(s.ClassCount + ' lớp • ' + s.TeacherCount + ' GV • ' + s.StudentCount + ' HS'));
+                $tr.append($('<td class="text-center"></td>').html(s.IsActive ? '<span class="badge bg-success">Hoạt động</span>' : '<span class="badge bg-secondary">Đã khóa</span>'));
+
+                const $act = $('<td class="text-end"></td>');
+                $('<button class="btn btn-sm btn-outline-warning text-dark me-1">Sửa</button>').on('click', function () {
+                    $('#sch-id').val(s.Id);
+                    $('#sch-code').val(s.SchoolCode);
+                    $('#sch-name').val(s.SchoolName);
+                    $('#sch-address').val(s.Address || '');
+                    $('#school-modal-title').text('Cập nhật thông tin trường');
+                    bootstrap.Modal.getOrCreateInstance(document.getElementById('schoolModal')).show();
+                }).appendTo($act);
+
+                if (isSuperAdmin) {
+                    $('<button class="btn btn-sm btn-outline-secondary"></button>').text(s.IsActive ? 'Khóa' : 'Mở').on('click', function () {
+                        $.post('@Url.Action("ToggleSchoolStatus", "AdminManage")', { __RequestVerificationToken: getToken(), schoolId: s.Id })
+                            .done(function (r) { Swal.fire({ icon: r.IsSuccess ? 'success' : 'error', text: r.Message }); loadSchools(); });
+                    }).appendTo($act);
+                }
+                $tr.append($act);
+                $tb.append($tr);
+            });
+        });
+    }
+
+    $('#btn-open-create-school').on('click', function () {
+        $('#sch-id, #sch-code, #sch-name, #sch-address').val('');
+        $('#school-modal-title').text('Thêm trường học mới');
+        bootstrap.Modal.getOrCreateInstance(document.getElementById('schoolModal')).show();
+    });
+
+    $('#btn-save-school').on('click', function () {
+        $.post('@Url.Action("SaveSchool", "AdminManage")', {
+            __RequestVerificationToken: getToken(),
+            Id: $('#sch-id').val() || null,
+            SchoolCode: $('#sch-code').val(),
+            SchoolName: $('#sch-name').val(),
+            Address: $('#sch-address').val()
+        }).done(function (res) {
+            Swal.fire({ icon: res.IsSuccess ? 'success' : 'error', text: res.Message });
+            if (res.IsSuccess) {
+                bootstrap.Modal.getOrCreateInstance(document.getElementById('schoolModal')).hide();
+                loadSchools();
+            }
+        });
+    });
+
+    // Khởi chạy ban đầu
+    $('#btn-reload-classes').on('click', loadClasses);
+    $('#btn-reload-users').on('click', loadUsers);
+    $('#global-school-selector, #global-school-year').on('change', function () {
+        loadClasses();
+        loadUsers();
+        loadTeachersForAssign();
+    });
+
+    loadClasses();
+    loadUsers();
+    loadTeachersForAssign();
+    loadSchools();
+})(jQuery);
+    </script>
+}

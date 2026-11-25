@@ -1,0 +1,61 @@
+﻿@model itexam_v2.Models.Dashboard.AdminDashboardViewModel
+@{
+    ViewBag.Title = "Quản trị Hệ thống - ITExam";
+}
+<main>
+    <div class="container-fluid py-4">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+            <div>
+                <h3 class="fw-bold mb-1">Bảng điều khiển Quản trị viên (Admin)</h3>
+                <p class="text-muted mb-0">Tổng quan toàn bộ Trường học, Lớp học, Giáo viên, Học sinh và Ngân hàng học liệu.</p>
+            </div>
+            <div class="d-flex gap-2">
+                <a href="@Url.Action("Index", "TeacherDashboard")" class="btn btn-outline-primary">
+                    Vào Bàn làm việc Giáo viên
+                </a>
+                <a href="@Url.Action("Index", "TeacherExam")" class="btn btn-primary">
+                    Quản lý Ngân hàng Câu hỏi &amp; Đề thi
+                </a>
+            </div>
+        </div>
+
+        <div class="row g-3">
+            <div class="col-md-4">
+                <div class="card border-0 shadow-sm p-4">
+                    <div class="text-muted small">TRƯỜNG HỌC TRONG HỆ THỐNG</div>
+                    <div class="display-6 fw-bold text-primary">@Model.TotalSchools</div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card border-0 shadow-sm p-4">
+                    <div class="text-muted small">TỔNG SỐ LỚP HỌC (KHỐI 6-9)</div>
+                    <div class="display-6 fw-bold text-success">@Model.TotalClasses</div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card border-0 shadow-sm p-4">
+                    <div class="text-muted small">TÀI KHOẢN GIÁO VIÊN</div>
+                    <div class="display-6 fw-bold text-info">@Model.TotalTeachers</div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card border-0 shadow-sm p-4">
+                    <div class="text-muted small">TÀI KHOẢN HỌC SINH</div>
+                    <div class="display-6 fw-bold text-warning">@Model.TotalStudents</div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card border-0 shadow-sm p-4">
+                    <div class="text-muted small">CÂU HỎI TRONG NGÂN HÀNG</div>
+                    <div class="display-6 fw-bold text-secondary">@Model.TotalQuestions</div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card border-0 shadow-sm p-4">
+                    <div class="text-muted small">TỔNG SỐ ĐỀ KIỂM TRA</div>
+                    <div class="display-6 fw-bold text-danger">@Model.TotalExams</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</main>

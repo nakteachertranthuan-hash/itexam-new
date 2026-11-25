@@ -1,0 +1,518 @@
+﻿@model itexam_v2.Models.Exams.ExamAttemptResultViewModel
+@using itexam_v2.Common.Enums
+@using itexam_v2.Helpers.Session
+@{
+    ViewBag.Title = "Kết quả kiểm tra: " + Model.ExamTitle;
+
+    TimeSpan durationTaken = Model.SubmitTime - Model.StartTime;
+    if (durationTaken.TotalSeconds < 0)
+    {
+        durationTaken = TimeSpan.Zero;
+    }
+
+    int partialCount = Model.QuestionReviews.Count(q => !q.IsCorrect && q.EarnedScore > 0);
+    int wrongCount = Model.QuestionReviews.Count(q => !q.IsCorrect && q.EarnedScore == 0);
+
+    // Kiểm tra vai trò người đang xem để hiển thị đúng nút điều hướng
+    var currentUser = new SessionHelper().GetCurrentSession();
+    bool isStudent = currentUser != null && currentUser.IsStudent;
+    bool isTeacherOrAdmin = currentUser != null && (currentUser.IsTeacher || currentUser.IsAdmin);
+
+    string backUrl = ViewBag.BackUrl as string
+        ?? (isTeacherOrAdmin ? Url.Action("Index", "TeacherDashboard") : Url.Action("Index", "Exam"));
+
+    string backText = ViewBag.BackButtonText as string
+        ?? (isTeacherOrAdmin ? "Quay lại Bàn làm việc GV" : "Về danh sách đề kiểm tra");
+}
+
+<style>
+    .result-sticky-sidebar {
+        position: sticky;
+        top: 70px;
+    }
+
+    .review-palette-btn {
+        width: 40px;
+        height: 40px;
+        font-weight: 600;
+        border-radius: 8px;
+    }
+
+    .option-review-item {
+        padding: 10px 14px;
+        border-radius: 8px;
+        border: 1px solid #dee2e6;
+        margin-bottom: 8px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+    }
+
+        .option-review-item.correct-answer {
+            background-color: #d1e7dd;
+            border-color: #a3cfbb;
+            color: #0f5132;
+        }
+
+        .option-review-item.wrong-selected {
+            background-color: #f8d7da;
+            border-color: #f1aeb5;
+            color: #842029;
+        }
+
+    .explanation-box {
+        background-color: #f8f9fa;
+        border-left: 4px solid #0d6efd;
+        padding: 12px 16px;
+        border-radius: 4px;
+        margin-top: 14px;
+    }
+</style>
+<main>
+    <div class="container-fluid py-4 px-lg-5">
+        <!-- Thẻ tổng hợp điểm số và thông tin lượt thi -->
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-body p-4">
+                <div class="row align-items-center g-3">
+                    <div class="col-md-7">
+                        <div class="d-flex align-items-center gap-2 mb-2">
+                            <span class="badge bg-primary">Lượt thi thứ @Model.AttemptNumber</span>
+                            @if (Model.Status == ExamAttemptStatus.TimeoutSubmitted)
+                            {
+                                <span class="badge bg-warning text-dark">Hệ thống tự thu bài khi hết giờ</span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-success">Nộp bài hợp lệ</span>
+                            }
+                        </div>
+                        <h3 class="fw-bold mb-1">@Model.ExamTitle</h3>
+                        <div class="text-muted small">
+                            Học sinh: <strong>@Model.StudentFullName</strong>
+                            @if (!string.IsNullOrWhiteSpace(Model.ClassName))
+                            {
+                                <span>| Lớp: <strong>@Model.ClassName</strong></span>
+                            }
+                            | Thời gian làm bài: <strong>@((int)durationTaken.TotalMinutes) phút @(durationTaken.Seconds) giây</strong>
+                        </div>
+                    </div>
+
+                    <div class="col-md-5">
+                        <div class="p-3 bg-light rounded-3 border d-flex justify-content-around align-items-center text-center">
+                            <div>
+                                <div class="text-muted small fw-semibold">TỔNG ĐIỂM ĐẠT ĐƯỢC</div>
+                                <div class="display-5 fw-bold text-primary">
+                                    @Model.TotalScore.ToString("0.##") <span class="fs-5 text-muted">/ @Model.MaxPossibleScore.ToString("0.##")</span>
+                                </div>
+                            </div>
+                            <div class="vr"></div>
+                            <div class="text-start small">
+                                <div class="text-success fw-semibold mb-1">
+                                    <span class="iconify" data-icon="mdi:check-circle" data-width="16"></span>
+                                    Đúng trọn vẹn: @Model.FullyCorrectCount câu
+                                </div>
+                                <div class="text-warning fw-semibold mb-1">
+                                    <span class="iconify" data-icon="mdi:circle-half-full" data-width="16"></span>
+                                    Đúng một phần: @partialCount câu
+                                </div>
+                                <div class="text-danger fw-semibold">
+                                    <span class="iconify" data-icon="mdi:close-circle" data-width="16"></span>
+                                    Sai / Chưa làm: @wrongCount câu
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="row g-4">
+            <!-- Cột trái: Chi tiết từng câu hỏi và lời giải -->
+            <div class="col-lg-9">
+                @foreach (var item in Model.QuestionReviews)
+                {
+                    string statusFilter = item.IsCorrect ? "correct" : (item.EarnedScore > 0 ? "partial" : "wrong");
+                    string badgeColor = item.IsCorrect ? "bg-success" : (item.EarnedScore > 0 ? "bg-warning text-dark" : "bg-danger");
+                    string statusLabel = item.IsCorrect ? "Đúng hoàn toàn" : (item.EarnedScore > 0 ? "Đúng một phần" : "Chưa chính xác");
+
+                    <div class="card border-0 shadow-sm mb-4 review-question-card"
+                         id="review-card-@item.QuestionId"
+                         data-question-id="@item.QuestionId"
+                         data-question-type="@((int)item.QuestionType)"
+                         data-status="@statusFilter">
+                        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="fw-bold text-primary">Câu @item.DisplayOrder</span>
+                                <span class="badge @badgeColor">@statusLabel</span>
+                            </div>
+                            <span class="fw-bold">
+                                Điểm: <span class="text-primary">@item.EarnedScore.ToString("0.##")</span> / @item.MaxScore.ToString("0.##")
+                            </span>
+                        </div>
+
+                        <div class="card-body">
+                            <!-- Đề bài câu hỏi -->
+                            <div class="question-stem mb-3" id="review-stem-@item.QuestionId">
+                                @Html.Raw(item.ContentHtml)
+                            </div>
+
+                            <!-- Vùng hiển thị đối chiếu Đáp án của Học sinh và Đáp án đúng -->
+                            <div class="review-interactive-area" id="review-area-@item.QuestionId"></div>
+
+                            <!-- Lời giải chi tiết của Giáo viên (nếu có) -->
+                            @if (!string.IsNullOrWhiteSpace(item.ExplanationHtml))
+                            {
+                                <div class="explanation-box">
+                                    <div class="fw-bold text-primary small mb-1 d-flex align-items-center gap-1">
+                                        <span class="iconify" data-icon="mdi:lightbulb-on-outline" data-width="18"></span>
+                                        <span>Giải thích đáp án:</span>
+                                    </div>
+                                    <div class="small text-dark mb-0">
+                                        @Html.Raw(item.ExplanationHtml)
+                                    </div>
+                                </div>
+                            }
+
+                            <!-- Dữ liệu JSON an toàn phục vụ script hiển thị -->
+                            <script type="application/json" id="rev-options-@item.QuestionId">
+                            @Html.Raw(item.OptionsJson ?? "{}")
+                            </script>
+                            <script type="application/json" id="rev-key-@item.QuestionId">
+                            @Html.Raw(item.AnswerKeyJson ?? "{}")
+                            </script>
+                            <script type="application/json" id="rev-student-@item.QuestionId">
+                            @Html.Raw(string.IsNullOrWhiteSpace(item.StudentAnswerJson) ? "null" : item.StudentAnswerJson)
+                            </script>
+                        </div>
+                    </div>
+                }
+            </div>
+
+            <!-- Cột phải: Bộ lọc và Bảng nhảy nhanh tới từng câu -->
+            <div class="col-lg-3">
+                <div class="card border-0 shadow-sm result-sticky-sidebar">
+                    <div class="card-body">
+                        <h6 class="fw-bold mb-3">Lọc theo kết quả</h6>
+                        <div class="d-grid gap-2 mb-3">
+                            <button type="button" class="btn btn-sm btn-outline-secondary active filter-btn" data-filter="all">
+                                Tất cả (@Model.TotalQuestions câu)
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-success filter-btn" data-filter="correct">
+                                Câu đúng trọn vẹn (@Model.FullyCorrectCount)
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-warning filter-btn" data-filter="partial">
+                                Câu đúng một phần (@partialCount)
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-danger filter-btn" data-filter="wrong">
+                                Câu sai / Chưa làm (@wrongCount)
+                            </button>
+                        </div>
+
+                        <hr />
+                        <h6 class="fw-bold mb-2">Mục lục câu hỏi</h6>
+                        <div class="d-flex flex-wrap gap-2 mb-4">
+                            @foreach (var item in Model.QuestionReviews)
+                            {
+                                string btnClass = item.IsCorrect
+                                    ? "btn-success"
+                                    : (item.EarnedScore > 0 ? "btn-warning text-dark" : "btn-danger");
+
+                                <button type="button"
+                                        class="btn @btnClass review-palette-btn"
+                                        onclick="scrollToReviewCard(@item.QuestionId)">
+                                    @item.DisplayOrder
+                                </button>
+                            }
+                        </div>
+
+                        <div class="d-grid gap-2">
+                            @if (isStudent)
+                            {
+                                <a href="@Url.Action("TakeExam", "Exam", new { id = Model.ExamId })"
+                                   class="btn btn-primary d-flex align-items-center justify-content-center gap-1">
+                                    <span class="iconify" data-icon="mdi:replay" data-width="18"></span>
+                                    <span>Làm lại đề này</span>
+                                </a>
+                            }
+                            @if (isTeacherOrAdmin)
+                            {
+                                <a href="javascript:void(0);" onclick="closeOrGoBack('@backUrl');" class="btn btn-secondary">
+                                    Đóng / Quay lại
+                                </a>
+                            }
+                            else
+                            {
+                                <a href="@backUrl"
+                                   class="btn btn-primary d-flex align-items-center justify-content-center gap-1">
+                                    <span class="iconify" data-icon="mdi:arrow-left" data-width="18"></span>
+                                    <span>@backText</span>
+                                </a>
+                            }
+
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</main>
+@section scripts {
+    <script>
+        function closeOrGoBack(fallbackUrl) {
+            // Cố gắng đóng tab
+            window.close();
+
+            // Chờ một chút, nếu tab chưa bị đóng (do trình duyệt chặn), thì chuyển hướng về backUrl
+            setTimeout(function () {
+                window.location.href = fallbackUrl;
+            }, 300);
+        }
+        (function ($) {
+            const QuestionType = {
+                SingleChoice: 1,
+                MultipleChoice: 2,
+                TrueFalseCluster: 3,
+                FillInBlankDragDrop: 4,
+                Matching: 5
+            };
+
+            function parseJsonSafe(rawText) {
+                try {
+                    return JSON.parse((rawText || "").trim());
+                } catch (e) {
+                    return null;
+                }
+            }
+
+            function renderAllReviewCards() {
+                $('.review-question-card').each(function () {
+                    const $card = $(this);
+                    const qId = parseInt($card.data('question-id'), 10);
+                    const qType = parseInt($card.data('question-type'), 10);
+
+                    const options = parseJsonSafe($('#rev-options-' + qId).text()) || {};
+                    const key = parseJsonSafe($('#rev-key-' + qId).text()) || {};
+                    const student = parseJsonSafe($('#rev-student-' + qId).text());
+                    const $area = $('#review-area-' + qId);
+
+                    switch (qType) {
+                        case QuestionType.SingleChoice:
+                            renderSingleChoiceReview(options, key, student, $area);
+                            break;
+                        case QuestionType.MultipleChoice:
+                            renderMultipleChoiceReview(options, key, student, $area);
+                            break;
+                        case QuestionType.TrueFalseCluster:
+                            renderTrueFalseReview(options, key, student, $area);
+                            break;
+                        case QuestionType.FillInBlankDragDrop:
+                            renderFillInBlankReview(options, key, student, $area, $('#review-stem-' + qId));
+                            break;
+                        case QuestionType.Matching:
+                            renderMatchingReview(options, key, student, $area);
+                            break;
+                    }
+                });
+            }
+
+            // 1. Đối chiếu câu 1 lựa chọn đúng
+            function renderSingleChoiceReview(options, key, student, $area) {
+                const list = options.options || [];
+                const correctId = key.selectedId ? String(key.selectedId).toUpperCase() : "";
+                const pickedId = (student && student.selectedId) ? String(student.selectedId).toUpperCase() : "";
+
+                list.forEach(function (opt) {
+                    const optId = String(opt.id).toUpperCase();
+                    const isCorrect = (optId === correctId);
+                    const isPicked = (optId === pickedId);
+
+                    const $row = $('<div class="option-review-item"></div>');
+                    if (isCorrect) $row.addClass('correct-answer');
+                    else if (isPicked && !isCorrect) $row.addClass('wrong-selected');
+
+                    const $text = $('<div class="fw-medium"></div>').text(opt.id + '. ' + opt.text);
+                    const $badges = $('<div class="d-flex gap-1"></div>');
+
+                    if (isPicked) {
+                        $badges.append('<span class="badge bg-dark">Bạn đã chọn</span>');
+                    }
+                    if (isCorrect) {
+                        $badges.append('<span class="badge bg-success">Đáp án đúng</span>');
+                    }
+
+                    $row.append($text).append($badges);
+                    $area.append($row);
+                });
+            }
+
+            // 2. Đối chiếu câu Nhiều lựa chọn đúng
+            function renderMultipleChoiceReview(options, key, student, $area) {
+                const list = options.options || [];
+                const correctSet = (key.selectedIds || []).map(function (x) { return String(x).toUpperCase(); });
+                const pickedSet = (student && Array.isArray(student.selectedIds))
+                    ? student.selectedIds.map(function (x) { return String(x).toUpperCase(); })
+                    : [];
+
+                list.forEach(function (opt) {
+                    const optId = String(opt.id).toUpperCase();
+                    const isCorrect = correctSet.indexOf(optId) !== -1;
+                    const isPicked = pickedSet.indexOf(optId) !== -1;
+
+                    const $row = $('<div class="option-review-item"></div>');
+                    if (isCorrect) $row.addClass('correct-answer');
+                    else if (isPicked && !isCorrect) $row.addClass('wrong-selected');
+
+                    const $text = $('<div class="fw-medium"></div>').text(opt.id + '. ' + opt.text);
+                    const $badges = $('<div class="d-flex gap-1"></div>');
+
+                    if (isPicked) {
+                        $badges.append('<span class="badge bg-dark">Bạn đã chọn</span>');
+                    }
+                    if (isCorrect) {
+                        $badges.append('<span class="badge bg-success">Đáp án đúng</span>');
+                    }
+
+                    $row.append($text).append($badges);
+                    $area.append($row);
+                });
+            }
+
+            // 3. Đối chiếu câu Đúng / Sai 4 nhận định
+            function renderTrueFalseReview(options, key, student, $area) {
+                const statements = options.statements || [];
+                const keyMap = key.answers || {};
+                const studentMap = (student && student.answers) ? student.answers : {};
+
+                const $table = $('<table class="table table-bordered align-middle mb-0"></table>');
+                $table.append('<thead class="table-light"><tr><th>Nhận định</th><th class="text-center" style="width:130px;">Bạn chọn</th><th class="text-center" style="width:130px;">Đáp án chuẩn</th><th class="text-center" style="width:90px;">Kết quả</th></tr></thead>');
+                const $tbody = $('<tbody></tbody>');
+
+                statements.forEach(function (stmt) {
+                    const hasPicked = Object.prototype.hasOwnProperty.call(studentMap, stmt.id);
+                    const pickedVal = hasPicked ? studentMap[stmt.id] : null;
+                    const correctVal = keyMap[stmt.id];
+                    const isMatch = hasPicked && (pickedVal === correctVal);
+
+                    const $tr = $('<tr></tr>');
+                    $tr.append($('<td></td>').text(stmt.id + ') ' + stmt.content));
+                    $tr.append($('<td class="text-center fw-semibold"></td>').text(hasPicked ? (pickedVal ? 'Đúng' : 'Sai') : 'Chưa chọn'));
+                    $tr.append($('<td class="text-center fw-bold text-success"></td>').text(correctVal ? 'Đúng' : 'Sai'));
+                    $tr.append($('<td class="text-center"></td>').html(
+                        isMatch
+                            ? '<span class="badge bg-success">Đúng</span>'
+                            : '<span class="badge bg-danger">Sai</span>'
+                    ));
+                    $tbody.append($tr);
+                });
+
+                $table.append($tbody);
+                $area.append($table);
+            }
+
+            // 4. Đối chiếu câu Điền từ vào chỗ trống
+            function renderFillInBlankReview(options, key, student, $area, $stem) {
+                const blankKeys = options.blankKeys || [];
+                const keyBlanks = key.filledBlanks || {};
+                const studentBlanks = (student && student.filledBlanks) ? student.filledBlanks : {};
+
+                // Làm nổi bật vị trí {{1}}, {{2}} trên câu dẫn
+                let stemHtml = $stem.html();
+                stemHtml = stemHtml.replace(/\{\{(\w+)\}\}/g, function (match, bKey) {
+                    return '<span class="badge bg-primary mx-1">Ô trống (' + bKey + ')</span>';
+                });
+                $stem.html(stemHtml);
+
+                const $table = $('<table class="table table-bordered align-middle mb-0"></table>');
+                $table.append('<thead class="table-light"><tr><th style="width:120px;">Vị trí</th><th>Từ của bạn điền</th><th>Đáp án đúng</th><th class="text-center" style="width:100px;">Kết quả</th></tr></thead>');
+                const $tbody = $('<tbody></tbody>');
+
+                blankKeys.forEach(function (bKey) {
+                    const sWord = studentBlanks[bKey] || '';
+                    const cWord = keyBlanks[bKey] || '';
+                    const isMatch = sWord.trim().toLowerCase() === cWord.trim().toLowerCase() && cWord !== '';
+
+                    const $tr = $('<tr></tr>');
+                    $tr.append($('<td class="fw-bold"></td>').text('Ô trống (' + bKey + ')'));
+                    $tr.append($('<td></td>').text(sWord || '(Bỏ trống)'));
+                    $tr.append($('<td class="fw-bold text-success"></td>').text(cWord));
+                    $tr.append($('<td class="text-center"></td>').html(
+                        isMatch
+                            ? '<span class="badge bg-success">Đúng</span>'
+                            : '<span class="badge bg-danger">Sai</span>'
+                    ));
+                    $tbody.append($tr);
+                });
+
+                $table.append($tbody);
+                $area.append($table);
+            }
+
+            // 5. Đối chiếu câu Ghép nối cặp giá trị
+            function renderMatchingReview(options, key, student, $area) {
+                const leftCol = options.leftColumn || [];
+                const rightCol = options.rightColumn || [];
+                const keyPairs = key.pairs || {};
+                const studentPairs = (student && student.pairs) ? student.pairs : {};
+
+                const rightTextLookup = {};
+                rightCol.forEach(function (r) {
+                    rightTextLookup[r.id] = r.id + '. ' + r.content;
+                });
+
+                const $table = $('<table class="table table-bordered align-middle mb-0"></table>');
+                $table.append('<thead class="table-light"><tr><th>Cột A</th><th>Cột B bạn đã ghép</th><th>Cặp ghép đúng</th><th class="text-center" style="width:90px;">Kết quả</th></tr></thead>');
+                const $tbody = $('<tbody></tbody>');
+
+                leftCol.forEach(function (lItem) {
+                    const pickedRightId = studentPairs[lItem.id] || '';
+                    const correctRightId = keyPairs[lItem.id] || '';
+                    const isMatch = pickedRightId && pickedRightId.toUpperCase() === correctRightId.toUpperCase();
+
+                    const $tr = $('<tr></tr>');
+                    $tr.append($('<td class="fw-medium"></td>').text(lItem.id + '. ' + lItem.content));
+                    $tr.append($('<td></td>').text(rightTextLookup[pickedRightId] || '(Chưa ghép)'));
+                    $tr.append($('<td class="fw-semibold text-success"></td>').text(rightTextLookup[correctRightId] || correctRightId));
+                    $tr.append($('<td class="text-center"></td>').html(
+                        isMatch
+                            ? '<span class="badge bg-success">Đúng</span>'
+                            : '<span class="badge bg-danger">Sai</span>'
+                    ));
+                    $tbody.append($tr);
+                });
+
+                $table.append($tbody);
+                $area.append($table);
+            }
+
+            // Bộ lọc nhanh câu hỏi theo trạng thái Đúng / Đúng một phần / Sai
+            $('.filter-btn').on('click', function () {
+                $('.filter-btn').removeClass('active');
+                $(this).addClass('active');
+                const filterType = $(this).data('filter');
+
+                $('.review-question-card').each(function () {
+                    const status = $(this).data('status');
+                    if (filterType === 'all' || status === filterType) {
+                        $(this).show();
+                    } else {
+                        $(this).hide();
+                    }
+                });
+            });
+
+            window.scrollToReviewCard = function (qId) {
+                const $card = $('#review-card-' + qId);
+                $card.show();
+                const el = $card[0];
+                if (el) {
+                    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+            };
+
+            $(function () {
+                renderAllReviewCards();
+            });
+        })(jQuery);
+    </script>
+}

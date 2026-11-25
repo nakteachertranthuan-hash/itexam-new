@@ -1,0 +1,314 @@
+﻿@using itexam_v2.Common.Enums
+@using itexam_v2.Common.Models
+@using itexam_v2.Helpers.Session
+@{
+    ISessionHelper sessionHelper = new SessionHelper();
+    UserSessionModel currentUser = sessionHelper.GetCurrentSession();
+
+    string currentController = (ViewContext.RouteData.Values["controller"] as string ?? "").ToLowerInvariant();
+    string currentAction = (ViewContext.RouteData.Values["action"] as string ?? "").ToLowerInvariant();
+
+    // Xác định trang chủ mặc định khi bấm vào Logo dựa theo vai trò đăng nhập
+    string brandHomeUrl = Url.Action("Index", "Home");
+    if (currentUser != null)
+    {
+        if (currentUser.IsAdmin)
+        {
+            brandHomeUrl = Url.Action("Index", "AdminDashboard");
+        }
+        else if (currentUser.IsTeacher)
+        {
+            brandHomeUrl = Url.Action("Index", "TeacherDashboard");
+        }
+        else if (currentUser.IsStudent)
+        {
+            brandHomeUrl = Url.Action("Index", "StudentPortal");
+        }
+    }
+}
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="ITExam.online - Nền tảng học tập và thi trực tuyến dành cho học sinh. Cung cấp hệ thống bài giảng và kho đề kiểm tra đa dạng, giúp đánh giá năng lực hiệu quả." />
+    <meta name="author" content="Hustle Bee">
+    <meta name="theme-color" content="#FFBA08">
+    <title>@(string.IsNullOrWhiteSpace(ViewBag.Title as string) ? "ITExam — Nền tảng giáo dục" : ViewBag.Title + " — ITExam")</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@400;500;600;700;800&family=Nunito:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <!-- Bootstrap Icons -->
+    <!--<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">-->
+
+    @Styles.Render("~/Content/css")
+    <link rel="stylesheet" href="~/Content/main_theme.css">
+    @Scripts.Render("~/bundles/modernizr")
+
+    <style>
+        /* Bổ sung định dạng trạng thái đang chọn (active) và huy hiệu người dùng trên thanh nav */
+        .nav-links li a.active-nav-link {
+            color: rgb(3, 164, 237) !important;
+            font-weight: 700;
+            position: relative;
+        }
+
+            .nav-links li a.active-nav-link::after {
+                content: "";
+                position: absolute;
+                bottom: -4px;
+                left: 0;
+                width: 100%;
+                height: 3px;
+                background: rgb(3, 164, 237);
+                border-radius: 2px;
+            }
+
+        .nav-user-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 12px;
+            border-radius: 20px;
+            background-color: rgba(3, 164, 237, 0.1);
+            color: #1e293b;
+            font-size: 0.88rem;
+            font-weight: 600;
+        }
+
+        .nav-logout-btn {
+            border: none;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+    </style>
+</head>
+<body>
+    <!-- NAV -->
+    <nav class="nav" id="nav">
+        <div class="nav-inner">
+            <!-- Logo & Tên thương hiệu ITExam -->
+            <a class="navbar-brand logo-wrapper" href="@brandHomeUrl" style="gap: 10px; text-decoration: none; display: inline-flex; align-items: center;">
+                <img src="~/Resources/logo.png" height="32" width="32" alt="ITExam Logo" />
+                <span style="font-weight: 800; font-size: 1.4rem; letter-spacing: -0.5px; font-family: var(--font-display);">
+                    <span style="color: rgb(3, 164, 237)">IT</span><span style="color: rgb(254, 63, 64);">Exam</span>
+                </span>
+            </a>
+
+            <!-- Danh sách liên kết điều hướng phân quyền theo Role -->
+            <ul class="nav-links" id="navLinks">
+                @if (currentUser == null)
+                {
+                    <!-- 1. MENU KHÁCH (CHƯA ĐĂNG NHẬP) -->
+                    <li>
+                        <a href="@Url.Action("Index", "Home")"
+                           class="@(currentController == "home" ? "active-nav-link" : "")">
+                            <span class="iconify me-1" data-icon="bi:house-door"></span>Trang chủ
+                        </a>
+                    </li>
+                    <li><a href="@Url.Action("Index", "Home")#about">Giới thiệu</a></li>
+                    <li><a href="@Url.Action("Index", "Home")#projects">Tính năng</a></li>
+                    <li><a href="@Url.Action("Index", "Home")#education">Chương trình THCS</a></li>
+                    <li>
+                        <a href="@Url.Action("Login", "Account")" class="nav-cta animate-blue-green">
+                            <span class="iconify me-1" data-icon="bi:person-circle"></span>Đăng nhập / Đăng ký
+                        </a>
+                    </li>
+                }
+                else if (currentUser.IsStudent)
+                {
+                    <!-- 2. MENU HỌC SINH (HỌC TẬP - THỰC HÀNH CLOUD - KIỂM TRA) -->
+                    <li>
+                        <a href="@Url.Action("Index", "StudentPortal")"
+                           class="@(currentController == "studentportal" ? "active-nav-link" : "")">
+                            <span class="iconify me-1" data-icon="bi:grid-1x2"></span>Tổng quan
+                        </a>
+                    </li>
+                    <li>
+                        <a href="@Url.Action("Index", "Lesson")"
+                           class="@(currentController == "lesson" ? "active-nav-link" : "")">
+                            <span class="iconify me-1" data-icon="bi:book"></span>Học lý thuyết
+                        </a>
+                    </li>
+                    <li>
+                        <a href="@Url.Action("Index", "Practice")"
+                           class="@(currentController == "practice" ? "active-nav-link" : "")">
+                            <span class="iconify me-1" data-icon="bi:google"></span>Thực hành Cloud
+                        </a>
+                    </li>
+                    <li>
+                        <a href="@Url.Action("Index", "Exam")"
+                           class="@(currentController == "exam" ? "active-nav-link" : "")">
+                            <span class="iconify me-1" data-icon="bi:patch-check"></span>Kiểm tra
+                        </a>
+                    </li>
+                    <li>
+                        <span class="nav-user-pill" title="@currentUser.SchoolName">
+                            <span class="iconify text-primary" data-icon="bi:mortarboard-fill"></span>
+                            <span>@currentUser.FullName</span>
+                            @if (!string.IsNullOrWhiteSpace(currentUser.ClassName))
+                            {
+                                <span class="badge bg-primary rounded-pill">@currentUser.ClassName</span>
+                            }
+                            else if (currentUser.Grade.HasValue)
+                            {
+                                <span class="badge bg-primary rounded-pill">Khối @((int)currentUser.Grade.Value)</span>
+                            }
+                        </span>
+                    </li>
+                    <li>
+                        <a href="javascript:void(0);"
+                           onclick="document.getElementById('global-logout-form').submit();"
+                           class="nav-cta animate-blue-green nav-logout-btn">
+                            <span class="iconify" data-icon="bi:box-arrow-left"></span> Đăng xuất
+                        </a>
+                    </li>
+                }
+                else if (currentUser.IsTeacher)
+                {
+                    <!-- 3. MENU GIÁO VIÊN -->
+                    <li>
+                        <a href="@Url.Action("Index", "TeacherDashboard")"
+                           class="@(currentController == "teacherdashboard" ? "active-nav-link" : "")">
+                            <span class="iconify me-1" data-icon="bi:speedometer2"></span>Bàn làm việc GV
+                        </a>
+                    </li>
+                    <li>
+                        <a href="@Url.Action("Manage", "Lesson")"
+                           class="@(currentController == "lesson" && currentAction == "manage" ? "active-nav-link" : "")">
+                            <span class="iconify me-1" data-icon="bi:journal-code"></span>Soạn bài giảng
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link d-flex align-items-center gap-1 @(ViewContext.RouteData.Values["controller"]?.ToString() == "Practice" && ViewContext.RouteData.Values["action"]?.ToString() == "Manage" ? "active fw-bold text-primary" : "")"
+                           href="@Url.Action("Manage", "Practice")">
+                            <span class="iconify" data-icon="mdi:google-drive" data-width="18"></span>
+                            <span>QL Thực hành</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="@Url.Action("Index", "TeacherExam")"
+                           class="@(currentController == "teacherexam" ? "active-nav-link" : "")">
+                            <span class="iconify me-1" data-icon="bi:collection-play"></span>Ngân hàng - Đề thi
+                        </a>
+                    </li>
+                    <li>
+                        <span class="nav-user-pill">
+                            <span class="iconify text-success" data-icon="bi:person-workspace"></span>
+                            <span>GV: @currentUser.FullName</span>
+                        </span>
+                    </li>
+                    <li>
+                        <a href="javascript:void(0);"
+                           onclick="document.getElementById('global-logout-form').submit();"
+                           class="nav-cta animate-blue-green nav-logout-btn">
+                            <span class="iconify" data-icon="bi:box-arrow-left"></span> Đăng xuất
+                        </a>
+                    </li>
+                }
+                else if (currentUser.IsAdmin)
+                {
+                    <!-- 4. MENU QUẢN TRỊ VIÊN (ADMIN) -->
+                    <li>
+                        <a href="@Url.Action("Index", "AdminManage")" class="btn btn-primary d-inline-flex align-items-center gap-1">
+                            <span class="iconify" data-icon="mdi:cog-outline" data-width="18"></span>
+                            <span>Quản trị Trường, Lớp &amp; Tài khoản</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="@Url.Action("Index", "AdminDashboard")"
+                           class="@(currentController == "admindashboard" ? "active-nav-link" : "")">
+                            <span class="iconify me-1" data-icon="bi:shield-lock"></span>Quản trị Hệ thống
+                        </a>
+                    </li>
+                    <li>
+                        <a href="@Url.Action("Index", "TeacherDashboard")"
+                           class="@(currentController == "teacherdashboard" ? "active-nav-link" : "")">
+                            <span class="iconify me-1" data-icon="bi:easel"></span>Bàn làm việc GV
+                        </a>
+                    </li>
+                    <li>
+                        <a href="@Url.Action("Manage", "Lesson")"
+                           class="@(currentController == "lesson" && currentAction == "manage" ? "active-nav-link" : "")">
+                            <span class="iconify me-1" data-icon="bi:journal-richtext"></span>Bài giảng HTML
+                        </a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link d-flex align-items-center gap-1 @(ViewContext.RouteData.Values["controller"]?.ToString() == "Practice" && ViewContext.RouteData.Values["action"]?.ToString() == "Manage" ? "active fw-bold text-primary" : "")"
+                           href="@Url.Action("Manage", "Practice")">
+                            <span class="iconify" data-icon="mdi:google-drive" data-width="18"></span>
+                            <span>QL thực hành</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="@Url.Action("Index", "TeacherExam")"
+                           class="@(currentController == "teacherexam" ? "active-nav-link" : "")">
+                            <span class="iconify me-1" data-icon="bi:database-gear"></span>Ngân hàng - Đề thi
+                        </a>
+                    </li>
+                    <li>
+                        <span class="nav-user-pill">
+                            <span class="iconify text-danger" data-icon="bi:award-fill"></span>
+                            <span>Admin: @currentUser.FullName</span>
+                        </span>
+                    </li>
+                    <li>
+                        <a href="javascript:void(0);"
+                           onclick="document.getElementById('global-logout-form').submit();"
+                           class="nav-cta animate-blue-green nav-logout-btn">
+                            <span class="iconify" data-icon="bi:box-arrow-left"></span> Đăng xuất
+                        </a>
+                    </li>
+                }
+            </ul>
+
+            <button class="nav-toggle" id="navToggle" aria-label="Menu"><span></span></button>
+        </div>
+        <hr />
+    </nav>
+
+    @if (currentUser != null)
+    {
+        <!-- Form POST ẩn dùng để Đăng xuất an toàn với AntiForgeryToken -->
+        using (Html.BeginForm("Logout", "Account", FormMethod.Post, new { id = "global-logout-form", style = "display:none;" }))
+        {
+            @Html.AntiForgeryToken()
+        }
+    }
+
+    <!-- NỘI DUNG CHÍNH CỦA TỪNG TRANG -->
+    @RenderBody()
+
+    <!-- FOOTER -->
+    <div>
+        <footer class="footer bg-blue-to-green">
+            <div class="container">
+                <div class="footer-socials">
+                    <a href="#" aria-label="Twitter"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" /></svg></a>
+                    <a href="#" aria-label="GitHub"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61-.546-1.385-1.335-1.755-1.335-1.755-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.605-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 21.795 24 17.295 24 12c0-6.63-5.37-12-12-12" /></svg></a>
+                    <a href="#" aria-label="Dribbble"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.375 0 0 5.375 0 12s5.375 12 12 12 12-5.375 12-12S18.625 0 12 0zm7.938 5.563a10.18 10.18 0 012.25 6.375c-.328-.063-3.625-.734-6.938-.313-.063-.156-.125-.281-.188-.438-.187-.437-.375-.875-.593-1.312 3.688-1.5 5.344-3.656 5.469-3.813z" /></svg></a>
+                    <a href="#" aria-label="LinkedIn">in</a>
+                </div>
+                <p class="footer-text">Crafted with <span>♥</span> by Hustle Bee · © 2026 · Design: <a href="https://www.tooplate.com" target="_blank" rel="noopener">Tooplate</a></p>
+            </div>
+        </footer>
+    </div>
+
+    <!-- Nạp jQuery, Bootstrap và Iconify trước main_js.js và các script của View con -->
+    @Scripts.Render("~/bundles/jquery")
+    @Scripts.Render("~/bundles/bootstrap")
+    <script src="https://code.iconify.design/3/3.1.1/iconify.min.js"></script>
+    <script src="~/Scripts/main_js.js"></script>
+    <!-- Nạp js và css của Sweetalert2 -->
+    <!--<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11.7.12/dist/sweetalert2.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.7.12/dist/sweetalert2.all.min.js"></script>-->
+    <script src="~/Scripts/sweetalert2.all.min.js"></script>
+    <link href="~/Content/sweetalert2.min.css" rel="stylesheet" />
+    <!-- Nạp js từ các trang con -->
+    @RenderSection("scripts", required: false)
+</body>
+</html>

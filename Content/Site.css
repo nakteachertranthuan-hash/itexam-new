@@ -1,0 +1,245 @@
+﻿html, body {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    height: 100%;
+}
+body {
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+}
+
+main {
+    background-color: #f8f9fa;
+    margin-top: 70px;
+}
+main .nav{
+    position:unset;
+}
+/*************************************
+    Biểu mẫu đăng ký / đăng nhập
+*************************************/
+main.auth-index {
+    flex-grow: 1;
+    display: flex;
+    justify-content: center;
+/*    align-items: center;*/
+/*    min-height: 100vh;*/
+    background: var(--cream);
+    overflow: hidden;
+    position: relative;
+}
+
+@keyframes float {
+    0%, 100% {
+        transform: translateY(0) scale(1);
+    }
+
+    50% {
+        transform: translateY(-20px) scale(1.05);
+    }
+}
+
+/* Glassmorphism Container */
+.auth-index .container {
+    position: relative;
+    width: 100%;
+    max-width: 540px;
+    padding: 36px 27px;
+    margin: 20px;
+    background: rgba(255, 255, 255, 0.7);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-radius: 24px;
+    border: 1px solid rgba(255, 255, 255, 0.9);
+    box-shadow: 0 16px 48px rgba(15, 23, 42, 0.1);
+    overflow: hidden;
+    transition: height 0.4s ease;
+}
+
+/* Toggle Button Box */
+.button-box {
+    width: 100%;
+    margin: 0 auto 30px;
+    position: relative;
+    border-radius: 30px;
+    background: rgba(14, 165, 233, 0.1);
+    display: flex;
+    justify-content: space-between;
+    border: 1px solid rgba(255, 255, 255, 0.5);
+}
+
+.toggle-btn {
+    padding: 12px 30px;
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    outline: none;
+    position: relative;
+    text-align: center;
+    width: 50%;
+    color: var(--brown);
+    font-size: 15px;
+    font-weight: 600;
+    z-index: 1;
+    transition: color 0.4s;
+}
+
+#btn-bg {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 50%;
+    height: 100%;
+    background: linear-gradient(90deg, var(--blue-soft) 0%, var(--green-soft) 100%);
+    border-radius: 30px;
+    transition: left 0.4s cubic-bezier(0.68, -0.55, 0.265, 1.55);
+    box-shadow: 0 4px 15px rgba(14, 165, 233, 0.3);
+}
+
+/* Forms Wrapper */
+.form-wrapper {
+    position: relative;
+    width: 100%;
+    /*min-height: 630px;*/ /* Default height for login */
+    transition: height 0.4s ease;
+}
+
+.form-box {
+    position: absolute;
+    top: 0;
+    width: 100%;
+    transition: all 0.5s ease-in-out;
+}
+
+#login {
+    left: 0;
+    opacity: 1;
+    pointer-events: auto;
+}
+
+#register {
+    left: 100%;
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* Form Elements */
+.input-group {
+    margin-bottom: 20px;
+    position: relative;
+}
+
+    .input-group label {
+        display: block;
+        margin-bottom: 8px;
+        color: var(--dark);
+        font-size: 14px;
+        font-weight: 500;
+    }
+
+.input-field {
+    width: 100%;
+    padding: 12px 15px;
+    background: rgba(255, 255, 255, 0.8);
+    border: 1px solid rgba(14, 165, 233, 0.2);
+    border-radius: 12px;
+    outline: none;
+    color: var(--brown);
+    font-size: 15px;
+    transition: all 0.3s ease;
+}
+
+    .input-field::placeholder {
+        color: #94a3b8;
+    }
+
+    .input-field:focus {
+        background: #fff;
+        border-color: var(--honey);
+        box-shadow: 0 0 10px rgba(14, 165, 233, 0.2);
+    }
+
+.submit-btn {
+    width: 100%;
+    padding: 12px;
+    background-image: linear-gradient(90deg, var(--blue-soft) 0%, var(--green-soft) 50%, var(--blue-soft) 100%);
+    background-size: 200% auto;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 12px;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+    margin-top: 10px;
+    transition: background-position 0.5s ease, transform 0.3s ease, box-shadow 0.3s ease;
+    box-shadow: 0 5px 15px rgba(14, 165, 233, 0.2);
+}
+
+    .submit-btn:hover {
+        background-position: right center;
+        transform: translateY(-2px);
+        box-shadow: 0 8px 20px rgba(16, 185, 129, 0.3);
+    }
+
+    .submit-btn:active {
+        transform: translateY(0);
+    }
+
+.forgot-pass {
+    text-align: right;
+    margin-top: 15px;
+}
+
+    .forgot-pass a {
+        color: var(--brown);
+        font-size: 13px;
+        text-decoration: none;
+        transition: color 0.3s;
+    }
+
+        .forgot-pass a:hover {
+            color: var(--honey);
+            text-decoration: underline;
+        }
+
+/* Decorative circles for background */
+.circle {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(40px);
+    z-index: -1;
+    opacity: 0.7;
+    animation: float 8s ease-in-out infinite;
+}
+
+.circle-1 {
+    width: 350px;
+    height: 350px;
+    background: var(--honey-glow);
+    top: -10%;
+    left: -10%;
+}
+
+.circle-2 {
+    width: 300px;
+    height: 300px;
+    background: var(--green-pastel);
+    bottom: -10%;
+    right: -10%;
+    animation-delay: -4s;
+}
+form#register {
+    max-height: 400px; /* Hoặc chiều cao bất kỳ bạn muốn */
+/*    overflow-y: auto;*/
+    /* Ẩn thanh cuộn cho IE, Edge và Firefox */
+    -ms-overflow-style: none; /* IE and Edge */
+    scrollbar-width: none; /* Firefox */
+}
+
+    /* Ẩn thanh cuộn cho Chrome, Safari và Opera */
+    form#register::-webkit-scrollbar {
+        display: none;
+    }
+/*****               Kết thúc Biểu mẫu đăng ký / đăng nhập                      ****/

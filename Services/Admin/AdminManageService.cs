@@ -1,0 +1,847 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Data.Entity;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.Tasks;
+using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
+using itexam_v2.Data;
+using itexam_v2.Models.Admin;
+using itexam_v2.Models.Entities;
+
+namespace itexam_v2.Services.Admin
+{
+    public interface IAdminManageService
+    {
+        Task<model_Result<AdminManageIndexViewModel>> GetIndexInitDataAsync(UserSessionModel currentUser);
+
+        // 1. Trường học
+        Task<model_Result<List<AdminSchoolItemViewModel>>> GetSchoolsAsync(UserSessionModel currentUser);
+        Task<model_Result<int>> SaveSchoolAsync(AdminSchoolUpsertInputModel model, UserSessionModel currentUser);
+        Task<model_Result<bool>> ToggleSchoolStatusAsync(int schoolId, UserSessionModel currentUser);
+
+        // 2. Lớp học
+        Task<model_Result<List<AdminClassItemViewModel>>> GetClassesAsync(int? schoolId, GradeLevel? grade, string schoolYear, UserSessionModel currentUser);
+        Task<model_Result<int>> SaveClassAsync(AdminClassUpsertInputModel model, UserSessionModel currentUser);
+        Task<model_Result<bool>> ToggleClassStatusAsync(int classId, UserSessionModel currentUser);
+
+        // 3. Tài khoản
+        Task<model_Result<List<AdminUserItemViewModel>>> GetUsersAsync(AdminUserFilterInputModel filter, UserSessionModel currentUser);
+        Task<model_Result<int>> SaveUserAsync(AdminUserUpsertInputModel model, UserSessionModel currentUser);
+        Task<model_Result<bool>> ToggleUserStatusAsync(int userId, UserSessionModel currentUser);
+        Task<model_Result<bool>> ResetUserPasswordAsync(int userId, string newPassword, UserSessionModel currentUser);
+
+        // 4. Phân công Giáo viên
+        Task<model_Result<TeacherAssignmentMatrixViewModel>> GetTeacherAssignmentMatrixAsync(int teacherId, int subjectId, string schoolYear, UserSessionModel currentUser);
+        Task<model_Result<int>> SaveTeacherAssignmentsAsync(SaveTeacherAssignmentsInputModel model, UserSessionModel currentUser);
+    }
+
+    public class AdminManageService : IAdminManageService
+    {
+        private readonly ItExamDbContext _db;
+
+        public AdminManageService(ItExamDbContext db)
+        {
+            _db = db ?? throw new ArgumentNullException(nameof(db));
+        }
+
+        /// <summary>
+        /// Xác định SchoolId hiệu lực:
+        /// - Nếu Admin đã gắn với 1 trường (SchoolId != null): BẮT BUỘC chỉ thao tác trên trường đó (bỏ qua requestedSchoolId từ client).
+        /// - Nếu là SuperAdmin (SchoolId == null): cho phép chọn requestedSchoolId.
+        /// </summary>
+        private static int? ResolveManagedSchoolId(UserSessionModel currentUser, int? requestedSchoolId)
+        {
+            if (currentUser.SchoolId.HasValue && currentUser.SchoolId.Value > 0)
+            {
+                return currentUser.SchoolId.Value;
+            }
+            return requestedSchoolId;
+        }
+
+        private static bool CanManageSchool(UserSessionModel currentUser, int targetSchoolId)
+        {
+            if (currentUser == null || !currentUser.IsAdmin) return false;
+            if (!currentUser.SchoolId.HasValue) return true; // SuperAdmin
+            return currentUser.SchoolId.Value == targetSchoolId;
+        }
+
+        public async Task<model_Result<AdminManageIndexViewModel>> GetIndexInitDataAsync(UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin)
+            {
+                return model_Result<AdminManageIndexViewModel>.Fail("Chức năng chỉ dành cho Quản trị viên.");
+            }
+
+            var schoolsResult = await GetSchoolsAsync(currentUser);
+            var subjects = await _db.Subjects
+                .AsNoTracking()
+                .Where(s => s.IsActive)
+                .OrderBy(s => s.Id)
+                .Select(s => new AdminSubjectOption
+                {
+                    Id = s.Id,
+                    SubjectCode = s.SubjectCode,
+                    SubjectName = s.SubjectName
+                })
+                .ToListAsync();
+
+            int year = DateTime.Now.Month >= 8 ? DateTime.Now.Year : DateTime.Now.Year - 1;
+            string defaultSchoolYear = $"{year}-{year + 1}";
+
+            var vm = new AdminManageIndexViewModel
+            {
+                IsSuperAdmin = !currentUser.SchoolId.HasValue,
+                ManagedSchoolId = currentUser.SchoolId,
+                ManagedSchoolName = currentUser.SchoolName ?? (currentUser.SchoolId.HasValue ? "Trường của bạn" : "Toàn hệ thống"),
+                CurrentSchoolYear = defaultSchoolYear,
+                Schools = schoolsResult.IsSuccess ? schoolsResult.Data : new List<AdminSchoolItemViewModel>(),
+                Subjects = subjects
+            };
+
+            return model_Result<AdminManageIndexViewModel>.Success(vm);
+        }
+
+        // =====================================================================
+        // 1. QUẢN LÝ TRƯỜNG HỌC
+        // =====================================================================
+        public async Task<model_Result<List<AdminSchoolItemViewModel>>> GetSchoolsAsync(UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin)
+            {
+                return model_Result<List<AdminSchoolItemViewModel>>.Fail("Bạn không có quyền xem danh sách trường học.");
+            }
+
+            var query = _db.Schools.AsNoTracking().AsQueryable();
+            if (currentUser.SchoolId.HasValue)
+            {
+                int mySchoolId = currentUser.SchoolId.Value;
+                query = query.Where(s => s.Id == mySchoolId);
+            }
+
+            var list = await query
+                .OrderBy(s => s.SchoolName)
+                .Select(s => new AdminSchoolItemViewModel
+                {
+                    Id = s.Id,
+                    SchoolCode = s.SchoolCode,
+                    SchoolName = s.SchoolName,
+                    Address = s.Address,
+                    IsActive = s.IsActive,
+                    ClassCount = _db.Classes.Count(c => c.SchoolId == s.Id),
+                    TeacherCount = _db.Users.Count(u => u.SchoolId == s.Id && u.Role == UserRole.Teacher),
+                    StudentCount = _db.Users.Count(u => u.SchoolId == s.Id && u.Role == UserRole.Student)
+                })
+                .ToListAsync();
+
+            return model_Result<List<AdminSchoolItemViewModel>>.Success(list);
+        }
+
+        public async Task<model_Result<int>> SaveSchoolAsync(AdminSchoolUpsertInputModel model, UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin)
+            {
+                return model_Result<int>.Fail("Bạn không có quyền cập nhật thông tin trường học.");
+            }
+
+            string code = model.SchoolCode.Trim().ToUpperInvariant();
+            string name = model.SchoolName.Trim();
+            string address = string.IsNullOrWhiteSpace(model.Address) ? null : model.Address.Trim();
+
+            if (model.Id.HasValue && model.Id.Value > 0)
+            {
+                int editId = model.Id.Value;
+                if (!CanManageSchool(currentUser, editId))
+                {
+                    return model_Result<int>.Fail("Bạn chỉ được phép chỉnh sửa thông tin trường học của mình.");
+                }
+
+                var school = await _db.Schools.FirstOrDefaultAsync(s => s.Id == editId);
+                if (school == null)
+                {
+                    return model_Result<int>.Fail("Không tìm thấy trường học.");
+                }
+
+                bool duplicateCode = await _db.Schools.AnyAsync(s => s.SchoolCode == code && s.Id != editId);
+                if (duplicateCode)
+                {
+                    return model_Result<int>.Fail($"Mã trường \"{code}\" đã tồn tại.");
+                }
+
+                school.SchoolCode = code;
+                school.SchoolName = name;
+                school.Address = address;
+
+                await _db.SaveChangesAsync();
+                return model_Result<int>.Success(school.Id, "Cập nhật thông tin trường học thành công!");
+            }
+
+            // Tạo trường mới: chỉ cho phép Admin hệ thống (SchoolId == null)
+            if (currentUser.SchoolId.HasValue)
+            {
+                return model_Result<int>.Fail("Tài khoản Admin trường không có quyền tạo thêm trường học mới.");
+            }
+
+            bool existsCode = await _db.Schools.AnyAsync(s => s.SchoolCode == code);
+            if (existsCode)
+            {
+                return model_Result<int>.Fail($"Mã trường \"{code}\" đã tồn tại.");
+            }
+
+            var newSchool = new School
+            {
+                SchoolCode = code,
+                SchoolName = name,
+                Address = address,
+                IsActive = true,
+                CreatedAt = DateTime.Now
+            };
+
+            _db.Schools.Add(newSchool);
+            await _db.SaveChangesAsync();
+            return model_Result<int>.Success(newSchool.Id, "Đã thêm trường học mới thành công!");
+        }
+
+        public async Task<model_Result<bool>> ToggleSchoolStatusAsync(int schoolId, UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin || currentUser.SchoolId.HasValue)
+            {
+                return model_Result<bool>.Fail("Chỉ Quản trị viên hệ thống mới có quyền khóa/mở khóa trường học.");
+            }
+
+            var school = await _db.Schools.FirstOrDefaultAsync(s => s.Id == schoolId);
+            if (school == null)
+            {
+                return model_Result<bool>.Fail("Không tìm thấy trường học.");
+            }
+
+            school.IsActive = !school.IsActive;
+            await _db.SaveChangesAsync();
+
+            string msg = school.IsActive
+                ? $"Đã mở hoạt động trường {school.SchoolName}."
+                : $"Đã tạm khóa trường {school.SchoolName}.";
+            return model_Result<bool>.Success(school.IsActive, msg);
+        }
+
+        // =====================================================================
+        // 2. QUẢN LÝ LỚP HỌC
+        // =====================================================================
+        public async Task<model_Result<List<AdminClassItemViewModel>>> GetClassesAsync(
+            int? schoolId,
+            GradeLevel? grade,
+            string schoolYear,
+            UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin)
+            {
+                return model_Result<List<AdminClassItemViewModel>>.Fail("Bạn không có quyền xem danh sách lớp học.");
+            }
+
+            int? targetSchoolId = ResolveManagedSchoolId(currentUser, schoolId);
+
+            var query = _db.Classes.AsNoTracking().AsQueryable();
+            if (targetSchoolId.HasValue && targetSchoolId.Value > 0)
+            {
+                int sid = targetSchoolId.Value;
+                query = query.Where(c => c.SchoolId == sid);
+            }
+
+            if (grade.HasValue)
+            {
+                GradeLevel g = grade.Value;
+                query = query.Where(c => c.Grade == g);
+            }
+
+            if (!string.IsNullOrWhiteSpace(schoolYear))
+            {
+                string sy = schoolYear.Trim();
+                query = query.Where(c => c.SchoolYear == sy);
+            }
+
+            var rawClasses = await query
+                .OrderBy(c => c.Grade)
+                .ThenBy(c => c.ClassName)
+                .Select(c => new
+                {
+                    c.Id,
+                    c.SchoolId,
+                    SchoolName = c.School != null ? c.School.SchoolName : "",
+                    c.ClassName,
+                    c.Grade,
+                    c.SchoolYear,
+                    c.IsActive,
+                    StudentCount = _db.Users.Count(u => u.ClassId == c.Id && u.Role == UserRole.Student && u.IsActive)
+                })
+                .ToListAsync();
+
+            var classIds = rawClasses.Select(c => c.Id).ToList();
+            var assignments = await _db.TeacherClassAssignments
+                .AsNoTracking()
+                .Where(a => classIds.Contains(a.ClassId) && a.IsActive)
+                .Select(a => new
+                {
+                    a.ClassId,
+                    TeacherName = a.Teacher.FullName,
+                    SubjectName = a.Subject.SubjectName
+                })
+                .ToListAsync();
+
+            var assignLookup = assignments
+                .GroupBy(a => a.ClassId)
+                .ToDictionary(g => g.Key, g => g.Select(x => $"{x.TeacherName} ({x.SubjectName})").Distinct().ToList());
+
+            var result = rawClasses.Select(c => new AdminClassItemViewModel
+            {
+                Id = c.Id,
+                SchoolId = c.SchoolId,
+                SchoolName = c.SchoolName,
+                ClassName = c.ClassName,
+                Grade = c.Grade,
+                SchoolYear = c.SchoolYear,
+                IsActive = c.IsActive,
+                StudentCount = c.StudentCount,
+                AssignedTeachers = assignLookup.TryGetValue(c.Id, out var list) ? list : new List<string>()
+            }).ToList();
+
+            return model_Result<List<AdminClassItemViewModel>>.Success(result);
+        }
+
+        public async Task<model_Result<int>> SaveClassAsync(AdminClassUpsertInputModel model, UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin)
+            {
+                return model_Result<int>.Fail("Bạn không có quyền quản lý lớp học.");
+            }
+
+            int? targetSchoolId = ResolveManagedSchoolId(currentUser, model.SchoolId);
+            if (!targetSchoolId.HasValue || targetSchoolId.Value <= 0)
+            {
+                return model_Result<int>.Fail("Vui lòng chọn Trường học cho lớp.");
+            }
+
+            string className = model.ClassName.Trim();
+            string schoolYear = model.SchoolYear.Trim();
+
+            if (model.Id.HasValue && model.Id.Value > 0)
+            {
+                int editId = model.Id.Value;
+                var cls = await _db.Classes.FirstOrDefaultAsync(c => c.Id == editId);
+                if (cls == null)
+                {
+                    return model_Result<int>.Fail("Không tìm thấy lớp học cần cập nhật.");
+                }
+
+                if (!CanManageSchool(currentUser, cls.SchoolId))
+                {
+                    return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa lớp học của trường khác.");
+                }
+
+                bool duplicate = await _db.Classes.AnyAsync(c =>
+                    c.SchoolId == cls.SchoolId &&
+                    c.ClassName == className &&
+                    c.SchoolYear == schoolYear &&
+                    c.Id != editId);
+
+                if (duplicate)
+                {
+                    return model_Result<int>.Fail($"Lớp {className} (năm học {schoolYear}) đã tồn tại trong trường.");
+                }
+
+                cls.ClassName = className;
+                cls.Grade = model.Grade;
+                cls.SchoolYear = schoolYear;
+
+                await _db.SaveChangesAsync();
+                return model_Result<int>.Success(cls.Id, "Cập nhật lớp học thành công!");
+            }
+
+            bool exists = await _db.Classes.AnyAsync(c =>
+                c.SchoolId == targetSchoolId.Value &&
+                c.ClassName == className &&
+                c.SchoolYear == schoolYear);
+
+            if (exists)
+            {
+                return model_Result<int>.Fail($"Lớp {className} (năm học {schoolYear}) đã tồn tại trong trường.");
+            }
+
+            var newClass = new SchoolClass
+            {
+                SchoolId = targetSchoolId.Value,
+                ClassName = className,
+                Grade = model.Grade,
+                SchoolYear = schoolYear,
+                IsActive = true,
+                CreatedAt = DateTime.Now
+            };
+
+            _db.Classes.Add(newClass);
+            await _db.SaveChangesAsync();
+            return model_Result<int>.Success(newClass.Id, $"Đã tạo lớp {className} thành công!");
+        }
+
+        public async Task<model_Result<bool>> ToggleClassStatusAsync(int classId, UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin)
+            {
+                return model_Result<bool>.Fail("Bạn không có quyền thay đổi trạng thái lớp học.");
+            }
+
+            var cls = await _db.Classes.FirstOrDefaultAsync(c => c.Id == classId);
+            if (cls == null)
+            {
+                return model_Result<bool>.Fail("Không tìm thấy lớp học.");
+            }
+
+            if (!CanManageSchool(currentUser, cls.SchoolId))
+            {
+                return model_Result<bool>.Fail("Bạn không có quyền thao tác trên lớp học của trường khác.");
+            }
+
+            cls.IsActive = !cls.IsActive;
+            await _db.SaveChangesAsync();
+
+            string msg = cls.IsActive
+                ? $"Đã mở lại lớp {cls.ClassName}."
+                : $"Đã khóa lớp {cls.ClassName}.";
+            return model_Result<bool>.Success(cls.IsActive, msg);
+        }
+
+        // =====================================================================
+        // 3. QUẢN LÝ TÀI KHOẢN (GIÁO VIÊN & HỌC SINH)
+        // =====================================================================
+        public async Task<model_Result<List<AdminUserItemViewModel>>> GetUsersAsync(
+            AdminUserFilterInputModel filter,
+            UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin)
+            {
+                return model_Result<List<AdminUserItemViewModel>>.Fail("Bạn không có quyền xem danh sách tài khoản.");
+            }
+
+            int? targetSchoolId = ResolveManagedSchoolId(currentUser, filter?.SchoolId);
+            var query = _db.Users.AsNoTracking().AsQueryable();
+
+            if (targetSchoolId.HasValue && targetSchoolId.Value > 0)
+            {
+                int sid = targetSchoolId.Value;
+                query = query.Where(u => u.SchoolId == sid);
+            }
+
+            // Admin trường không quản lý tài khoản SuperAdmin (SchoolId == null)
+            if (currentUser.SchoolId.HasValue)
+            {
+                query = query.Where(u => u.Role != UserRole.Admin || u.Id == currentUser.UserId);
+            }
+
+            if (filter != null)
+            {
+                if (filter.Role.HasValue)
+                {
+                    UserRole r = filter.Role.Value;
+                    query = query.Where(u => u.Role == r);
+                }
+
+                if (filter.ClassId.HasValue && filter.ClassId.Value > 0)
+                {
+                    int cid = filter.ClassId.Value;
+                    query = query.Where(u => u.ClassId == cid);
+                }
+
+                if (filter.IsActive.HasValue)
+                {
+                    bool act = filter.IsActive.Value;
+                    query = query.Where(u => u.IsActive == act);
+                }
+
+                if (!string.IsNullOrWhiteSpace(filter.Keyword))
+                {
+                    string kw = filter.Keyword.Trim();
+                    query = query.Where(u => u.Username.Contains(kw) || u.FullName.Contains(kw) || (u.Email != null && u.Email.Contains(kw)));
+                }
+            }
+
+            var rawUsers = await query
+                .OrderBy(u => u.Role)
+                .ThenBy(u => u.FullName)
+                .Take(300)
+                .Select(u => new
+                {
+                    u.Id,
+                    u.Username,
+                    u.FullName,
+                    u.Email,
+                    u.Role,
+                    u.SchoolId,
+                    SchoolName = u.School != null ? u.School.SchoolName : "",
+                    u.ClassId,
+                    ClassName = u.SchoolClass != null ? u.SchoolClass.ClassName : "",
+                    u.SubjectId,
+                    SubjectName = u.Subject != null ? u.Subject.SubjectName : "",
+                    u.IsActive
+                })
+                .ToListAsync();
+
+            var items = rawUsers.Select(u => new AdminUserItemViewModel
+            {
+                Id = u.Id,
+                Username = u.Username,
+                FullName = u.FullName,
+                Email = u.Email,
+                Role = u.Role,
+                RoleName = u.Role == UserRole.Admin ? "Quản trị viên" : (u.Role == UserRole.Teacher ? "Giáo viên" : "Học sinh"),
+                SchoolId = u.SchoolId,
+                SchoolName = u.SchoolName,
+                ClassId = u.ClassId,
+                ClassName = u.ClassName,
+                SubjectId = u.SubjectId,
+                SubjectName = u.SubjectName,
+                IsActive = u.IsActive
+            }).ToList();
+
+            return model_Result<List<AdminUserItemViewModel>>.Success(items);
+        }
+
+        public async Task<model_Result<int>> SaveUserAsync(AdminUserUpsertInputModel model, UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin)
+            {
+                return model_Result<int>.Fail("Bạn không có quyền quản lý tài khoản.");
+            }
+
+            int? targetSchoolId = ResolveManagedSchoolId(currentUser, model.SchoolId);
+
+            // Admin trường chỉ được tạo/sửa Giáo viên và Học sinh trong trường mình
+            if (currentUser.SchoolId.HasValue && model.Role == UserRole.Admin)
+            {
+                return model_Result<int>.Fail("Admin trường không có quyền tạo hoặc cấp quyền Quản trị viên.");
+            }
+
+            if (model.Role != UserRole.Admin && (!targetSchoolId.HasValue || targetSchoolId.Value <= 0))
+            {
+                return model_Result<int>.Fail("Vui lòng chọn Trường học cho tài khoản.");
+            }
+
+            // Kiểm tra lớp học thuộc đúng trường nếu là Học sinh
+            int? validClassId = null;
+            if (model.Role == UserRole.Student && model.ClassId.HasValue && model.ClassId.Value > 0)
+            {
+                bool classValid = await _db.Classes.AnyAsync(c => c.Id == model.ClassId.Value && c.SchoolId == targetSchoolId.Value);
+                if (!classValid)
+                {
+                    return model_Result<int>.Fail("Lớp học được chọn không thuộc trường học này.");
+                }
+                validClassId = model.ClassId.Value;
+            }
+
+            int? validSubjectId = (model.Role == UserRole.Teacher)
+                ? (model.SubjectId.HasValue && model.SubjectId.Value > 0 ? model.SubjectId.Value : 1)
+                : (int?)null;
+
+            string username = model.Username.Trim();
+            string fullName = model.FullName.Trim();
+            string email = string.IsNullOrWhiteSpace(model.Email) ? null : model.Email.Trim();
+
+            if (model.Id.HasValue && model.Id.Value > 0)
+            {
+                int editId = model.Id.Value;
+                var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == editId);
+                if (user == null)
+                {
+                    return model_Result<int>.Fail("Không tìm thấy tài khoản cần cập nhật.");
+                }
+
+                if (currentUser.SchoolId.HasValue && user.SchoolId != currentUser.SchoolId.Value)
+                {
+                    return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa tài khoản của trường khác.");
+                }
+
+                bool duplicateUser = await _db.Users.AnyAsync(u => u.Username == username && u.Id != editId);
+                if (duplicateUser)
+                {
+                    return model_Result<int>.Fail($"Tên đăng nhập \"{username}\" đã tồn tại.");
+                }
+
+                bool roleChanged = user.Role != model.Role;
+                user.Username = username;
+                user.FullName = fullName;
+                user.Email = email;
+                user.Role = model.Role;
+                user.SchoolId = targetSchoolId;
+                user.ClassId = validClassId;
+                user.SubjectId = validSubjectId;
+                user.UpdatedAt = DateTime.Now;
+
+                if (!string.IsNullOrWhiteSpace(model.Password))
+                {
+                    user.PasswordHash = HashPasswordInternal(model.Password.Trim());
+                    user.SecurityStamp = Guid.NewGuid().ToString("N");
+                }
+                else if (roleChanged)
+                {
+                    user.SecurityStamp = Guid.NewGuid().ToString("N");
+                }
+
+                await _db.SaveChangesAsync();
+                return model_Result<int>.Success(user.Id, "Cập nhật tài khoản thành công!");
+            }
+
+            if (string.IsNullOrWhiteSpace(model.Password) || model.Password.Trim().Length < 6)
+            {
+                return model_Result<int>.Fail("Vui lòng nhập mật khẩu tối thiểu 6 ký tự khi tạo tài khoản mới.");
+            }
+
+            bool existsUser = await _db.Users.AnyAsync(u => u.Username == username);
+            if (existsUser)
+            {
+                return model_Result<int>.Fail($"Tên đăng nhập \"{username}\" đã tồn tại.");
+            }
+
+            var newUser = new AppUser
+            {
+                Username = username,
+                PasswordHash = HashPasswordInternal(model.Password.Trim()),
+                FullName = fullName,
+                Email = email,
+                Role = model.Role,
+                SchoolId = targetSchoolId,
+                ClassId = validClassId,
+                SubjectId = validSubjectId,
+                SecurityStamp = Guid.NewGuid().ToString("N"),
+                IsActive = true,
+                CreatedAt = DateTime.Now
+            };
+
+            _db.Users.Add(newUser);
+            await _db.SaveChangesAsync();
+            return model_Result<int>.Success(newUser.Id, $"Đã tạo tài khoản \"{username}\" thành công!");
+        }
+
+        public async Task<model_Result<bool>> ToggleUserStatusAsync(int userId, UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin)
+            {
+                return model_Result<bool>.Fail("Bạn không có quyền khóa/mở khóa tài khoản.");
+            }
+
+            if (userId == currentUser.UserId)
+            {
+                return model_Result<bool>.Fail("Bạn không thể tự khóa tài khoản đang đăng nhập.");
+            }
+
+            var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId);
+            if (user == null)
+            {
+                return model_Result<bool>.Fail("Không tìm thấy tài khoản.");
+            }
+
+            if (currentUser.SchoolId.HasValue && (user.SchoolId != currentUser.SchoolId.Value || user.Role == UserRole.Admin))
+            {
+                return model_Result<bool>.Fail("Bạn không có quyền thao tác trên tài khoản này.");
+            }
+
+            user.IsActive = !user.IsActive;
+            user.SecurityStamp = Guid.NewGuid().ToString("N"); // Đá văng phiên cũ ngay lập tức
+            user.UpdatedAt = DateTime.Now;
+            await _db.SaveChangesAsync();
+
+            string msg = user.IsActive
+                ? $"Đã mở khóa tài khoản {user.Username}."
+                : $"Đã khóa tài khoản {user.Username}.";
+            return model_Result<bool>.Success(user.IsActive, msg);
+        }
+
+        public async Task<model_Result<bool>> ResetUserPasswordAsync(int userId, string newPassword, UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin)
+            {
+                return model_Result<bool>.Fail("Bạn không có quyền đặt lại mật khẩu.");
+            }
+
+            if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Trim().Length < 6)
+            {
+                return model_Result<bool>.Fail("Mật khẩu mới phải có tối thiểu 6 ký tự.");
+            }
+
+            var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId);
+            if (user == null)
+            {
+                return model_Result<bool>.Fail("Không tìm thấy tài khoản.");
+            }
+
+            if (currentUser.SchoolId.HasValue && (user.SchoolId != currentUser.SchoolId.Value || user.Role == UserRole.Admin))
+            {
+                return model_Result<bool>.Fail("Bạn không có quyền đặt lại mật khẩu cho tài khoản này.");
+            }
+
+            user.PasswordHash = HashPasswordInternal(newPassword.Trim());
+            user.SecurityStamp = Guid.NewGuid().ToString("N");
+            user.UpdatedAt = DateTime.Now;
+            await _db.SaveChangesAsync();
+
+            return model_Result<bool>.Success(true, $"Đã đặt lại mật khẩu cho tài khoản {user.Username}.");
+        }
+
+        // =====================================================================
+        // 4. PHÂN CÔNG GIÁO VIÊN PHỤ TRÁCH LỚP
+        // =====================================================================
+        public async Task<model_Result<TeacherAssignmentMatrixViewModel>> GetTeacherAssignmentMatrixAsync(
+            int teacherId,
+            int subjectId,
+            string schoolYear,
+            UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin)
+            {
+                return model_Result<TeacherAssignmentMatrixViewModel>.Fail("Bạn không có quyền xem phân công giảng dạy.");
+            }
+
+            var teacher = await _db.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == teacherId && u.Role == UserRole.Teacher && u.IsActive);
+
+            if (teacher == null || !teacher.SchoolId.HasValue)
+            {
+                return model_Result<TeacherAssignmentMatrixViewModel>.Fail("Không tìm thấy giáo viên hợp lệ.");
+            }
+
+            if (!CanManageSchool(currentUser, teacher.SchoolId.Value))
+            {
+                return model_Result<TeacherAssignmentMatrixViewModel>.Fail("Bạn không có quyền phân công giáo viên của trường khác.");
+            }
+
+            int targetSubjectId = subjectId > 0 ? subjectId : (teacher.SubjectId ?? 1);
+            string targetYear = string.IsNullOrWhiteSpace(schoolYear) ? "" : schoolYear.Trim();
+
+            var classQuery = _db.Classes
+                .AsNoTracking()
+                .Where(c => c.SchoolId == teacher.SchoolId.Value && c.IsActive);
+
+            if (!string.IsNullOrEmpty(targetYear))
+            {
+                classQuery = classQuery.Where(c => c.SchoolYear == targetYear);
+            }
+
+            var schoolClasses = await classQuery
+                .OrderBy(c => c.Grade)
+                .ThenBy(c => c.ClassName)
+                .Select(c => new { c.Id, c.ClassName, c.Grade })
+                .ToListAsync();
+
+            var assignedClassIds = await _db.TeacherClassAssignments
+                .AsNoTracking()
+                .Where(a => a.TeacherId == teacherId
+                            && a.SubjectId == targetSubjectId
+                            && a.SchoolYear == targetYear
+                            && a.IsActive)
+                .Select(a => a.ClassId)
+                .ToListAsync();
+
+            var assignedSet = new HashSet<int>(assignedClassIds);
+
+            var vm = new TeacherAssignmentMatrixViewModel
+            {
+                TeacherId = teacherId,
+                SubjectId = targetSubjectId,
+                SchoolYear = targetYear,
+                Classes = schoolClasses.Select(c => new TeacherAssignmentClassOption
+                {
+                    ClassId = c.Id,
+                    ClassName = c.ClassName,
+                    Grade = c.Grade,
+                    IsAssigned = assignedSet.Contains(c.Id)
+                }).ToList()
+            };
+
+            return model_Result<TeacherAssignmentMatrixViewModel>.Success(vm);
+        }
+
+        public async Task<model_Result<int>> SaveTeacherAssignmentsAsync(
+            SaveTeacherAssignmentsInputModel model,
+            UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin)
+            {
+                return model_Result<int>.Fail("Bạn không có quyền lưu phân công giảng dạy.");
+            }
+
+            var teacher = await _db.Users
+                .AsNoTracking()
+                .FirstOrDefaultAsync(u => u.Id == model.TeacherId && u.Role == UserRole.Teacher && u.IsActive);
+
+            if (teacher == null || !teacher.SchoolId.HasValue)
+            {
+                return model_Result<int>.Fail("Không tìm thấy giáo viên hợp lệ.");
+            }
+
+            if (!CanManageSchool(currentUser, teacher.SchoolId.Value))
+            {
+                return model_Result<int>.Fail("Bạn không có quyền phân công giáo viên của trường khác.");
+            }
+
+            string targetYear = model.SchoolYear.Trim();
+            var selectedIds = (model.ClassIds ?? new List<int>()).Distinct().ToList();
+
+            // Chỉ giữ các ClassId thực sự thuộc đúng trường của giáo viên
+            var validClassIds = await _db.Classes
+                .AsNoTracking()
+                .Where(c => c.SchoolId == teacher.SchoolId.Value && selectedIds.Contains(c.Id) && c.IsActive)
+                .Select(c => c.Id)
+                .ToListAsync();
+
+            var validSet = new HashSet<int>(validClassIds);
+
+            var existingAssignments = await _db.TeacherClassAssignments
+                .Where(a => a.TeacherId == model.TeacherId
+                            && a.SubjectId == model.SubjectId
+                            && a.SchoolYear == targetYear)
+                .ToListAsync();
+
+            // 1. Tắt các phân công bị bỏ tích, bật lại các phân công đã có nhưng từng bị tắt
+            foreach (var item in existingAssignments)
+            {
+                bool shouldBeActive = validSet.Contains(item.ClassId);
+                item.IsActive = shouldBeActive;
+                if (shouldBeActive)
+                {
+                    item.AssignedAt = DateTime.Now;
+                    item.AssignedByUserId = currentUser.UserId;
+                    validSet.Remove(item.ClassId);
+                }
+            }
+
+            // 2. Thêm mới các lớp chưa từng có bản ghi phân công
+            foreach (int newClassId in validSet)
+            {
+                _db.TeacherClassAssignments.Add(new TeacherClassAssignment
+                {
+                    TeacherId = model.TeacherId,
+                    ClassId = newClassId,
+                    SubjectId = model.SubjectId,
+                    SchoolYear = targetYear,
+                    IsActive = true,
+                    AssignedAt = DateTime.Now,
+                    AssignedByUserId = currentUser.UserId
+                });
+            }
+
+            await _db.SaveChangesAsync();
+            return model_Result<int>.Success(validClassIds.Count, $"Đã lưu phân công {validClassIds.Count} lớp cho giáo viên {teacher.FullName}.");
+        }
+
+        /// <summary>
+        /// TODO: Thay bằng đúng phương thức Hash mật khẩu đang dùng trong AuthService của dự án (VD: PasswordHelper.HashPassword(rawPassword)).
+        /// </summary>
+        private static string HashPasswordInternal(string rawPassword)
+        {
+            using (var sha = SHA256.Create())
+            {
+                byte[] bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(rawPassword));
+                return Convert.ToBase64String(bytes);
+            }
+        }
+    }
+}

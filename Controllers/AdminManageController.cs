@@ -1,0 +1,161 @@
+﻿using System.Linq;
+using System.Threading.Tasks;
+using System.Web.Mvc;
+using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
+using itexam_v2.Data;
+using itexam_v2.Filters;
+using itexam_v2.Helpers.Session;
+using itexam_v2.Models.Admin;
+using itexam_v2.Services.Admin;
+
+namespace itexam_v2.Controllers
+{
+    [CustomAuth(UserRole.Admin)]
+    public class AdminManageController : Controller
+    {
+        private readonly ItExamDbContext _db;
+        private readonly ISessionHelper _sessionHelper;
+        private readonly IAdminManageService _adminService;
+
+        public AdminManageController()
+        {
+            _db = new ItExamDbContext();
+            _sessionHelper = new SessionHelper();
+            _adminService = new AdminManageService(_db);
+        }
+
+        [HttpGet]
+        public async Task<ActionResult> Index()
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _adminService.GetIndexInitDataAsync(currentUser);
+            return View(result.Data);
+        }
+
+        // --- 1. TRƯỜNG HỌC ---
+        [HttpGet]
+        public async Task<JsonResult> GetSchools()
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _adminService.GetSchoolsAsync(currentUser);
+            return Json(result, JsonRequestBehavior.AllowGet);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> SaveSchool(AdminSchoolUpsertInputModel model)
+        {
+            if (!ModelState.IsValid)
+            {
+                string err = ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage).FirstOrDefault() ?? "Dữ liệu trường học không hợp lệ.";
+                return Json(model_Result<int>.Fail(err));
+            }
+            var currentUser = _sessionHelper.GetCurrentSession();
+            return Json(await _adminService.SaveSchoolAsync(model, currentUser));
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ToggleSchoolStatus(int schoolId)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            return Json(await _adminService.ToggleSchoolStatusAsync(schoolId, currentUser));
+        }
+
+        // --- 2. LỚP HỌC ---
+        [HttpGet]
+        public async Task<JsonResult> GetClasses(int? schoolId, GradeLevel? grade, string schoolYear)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _adminService.GetClassesAsync(schoolId, grade, schoolYear, currentUser);
+            return Json(result, JsonRequestBehavior.AllowGet);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> SaveClass(AdminClassUpsertInputModel model)
+        {
+            if (!ModelState.IsValid)
+            {
+                string err = ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage).FirstOrDefault() ?? "Dữ liệu lớp học không hợp lệ.";
+                return Json(model_Result<int>.Fail(err));
+            }
+            var currentUser = _sessionHelper.GetCurrentSession();
+            return Json(await _adminService.SaveClassAsync(model, currentUser));
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ToggleClassStatus(int classId)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            return Json(await _adminService.ToggleClassStatusAsync(classId, currentUser));
+        }
+
+        // --- 3. TÀI KHOẢN ---
+        [HttpGet]
+        public async Task<JsonResult> GetUsers(AdminUserFilterInputModel filter)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _adminService.GetUsersAsync(filter, currentUser);
+            return Json(result, JsonRequestBehavior.AllowGet);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> SaveUser(AdminUserUpsertInputModel model)
+        {
+            if (!ModelState.IsValid)
+            {
+                string err = ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage).FirstOrDefault() ?? "Dữ liệu tài khoản không hợp lệ.";
+                return Json(model_Result<int>.Fail(err));
+            }
+            var currentUser = _sessionHelper.GetCurrentSession();
+            return Json(await _adminService.SaveUserAsync(model, currentUser));
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ToggleUserStatus(int userId)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            return Json(await _adminService.ToggleUserStatusAsync(userId, currentUser));
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ResetUserPassword(int userId, string newPassword)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            return Json(await _adminService.ResetUserPasswordAsync(userId, newPassword, currentUser));
+        }
+
+        // --- 4. PHÂN CÔNG GIÁO VIÊN ---
+        [HttpGet]
+        public async Task<JsonResult> GetTeacherAssignmentMatrix(int teacherId, int subjectId, string schoolYear)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _adminService.GetTeacherAssignmentMatrixAsync(teacherId, subjectId, schoolYear, currentUser);
+            return Json(result, JsonRequestBehavior.AllowGet);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> SaveTeacherAssignments(SaveTeacherAssignmentsInputModel model)
+        {
+            if (!ModelState.IsValid)
+            {
+                return Json(model_Result<int>.Fail("Dữ liệu phân công chưa đầy đủ."));
+            }
+            var currentUser = _sessionHelper.GetCurrentSession();
+            return Json(await _adminService.SaveTeacherAssignmentsAsync(model, currentUser));
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _db?.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+}

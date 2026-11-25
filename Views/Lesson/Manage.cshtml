@@ -1,0 +1,224 @@
+﻿@model List<itexam_v2.Models.Entities.Lesson>
+@{
+    ViewBag.Title = "Biên soạn Bài giảng HTML - ITExam";
+    var lessons = Model ?? new List<itexam_v2.Models.Entities.Lesson>();
+}
+<main>
+    <div class="container-fluid py-4 px-lg-5">
+        @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "manage-lesson-form", style = "display:none;" }))
+        {
+            @Html.AntiForgeryToken()
+        }
+
+        <div class="row g-4">
+            <!-- Cột trái: Trình biên soạn bài học HTML -->
+            <div class="col-lg-6">
+                <div class="card border-0 shadow-sm">
+                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                        <h5 class="fw-bold mb-0 text-primary" id="editor-form-title">Soạn Bài học Lý thuyết mới</h5>
+                        <button type="button" id="btn-reset-lesson" class="btn btn-sm btn-outline-secondary">Làm mới form</button>
+                    </div>
+                    <div class="card-body">
+                        <input type="hidden" id="lesson-id" value="" />
+
+                        <div class="row g-2 mb-3">
+                            <div class="col-md-4">
+                                <label class="form-label small fw-bold">Khối lớp</label>
+                                <select id="lesson-grade" class="form-select">
+                                    <option value="6">Khối 6</option>
+                                    <option value="7">Khối 7</option>
+                                    <option value="8">Khối 8</option>
+                                    <option value="9">Khối 9</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small fw-bold">Thứ tự bài (Order)</label>
+                                <input type="number" id="lesson-order" class="form-control" value="1" min="1" max="500" />
+                            </div>
+                            <div class="col-md-4 d-flex align-items-end">
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input" type="checkbox" id="lesson-published" checked />
+                                    <label class="form-check-label small fw-bold text-success" for="lesson-published">Xuất bản ngay</label>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-bold">Tiêu đề bài học</label>
+                            <div id="lesson-title" class="form-control tinymce-editor" contenteditable="true"></div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-bold">Tóm tắt mục tiêu bài học</label>
+                            <div id="lesson-summary" class="form-control tinymce-editor" contenteditable="true"></div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-bold">Nội dung bài giảng (HTML) </label>
+                            <div id="lesson-content-html" class="form-control tinymce-editor" style="min-height: 200px;" contenteditable="true"></div>
+                        </div>
+
+                        <button type="button"
+                                id="btn-save-lesson"
+                                class="btn btn-primary w-100 py-2 fw-bold d-flex align-items-center justify-content-center gap-2">
+                            <span class="iconify" data-icon="mdi:content-save-outline" data-width="20"></span>
+                            <span>Lưu Bài giảng HTML</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Cột phải: Danh sách bài giảng hiện có theo Khối -->
+            <div class="col-lg-6">
+                <div class="card border-0 shadow-sm">
+                    <div class="card-header bg-white py-3">
+                        <h5 class="fw-bold mb-0">Danh sách Bài giảng trong Hệ thống (@lessons.Count bài)</h5>
+                    </div>
+                    <div class="card-body" style="max-height: 640px; overflow-y: auto;">
+                        @foreach (var item in lessons)
+                        {
+                            <div class="p-3 border rounded mb-2 bg-white d-flex justify-content-between align-items-start gap-2">
+                                <div>
+                                    <div class="mb-1">
+                                        <span class="badge bg-primary">Khối @((int)item.Grade)</span>
+                                        <span class="badge bg-light text-dark border">Bài số @item.OrderIndex</span>
+                                        @if (item.IsPublished)
+                                        {
+                                            <span class="badge bg-success">Đã xuất bản</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="badge bg-secondary">Bản nháp</span>
+                                        }
+                                    </div>
+                                    <h6 class="fw-bold mb-1">@item.Title</h6>
+                                    <div class="small text-muted">@item.Summary</div>
+
+                                    <script type="application/json" id="raw-lesson-@item.Id">
+                                    @Html.Raw(Newtonsoft.Json.JsonConvert.SerializeObject(new {
+                                        item.Id,
+                                        Grade = (int)item.Grade,
+                                        item.OrderIndex,
+                                        item.Title,
+                                        item.Summary,
+                                        item.ContentHtml,
+                                        item.IsPublished
+                                    }))
+                                    </script>
+                                </div>
+
+                                <div class="d-flex gap-1 flex-shrink-0">
+                                    <button type="button"
+                                            title="Chỉnh sửa"
+                                            class="btn btn-sm btn-outline-primary"
+                                            onclick="loadLessonToEdit(@item.Id)">
+                                        <span class="iconify" data-icon="bi:pencil-square"></span>
+                                    </button>
+                                    <a href="@Url.Action("Study", "Lesson", new { id = item.Id })"
+                                       target="_blank"
+                                       title="Xem trước"
+                                       class="btn btn-sm btn-outline-secondary">
+                                        <span class="iconify" data-icon="bi:easel"></span>
+                                    </a>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</main>
+
+@section scripts {
+    <script src="~/Scripts/tinymce/tinymce.min.js"></script>
+    <script>
+        $(document).ready(function () {
+            EditorHelper.init(".tinymce-editor")
+        });
+    </script>
+
+    <script>
+    (function ($) {
+        function getAntiForgeryToken() {
+            return $('#manage-lesson-form input[name="__RequestVerificationToken"]').val();
+        }
+
+        window.loadLessonToEdit = function (id) {
+            try {
+                const raw = JSON.parse($('#raw-lesson-' + id).text());
+                $('#lesson-id').val(raw.Id);
+                $('#lesson-grade').val(raw.Grade);
+                $('#lesson-order').val(raw.OrderIndex);
+                $('#lesson-title').val(raw.Title);
+                $('#lesson-summary').val(raw.Summary);
+                $('#lesson-published').prop('checked', raw.IsPublished);
+                $('#editor-form-title').text('Chỉnh sửa Bài học #' + raw.Id);
+
+                // Cập nhật nội dung cho TinyMCE
+                EditorHelper.setContent('lesson-title', raw.Title);
+                EditorHelper.setContent('lesson-summary', raw.Summary);
+                EditorHelper.setContent('lesson-content-html', raw.ContentHtml);
+            } catch (e) {
+                Swal.fire({
+                    icon: 'error',
+                    text: 'Không thể nạp dữ liệu bài học.',
+                    confirmButtonText: 'Đóng'
+                });
+            }
+        };
+
+        $('#btn-reset-lesson').on('click', function () {
+            $('#lesson-id').val('');
+            $('#lesson-title').val('');
+            $('#lesson-summary').val('');
+            $('#editor-form-title').text('Soạn Bài học Lý thuyết mới');
+
+            // Xóa nội dung trong TinyMCE
+            EditorHelper.clearAll();
+        });
+
+        $('#btn-save-lesson').on('click', function () {
+            // Lấy nội dung trực tiếp từ TinyMCE trước khi gửi Ajax
+            let contentHtml = '';
+            if (tinymce.get('lesson-content-html')) {
+                contentHtml = tinymce.get('lesson-content-html').getContent();
+            } else {
+                contentHtml = $('#lesson-content-html').val();
+            }
+
+            $.ajax({
+                url: '@Url.Action("SaveLesson", "Lesson")',
+                type: 'POST',
+                data: {
+                    __RequestVerificationToken: getAntiForgeryToken(),
+                    Id: $('#lesson-id').val() || null,
+                    Grade: $('#lesson-grade').val(),
+                    OrderIndex: $('#lesson-order').val(),
+                    Title: $('#lesson-title').val(),
+                    Summary: $('#lesson-summary').val(),
+                    ContentHtml: contentHtml,
+                    IsPublished: $('#lesson-published').is(':checked')
+                },
+                success: function (res) {
+                    if (res && res.IsSuccess) {
+                        Swal.fire({
+                            icon: 'success',
+                            text: res.Message,
+                            confirmButtonText: 'OK'
+                        }).then(function () {
+                            window.location.reload();
+                        });
+                    } else {
+                        Swal.fire({
+                            icon: 'warning',
+                            text: (res && res.Message) ? res.Message : 'Vui lòng kiểm tra lại tiêu đề và nội dung bài học.',
+                            confirmButtonText: 'Đóng'
+                        });
+                    }
+                }
+            });
+        });
+    })(jQuery);
+    </script>
+}

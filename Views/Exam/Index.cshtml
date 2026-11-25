@@ -1,0 +1,402 @@
+﻿@model List<itexam_v2.Models.Exams.ExamCatalogItemViewModel>
+@using itexam_v2.Common.Enums
+@{
+    ViewBag.Title = "Danh sách Đề kiểm tra - ITExam";
+    var exams = Model ?? new List<itexam_v2.Models.Exams.ExamCatalogItemViewModel>();
+
+    int totalExams = exams.Count;
+    int activeDoingCount = exams.Count(x => x.HasActiveAttempt);
+    int completedExamsCount = exams.Count(x => x.UsedAttempts > 0);
+    decimal? bestOverallScore = exams
+        .Where(x => x.HighestScore.HasValue)
+        .Select(x => x.HighestScore)
+        .DefaultIfEmpty(null)
+        .Max();
+}
+
+<style>
+    .exam-card {
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+        .exam-card:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 0.5rem 1rem rgba(0, 0, 0, 0.08) !important;
+        }
+
+    .exam-meta-box {
+        background-color: #f8f9fa;
+        border-radius: 8px;
+        padding: 10px 12px;
+    }
+</style>
+<main>
+    <div class="container-fluid py-4">
+        <!-- 1. Tiêu đề & Thống kê tổng quan tình hình làm bài kiểm tra -->
+        <div class="card border-0 shadow-sm mb-4">
+            <div class="card-body p-4">
+                <div class="row align-items-center g-3">
+                    <div class="col-lg-6">
+                        <h3 class="fw-bold mb-1 d-flex align-items-center gap-2">
+                            <span class="iconify text-primary" data-icon="mdi:clipboard-text-clock-outline" data-width="32"></span>
+                            <span>Danh sách Đề kiểm tra Trực tuyến</span>
+                        </h3>
+                        <p class="text-muted mb-0">
+                            Hệ thống tự động lưu nháp từng câu trả lời và chấm điểm ngay sau khi nộp bài.
+                        </p>
+                    </div>
+
+                    <div class="col-lg-6">
+                        <div class="row g-2 text-center">
+                            <div class="col-4">
+                                <div class="p-2 bg-light rounded border">
+                                    <div class="text-muted small">ĐỀ TRONG KHỐI</div>
+                                    <div class="fs-4 fw-bold text-primary">@totalExams</div>
+                                </div>
+                            </div>
+                            <div class="col-4">
+                                <div class="p-2 bg-light rounded border">
+                                    <div class="text-muted small">ĐÃ THAM GIA</div>
+                                    <div class="fs-4 fw-bold text-success">@completedExamsCount / @totalExams</div>
+                                </div>
+                            </div>
+                            <div class="col-4">
+                                <div class="p-2 bg-light rounded border">
+                                    <div class="text-muted small">ĐIỂM CAO NHẤT</div>
+                                    <div class="fs-4 fw-bold text-warning">
+                                        @(bestOverallScore.HasValue ? bestOverallScore.Value.ToString("0.##") : "--")
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Thông báo lỗi từ Server (ví dụ: truy cập trái khối hoặc đã hết lượt thi) -->
+        @if (TempData["ErrorMessage"] != null)
+        {
+            <div class="alert alert-danger d-flex align-items-center gap-2 mb-4 shadow-sm">
+                <span class="iconify flex-shrink-0" data-icon="mdi:alert-octagon-outline" data-width="22"></span>
+                <span>@TempData["ErrorMessage"]</span>
+            </div>
+        }
+
+        <!-- Cảnh báo nổi bật nếu học sinh có bài kiểm tra đang làm dở -->
+        @if (activeDoingCount > 0)
+        {
+            <div class="alert alert-warning border-warning d-flex align-items-center gap-2 mb-4 shadow-sm">
+                <span class="iconify text-danger flex-shrink-0" data-icon="mdi:timer-sand" data-width="24"></span>
+                <div>
+                    Bạn đang có <strong>@activeDoingCount bài kiểm tra</strong> chưa nộp. Hãy bấm nút <strong>Tiếp tục làm bài</strong> bên dưới trước khi hết giờ!
+                </div>
+            </div>
+        }
+
+        <!-- 2. Thanh công cụ Lọc theo trạng thái & Tìm kiếm tên đề thi -->
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
+            <div class="btn-group" role="group" aria-label="Bộ lọc trạng thái đề thi">
+                <button type="button" class="btn btn-outline-primary active exam-filter-btn" data-filter="all">
+                    Tất cả (@totalExams)
+                </button>
+                <button type="button" class="btn btn-outline-primary exam-filter-btn" data-filter="doing">
+                    Đang làm dở (@activeDoingCount)
+                </button>
+                <button type="button" class="btn btn-outline-primary exam-filter-btn" data-filter="unattempted">
+                    Chưa làm (@exams.Count(x => x.UsedAttempts == 0 && !x.HasActiveAttempt))
+                </button>
+                <button type="button" class="btn btn-outline-primary exam-filter-btn" data-filter="completed">
+                    Đã làm (@completedExamsCount)
+                </button>
+            </div>
+
+            <div class="input-group" style="max-width: 320px;">
+                <span class="input-group-text bg-white">
+                    <span class="iconify text-muted" data-icon="mdi:magnify" data-width="18"></span>
+                </span>
+                <input type="text"
+                       id="exam-search-input"
+                       class="form-control"
+                       placeholder="Tìm theo tên đề kiểm tra..." />
+            </div>
+        </div>
+
+        <!-- 3. Danh sách Thẻ Đề kiểm tra -->
+        <div class="row g-4" id="exam-cards-container">
+            @if (totalExams == 0)
+            {
+                <div class="col-12">
+                    <div class="card border-0 shadow-sm text-center py-5">
+                        <div class="card-body">
+                            <span class="iconify text-muted mb-2" data-icon="mdi:clipboard-off-outline" data-width="48"></span>
+                            <h5 class="fw-semibold">Chưa có đề kiểm tra nào được mở cho khối của bạn</h5>
+                            <p class="text-muted small mb-0">Khi giáo viên xuất bản đề kiểm tra mới, đề thi sẽ xuất hiện tại đây.</p>
+                        </div>
+                    </div>
+                </div>
+            }
+            else
+            {
+                foreach (var exam in exams)
+                {
+                    bool isOutOfAttempts = !exam.HasActiveAttempt && exam.MaxAttempts > 0 && exam.UsedAttempts >= exam.MaxAttempts;
+                    int remainingAttempts = Math.Max(0, exam.MaxAttempts - exam.UsedAttempts);
+
+                    string filterCategory = exam.HasActiveAttempt
+                        ? "doing"
+                        : (exam.UsedAttempts > 0 ? "completed" : "unattempted");
+
+                    <div class="col-md-6 col-lg-4 exam-card-item"
+                         data-category="@filterCategory"
+                         data-title="@exam.Title.ToLowerInvariant()">
+                        <div class="card h-100 border-0 shadow-sm exam-card">
+                            <div class="card-body d-flex flex-column">
+                                <!-- Hàng huy hiệu Khối & Trạng thái lượt thi -->
+                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                    <span class="badge bg-primary bg-opacity-10 text-primary border border-primary border-opacity-25">
+                                        Khối @((int)exam.Grade)
+                                    </span>
+
+                                    @if (exam.HasActiveAttempt)
+                                    {
+                                        <span class="badge bg-warning text-dark d-inline-flex align-items-center gap-1">
+                                            <span class="iconify" data-icon="mdi:progress-clock" data-width="14"></span>
+                                            <span>Đang làm dở</span>
+                                        </span>
+                                    }
+                                    else if (isOutOfAttempts)
+                                    {
+                                        <span class="badge bg-secondary">Đã hết lượt thi</span>
+                                    }
+                                    else if (exam.UsedAttempts > 0)
+                                    {
+                                        <span class="badge bg-success">Còn @remainingAttempts lượt</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge bg-info text-dark">Chưa làm bài</span>
+                                    }
+                                </div>
+
+                                <!-- Tiêu đề và mô tả đề kiểm tra -->
+                                <h5 class="card-title fw-bold mb-2">@exam.Title</h5>
+                                <p class="text-muted small mb-3 flex-grow-1">
+                                    @(string.IsNullOrWhiteSpace(exam.Description)
+                                    ? "Đề kiểm tra đánh giá kiến thức và kỹ năng thực hành Tin học theo khối lớp."
+                                    : exam.Description)
+                                </p>
+
+                                <!-- Khung thông số kỹ thuật của đề kiểm tra -->
+                                <div class="exam-meta-box small mb-3">
+                                    <div class="d-flex justify-content-between mb-1">
+                                        <span class="text-secondary d-inline-flex align-items-center gap-1">
+                                            <span class="iconify" data-icon="mdi:clock-outline" data-width="16"></span>
+                                            <span>Thời gian:</span>
+                                        </span>
+                                        <strong>@exam.DurationMinutes phút</strong>
+                                    </div>
+                                    <div class="d-flex justify-content-between mb-1">
+                                        <span class="text-secondary d-inline-flex align-items-center gap-1">
+                                            <span class="iconify" data-icon="mdi:help-circle-outline" data-width="16"></span>
+                                            <span>Số câu hỏi:</span>
+                                        </span>
+                                        <strong>@exam.TotalQuestions câu</strong>
+                                    </div>
+                                    <div class="d-flex justify-content-between mb-1">
+                                        <span class="text-secondary d-inline-flex align-items-center gap-1">
+                                            <span class="iconify" data-icon="mdi:repeat" data-width="16"></span>
+                                            <span>Số lượt đã thi:</span>
+                                        </span>
+                                        <strong>@exam.UsedAttempts / @exam.MaxAttempts lượt</strong>
+                                    </div>
+                                    <div class="d-flex justify-content-between">
+                                        <span class="text-secondary d-inline-flex align-items-center gap-1">
+                                            <span class="iconify" data-icon="mdi:trophy-outline" data-width="16"></span>
+                                            <span>Điểm cao nhất:</span>
+                                        </span>
+                                        <strong class="text-primary">
+                                            @(exam.HighestScore.HasValue ? exam.HighestScore.Value.ToString("0.##") + " điểm" : "Chưa có điểm")
+                                        </strong>
+                                    </div>
+                                </div>
+
+                                <!-- Nút hành động theo ngữ cảnh -->
+                                <div class="mt-auto">
+                                    @if (exam.HasActiveAttempt)
+                                    {
+                                        <a href="@Url.Action("TakeExam", "Exam", new { id = exam.ExamId })"
+                                           class="btn btn-warning w-100 fw-bold d-flex align-items-center justify-content-center gap-1">
+                                            <span class="iconify" data-icon="mdi:play-speed" data-width="20"></span>
+                                            <span>Tiếp tục làm bài ngay</span>
+                                        </a>
+                                    }
+                                    else if (isOutOfAttempts)
+                                    {
+                                        <button type="button" class="btn btn-secondary w-100" disabled>
+                                            Đã sử dụng hết @exam.MaxAttempts lượt thi
+                                        </button>
+                                    }
+                                    else
+                                    {
+                                        if (exam.RequiresAccessCode)
+                                        {
+                                            <div class="small text-danger fw-semibold mb-2 d-flex align-items-center gap-1">
+                                                <span class="iconify" data-icon="mdi:key-variant" data-width="15"></span>
+                                                <span>Yêu cầu mã kỳ kiểm tra để vào thi</span>
+                                            </div>
+                                        }
+
+                                        <button type="button"
+                                                class="btn btn-primary w-100 fw-semibold d-flex align-items-center justify-content-center gap-1 btn-open-start-modal"
+                                                data-exam-id="@exam.ExamId"
+                                                data-exam-title="@exam.Title"
+                                                data-duration="@exam.DurationMinutes"
+                                                data-questions="@exam.TotalQuestions"
+                                                data-remaining="@remainingAttempts"
+                                                data-requires-code="@(exam.RequiresAccessCode ? "true" : "false")">
+                                            <span class="iconify" data-icon="mdi:pencil-box-outline" data-width="19"></span>
+                                            <span>@(exam.UsedAttempts > 0 ? "Thi lại đề này" : "Bắt đầu làm bài")</span>
+                                        </button>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                }
+            }
+        </div>
+    </div>
+
+    <!-- 4. Hộp thoại Xác nhận Quy chế & Nhập Mã kỳ kiểm tra -->
+    <div class="modal fade" id="confirmStartExamModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <form class="modal-content border-0 shadow" method="get" action="@Url.Action("TakeExam", "Exam")">
+                <input type="hidden" name="id" id="modal-exam-id-input" value="" />
+
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title fw-bold d-flex align-items-center gap-2">
+                        <span class="iconify" data-icon="mdi:shield-check-outline" data-width="22"></span>
+                        <span>Xác nhận Bắt đầu Làm bài</span>
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <h6 class="fw-bold text-primary mb-3" id="modal-exam-title"></h6>
+
+                    <ul class="list-group list-group-flush small mb-3">
+                        <li class="list-group-item d-flex justify-content-between px-0">
+                            <span class="text-muted">Thời gian làm bài:</span>
+                            <strong id="modal-exam-duration"></strong>
+                        </li>
+                        <li class="list-group-item d-flex justify-content-between px-0">
+                            <span class="text-muted">Số lượng câu hỏi:</span>
+                            <strong id="modal-exam-questions"></strong>
+                        </li>
+                        <li class="list-group-item d-flex justify-content-between px-0">
+                            <span class="text-muted">Số lượt còn lại của bạn:</span>
+                            <strong class="text-success" id="modal-exam-remaining"></strong>
+                        </li>
+                    </ul>
+
+                    <!-- Khung nhập Mã kỳ thi (Chỉ hiển thị khi kỳ kiểm tra có đặt mã) -->
+                    <div id="modal-access-code-box" class="p-3 bg-warning bg-opacity-10 border border-warning rounded mb-3 d-none">
+                        <label for="modal-access-code-input" class="form-label fw-bold text-dark small mb-1">
+                            <span class="iconify text-danger" data-icon="mdi:key-alert" data-width="18"></span>
+                            Nhập Mã kỳ kiểm tra (Do giáo viên cung cấp):
+                        </label>
+                        <input type="text"
+                               name="accessCode"
+                               id="modal-access-code-input"
+                               class="form-control fw-bold text-uppercase"
+                               placeholder="Nhập mã vào phòng thi..."
+                               autocomplete="off" />
+                    </div>
+
+                    <div class="alert alert-info small mb-0">
+                        <strong>Lưu ý:</strong> Đồng hồ đếm ngược sẽ bắt đầu tính giờ ngay khi bạn bấm nút <em>Vào phòng thi</em>.
+                    </div>
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Để sau</button>
+                    <button type="submit" class="btn btn-primary fw-bold px-4">
+                        Vào phòng thi ngay
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</main>
+@section scripts {
+    <script>
+    (function ($) {
+        const takeExamBaseUrl = '@Url.Action("TakeExam", "Exam")';
+        let currentFilter = 'all';
+
+        // 1. Lọc danh sách đề thi theo trạng thái và từ khóa tìm kiếm trên giao diện
+        function applyFilterAndSearch() {
+            const keyword = ($('#exam-search-input').val() || '').trim().toLowerCase();
+
+            $('.exam-card-item').each(function () {
+                const $item = $(this);
+                const category = $item.data('category');
+                const title = String($item.data('title') || '');
+
+                const matchCategory = (currentFilter === 'all') || (category === currentFilter);
+                const matchKeyword = !keyword || (title.indexOf(keyword) !== -1);
+
+                if (matchCategory && matchKeyword) {
+                    $item.show();
+                } else {
+                    $item.hide();
+                }
+            });
+        }
+
+        $('.exam-filter-btn').on('click', function () {
+            $('.exam-filter-btn').removeClass('active');
+            $(this).addClass('active');
+            currentFilter = $(this).data('filter');
+            applyFilterAndSearch();
+        });
+
+        $('#exam-search-input').on('input', function () {
+            applyFilterAndSearch();
+        });
+
+        // 2. Mở Modal xác nhận trước khi khởi tạo lượt thi mới (dùng .text() chống XSS)
+        $('.btn-open-start-modal').on('click', function () {
+            const $btn = $(this);
+            const examId = $btn.data('exam-id');
+            const title = $btn.data('exam-title');
+            const duration = $btn.data('duration');
+            const questions = $btn.data('questions');
+            const remaining = $btn.data('remaining');
+            const requiresCode = String($btn.data('requires-code')) === 'true';
+
+            $('#modal-exam-id-input').val(examId);
+            $('#modal-exam-title').text(title);
+            $('#modal-exam-duration').text(duration + ' phút');
+            $('#modal-exam-questions').text(questions + ' câu hỏi');
+            $('#modal-exam-remaining').text(remaining + ' lượt');
+
+            const $codeBox = $('#modal-access-code-box');
+            const $codeInput = $('#modal-access-code-input');
+            $codeInput.val('');
+
+            if (requiresCode) {
+                $codeBox.removeClass('d-none');
+                $codeInput.prop('required', true);
+            } else {
+                $codeBox.addClass('d-none');
+                $codeInput.prop('required', false);
+            }
+
+            const modalEl = document.getElementById('confirmStartExamModal');
+            if (modalEl && window.bootstrap) {
+                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+            }
+        });
+    })(jQuery);
+    </script>
+}

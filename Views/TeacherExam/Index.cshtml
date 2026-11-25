@@ -1,0 +1,1514 @@
+﻿@model List<itexam_v2.Models.Teacher.QuestionBankListItemViewModel>
+@using itexam_v2.Common.Enums
+@{
+    ViewBag.Title = "Quản trị Ngân hàng Câu hỏi & Đề kiểm tra - ITExam";
+}
+
+<style>
+    .builder-panel {
+        background-color: #f8f9fa;
+        border: 1px dashed #adb5bd;
+        border-radius: 8px;
+        padding: 16px;
+    }
+
+    .bank-scroll-list {
+        max-height: 620px;
+        overflow-y: auto;
+    }
+
+    .selected-exam-question-row {
+        background-color: #fff;
+        border: 1px solid #dee2e6;
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin-bottom: 8px;
+    }
+
+    #teacherExamTabs {
+        position: unset;
+    }
+
+    .editor-card-editing {
+        border: 2px solid #ffc107 !important;
+    }
+
+    .detail-option-row {
+        padding: 8px 12px;
+        border-radius: 6px;
+        border: 1px solid #dee2e6;
+        margin-bottom: 6px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+
+        .detail-option-row.is-correct {
+            background-color: #d1e7dd;
+            border-color: #a3cfbb;
+            color: #0f5132;
+            font-weight: 600;
+        }
+</style>
+
+<main>
+    <div class="container-fluid py-4 px-lg-5">
+        @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "teacher-antiforgery-form", style = "display:none;" }))
+        {
+            @Html.AntiForgeryToken()
+        }
+
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+            <div>
+                <h3 class="fw-bold mb-1 d-flex align-items-center gap-2">
+                    <span class="iconify text-primary" data-icon="mdi:database-edit-outline" data-width="30"></span>
+                    <span>Ngân hàng Câu hỏi &amp; Thiết kế Đề kiểm tra</span>
+                </h3>
+                <p class="text-muted mb-0">
+                    Biên soạn câu hỏi đa hình chuẩn chương trình GDPT 2018 và tái sử dụng cho nhiều bài kiểm tra theo từng Khối.
+                </p>
+            </div>
+        </div>
+
+        <!-- Thanh điều hướng 2 phân hệ: Ngân hàng câu hỏi & Lắp ghép Đề thi -->
+        <ul class="nav nav-tabs mb-4" id="teacherExamTabs" role="tablist">
+            <li class="nav-item" role="presentation">
+                <button class="nav-link active fw-bold d-flex align-items-center gap-2"
+                        id="tab-question-bank"
+                        data-bs-toggle="tab"
+                        data-bs-target="#pane-question-bank"
+                        type="button"
+                        role="tab">
+                    <span class="iconify" data-icon="mdi:help-box-multiple-outline" data-width="20"></span>
+                    <span>1. Biên soạn &amp; Ngân hàng câu hỏi (5 loại)</span>
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link fw-bold d-flex align-items-center gap-2"
+                        id="tab-exam-builder"
+                        data-bs-toggle="tab"
+                        data-bs-target="#pane-exam-builder"
+                        type="button"
+                        role="tab">
+                    <span class="iconify" data-icon="mdi:file-document-check-outline" data-width="20"></span>
+                    <span>2. Tạo Đề kiểm tra từ Ngân hàng</span>
+                    <span class="badge bg-success ms-1" id="selected-count-badge">0 câu</span>
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link fw-bold d-flex align-items-center gap-2"
+                        id="tab-exam-manager"
+                        data-bs-toggle="tab"
+                        data-bs-target="#pane-exam-manager"
+                        type="button"
+                        role="tab">
+                    <span class="iconify" data-icon="mdi:cog-outline" data-width="20"></span>
+                    <span>3. Quản lý Kỳ kiểm tra (Bật/Tắt &amp; Mã thi)</span>
+                </button>
+            </li>
+        </ul>
+
+        <div class="tab-content">
+            <!-- ================================================================= -->
+            <!-- TAB 1: BIÊN SOẠN CÂU HỎI ĐA HÌNH & DANH SÁCH NGÂN HÀNG CÂU HỎI     -->
+            <!-- ================================================================= -->
+            <div class="tab-pane fade show active" id="pane-question-bank" role="tabpanel">
+                <div class="row g-4">
+                    <!-- Cột trái: Form tạo mới / chỉnh sửa câu hỏi đa hình -->
+                    <div class="col-lg-5">
+                        <div class="card border-0 shadow-sm" id="question-editor-card">
+                            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                                <h5 class="fw-bold mb-0 text-primary" id="question-editor-title">
+                                    Thêm câu hỏi mới vào Ngân hàng
+                                </h5>
+                                <button type="button"
+                                        id="btn-cancel-edit-question"
+                                        class="btn btn-sm btn-outline-secondary d-none">
+                                    Hủy sửa
+                                </button>
+                            </div>
+                            <div class="card-body">
+                                <!-- Lưu Id câu hỏi khi ở chế độ Chỉnh sửa (Rỗng khi Thêm mới) -->
+                                <input type="hidden" id="q-id" value="" />
+
+                                <div class="row g-2 mb-3">
+                                    <div class="col-md-4">
+                                        <label class="form-label small fw-bold">Khối lớp</label>
+                                        <select id="q-grade" class="form-select form-select-sm">
+                                            <option value="6">Khối 6</option>
+                                            <option value="7">Khối 7</option>
+                                            <option value="8">Khối 8</option>
+                                            <option value="9">Khối 9</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label class="form-label small fw-bold">Mức độ</label>
+                                        <select id="q-difficulty" class="form-select form-select-sm">
+                                            <option value="1">Nhận biết</option>
+                                            <option value="2" selected>Thông hiểu</option>
+                                            <option value="3">Vận dụng</option>
+                                            <option value="4">Vận dụng cao</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label class="form-label small fw-bold">Cách tính điểm</label>
+                                        <select id="q-scoring-rule" class="form-select form-select-sm">
+                                            <option value="1">Đúng hết mới có điểm</option>
+                                            <option value="2">Chia đều từng ý</option>
+                                            <option value="3">Lũy tiến (10-25-50-100%)</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="mb-3">
+                                    <label class="form-label small fw-bold">Loại câu hỏi (Đa hình)</label>
+                                    <select id="q-type-selector" class="form-select fw-semibold text-primary">
+                                        <option value="1">1. Một lựa chọn đúng (4 - 6 phương án)</option>
+                                        <option value="2">2. Nhiều lựa chọn đúng (4 - 6 phương án, chọn từ 2 đáp án)</option>
+                                        <option value="3">3. Đúng / Sai (Chùm 4 nhận định)</option>
+                                        <option value="4">4. Điền từ vào chỗ trống (Kéo thả vào {{1}}, {{2}})</option>
+                                        <option value="5">5. Ghép nối cặp giá trị (Cột A - Cột B)</option>
+                                        <option value="6" disabled>6. Sắp xếp thứ tự</option>
+                                    </select>
+                                </div>
+
+                                <div class="mb-3">
+                                    <label class="form-label small fw-bold">Nội dung câu hỏi (Hỗ trợ HTML)</label>
+                                    <div id="q-content-html"
+                                         class="form-control tinymce-editor"
+                                         contenteditable="true"></div>
+                                    <div class="text-muted" placeholder="Nhập nội dung câu hỏi... (Với câu điền từ, gõ {{1}}, {{2}} tại vị trí ô trống)"></div>
+                                </div>
+
+                                <!-- Khung thiết kế đáp án động theo từng QuestionType -->
+                                <div class="builder-panel mb-3" id="dynamic-options-builder"></div>
+
+                                <div class="mb-3">
+                                    <label class="form-label small fw-bold">Giải thích đáp án (Hiển thị sau khi học sinh nộp bài)</label>
+                                    <div id="q-explanation-html"
+                                         class="form-control form-control-sm tinymce-editor"
+                                         contenteditable="true"></div>
+                                </div>
+
+                                <div class="d-flex gap-2">
+                                    <button type="button"
+                                            id="btn-save-question"
+                                            class="btn btn-primary flex-grow-1 fw-bold d-flex align-items-center justify-content-center gap-2">
+                                        <span class="iconify" data-icon="mdi:content-save-check-outline" data-width="20"></span>
+                                        <span id="btn-save-question-text">Lưu vào Ngân hàng câu hỏi</span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Cột phải: Bộ lọc & Danh sách Ngân hàng câu hỏi (Xem chi tiết, Sửa, Chọn vào đề) -->
+                    <div class="col-lg-7">
+                        <div class="card border-0 shadow-sm">
+                            <div class="card-header bg-white py-3">
+                                <div class="row g-2 align-items-center">
+                                    <div class="col-md-3">
+                                        <select id="filter-grade" class="form-select form-select-sm">
+                                            <option value="">-- Tất cả Khối --</option>
+                                            <option value="6">Khối 6</option>
+                                            <option value="7">Khối 7</option>
+                                            <option value="8">Khối 8</option>
+                                            <option value="9">Khối 9</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <select id="filter-type" class="form-select form-select-sm">
+                                            <option value="">-- Tất cả Loại câu hỏi --</option>
+                                            <option value="1">1 lựa chọn đúng</option>
+                                            <option value="2">Nhiều lựa chọn đúng</option>
+                                            <option value="3">Đúng / Sai (4 ý)</option>
+                                            <option value="4">Điền từ kéo thả</option>
+                                            <option value="5">Ghép nối cột A - B</option>
+                                            <option value="6" disabled>Sắp xếp thứ tự</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-3">
+                                        <input type="text" id="filter-keyword" class="form-control form-control-sm" placeholder="Tìm nội dung..." />
+                                    </div>
+                                    <div class="col-md-2">
+                                        <button type="button" id="btn-filter-bank" class="btn btn-sm btn-outline-success w-100">Lọc</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="card-body bank-scroll-list" id="question-bank-list">
+                                <!-- Được kết xuất tự động qua hàm renderQuestionBankList -->
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ================================================================= -->
+            <!-- TAB 2: LẮP GHÉP & XUẤT BẢN ĐỀ KIỂM TRA                            -->
+            <!-- ================================================================= -->
+            <div class="tab-pane fade" id="pane-exam-builder" role="tabpanel" aria-labelledby="tab-exam-builder">
+                <div class="row g-4">
+                    <div class="col-lg-5">
+                        <div class="card border-0 shadow-sm" id="exam-builder-card">
+                            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                                <h5 class="fw-bold mb-0 text-success" id="exam-builder-title">Thông tin chung Đề kiểm tra</h5>
+                                <button type="button" id="btn-cancel-edit-exam" class="btn btn-sm btn-outline-secondary d-none">
+                                    Hủy sửa đề
+                                </button>
+                            </div>
+                            <div class="card-body">
+                                <input type="hidden" id="exam-id" value="" />
+
+                                <div class="mb-3">
+                                    <label for="exam-title" class="form-label small fw-bold">Tên kỳ kiểm tra / Đề thi</label>
+                                    <input type="text" id="exam-title" class="form-control" placeholder="Ví dụ: Kiểm tra 15 phút - Chủ đề Google Docs" />
+                                </div>
+
+                                <div class="mb-3">
+                                    <label for="exam-access-code" class="form-label small fw-bold text-primary">
+                                        <span class="iconify me-1" data-icon="bi:key-fill"></span>Mã kỳ kiểm tra (Mật khẩu vào phòng thi)
+                                    </label>
+                                    <input type="text"
+                                           id="exam-access-code"
+                                           class="form-control"
+                                           maxlength="50"
+                                           placeholder="Ví dụ: TIN6_HK1 (Để trống nếu cho phép vào tự do)" />
+                                    <div class="form-text small">Học sinh phải nhập đúng mã này mới có thể bắt đầu làm bài.</div>
+                                </div>
+
+                                <div class="row g-2 mb-3">
+                                    <div class="col-md-4">
+                                        <label for="exam-grade" class="form-label small fw-bold">Khối lớp</label>
+                                        <select id="exam-grade" class="form-select">
+                                            <option value="6">Khối 6</option>
+                                            <option value="7">Khối 7</option>
+                                            <option value="8">Khối 8</option>
+                                            <option value="9">Khối 9</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label for="exam-duration" class="form-label small fw-bold">Thời gian (Phút)</label>
+                                        <input type="number" id="exam-duration" class="form-control" value="15" min="5" max="180" />
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label for="exam-max-attempts" class="form-label small fw-bold">Số lần thi tối đa</label>
+                                        <input type="number" id="exam-max-attempts" class="form-control" value="2" min="1" max="20" />
+                                    </div>
+                                </div>
+
+                                <div class="mb-3">
+                                    <label for="exam-description" class="form-label small fw-bold">Mô tả / Dặn dò học sinh</label>
+                                    <textarea id="exam-description" class="form-control" rows="2"></textarea>
+                                </div>
+
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input" type="checkbox" id="exam-shuffle-q" checked />
+                                    <label class="form-check-label small" for="exam-shuffle-q">Tự động trộn thứ tự câu hỏi cho mỗi học sinh</label>
+                                </div>
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input" type="checkbox" id="exam-shuffle-opt" checked />
+                                    <label class="form-check-label small" for="exam-shuffle-opt">Tự động trộn thứ tự đáp án trong từng câu</label>
+                                </div>
+                                <div class="form-check mb-3">
+                                    <input class="form-check-input" type="checkbox" id="exam-published" checked />
+                                    <label class="form-check-label small fw-bold text-success" for="exam-published">Xuất bản ngay cho Học sinh vào làm bài</label>
+                                </div>
+
+                                <button type="button"
+                                        id="btn-save-exam"
+                                        class="btn btn-success w-100 py-2 fw-bold d-flex align-items-center justify-content-center gap-2">
+                                    <span class="iconify" data-icon="mdi:check-all" data-width="20"></span>
+                                    <span>Tạo &amp; Xuất bản Đề kiểm tra</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-7">
+                        <div class="card border-0 shadow-sm">
+                            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                                <h5 class="fw-bold mb-0">Danh sách câu hỏi đã chọn vào đề</h5>
+                                <div class="fw-bold text-primary">
+                                    Tổng điểm đề thi: <span id="exam-total-score">0.0</span> điểm
+                                </div>
+                            </div>
+                            <div class="card-body" id="selected-questions-container">
+                                <div class="text-muted text-center py-4">
+                                    Hãy tích chọn câu hỏi ở tab <strong>Ngân hàng câu hỏi</strong> để đưa vào đề kiểm tra.
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <!-- KẾT THÚC TAB 2 -->
+            <!-- ================================================================= -->
+            <!-- TAB 3: QUẢN LÝ KỲ KIỂM TRA (BẬT/TẮT, MÃ KỲ THI & SỬA ĐỀ)          -->
+            <!-- ================================================================= -->
+            <div class="tab-pane fade" id="pane-exam-manager" role="tabpanel" aria-labelledby="tab-exam-manager">
+                <div class="card border-0 shadow-sm">
+                    <div class="card-header bg-white py-3">
+                        <div class="row g-2 align-items-center">
+                            <div class="col-md-3">
+                                <select id="mgr-filter-grade" class="form-select form-select-sm">
+                                    <option value="">-- Tất cả Khối --</option>
+                                    <option value="6">Khối 6</option>
+                                    <option value="7">Khối 7</option>
+                                    <option value="8">Khối 8</option>
+                                    <option value="9">Khối 9</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3">
+                                <select id="mgr-filter-status" class="form-select form-select-sm">
+                                    <option value="">-- Tất cả Trạng thái --</option>
+                                    <option value="true">Đang BẬT (Hiển thị cho HS)</option>
+                                    <option value="false">Đang TẮT (Ẩn theo kế hoạch)</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <input type="text" id="mgr-filter-keyword" class="form-control form-control-sm" placeholder="Tìm tên kỳ kiểm tra hoặc mã thi..." />
+                            </div>
+                            <div class="col-md-2">
+                                <button type="button" id="btn-filter-exams" class="btn btn-sm btn-primary w-100">Lọc danh sách</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card-body">
+                        <div class="table-responsive">
+                            <table class="table align-middle table-hover mb-0">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>Kỳ kiểm tra</th>
+                                        <th class="text-center">Cấu trúc</th>
+                                        <th class="text-center">Mã kỳ thi</th>
+                                        <th class="text-center">Trạng thái Bật/Tắt</th>
+                                        <th class="text-end">Thao tác</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="exam-manager-tbody">
+                                    <!-- Kết xuất qua JavaScript loadExamsManagerList() -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <!-- KẾT THÚC TAB 3 -->
+        </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- MODAL XEM TOÀN BỘ CHI TIẾT CÂU HỎI & ĐÁP ÁN CHUẨN                     -->
+    <!-- ===================================================================== -->
+    <div class="modal fade" id="questionDetailModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content border-0 shadow">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title fw-bold d-flex align-items-center gap-2">
+                        <span class="iconify" data-icon="mdi:file-find-outline" data-width="22"></span>
+                        <span id="detail-modal-title">Chi tiết Câu hỏi</span>
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <!-- Huy hiệu phân loại -->
+                    <div class="d-flex flex-wrap gap-2 mb-3" id="detail-modal-badges"></div>
+
+                    <!-- Nội dung câu hỏi -->
+                    <div class="p-3 bg-light rounded border mb-3">
+                        <div class="small fw-bold text-secondary mb-1">NỘI DUNG CÂU HỎI:</div>
+                        <div id="detail-modal-content" class="text-dark"></div>
+                    </div>
+
+                    <!-- Chi tiết phương án & đáp án chuẩn -->
+                    <div class="mb-3">
+                        <div class="small fw-bold text-secondary mb-2">PHƯƠNG ÁN &amp; ĐÁP ÁN CHUẨN:</div>
+                        <div id="detail-modal-answers"></div>
+                    </div>
+
+                    <!-- Giải thích đáp án -->
+                    <div id="detail-modal-explanation-box" class="p-3 rounded border-start border-4 border-primary bg-light d-none">
+                        <div class="small fw-bold text-primary mb-1">GIẢI THÍCH ĐÁP ÁN:</div>
+                        <div id="detail-modal-explanation" class="small text-dark"></div>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Đóng</button>
+                    <button type="button" id="btn-modal-switch-to-edit" class="btn btn-warning fw-bold d-flex align-items-center gap-1">
+                        <span class="iconify" data-icon="mdi:pencil-outline" data-width="18"></span>
+                        <span>Chỉnh sửa câu hỏi này</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</main>
+
+@section scripts{
+    <script src="~/Scripts/tinymce/tinymce.min.js"></script>
+    <script>
+        $(document).ready(function () {
+            EditorHelper.init(".tinymce-editor")
+        });
+    </script>
+    <script>
+    (function ($) {
+        const QuestionType = {
+            SingleChoice: 1,
+            MultipleChoice: 2,
+            TrueFalseCluster: 3,
+            FillInBlankDragDrop: 4,
+            Matching: 5
+        };
+
+        const DifficultyLabels = {
+            1: "Nhận biết",
+            2: "Thông hiểu",
+            3: "Vận dụng",
+            4: "Vận dụng cao"
+        };
+
+        const ScoringRuleLabels = {
+            1: "Đúng hết mới có điểm",
+            2: "Chia đều từng ý",
+            3: "Điểm lũy tiến (10-25-50-100%)"
+        };
+
+        const QuestionTypeLabels = {
+            1: "1 lựa chọn đúng",
+            2: "Nhiều lựa chọn đúng",
+            3: "Đúng / Sai (4 nhận định)",
+            4: "Điền từ kéo thả",
+            5: "Ghép nối cột A - B"
+        };
+
+        // Lưu danh sách câu hỏi được chọn vào đề: questionId -> { id, contentHtml, typeName, grade, score }
+        const pickedExamQuestions = {};
+        let currentModalQuestionData = null;
+
+        function getAntiForgeryToken() {
+            return $('#teacher-antiforgery-form input[name="__RequestVerificationToken"]').val();
+        }
+
+        function parseJsonSafe(raw) {
+            try {
+                return JSON.parse(raw || "{}");
+            } catch (e) {
+                return {};
+            }
+        }
+
+        // =====================================================================
+        // 1. TRÌNH THIẾT KẾ PHƯƠNG ÁN ĐA HÌNH (HỖ TRỢ CẢ TẠO MỚI VÀ NẠP DỮ LIỆU SỬA)
+        // =====================================================================
+        function renderDynamicBuilder(qType, prefillOptions, prefillAnswerKey) {
+            const $box = $('#dynamic-options-builder');
+            $box.empty();
+
+            // -----------------------------------------------------------------
+            // LOẠI 1 & 2: MỘT LỰA CHỌN / NHIỀU LỰA CHỌN (4 - 6 PHƯƠNG ÁN)
+            // -----------------------------------------------------------------
+            if (qType === QuestionType.SingleChoice || qType === QuestionType.MultipleChoice) {
+                const isSingle = (qType === QuestionType.SingleChoice);
+                const labels = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+                const existingOptions = (prefillOptions && Array.isArray(prefillOptions.options)) ? prefillOptions.options : [];
+                const correctSet = new Set();
+                if (prefillAnswerKey) {
+                    if (isSingle && prefillAnswerKey.selectedId) {
+                        correctSet.add(String(prefillAnswerKey.selectedId).toUpperCase());
+                    } else if (!isSingle && Array.isArray(prefillAnswerKey.selectedIds)) {
+                        prefillAnswerKey.selectedIds.forEach(function (id) {
+                            correctSet.add(String(id).toUpperCase());
+                        });
+                    }
+                }
+
+                $box.append(
+                    '<div class="d-flex justify-content-between align-items-center mb-2">' +
+                    '<span class="small fw-bold">' + (isSingle ? 'Nhập 4-6 phương án (Chọn 1 đáp án đúng):' : 'Nhập 4-6 phương án (Tích chọn từ 2 đáp án đúng):') + '</span>' +
+                    '<div>' +
+                    '<button type="button" class="btn btn-outline-primary btn-sm py-0 me-1" id="btn-add-opt">+ Thêm ô</button>' +
+                    '<button type="button" class="btn btn-outline-danger btn-sm py-0" id="btn-rem-opt">- Bớt ô</button>' +
+                    '</div></div>'
+                );
+
+                const $optList = $('<div id="choice-rows-container"></div>');
+                $box.append($optList);
+
+                function appendChoiceRow(index, textVal, isCheckedVal) {
+                    const letter = labels[index];
+                    const inputType = isSingle ? 'radio' : 'checkbox';
+                    const $row = $('<div class="input-group input-group-sm mb-2 choice-row" data-opt-id="' + letter + '"></div>');
+                    const $addon = $('<div class="input-group-text"></div>');
+                    const $check = $('<input class="form-check-input mt-0 opt-correct-flag" type="' + inputType + '" name="choice_correct_group" />')
+                        .val(letter)
+                        .prop('checked', Boolean(isCheckedVal));
+
+                    $addon.append($check).append('<span class="ms-1 fw-bold">' + letter + '</span>');
+                    const $text = $('<input type="text" class="form-control opt-text-input" placeholder="Nội dung phương án ' + letter + '..." />')
+                        .val(textVal || '');
+
+                    $row.append($addon).append($text);
+                    $optList.append($row);
+                }
+
+                const initialCount = Math.min(6, Math.max(4, existingOptions.length));
+                for (let i = 0; i < initialCount; i++) {
+                    const optItem = existingOptions[i];
+                    const letter = labels[i];
+                    const defaultChecked = (existingOptions.length === 0)
+                        ? (i === 0 || (!isSingle && i === 1))
+                        : (optItem && correctSet.has(String(optItem.id || letter).toUpperCase()));
+
+                    appendChoiceRow(i, optItem ? optItem.text : '', defaultChecked);
+                }
+
+                $('#btn-add-opt').on('click', function () {
+                    const currentRows = $optList.find('.choice-row').length;
+                    if (currentRows < 6) {
+                        appendChoiceRow(currentRows, '', false);
+                    }
+                });
+
+                $('#btn-rem-opt').on('click', function () {
+                    const currentRows = $optList.find('.choice-row').length;
+                    if (currentRows > 4) {
+                        $optList.find('.choice-row').last().remove();
+                    }
+                });
+            }
+            // -----------------------------------------------------------------
+            // LOẠI 3: ĐÚNG / SAI CHÙM 4 NHẬN ĐỊNH
+            // -----------------------------------------------------------------
+            else if (qType === QuestionType.TrueFalseCluster) {
+                $box.append('<div class="small fw-bold mb-2">Nhập 4 nhận định và gán nhãn Đúng / Sai tương ứng:</div>');
+                const keys = ['a', 'b', 'c', 'd'];
+                const stmtLookup = {};
+                if (prefillOptions && Array.isArray(prefillOptions.statements)) {
+                    prefillOptions.statements.forEach(function (s) {
+                        stmtLookup[String(s.id).toLowerCase()] = s.content;
+                    });
+                }
+                const ansLookup = (prefillAnswerKey && prefillAnswerKey.answers) ? prefillAnswerKey.answers : {};
+
+                keys.forEach(function (k) {
+                    const hasSavedAns = Object.prototype.hasOwnProperty.call(ansLookup, k);
+                    const isTrueVal = hasSavedAns ? Boolean(ansLookup[k]) : true;
+
+                    const $row = $('<div class="mb-2 p-2 bg-white border rounded tf-builder-row" data-stmt-id="' + k + '"></div>');
+                    const $top = $('<div class="d-flex justify-content-between align-items-center mb-1"></div>');
+                    $top.append('<span class="fw-bold small text-primary">Nhận định ' + k + ')</span>');
+
+                    const $radios = $('<div class="d-flex gap-3 small"></div>');
+                    const $rTrue = $('<input type="radio" name="tf_ans_' + k + '" value="true" />').prop('checked', isTrueVal);
+                    const $rFalse = $('<input type="radio" name="tf_ans_' + k + '" value="false" />').prop('checked', !isTrueVal);
+
+                    $radios.append($('<label class="d-inline-flex align-items-center gap-1"></label>').append($rTrue).append(' Đúng'));
+                    $radios.append($('<label class="d-inline-flex align-items-center gap-1"></label>').append($rFalse).append(' Sai'));
+                    $top.append($radios);
+
+                    const $input = $('<input type="text" class="form-control form-control-sm tf-stmt-text" placeholder="Nhập nội dung nhận định ' + k + '..." />')
+                        .val(stmtLookup[k] || '');
+
+                    $row.append($top).append($input);
+                    $box.append($row);
+                });
+            }
+            // -----------------------------------------------------------------
+            // LOẠI 4: ĐIỀN TỪ VÀO CHỖ TRỐNG (KÉO THẢ VÀO {{1}}, {{2}}...)
+            // -----------------------------------------------------------------
+            else if (qType === QuestionType.FillInBlankDragDrop) {
+                $box.append(
+                    '<div class="d-flex justify-content-between align-items-center mb-2">' +
+                    '<span class="small text-muted">Gõ <code>{{1}}</code>, <code>{{2}}</code>... vào ô <strong>Nội dung câu hỏi</strong> ở trên:</span>' +
+                    '<div>' +
+                    '<button type="button" class="btn btn-outline-primary btn-sm py-0 me-1" id="btn-add-blank">+ Thêm ô</button>' +
+                    '<button type="button" class="btn btn-outline-danger btn-sm py-0" id="btn-rem-blank">- Bớt ô</button>' +
+                    '</div></div>'
+                );
+
+                const $blankList = $('<div id="fib-blanks-container"></div>');
+                $box.append($blankList);
+
+                const filledBlanks = (prefillAnswerKey && prefillAnswerKey.filledBlanks) ? prefillAnswerKey.filledBlanks : {};
+                const blankKeys = (prefillOptions && Array.isArray(prefillOptions.blankKeys) && prefillOptions.blankKeys.length > 0)
+                    ? prefillOptions.blankKeys
+                    : ["1", "2"];
+
+                function appendBlankRow(blankIdx, wordVal) {
+                    const $row = $('<div class="input-group input-group-sm mb-2 fib-blank-row" data-blank-key="' + blankIdx + '"></div>');
+                    $row.append('<span class="input-group-text fw-bold text-primary">{{' + blankIdx + '}}</span>');
+                    const $inp = $('<input type="text" class="form-control fib-ans-input" placeholder="Từ đúng cho vị trí {{' + blankIdx + '}}..." />')
+                        .val(wordVal || '');
+                    $row.append($inp);
+                    $blankList.append($row);
+                }
+
+                blankKeys.forEach(function (k) {
+                    appendBlankRow(k, filledBlanks[k] || '');
+                });
+
+                $('#btn-add-blank').on('click', function () {
+                    const nextIdx = $blankList.find('.fib-blank-row').length + 1;
+                    if (nextIdx <= 8) {
+                        appendBlankRow(String(nextIdx), '');
+                    }
+                });
+
+                $('#btn-rem-blank').on('click', function () {
+                    if ($blankList.find('.fib-blank-row').length > 1) {
+                        $blankList.find('.fib-blank-row').last().remove();
+                    }
+                });
+
+                // Tách các từ gây nhiễu (các từ nằm trong wordBank nhưng không nằm trong filledBlanks)
+                let distractorsText = '';
+                if (prefillOptions && Array.isArray(prefillOptions.wordBank)) {
+                    const correctWordsLower = new Set(
+                        Object.values(filledBlanks).map(function (w) { return String(w).trim().toLowerCase(); })
+                    );
+                    const distractors = prefillOptions.wordBank.filter(function (w) {
+                        return !correctWordsLower.has(String(w).trim().toLowerCase());
+                    });
+                    distractorsText = distractors.join(', ');
+                }
+
+                const $distWrap = $('<div class="mt-2"></div>');
+                $distWrap.append('<label class="small fw-bold">Các từ gây nhiễu thêm vào ngân hàng kéo thả (cách nhau bằng dấu phẩy):</label>');
+                const $distInput = $('<input type="text" id="fib-distractors" class="form-control form-control-sm" placeholder="Ví dụ: Microsoft, Apple, Paint" />')
+                    .val(distractorsText);
+                $distWrap.append($distInput);
+                $box.append($distWrap);
+            }
+            // -----------------------------------------------------------------
+            // LOẠI 5: GHÉP NỐI CẶP GIÁ TRỊ (CỘT A - CỘT B)
+            // -----------------------------------------------------------------
+            else if (qType === QuestionType.Matching) {
+                $box.append(
+                    '<div class="d-flex justify-content-between align-items-center mb-2">' +
+                    '<span class="small fw-bold">Nhập các cặp ghép nối đúng (Cột A - Cột B):</span>' +
+                    '<div>' +
+                    '<button type="button" class="btn btn-outline-primary btn-sm py-0 me-1" id="btn-add-match">+ Thêm cặp</button>' +
+                    '<button type="button" class="btn btn-outline-danger btn-sm py-0" id="btn-rem-match">- Bớt cặp</button>' +
+                    '</div></div>'
+                );
+
+                const $matchList = $('<div id="match-rows-container"></div>');
+                $box.append($matchList);
+
+                function appendMatchRow(idx, leftVal, rightVal) {
+                    const $row = $('<div class="row g-2 mb-2 match-builder-row" data-index="' + idx + '"></div>');
+                    const $cLeft = $('<div class="col-6"></div>').append(
+                        $('<input type="text" class="form-control form-control-sm match-left-input" placeholder="Cột A (L' + idx + ')..." />').val(leftVal || '')
+                    );
+                    const $cRight = $('<div class="col-6"></div>').append(
+                        $('<input type="text" class="form-control form-control-sm match-right-input" placeholder="Cột B tương ứng (R' + idx + ')..." />').val(rightVal || '')
+                    );
+                    $row.append($cLeft).append($cRight);
+                    $matchList.append($row);
+                }
+
+                if (prefillOptions && Array.isArray(prefillOptions.leftColumn) && prefillOptions.leftColumn.length > 0) {
+                    const rightLookup = {};
+                    (prefillOptions.rightColumn || []).forEach(function (r) {
+                        rightLookup[r.id] = r.content;
+                    });
+                    const pairLookup = (prefillAnswerKey && prefillAnswerKey.pairs) ? prefillAnswerKey.pairs : {};
+
+                    prefillOptions.leftColumn.forEach(function (lItem, i) {
+                        const targetRightId = pairLookup[lItem.id];
+                        const rightText = targetRightId ? (rightLookup[targetRightId] || '') : '';
+                        appendMatchRow(i + 1, lItem.content, rightText);
+                    });
+                } else {
+                    for (let i = 1; i <= 3; i++) {
+                        appendMatchRow(i, '', '');
+                    }
+                }
+
+                $('#btn-add-match').on('click', function () {
+                    const nextIdx = $matchList.find('.match-builder-row').length + 1;
+                    if (nextIdx <= 8) {
+                        appendMatchRow(nextIdx, '', '');
+                    }
+                });
+
+                $('#btn-rem-match').on('click', function () {
+                    if ($matchList.find('.match-builder-row').length > 2) {
+                        $matchList.find('.match-builder-row').last().remove();
+                    }
+                });
+            }
+        }
+
+        // Thu thập dữ liệu trên giao diện thành OptionsJson & AnswerKeyJson
+        function buildQuestionPayloads(qType) {
+            if (qType === QuestionType.SingleChoice || qType === QuestionType.MultipleChoice) {
+                const options = [];
+                const selectedIds = [];
+
+                $('.choice-row').each(function () {
+                    const id = String($(this).data('opt-id'));
+                    const text = $(this).find('.opt-text-input').val().trim();
+                    const isChecked = $(this).find('.opt-correct-flag').is(':checked');
+                    if (text) {
+                        options.push({ id: id, text: text });
+                        if (isChecked) selectedIds.push(id);
+                    }
+                });
+
+                const optionsJson = JSON.stringify({ options: options });
+                const answerKeyJson = (qType === QuestionType.SingleChoice)
+                    ? JSON.stringify({ selectedId: selectedIds[0] || "" })
+                    : JSON.stringify({ selectedIds: selectedIds });
+
+                return { optionsJson: optionsJson, answerKeyJson: answerKeyJson };
+            }
+
+            if (qType === QuestionType.TrueFalseCluster) {
+                const statements = [];
+                const answers = {};
+
+                $('.tf-builder-row').each(function () {
+                    const id = String($(this).data('stmt-id'));
+                    const content = $(this).find('.tf-stmt-text').val().trim();
+                    const isTrue = $(this).find('input[type="radio"]:checked').val() === 'true';
+                    if (content) {
+                        statements.push({ id: id, content: content });
+                        answers[id] = isTrue;
+                    }
+                });
+
+                return {
+                    optionsJson: JSON.stringify({ statements: statements }),
+                    answerKeyJson: JSON.stringify({ answers: answers })
+                };
+            }
+
+            if (qType === QuestionType.FillInBlankDragDrop) {
+                const blankKeys = [];
+                const filledBlanks = {};
+                const wordBank = [];
+
+                $('.fib-blank-row').each(function () {
+                    const key = String($(this).data('blank-key'));
+                    const ansWord = $(this).find('.fib-ans-input').val().trim();
+                    if (ansWord) {
+                        blankKeys.push(key);
+                        filledBlanks[key] = ansWord;
+                        wordBank.push(ansWord);
+                    }
+                });
+
+                const distractorsRaw = ($('#fib-distractors').val() || '').trim();
+                if (distractorsRaw) {
+                    distractorsRaw.split(',').forEach(function (w) {
+                        if (w.trim()) wordBank.push(w.trim());
+                    });
+                }
+
+                return {
+                    optionsJson: JSON.stringify({ blankKeys: blankKeys, wordBank: wordBank }),
+                    answerKeyJson: JSON.stringify({ filledBlanks: filledBlanks })
+                };
+            }
+
+            if (qType === QuestionType.Matching) {
+                const leftColumn = [];
+                const rightColumn = [];
+                const pairs = {};
+
+                $('.match-builder-row').each(function () {
+                    const idx = $(this).data('index');
+                    const lText = $(this).find('.match-left-input').val().trim();
+                    const rText = $(this).find('.match-right-input').val().trim();
+                    if (lText && rText) {
+                        const lId = 'L' + idx;
+                        const rId = 'R' + idx;
+                        leftColumn.push({ id: lId, content: lText });
+                        rightColumn.push({ id: rId, content: rText });
+                        pairs[lId] = rId;
+                    }
+                });
+
+                return {
+                    optionsJson: JSON.stringify({ leftColumn: leftColumn, rightColumn: rightColumn }),
+                    answerKeyJson: JSON.stringify({ pairs: pairs })
+                };
+            }
+
+            return { optionsJson: "{}", answerKeyJson: "{}" };
+        }
+
+        // =====================================================================
+        // 2. XEM CHI TIẾT & NẠP CÂU HỎI LÊN FORM ĐỂ CHỈNH SỬA
+        // =====================================================================
+        function openQuestionDetailModal(questionId) {
+            $.getJSON('@Url.Action("GetQuestionDetail", "TeacherExam")', { id: questionId }, function (res) {
+                if (!res || !res.IsSuccess || !res.Data) {
+                    Swal.fire({
+                        icon: 'error',
+                        text: (res && res.Message) ? res.Message : 'Không tải được chi tiết câu hỏi.',
+                        confirmButtonText: 'Đóng'
+                    });
+                    return;
+                }
+
+                const q = res.Data;
+                currentModalQuestionData = q;
+
+                $('#detail-modal-title').text('Chi tiết Câu hỏi #' + q.Id);
+
+                const $badges = $('#detail-modal-badges').empty();
+                $badges.append($('<span class="badge bg-primary"></span>').text('Khối ' + q.Grade));
+                $badges.append($('<span class="badge bg-info text-dark"></span>').text(QuestionTypeLabels[q.QuestionType] || 'Loại ' + q.QuestionType));
+                $badges.append($('<span class="badge bg-secondary"></span>').text('Mức độ: ' + (DifficultyLabels[q.Difficulty] || q.Difficulty)));
+                $badges.append($('<span class="badge bg-light text-dark border"></span>').text('Tính điểm: ' + (ScoringRuleLabels[q.ScoringRule] || q.ScoringRule)));
+
+                $('#detail-modal-content').html(q.ContentHtml);
+
+                const optionsObj = parseJsonSafe(q.OptionsJson);
+                const keyObj = parseJsonSafe(q.AnswerKeyJson);
+                const $ansArea = $('#detail-modal-answers').empty();
+
+                if (q.QuestionType === QuestionType.SingleChoice || q.QuestionType === QuestionType.MultipleChoice) {
+                    const correctSet = new Set();
+                    if (q.QuestionType === QuestionType.SingleChoice && keyObj.selectedId) {
+                        correctSet.add(String(keyObj.selectedId).toUpperCase());
+                    } else if (Array.isArray(keyObj.selectedIds)) {
+                        keyObj.selectedIds.forEach(function (id) { correctSet.add(String(id).toUpperCase()); });
+                    }
+
+                    (optionsObj.options || []).forEach(function (opt) {
+                        const isCorrect = correctSet.has(String(opt.id).toUpperCase());
+                        const $row = $('<div class="detail-option-row"></div>');
+                        if (isCorrect) $row.addClass('is-correct');
+
+                        $row.append($('<span></span>').text(opt.id + '. ' + opt.text));
+                        if (isCorrect) {
+                            $row.append('<span class="badge bg-success">Đáp án đúng</span>');
+                        }
+                        $ansArea.append($row);
+                    });
+                }
+                else if (q.QuestionType === QuestionType.TrueFalseCluster) {
+                    const ansMap = keyObj.answers || {};
+                    const $table = $('<table class="table table-bordered table-sm align-middle mb-0"></table>');
+                    $table.append('<thead class="table-light"><tr><th>Nhận định</th><th class="text-center" style="width:120px;">Đáp án chuẩn</th></tr></thead>');
+                    const $tbody = $('<tbody></tbody>');
+
+                    (optionsObj.statements || []).forEach(function (stmt) {
+                        const val = ansMap[stmt.id];
+                        const $tr = $('<tr></tr>');
+                        $tr.append($('<td></td>').text(stmt.id + ') ' + stmt.content));
+                        $tr.append($('<td class="text-center"></td>').html(
+                            val ? '<span class="badge bg-success">Đúng</span>' : '<span class="badge bg-danger">Sai</span>'
+                        ));
+                        $tbody.append($tr);
+                    });
+
+                    $table.append($tbody);
+                    $ansArea.append($table);
+                }
+                else if (q.QuestionType === QuestionType.FillInBlankDragDrop) {
+                    const filled = keyObj.filledBlanks || {};
+                    const $table = $('<table class="table table-bordered table-sm align-middle mb-2"></table>');
+                    $table.append('<thead class="table-light"><tr><th style="width:140px;">Vị trí trống</th><th>Từ đáp án đúng</th></tr></thead>');
+                    const $tbody = $('<tbody></tbody>');
+
+                    (optionsObj.blankKeys || []).forEach(function (bKey) {
+                        const $tr = $('<tr></tr>');
+                        $tr.append($('<td class="fw-bold text-primary"></td>').text('{{' + bKey + '}}'));
+                        $tr.append($('<td class="fw-semibold text-success"></td>').text(filled[bKey] || ''));
+                        $tbody.append($tr);
+                    });
+                    $table.append($tbody);
+                    $ansArea.append($table);
+
+                    const $bankDiv = $('<div class="small text-muted"></div>').text('Ngân hàng từ kéo thả: ' + (optionsObj.wordBank || []).join(' | '));
+                    $ansArea.append($bankDiv);
+                }
+                else if (q.QuestionType === QuestionType.Matching) {
+                    const rightLookup = {};
+                    (optionsObj.rightColumn || []).forEach(function (r) { rightLookup[r.id] = r.content; });
+                    const pairs = keyObj.pairs || {};
+
+                    const $table = $('<table class="table table-bordered table-sm align-middle mb-0"></table>');
+                    $table.append('<thead class="table-light"><tr><th>Cột A</th><th>Cột B ghép đúng</th></tr></thead>');
+                    const $tbody = $('<tbody></tbody>');
+
+                    (optionsObj.leftColumn || []).forEach(function (lItem) {
+                        const rId = pairs[lItem.id];
+                        const $tr = $('<tr></tr>');
+                        $tr.append($('<td></td>').text(lItem.id + '. ' + lItem.content));
+                        $tr.append($('<td class="fw-semibold text-success"></td>').text(rId ? (rId + '. ' + (rightLookup[rId] || '')) : ''));
+                        $tbody.append($tr);
+                    });
+
+                    $table.append($tbody);
+                    $ansArea.append($table);
+                }
+
+                if (q.ExplanationHtml && q.ExplanationHtml.trim() !== '') {
+                    $('#detail-modal-explanation').html(q.ExplanationHtml);
+                    $('#detail-modal-explanation-box').removeClass('d-none');
+                } else {
+                    $('#detail-modal-explanation-box').addClass('d-none');
+                }
+
+                const modalEl = document.getElementById('questionDetailModal');
+                if (modalEl && window.bootstrap) {
+                    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                }
+            });
+        }
+
+        function applyQuestionDataToEditor(q) {
+            $('#q-id').val(q.Id);
+            $('#q-grade').val(q.Grade);
+            $('#q-difficulty').val(q.Difficulty);
+            $('#q-scoring-rule').val(q.ScoringRule);
+            $('#q-type-selector').val(q.QuestionType);
+            EditorHelper.setContent('#q-content-html', q.ContentHtml || '');
+            EditorHelper.setContent('#q-explanation-html', q.ExplanationHtml || '');
+
+            const optionsObj = parseJsonSafe(q.OptionsJson);
+            const keyObj = parseJsonSafe(q.AnswerKeyJson);
+            renderDynamicBuilder(q.QuestionType, optionsObj, keyObj);
+
+            // Chuyển giao diện khung biên soạn sang trạng thái Chỉnh sửa
+            $('#question-editor-card').addClass('editor-card-editing');
+            $('#question-editor-title')
+                .removeClass('text-primary')
+                .addClass('text-warning')
+                .text('Chỉnh sửa Câu hỏi #' + q.Id);
+            $('#btn-cancel-edit-question').removeClass('d-none');
+            $('#btn-save-question')
+                .removeClass('btn-primary')
+                .addClass('btn-warning')
+                .find('#btn-save-question-text')
+                .text('Cập nhật Câu hỏi #' + q.Id);
+
+            const editorEl = document.getElementById('question-editor-card');
+            if (editorEl) {
+                editorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        }
+
+        function startEditQuestion(questionId) {
+            $.getJSON('@Url.Action("GetQuestionDetail", "TeacherExam")', { id: questionId }, function (res) {
+                if (!res || !res.IsSuccess || !res.Data) {
+                    Swal.fire({
+                        icon: 'error',
+                        text: (res && res.Message) ? res.Message : 'Không tải được dữ liệu câu hỏi để sửa.',
+                        confirmButtonText: 'Đóng'
+                    });
+                    return;
+                }
+                applyQuestionDataToEditor(res.Data);
+            });
+        }
+
+        function resetQuestionEditorToCreateMode() {
+            $('#q-id').val('');
+            EditorHelper.setContent('#q-content-html', '');
+            EditorHelper.setContent('#q-explanation-html', '');
+
+            const qType = parseInt($('#q-type-selector').val(), 10);
+            renderDynamicBuilder(qType, null, null);
+
+            $('#question-editor-card').removeClass('editor-card-editing');
+            $('#question-editor-title')
+                .removeClass('text-warning')
+                .addClass('text-primary')
+                .text('Thêm câu hỏi mới vào Ngân hàng');
+            $('#btn-cancel-edit-question').addClass('d-none');
+            $('#btn-save-question')
+                .removeClass('btn-warning')
+                .addClass('btn-primary')
+                .find('#btn-save-question-text')
+                .text('Lưu vào Ngân hàng câu hỏi');
+        }
+
+        // =====================================================================
+        // 3. HIỂN THỊ NGÂN HÀNG CÂU HỎI & CHỌN CÂU HỎI VÀO ĐỀ KIỂM TRA
+        // =====================================================================
+        function loadBankFromServer() {
+            $.getJSON('@Url.Action("FilterQuestions", "TeacherExam")', {
+                Grade: $('#filter-grade').val(),
+                QuestionType: $('#filter-type').val(),
+                Keyword: $('#filter-keyword').val()
+            }, function (res) {
+                if (res && res.IsSuccess && Array.isArray(res.Data)) {
+                    renderQuestionBankList(res.Data);
+                }
+            });
+        }
+
+        function renderQuestionBankList(questions) {
+            const $list = $('#question-bank-list');
+            $list.empty();
+
+            if (!questions || questions.length === 0) {
+                $list.append('<div class="text-center text-muted py-4">Không tìm thấy câu hỏi nào khớp với bộ lọc.</div>');
+                return;
+            }
+
+            questions.forEach(function (q) {
+                const isPicked = Boolean(pickedExamQuestions[q.Id]);
+                const isBeingEdited = String($('#q-id').val()) === String(q.Id);
+
+                const $card = $('<div class="p-3 border rounded mb-2 bg-white d-flex justify-content-between align-items-start gap-3"></div>');
+                if (isBeingEdited) {
+                    $card.addClass('border-warning bg-warning bg-opacity-10');
+                }
+
+                const $info = $('<div class="flex-grow-1"></div>');
+                const $meta = $('<div class="mb-1 d-flex flex-wrap gap-1 align-items-center"></div>');
+                $meta.append($('<span class="badge bg-secondary"></span>').text('#' + q.Id + ' - Khối ' + q.Grade));
+                $meta.append($('<span class="badge bg-info text-dark"></span>').text(q.QuestionTypeName));
+                $meta.append($('<span class="text-muted small ms-1"></span>').text('(Đã dùng trong ' + q.UsageCount + ' đề)'));
+
+                const $stem = $('<div class="small text-dark"></div>').html(q.ContentHtml);
+                $info.append($meta).append($stem);
+
+                // Nhóm 3 nút thao tác: Xem chi tiết | Sửa | Chọn vào đề
+                const $actions = $('<div class="d-flex flex-column gap-1 flex-shrink-0" style="min-width: 118px;"></div>');
+
+                const $topRowBtns = $('<div class="d-flex gap-1"></div>');
+
+                const $btnView = $('<button type="button" class="btn btn-sm btn-outline-secondary flex-fill" title="Xem toàn bộ chi tiết & đáp án"></button>')
+                    .html('<span class="iconify" data-icon="bi:eye"></span> Xem')
+                    .on('click', function () {
+                        openQuestionDetailModal(q.Id);
+                    });
+
+                const $btnEdit = $('<button type="button" class="btn btn-sm btn-outline-warning text-dark flex-fill" title="Chỉnh sửa nội dung câu hỏi"></button>')
+                    .html('<span class="iconify" data-icon="bi:pencil-square"></span> Sửa')
+                    .on('click', function () {
+                        startEditQuestion(q.Id);
+                    });
+
+                $topRowBtns.append($btnView).append($btnEdit);
+
+                const $btnPick = $('<button type="button" class="btn btn-sm w-100"></button>')
+                    .addClass(isPicked ? 'btn-success' : 'btn-outline-primary')
+                    .text(isPicked ? 'Đã chọn' : '+ Chọn vào đề');
+
+                $btnPick.on('click', function () {
+                    if (pickedExamQuestions[q.Id]) {
+                        delete pickedExamQuestions[q.Id];
+                    } else {
+                        pickedExamQuestions[q.Id] = {
+                            id: q.Id,
+                            grade: q.Grade,
+                            typeName: q.QuestionTypeName,
+                            contentHtml: q.ContentHtml,
+                            score: 2.0
+                        };
+                    }
+                    loadBankFromServer();
+                    renderSelectedExamQuestions();
+                });
+
+                $actions.append($topRowBtns).append($btnPick);
+                $card.append($info).append($actions);
+                $list.append($card);
+            });
+        }
+
+        function renderSelectedExamQuestions() {
+            const keys = Object.keys(pickedExamQuestions);
+            $('#selected-count-badge').text(keys.length + ' câu');
+
+            const $container = $('#selected-questions-container');
+            $container.empty();
+
+            if (keys.length === 0) {
+                $container.append('<div class="text-muted text-center py-4">Hãy tích chọn câu hỏi ở tab <strong>Ngân hàng câu hỏi</strong> để đưa vào đề kiểm tra.</div>');
+                $('#exam-total-score').text('0.0');
+                return;
+            }
+
+            let totalScore = 0;
+            keys.forEach(function (qId, idx) {
+                const item = pickedExamQuestions[qId];
+                totalScore += parseFloat(item.score || 0);
+
+                const $row = $('<div class="selected-exam-question-row d-flex justify-content-between align-items-center gap-3"></div>');
+                const $left = $('<div class="flex-grow-1"></div>');
+                $left.append($('<div class="fw-bold small text-primary"></div>').text('Câu ' + (idx + 1) + ' (Mã #' + item.id + ' - ' + item.typeName + ')'));
+                $left.append($('<div class="small text-muted"></div>').html(item.contentHtml));
+
+                const $right = $('<div class="d-flex align-items-center gap-2"></div>');
+                const $scoreInput = $('<input type="number" step="0.25" min="0.25" max="10" class="form-control form-control-sm" style="width:80px;" />')
+                    .val(item.score)
+                    .on('change', function () {
+                        item.score = parseFloat($(this).val()) || 1.0;
+                        renderSelectedExamQuestions();
+                    });
+
+                const $btnRemove = $('<button type="button" class="btn btn-sm btn-outline-danger">&times;</button>')
+                    .on('click', function () {
+                        delete pickedExamQuestions[qId];
+                        renderSelectedExamQuestions();
+                        loadBankFromServer();
+                    });
+
+                $right.append('<span class="small">Điểm:</span>').append($scoreInput).append($btnRemove);
+                $row.append($left).append($right);
+                $container.append($row);
+            });
+
+            $('#exam-total-score').text(totalScore.toFixed(2));
+        }
+
+        // =====================================================================
+        // 4. GỬI LƯU CÂU HỎI (THÊM MỚI HOẶC CẬP NHẬT) & LƯU ĐỀ KIỂM TRA
+        // =====================================================================
+        $('#btn-save-question').on('click', function () {
+            const editingId = $('#q-id').val();
+            const qType = parseInt($('#q-type-selector').val(), 10);
+            const contentHtml = EditorHelper.getContent('#q-content-html');//$('#q-content-html').val();
+            const payloads = buildQuestionPayloads(qType);
+
+            $.ajax({
+                url: '@Url.Action("SaveQuestion", "TeacherExam")',
+                type: 'POST',
+                data: {
+                    __RequestVerificationToken: getAntiForgeryToken(),
+                    Id: editingId ? parseInt(editingId, 10) : null,
+                    Grade: $('#q-grade').val(),
+                    QuestionType: qType,
+                    Difficulty: $('#q-difficulty').val(),
+                    ScoringRule: $('#q-scoring-rule').val(),
+                    ContentHtml: contentHtml,
+                    OptionsJson: payloads.optionsJson,
+                    AnswerKeyJson: payloads.answerKeyJson,
+                    ExplanationHtml: Editor.getContent('#q-explanation-html')
+                },
+                success: function (res) {
+                    if (res && res.IsSuccess) {
+                        Swal.fire({
+                            icon: 'success',
+                            text: res.Message,
+                            confirmButtonText: 'OK'
+                        });
+
+                        // Nếu câu hỏi vừa sửa đang được chọn sẵn ở Tab 2, đồng bộ lại nội dung hiển thị
+                        if (editingId && pickedExamQuestions[editingId]) {
+                            pickedExamQuestions[editingId].grade = parseInt($('#q-grade').val(), 10);
+                            pickedExamQuestions[editingId].typeName = QuestionTypeLabels[qType] || '';
+                            pickedExamQuestions[editingId].contentHtml = contentHtml;
+                            renderSelectedExamQuestions();
+                        }
+
+                        resetQuestionEditorToCreateMode();
+                        loadBankFromServer();
+                    } else {
+                        Swal.fire({
+                            icon: 'error',
+                            text: (res && res.Message) ? res.Message : 'Không thể lưu câu hỏi.',
+                            confirmButtonText: 'Đóng'
+                        });
+                    }
+                }
+            });
+        });
+
+        $('#btn-cancel-edit-question').on('click', function () {
+            resetQuestionEditorToCreateMode();
+            loadBankFromServer();
+        });
+
+        $('#btn-modal-switch-to-edit').on('click', function () {
+            if (!currentModalQuestionData) return;
+            const modalEl = document.getElementById('questionDetailModal');
+            if (modalEl && window.bootstrap) {
+                bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            }
+            applyQuestionDataToEditor(currentModalQuestionData);
+            loadBankFromServer();
+        });
+
+        // Cập nhật sự kiện lưu đề kiểm tra (Hỗ trợ cả Tạo mới và Cập nhật đề cũ + Mã kỳ thi)
+        $('#btn-save-exam').on('click', function () {
+            const keys = Object.keys(pickedExamQuestions);
+            if (keys.length === 0) {
+                Swal.fire({
+                    icon: 'warning',
+                    text: 'Vui lòng chọn ít nhất 1 câu hỏi từ ngân hàng.',
+                    confirmButtonText: 'Đóng'
+                });
+                return;
+            }
+
+            const editingExamId = $('#exam-id').val();
+            const selectedList = keys.map(function (qId, idx) {
+                return {
+                    QuestionId: parseInt(qId, 10),
+                    Score: pickedExamQuestions[qId].score,
+                    OrderIndex: idx + 1
+                };
+            });
+
+            $.ajax({
+                url: '@Url.Action("SaveExam", "TeacherExam")',
+                type: 'POST',
+                data: {
+                    __RequestVerificationToken: getAntiForgeryToken(),
+                    Id: editingExamId ? parseInt(editingExamId, 10) : null,
+                    Grade: $('#exam-grade').val(),
+                    Title: $('#exam-title').val(),
+                    AccessCode: $('#exam-access-code').val(),
+                    Description: $('#exam-description').val(),
+                    DurationMinutes: $('#exam-duration').val(),
+                    MaxAttempts: $('#exam-max-attempts').val(),
+                    ShuffleQuestions: $('#exam-shuffle-q').is(':checked'),
+                    ShuffleOptions: $('#exam-shuffle-opt').is(':checked'),
+                    IsPublished: $('#exam-published').is(':checked'),
+                    SelectedQuestions: selectedList
+                },
+                success: function (res) {
+                    if (res && res.IsSuccess) {
+                        Swal.fire({
+                            icon: 'success',
+                            text: res.Message,
+                            confirmButtonText: 'OK'
+                        }).then(function () {
+                            window.location.reload();
+                        });
+                    } else {
+                        Swal.fire({
+                            icon: 'error',
+                            text: (res && res.Message) ? res.Message : 'Không thể lưu đề kiểm tra.',
+                            confirmButtonText: 'Đóng'
+                        });
+                    }
+                }
+            });
+        });
+
+        // =====================================================================
+        // 5. QUẢN LÝ KỲ KIỂM TRA (DANH SÁCH, BẬT/TẮT, MÃ THI & SỬA ĐỀ)
+        // =====================================================================
+        function loadExamsManagerList() {
+            $.getJSON('@Url.Action("FilterExams", "TeacherExam")', {
+                Grade: $('#mgr-filter-grade').val(),
+                IsPublished: $('#mgr-filter-status').val(),
+                Keyword: $('#mgr-filter-keyword').val(),
+                _t: new Date().getTime()
+            }, function (res) {
+                if (res && res.IsSuccess && Array.isArray(res.Data)) {
+                    renderExamsManagerTable(res.Data);
+                }
+            });
+        }
+
+        function renderExamsManagerTable(exams) {
+            const $tbody = $('#exam-manager-tbody').empty();
+
+            if (!exams || exams.length === 0) {
+                $tbody.append('<tr><td colspan="5" class="text-center text-muted py-4">Chưa có kỳ kiểm tra nào phù hợp.</td></tr>');
+                return;
+            }
+
+            exams.forEach(function (ex) {
+                const $tr = $('<tr></tr>');
+
+                // Cột 1: Tên kỳ kiểm tra + Khối
+                const $tdTitle = $('<td></td>');
+                $tdTitle.append($('<div class="fw-bold text-dark"></div>').text(ex.Title));
+                const $sub = $('<div class="small text-muted mt-1"></div>');
+                $sub.append($('<span class="badge bg-primary bg-opacity-10 text-primary me-2"></span>').text('Khối ' + ex.Grade));
+                $sub.append($('<span></span>').text('Tạo lúc: ' + ex.CreatedAtText + ' | Đã có ' + ex.AttemptCount + ' lượt thi'));
+                $tdTitle.append($sub);
+                $tr.append($tdTitle);
+
+                // Cột 2: Cấu trúc đề
+                const $tdStruct = $('<td class="text-center small"></td>');
+                $tdStruct.append($('<div></div>').text(ex.QuestionCount + ' câu (' + ex.TotalScore + ' đ)'));
+                $tdStruct.append($('<div class="text-muted"></div>').text(ex.DurationMinutes + ' phút • Tối đa ' + ex.MaxAttempts + ' lượt'));
+                $tr.append($tdStruct);
+
+                // Cột 3: Mã kỳ thi (Cho phép đổi nhanh ngay trên bảng)
+                const $tdCode = $('<td class="text-center"></td>');
+                if (ex.AccessCode) {
+                    $tdCode.append($('<span class="badge bg-warning text-dark font-monospace fs-6 me-1"></span>').text(ex.AccessCode));
+                } else {
+                    $tdCode.append('<span class="badge bg-light text-muted border me-1">Mở tự do</span>');
+                }
+                const $btnQuickCode = $('<button type="button" class="btn btn-sm btn-link p-0 text-decoration-none" title="Gắn hoặc đổi mã kỳ thi"><span class="iconify" data-icon="bi:key"></span> Đổi mã</button>')
+                    .on('click', function () {
+                        Swal.fire({
+                            title: 'Gắn / Đổi mã kỳ kiểm tra',
+                            text: 'Kỳ kiểm tra: "' + (ex.Title || '') + '" (Để trống nếu muốn mở tự do)',
+                            input: 'text',
+                            inputValue: ex.AccessCode || '',
+                            inputPlaceholder: 'Ví dụ: TIN6_HK1 (tối đa 50 ký tự)...',
+                            inputAttributes: {
+                                maxlength: 50,
+                                autocomplete: 'off'
+                            },
+                            showCancelButton: true,
+                            confirmButtonText: 'Lưu mã',
+                            cancelButtonText: 'Hủy',
+                            confirmButtonColor: '#0d6efd'
+                        }).then(function (result) {
+                            if (!result.isConfirmed) return;
+
+                            const newCode = (result.value || '').trim();
+
+                            $.post('@Url.Action("UpdateAccessCode", "TeacherExam")', {
+                                __RequestVerificationToken: getAntiForgeryToken(),
+                                examId: ex.Id,
+                                accessCode: newCode
+                            })
+                            .done(function (res) {
+                                Swal.fire({
+                                    icon: (res && res.IsSuccess) ? 'success' : 'error',
+                                    title: (res && res.IsSuccess) ? 'Thành công' : 'Không thành công',
+                                    text: (res && res.Message) ? res.Message : 'Đã cập nhật mã kỳ kiểm tra.',
+                                    confirmButtonText: 'Đóng'
+                                });
+
+                                if (res && res.IsSuccess) {
+                                    loadExamsManagerList();
+                                }
+                            })
+                            .fail(function () {
+                                Swal.fire({
+                                    icon: 'error',
+                                    title: 'Lỗi kết nối',
+                                    text: 'Không thể gửi yêu cầu cập nhật mã tới máy chủ. Vui lòng thử lại.',
+                                    confirmButtonText: 'Đóng'
+                                });
+                            });
+                        });
+                    });
+                $tdCode.append($('<div class="mt-1"></div>').append($btnQuickCode));
+                $tr.append($tdCode);
+
+                // Cột 4: Nút gạt Bật / Tắt kỳ kiểm tra
+                const $tdToggle = $('<td class="text-center"></td>');
+                const $switchWrap = $('<div class="form-check form-switch d-inline-flex align-items-center gap-2"></div>');
+                const $checkbox = $('<input class="form-check-input" type="checkbox" role="switch" style="cursor:pointer; width:2.5em; height:1.25em;" />')
+                    .prop('checked', ex.IsPublished);
+                const $lbl = $('<span class="small fw-bold"></span>')
+                    .addClass(ex.IsPublished ? 'text-success' : 'text-secondary')
+                    .text(ex.IsPublished ? 'Đang BẬT' : 'Đang TẮT');
+
+                $checkbox.on('change', function () {
+                    $.post('@Url.Action("ToggleExamStatus", "TeacherExam")', {
+                        __RequestVerificationToken: getAntiForgeryToken(),
+                        examId: ex.Id
+                    }, function (res) {
+                        if (!res || !res.IsSuccess) {
+                            Swal.fire({
+                                icon: 'error',
+                                text: (res && res.Message) ? res.Message : 'Không thể đổi trạng thái.',
+                                confirmButtonText: 'Đóng'
+                            });
+                        }
+                        loadExamsManagerList();
+                    });
+                });
+
+                $switchWrap.append($checkbox).append($lbl);
+                $tdToggle.append($switchWrap);
+                $tr.append($tdToggle);
+
+                // Cột 5: Nút Sửa đề & Câu hỏi (Nạp toàn bộ đề sang Tab 2)
+                const $tdActions = $('<td class="text-end"></td>');
+                const $btnEditExam = $('<button type="button" class="btn btn-sm btn-outline-primary"><span class="iconify me-1" data-icon="bi:pencil-square"></span>Sửa đề</button>')
+                    .on('click', function () {
+                        loadExamIntoBuilderForEdit(ex.Id);
+                    });
+                $tdActions.append($btnEditExam);
+                $tr.append($tdActions);
+
+                $tbody.append($tr);
+            });
+        }
+
+        function loadExamIntoBuilderForEdit(examId) {
+            $.getJSON('@Url.Action("GetExamDetail", "TeacherExam")', { id: examId }, function (res) {
+                if (!res || !res.IsSuccess || !res.Data) {
+                    Swal.fire({
+                        icon: 'error',
+                        text: (res && res.Message) ? res.Message : 'Không tải được thông tin đề thi.',
+                        confirmButtonText: 'Đóng'
+                    });
+                    return;
+                }
+
+                const d = res.Data;
+                $('#exam-id').val(d.Id);
+                $('#exam-title').val(d.Title);
+                $('#exam-access-code').val(d.AccessCode || '');
+                $('#exam-grade').val(d.Grade);
+                $('#exam-duration').val(d.DurationMinutes);
+                $('#exam-max-attempts').val(d.MaxAttempts);
+                $('#exam-description').val(d.Description || '');
+                $('#exam-shuffle-q').prop('checked', d.ShuffleQuestions);
+                $('#exam-shuffle-opt').prop('checked', d.ShuffleOptions);
+                $('#exam-published').prop('checked', d.IsPublished);
+
+                // Nạp lại danh sách câu hỏi đã chọn vào pickedExamQuestions
+                Object.keys(pickedExamQuestions).forEach(function (k) { delete pickedExamQuestions[k]; });
+                (d.Questions || []).forEach(function (q) {
+                    pickedExamQuestions[q.QuestionId] = {
+                        id: q.QuestionId,
+                        grade: q.Grade,
+                        typeName: q.QuestionTypeName,
+                        contentHtml: q.ContentHtml,
+                        score: q.Score
+                    };
+                });
+
+                renderSelectedExamQuestions();
+                loadBankFromServer();
+
+                $('#exam-builder-title').text('Chỉnh sửa Kỳ kiểm tra #' + d.Id);
+                $('#btn-cancel-edit-exam').removeClass('d-none');
+                $('#btn-save-exam span:last').text('Lưu cập nhật Đề kiểm tra');
+
+                // Tự động chuyển sang Tab 2 để giáo viên chỉnh sửa
+                const tabBtn = document.getElementById('tab-exam-builder');
+                if (tabBtn && window.bootstrap) {
+                    bootstrap.Tab.getOrCreateInstance(tabBtn).show();
+                }
+            });
+        }
+
+        $('#btn-cancel-edit-exam').on('click', function () {
+            $('#exam-id').val('');
+            $('#exam-title').val('');
+            $('#exam-access-code').val('');
+            $('#exam-description').val('');
+            Object.keys(pickedExamQuestions).forEach(function (k) { delete pickedExamQuestions[k]; });
+            renderSelectedExamQuestions();
+            loadBankFromServer();
+
+            $('#exam-builder-title').text('Thông tin chung Đề kiểm tra');
+            $('#btn-cancel-edit-exam').addClass('d-none');
+            $('#btn-save-exam span:last').text('Tạo & Xuất bản Đề kiểm tra');
+        });
+
+        $('#btn-filter-exams').on('click', loadExamsManagerList);
+        $('#tab-exam-manager').on('shown.bs.tab', loadExamsManagerList);
+
+        $(function () {
+            $('#q-type-selector').on('change', function () {
+                renderDynamicBuilder(parseInt($(this).val(), 10), null, null);
+            }).trigger('change');
+
+            $('#btn-filter-bank').on('click', loadBankFromServer);
+            loadBankFromServer();
+        });
+    })(jQuery);
+    </script>
+}

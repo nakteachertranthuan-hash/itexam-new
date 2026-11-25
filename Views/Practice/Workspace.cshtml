@@ -1,0 +1,321 @@
+﻿@model itexam_v2.Models.Entities.StudentPractice
+@using itexam_v2.Common.Enums
+@{
+    ViewBag.Title = "Thực hành: " + Model.PracticeTitle;
+    int remainingSecs = Model.EditExpiresAt.HasValue
+        ? (int)Math.Max(0, (Model.EditExpiresAt.Value - DateTime.Now).TotalSeconds)
+        : 2700;
+}
+
+<style>
+    .workspace-wrapper {
+        display: flex;
+        flex-direction: column;
+        height: calc(100vh - 64px);
+        overflow: hidden;
+    }
+
+    .workspace-toolbar {
+        background-color: #fff;
+        border-bottom: 1px solid #dee2e6;
+        padding: 10px 20px;
+        max-height: 60px;
+        height: 60px;
+    }
+
+    .workspace-body {
+        display: flex;
+        flex: 1;
+        overflow: hidden;
+        position: relative;
+    }
+
+    .workspace-instructions {
+        width: 320px;
+        background-color: #f8f9fa;
+        border-right: 1px solid #dee2e6;
+        overflow-y: auto;
+        padding: 16px;
+        transition: margin-left 0.25s ease;
+    }
+
+        .workspace-instructions.collapsed {
+            margin-left: -320px;
+        }
+
+    .workspace-iframe-container {
+        flex: 1;
+        background-color: #e9ecef;
+        position: relative;
+    }
+
+    .workspace-iframe {
+        width: 100%;
+        height: 100%;
+        border: 0;
+    }
+</style>
+<main>
+    <div class="workspace-wrapper">
+        @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "workspace-antiforgery-form", style = "display:none;" }))
+        {
+            @Html.AntiForgeryToken()
+        }
+
+        <!-- Thanh công cụ điều khiển phiên thực hành -->
+        <div class="workspace-toolbar d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <div class="d-flex align-items-center gap-2">
+                <button type="button"
+                        id="btn-toggle-guide"
+                        class="btn btn-sm btn-outline-secondary d-flex align-items-center gap-1"
+                        title="Ẩn/Hiện yêu cầu đề bài">
+                    <span class="iconify" data-icon="bi:chevron-bar-left"></span>
+                    <span class="d-none d-md-inline">Đề bài</span>
+                </button>
+                <h6 class="fw-bold mb-0 text-truncate" style="max-width: 380px;" title="@Model.PracticeTitle">
+                    @Model.PracticeTitle
+                </h6>
+                <span class="badge bg-danger d-inline-flex align-items-center gap-1" id="permission-status-badge">
+                    <span class="iconify" data-icon="bi:file-earmark-lock2"></span>
+                    <span>Đang mở quyền sửa</span>
+                </span>
+            </div>
+
+            <div class="d-flex align-items-center gap-2">
+                <div class="px-3 py-1 bg-light border rounded d-flex align-items-center gap-1 small">
+                    <span class="iconify text-danger" data-icon="bi:stopwatch"></span>
+                    <span>Thời gian mở tệp:</span>
+                    <strong id="workspace-timer" class="text-danger">45:00</strong>
+                </div>
+
+                <!-- Nút ẩn nav và guide panel -->
+                <button type="button"
+                        id="btn-expand-workspace"
+                        class="btn btn-sm btn-outline-primary d-flex align-items-center gap-1"
+                        title="Mở rộng không gian làm việc">
+                    <span class="iconify" id="expand-workspace-icon" data-icon="bi:arrows-fullscreen"></span>
+                    <span class="d-none d-lg-inline">Mở rộng không gian</span>
+                </button>
+
+                <!-- Nút mở tab mới -->
+                <a href="@Model.FileUrl"
+                   target="_blank"
+                   rel="noopener"
+                   class="btn btn-sm btn-outline-primary d-flex align-items-center gap-1"
+                   title="Mở rộng trên tab Google mới nếu màn hình nhỏ">
+                    <span class="iconify" data-icon="bi:window-plus"></span>
+                    <span class="d-none d-lg-inline">Tab mới</span>
+                </a>
+
+                <button type="button"
+                        id="btn-save-close"
+                        class="btn btn-sm btn-warning d-flex align-items-center gap-1 fw-semibold">
+                    <span class="iconify" data-icon="bi:lock"></span>
+                    <span>Tạm khóa</span>
+                </button>
+
+                <button type="button"
+                        id="btn-submit-practice"
+                        class="btn btn-sm btn-success d-flex align-items-center gap-1 fw-semibold">
+                    <span class="iconify" data-icon="bi:send"></span>
+                    <span>Nộp bài</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- Khu vực nội dung chính: Cột hướng dẫn + Khung nhúng Google Docs/Sheets -->
+        <div class="workspace-body">
+            <aside class="workspace-instructions" id="guide-panel">
+                <div class="fw-bold text-primary mb-2 d-flex align-items-center gap-1">
+                    <span class="iconify" data-icon="bi:journal-text"></span>
+                    <span>Yêu cầu thực hành</span>
+                </div>
+                <div class="small text-dark mb-3">
+                    @if (Model.Topic != null && !string.IsNullOrWhiteSpace(Model.Topic.InstructionsHtml))
+                    {
+                        @Html.Raw(Model.Topic.InstructionsHtml)
+                    }
+                    else
+                    {
+                        <p class="text-muted">Thực hiện bài thực hành theo hướng dẫn của giáo viên trên lớp.</p>
+                    }
+                </div>
+                <div class="alert alert-warning p-2 small mb-0">
+                    <strong>Lưu ý an toàn:</strong> Mọi thao tác gõ của em được Google tự động lưu. Khi làm xong, hãy bấm <strong>Hoàn thành &amp; Nộp bài</strong> để hệ thống khóa tệp chuyển sang chế độ <em>Chỉ xem (View-Only)</em>.
+                </div>
+            </aside>
+
+            <div class="workspace-iframe-container">
+                <iframe id="cloud-editor-iframe"
+                        class="workspace-iframe"
+                        src="@Model.FileUrl"
+                        allow="clipboard-read; clipboard-write">
+                </iframe>
+            </div>
+        </div>
+    </div>
+</main>
+
+@section scripts {
+    <script>
+    (function ($) {
+        const practiceId = @Model.Id;
+        const closeEndpoint = '@Url.Action("CloseSession", "Practice")';
+        const indexUrl = '@Url.Action("Index", "Practice")';
+        let remainingSeconds = @remainingSecs;
+        let isSessionClosedExplicitly = false;
+        let isWorkspaceExpanded = false;
+
+        function getAntiForgeryToken() {
+            return $('#workspace-antiforgery-form input[name="__RequestVerificationToken"]').val();
+        }
+
+        // 1. Ẩn footer của Layout để tối ưu diện tích khung soạn thảo Google Docs/Sheets
+        const footer = document.querySelector("footer");
+        if (footer) {
+            footer.style.display = "none";
+        }
+
+        // 2. Ẩn/Hiện cột hướng dẫn đề bài bên trái
+        $('#btn-toggle-guide').on('click', function () {
+            $('#guide-panel').toggleClass('collapsed');
+        });
+        // 2.1 Ẩn nav, thanh toolbar và hướng dẫn để mở rộng không gian
+        $('#btn-expand-workspace').on('click', function () {
+            // Giả sử thanh navbar có class là '.navbar' hoặc thẻ <nav>
+            const navbar = document.querySelector('.navbar') || document.querySelector('nav');
+
+            if (!isWorkspaceExpanded) {
+                // Mở rộng
+                if (navbar) navbar.style.display = 'none';
+                // Bỏ khoảng trống margin-top 70px của thẻ main
+                $('main').css('margin-top', '0');
+
+                $('#guide-panel').addClass('collapsed');
+                $('.workspace-wrapper').css('height', '100vh'); // Tăng chiều cao full màn hình
+
+                // Đổi icon và text của nút
+                $('#expand-workspace-icon').attr('data-icon', 'bi:arrows-angle-contract');
+                $(this).find('span.d-none').text('Thu nhỏ không gian');
+                isWorkspaceExpanded = true;
+            } else {
+                // Thu nhỏ về bình thường
+                if (navbar) navbar.style.display = '';
+                // Xóa style margin-top nội tuyến để thẻ main nhận lại 70px từ file CSS
+                $('main').css('margin-top', '');
+
+                $('#guide-panel').removeClass('collapsed');
+                $('.workspace-wrapper').css('height', 'calc(100vh - 64px)');
+
+                $('#expand-workspace-icon').attr('data-icon', 'bi:arrows-fullscreen');
+                $(this).find('span.d-none').text('Mở rộng không gian');
+                isWorkspaceExpanded = false;
+            }
+        });
+
+        // 3. Hàm gọi API thu hồi quyền AnyoneWriter -> AnyoneReader và bật ContentRestriction.ReadOnly
+        function closePracticeWorkspace(markSubmitted) {
+            if (isSessionClosedExplicitly) return;
+            isSessionClosedExplicitly = true;
+
+            $('#btn-save-close, #btn-submit-practice').prop('disabled', true);
+            $('#permission-status-badge')
+                .removeClass('bg-danger')
+                .addClass('bg-secondary')
+                .text('Đang thu hồi quyền sửa & khóa tệp...');
+
+            $.ajax({
+                url: closeEndpoint,
+                type: 'POST',
+                data: {
+                    __RequestVerificationToken: getAntiForgeryToken(),
+                    practiceId: practiceId,
+                    markAsSubmitted: markSubmitted
+                },
+                success: function (res) {
+                    if (res && res.IsSuccess) {
+                        window.location.href = indexUrl;
+                    } else {
+                        isSessionClosedExplicitly = false;
+                        $('#btn-save-close, #btn-submit-practice').prop('disabled', false);
+                        Swal.fire({
+                            icon: 'warning',
+                            text: (res && res.Message) ? res.Message : 'Không thể khóa tệp lúc này. Vui lòng thử lại.',
+                            confirmButtonText: 'Đóng'
+                        });
+                    }
+                },
+                error: function () {
+                    isSessionClosedExplicitly = false;
+                    $('#btn-save-close, #btn-submit-practice').prop('disabled', false);
+                    Swal.fire({
+                        icon: 'error',
+                        text: 'Lỗi kết nối mạng khi đóng phiên thực hành.',
+                        confirmButtonText: 'Đóng'
+                    });
+                }
+            });
+        }
+
+        $('#btn-save-close').on('click', function () {
+            closePracticeWorkspace(false);
+        });
+
+        $('#btn-submit-practice').on('click', function () {
+            Swal.fire({
+                icon: 'warning',
+                title: 'Xác nhận nộp bài',
+                text: 'Bạn muốn hoàn thành bài thực hành và khóa quyền chỉnh sửa tệp?',
+                showCancelButton: true,
+                confirmButtonText: 'Nộp bài',
+                cancelButtonText: 'Hủy'
+            }).then(function (result) {
+                if (result.isConfirmed) {
+                    closePracticeWorkspace(true);
+                }
+            });
+        });
+
+        // 4. Đồng hồ đếm ngược thời gian mở quyền sửa; hết giờ tự động khóa tệp về View-Only
+        function startWorkspaceTimer() {
+            function renderTime() {
+                const m = Math.floor(remainingSeconds / 60);
+                const s = remainingSeconds % 60;
+                $('#workspace-timer').text((m < 10 ? '0' + m : m) + ':' + (s < 10 ? '0' + s : s));
+            }
+
+            renderTime();
+            const timerId = setInterval(function () {
+                if (isSessionClosedExplicitly) {
+                    clearInterval(timerId);
+                    return;
+                }
+                remainingSeconds--;
+                if (remainingSeconds <= 0) {
+                    remainingSeconds = 0;
+                    renderTime();
+                    clearInterval(timerId);
+                    closePracticeWorkspace(true);
+                } else {
+                    renderTime();
+                }
+            }, 1000);
+        }
+
+        startWorkspaceTimer();
+
+        // 5. TỰ ĐỘNG THU HỒI QUYỀN KHI HỌC SINH TẮT NGANG TRÌNH DUYỆT (pagehide + sendBeacon)
+        window.addEventListener('pagehide', function () {
+            if (isSessionClosedExplicitly) return;
+
+            if (navigator.sendBeacon) {
+                const formData = new FormData();
+                formData.append('__RequestVerificationToken', getAntiForgeryToken());
+                formData.append('practiceId', String(practiceId));
+                formData.append('markAsSubmitted', 'false');
+                navigator.sendBeacon(closeEndpoint, formData);
+            }
+        });
+    })(jQuery);
+    </script>
+}

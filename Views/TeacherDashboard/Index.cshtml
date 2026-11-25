@@ -1,0 +1,1117 @@
+﻿@model itexam_v2.Models.Dashboard.TeacherDashboardViewModel
+@using itexam_v2.Common.Enums
+@{
+    ViewBag.Title = "Bàn làm việc Giáo viên - ITExam";
+}
+
+<style>
+    .dashboard-tab-btn {
+        border-radius: 10px;
+        padding: 10px 20px;
+        font-weight: 700;
+        border: 1.5px solid #dee2e6;
+        background-color: #fff;
+        color: #495057;
+        transition: all 0.2s ease;
+    }
+
+        .dashboard-tab-btn.active {
+            background-color: #0d6efd;
+            border-color: #0d6efd;
+            color: #fff;
+            box-shadow: 0 4px 12px rgba(13, 110, 253, 0.2);
+        }
+
+    .filter-toolbar {
+        background-color: #f8f9fa;
+        border: 1px solid #e9ecef;
+        border-radius: 10px;
+        padding: 14px 16px;
+        margin-bottom: 16px;
+    }
+</style>
+
+<main>
+    <div class="container-fluid py-4 px-lg-5">
+        @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "teacher-dash-token-form", style = "display:none;" }))
+        {
+            @Html.AntiForgeryToken()
+        }
+
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+            <div>
+                <h3 class="fw-bold mb-1">Bàn làm việc Giáo viên: @Model.TeacherName</h3>
+                <p class="text-muted mb-0">Quản lý học liệu theo Khối, theo dõi điểm kiểm tra theo lớp và xem bài thực hành của học sinh.</p>
+            </div>
+
+            <div class="d-flex flex-wrap gap-2">
+                <a href="@Url.Action("Manage", "Lesson")" class="btn btn-outline-primary d-flex align-items-center gap-1">
+                    <span class="iconify" data-icon="mdi:book-edit-outline" data-width="18"></span>
+                    <span>Soạn Bài giảng HTML</span>
+                </a>
+                <a href="@Url.Action("Manage", "Practice")" class="btn btn-outline-success d-flex align-items-center gap-1">
+                    <span class="iconify" data-icon="mdi:file-document-edit-outline" data-width="18"></span>
+                    <span>Quản lý Bài thực hành</span>
+                </a>
+                <a href="@Url.Action("Index", "TeacherExam")" class="btn btn-primary d-flex align-items-center gap-1">
+                    <span class="iconify" data-icon="mdi:database-plus-outline" data-width="18"></span>
+                    <span>Ngân hàng Câu hỏi &amp; Tạo Đề thi</span>
+                </a>
+            </div>
+        </div>
+
+        <!-- 4 Thẻ chỉ số thống kê học liệu -->
+        <div class="row g-3 mb-4">
+            <div class="col-sm-6 col-xl-3">
+                <div class="card border-0 shadow-sm p-3">
+                    <div class="text-muted small">BÀI GIẢNG LÝ THUYẾT</div>
+                    <div class="fs-3 fw-bold text-primary">@Model.TotalLessons bài</div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-xl-3">
+                <div class="card border-0 shadow-sm p-3">
+                    <div class="text-muted small">CHỦ ĐỀ THỰC HÀNH CLOUD</div>
+                    <div class="fs-3 fw-bold text-success">@Model.TotalPracticeTopics chủ đề</div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-xl-3">
+                <div class="card border-0 shadow-sm p-3">
+                    <div class="text-muted small">NGÂN HÀNG CÂU HỎI (5 LOẠI)</div>
+                    <div class="fs-3 fw-bold text-info">@Model.TotalQuestionsInBank câu</div>
+                </div>
+            </div>
+            <div class="col-sm-6 col-xl-3">
+                <div class="card border-0 shadow-sm p-3">
+                    <div class="text-muted small">ĐỀ KIỂM TRA ĐANG MỞ</div>
+                    <div class="fs-3 fw-bold text-warning">@Model.TotalPublishedExams đề</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ================================================================= -->
+        <!-- KHU VỰC 2 TAB VỚI 2 BUTTON CHUYỂN ĐỔI                             -->
+        <!-- ================================================================= -->
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white py-3">
+                <div class="d-flex flex-wrap gap-2" role="tablist">
+                    <button type="button"
+                            class="dashboard-tab-btn active d-inline-flex align-items-center gap-2"
+                            id="btn-tab-exams"
+                            data-target-pane="#pane-teacher-exams">
+                        <span class="iconify" data-icon="bi:clipboard-check"></span>
+                        <span>Bài kiểm tra của Học sinh</span>
+                    </button>
+
+                    <button type="button"
+                            class="dashboard-tab-btn d-inline-flex align-items-center gap-2"
+                            id="btn-tab-practices"
+                            data-target-pane="#pane-teacher-practices">
+                        <span class="iconify" data-icon="bi:google"></span>
+                        <span>Bài thực hành Google Docs / Sheets</span>
+                    </button>
+                </div>
+            </div>
+
+            <div class="card-body p-4">
+                <!-- ========================================================= -->
+                <!-- TAB 1: BÀI KIỂM TRA (CHỌN LỚP + ĐỀ + TRẠNG THÁI + RELOAD) -->
+                <!-- ========================================================= -->
+                <div id="pane-teacher-exams" class="teacher-tab-pane">
+                    <div class="filter-toolbar">
+                        <div class="row g-2 align-items-end">
+                            <div class="col-lg-3 col-md-6">
+                                <label for="exam-filter-class" class="form-label small fw-bold text-secondary mb-1">
+                                    1. Chọn Lớp học
+                                </label>
+                                <select id="exam-filter-class" class="form-select form-select-sm">
+                                    <option value="">-- Chọn lớp học --</option>
+                                    @if (Model != null && Model.Classes != null)
+                                    {
+                                        foreach (var cls in Model.Classes)
+                                        {
+                                            int gradeNumber = (int)cls.Grade;
+                                            string schoolSuffix = string.IsNullOrWhiteSpace(cls.SchoolName)
+                                                ? string.Empty
+                                                : " - " + cls.SchoolName;
+                                            string optionText = string.Format(
+                                                "Lớp {0} (Khối {1} - {2} HS){3}",
+                                                cls.ClassName,
+                                                gradeNumber,
+                                                cls.StudentCount,
+                                                schoolSuffix);
+
+                                            <option value="@cls.Id" data-grade="@gradeNumber">@optionText</option>
+                                        }
+                                    }
+                                </select>
+                            </div>
+
+                            <div class="col-lg-3 col-md-6">
+                                <label for="exam-filter-exam" class="form-label small fw-bold text-secondary mb-1">
+                                    2. Chọn Đề kiểm tra
+                                </label>
+                                <select id="exam-filter-exam" class="form-select form-select-sm" disabled>
+                                    <option value="">-- Vui lòng chọn lớp trước --</option>
+                                    @if (Model != null && Model.Exams != null)
+                                    {
+                                        foreach (var ex in Model.Exams)
+                                        {
+                                            <option value="@ex.Id" data-grade="@((int)ex.Grade)">
+                                                [Khối @((int)ex.Grade)] @ex.Title
+                                            </option>
+                                        }
+                                    }
+                                </select>
+                            </div>
+
+                            <div class="col-lg-2 col-md-4">
+                                <label for="exam-filter-status" class="form-label small fw-bold text-secondary mb-1">
+                                    3. Trạng thái
+                                </label>
+                                <select id="exam-filter-status" class="form-select form-select-sm" disabled>
+                                    <option value="all">-- Tất cả --</option>
+                                    <option value="Completed">Đã nộp</option>
+                                    <option value="Doing">Đang làm</option>
+                                    <option value="NotStarted">Chưa làm</option>
+                                </select>
+                            </div>
+
+                            <div class="col-lg-2 col-md-4">
+                                <label for="exam-filter-score" class="form-label small fw-bold text-secondary mb-1">
+                                    4. Lọc mức điểm
+                                </label>
+                                <select id="exam-filter-score" class="form-select form-select-sm" disabled>
+                                    <option value="all">-- Tất cả điểm --</option>
+                                    <option value="excellent">Giỏi (8.0 – 10)</option>
+                                    <option value="good">Khá (6.5 – 7.9)</option>
+                                    <option value="average">Đạt (5.0 – 6.4)</option>
+                                    <option value="below">Chưa đạt (&lt; 5.0)</option>
+                                </select>
+                            </div>
+
+                            <div class="col-lg-2 col-md-4 text-end">
+                                <button type="button"
+                                        id="btn-reload-exam-roster"
+                                        class="btn btn-sm btn-outline-primary w-100 d-inline-flex align-items-center justify-content-center gap-1"
+                                        title="Tải lại trạng thái làm bài và điểm số mới nhất"
+                                        disabled>
+                                    <span class="iconify" data-icon="bi:arrow-clockwise" id="icon-reload-exam"></span>
+                                    <span class="btn-reload-text">Làm mới</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div id="exam-roster-summary" class="small text-muted mt-2 pt-2 border-top">
+                            Chọn đồng thời <strong>Lớp</strong> và <strong>Đề kiểm tra</strong> để xem danh sách.
+                        </div>
+                    </div>
+
+                    <div id="exam-roster-container">
+                        <div class="text-center py-5 text-muted">
+                            <span class="iconify fs-1 d-block mb-2 text-primary opacity-50" data-icon="bi:funnel"></span>
+                            <div class="fw-semibold">Chưa chọn Lớp học và Đề kiểm tra</div>
+                            <div class="small">Vui lòng chọn lớp và bài kiểm tra ở thanh bộ lọc phía trên để tải danh sách sĩ số lớp.</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ========================================================= -->
+                <!-- TAB 2: BÀI THỰC HÀNH (CHỌN LỚP + ĐỀ + TRẠNG THÁI + RELOAD) -->
+                <!-- ========================================================= -->
+                <div id="pane-teacher-practices" class="teacher-tab-pane d-none">
+                    <div class="filter-toolbar">
+                        <div class="row g-2 align-items-end">
+                            <div class="col-lg-3 col-md-6">
+                                <label for="practice-filter-class" class="form-label small fw-bold text-secondary mb-1">
+                                    1. Chọn Lớp học
+                                </label>
+                                <select id="practice-filter-class" class="form-select form-select-sm">
+                                    <option value="">-- Chọn lớp học --</option>
+                                    @if (Model != null && Model.Classes != null)
+                                    {
+                                        foreach (var cls in Model.Classes)
+                                        {
+                                            int gradeNumber = (int)cls.Grade;
+                                            string schoolSuffix = string.IsNullOrWhiteSpace(cls.SchoolName)
+                                                ? string.Empty
+                                                : " - " + cls.SchoolName;
+                                            string optionText = string.Format(
+                                                "Lớp {0} (Khối {1} - {2} HS){3}",
+                                                cls.ClassName,
+                                                gradeNumber,
+                                                cls.StudentCount,
+                                                schoolSuffix);
+
+                                            <option value="@cls.Id" data-grade="@gradeNumber">@optionText</option>
+                                        }
+                                    }
+                                </select>
+                            </div>
+
+                            <div class="col-lg-3 col-md-6">
+                                <label for="practice-filter-topic" class="form-label small fw-bold text-secondary mb-1">
+                                    2. Chọn Bài thực hành
+                                </label>
+                                <select id="practice-filter-topic" class="form-select form-select-sm" disabled>
+                                    <option value="">-- Vui lòng chọn lớp trước --</option>
+                                    @if (Model != null && Model.PracticeTopics != null)
+                                    {
+                                        foreach (var tp in Model.PracticeTopics)
+                                        {
+                                            <option value="@tp.Id" data-grade="@((int)tp.Grade)">
+                                                [Khối @((int)tp.Grade)] @tp.Title
+                                            </option>
+                                        }
+                                    }
+                                </select>
+                            </div>
+
+                            <div class="col-lg-2 col-md-4">
+                                <label for="practice-filter-status" class="form-label small fw-bold text-secondary mb-1">
+                                    3. Lọc trạng thái
+                                </label>
+                                <select id="practice-filter-status" class="form-select form-select-sm" disabled>
+                                    <option value="all">-- Tất cả --</option>
+                                    <option value="Completed">Đã nộp</option>
+                                    <option value="Doing">Đang làm</option>
+                                    <option value="NotStarted">Chưa làm</option>
+                                </select>
+                            </div>
+
+                            <div class="col-lg-4 col-md-8">
+                                <div class="d-flex justify-content-end align-items-center gap-2">
+                                    <button type="button"
+                                            id="btn-reload-practices"
+                                            class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1"
+                                            title="Tải lại trạng thái thực hành mới nhất"
+                                            disabled>
+                                        <span class="iconify" data-icon="bi:arrow-clockwise"></span>
+                                        <span class="btn-reload-text">Làm mới</span>
+                                    </button>
+
+                                    <button type="button"
+                                            id="btn-lock-class-practices"
+                                            class="btn btn-sm btn-danger d-inline-flex align-items-center gap-1"
+                                            title="Thu bài và khóa quyền sửa các tệp đang mở của lớp đang chọn"
+                                            disabled>
+                                        <span class="iconify" data-icon="mdi:lock-check-outline" data-width="16"></span>
+                                        <span class="btn-lock-text">Thu bài &amp; Khóa tệp đang mở (<span id="open-class-practices-count"></span>)</span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="practice-roster-summary" class="small text-muted mt-2 pt-2 border-top">
+                            Chọn đồng thời <strong>Lớp</strong> và <strong>Bài thực hành</strong> để xem danh sách.
+                        </div>
+                    </div>
+
+                    <div id="practice-list-container">
+                        <div class="text-center py-5 text-muted">
+                            <span class="iconify fs-1 d-block mb-2 text-primary opacity-50" data-icon="bi:funnel"></span>
+                            <div class="fw-semibold">Chưa chọn Lớp học và Bài thực hành</div>
+                            <div class="small">Vui lòng chọn lớp và chủ đề thực hành ở thanh bộ lọc phía trên để tải danh sách sĩ số lớp.</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <!-- Modal Chấm điểm & Nhập lời nhận xét bài thực hành ngay trên Tab 2 -->
+    <div class="modal fade" id="gradePracticeModal" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content border-0 shadow">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title fw-bold d-flex align-items-center gap-2">
+                        <span class="iconify" data-icon="mdi:clipboard-check-outline" data-width="22"></span>
+                        <span>Chấm điểm Bài thực hành</span>
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <input type="hidden" id="modal-grade-practice-id" value="" />
+
+                    <div class="p-3 bg-light rounded border mb-3 small">
+                        <div>Học sinh: <strong id="modal-grade-student-name" class="text-dark"></strong></div>
+                        <div class="text-muted mt-1" id="modal-grade-practice-title"></div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="modal-grade-score-input" class="form-label small fw-bold">
+                            Điểm số (0 – 10, để trống nếu chỉ nhận xét)
+                        </label>
+                        <div class="input-group">
+                            <input type="number"
+                                   id="modal-grade-score-input"
+                                   class="form-control fw-bold text-primary fs-5"
+                                   min="0"
+                                   max="10"
+                                   step="0.25"
+                                   placeholder="Ví dụ: 9.0" />
+                            <span class="input-group-text">/ 10</span>
+                        </div>
+                    </div>
+
+                    <div class="mb-0">
+                        <label for="modal-grade-feedback-input" class="form-label small fw-bold">
+                            Lời nhận xét của Giáo viên
+                        </label>
+                        <textarea id="modal-grade-feedback-input"
+                                  class="form-control"
+                                  rows="4"
+                                  maxlength="1000"
+                                  placeholder="Nhập nhận xét chi tiết cho học sinh..."></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Hủy</button>
+                    <button type="button" id="btn-submit-modal-practice-grade" class="btn btn-primary fw-bold px-4">
+                        Lưu điểm &amp; Nhận xét
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+</main>
+@section scripts {
+    <script>
+    (function ($) {
+        const examResultDetailBaseUrl = '@Url.Action("Result", "Exam")';
+        const practiceReviewBaseUrl = '@Url.Action("Review", "Practice")';
+        const currentDashboardUrl = '@Url.Action("Index", "TeacherDashboard")';
+        let currentExamScoreSort = 'none';
+
+        // Lưu trữ danh sách sĩ số lớp vừa tải về để lọc nhanh theo Trạng thái (Đã nộp / Đang làm / Chưa làm)
+        let currentExamRosterData = [];
+        let lastExamUpdatedTime = '';
+
+        let currentPracticeRosterData = [];
+        let lastPracticeUpdatedTime = '';
+
+        const allExamOptions = [];
+        $('#exam-filter-exam option').each(function () {
+            if ($(this).val()) {
+                allExamOptions.push({
+                    id: $(this).val(),
+                    grade: String($(this).data('grade')),
+                    text: $(this).text().trim()
+                });
+            }
+        });
+
+        const allTopicOptions = [];
+        $('#practice-filter-topic option').each(function () {
+            if ($(this).val()) {
+                allTopicOptions.push({
+                    id: $(this).val(),
+                    grade: String($(this).data('grade')),
+                    text: $(this).text().trim()
+                });
+            }
+        });
+
+        // =====================================================================
+        // 1. CHUYỂN ĐỔI GIỮA 2 TAB BẰNG 2 BUTTON
+        // =====================================================================
+        $('.dashboard-tab-btn').on('click', function () {
+            $('.dashboard-tab-btn').removeClass('active');
+            $(this).addClass('active');
+
+            const targetPane = $(this).data('target-pane');
+            $('.teacher-tab-pane').addClass('d-none');
+            $(targetPane).removeClass('d-none');
+        });
+
+        // =====================================================================
+        // 2. TAB 1: CHỌN LỚP + CHỌN ĐỀ KIỂM TRA + LỌC TRẠNG THÁI + RELOAD
+        // =====================================================================
+        $('#exam-filter-class').on('change', function () {
+            const selectedClassId = $(this).val();
+            const selectedGrade = String($(this).find(':selected').data('grade') || '');
+            const $examSelect = $('#exam-filter-exam');
+
+            $examSelect.empty();
+
+            if (!selectedClassId) {
+                $examSelect.append('<option value="">-- Vui lòng chọn lớp trước --</option>');
+                $examSelect.prop('disabled', true);
+                resetExamRosterPrompt();
+                return;
+            }
+
+            const matchingExams = allExamOptions.filter(function (ex) {
+                return ex.grade === selectedGrade;
+            });
+
+            $examSelect.prop('disabled', false);
+            $examSelect.append('<option value="">-- Chọn đề kiểm tra (Khối ' + selectedGrade + ') --</option>');
+
+            matchingExams.forEach(function (ex) {
+                $examSelect.append($('<option></option>').val(ex.id).text(ex.text));
+            });
+
+            resetExamRosterPrompt();
+        });
+
+        $('#exam-filter-exam').on('change', function () {
+            const classId = $('#exam-filter-class').val();
+            const examId = $(this).val();
+
+            if (!classId || !examId) {
+                resetExamRosterPrompt();
+                return;
+            }
+
+            currentExamScoreSort = 'none';
+            $('#exam-filter-status').prop('disabled', false).val('all');
+            $('#exam-filter-score').prop('disabled', false).val('all');
+            $('#btn-reload-exam-roster').prop('disabled', false);
+            loadClassExamRoster(classId, examId);
+        });
+
+        // Lắng nghe thay đổi ở cả bộ lọc Trạng thái và bộ lọc Mức điểm
+        $('#exam-filter-status, #exam-filter-score').on('change', function () {
+            if (currentExamRosterData.length > 0) {
+                renderClassExamRosterTable(currentExamRosterData);
+            }
+        });
+
+        $('#btn-reload-exam-roster').on('click', function () {
+            const classId = $('#exam-filter-class').val();
+            const examId = $('#exam-filter-exam').val();
+            if (!classId || !examId) return;
+            loadClassExamRoster(classId, examId);
+        });
+
+        function resetExamRosterPrompt() {
+            currentExamRosterData = [];
+            lastExamUpdatedTime = '';
+            currentExamScoreSort = 'none';
+            $('#exam-filter-status').prop('disabled', true).val('all');
+            $('#exam-filter-score').prop('disabled', true).val('all');
+            $('#btn-reload-exam-roster').prop('disabled', true);
+            $('#exam-roster-summary').html('Chọn đồng thời <strong>Lớp</strong> và <strong>Đề kiểm tra</strong> để xem danh sách.');
+            $('#exam-roster-container').html(
+                '<div class="text-center py-5 text-muted">' +
+                '<span class="iconify fs-1 d-block mb-2 text-primary opacity-50" data-icon="bi:funnel"></span>' +
+                '<div class="fw-semibold">Chưa chọn đủ Lớp học và Đề kiểm tra</div>' +
+                '<div class="small">Vui lòng chọn đề kiểm tra tương ứng ở ô bên cạnh để tải dữ liệu từ hệ thống.</div>' +
+                '</div>'
+            );
+        }
+
+        function matchScoreFilter(item, scoreFilter) {
+            if (scoreFilter === 'all') return true;
+            // Chỉ những học sinh đã nộp và có điểm số mới khớp các bộ lọc khoảng điểm
+            if (item.StatusCode !== 'Completed' || item.TotalScore === null || item.TotalScore === undefined) {
+                return false;
+            }
+
+            const score = parseFloat(item.TotalScore);
+            if (scoreFilter === 'excellent') return score >= 8.0;
+            if (scoreFilter === 'good') return score >= 6.5 && score < 8.0;
+            if (scoreFilter === 'average') return score >= 5.0 && score < 6.5;
+            if (scoreFilter === 'below') return score < 5.0;
+            return true;
+        }
+
+        function loadClassExamRoster(classId, examId) {
+            const $reloadBtn = $('#btn-reload-exam-roster');
+            $reloadBtn.prop('disabled', true);
+            $reloadBtn.find('.btn-reload-text').text('Đang tải...');
+
+            $('#exam-roster-container').html(
+                '<div class="text-center py-5 text-muted">' +
+                '<div class="spinner-border text-primary mb-2" role="status"></div>' +
+                '<div>Đang tải danh sách học sinh và kết quả thi...</div>' +
+                '</div>'
+            );
+
+            $.getJSON('@Url.Action("GetClassExamResults", "TeacherDashboard")', {
+                classId: classId,
+                examId: examId,
+                _t: new Date().getTime()
+            })
+            .done(function (res) {
+                if (!res || !res.IsSuccess || !Array.isArray(res.Data)) {
+                    currentExamRosterData = [];
+                    $('#exam-roster-container').html(
+                        '<div class="alert alert-danger mb-0">' +
+                        ((res && res.Message) ? res.Message : 'Không thể tải dữ liệu bài kiểm tra.') +
+                        '</div>'
+                    );
+                    return;
+                }
+
+                currentExamRosterData = res.Data;
+                lastExamUpdatedTime = new Date().toTimeString().split(' ')[0];
+                renderClassExamRosterTable(currentExamRosterData);
+            })
+            .fail(function () {
+                currentExamRosterData = [];
+                $('#exam-roster-container').html(
+                    '<div class="alert alert-danger mb-0">Lỗi kết nối máy chủ khi tải lại dữ liệu. Vui lòng thử lại.</div>'
+                );
+            })
+            .always(function () {
+                $reloadBtn.prop('disabled', false);
+                $reloadBtn.find('.btn-reload-text').text('Làm mới');
+            });
+        }
+
+        function renderClassExamRosterTable(fullRoster) {
+            const $container = $('#exam-roster-container').empty();
+
+            if (!fullRoster || fullRoster.length === 0) {
+                $('#exam-roster-summary').text('Lớp này hiện chưa có học sinh nào.');
+                $container.append('<div class="text-center py-4 text-muted">Lớp học này chưa có tài khoản học sinh nào.</div>');
+                return;
+            }
+
+            // 1. Thống kê tổng quan trên sĩ số cả lớp
+            const totalStudents = fullRoster.length;
+            const completedCount = fullRoster.filter(function (x) { return x.StatusCode === 'Completed'; }).length;
+            const doingCount = fullRoster.filter(function (x) { return x.StatusCode === 'Doing'; }).length;
+            const notStartedCount = fullRoster.filter(function (x) { return x.StatusCode === 'NotStarted'; }).length;
+
+            $('#exam-roster-summary').html(
+                '<span class="badge bg-success me-1">Đã nộp: ' + completedCount + '/' + totalStudents + '</span>' +
+                '<span class="badge bg-warning text-dark me-1">Đang làm: ' + doingCount + '</span>' +
+                '<span class="badge bg-secondary me-2">Chưa làm: ' + notStartedCount + '</span>' +
+                (lastExamUpdatedTime ? '<span class="text-muted small">• Cập nhật lúc: ' + lastExamUpdatedTime + '</span>' : '')
+            );
+
+            // 2. Lọc đồng thời theo Trạng thái và Mức điểm
+            const selectedStatusFilter = $('#exam-filter-status').val() || 'all';
+            const selectedScoreFilter = $('#exam-filter-score').val() || 'all';
+
+            let processedRoster = fullRoster.filter(function (item) {
+                const statusOk = (selectedStatusFilter === 'all' || item.StatusCode === selectedStatusFilter);
+                const scoreOk = matchScoreFilter(item, selectedScoreFilter);
+                return statusOk && scoreOk;
+            });
+
+            // 3. Sắp xếp theo cột Điểm số (Đẩy người chưa có điểm xuống cuối danh sách)
+            if (currentExamScoreSort !== 'none') {
+                processedRoster = processedRoster.slice().sort(function (a, b) {
+                    const aHasScore = (a.StatusCode === 'Completed' && a.TotalScore !== null && a.TotalScore !== undefined);
+                    const bHasScore = (b.StatusCode === 'Completed' && b.TotalScore !== null && b.TotalScore !== undefined);
+
+                    if (!aHasScore && !bHasScore) return 0;
+                    if (!aHasScore) return 1;
+                    if (!bHasScore) return -1;
+
+                    const diff = parseFloat(a.TotalScore) - parseFloat(b.TotalScore);
+                    return currentExamScoreSort === 'asc' ? diff : -diff;
+                });
+            }
+
+            if (processedRoster.length === 0) {
+                $container.append('<div class="text-center py-4 text-muted">Không có học sinh nào khớp với điều kiện lọc hiện tại.</div>');
+                return;
+            }
+
+            // Nhãn hiển thị hướng sắp xếp trên tiêu đề cột Điểm số
+            let sortArrow = '⇅';
+            let sortBadgeClass = 'text-muted';
+            if (currentExamScoreSort === 'desc') {
+                sortArrow = '▼';// Cao → Thấp';
+                sortBadgeClass = 'text-primary';
+            } else if (currentExamScoreSort === 'asc') {
+                sortArrow = '▲';// Thấp → Cao';
+                sortBadgeClass = 'text-primary';
+            }
+
+            const $responsive = $('<div class="table-responsive"></div>');
+            const $table = $('<table class="table align-middle table-hover mb-0"></table>');
+            const $thead = $(
+                '<thead class="table-light">' +
+                '<tr>' +
+                '<th style="width: 60px;">STT</th>' +
+                '<th>Học sinh</th>' +
+                '<th class="text-center">Trạng thái</th>' +
+                '<th class="text-center" style="cursor:pointer; user-select:none;" id="th-sort-exam-score" title="Bấm để sắp xếp theo điểm số">' +
+                'Điểm số <span class="small ms-1 ' + sortBadgeClass + '">' + sortArrow + '</span>' +
+                '</th>' +
+                '<th class="text-end">Xem bài</th>' +
+                '</tr>' +
+                '</thead>'
+            );
+
+            $thead.find('#th-sort-exam-score').on('click', function () {
+                if (currentExamScoreSort === 'none') currentExamScoreSort = 'desc';
+                else if (currentExamScoreSort === 'desc') currentExamScoreSort = 'asc';
+                else currentExamScoreSort = 'none';
+
+                renderClassExamRosterTable(currentExamRosterData);
+            });
+
+            $table.append($thead);
+            const $tbody = $('<tbody></tbody>');
+
+            processedRoster.forEach(function (item, index) {
+                const $tr = $('<tr></tr>');
+
+                $tr.append($('<td class="text-muted fw-semibold"></td>').text(index + 1));
+
+                const $tdStudent = $('<td></td>');
+                $tdStudent.append($('<div class="fw-semibold"></div>').text(item.StudentName));
+                const $subLine = $('<div class="d-flex align-items-center gap-2 mt-1"></div>');
+                $subLine.append($('<span class="badge bg-light text-dark border"></span>').text(item.ClassName));
+                $subLine.append($('<span class="text-muted small"></span>').text(item.Username));
+                $tdStudent.append($subLine);
+                $tr.append($tdStudent);
+
+                const $tdStatus = $('<td class="text-center"></td>');
+                if (item.StatusCode === 'Completed') {
+                    $tdStatus.append('<span class="badge bg-success">Đã nộp</span>');
+                    if (item.IsCurrentlyRetaking) {
+                        $tdStatus.append(' <span class="badge bg-warning text-dark">Đang thi lại</span>');
+                    }
+                    $tdStatus.append($('<div class="text-muted mt-1" style="font-size:0.75rem;"></div>').text(item.SubmitTimeText));
+                } else if (item.StatusCode === 'Doing') {
+                    $tdStatus.append('<span class="badge bg-warning text-dark">Đang làm</span>');
+                } else {
+                    $tdStatus.append('<span class="badge bg-secondary">Chưa làm</span>');
+                }
+                $tr.append($tdStatus);
+
+                const $tdScore = $('<td class="text-center"></td>');
+                if (item.StatusCode === 'Completed' && item.TotalScore !== null && item.TotalScore !== undefined) {
+                    $tdScore.append($('<span class="fw-bold text-primary fs-5"></span>').text(item.TotalScore));
+                } else {
+                    $tdScore.append('<span class="text-muted">--</span>');
+                }
+                $tr.append($tdScore);
+
+                const $tdAction = $('<td class="text-end"></td>');
+                if (item.StatusCode === 'Completed' && item.AttemptId) {
+                    const detailHref = examResultDetailBaseUrl + '/' + encodeURIComponent(item.AttemptId) +
+                        '?returnUrl=' + encodeURIComponent(currentDashboardUrl);
+                    const $btnDetail = $('<a class="btn btn-sm btn-outline-secondary rounded-pill px-3"></a>')
+                        .attr('href', detailHref)
+                        .attr('target', '_blank')
+                        .text('Chi tiết');
+                    $tdAction.append($btnDetail);
+                } else {
+                    $tdAction.append('<span class="text-muted small">-</span>');
+                }
+                $tr.append($tdAction);
+
+                $tbody.append($tr);
+            });
+
+            $table.append($tbody);
+            $responsive.append($table);
+            $container.append($responsive);
+        }
+
+        // =====================================================================
+        // 3. TAB 2: CHỌN LỚP + BÀI THỰC HÀNH + LỌC TRẠNG THÁI + RELOAD
+        // =====================================================================
+        $('#practice-filter-class').on('change', function () {
+            const selectedClassId = $(this).val();
+            const selectedGrade = String($(this).find(':selected').data('grade') || '');
+            const $topicSelect = $('#practice-filter-topic');
+
+            $topicSelect.empty();
+
+            if (!selectedClassId) {
+                $topicSelect.append('<option value="">-- Vui lòng chọn lớp trước --</option>');
+                $topicSelect.prop('disabled', true);
+                resetPracticeRosterPrompt();
+                return;
+            }
+
+            const matchingTopics = allTopicOptions.filter(function (tp) {
+                return tp.grade === selectedGrade;
+            });
+
+            $topicSelect.prop('disabled', false);
+            $topicSelect.append('<option value="">-- Chọn bài thực hành (Khối ' + selectedGrade + ') --</option>');
+
+            matchingTopics.forEach(function (tp) {
+                $topicSelect.append($('<option></option>').val(tp.id).text(tp.text));
+            });
+
+            resetPracticeRosterPrompt();
+        });
+
+        $('#practice-filter-topic').on('change', function () {
+            const classId = $('#practice-filter-class').val();
+            const topicId = $(this).val();
+
+            if (!classId || !topicId) {
+                resetPracticeRosterPrompt();
+                return;
+            }
+
+            $('#practice-filter-status').prop('disabled', false).val('all');
+            $('#btn-reload-practices').prop('disabled', false);
+            loadClassPracticeRoster(classId, topicId);
+        });
+
+        $('#practice-filter-status').on('change', function () {
+            if (currentPracticeRosterData.length > 0) {
+                renderClassPracticeRosterTable(currentPracticeRosterData);
+            }
+        });
+
+        $('#btn-reload-practices').on('click', function () {
+            const classId = $('#practice-filter-class').val();
+            const topicId = $('#practice-filter-topic').val();
+            if (!classId || !topicId) return;
+            loadClassPracticeRoster(classId, topicId);
+        });
+
+        function resetPracticeRosterPrompt() {
+            currentPracticeRosterData = [];
+            lastPracticeUpdatedTime = '';
+            $('#practice-filter-status').prop('disabled', true).val('all');
+            $('#btn-reload-practices').prop('disabled', true);
+            $('#btn-lock-class-practices').prop('disabled', true);
+            $('#open-class-practices-count').text('0');
+            $('#practice-roster-summary').html('Chọn đồng thời <strong>Lớp</strong> và <strong>Bài thực hành</strong> để xem danh sách.');
+            $('#practice-list-container').html(
+                '<div class="text-center py-5 text-muted">' +
+                '<span class="iconify fs-1 d-block mb-2 text-primary opacity-50" data-icon="bi:funnel"></span>' +
+                '<div class="fw-semibold">Chưa chọn đủ Lớp học và Bài thực hành</div>' +
+                '<div class="small">Vui lòng chọn bài thực hành tương ứng ở ô bên cạnh để tải dữ liệu từ hệ thống.</div>' +
+                '</div>'
+            );
+        }
+
+        function loadClassPracticeRoster(classId, topicId) {
+            const $reloadBtn = $('#btn-reload-practices');
+            $reloadBtn.prop('disabled', true);
+            $reloadBtn.find('.btn-reload-text').text('Đang tải...');
+
+            $('#practice-list-container').html(
+                '<div class="text-center py-5 text-muted">' +
+                '<div class="spinner-border text-primary mb-2" role="status"></div>' +
+                '<div>Đang tải danh sách học sinh và bài thực hành...</div>' +
+                '</div>'
+            );
+
+            $.getJSON('@Url.Action("FilterPractices", "TeacherDashboard")', {
+                classId: classId,
+                topicId: topicId,
+                _t: new Date().getTime()
+            })
+            .done(function (res) {
+                if (!res || !res.IsSuccess || !Array.isArray(res.Data)) {
+                    currentPracticeRosterData = [];
+                    $('#practice-list-container').html(
+                        '<div class="alert alert-danger mb-0">' +
+                        ((res && res.Message) ? res.Message : 'Không tải được danh sách bài thực hành.') +
+                        '</div>'
+                    );
+                    return;
+                }
+
+                currentPracticeRosterData = res.Data;
+                lastPracticeUpdatedTime = new Date().toTimeString().split(' ')[0];
+                renderClassPracticeRosterTable(currentPracticeRosterData);
+            })
+            .fail(function () {
+                currentPracticeRosterData = [];
+                $('#practice-list-container').html(
+                    '<div class="alert alert-danger mb-0">Lỗi kết nối máy chủ khi tải dữ liệu thực hành. Vui lòng thử lại.</div>'
+                );
+            })
+            .always(function () {
+                $reloadBtn.prop('disabled', false);
+                $reloadBtn.find('.btn-reload-text').text('Làm mới');
+            });
+        }
+
+        function renderClassPracticeRosterTable(fullRoster) {
+            const $container = $('#practice-list-container').empty();
+
+            if (!fullRoster || fullRoster.length === 0) {
+                $('#practice-roster-summary').text('Lớp này hiện chưa có học sinh nào.');
+                $container.append('<div class="text-center py-4 text-muted">Lớp học này chưa có tài khoản học sinh nào.</div>');
+                return;
+            }
+
+            const totalStudents = fullRoster.length;
+            const completedCount = fullRoster.filter(function (x) { return x.StatusCode === 'Completed'; }).length;
+            const doingCount = fullRoster.filter(function (x) { return x.StatusCode === 'Doing'; }).length;
+            const notStartedCount = fullRoster.filter(function (x) { return x.StatusCode === 'NotStarted'; }).length;
+
+            const openEditableCount = fullRoster.filter(function (x) {
+                return x.PracticeId && x.PracticeId > 0 && x.AccessMode === 1;
+            }).length;
+
+            $('#open-class-practices-count').text(openEditableCount);
+            $('#btn-lock-class-practices').prop('disabled', false);
+
+            $('#practice-roster-summary').html(
+                '<span class="badge bg-success me-1">Đã nộp: ' + completedCount + '/' + totalStudents + '</span>' +
+                '<span class="badge bg-warning text-dark me-1">Đang làm: ' + doingCount + '</span>' +
+                '<span class="badge bg-secondary me-2">Chưa làm: ' + notStartedCount + '</span>' +
+                (lastPracticeUpdatedTime ? '<span class="text-muted small">• Cập nhật lúc: ' + lastPracticeUpdatedTime + '</span>' : '')
+            );
+
+            const selectedStatusFilter = $('#practice-filter-status').val() || 'all';
+            const filteredRoster = fullRoster.filter(function (item) {
+                return selectedStatusFilter === 'all' || item.StatusCode === selectedStatusFilter;
+            });
+
+            if (filteredRoster.length === 0) {
+                $container.append('<div class="text-center py-4 text-muted">Không có học sinh nào thuộc trạng thái đang lọc.</div>');
+                return;
+            }
+
+            const $responsive = $('<div class="table-responsive"></div>');
+            const $table = $('<table class="table align-middle table-hover mb-0"></table>');
+            $table.append(
+                '<thead class="table-light">' +
+                '<tr>' +
+                '<th style="width: 55px;">STT</th>' +
+                '<th>Học sinh</th>' +
+                '<th class="text-center">Trạng thái</th>' +
+                '<th class="text-center">Quyền tệp</th>' +
+                '<th class="text-center">Điểm số</th>' +
+                '<th class="text-end">Chấm / Xem bài</th>' +
+                '</tr>' +
+                '</thead>'
+            );
+
+            const $tbody = $('<tbody></tbody>');
+
+            filteredRoster.forEach(function (pr, index) {
+                const $tr = $('<tr></tr>');
+
+                $tr.append($('<td class="text-muted fw-semibold"></td>').text(index + 1));
+
+                // Cột Học sinh + lời nhận xét tóm tắt nếu có
+                const $tdStudent = $('<td></td>');
+                $tdStudent.append($('<div class="fw-semibold"></div>').text(pr.StudentName));
+                const $subLine = $('<div class="d-flex align-items-center gap-2 mt-1"></div>');
+                $subLine.append($('<span class="badge bg-light text-dark border"></span>').text(pr.ClassName));
+                $subLine.append($('<span class="text-muted small"></span>').text(pr.Username));
+                $tdStudent.append($subLine);
+
+                if (pr.TeacherFeedback) {
+                    $tdStudent.append(
+                        $('<div class="small text-primary mt-1 fst-italic"></div>')
+                            .text('Nhận xét: "' + pr.TeacherFeedback + '"')
+                    );
+                }
+                $tr.append($tdStudent);
+
+                // Cột Trạng thái
+                const $tdStatus = $('<td class="text-center"></td>');
+                if (pr.StatusCode === 'Completed') {
+                    const isGraded = (pr.Status === @((int)PracticeStatus.Graded));
+                    $tdStatus.append(isGraded
+                        ? '<span class="badge bg-primary">GV đã nhận xét</span>'
+                        : '<span class="badge bg-success">Đã nộp</span>');
+                    $tdStatus.append($('<div class="text-muted mt-1" style="font-size:0.75rem;"></div>').text(pr.UpdatedTimeText));
+                } else if (pr.StatusCode === 'Doing') {
+                    $tdStatus.append('<span class="badge bg-warning text-dark">Đang làm</span>');
+                    $tdStatus.append($('<div class="text-muted mt-1" style="font-size:0.75rem;"></div>').text(pr.UpdatedTimeText));
+                } else {
+                    $tdStatus.append('<span class="badge bg-secondary">Chưa làm</span>');
+                }
+                $tr.append($tdStatus);
+
+                // Cột Quyền tệp
+                const $tdPerm = $('<td class="text-center"></td>');
+                if (pr.StatusCode === 'NotStarted') {
+                    $tdPerm.append('<span class="text-muted">--</span>');
+                } else if (pr.AccessMode === 1) {
+                    $tdPerm.append('<span class="badge bg-danger">Đang mở sửa</span>');
+                } else {
+                    $tdPerm.append('<span class="badge bg-light text-dark border">View-Only</span>');
+                }
+                $tr.append($tdPerm);
+
+                // Cột Điểm số
+                const $tdScore = $('<td class="text-center"></td>');
+                if (pr.Score !== null && pr.Score !== undefined) {
+                    $tdScore.append($('<span class="fw-bold text-primary fs-5"></span>').text(pr.Score));
+                } else {
+                    $tdScore.append('<span class="text-muted">--</span>');
+                }
+                $tr.append($tdScore);
+
+                // Cột Chấm điểm & Xem bài
+                const $tdAction = $('<td class="text-end"></td>');
+                if (pr.PracticeId && pr.PracticeId > 0) {
+                    const $btnGroup = $('<div class="d-inline-flex gap-1"></div>');
+
+                    const $btnGrade = $('<button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3"></button>')
+                        .text('Chấm điểm')
+                        .on('click', function () {
+                            $('#modal-grade-practice-id').val(pr.PracticeId);
+                            $('#modal-grade-student-name').text(pr.StudentName + ' (' + pr.ClassName + ')');
+                            $('#modal-grade-practice-title').text(pr.PracticeTitle);
+                            $('#modal-grade-score-input').val(pr.Score !== null && pr.Score !== undefined ? pr.Score : '');
+                            $('#modal-grade-feedback-input').val(pr.TeacherFeedback || '');
+
+                            const modalEl = document.getElementById('gradePracticeModal');
+                            if (modalEl && window.bootstrap) {
+                                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                            }
+                        });
+
+                    const reviewHref = practiceReviewBaseUrl + '/' + encodeURIComponent(pr.PracticeId) +
+                        '?returnUrl=' + encodeURIComponent(currentDashboardUrl);
+                    const $btnReview = $('<a class="btn btn-sm btn-outline-primary rounded-pill px-3"></a>')
+                        .attr('href', reviewHref)
+                        .attr('target', '_blank')
+                        .text('Xem bài');
+
+                    $btnGroup.append($btnGrade).append($btnReview);
+                    $tdAction.append($btnGroup);
+                } else {
+                    $tdAction.append('<span class="text-muted small">-</span>');
+                }
+                $tr.append($tdAction);
+
+                $tbody.append($tr);
+            });
+
+            $table.append($tbody);
+            $responsive.append($table);
+            $container.append($responsive);
+        }
+
+        // Xử lý lưu điểm & lời nhận xét từ Modal trên Tab 2
+        $('#btn-submit-modal-practice-grade').on('click', function () {
+            const $btn = $(this);
+            const practiceId = parseInt($('#modal-grade-practice-id').val(), 10);
+            const scoreVal = $('#modal-grade-score-input').val();
+            const feedbackVal = $('#modal-grade-feedback-input').val();
+            const token = $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val();
+
+            if (!practiceId) return;
+
+            $btn.prop('disabled', true).text('Đang lưu...');
+
+            $.ajax({
+                url: '@Url.Action("GradePractice", "Practice")',
+                type: 'POST',
+                data: {
+                    __RequestVerificationToken: token,
+                    practiceId: practiceId,
+                    score: scoreVal,
+                    teacherFeedback: feedbackVal
+                }
+            })
+            .done(function (res) {
+                if (res && res.IsSuccess) {
+                    const modalEl = document.getElementById('gradePracticeModal');
+                    if (modalEl && window.bootstrap) {
+                        bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                    }
+
+                    // Cập nhật trực tiếp bản ghi trong bộ nhớ hiện tại và vẽ lại bảng
+                    const targetItem = currentPracticeRosterData.find(function (x) { return x.PracticeId === practiceId; });
+                    if (targetItem && res.Data) {
+                        targetItem.Score = res.Data.Score;
+                        targetItem.TeacherFeedback = res.Data.TeacherFeedback;
+                        targetItem.Status = @((int)PracticeStatus.Graded);
+                        targetItem.StatusCode = 'Completed';
+                    }
+                    renderClassPracticeRosterTable(currentPracticeRosterData);
+
+                    Swal.fire({
+                        icon: 'success',
+                        text: res.Message,
+                        timer: 1500,
+                        showConfirmButton: false
+                    });
+                } else {
+                    Swal.fire({
+                        icon: 'error',
+                        text: (res && res.Message) ? res.Message : 'Không thể lưu điểm.',
+                        confirmButtonText: 'Đóng'
+                    });
+                }
+            })
+            .fail(function () {
+                Swal.fire({
+                    icon: 'error',
+                    text: 'Lỗi kết nối máy chủ khi lưu điểm.',
+                    confirmButtonText: 'Đóng'
+                });
+            })
+            .always(function () {
+                $btn.prop('disabled', false).text('Lưu điểm & Nhận xét');
+            });
+        });
+
+        // =====================================================================
+        // 4. THU BÀI & KHÓA CÁC TỆP ĐANG MỞ CỦA LỚP & BÀI THỰC HÀNH ĐANG CHỌN
+        // =====================================================================
+        $('#btn-lock-class-practices').on('click', function () {
+            const classId = $('#practice-filter-class').val();
+            const topicId = $('#practice-filter-topic').val();
+
+            if (!classId || !topicId) {
+                Swal.fire({
+                    icon: 'info',
+                    text: 'Vui lòng chọn đầy đủ Lớp học và Bài thực hành trước khi khóa tệp.',
+                    confirmButtonText: 'Đóng'
+                });
+                return;
+            }
+
+            const classNameText = $('#practice-filter-class option:selected').text().trim();
+            const topicTitleText = $('#practice-filter-topic option:selected').text().trim();
+            const $btn = $(this);
+            const originalHtml = $btn.html();
+
+            Swal.fire({
+                icon: 'warning',
+                title: 'Xác nhận thu bài & khóa tệp',
+                text: 'Thu hồi quyền chỉnh sửa và chuyển toàn bộ tệp đang mở của "' + classNameText + '" đối với bài "' + topicTitleText + '" về chế độ Chỉ xem (View-Only)?',
+                showCancelButton: true,
+                confirmButtonText: 'Thu bài & Khóa ngay',
+                cancelButtonText: 'Hủy',
+                confirmButtonColor: '#dc3545'
+            }).then(function (confirmResult) {
+                if (!confirmResult.isConfirmed) {
+                    return;
+                }
+
+                $btn.prop('disabled', true).find('.btn-lock-text').text('Đang khóa tệp...');
+                const token = $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val();
+
+                $.ajax({
+                    url: '@Url.Action("LockAllOpenPractices", "TeacherDashboard")',
+                    type: 'POST',
+                    data: {
+                        __RequestVerificationToken: token,
+                        classId: classId,
+                        topicId: topicId
+                    }
+                })
+                .done(function (res) {
+                    Swal.fire({
+                        icon: (res && res.IsSuccess) ? 'success' : 'error',
+                        text: (res && res.Message) ? res.Message : 'Đã xử lý xong.',
+                        confirmButtonText: 'OK'
+                    });
+
+                    // Tải lại ngay danh sách của lớp & bài thực hành hiện tại mà không cần reload cả trang
+                    loadClassPracticeRoster(classId, topicId);
+                })
+                .fail(function () {
+                    Swal.fire({
+                        icon: 'error',
+                        text: 'Lỗi kết nối máy chủ khi khóa tệp thực hành.',
+                        confirmButtonText: 'Đóng'
+                    });
+                })
+                .always(function () {
+                    $btn.prop('disabled', false).html(originalHtml);
+                });
+            });
+        });
+    })(jQuery);
+    </script>
+}

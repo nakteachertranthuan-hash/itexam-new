@@ -1,0 +1,174 @@
+﻿using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
+using System.Web.Mvc;
+using itexam_v2.Common.Enums;
+
+namespace itexam_v2.Models.Teacher
+{
+    /// <summary>
+    /// Điều kiện lọc danh sách câu hỏi trên SQL Server.
+    /// </summary>
+    public class QuestionFilterInputModel
+    {
+        public GradeLevel? Grade { get; set; }
+        public QuestionType? QuestionType { get; set; }
+        public QuestionDifficulty? Difficulty { get; set; }
+        public string Keyword { get; set; }
+    }
+
+    /// <summary>
+    /// Dữ liệu hiển thị một câu hỏi trong danh sách Ngân hàng câu hỏi của Giáo viên.
+    /// </summary>
+    public class QuestionBankListItemViewModel
+    {
+        public int Id { get; set; }
+        public GradeLevel Grade { get; set; }
+        public QuestionType QuestionType { get; set; }
+        public string QuestionTypeName { get; set; }
+        public QuestionDifficulty Difficulty { get; set; }
+        public QuestionScoringRule ScoringRule { get; set; }
+        public string ContentHtml { get; set; }
+        public int UsageCount { get; set; }
+        public DateTime CreatedAt { get; set; }
+    }
+
+    /// <summary>
+    /// ViewModel thêm mới hoặc cập nhật một câu hỏi đa hình vào Ngân hàng câu hỏi.
+    /// </summary>
+    public class QuestionUpsertViewModel
+    {
+        public int? Id { get; set; }
+
+        [Required(ErrorMessage = "Vui lòng chọn Khối lớp.")]
+        public GradeLevel Grade { get; set; }
+
+        [Required(ErrorMessage = "Vui lòng chọn Loại câu hỏi.")]
+        public QuestionType QuestionType { get; set; }
+
+        [Required(ErrorMessage = "Vui lòng chọn Mức độ câu hỏi.")]
+        public QuestionDifficulty Difficulty { get; set; } = QuestionDifficulty.Medium;
+
+        [Required(ErrorMessage = "Vui lòng chọn Quy tắc tính điểm.")]
+        public QuestionScoringRule ScoringRule { get; set; } = QuestionScoringRule.AllOrNothing;
+
+        [AllowHtml]
+        [Required(ErrorMessage = "Nội dung câu dẫn không được để trống.")]
+        public string ContentHtml { get; set; }
+
+        [Required(ErrorMessage = "Thiếu cấu trúc phương án lựa chọn (OptionsJson).")]
+        public string OptionsJson { get; set; }
+
+        [Required(ErrorMessage = "Thiếu dữ liệu đáp án đúng (AnswerKeyJson).")]
+        public string AnswerKeyJson { get; set; }
+
+        [AllowHtml]
+        public string ExplanationHtml { get; set; }
+    }
+
+    /// <summary>
+    /// Thông tin một câu hỏi được Giáo viên chọn đưa vào Đề kiểm tra kèm điểm số riêng.
+    /// </summary>
+    public class ExamQuestionPickItem
+    {
+        [Required]
+        public int QuestionId { get; set; }
+
+        [Range(0.1, 10.0, ErrorMessage = "Điểm mỗi câu phải từ 0.1 đến 10.")]
+        public decimal Score { get; set; }
+
+        public int OrderIndex { get; set; }
+    }
+
+    /// <summary>
+    /// ViewModel tạo mới hoặc cập nhật Đề kiểm tra từ các câu hỏi trong ngân hàng.
+    /// </summary>
+    public class ExamUpsertViewModel
+    {
+        public int? Id { get; set; }
+
+        [Required(ErrorMessage = "Vui lòng chọn Khối lớp cho đề kiểm tra.")]
+        public GradeLevel Grade { get; set; }
+
+        [Required(ErrorMessage = "Vui lòng nhập tên đề kiểm tra.")]
+        [StringLength(300, ErrorMessage = "Tên đề kiểm tra không vượt quá 300 ký tự.")]
+        public string Title { get; set; }
+
+        [StringLength(1000, ErrorMessage = "Mô tả không vượt quá 1000 ký tự.")]
+        public string Description { get; set; }
+
+        [StringLength(50, ErrorMessage = "Mã kỳ kiểm tra không vượt quá 50 ký tự.")]
+        public string AccessCode { get; set; }
+
+        [Range(5, 180, ErrorMessage = "Thời gian làm bài phải từ 5 đến 180 phút.")]
+        public int DurationMinutes { get; set; } = 45;
+
+        [Range(1, 20, ErrorMessage = "Số lượt làm bài tối đa phải từ 1 đến 20.")]
+        public int MaxAttempts { get; set; } = 1;
+
+        public bool ShuffleQuestions { get; set; } = true;
+        public bool ShuffleOptions { get; set; } = true;
+        public bool IsPublished { get; set; } = true;
+
+        [Required(ErrorMessage = "Đề kiểm tra phải có ít nhất một câu hỏi.")]
+        public List<ExamQuestionPickItem> SelectedQuestions { get; set; } = new List<ExamQuestionPickItem>();
+    }
+
+    /// <summary>
+    /// Điều kiện lọc danh sách các kỳ kiểm tra của Giáo viên.
+    /// </summary>
+    public class ExamFilterInputModel
+    {
+        public GradeLevel? Grade { get; set; }
+        public bool? IsPublished { get; set; }
+        public string Keyword { get; set; }
+    }
+
+    /// <summary>
+    /// Thông tin hiển thị một kỳ kiểm tra trong bảng Quản lý Kỳ kiểm tra.
+    /// </summary>
+    public class ExamManageListItemViewModel
+    {
+        public int Id { get; set; }
+        public GradeLevel Grade { get; set; }
+        public string Title { get; set; }
+        public string Description { get; set; }
+        public string AccessCode { get; set; }
+        public int DurationMinutes { get; set; }
+        public int MaxAttempts { get; set; }
+        public bool IsPublished { get; set; }
+        public int QuestionCount { get; set; }
+        public decimal TotalScore { get; set; }
+        public int AttemptCount { get; set; }
+        public string CreatedAtText { get; set; }
+    }
+
+    /// <summary>
+    /// Dữ liệu đầy đủ của một kỳ kiểm tra kèm danh sách câu hỏi đã gắn (phục vụ nạp lên form Sửa đề thi).
+    /// </summary>
+    public class ExamDetailForEditViewModel
+    {
+        public int Id { get; set; }
+        public GradeLevel Grade { get; set; }
+        public string Title { get; set; }
+        public string Description { get; set; }
+        public string AccessCode { get; set; }
+        public int DurationMinutes { get; set; }
+        public int MaxAttempts { get; set; }
+        public bool ShuffleQuestions { get; set; }
+        public bool ShuffleOptions { get; set; }
+        public bool IsPublished { get; set; }
+
+        public List<ExamQuestionDetailPickItem> Questions { get; set; } = new List<ExamQuestionDetailPickItem>();
+    }
+
+    public class ExamQuestionDetailPickItem
+    {
+        public int QuestionId { get; set; }
+        public GradeLevel Grade { get; set; }
+        public string QuestionTypeName { get; set; }
+        public string ContentHtml { get; set; }
+        public decimal Score { get; set; }
+        public int OrderIndex { get; set; }
+    }
+}

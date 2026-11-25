@@ -1,0 +1,128 @@
+﻿@model itexam_v2.Models.Auth.CompleteProfileViewModel
+@using itexam_v2.Models.Entities
+@{
+    ViewBag.Title = "Hoàn thiện hồ sơ học sinh - ITExam";
+    var schools = ViewBag.Schools as List<School> ?? new List<School>();
+}
+
+<main class="auth-index">
+    <div class="circle circle-1"></div>
+    <div class="circle circle-2"></div>
+
+    <div class="container">
+        <div class="text-center mb-3">
+            <h4 class="fw-bold mb-1">Cập nhật Trường &amp; Lớp học</h4>
+            <p class="text-muted small mb-0">
+                Vui lòng chọn Trường và Lớp để hệ thống hiển thị đúng Bài học, Thực hành và Đề kiểm tra theo Khối của bạn.
+            </p>
+        </div>
+
+        @if (!ViewData.ModelState.IsValid)
+        {
+            <div class="alert alert-danger py-2 px-3 mb-3" style="font-size: 0.9rem; border-radius: 8px;">
+                @Html.ValidationSummary(false, "", new { @class = "mb-0 ps-3" })
+            </div>
+        }
+
+        <div class="form-wrapper" id="form-wrapper" style="height: auto; min-height: 320px;">
+            <form id="complete-profile-form"
+                  class="form-box"
+                  action="@Url.Action("CompleteProfile", "Account")"
+                  method="post"
+                  style="position: relative; left: 0; opacity: 1; pointer-events: auto;">
+                @Html.AntiForgeryToken()
+
+                <div class="input-group">
+                    <label for="cp-fullname">Họ và tên học sinh</label>
+                    <input type="text"
+                           id="cp-fullname"
+                           name="FullName"
+                           value="@(Model?.FullName)"
+                           class="input-field"
+                           placeholder="Nhập họ và tên đầy đủ..."
+                           required />
+                </div>
+
+                <div class="input-group">
+                    <label for="cp-school">Trường học</label>
+                    <select id="cp-school" name="SchoolId" class="input-field" required>
+                        <option value="">-- Chọn trường học --</option>
+                        @foreach (var school in schools)
+                        {
+                            <option value="@school.Id" @(Model != null && Model.SchoolId == school.Id ? "selected" : "")>
+                                @school.SchoolName
+                            </option>
+                        }
+                    </select>
+                </div>
+
+                <div class="input-group">
+                    <label for="cp-class">Lớp học</label>
+                    <select id="cp-class"
+                            name="ClassId"
+                            class="input-field"
+                            data-selected-class="@(Model?.ClassId)"
+                            required>
+                        <option value="">-- Vui lòng chọn trường trước --</option>
+                    </select>
+                </div>
+
+                <button type="submit" class="submit-btn mt-2">Lưu thông tin &amp; Bắt đầu học</button>
+            </form>
+        </div>
+    </div>
+</main>
+
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const footer = document.querySelector("footer");
+        if (footer) {
+            footer.style.display = "none";
+        }
+
+        const schoolSelect = document.getElementById("cp-school");
+        const classSelect = document.getElementById("cp-class");
+
+        function loadClasses(schoolId, selectedId) {
+            classSelect.innerHTML = "";
+            if (!schoolId) {
+                const opt = document.createElement("option");
+                opt.value = "";
+                opt.textContent = "-- Vui lòng chọn trường trước --";
+                classSelect.appendChild(opt);
+                return;
+            }
+
+            fetch('@Url.Action("GetClassesBySchool", "Account")?schoolId=' + encodeURIComponent(schoolId))
+                .then(function (res) { return res.json(); })
+                .then(function (result) {
+                    const defaultOpt = document.createElement("option");
+                    defaultOpt.value = "";
+                    defaultOpt.textContent = "-- Chọn lớp học --";
+                    classSelect.appendChild(defaultOpt);
+
+                    if (result && result.IsSuccess && Array.isArray(result.Data)) {
+                        result.Data.forEach(function (item) {
+                            const opt = document.createElement("option");
+                            opt.value = item.Id;
+                            opt.textContent = item.ClassName + " (Khối " + item.Grade + ")";
+                            if (selectedId && String(item.Id) === String(selectedId)) {
+                                opt.selected = true;
+                            }
+                            classSelect.appendChild(opt);
+                        });
+                    }
+                });
+        }
+
+        if (schoolSelect) {
+            schoolSelect.addEventListener("change", function () {
+                loadClasses(this.value, null);
+            });
+
+            if (schoolSelect.value) {
+                loadClasses(schoolSelect.value, classSelect.getAttribute("data-selected-class"));
+            }
+        }
+    });
+</script>

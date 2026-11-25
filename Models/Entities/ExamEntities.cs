@@ -1,0 +1,162 @@
+﻿using System;
+using System.Collections.Generic;
+using itexam_v2.Common.Enums;
+
+namespace itexam_v2.Models.Entities
+{
+    /// <summary>
+    /// Thực thể Câu hỏi trong ngân hàng câu hỏi (Lưu trữ đa hình qua JSON).
+    /// </summary>
+    public class Question
+    {
+        public int Id { get; set; }
+        public GradeLevel Grade { get; set; }
+        public QuestionType QuestionType { get; set; }
+        public QuestionDifficulty Difficulty { get; set; } = QuestionDifficulty.Medium;
+        public QuestionScoringRule ScoringRule { get; set; } = QuestionScoringRule.AllOrNothing;
+
+        public string ContentHtml { get; set; }
+
+        /// <summary>
+        /// Chuỗi JSON chứa cấu trúc phương án hiển thị cho học sinh (Không chứa đáp án đúng).
+        /// </summary>
+        public string OptionsJson { get; set; }
+
+        /// <summary>
+        /// Chuỗi JSON chứa đáp án chuẩn dùng ở phía Server để chấm điểm.
+        /// </summary>
+        public string AnswerKeyJson { get; set; }
+
+        public string ExplanationHtml { get; set; }
+        public bool IsActive { get; set; } = true;
+
+        public int CreatedByUserId { get; set; }
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+        public DateTime? UpdatedAt { get; set; }
+
+        // Navigation properties
+        public virtual AppUser CreatedByUser { get; set; }
+        public virtual ICollection<ExamQuestion> ExamQuestions { get; set; } = new HashSet<ExamQuestion>();
+        /// <summary>
+        /// Phạm vi Trường học sở hữu học liệu (Null = học liệu mẫu dùng chung toàn hệ thống).
+        /// </summary>
+        public int? SchoolId { get; set; }
+
+        /// <summary>
+        /// Môn học của học liệu (Mặc định 1 = Tin học).
+        /// </summary>
+        public int SubjectId { get; set; } = 1;
+
+        // Bổ sung vào phần Navigation properties của cả 4 lớp:
+        public virtual School School { get; set; }
+        public virtual Subject Subject { get; set; }
+    }
+
+    /// <summary>
+    /// Thực thể Đề kiểm tra theo Khối.
+    /// </summary>
+    public class Exam
+    {
+        public int Id { get; set; }
+        public GradeLevel Grade { get; set; }
+        public string Title { get; set; }
+        public string Description { get; set; }
+        public int DurationMinutes { get; set; } = 45;
+        public int MaxAttempts { get; set; } = 1;
+
+        /// <summary>
+        /// Mã kỳ kiểm tra (Mật khẩu vào phòng thi). Để Null hoặc rỗng nếu không yêu cầu mã.
+        /// </summary>
+        public string AccessCode { get; set; }
+
+        public bool ShuffleQuestions { get; set; } = true;
+        public bool ShuffleOptions { get; set; } = true;
+        public bool IsPublished { get; set; } = false;
+
+        public int CreatedByUserId { get; set; }
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+
+        // Navigation properties
+        public virtual AppUser CreatedByUser { get; set; }
+        public virtual ICollection<ExamQuestion> ExamQuestions { get; set; } = new HashSet<ExamQuestion>();
+        public virtual ICollection<ExamAttempt> ExamAttempts { get; set; } = new HashSet<ExamAttempt>();
+        /// <summary>
+        /// Phạm vi Trường học sở hữu học liệu (Null = học liệu mẫu dùng chung toàn hệ thống).
+        /// </summary>
+        public int? SchoolId { get; set; }
+
+        /// <summary>
+        /// Môn học của học liệu (Mặc định 1 = Tin học).
+        /// </summary>
+        public int SubjectId { get; set; } = 1;
+
+        // Bổ sung vào phần Navigation properties của cả 4 lớp:
+        public virtual School School { get; set; }
+        public virtual Subject Subject { get; set; }
+    }
+
+    /// <summary>
+    /// Thực thể Trung gian gắn Câu hỏi vào Đề kiểm tra (1 câu hỏi có thể thuộc nhiều đề thi).
+    /// </summary>
+    public class ExamQuestion
+    {
+        public int ExamId { get; set; }
+        public int QuestionId { get; set; }
+
+        /// <summary>
+        /// Điểm số của câu hỏi này trong đề kiểm tra hiện tại.
+        /// </summary>
+        public decimal Score { get; set; }
+        public int OrderIndex { get; set; }
+
+        // Navigation properties
+        public virtual Exam Exam { get; set; }
+        public virtual Question Question { get; set; }
+    }
+
+    /// <summary>
+    /// Thực thể Lượt làm bài kiểm tra của học sinh.
+    /// </summary>
+    public class ExamAttempt
+    {
+        public int Id { get; set; }
+        public int ExamId { get; set; }
+        public int StudentId { get; set; }
+        public int AttemptNumber { get; set; } = 1;
+
+        public DateTime StartTime { get; set; } = DateTime.Now;
+        public DateTime ExpiresAt { get; set; }
+        public DateTime? SubmitTime { get; set; }
+
+        public decimal TotalScore { get; set; }
+        public ExamAttemptStatus Status { get; set; } = ExamAttemptStatus.Doing;
+
+        // Navigation properties
+        public virtual Exam Exam { get; set; }
+        public virtual AppUser Student { get; set; }
+        public virtual ICollection<ExamAttemptAnswer> Answers { get; set; } = new HashSet<ExamAttemptAnswer>();
+    }
+
+    /// <summary>
+    /// Thực thể Chi tiết câu trả lời của học sinh trong một lượt thi.
+    /// </summary>
+    public class ExamAttemptAnswer
+    {
+        public int Id { get; set; }
+        public int AttemptId { get; set; }
+        public int QuestionId { get; set; }
+
+        /// <summary>
+        /// Chuỗi JSON lưu lựa chọn/câu trả lời thực tế của học sinh.
+        /// </summary>
+        public string StudentAnswerJson { get; set; }
+
+        public bool IsCorrect { get; set; }
+        public decimal EarnedScore { get; set; }
+        public DateTime UpdatedAt { get; set; } = DateTime.Now;
+
+        // Navigation properties
+        public virtual ExamAttempt Attempt { get; set; }
+        public virtual Question Question { get; set; }
+    }
+}

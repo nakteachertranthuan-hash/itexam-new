@@ -1,0 +1,137 @@
+﻿using System.Data.Entity.ModelConfiguration;
+using itexam_v2.Models.Entities;
+
+namespace itexam_v2.Data.Configurations
+{
+    public class QuestionConfiguration : EntityTypeConfiguration<Question>
+    {
+        public QuestionConfiguration()
+        {
+            ToTable("Questions");
+            HasKey(x => x.Id);
+
+            Property(x => x.ContentHtml).IsRequired().IsMaxLength();
+            Property(x => x.OptionsJson).IsRequired().IsMaxLength();
+            Property(x => x.AnswerKeyJson).IsRequired().IsMaxLength();
+            Property(x => x.ExplanationHtml).IsMaxLength();
+
+            // Index phục vụ lọc câu hỏi nhanh theo Khối và Loại câu hỏi
+            HasIndex(x => new { x.Grade, x.QuestionType, x.IsActive });
+
+            HasRequired(x => x.CreatedByUser)
+                .WithMany()
+                .HasForeignKey(x => x.CreatedByUserId)
+                .WillCascadeOnDelete(false);
+            HasOptional(x => x.School)
+                .WithMany()
+                .HasForeignKey(x => x.SchoolId)
+                .WillCascadeOnDelete(false);
+
+            HasRequired(x => x.Subject)
+                .WithMany()
+                .HasForeignKey(x => x.SubjectId)
+                .WillCascadeOnDelete(false);
+        }
+    }
+
+    public class ExamConfiguration : EntityTypeConfiguration<Exam>
+    {
+        public ExamConfiguration()
+        {
+            ToTable("Exams");
+            HasKey(x => x.Id);
+
+            Property(x => x.Title).IsRequired().HasMaxLength(300);
+            Property(x => x.Description).HasMaxLength(1000);
+            Property(x => x.AccessCode).IsOptional().HasMaxLength(50);
+
+            HasIndex(x => new { x.Grade, x.IsPublished });
+
+            HasRequired(x => x.CreatedByUser)
+                .WithMany()
+                .HasForeignKey(x => x.CreatedByUserId)
+                .WillCascadeOnDelete(false);
+
+            HasOptional(x => x.School)
+                .WithMany()
+                .HasForeignKey(x => x.SchoolId)
+                .WillCascadeOnDelete(false);
+
+            HasRequired(x => x.Subject)
+                .WithMany()
+                .HasForeignKey(x => x.SubjectId)
+                .WillCascadeOnDelete(false);
+        }
+    }
+
+    public class ExamQuestionConfiguration : EntityTypeConfiguration<ExamQuestion>
+    {
+        public ExamQuestionConfiguration()
+        {
+            ToTable("ExamQuestions");
+
+            // Khóa chính phức hợp (Composite Primary Key) cho quan hệ N-N giữa Đề thi và Câu hỏi
+            HasKey(x => new { x.ExamId, x.QuestionId });
+
+            Property(x => x.Score).HasPrecision(5, 2);
+
+            HasRequired(x => x.Exam)
+                .WithMany(e => e.ExamQuestions)
+                .HasForeignKey(x => x.ExamId)
+                .WillCascadeOnDelete(true);
+
+            HasRequired(x => x.Question)
+                .WithMany(q => q.ExamQuestions)
+                .HasForeignKey(x => x.QuestionId)
+                .WillCascadeOnDelete(false);
+        }
+    }
+
+    public class ExamAttemptConfiguration : EntityTypeConfiguration<ExamAttempt>
+    {
+        public ExamAttemptConfiguration()
+        {
+            ToTable("ExamAttempts");
+            HasKey(x => x.Id);
+
+            Property(x => x.TotalScore).HasPrecision(5, 2);
+
+            HasIndex(x => new { x.ExamId, x.StudentId });
+
+            HasRequired(x => x.Exam)
+                .WithMany(e => e.ExamAttempts)
+                .HasForeignKey(x => x.ExamId)
+                .WillCascadeOnDelete(false);
+
+            HasRequired(x => x.Student)
+                .WithMany()
+                .HasForeignKey(x => x.StudentId)
+                .WillCascadeOnDelete(false);
+        }
+    }
+
+    public class ExamAttemptAnswerConfiguration : EntityTypeConfiguration<ExamAttemptAnswer>
+    {
+        public ExamAttemptAnswerConfiguration()
+        {
+            ToTable("ExamAttemptAnswers");
+            HasKey(x => x.Id);
+
+            Property(x => x.StudentAnswerJson).IsMaxLength();
+            Property(x => x.EarnedScore).HasPrecision(5, 2);
+
+            // Trong 1 lượt làm bài, mỗi câu hỏi chỉ có 1 bản ghi trả lời duy nhất
+            HasIndex(x => new { x.AttemptId, x.QuestionId }).IsUnique();
+
+            HasRequired(x => x.Attempt)
+                .WithMany(a => a.Answers)
+                .HasForeignKey(x => x.AttemptId)
+                .WillCascadeOnDelete(true);
+
+            HasRequired(x => x.Question)
+                .WithMany()
+                .HasForeignKey(x => x.QuestionId)
+                .WillCascadeOnDelete(false);
+        }
+    }
+}

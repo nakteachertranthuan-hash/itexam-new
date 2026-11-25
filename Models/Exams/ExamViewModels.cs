@@ -1,0 +1,169 @@
+﻿using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
+using itexam_v2.Common.Enums;
+
+namespace itexam_v2.Models.Exams
+{
+    /// <summary>
+    /// Thông tin tóm tắt của một đề kiểm tra hiển thị trên danh sách của Học sinh.
+    /// </summary>
+    public class ExamCatalogItemViewModel
+    {
+        public int ExamId { get; set; }
+        public string Title { get; set; }
+        public string Description { get; set; }
+        public GradeLevel Grade { get; set; }
+        public int DurationMinutes { get; set; }
+        public int TotalQuestions { get; set; }
+        public int MaxAttempts { get; set; }
+
+        /// <summary>
+        /// Số lượt học sinh hiện tại đã thực hiện đề này.
+        /// </summary>
+        public int UsedAttempts { get; set; }
+
+        /// <summary>
+        /// Điểm cao nhất học sinh đạt được trong các lần làm bài trước (Null nếu chưa thi).
+        /// </summary>
+        public decimal? HighestScore { get; set; }
+
+        /// <summary>
+        /// Đánh dấu học sinh đang có một lượt làm bài dở dang chưa nộp.
+        /// </summary>
+        public bool HasActiveAttempt { get; set; }
+        /// <summary>
+        /// Cho biết đề kiểm tra này có yêu cầu nhập Mã kỳ thi trước khi vào làm bài hay không.
+        /// </summary>
+        public bool RequiresAccessCode { get; set; }
+    }
+
+    /// <summary>
+    /// Dữ liệu một câu hỏi gửi xuống trình duyệt cho học sinh làm bài (Tuyệt đối không chứa AnswerKeyJson).
+    /// </summary>
+    public class ExamQuestionClientViewModel
+    {
+        public int QuestionId { get; set; }
+        public int DisplayOrder { get; set; }
+        public QuestionType QuestionType { get; set; }
+        public decimal MaxScore { get; set; }
+        public string ContentHtml { get; set; }
+
+        /// <summary>
+        /// Chuỗi JSON chứa phương án lựa chọn đã được trộn qua IQuestionStrategy.
+        /// </summary>
+        public string ClientOptionsJson { get; set; }
+
+        /// <summary>
+        /// Câu trả lời học sinh đã lưu nháp trước đó (phục vụ khôi phục bài làm khi F5 hoặc mất kết nối).
+        /// </summary>
+        public string SavedStudentAnswerJson { get; set; }
+    }
+
+    /// <summary>
+    /// Toàn bộ tờ đề thi và trạng thái thời gian của lượt làm bài hiện tại.
+    /// </summary>
+    public class ExamPaperViewModel
+    {
+        public int AttemptId { get; set; }
+        public int ExamId { get; set; }
+        public string ExamTitle { get; set; }
+        public int AttemptNumber { get; set; }
+        public int DurationMinutes { get; set; }
+        public DateTime StartTime { get; set; }
+        public DateTime ExpiresAt { get; set; }
+
+        /// <summary>
+        /// Số giây còn lại tính chuẩn từ đồng hồ Server (tránh lỗi đồng hồ máy tính học sinh bị chạy sai).
+        /// </summary>
+        public int RemainingSeconds { get; set; }
+
+        public List<ExamQuestionClientViewModel> Questions { get; set; } = new List<ExamQuestionClientViewModel>();
+    }
+
+    /// <summary>
+    /// Dữ liệu gửi lên từ AJAX khi học sinh chọn/thay đổi đáp án của 1 câu hỏi (Auto-save).
+    /// </summary>
+    public class SaveAnswerInputModel
+    {
+        [Required]
+        public int AttemptId { get; set; }
+
+        [Required]
+        public int QuestionId { get; set; }
+
+        /// <summary>
+        /// Chuỗi JSON biểu diễn câu trả lời của học sinh theo đúng định dạng từng loại câu hỏi.
+        /// </summary>
+        public string StudentAnswerJson { get; set; }
+    }
+
+    /// <summary>
+    /// Dữ liệu gửi lên khi học sinh bấm nút "Nộp bài" hoặc khi hết giờ làm bài.
+    /// </summary>
+    public class SubmitExamInputModel
+    {
+        [Required]
+        public int AttemptId { get; set; }
+
+        public bool IsTimeoutAutoSubmit { get; set; }
+
+        /// <summary>
+        /// Danh sách toàn bộ câu trả lời trên màn hình gửi kèm lúc nộp bài để đảm bảo không sót câu nào.
+        /// </summary>
+        public List<SaveAnswerInputModel> FinalAnswers { get; set; } = new List<SaveAnswerInputModel>();
+    }
+
+    /// <summary>
+    /// Kết quả chấm điểm của từng câu hỏi sau khi đã nộp bài.
+    /// </summary>
+    public class ExamQuestionReviewViewModel
+    {
+        public int QuestionId { get; set; }
+        public int DisplayOrder { get; set; }
+        public QuestionType QuestionType { get; set; }
+        public string ContentHtml { get; set; }
+
+        /// <summary>
+        /// Chuỗi JSON chứa danh sách phương án gốc để tái hiện giao diện câu hỏi.
+        /// </summary>
+        public string OptionsJson { get; set; }
+
+        /// <summary>
+        /// Chuỗi JSON chứa đáp án chuẩn (Chỉ nạp sau khi lượt thi đã kết thúc).
+        /// </summary>
+        public string AnswerKeyJson { get; set; }
+
+        /// <summary>
+        /// Chuỗi JSON chứa câu trả lời thực tế của học sinh.
+        /// </summary>
+        public string StudentAnswerJson { get; set; }
+
+        public bool IsCorrect { get; set; }
+        public decimal EarnedScore { get; set; }
+        public decimal MaxScore { get; set; }
+        public string ExplanationHtml { get; set; }
+    }
+
+    /// <summary>
+    /// Kết quả tổng hợp của một lượt thi sau khi hệ thống chấm điểm hoàn tất.
+    /// </summary>
+    public class ExamAttemptResultViewModel
+    {
+        public int AttemptId { get; set; }
+        public int ExamId { get; set; }
+        public string ExamTitle { get; set; }
+        public string StudentFullName { get; set; }
+        public string ClassName { get; set; }
+        public int AttemptNumber { get; set; }
+        public DateTime StartTime { get; set; }
+        public DateTime SubmitTime { get; set; }
+        public decimal TotalScore { get; set; }
+        public decimal MaxPossibleScore { get; set; }
+        public int FullyCorrectCount { get; set; }
+        public int TotalQuestions { get; set; }
+        public ExamAttemptStatus Status { get; set; }
+
+        public List<ExamQuestionReviewViewModel> QuestionReviews { get; set; } = new List<ExamQuestionReviewViewModel>();
+    }
+}

@@ -1,0 +1,31 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.14.37710.0 d17.14
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "itexam-v2", "itexam-v2.csproj", "{D9A38E96-C35C-4406-927E-9002EB629BE7}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "itexam-v2.Tests", "..\itexam-v2.Tests\itexam-v2.Tests.csproj", "{BABFBA00-D2AA-4020-A868-0F8590F7F1A4}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{D9A38E96-C35C-4406-927E-9002EB629BE7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D9A38E96-C35C-4406-927E-9002EB629BE7}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D9A38E96-C35C-4406-927E-9002EB629BE7}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D9A38E96-C35C-4406-927E-9002EB629BE7}.Release|Any CPU.Build.0 = Release|Any CPU
+		{BABFBA00-D2AA-4020-A868-0F8590F7F1A4}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BABFBA00-D2AA-4020-A868-0F8590F7F1A4}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BABFBA00-D2AA-4020-A868-0F8590F7F1A4}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BABFBA00-D2AA-4020-A868-0F8590F7F1A4}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {16AD3DEA-70F7-4070-BBBF-5175756F56D8}
+	EndGlobalSection
+EndGlobal

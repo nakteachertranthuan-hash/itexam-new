@@ -1,0 +1,122 @@
+﻿using System.Data.Entity.ModelConfiguration;
+using itexam_v2.Models.Entities;
+
+namespace itexam_v2.Data.Configurations
+{
+    public class LessonConfiguration : EntityTypeConfiguration<Lesson>
+    {
+        public LessonConfiguration()
+        {
+            ToTable("Lessons");
+            HasKey(x => x.Id);
+
+            Property(x => x.Title).IsRequired().HasMaxLength(300);
+            Property(x => x.Summary).HasMaxLength(1000);
+            Property(x => x.ContentHtml).IsRequired().IsMaxLength(); // nvarchar(max)
+
+            HasIndex(x => x.Grade);
+
+            HasRequired(x => x.CreatedByUser)
+                .WithMany()
+                .HasForeignKey(x => x.CreatedByUserId)
+                .WillCascadeOnDelete(false);
+            HasOptional(x => x.School)
+                .WithMany()
+                .HasForeignKey(x => x.SchoolId)
+                .WillCascadeOnDelete(false);
+
+            HasRequired(x => x.Subject)
+                .WithMany()
+                .HasForeignKey(x => x.SubjectId)
+                .WillCascadeOnDelete(false);
+        }
+    }
+
+    public class StudentLessonConfiguration : EntityTypeConfiguration<StudentLesson>
+    {
+        public StudentLessonConfiguration()
+        {
+            ToTable("StudentLessons");
+            HasKey(x => x.Id);
+
+            // Mỗi học sinh chỉ có 1 dòng theo dõi tiến độ cho 1 bài học
+            HasIndex(x => new { x.LessonId, x.StudentId }).IsUnique();
+
+            HasRequired(x => x.Lesson)
+                .WithMany(l => l.StudentLessons)
+                .HasForeignKey(x => x.LessonId)
+                .WillCascadeOnDelete(true);
+
+            HasRequired(x => x.Student)
+                .WithMany()
+                .HasForeignKey(x => x.StudentId)
+                .WillCascadeOnDelete(false);
+        }
+    }
+
+    public class PracticeTopicConfiguration : EntityTypeConfiguration<PracticeTopic>
+    {
+        public PracticeTopicConfiguration()
+        {
+            ToTable("PracticeTopics");
+            HasKey(x => x.Id);
+
+            Property(x => x.Title).IsRequired().HasMaxLength(300);
+            Property(x => x.InstructionsHtml).IsMaxLength();
+            Property(x => x.TemplateFileId).HasMaxLength(128).IsUnicode(false);
+
+            HasIndex(x => x.Grade);
+
+            HasRequired(x => x.CreatedByUser)
+                .WithMany()
+                .HasForeignKey(x => x.CreatedByUserId)
+                .WillCascadeOnDelete(false);
+
+            HasOptional(x => x.School)
+                .WithMany()
+                .HasForeignKey(x => x.SchoolId)
+                .WillCascadeOnDelete(false);
+
+            HasRequired(x => x.Subject)
+                .WithMany()
+                .HasForeignKey(x => x.SubjectId)
+                .WillCascadeOnDelete(false);
+        }
+    }
+
+    public class StudentPracticeConfiguration : EntityTypeConfiguration<StudentPractice>
+    {
+        public StudentPracticeConfiguration()
+        {
+            ToTable("StudentPractices");
+            HasKey(x => x.Id);
+
+            Property(x => x.PracticeTitle).IsRequired().HasMaxLength(300);
+            Property(x => x.CloudFileId).IsRequired().HasMaxLength(128).IsUnicode(false);
+            Property(x => x.FileUrl).IsRequired().HasMaxLength(500);
+            Property(x => x.EmbedUrl).IsRequired().HasMaxLength(500);
+            Property(x => x.PermissionId).HasMaxLength(64).IsUnicode(false);
+            Property(x => x.TeacherComment).HasMaxLength(1000);
+
+            HasIndex(x => x.CloudFileId);
+            HasIndex(x => new { x.StudentId, x.Status });
+
+            HasOptional(x => x.Topic)
+                .WithMany(t => t.StudentPractices)
+                .HasForeignKey(x => x.TopicId)
+                .WillCascadeOnDelete(false);
+
+            HasRequired(x => x.Student)
+                .WithMany()
+                .HasForeignKey(x => x.StudentId)
+                .WillCascadeOnDelete(false);
+            Property(x => x.Score).IsOptional().HasPrecision(4, 2);
+            Property(x => x.TeacherFeedback).IsOptional().HasMaxLength(1000);
+
+            HasOptional(x => x.GradedByUser)
+                .WithMany()
+                .HasForeignKey(x => x.GradedByUserId)
+                .WillCascadeOnDelete(false);
+        }
+    }
+}
