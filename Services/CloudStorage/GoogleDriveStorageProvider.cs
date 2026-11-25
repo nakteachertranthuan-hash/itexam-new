@@ -441,7 +441,7 @@ namespace itexam_v2.Services.CloudStorage
 
             var drive = _getPracticeDrive();
             var get = drive.Files.Get(cloudFileId);
-            get.Fields = "id,ownedByMe,writersCanShare,driveId";
+            get.Fields = "id,ownedByMe,writersCanShare,driveId,contentRestrictions(readOnly)";
             var file = await get.ExecuteAsync();
             if (!IsPrivatePracticeFile(file))
             {
@@ -460,6 +460,16 @@ namespace itexam_v2.Services.CloudStorage
             if (editable && !string.Equals(grants[0].EmailAddress, studentEmail, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidOperationException("Hãy đăng nhập ITExam bằng tài khoản Google đã dùng để tạo bài thực hành này.");
+            }
+
+            if (editable && file.ContentRestrictions?.Any(restriction => restriction.ReadOnly__ == true) == true)
+            {
+                var clear = drive.Files.Update(new Google.Apis.Drive.v3.Data.File
+                {
+                    ContentRestrictions = new[] { new ContentRestriction { ReadOnly__ = false } }
+                }, cloudFileId);
+                clear.Fields = "id";
+                await clear.ExecuteAsync();
             }
 
             await drive.Permissions.Update(new Permission { Role = editable ? "writer" : "reader" },

@@ -215,6 +215,25 @@ namespace itexam_v2.Tests
             }
         }
 
+        [Test]
+        public async Task ResumingTransferredPausedFileClearsContentRestrictionBeforeGivingWriteAccess()
+        {
+            var http = new FakeDriveHandler();
+            var lockedFile = PrivateFile("workspace").TrimEnd('}') + @",""contentRestrictions"":[{""readOnly"":true}]}";
+            http.Expect("GET", "/files/workspace", lockedFile);
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student.Replace("writer", "reader")));
+            http.Expect("PATCH", "/files/workspace", @"{""id"":""workspace""}",
+                verifyBody: body => Assert.That(body, Does.Contain(@"""contentRestrictions"":[{""readOnly"":false}]")));
+            http.Expect("PATCH", "/files/workspace/permissions/student", @"{""id"":""student""}",
+                verifyBody: body => Assert.That(body, Does.Contain(@"""role"":""writer""")));
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                await provider.SetPracticeFileEditableAsync("workspace", "u:student", true, StudentEmail);
+                http.AssertDone();
+            }
+        }
+
         private static void ExpectRoleUpdate(FakeDriveHandler http, string role)
         {
             http.Expect("GET", "/files/workspace", PrivateFile("workspace"));
