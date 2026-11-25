@@ -64,6 +64,8 @@ namespace itexam_v2.Common.Models
         /// Phương thức đăng nhập của phiên hiện tại (Local hoặc Google).
         /// </summary>
         public AuthProviderType AuthProvider { get; set; }
+        internal string VerifiedGoogleSubject { get; set; }
+        internal string VerifiedGoogleEmail { get; set; }
 
         /// <summary>
         /// Mã dấu vân tay bảo mật. Dùng để đối chiếu với cột SecurityStamp trong bảng Users

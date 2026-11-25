@@ -91,9 +91,9 @@ namespace itexam_v2.Services.Practices
                     .Take(2)
                     .ToListAsync();
                 var studentEmail = googleEmails.Count == 1 ? googleEmails[0].Trim() : null;
-                if (string.IsNullOrEmpty(studentEmail))
+                if (!IsCurrentPracticeGoogleEmail(currentUser, studentEmail))
                 {
-                    return model_Result<StudentPractice>.Fail("Hãy liên kết một tài khoản Google đã xác minh với tài khoản ITExam để mở bài thực hành.");
+                    return model_Result<StudentPractice>.Fail("Hãy đăng nhập ITExam bằng tài khoản Google đã liên kết để mở bài thực hành.");
                 }
 
                 if (existingPractice != null)
@@ -174,6 +174,14 @@ namespace itexam_v2.Services.Practices
                 ? AccessScopeService.PracticesOwnedByStudent(_db.StudentPractices, currentUser.UserId)
                 : AccessScopeService.StudentPracticesForStaff(_db.StudentPractices, currentUser,
                     _accessScope.GetEffectiveTeacherSubjectId(currentUser));
+        }
+
+        internal static bool IsCurrentPracticeGoogleEmail(UserSessionModel user, string storedEmail)
+        {
+            return user.AuthProvider == AuthProviderType.Google &&
+                   !string.IsNullOrWhiteSpace(user.VerifiedGoogleSubject) &&
+                   !string.IsNullOrWhiteSpace(storedEmail) &&
+                   string.Equals(storedEmail, user.VerifiedGoogleEmail, StringComparison.OrdinalIgnoreCase);
         }
 
         private IQueryable<PracticeTopic> GetAccessibleTopicQuery(UserSessionModel currentUser)

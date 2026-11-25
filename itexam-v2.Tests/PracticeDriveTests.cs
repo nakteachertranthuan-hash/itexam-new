@@ -28,6 +28,29 @@ namespace itexam_v2.Tests
         private const string Student = @"{""id"":""student"",""type"":""user"",""role"":""writer"",""emailAddress"":""student@example.edu""}";
         private const string Public = @"{""id"":""public"",""type"":""anyone"",""role"":""reader""}";
 
+        [Test]
+        public void OnlyEmailVerifiedForThisGoogleSessionCanReceiveAWorkspaceGrant()
+        {
+            var session = new UserSessionModel
+            {
+                AuthProvider = AuthProviderType.Google, VerifiedGoogleSubject = "stable-id",
+                VerifiedGoogleEmail = "new@example.edu"
+            };
+            Assert.That(PracticeWorkspaceService.IsCurrentPracticeGoogleEmail(session, "old@example.edu"), Is.False);
+            Assert.That(PracticeWorkspaceService.IsCurrentPracticeGoogleEmail(session, "new@example.edu"), Is.True);
+            session.AuthProvider = AuthProviderType.Local;
+            Assert.That(PracticeWorkspaceService.IsCurrentPracticeGoogleEmail(session, "new@example.edu"), Is.False);
+        }
+
+        [Test]
+        public void AnAlreadyLinkedAccountIsNotEligibleForAutomaticLinkingToANewGoogleIdentity()
+        {
+            var links = new[] { new UserLogin { UserId = 3, Provider = AuthProviderType.Google, ProviderKey = "stable-id" } }
+                .AsQueryable();
+            Assert.That(AccountOrchestratorService.GoogleLinksForUser(links, 3).Any(), Is.True);
+            Assert.That(AccountOrchestratorService.GoogleLinksForUser(links, 4).Any(), Is.False);
+        }
+
         [TestCase(null, CloudNativeDocType.Document, "document")]
         [TestCase("template", CloudNativeDocType.Spreadsheet, "spreadsheet")]
         public async Task CreatesOrCopiesPrivateWorkspaceForVerifiedStudentOnly(string templateId, CloudNativeDocType docType, string mimeSuffix)
