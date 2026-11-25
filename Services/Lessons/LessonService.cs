@@ -16,19 +16,15 @@ namespace itexam_v2.Services.Lessons
     {
         internal static bool CanCreate(UserSessionModel user)
         {
-            return user != null &&
-                (user.IsAdmin && !user.SchoolId.HasValue || (user.IsAdmin || user.IsTeacher) && user.SchoolId > 0);
+            return user != null && user.IsTeacher && user.SchoolId > 0;
         }
 
         internal static IQueryable<Lesson> ForUser(IQueryable<Lesson> lessons, UserSessionModel user)
         {
-            if (user == null || (!user.IsAdmin && !user.IsTeacher && !user.IsStudent))
+            if (user == null || (!user.IsTeacher && !user.IsStudent))
                 return lessons.Where(l => false);
 
             var schoolId = user.SchoolId;
-            if (user.IsAdmin && !schoolId.HasValue)
-                return lessons;
-
             return schoolId > 0 ? lessons.Where(l => l.SchoolId == schoolId) : lessons.Where(l => false);
         }
 

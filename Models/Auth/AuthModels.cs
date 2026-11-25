@@ -102,6 +102,26 @@ namespace itexam_v2.Models.Auth
     /// <summary>
     /// ViewModel cho phép tài khoản tạo từ Google thiết lập thêm mật khẩu nội bộ (Local).
     /// </summary>
+    public class ActivateAccountViewModel
+    {
+        [Required(ErrorMessage = "Vui lòng nhập tên đăng nhập.")]
+        [StringLength(100)]
+        public string Username { get; set; }
+
+        [Required(ErrorMessage = "Vui lòng nhập mã kích hoạt.")]
+        [StringLength(20)]
+        public string ActivationCode { get; set; }
+
+        [Required(ErrorMessage = "Vui lòng nhập mật khẩu mới.")]
+        [StringLength(100, MinimumLength = 6, ErrorMessage = "Mật khẩu phải có ít nhất 6 ký tự.")]
+        [DataType(DataType.Password)]
+        public string NewPassword { get; set; }
+
+        [Compare("NewPassword", ErrorMessage = "Mật khẩu xác nhận không khớp.")]
+        [DataType(DataType.Password)]
+        public string ConfirmPassword { get; set; }
+    }
+
     public class SetLocalPasswordViewModel
     {
         [Required(ErrorMessage = "Vui lòng nhập mật khẩu mới.")]

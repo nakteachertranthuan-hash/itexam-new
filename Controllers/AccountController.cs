@@ -85,6 +85,43 @@ namespace itexam_v2.Controllers
             return RedirectToDefaultDashboard();
         }
 
+        [HttpGet]
+        [AllowAnonymous]
+        public ActionResult Activate()
+        {
+            if (_sessionHelper.GetCurrentSession() != null)
+            {
+                return RedirectToDefaultDashboard();
+            }
+
+            return View(new ActivateAccountViewModel());
+        }
+
+        /// <summary>
+        /// Kích hoạt tài khoản nhập từ Excel bằng mã dùng một lần do giáo viên phát và đặt mật khẩu riêng.
+        /// </summary>
+        [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        public async Task<ActionResult> Activate(ActivateAccountViewModel model)
+        {
+            if (!ModelState.IsValid)
+            {
+                return View(model);
+            }
+
+            var result = await _accountService.ActivateImportedAccountAsync(model);
+            if (!result.IsSuccess)
+            {
+                ModelState.AddModelError(string.Empty, result.Message);
+                return View(new ActivateAccountViewModel { Username = model.Username });
+            }
+
+            ViewBag.Activated = true;
+            ViewBag.Message = result.Message;
+            return View(new ActivateAccountViewModel());
+        }
+
         /// <summary>
         /// Xử lý Học sinh đăng ký tài khoản mới ngay trên tab Đăng ký của cùng giao diện.
         /// </summary>

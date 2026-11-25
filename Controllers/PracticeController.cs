@@ -16,7 +16,7 @@ using System.Web.Mvc;
 
 namespace itexam_v2.Controllers
 {
-    [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin)]
+    [CustomAuth(UserRole.Student, UserRole.Teacher)]
     public class PracticeController : Controller
     {
         private readonly ItExamDbContext _db;
@@ -63,7 +63,7 @@ namespace itexam_v2.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+        [CustomAuth(UserRole.Teacher)]
         public async Task<JsonResult> GradePractice(int practiceId, string score, string teacherFeedback)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -92,7 +92,7 @@ namespace itexam_v2.Controllers
         }
 
         [HttpPost]
-        [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
         [ValidateAntiForgeryToken]
         public async Task<JsonResult> CloseSession(int practiceId, bool markAsSubmitted = true)
         {
@@ -102,7 +102,7 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin, UserRole.Student, VerifyWithDatabase = true)]
+        [CustomAuth(UserRole.Teacher, UserRole.Student, VerifyWithDatabase = true)]
         public async Task<ActionResult> Review(int id, string returnUrl = null)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -124,7 +124,7 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
         public async Task<ActionResult> ReviewFile(int id)
         {
             Response.Cache.SetCacheability(HttpCacheability.NoCache);
@@ -157,7 +157,7 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
         public async Task<ActionResult> Manage()
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -178,7 +178,7 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
         public async Task<JsonResult> FilterTopics(PracticeTopicFilterInputModel filter)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -187,7 +187,7 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
         public async Task<JsonResult> GetTopicDetail(int id)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -197,7 +197,7 @@ namespace itexam_v2.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+        [CustomAuth(UserRole.Teacher)]
         public async Task<JsonResult> SaveTopic(PracticeTopicUpsertViewModel model)
         {
             if (!ModelState.IsValid)
@@ -221,7 +221,7 @@ namespace itexam_v2.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+        [CustomAuth(UserRole.Teacher)]
         public async Task<JsonResult> DeleteTopic(int id)
         {
             var currentUser = _sessionHelper.GetCurrentSession();

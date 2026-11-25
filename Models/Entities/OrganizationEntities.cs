@@ -109,6 +109,11 @@ namespace itexam_v2.Models.Entities
         /// </summary>
         public string SecurityStamp { get; set; } = Guid.NewGuid().ToString("N");
 
+        /// <summary>
+        /// Băm mã kích hoạt dùng một lần của tài khoản nhập từ Excel; khác null nghĩa là chưa kích hoạt và không đăng nhập bằng mật khẩu được.
+        /// </summary>
+        public string ActivationCodeHash { get; set; }
+
         public bool IsActive { get; set; } = true;
         public DateTime CreatedAt { get; set; } = DateTime.Now;
         public DateTime? UpdatedAt { get; set; }

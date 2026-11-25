@@ -57,7 +57,7 @@ namespace itexam_v2.Controllers
     /// <summary>
     /// Controller bàn làm việc tổng hợp của Giáo viên (TeacherDashboard).
     /// </summary>
-    [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+    [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
     public class TeacherDashboardController : Controller
     {
         private readonly ItExamDbContext _db;
@@ -77,7 +77,7 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
         public async Task<ActionResult> Index()
         {
             var currentUser = _sessionHelper.GetCurrentSession();

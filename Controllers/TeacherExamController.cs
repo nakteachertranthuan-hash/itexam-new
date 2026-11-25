@@ -17,7 +17,7 @@ using itexam_v2.Services.Questions;
 
 namespace itexam_v2.Controllers
 {
-    [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+    [CustomAuth(UserRole.Teacher)]
     public class TeacherExamController : Controller
     {
         private readonly ItExamDbContext _db;

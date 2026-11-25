@@ -24,6 +24,7 @@ namespace itexam_v2.Services.Auth
         Task<model_Result<bool>> LinkGoogleToCurrentAccountAsync(string googleIdToken);
         Task<model_Result<bool>> SetLocalPasswordAsync(SetLocalPasswordViewModel model);
         Task<model_Result<UserSessionModel>> CompleteStudentProfileAsync(CompleteProfileViewModel model);
+        Task<model_Result<bool>> ActivateImportedAccountAsync(ActivateAccountViewModel model);
         void SignOut();
     }
 
@@ -88,6 +89,11 @@ namespace itexam_v2.Services.Auth
             if (!PasswordHasherHelper.VerifyPassword(verifyInput.Data.RawPassword, user.PasswordHash))
             {
                 return model_Result<UserSessionModel>.Fail("Tài khoản hoặc mật khẩu không chính xác.");
+            }
+
+            if (AccountActivation.RequiresActivation(user))
+            {
+                return model_Result<UserSessionModel>.Fail(AccountActivation.NotActivatedMessage);
             }
 
             // Làm mới SecurityStamp mỗi lần đăng nhập để chống dùng chung tài khoản thi hộ trên nhiều máy
@@ -201,6 +207,11 @@ namespace itexam_v2.Services.Auth
 
                         if (targetUser != null)
                         {
+                            if (AccountActivation.RequiresActivation(targetUser))
+                            {
+                                return model_Result<UserSessionModel>.Fail(AccountActivation.NotActivatedMessage);
+                            }
+
                             if (await GoogleLinksForUser(_db.UserLogins, targetUser.Id).AnyAsync())
                             {
                                 return model_Result<UserSessionModel>.Fail("Địa chỉ này đã thuộc tài khoản ITExam có liên kết Google khác. Hãy đăng nhập bằng tài khoản đã liên kết.");
@@ -341,6 +352,34 @@ namespace itexam_v2.Services.Auth
         // =====================================================================
         // 5. ĐẶT MẬT KHẨU LOCAL CHO TÀI KHOẢN TẠO TỪ GOOGLE
         // =====================================================================
+        public async Task<model_Result<bool>> ActivateImportedAccountAsync(ActivateAccountViewModel model)
+        {
+            const string invalid = "Tên đăng nhập hoặc mã kích hoạt không đúng, hoặc tài khoản đã được kích hoạt.";
+            string username = (model?.Username ?? string.Empty).Trim().ToLower();
+            if (username.Length == 0)
+            {
+                return model_Result<bool>.Fail(invalid);
+            }
+
+            var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Username.ToLower() == username);
+            string pendingCodeHash = user?.ActivationCodeHash;
+            if (!AccountActivation.TryActivate(user, model.ActivationCode, model.NewPassword))
+            {
+                return model_Result<bool>.Fail(invalid);
+            }
+
+            // Chỉ request đầu tiên khớp mã còn hiệu lực được ghi; request đồng thời dùng lại mã sẽ cập nhật 0 dòng.
+            int changed = await _db.Database.ExecuteSqlCommandAsync(
+                "UPDATE dbo.Users SET PasswordHash = @p0, ActivationCodeHash = NULL, SecurityStamp = @p1, UpdatedAt = @p2 " +
+                "WHERE Id = @p3 AND ActivationCodeHash = @p4 AND IsActive = 1",
+                user.PasswordHash, user.SecurityStamp, user.UpdatedAt, user.Id, pendingCodeHash);
+            if (changed != 1)
+            {
+                return model_Result<bool>.Fail(invalid);
+            }
+            return model_Result<bool>.Success(true, "Kích hoạt thành công! Hãy đăng nhập bằng tên đăng nhập và mật khẩu mới.");
+        }
+
         public async Task<model_Result<bool>> SetLocalPasswordAsync(SetLocalPasswordViewModel model)
         {
             var sessionCheck = await _verificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: false);

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
@@ -20,11 +20,10 @@ namespace itexam_v2.Tests
         private const int OwnSchool = 1;
         private const int OtherSchool = 2;
 
-        [TestCase(UserRole.Teacher)]
-        [TestCase(UserRole.Admin)]
-        public void StaffManageAndSaveCanOnlyFindOwnSchoolLessons(UserRole role)
+        [Test]
+        public void TeacherManageAndSaveCanOnlyFindOwnSchoolLessons()
         {
-            var user = new UserSessionModel { Role = role, SchoolId = OwnSchool };
+            var user = new UserSessionModel { Role = UserRole.Teacher, SchoolId = OwnSchool };
             var lessons = LessonScope.ForUser(Lessons(), user);
 
             Assert.That(lessons.Select(l => l.Id), Is.EqualTo(new[] { 11, 12, 13 }));
@@ -55,33 +54,23 @@ namespace itexam_v2.Tests
             Assert.That(LessonScope.CanCreate(user), Is.False);
         }
 
-        [TestCase(OwnSchool, true, true)]
-        [TestCase(OtherSchool, false, false)]
-        [TestCase(null, true, false)]
-        public void SchoolAdminCanReadSharedMaterialsButOnlyChangeItsOwn(int? schoolId, bool canRead, bool canModify)
+        [TestCase(OwnSchool, OwnSchool)]
+        [TestCase(OwnSchool, OtherSchool)]
+        [TestCase(OwnSchool, null)]
+        [TestCase(null, OwnSchool)]
+        [TestCase(null, null)]
+        public async Task SchoolAndSystemAdminsCannotReachTeachingOrStudentResources(int? adminSchoolId, int? resourceSchoolId)
         {
             var scope = new AccessScopeService(null);
-            var admin = new UserSessionModel { Role = UserRole.Admin, SchoolId = OwnSchool };
+            var admin = new UserSessionModel { Role = UserRole.Admin, SchoolId = adminSchoolId };
 
-            Assert.That(scope.CanAccessTeachingMaterial(admin, schoolId, 7), Is.EqualTo(canRead));
-            Assert.That(scope.CanModifyTeachingMaterial(admin, schoolId, 7), Is.EqualTo(canModify));
-        }
-
-        [TestCase(OwnSchool)]
-        [TestCase(OtherSchool)]
-        [TestCase(null)]
-        public async Task SystemAdminRetainsUnrestrictedAccess(int? schoolId)
-        {
-            var scope = new AccessScopeService(null);
-            var admin = new UserSessionModel { Role = UserRole.Admin };
-
-            Assert.That(await scope.GetAccessibleClassIdsAsync(admin), Is.Null);
-            Assert.That(await scope.CanAccessClassAsync(admin, 100), Is.True);
-            Assert.That(await scope.CanAccessStudentAsync(admin, 100), Is.True);
-            Assert.That(scope.CanAccessTeachingMaterial(admin, schoolId, 7), Is.True);
-            Assert.That(scope.CanModifyTeachingMaterial(admin, schoolId, 7), Is.True);
-            Assert.That(LessonScope.ForUser(Lessons(), admin).Any(l => l.SchoolId == schoolId), Is.True);
-            Assert.That(LessonScope.CanCreate(admin), Is.True);
+            Assert.That(await scope.GetAccessibleClassIdsAsync(admin), Is.Empty);
+            Assert.That(await scope.CanAccessClassAsync(admin, 100), Is.False);
+            Assert.That(await scope.CanAccessStudentAsync(admin, 100), Is.False);
+            Assert.That(scope.CanAccessTeachingMaterial(admin, resourceSchoolId, 7), Is.False);
+            Assert.That(scope.CanModifyTeachingMaterial(admin, resourceSchoolId, 7), Is.False);
+            Assert.That(LessonScope.ForUser(Lessons(), admin), Is.Empty);
+            Assert.That(LessonScope.CanCreate(admin), Is.False);
         }
 
         [Test]
@@ -176,8 +165,8 @@ namespace itexam_v2.Tests
             Assert.That(DashboardService.SchoolPracticeSubmissions(practices, OwnSchool).Select(p => p.Id), Is.EqualTo(new[] { 12 }));
         }
 
-        [TestCase(UserRole.Admin, OwnSchool, new[] { 1, 2 })]
-        [TestCase(UserRole.Admin, null, new[] { 1, 2, 3, 4 })]
+        [TestCase(UserRole.Admin, OwnSchool, new int[0])]
+        [TestCase(UserRole.Admin, null, new int[0])]
         [TestCase(UserRole.Teacher, OwnSchool, new[] { 1 })]
         [TestCase(UserRole.Teacher, null, new int[0])]
         [TestCase(UserRole.Student, OwnSchool, new int[0])]
@@ -262,9 +251,9 @@ namespace itexam_v2.Tests
 
         [TestCase(UserRole.Student, OwnSchool, new[] { 11 })]
         [TestCase(UserRole.Teacher, OwnSchool, new[] { 11 })]
-        [TestCase(UserRole.Admin, OwnSchool, new[] { 11 })]
+        [TestCase(UserRole.Admin, OwnSchool, new int[0])]
         [TestCase(UserRole.Teacher, null, new int[0])]
-        [TestCase(UserRole.Admin, null, new[] { 11, 21, 31 })]
+        [TestCase(UserRole.Admin, null, new int[0])]
         public void ExamOwnershipNeverFollowsTheCreatorsCurrentSchool(UserRole role, int? schoolId, int[] expected)
         {
             var user = new UserSessionModel { Role = role, SchoolId = schoolId };

@@ -27,7 +27,7 @@
     --shadow-lift: 0 16px 48px rgba(15, 23, 42, 0.15);
     --radius: 20px;
     --radius-sm: 12px;
-    --radius-full: 999px;
+    --radius-full: 1px;
     --font-display: 'Baloo 2', cursive;
     --font-body: 'Nunito', sans-serif;
     --bounce: cubic-bezier(0.34, 1.56, 0.64, 1);

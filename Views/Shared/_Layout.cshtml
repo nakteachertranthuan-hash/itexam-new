@@ -226,31 +226,6 @@
                         </a>
                     </li>
                     <li>
-                        <a href="@Url.Action("Index", "TeacherDashboard")"
-                           class="@(currentController == "teacherdashboard" ? "active-nav-link" : "")">
-                            <span class="iconify me-1" data-icon="bi:easel"></span>Bàn làm việc GV
-                        </a>
-                    </li>
-                    <li>
-                        <a href="@Url.Action("Manage", "Lesson")"
-                           class="@(currentController == "lesson" && currentAction == "manage" ? "active-nav-link" : "")">
-                            <span class="iconify me-1" data-icon="bi:journal-richtext"></span>Bài giảng HTML
-                        </a>
-                    </li>
-                    <li class="nav-item">
-                        <a class="nav-link d-flex align-items-center gap-1 @(ViewContext.RouteData.Values["controller"]?.ToString() == "Practice" && ViewContext.RouteData.Values["action"]?.ToString() == "Manage" ? "active fw-bold text-primary" : "")"
-                           href="@Url.Action("Manage", "Practice")">
-                            <span class="iconify" data-icon="mdi:google-drive" data-width="18"></span>
-                            <span>QL thực hành</span>
-                        </a>
-                    </li>
-                    <li>
-                        <a href="@Url.Action("Index", "TeacherExam")"
-                           class="@(currentController == "teacherexam" ? "active-nav-link" : "")">
-                            <span class="iconify me-1" data-icon="bi:database-gear"></span>Ngân hàng - Đề thi
-                        </a>
-                    </li>
-                    <li>
                         <span class="nav-user-pill">
                             <span class="iconify text-danger" data-icon="bi:award-fill"></span>
                             <span>Admin: @currentUser.FullName</span>

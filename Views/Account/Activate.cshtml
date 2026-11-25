@@ -1,0 +1,62 @@
+@model itexam_v2.Models.Auth.ActivateAccountViewModel
+@{
+    ViewBag.Title = "Kích hoạt tài khoản - ITExam";
+    bool activated = ViewBag.Activated is bool && (bool)ViewBag.Activated;
+}
+
+<main class="auth-index">
+    <div class="circle circle-1"></div>
+    <div class="circle circle-2"></div>
+
+    <div class="container">
+        <h2 class="text-center mb-2" style="font-size: 1.4rem;">Kích hoạt tài khoản</h2>
+        <p class="text-center text-muted mb-3" style="font-size: 0.9rem;">
+            Nhập tên đăng nhập và mã kích hoạt do giáo viên phát, rồi đặt mật khẩu của riêng bạn. Mỗi mã chỉ dùng được một lần.
+        </p>
+
+        @if (activated)
+        {
+            <div class="alert alert-success py-2 px-3 mb-3" style="font-size: 0.9rem; border-radius: 8px;">@ViewBag.Message</div>
+            <a class="submit-btn d-block text-center text-decoration-none" href="@Url.Action("Login", "Account")">Đến trang đăng nhập</a>
+        }
+        else
+        {
+            if (!ViewData.ModelState.IsValid)
+            {
+                <div class="alert alert-danger py-2 px-3 mb-2" style="font-size: 0.9rem; border-radius: 8px;">
+                    @Html.ValidationSummary(false, "", new { @class = "mb-0 ps-3" })
+                </div>
+            }
+
+            <form id="activate" class="form-box" action="@Url.Action("Activate", "Account")" method="post" style="position: static; width: 100%;">
+                @Html.AntiForgeryToken()
+
+                <div class="input-group">
+                    <label for="activate-username">Tên đăng nhập</label>
+                    <input type="text" id="activate-username" name="Username" value="@Model.Username" class="input-field" autocomplete="username" required />
+                </div>
+
+                <div class="input-group">
+                    <label for="activate-code">Mã kích hoạt</label>
+                    <input type="text" id="activate-code" name="ActivationCode" class="input-field" placeholder="VD: ABCDE-23456" autocomplete="one-time-code" required />
+                </div>
+
+                <div class="input-group">
+                    <label for="activate-password">Mật khẩu mới</label>
+                    <input type="password" id="activate-password" name="NewPassword" class="input-field" minlength="6" autocomplete="new-password" required />
+                </div>
+
+                <div class="input-group">
+                    <label for="activate-confirm">Nhập lại mật khẩu mới</label>
+                    <input type="password" id="activate-confirm" name="ConfirmPassword" class="input-field" minlength="6" autocomplete="new-password" required />
+                </div>
+
+                <button type="submit" class="submit-btn">Kích hoạt</button>
+
+                <div class="forgot-pass">
+                    <a href="@Url.Action("Login", "Account")">Quay lại đăng nhập</a>
+                </div>
+            </form>
+        }
+    </div>
+</main>

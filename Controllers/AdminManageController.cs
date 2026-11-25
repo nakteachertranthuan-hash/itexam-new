@@ -1,4 +1,5 @@
 ﻿using System.Linq;
+using System.Web;
 using System.Threading.Tasks;
 using System.Web.Mvc;
 using itexam_v2.Common.Enums;
@@ -17,12 +18,14 @@ namespace itexam_v2.Controllers
         private readonly ItExamDbContext _db;
         private readonly ISessionHelper _sessionHelper;
         private readonly IAdminManageService _adminService;
+        private readonly IAdminUserImportService _importService;
 
         public AdminManageController()
         {
             _db = new ItExamDbContext();
             _sessionHelper = new SessionHelper();
             _adminService = new AdminManageService(_db);
+            _importService = new AdminUserImportService(_db);
         }
 
         [HttpGet]
@@ -170,6 +173,44 @@ namespace itexam_v2.Controllers
         {
             if (disposing) _db?.Dispose();
             base.Dispose(disposing);
+        }
+
+        // --- 5. NHẬP TÀI KHOẢN TỪ EXCEL ---
+        [HttpGet]
+        public ActionResult ImportUsersModal()
+        {
+            return PartialView("_ImportUsersModal");
+        }
+
+        [HttpGet]
+        public async Task<ActionResult> DownloadImportUsersTemplate(int? schoolId, string schoolYear)
+        {
+            var result = await _importService.BuildTemplateAsync(schoolId, schoolYear, _sessionHelper.GetCurrentSession());
+            if (!result.IsSuccess)
+            {
+                Response.StatusCode = 400;
+                return Content(result.Message, "text/plain");
+            }
+
+            return File(result.Data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Mau_nhap_tai_khoan.xlsx");
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> PreviewImportUsers(HttpPostedFileBase file, int? schoolId, string schoolYear)
+        {
+            var result = Json(await _importService.PreviewAsync(file?.InputStream, file?.FileName, schoolId, schoolYear, _sessionHelper.GetCurrentSession()));
+            result.MaxJsonLength = int.MaxValue;
+            return result;
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ExecuteImportUsers(HttpPostedFileBase file, int? schoolId, string schoolYear)
+        {
+            var result = Json(await _importService.ExecuteAsync(file?.InputStream, file?.FileName, schoolId, schoolYear, _sessionHelper.GetCurrentSession()));
+            result.MaxJsonLength = int.MaxValue;
+            return result;
         }
     }
 }
