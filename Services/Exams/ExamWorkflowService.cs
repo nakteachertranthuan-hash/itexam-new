@@ -542,8 +542,8 @@ namespace itexam_v2.Services.Exams
 
         public async Task<model_Result<decimal>> GradePracticeAnswerAsync(PracticeGradeInputModel input, UserSessionModel currentUser)
         {
-            if (input == null || currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
-                return model_Result<decimal>.Fail("Bạn không có quyền chấm bài thực hành.");
+            if (input == null || !CanGradePractice(currentUser))
+                return model_Result<decimal>.Fail("Chỉ giáo viên phụ trách lớp và môn của bài thi mới được chấm bài thực hành.");
             if ((input.TeacherFeedback ?? string.Empty).Length > 2000)
                 return model_Result<decimal>.Fail("Nhận xét không vượt quá 2000 ký tự.");
 
@@ -618,6 +618,14 @@ namespace itexam_v2.Services.Exams
                 transaction.Commit();
                 return true;
             }
+        }
+
+        /// <summary>
+        /// Chấm tay chỉ dành cho giáo viên (phạm vi lớp/môn kiểm tra riêng); quản trị trường/hệ thống chỉ xem bài và thống kê.
+        /// </summary>
+        internal static bool CanGradePractice(UserSessionModel currentUser)
+        {
+            return currentUser != null && currentUser.IsTeacher && currentUser.SchoolId.HasValue;
         }
 
         private static readonly ExamAttemptStatus[] CanReviewStatuses =

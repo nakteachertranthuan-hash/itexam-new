@@ -191,7 +191,7 @@ namespace itexam_v2.Controllers
         /// Giáo viên chấm điểm câu thực hành; tổng điểm lượt thi được tính lại ngay.
         /// </summary>
         [HttpPost]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
         [ValidateAntiForgeryToken]
         public async Task<JsonResult> GradePracticeAnswer(PracticeGradeInputModel input)
         {

@@ -17,6 +17,7 @@
     var currentUser = new SessionHelper().GetCurrentSession();
     bool isStudent = currentUser != null && currentUser.IsStudent;
     bool isTeacherOrAdmin = currentUser != null && (currentUser.IsTeacher || currentUser.IsAdmin);
+    bool canGradePractice = currentUser != null && currentUser.IsTeacher;
 
     string backUrl = ViewBag.BackUrl as string
         ?? (isTeacherOrAdmin ? Url.Action("Index", "TeacherDashboard") : Url.Action("Index", "Exam"));
@@ -229,7 +230,7 @@
                                         <div class="small mt-2"><strong>Nhận xét của giáo viên:</strong> @item.TeacherFeedback</div>
                                     }
 
-                                    @if (isTeacherOrAdmin)
+                                    @if (canGradePractice)
                                     {
                                         <form class="practice-grade-form row g-2 align-items-end mt-2" data-question-id="@item.QuestionId">
                                             <div class="col-sm-3">
@@ -364,7 +365,7 @@
             } catch (e) { }
         </script>
     }
-    @if (isTeacherOrAdmin)
+    @if (canGradePractice)
     {
         <form id="practice-grade-antiforgery" hidden>@Html.AntiForgeryToken()</form>
         <script>

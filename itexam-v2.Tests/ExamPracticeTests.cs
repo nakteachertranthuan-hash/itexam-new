@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
 using itexam_v2.Services.Exams;
@@ -214,6 +215,38 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void OnlySchoolTeachersCanGradePractice()
+        {
+            Assert.That(ExamWorkflowService.CanGradePractice(new UserSessionModel { Role = UserRole.Teacher, SchoolId = 1 }), Is.True);
+            Assert.That(ExamWorkflowService.CanGradePractice(new UserSessionModel { Role = UserRole.Admin, SchoolId = 1 }), Is.False, "Quản trị trường chỉ xem thống kê");
+            Assert.That(ExamWorkflowService.CanGradePractice(new UserSessionModel { Role = UserRole.Admin }), Is.False, "Quản trị hệ thống");
+            Assert.That(ExamWorkflowService.CanGradePractice(new UserSessionModel { Role = UserRole.Student, SchoolId = 1 }), Is.False);
+            Assert.That(ExamWorkflowService.CanGradePractice(null), Is.False);
+        }
+
+        [Test]
+        public void SchoolAdminGradeRequestIsRejectedBeforeTouchingData()
+        {
+            var service = new ExamWorkflowService(new itexam_v2.Data.ItExamDbContext(), new DenyAuth(), new QuestionStrategyFactory());
+            var input = new PracticeGradeInputModel { AttemptId = 1, QuestionId = 2, Score = 1m };
+            var result = service.GradePracticeAnswerAsync(input, new UserSessionModel { Role = UserRole.Admin, SchoolId = 1 }).Result;
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Message, Does.Contain("Chỉ giáo viên"));
+        }
+
+        [Test]
+        public void GradingEndpointAllowsOnlyTheTeacherRole()
+        {
+            var auth = typeof(itexam_v2.Controllers.ExamController).GetMethod("GradePracticeAnswer")
+                .GetCustomAttributes(typeof(itexam_v2.Filters.CustomAuthAttribute), false)
+                .Cast<itexam_v2.Filters.CustomAuthAttribute>().Single();
+            var roles = (UserRole[])typeof(itexam_v2.Filters.CustomAuthAttribute)
+                .GetField("_allowedRoles", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                .GetValue(auth);
+            Assert.That(roles, Is.EquivalentTo(new[] { UserRole.Teacher }));
+        }
+
+        [Test]
         public void OnlyRealPngFilesAreAccepted()
         {
             var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D };
@@ -247,6 +280,15 @@ namespace ItExam.Tests
                 }
             };
             return new ExamAttempt { Exam = new Exam(), Answers = answers, TotalScore = 7m };
+        }
+    }
+
+    internal class DenyAuth : itexam_v2.Services.Auth.IAuthVerificationService
+    {
+        public System.Threading.Tasks.Task<itexam_v2.Common.Models.model_Result<UserSessionModel>> VerifyActiveSessionAsync(
+            bool forceDbCheck = true, bool requireCompletedProfile = true)
+        {
+            throw new InvalidOperationException("Không được chạm tới phiên đăng nhập");
         }
     }
 }
