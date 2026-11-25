@@ -333,6 +333,16 @@
                                     Tổng điểm đề thi: <span id="exam-total-score">0.0</span> điểm
                                 </div>
                             </div>
+                            <div class="card-body border-bottom bg-light py-3" id="exam-matrix-panel">
+                                <div class="form-check form-switch mb-0">
+                                    <input class="form-check-input" type="checkbox" id="exam-use-matrix" />
+                                    <label class="form-check-label fw-bold small text-primary" for="exam-use-matrix">
+                                        Rút đề ngẫu nhiên theo ma trận loại câu hỏi (giữ thứ tự các phần)
+                                    </label>
+                                </div>
+                                <div class="small fw-semibold text-success mt-2 d-none" id="exam-matrix-summary"></div>
+                                <div id="exam-matrix-body" class="table-responsive mt-2 d-none"></div>
+                            </div>
                             <div class="card-body" id="selected-questions-container">
                                 <div class="text-muted text-center py-4">
                                     Hãy tích chọn câu hỏi ở tab <strong>Ngân hàng câu hỏi</strong> để đưa vào đề kiểm tra.
@@ -486,6 +496,7 @@
 
         // Lưu danh sách câu hỏi được chọn vào đề: questionId -> { id, contentHtml, typeName, grade, score }
         const pickedExamQuestions = {};
+        let matrixDrawCounts = {};
         let currentModalQuestionData = null;
 
         function getAntiForgeryToken() {
@@ -1106,6 +1117,7 @@
                             id: q.Id,
                             grade: q.Grade,
                             typeName: q.QuestionTypeName,
+                            questionType: q.QuestionType,
                             contentHtml: q.ContentHtml,
                             score: 2.0
                         };
@@ -1130,6 +1142,8 @@
             if (keys.length === 0) {
                 $container.append('<div class="text-muted text-center py-4">Hãy tích chọn câu hỏi ở tab <strong>Ngân hàng câu hỏi</strong> để đưa vào đề kiểm tra.</div>');
                 $('#exam-total-score').text('0.0');
+                matrixDrawCounts = {};
+                renderExamMatrixBuilder();
                 return;
             }
 
@@ -1164,7 +1178,75 @@
             });
 
             $('#exam-total-score').text(totalScore.toFixed(2));
+            renderExamMatrixBuilder();
         }
+
+        function getExamMatrixGroups() {
+            const groups = {};
+            Object.values(pickedExamQuestions).forEach(function (item) {
+                const type = item.questionType;
+                if (!groups[type]) groups[type] = [];
+                groups[type].push(item);
+            });
+            return groups;
+        }
+
+        function renderExamMatrixBuilder() {
+            const $body = $('#exam-matrix-body').empty().addClass('d-none');
+            const $summary = $('#exam-matrix-summary').empty().addClass('d-none');
+            if (!$('#exam-use-matrix').is(':checked')) return;
+
+            const groups = getExamMatrixGroups();
+            const types = Object.keys(groups).map(Number).sort(function (a, b) { return a - b; });
+            if (!types.length) return;
+
+            const $table = $('<table class="table table-sm table-bordered bg-white align-middle mb-0 small"></table>');
+            $table.append('<thead class="table-light"><tr><th>Phần / Loại câu hỏi</th><th>Trong kho</th><th>Số câu rút</th><th>Điểm</th></tr></thead>');
+            const $rows = $('<tbody></tbody>').appendTo($table);
+            let totalDraw = 0;
+            let totalScore = 0;
+            let variableScore = false;
+            types.forEach(function (type, index) {
+                const items = groups[type];
+                const available = items.length;
+                const draw = matrixDrawCounts[type] === undefined ? available : Math.min(matrixDrawCounts[type], available);
+                matrixDrawCounts[type] = draw;
+                const scores = items.map(function (item) { return item.score > 0 ? Number(item.score) : 1; });
+                const distinctScores = Array.from(new Set(scores));
+                totalDraw += draw;
+                if (draw === available) {
+                    totalScore += scores.reduce(function (sum, score) { return sum + score; }, 0);
+                } else if (draw > 0) {
+                    totalScore += draw * scores[0];
+                    variableScore = variableScore || distinctScores.length > 1;
+                }
+
+                const $row = $('<tr></tr>').appendTo($rows);
+                $row.append($('<td class="fw-semibold"></td>').text('Phần ' + (index + 1) + ': ' + QuestionTypeLabels[type]));
+                $row.append($('<td></td>').text(available + ' câu'));
+                const $count = $('<input type="number" min="0" step="1" class="form-control form-control-sm" />')
+                    .attr({ max: available, 'aria-label': 'Số câu rút: ' + QuestionTypeLabels[type] })
+                    .val(draw)
+                    .on('change', function () {
+                        matrixDrawCounts[type] = Math.max(0, Math.min(available, parseInt(this.value, 10) || 0));
+                        renderExamMatrixBuilder();
+                    });
+                $row.append($('<td></td>').append($count));
+                const $note = $('<td></td>').appendTo($row);
+                if (distinctScores.length > 1) {
+                    $note.append($('<span class="badge bg-warning text-dark text-wrap"></span>')
+                        .text('Điểm đang lệch (' + distinctScores.map(function (score) { return score.toFixed(2); }).join(' / ') + ' đ)'));
+                } else {
+                    $note.text(scores[0].toFixed(2) + ' đ/câu');
+                }
+            });
+
+            $body.append($table).removeClass('d-none');
+            $summary.text('Đề phát cho mỗi học sinh: ' + totalDraw + ' câu' +
+                (variableScore ? ' • Tổng điểm có thể dao động do lệch điểm' : ' • Tổng ' + totalScore.toFixed(2) + ' đ'))
+                .removeClass('d-none');
+        }
+        $('#exam-use-matrix').on('change', renderExamMatrixBuilder);
 
         // =====================================================================
         // 4. GỬI LƯU CÂU HỎI (THÊM MỚI HOẶC CẬP NHẬT) & LƯU ĐỀ KIỂM TRA
@@ -1188,7 +1270,7 @@
                     ContentHtml: contentHtml,
                     OptionsJson: payloads.optionsJson,
                     AnswerKeyJson: payloads.answerKeyJson,
-                    ExplanationHtml: Editor.getContent('#q-explanation-html')
+                    ExplanationHtml: EditorHelper.getContent('#q-explanation-html')
                 },
                 success: function (res) {
                     if (res && res.IsSuccess) {
@@ -1202,6 +1284,7 @@
                         if (editingId && pickedExamQuestions[editingId]) {
                             pickedExamQuestions[editingId].grade = parseInt($('#q-grade').val(), 10);
                             pickedExamQuestions[editingId].typeName = QuestionTypeLabels[qType] || '';
+                            pickedExamQuestions[editingId].questionType = qType;
                             pickedExamQuestions[editingId].contentHtml = contentHtml;
                             renderSelectedExamQuestions();
                         }
@@ -1247,6 +1330,19 @@
             }
 
             const editingExamId = $('#exam-id').val();
+            let matrixJson = '';
+            if ($('#exam-use-matrix').is(':checked')) {
+                const matrix = {};
+                const groups = getExamMatrixGroups();
+                Object.keys(groups).forEach(function (type) {
+                    matrix[type] = matrixDrawCounts[type] === undefined ? groups[type].length : matrixDrawCounts[type];
+                });
+                if (!Object.values(matrix).some(function (count) { return count > 0; })) {
+                    Swal.fire({ icon: 'warning', text: 'Ma trận phải rút ít nhất một câu hỏi.' });
+                    return;
+                }
+                matrixJson = JSON.stringify(matrix);
+            }
             const selectedList = keys.map(function (qId, idx) {
                 return {
                     QuestionId: parseInt(qId, 10),
@@ -1264,6 +1360,7 @@
                     Grade: $('#exam-grade').val(),
                     Title: $('#exam-title').val(),
                     AccessCode: $('#exam-access-code').val(),
+                    QuestionMatrixJson: matrixJson,
                     Description: $('#exam-description').val(),
                     DurationMinutes: $('#exam-duration').val(),
                     MaxAttempts: $('#exam-max-attempts').val(),
@@ -1330,7 +1427,10 @@
 
                 // Cột 2: Cấu trúc đề
                 const $tdStruct = $('<td class="text-center small"></td>');
-                $tdStruct.append($('<div></div>').text(ex.QuestionCount + ' câu (' + ex.TotalScore + ' đ)'));
+                const structure = ex.QuestionMatrixJson
+                    ? ex.EffectiveQuestionCount + ' câu / kho ' + ex.QuestionCount + ' câu'
+                    : ex.QuestionCount + ' câu (' + ex.TotalScore + ' đ)';
+                $tdStruct.append($('<div></div>').text(structure));
                 $tdStruct.append($('<div class="text-muted"></div>').text(ex.DurationMinutes + ' phút • Tối đa ' + ex.MaxAttempts + ' lượt'));
                 $tr.append($tdStruct);
 
@@ -1464,11 +1564,21 @@
                         id: q.QuestionId,
                         grade: q.Grade,
                         typeName: q.QuestionTypeName,
+                        questionType: q.QuestionType,
                         contentHtml: q.ContentHtml,
                         score: q.Score
                     };
                 });
 
+                const savedMatrix = d.QuestionMatrixJson ? parseJsonSafe(d.QuestionMatrixJson) : null;
+                const hasMatrix = !!(savedMatrix && Object.keys(savedMatrix).length);
+                matrixDrawCounts = {};
+                if (hasMatrix) {
+                    Object.keys(getExamMatrixGroups()).forEach(function (type) {
+                        matrixDrawCounts[type] = Number(savedMatrix[type]) || 0;
+                    });
+                }
+                $('#exam-use-matrix').prop('checked', hasMatrix);
                 renderSelectedExamQuestions();
                 loadBankFromServer();
 
@@ -1490,6 +1600,7 @@
             $('#exam-access-code').val('');
             $('#exam-description').val('');
             Object.keys(pickedExamQuestions).forEach(function (k) { delete pickedExamQuestions[k]; });
+            $('#exam-use-matrix').prop('checked', false);
             renderSelectedExamQuestions();
             loadBankFromServer();
 

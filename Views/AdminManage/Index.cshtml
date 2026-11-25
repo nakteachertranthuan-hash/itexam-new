@@ -96,9 +96,10 @@
                             </select>
                             <button type="button" id="btn-reload-classes" class="btn btn-sm btn-outline-primary">Tải danh sách</button>
                         </div>
-                        <button type="button" id="btn-open-create-class" class="btn btn-sm btn-primary fw-semibold">
-                            + Thêm lớp học
-                        </button>
+                        <div class="d-flex gap-2">
+                            <button type="button" id="btn-open-bulk-create-class" class="btn btn-sm btn-outline-primary fw-semibold">+ Tạo lớp hàng loạt</button>
+                            <button type="button" id="btn-open-create-class" class="btn btn-sm btn-primary fw-semibold">+ Thêm lớp học</button>
+                        </div>
                     </div>
                     <div class="card-body p-0">
                         <div class="table-responsive">
@@ -377,6 +378,36 @@
         return ($('#global-school-year').val() || '').trim();
     }
 
+    async function deleteOrLock(title, deleteUrl, lockUrl, target, reload) {
+        const confirmation = await Swal.fire({
+            icon: 'warning', titleText: title, text: 'Thao tác xóa vĩnh viễn không thể hoàn tác.',
+            showCancelButton: true, confirmButtonText: 'Xóa ngay', cancelButtonText: 'Hủy', confirmButtonColor: '#dc3545'
+        });
+        if (!confirmation.isConfirmed) return;
+
+        const data = $.extend({ __RequestVerificationToken: getToken() }, target);
+        try {
+            const result = await $.post(deleteUrl, data);
+            if (result.IsSuccess) {
+                Swal.fire({ icon: 'success', text: result.Message });
+                reload();
+            } else if (result.Data === true) {
+                const lock = await Swal.fire({
+                    icon: 'info', title: 'Không thể xóa vĩnh viễn', text: result.Message,
+                    showCancelButton: true, confirmButtonText: 'Chuyển sang Khóa ngay', cancelButtonText: 'Đóng'
+                });
+                if (!lock.isConfirmed) return;
+                const locked = await $.post(lockUrl, $.extend(data, { lockOnly: true }));
+                Swal.fire({ icon: locked.IsSuccess ? 'success' : 'error', text: locked.Message });
+                reload();
+            } else {
+                Swal.fire({ icon: 'error', text: result.Message });
+            }
+        } catch (e) {
+            Swal.fire({ icon: 'error', text: 'Không thể thực hiện thao tác. Vui lòng thử lại.' });
+        }
+    }
+
     // ==================== 1. LỚP HỌC ====================
     function loadClasses() {
         $.getJSON('@Url.Action("GetClasses", "AdminManage")', {
@@ -416,6 +447,10 @@
                 $('<button class="btn btn-sm btn-outline-secondary"></button>').text(c.IsActive ? 'Khóa' : 'Mở').on('click', function () {
                     $.post('@Url.Action("ToggleClassStatus", "AdminManage")', { __RequestVerificationToken: getToken(), classId: c.Id })
                         .done(function (r) { Swal.fire({ icon: r.IsSuccess ? 'success' : 'error', text: r.Message, timer: 1400, showConfirmButton: false }); loadClasses(); });
+                }).appendTo($act);
+                $('<button class="btn btn-sm btn-outline-danger ms-1">Xóa</button>').on('click', function () {
+                    deleteOrLock('Xác nhận xóa lớp ' + c.ClassName + '?', '@Url.Action("DeleteClass", "AdminManage")',
+                        '@Url.Action("ToggleClassStatus", "AdminManage")', { classId: c.Id }, loadClasses);
                 }).appendTo($act);
 
                 $tr.append($act);
@@ -459,6 +494,91 @@
             }
         });
     });
+
+    async function openBulkCreateClassesModal() {
+        const grades = [6, 7, 8, 9];
+        const $form = $('<div class="text-start small"></div>');
+        const $nameFields = $('<div class="row g-2 mb-3"></div>').appendTo($form);
+        const $year = $('<input type="text" class="form-control form-control-sm" maxlength="20">').val(getSchoolYear());
+        const $prefix = $('<input type="text" class="form-control form-control-sm text-uppercase" maxlength="48">').val('A');
+        $nameFields.append($('<label class="col-6">Năm học</label>').append($year));
+        $nameFields.append($('<label class="col-6">Ký hiệu lớp (Prefix)</label>').append($prefix));
+        $form.append('<div class="fw-bold mb-1">Số lượng lớp theo từng khối (0 để bỏ qua)</div>');
+        const $gradeFields = $('<div class="row g-2 mb-3"></div>').appendTo($form);
+        const counts = grades.map(function (grade) {
+            const $count = $('<input type="number" class="form-control form-control-sm" min="0" step="1">').val(0);
+            $gradeFields.append($('<label class="col-3"></label>').text('Khối ' + grade).append($count));
+            return $count;
+        });
+        const $addTh = $('<input type="checkbox" class="form-check-input me-2">');
+        $form.append($('<label class="d-block"></label>').append($addTh, 'Tự động thêm TH1 và TH2 cho mỗi khối có số lượng lớn hơn 0'));
+        const { value } = await Swal.fire({
+            title: 'Tạo lớp học hàng loạt', width: 560, html: $form[0],
+            focusConfirm: false, showCancelButton: true, confirmButtonText: 'Bắt đầu tạo lớp', cancelButtonText: 'Hủy',
+            preConfirm: function () {
+                const schoolYear = $year.val().trim();
+                const prefix = $prefix.val().trim().toUpperCase();
+                if (!schoolYear || !prefix) {
+                    Swal.showValidationMessage('Vui lòng nhập năm học và ký hiệu lớp.');
+                    return false;
+                }
+                const values = counts.map(function ($count) { return Number($count.val()); });
+                if (values.some(function (count) { return !Number.isSafeInteger(count) || count < 0; }) ||
+                    !values.some(function (count) { return count > 0; })) {
+                    Swal.showValidationMessage('Vui lòng nhập số nguyên không âm và tạo ít nhất một lớp.');
+                    return false;
+                }
+                return { schoolYear: schoolYear, prefix: prefix, counts: values, addTh: $addTh.is(':checked') };
+            }
+        });
+        if (!value) return;
+
+        const total = value.counts.reduce(function (sum, count) {
+            return sum + count + (value.addTh && count > 0 ? 2 : 0);
+        }, 0);
+        const $progress = $('<strong></strong>').text('0 / ' + total);
+        Swal.fire({
+            title: 'Đang khởi tạo lớp học...', html: $('<div>Đã xử lý: </div>').append($progress)[0],
+            allowOutsideClick: false, allowEscapeKey: false, didOpen: function () { Swal.showLoading(); }
+        });
+        const schoolId = getSchoolId();
+        const token = getToken();
+        let successCount = 0;
+        let processed = 0;
+        const skipped = [];
+        async function createClass(grade, className) {
+            try {
+                const result = await $.post('@Url.Action("SaveClass", "AdminManage")', {
+                    __RequestVerificationToken: token, SchoolId: schoolId, ClassName: className,
+                    Grade: grade, SchoolYear: value.schoolYear
+                });
+                if (result && result.IsSuccess) successCount++;
+                else skipped.push(className + ' (' + ((result && result.Message) || 'Lỗi') + ')');
+            } catch (e) {
+                skipped.push(className + ' (Lỗi kết nối)');
+            }
+            $progress.text(++processed + ' / ' + total);
+        }
+        for (let i = 0; i < grades.length; i++) {
+            const grade = grades[i];
+            const count = value.counts[i];
+            for (let n = 1; n <= count; n++) await createClass(grade, grade + value.prefix + n);
+            if (value.addTh && count > 0) {
+                await createClass(grade, grade + 'TH1');
+                await createClass(grade, grade + 'TH2');
+            }
+        }
+        loadClasses();
+        const $summary = $('<div class="text-start small"></div>')
+            .append($('<div class="fw-semibold mb-2"></div>').text('Tạo thành công ' + successCount + '/' + total + ' lớp.'));
+        if (skipped.length) {
+            $summary.append($('<div class="text-danger fw-semibold mb-1"></div>').text('Bỏ qua ' + skipped.length + ' lớp:'));
+            const $list = $('<ul class="mb-0 ps-3" style="max-height: 200px; overflow-y: auto;"></ul>').appendTo($summary);
+            skipped.forEach(function (item) { $list.append($('<li></li>').text(item)); });
+        }
+        Swal.fire({ icon: skipped.length ? 'warning' : 'success', title: 'Hoàn tất tạo lớp hàng loạt', html: $summary[0] });
+    }
+    $('#btn-open-bulk-create-class').on('click', openBulkCreateClassesModal);
 
     // ==================== 2. TÀI KHOẢN ====================
     function loadUsers() {
@@ -518,6 +638,12 @@
                     $.post('@Url.Action("ToggleUserStatus", "AdminManage")', { __RequestVerificationToken: getToken(), userId: u.Id })
                         .done(function (r) { Swal.fire({ icon: r.IsSuccess ? 'success' : 'error', text: r.Message, timer: 1400, showConfirmButton: false }); loadUsers(); });
                 }).appendTo($act);
+                if (u.Role === roleStudent || u.Role === roleTeacher) {
+                    $('<button class="btn btn-sm btn-outline-danger ms-1">Xóa</button>').on('click', function () {
+                        deleteOrLock('Xác nhận xóa tài khoản ' + u.Username + '?', '@Url.Action("DeleteUser", "AdminManage")',
+                            '@Url.Action("ToggleUserStatus", "AdminManage")', { userId: u.Id }, loadUsers);
+                    }).appendTo($act);
+                }
 
                 $tr.append($act);
                 $tb.append($tr);

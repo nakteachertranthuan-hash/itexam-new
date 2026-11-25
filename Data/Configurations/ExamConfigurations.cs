@@ -44,6 +44,7 @@ namespace itexam_v2.Data.Configurations
             Property(x => x.Title).IsRequired().HasMaxLength(300);
             Property(x => x.Description).HasMaxLength(1000);
             Property(x => x.AccessCode).IsOptional().HasMaxLength(50);
+            Property(x => x.QuestionMatrixJson).IsOptional().HasMaxLength(500);
 
             HasIndex(x => new { x.Grade, x.IsPublished });
 

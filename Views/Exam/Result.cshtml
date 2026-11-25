@@ -455,24 +455,28 @@
                 const keyPairs = key.pairs || {};
                 const studentPairs = (student && student.pairs) ? student.pairs : {};
 
-                const rightTextLookup = {};
-                rightCol.forEach(function (r) {
-                    rightTextLookup[r.id] = r.id + '. ' + r.content;
+                const rightTextLookup = Object.create(null);
+                rightCol.forEach(function (r, index) {
+                    let label = '';
+                    for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) {
+                        label = String.fromCharCode(97 + (n - 1) % 26) + label;
+                    }
+                    rightTextLookup[r.id.toUpperCase()] = label + '. ' + r.content;
                 });
 
                 const $table = $('<table class="table table-bordered align-middle mb-0"></table>');
                 $table.append('<thead class="table-light"><tr><th>Cột A</th><th>Cột B bạn đã ghép</th><th>Cặp ghép đúng</th><th class="text-center" style="width:90px;">Kết quả</th></tr></thead>');
                 const $tbody = $('<tbody></tbody>');
 
-                leftCol.forEach(function (lItem) {
-                    const pickedRightId = studentPairs[lItem.id] || '';
-                    const correctRightId = keyPairs[lItem.id] || '';
-                    const isMatch = pickedRightId && pickedRightId.toUpperCase() === correctRightId.toUpperCase();
+                leftCol.forEach(function (lItem, index) {
+                    const pickedRightId = (studentPairs[lItem.id] || '').toUpperCase();
+                    const correctRightId = (keyPairs[lItem.id] || '').toUpperCase();
+                    const isMatch = pickedRightId && pickedRightId === correctRightId;
 
                     const $tr = $('<tr></tr>');
-                    $tr.append($('<td class="fw-medium"></td>').text(lItem.id + '. ' + lItem.content));
+                    $tr.append($('<td class="fw-medium"></td>').text((index + 1) + '. ' + lItem.content));
                     $tr.append($('<td></td>').text(rightTextLookup[pickedRightId] || '(Chưa ghép)'));
-                    $tr.append($('<td class="fw-semibold text-success"></td>').text(rightTextLookup[correctRightId] || correctRightId));
+                    $tr.append($('<td class="fw-semibold text-success"></td>').text(rightTextLookup[correctRightId] || '—'));
                     $tr.append($('<td class="text-center"></td>').html(
                         isMatch
                             ? '<span class="badge bg-success">Đúng</span>'

@@ -436,6 +436,13 @@
             const leftCol = optionsData.leftColumn || [];
             const rightCol = optionsData.rightColumn || [];
             const currentPairs = (savedAns && savedAns.pairs) ? $.extend({}, savedAns.pairs) : {};
+            const rightLabels = rightCol.map(function (_, index) {
+                let label = '';
+                for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) {
+                    label = String.fromCharCode(97 + (n - 1) % 26) + label;
+                }
+                return label;
+            });
 
             const $row = $('<div class="row g-3"></div>');
             const $colLeft = $('<div class="col-md-7"></div>');
@@ -444,23 +451,23 @@
             // Hiển thị danh sách Cột B để học sinh đối chiếu
             const $rightCard = $('<div class="p-3 bg-light rounded border h-100"></div>');
             //$rightCard.append('<div class="fw-bold small text-secondary mb-2">CỘT B (Phương án ghép)</div>');
-            rightCol.forEach(function (rItem) {
+            rightCol.forEach(function (rItem, index) {
                 const $p = $('<div class="mb-2 p-2 bg-white rounded border small"></div>')
-                    .text(rItem.id + '. ' + rItem.content);
+                    .text(rightLabels[index] + '. ' + rItem.content);
                 $rightCard.append($p);
             });
             $colRight.append($rightCard);
 
             // Hiển thị Cột A kèm ô chọn đáp án Cột B tương ứng
-            leftCol.forEach(function (lItem) {
+            leftCol.forEach(function (lItem, index) {
                 const $itemBox = $('<div class="p-2 border rounded mb-2 d-flex align-items-center justify-content-between gap-2"></div>');
-                const $leftText = $('<div class="fw-medium"></div>').text(lItem.id + '. ' + lItem.content);
+                const $leftText = $('<div class="fw-medium"></div>').text((index + 1) + '. ' + lItem.content);
 
                 const $select = $('<select class="form-select form-select-sm" style="max-width: 170px;"></select>');
                 $select.append('<option value="">-- Ghép với --</option>');
 
-                rightCol.forEach(function (rItem) {
-                    const $opt = $('<option></option>').val(rItem.id).text('Ghép với ' + rItem.id);
+                rightCol.forEach(function (rItem, rightIndex) {
+                    const $opt = $('<option></option>').val(rItem.id).text('Ghép với ' + rightLabels[rightIndex]);
                     if (currentPairs[lItem.id] === rItem.id) {
                         $opt.prop('selected', true);
                     }

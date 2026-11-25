@@ -232,6 +232,10 @@
     <Compile Include="Migrations\202611200403091_AddSubjectAndTeacherClassScope.Designer.cs">
       <DependentUpon>202611200403091_AddSubjectAndTeacherClassScope.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202611250226060_AddExamQuestionMatrix.cs" />
+    <Compile Include="Migrations\202611250226060_AddExamQuestionMatrix.Designer.cs">
+      <DependentUpon>202611250226060_AddExamQuestionMatrix.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\Configuration.cs" />
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -256,6 +260,7 @@
     <Compile Include="Services\CloudStorage\ICloudStorageProvider.cs" />
     <Compile Include="Services\CloudStorage\R2UploadService.cs" />
     <Compile Include="Services\Dashboard\DashboardService.cs" />
+    <Compile Include="Services\Exams\ExamQuestionMatrix.cs" />
     <Compile Include="Services\Exams\ExamWorkflowService.cs" />
     <Compile Include="Services\Exams\TeacherExamManageService.cs" />
     <Compile Include="Services\Lessons\LessonService.cs" />
@@ -549,6 +554,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611200403091_AddSubjectAndTeacherClassScope.resx">
       <DependentUpon>202611200403091_AddSubjectAndTeacherClassScope.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611250226060_AddExamQuestionMatrix.resx">
+      <DependentUpon>202611250226060_AddExamQuestionMatrix.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
