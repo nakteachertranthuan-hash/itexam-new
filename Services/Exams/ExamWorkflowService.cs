@@ -419,8 +419,8 @@ namespace itexam_v2.Services.Exams
                 Status = attempt.Status,
                 TotalQuestions = answers.Count,
                 FullyCorrectCount = answers.Count(a => a.IsCorrect),
-                MaxPossibleScore = answers.Count > 0 && answers.All(a => a.MaxScoreAtStart.HasValue)
-                    ? answers.Sum(a => a.MaxScoreAtStart)
+                MaxPossibleScore = attempt.Answers.Count > 0 && attempt.Answers.All(a => a.MaxScoreAtStart.HasValue)
+                    ? attempt.Answers.Sum(a => a.MaxScoreAtStart)
                     : null
             };
 

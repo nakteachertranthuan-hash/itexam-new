@@ -158,6 +158,28 @@ namespace itexam_v2.Tests
                 Is.EqualTo(new[] { 11, 12, 21 }));
         }
 
+        [Test]
+        public void SchoolAdminResultKeepsTheFullAttemptScoreAndMaximum()
+        {
+            var attempt = Attempt(11, OwnSchool, null, ExamAttemptStatus.Submitted);
+            attempt.TotalScore = 4m;
+            attempt.Answers.Add(new ExamAttemptAnswer
+            {
+                Id = 1, Question = new Question { SchoolId = OwnSchool }, EarnedScore = 1m, MaxScoreAtStart = 2m
+            });
+            attempt.Answers.Add(new ExamAttemptAnswer
+            {
+                Id = 2, Question = new Question { SchoolId = OtherSchool }, EarnedScore = 3m, MaxScoreAtStart = 3m
+            });
+            var schoolAdmin = new UserSessionModel { Role = UserRole.Admin, SchoolId = OwnSchool };
+
+            var result = ExamWorkflowService.BuildAttemptResult(attempt, schoolAdmin);
+
+            Assert.That(result.TotalScore, Is.EqualTo(4m));
+            Assert.That(result.MaxPossibleScore, Is.EqualTo(5m));
+            Assert.That(result.QuestionReviews, Has.Count.EqualTo(1));
+        }
+
         private static ExamAttempt Attempt(int id, int studentSchool, int? examSchool, ExamAttemptStatus status)
         {
             return new ExamAttempt
