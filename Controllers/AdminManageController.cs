@@ -199,14 +199,18 @@ namespace itexam_v2.Controllers
         [ValidateAntiForgeryToken]
         public async Task<JsonResult> PreviewImportUsers(HttpPostedFileBase file, int? schoolId, string schoolYear)
         {
-            return Json(await _importService.PreviewAsync(file?.InputStream, file?.FileName, schoolId, schoolYear, _sessionHelper.GetCurrentSession()));
+            var result = Json(await _importService.PreviewAsync(file?.InputStream, file?.FileName, schoolId, schoolYear, _sessionHelper.GetCurrentSession()));
+            result.MaxJsonLength = int.MaxValue;
+            return result;
         }
 
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<JsonResult> ExecuteImportUsers(HttpPostedFileBase file, int? schoolId, string schoolYear)
         {
-            return Json(await _importService.ExecuteAsync(file?.InputStream, file?.FileName, schoolId, schoolYear, _sessionHelper.GetCurrentSession()));
+            var result = Json(await _importService.ExecuteAsync(file?.InputStream, file?.FileName, schoolId, schoolYear, _sessionHelper.GetCurrentSession()));
+            result.MaxJsonLength = int.MaxValue;
+            return result;
         }
     }
 }
