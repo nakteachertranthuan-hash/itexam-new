@@ -32,7 +32,7 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Student)]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
         public async Task<ActionResult> Index()
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -50,11 +50,8 @@ namespace itexam_v2.Controllers
                 .OrderByDescending(p => p.CreatedAt)
                 .ToListAsync();
 
-            var topics = await _db.PracticeTopics
-                .AsNoTracking()
-                .Where(t => t.Grade == grade
-                            && t.IsPublished
-                            && (t.SchoolId == null || t.SchoolId == studentSchoolId))
+            var topics = await AccessScopeService.PracticeTopicsInSchool(_db.PracticeTopics.AsNoTracking(), studentSchoolId)
+                .Where(t => t.Grade == grade && t.IsPublished)
                 .OrderByDescending(t => t.CreatedAt)
                 .ToListAsync();
 
@@ -102,7 +99,7 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin, UserRole.Student)]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin, UserRole.Student, VerifyWithDatabase = true)]
         public async Task<ActionResult> Review(int id, string returnUrl = null)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -139,7 +136,7 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
         public async Task<ActionResult> Manage()
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -152,7 +149,7 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
         public async Task<JsonResult> FilterTopics(PracticeTopicFilterInputModel filter)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -161,7 +158,7 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
         public async Task<JsonResult> GetTopicDetail(int id)
         {
             var currentUser = _sessionHelper.GetCurrentSession();

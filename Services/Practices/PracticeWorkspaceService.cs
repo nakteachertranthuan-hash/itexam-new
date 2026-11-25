@@ -22,8 +22,8 @@ namespace itexam_v2.Services.Practices
         Task<model_Result<bool>> CloseAndDowngradePracticeAsync(int practiceId, UserSessionModel currentUser, bool markAsSubmitted = true);
         Task<model_Result<StudentPractice>> GetPracticeForReviewAsync(int practiceId, UserSessionModel currentUser);
         Task<model_Result<object>> GradePracticeAsync(int practiceId, string scoreRaw, string teacherFeedback, UserSessionModel currentUser);
-        Task<model_Result<List<PracticeTopicListItemViewModel>>> GetPracticeTopicsForManageAsync(PracticeTopicFilterInputModel filter, UserSessionModel currentUser = null);
-        Task<model_Result<PracticeTopicUpsertViewModel>> GetPracticeTopicDetailAsync(int topicId, UserSessionModel currentUser = null);
+        Task<model_Result<List<PracticeTopicListItemViewModel>>> GetPracticeTopicsForManageAsync(PracticeTopicFilterInputModel filter, UserSessionModel currentUser);
+        Task<model_Result<PracticeTopicUpsertViewModel>> GetPracticeTopicDetailAsync(int topicId, UserSessionModel currentUser);
         Task<model_Result<int>> SavePracticeTopicAsync(PracticeTopicUpsertViewModel model, UserSessionModel currentUser);
         Task<model_Result<bool>> DeletePracticeTopicAsync(int topicId, UserSessionModel currentUser);
     }
@@ -57,8 +57,7 @@ namespace itexam_v2.Services.Practices
             await semaphore.WaitAsync();
             try
             {
-                var topic = await _db.PracticeTopics
-                    .AsNoTracking()
+                var topic = await AccessScopeService.PracticeTopicsInSchool(_db.PracticeTopics.AsNoTracking(), currentUser.SchoolId)
                     .FirstOrDefaultAsync(t => t.Id == topicId && t.IsPublished);
 
                 if (topic == null)
@@ -168,10 +167,16 @@ namespace itexam_v2.Services.Practices
 
         private IQueryable<StudentPractice> GetAccessiblePracticeQuery(UserSessionModel currentUser)
         {
-            var schoolId = AccessScopeService.GetSchoolAdminId(currentUser);
-            return schoolId.HasValue
-                ? AccessScopeService.StudentPracticesInSchool(_db.StudentPractices, schoolId.Value)
-                : _db.StudentPractices;
+            return currentUser.IsStudent
+                ? _db.StudentPractices.Where(p => p.StudentId == currentUser.UserId)
+                : AccessScopeService.StudentPracticesForStaff(_db.StudentPractices, currentUser,
+                    _accessScope.GetEffectiveTeacherSubjectId(currentUser));
+        }
+
+        private IQueryable<PracticeTopic> GetAccessibleTopicQuery(UserSessionModel currentUser)
+        {
+            return AccessScopeService.PracticeTopicsForStaff(_db.PracticeTopics, currentUser,
+                _accessScope.GetEffectiveTeacherSubjectId(currentUser));
         }
 
         public async Task<model_Result<bool>> CloseAndDowngradePracticeAsync(int practiceId, UserSessionModel currentUser, bool markAsSubmitted = true)
@@ -353,22 +358,15 @@ namespace itexam_v2.Services.Practices
 
         public async Task<model_Result<List<PracticeTopicListItemViewModel>>> GetPracticeTopicsForManageAsync(
             PracticeTopicFilterInputModel filter,
-            UserSessionModel currentUser = null)
+            UserSessionModel currentUser)
         {
-            IQueryable<PracticeTopic> query = _db.PracticeTopics.AsNoTracking();
+            if (currentUser == null || (!currentUser.IsAdmin && !currentUser.IsTeacher))
+            {
+                return model_Result<List<PracticeTopicListItemViewModel>>.Fail("Bạn không có quyền quản lý bài thực hành.");
+            }
 
-            var adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
-            if (adminSchoolId.HasValue)
-            {
-                query = query.Where(t => t.SchoolId == null || t.SchoolId == adminSchoolId);
-            }
-            else if (currentUser != null && !currentUser.IsAdmin)
-            {
-                int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
-                int? schoolId = currentUser.SchoolId;
-                query = query.Where(t => t.SubjectId == subjectId
-                                         && (t.SchoolId == null || t.SchoolId == schoolId));
-            }
+            var query = GetAccessibleTopicQuery(currentUser).AsNoTracking();
+            var submissions = GetAccessiblePracticeQuery(currentUser);
 
             if (filter != null)
             {
@@ -401,8 +399,7 @@ namespace itexam_v2.Services.Practices
                     t.AppType,
                     t.Title,
                     t.DefaultDurationMinutes,
-                    SubmissionCount = _db.StudentPractices.Count(p => p.TopicId == t.Id &&
-                        (!adminSchoolId.HasValue || p.Student.SchoolId == adminSchoolId)),
+                    SubmissionCount = submissions.Count(p => p.TopicId == t.Id),
                     t.CreatedAt
                 })
                 .ToListAsync();
@@ -424,14 +421,14 @@ namespace itexam_v2.Services.Practices
 
         public async Task<model_Result<PracticeTopicUpsertViewModel>> GetPracticeTopicDetailAsync(
             int topicId,
-            UserSessionModel currentUser = null)
+            UserSessionModel currentUser)
         {
             if (topicId <= 0)
             {
                 return model_Result<PracticeTopicUpsertViewModel>.Fail("Mã bài thực hành không hợp lệ.");
             }
 
-            var topic = await _db.PracticeTopics
+            var topic = await GetAccessibleTopicQuery(currentUser)
                 .AsNoTracking()
                 .Where(t => t.Id == topicId)
                 .Select(t => new
@@ -441,20 +438,13 @@ namespace itexam_v2.Services.Practices
                     t.AppType,
                     t.Title,
                     t.DefaultDurationMinutes,
-                    t.InstructionsHtml,
-                    t.SchoolId,
-                    t.SubjectId
+                    t.InstructionsHtml
                 })
                 .FirstOrDefaultAsync();
 
             if (topic == null)
             {
                 return model_Result<PracticeTopicUpsertViewModel>.Fail("Không tìm thấy chủ đề thực hành.");
-            }
-
-            if (currentUser != null && !_accessScope.CanAccessTeachingMaterial(currentUser, topic.SchoolId, topic.SubjectId))
-            {
-                return model_Result<PracticeTopicUpsertViewModel>.Fail("Bạn không có quyền xem chi tiết bài thực hành thuộc trường hoặc môn học khác.");
             }
 
             return model_Result<PracticeTopicUpsertViewModel>.Success(new PracticeTopicUpsertViewModel
@@ -470,7 +460,8 @@ namespace itexam_v2.Services.Practices
 
         public async Task<model_Result<int>> SavePracticeTopicAsync(PracticeTopicUpsertViewModel model, UserSessionModel currentUser)
         {
-            if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
+            if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin) ||
+                (currentUser.IsTeacher && !currentUser.SchoolId.HasValue))
             {
                 return model_Result<int>.Fail("Chỉ Giáo viên hoặc Quản trị viên mới có quyền quản lý bài thực hành.");
             }
@@ -493,15 +484,10 @@ namespace itexam_v2.Services.Practices
             if (model.Id.HasValue && model.Id.Value > 0)
             {
                 int editId = model.Id.Value;
-                var existing = await _db.PracticeTopics.FirstOrDefaultAsync(t => t.Id == editId);
+                var existing = await GetAccessibleTopicQuery(currentUser).FirstOrDefaultAsync(t => t.Id == editId);
                 if (existing == null)
                 {
                     return model_Result<int>.Fail("Không tìm thấy bài thực hành cần cập nhật.");
-                }
-
-                if (!_accessScope.CanModifyTeachingMaterial(currentUser, existing.SchoolId, existing.SubjectId))
-                {
-                    return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa bài thực hành thuộc trường hoặc môn học khác.");
                 }
 
                 existing.Grade = model.Grade;
@@ -540,15 +526,10 @@ namespace itexam_v2.Services.Practices
                 return model_Result<bool>.Fail("Bạn không có quyền xóa bài thực hành.");
             }
 
-            var topic = await _db.PracticeTopics.FirstOrDefaultAsync(t => t.Id == topicId);
+            var topic = await GetAccessibleTopicQuery(currentUser).FirstOrDefaultAsync(t => t.Id == topicId);
             if (topic == null)
             {
                 return model_Result<bool>.Fail("Không tìm thấy bài thực hành cần xóa.");
-            }
-
-            if (!_accessScope.CanModifyTeachingMaterial(currentUser, topic.SchoolId, topic.SubjectId))
-            {
-                return model_Result<bool>.Fail("Bạn không có quyền xóa bài thực hành thuộc trường hoặc môn học khác.");
             }
 
             bool hasSubmissions = await _db.StudentPractices.AnyAsync(p => p.TopicId == topicId);
