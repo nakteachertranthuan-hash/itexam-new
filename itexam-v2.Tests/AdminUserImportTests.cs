@@ -1,0 +1,204 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Web.Mvc;
+using ClosedXML.Excel;
+using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
+using itexam_v2.Controllers;
+using itexam_v2.Filters;
+using itexam_v2.Services.Admin;
+using NUnit.Framework;
+
+namespace itexam_v2.Tests
+{
+    [TestFixture]
+    public class AdminUserImportTests
+    {
+        [Test]
+        public void TemplateHasTheDataHeaderAndListsTheSchoolsClassesAndSubjects()
+        {
+            byte[] bytes = Template();
+
+            using (var wb = new XLWorkbook(new MemoryStream(bytes)))
+            {
+                var data = wb.Worksheet(AdminUserImport.DataSheet);
+                Assert.That(Enumerable.Range(1, 6).Select(c => data.Cell(1, c).GetString()), Is.EqualTo(AdminUserImport.Headers));
+                Assert.That(data.LastRowUsed().RowNumber(), Is.EqualTo(1), "Tệp mẫu không chứa dòng ví dụ để tránh tạo nhầm tài khoản");
+
+                string guide = string.Join("|", wb.Worksheet(AdminUserImport.GuideSheet).CellsUsed().Select(c => c.GetString()));
+                Assert.That(guide, Does.Contain("THCS A").And.Contain("6A1").And.Contain("TIN").And.Contain("Tin học"));
+            }
+
+            var parsed = AdminUserImport.Parse(new MemoryStream(bytes));
+            Assert.That(parsed.IsSuccess, Is.False);
+            Assert.That(parsed.Message, Does.Contain("chưa có dòng"));
+        }
+
+        [Test]
+        public void RowsAreValidatedIndividuallyWithDuplicateUsernamesInRed()
+        {
+            var parsed = AdminUserImport.Parse(Workbook(
+                new[] { "1", "HS", "hs.an", "Nguyễn  Văn An", "6a1", "" },
+                new[] { "2", "Giáo viên", "gv.binh", "Trần Thị Bình", "", "tin" },
+                new[] { "", "", "", "", "", "" },
+                new[] { "3", "HS", "existing", "Lê Cũ", "6A1", "" },
+                new[] { "4", "HS", "HS.AN", "Trùng Trong Tệp", "6A1", "" },
+                new[] { "5", "HS", "hs.lop", "Sai Lớp", "9Z9", "" },
+                new[] { "6", "GV", "gv.mon", "Sai Môn", "", "HOA" },
+                new[] { "7", "Phụ huynh", "ph.x", "Sai Vai Trò", "", "" },
+                new[] { "8", "HS", "có dấu", "", "", "" }));
+            Assert.That(parsed.IsSuccess, Is.True, parsed.Message);
+
+            var rows = parsed.Data;
+            AdminUserImport.Validate(rows, Lookup());
+
+            Assert.That(rows.Select(r => r.RowNumber), Is.EqualTo(new[] { 2, 3, 5, 6, 7, 8, 9, 10 }), "Dòng trống bị bỏ qua");
+            Assert.That(rows[0].IsValid && rows[0].Role == UserRole.Student && rows[0].ClassId == 61, Is.True);
+            Assert.That(rows[0].FullName, Is.EqualTo("Nguyễn Văn An"));
+            Assert.That(rows[1].IsValid && rows[1].Role == UserRole.Teacher && rows[1].SubjectId == 7 && rows[1].ClassId == null, Is.True);
+            Assert.That(rows[2].Errors.Single(), Does.Contain("\"existing\" đã tồn tại"));
+            Assert.That(rows[3].Errors.Single(), Does.Contain("trùng với dòng 2"));
+            Assert.That(rows[4].Errors.Single(), Does.Contain("Lớp \"9Z9\""));
+            Assert.That(rows[5].Errors.Single(), Does.Contain("Mã môn \"HOA\""));
+            Assert.That(rows[6].Errors.Single(), Does.Contain("Vai trò"));
+            Assert.That(rows[7].Errors, Has.Count.EqualTo(3));
+
+            var results = rows.Select(AdminUserImport.ToResult).ToList();
+            Assert.That(results.Count(r => r.Status == "valid"), Is.EqualTo(2));
+            Assert.That(results.Count(r => r.Status == "error"), Is.EqualTo(6));
+            Assert.That(results.All(r => r.ActivationCode == null), Is.True, "Xem trước không tạo mã kích hoạt");
+        }
+
+        [Test]
+        public void ClassesFromAnotherSchoolOrYearAreNotInTheLookup()
+        {
+            var lookup = new AdminImportLookup();
+            lookup.AddClass(61, "6A1");
+            lookup.AddClass(62, " 6a1 ");
+            var rows = AdminUserImport.Parse(Workbook(new[] { "1", "HS", "hs.an", "An", "6A1", "" })).Data;
+
+            AdminUserImport.Validate(rows, lookup);
+
+            Assert.That(rows[0].Errors.Single(), Does.Contain("nhiều lớp"));
+        }
+
+        [Test]
+        public void MalformedFilesAreRejected()
+        {
+            Assert.That(AdminUserImport.Parse(new MemoryStream(new byte[] { 1, 2, 3, 4 })).IsSuccess, Is.False);
+
+            using (var wb = new XLWorkbook())
+            using (var ms = new MemoryStream())
+            {
+                var ws = wb.Worksheets.Add("Sheet1");
+                ws.Cell(1, 1).Value = "Username";
+                ws.Cell(2, 1).Value = "hs.an";
+                wb.SaveAs(ms);
+                var parsed = AdminUserImport.Parse(new MemoryStream(ms.ToArray()));
+                Assert.That(parsed.IsSuccess, Is.False);
+                Assert.That(parsed.Message, Does.Contain("không đúng mẫu"));
+            }
+        }
+
+        [Test]
+        public void RowLimitIsEnforced()
+        {
+            var rows = Enumerable.Range(1, AdminUserImport.MaxRows + 1)
+                .Select(i => new[] { i.ToString(), "HS", "hs" + i, "HS " + i, "6A1", "" }).ToArray();
+
+            var parsed = AdminUserImport.Parse(Workbook(rows));
+
+            Assert.That(parsed.IsSuccess, Is.False);
+            Assert.That(parsed.Message, Does.Contain(AdminUserImport.MaxRows.ToString()));
+        }
+
+        [Test]
+        public void GeneratedEmailsUseTheRolePrefixAndEightDigits()
+        {
+            Assert.That(AdminUserImport.GenerateEmail(UserRole.Student), Does.Match(@"^nak\.hs\.\d{8}@itexam\.online$"));
+            Assert.That(AdminUserImport.GenerateEmail(UserRole.Teacher), Does.Match(@"^nak\.gv\.\d{8}@itexam\.online$"));
+        }
+
+        [TestCase(1, 2, 1)]
+        [TestCase(1, null, 1)]
+        [TestCase(null, 2, 2)]
+        [TestCase(null, null, null)]
+        public void SchoolAdminsCanOnlyImportIntoTheirOwnSchool(int? adminSchool, int? requested, int? expected)
+        {
+            var admin = new UserSessionModel { Role = UserRole.Admin, SchoolId = adminSchool };
+            Assert.That(AdminUserImportService.ResolveSchoolId(admin, requested), Is.EqualTo(expected));
+            Assert.That(AdminUserImportService.ResolveSchoolId(new UserSessionModel { Role = UserRole.Teacher, SchoolId = 1 }, 1), Is.Null);
+        }
+
+        [TestCase("PreviewImportUsers")]
+        [TestCase("ExecuteImportUsers")]
+        public void ImportPostsRequireAntiForgeryAndAdmin(string action)
+        {
+            var method = typeof(AdminManageController).GetMethod(action);
+            Assert.That(method.GetCustomAttributes(typeof(HttpPostAttribute), true), Is.Not.Empty);
+            Assert.That(method.GetCustomAttributes(typeof(ValidateAntiForgeryTokenAttribute), true), Is.Not.Empty);
+            Assert.That(Roles(typeof(AdminManageController)), Is.EqualTo(new[] { UserRole.Admin }));
+        }
+
+        [TestCase(typeof(PracticeController))]
+        [TestCase(typeof(LessonController))]
+        [TestCase(typeof(ExamController))]
+        [TestCase(typeof(TeacherExamController))]
+        [TestCase(typeof(TeacherDashboardController))]
+        public void AdminsCannotReachTeacherOrStudentControllers(Type controller)
+        {
+            var attributes = controller.GetCustomAttributes(typeof(CustomAuthAttribute), true)
+                .Concat(controller.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                    .SelectMany(m => m.GetCustomAttributes(typeof(CustomAuthAttribute), true)))
+                .Cast<CustomAuthAttribute>()
+                .ToList();
+
+            Assert.That(attributes, Is.Not.Empty);
+            Assert.That(attributes.SelectMany(Roles), Has.None.EqualTo(UserRole.Admin));
+        }
+
+        private static UserRole[] Roles(Type controller)
+        {
+            return controller.GetCustomAttributes(typeof(CustomAuthAttribute), true).Cast<CustomAuthAttribute>().SelectMany(Roles).ToArray();
+        }
+
+        private static UserRole[] Roles(CustomAuthAttribute attribute)
+        {
+            return (UserRole[])typeof(CustomAuthAttribute).GetField("_allowedRoles", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(attribute);
+        }
+
+        private static AdminImportLookup Lookup()
+        {
+            var lookup = new AdminImportLookup();
+            lookup.AddClass(61, "6A1");
+            lookup.AddClass(71, "7A1");
+            lookup.AddSubject(7, "TIN");
+            lookup.ExistingUsernames.Add("EXISTING");
+            return lookup;
+        }
+
+        private static byte[] Template()
+        {
+            return AdminUserImport.BuildTemplate("THCS A", "2026-2027",
+                new[] { new AdminImportTemplateClass { ClassName = "6A1", Grade = "6", SchoolYear = "2026-2027" } },
+                new[] { new AdminImportTemplateSubject { SubjectCode = "TIN", SubjectName = "Tin học" } });
+        }
+
+        private static Stream Workbook(params string[][] rows)
+        {
+            using (var wb = new XLWorkbook(new MemoryStream(Template())))
+            {
+                var ws = wb.Worksheet(AdminUserImport.DataSheet);
+                for (int r = 0; r < rows.Length; r++)
+                    for (int c = 0; c < rows[r].Length; c++)
+                        ws.Cell(r + 2, c + 1).SetValue(rows[r][c]);
+                var ms = new MemoryStream();
+                wb.SaveAs(ms);
+                ms.Position = 0;
+                return ms;
+            }
+        }
+    }
+}

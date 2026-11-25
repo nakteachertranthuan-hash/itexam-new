@@ -138,9 +138,14 @@
                             <input type="text" id="filter-user-keyword" class="form-control form-control-sm" style="width: 200px;" placeholder="Tìm tên / username..." />
                             <button type="button" id="btn-reload-users" class="btn btn-sm btn-outline-primary">Lọc</button>
                         </div>
-                        <button type="button" id="btn-open-create-user" class="btn btn-sm btn-success fw-semibold">
-                            + Tạo tài khoản
-                        </button>
+                        <div class="d-flex gap-2">
+                            <button type="button" id="btn-open-import-users" class="btn btn-sm btn-outline-success fw-semibold">
+                                Nhập từ Excel
+                            </button>
+                            <button type="button" id="btn-open-create-user" class="btn btn-sm btn-success fw-semibold">
+                                + Tạo tài khoản
+                            </button>
+                        </div>
                     </div>
                     <div class="card-body p-0">
                         <div class="table-responsive">
@@ -357,9 +362,11 @@
             </div>
         </div>
     </div>
+    <div id="admin-dynamic-modal-host"></div>
 </main>
 
 @section scripts {
+    <script src="@Url.Content("~/Scripts/customFetch.js")"></script>
     <script>
 (function ($) {
     const isSuperAdmin = @(Model.IsSuperAdmin ? "true" : "false");
@@ -827,6 +834,39 @@
             }
         });
     });
+
+    // Nhập tài khoản từ Excel: tải Modal và script khi bấm lần đầu, các lần sau mở lại ngay
+    var modalLoader = new CustomFetch({
+        credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    });
+    $('#btn-open-import-users').on('click', function () {
+        if (document.getElementById('importUsersModal') && window.AdminImportUsersModal) {
+            window.AdminImportUsersModal.open();
+            return;
+        }
+        var $btn = $(this);
+        modalLoader.get('@Url.Action("ImportUsersModal", "AdminManage")', {
+            srcScript: '@Url.Content("~/Scripts/admin-import-users.js")',
+            beforeSend: function () {
+                $btn.prop('disabled', true);
+            },
+            success: function (html) {
+                $('#admin-dynamic-modal-host').html(html);
+            },
+            error: function () {
+                Swal.fire({ icon: 'error', text: 'Không thể tải giao diện nhập Excel. Vui lòng thử lại.' });
+            },
+            complete: function () {
+                $btn.prop('disabled', false);
+            }
+        });
+    });
+    window.AdminManageRefreshAfterImport = function () {
+        loadUsers();
+        loadTeachersForAssign();
+        loadClasses();
+    };
 
     // Khởi chạy ban đầu
     $('#btn-reload-classes').on('click', loadClasses);

@@ -1,0 +1,57 @@
+@using itexam_v2.Services.Admin
+<div class="modal fade" id="importUsersModal" tabindex="-1" aria-labelledby="importUsersModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold" id="importUsersModalTitle">Nhập tài khoản từ Excel</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-info py-2 small mb-3">
+                    Tệp nhập vào trường và năm học đang chọn ở đầu trang. Mỗi tệp tối đa @AdminUserImport.MaxRows tài khoản (.xlsx, @(AdminUserImport.MaxFileBytes / 1024 / 1024) MB).
+                    Email và mã kích hoạt do hệ thống tự tạo; tài khoản chỉ đăng nhập được sau khi người dùng kích hoạt bằng mã riêng.
+                </div>
+                <div class="row g-2 align-items-end mb-3">
+                    <div class="col-md-6">
+                        <label for="import-users-file" class="form-label small fw-semibold mb-1">Tệp Excel (.xlsx)</label>
+                        <input type="file" id="import-users-file" class="form-control form-control-sm" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                    </div>
+                    <div class="col-md-6 d-flex gap-2 justify-content-md-end">
+                        <button type="button" id="btn-import-download-template" class="btn btn-sm btn-outline-secondary"
+                                data-url="@Url.Action("DownloadImportUsersTemplate", "AdminManage")">Tải tệp mẫu</button>
+                        <button type="button" id="btn-import-preview" class="btn btn-sm btn-primary"
+                                data-url="@Url.Action("PreviewImportUsers", "AdminManage")">Đọc file &amp; Kiểm tra</button>
+                        <button type="button" id="btn-import-execute" class="btn btn-sm btn-success" disabled
+                                data-url="@Url.Action("ExecuteImportUsers", "AdminManage")">Tiến hành lưu danh sách</button>
+                    </div>
+                </div>
+                <div id="import-users-summary" class="small mb-2"></div>
+                <div id="import-users-codes-box" class="alert alert-warning py-2 small d-none">
+                    Mã kích hoạt chỉ hiển thị một lần. Hãy tải danh sách và phát riêng cho từng người.
+                    <button type="button" id="btn-import-download-codes" class="btn btn-sm btn-warning ms-2">Tải danh sách mã kích hoạt (.csv)</button>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-sm table-bordered align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th style="width: 60px;">Dòng</th>
+                                <th>Vai trò</th>
+                                <th>Tên đăng nhập</th>
+                                <th>Họ và tên</th>
+                                <th>Lớp / Mã môn</th>
+                                <th>Mã kích hoạt</th>
+                                <th>Trạng thái</th>
+                            </tr>
+                        </thead>
+                        <tbody id="import-users-rows">
+                            <tr><td colspan="7" class="text-center text-muted py-3">Chọn tệp rồi bấm "Đọc file &amp; Kiểm tra".</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Đóng</button>
+            </div>
+        </div>
+    </div>
+</div>

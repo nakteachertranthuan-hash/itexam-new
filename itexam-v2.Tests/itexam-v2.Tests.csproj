@@ -1,4 +1,4 @@
-<Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+﻿<Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
     <ProjectGuid>{BABFBA00-D2AA-4020-A868-0F8590F7F1A4}</ProjectGuid>
     <Configuration Condition="'$(Configuration)' == ''">Debug</Configuration>
@@ -21,6 +21,17 @@
     <Reference Include="Google.Apis.Drive.v3">
       <HintPath>..\packages\Google.Apis.Drive.v3.1.78.0.4327\lib\net462\Google.Apis.Drive.v3.dll</HintPath>
     </Reference>
+    <Reference Include="ClosedXML">
+      <HintPath>..\packages\ClosedXML.0.95.4\lib\net46\ClosedXML.dll</HintPath>
+    </Reference>
+    <Reference Include="DocumentFormat.OpenXml">
+      <HintPath>..\packages\DocumentFormat.OpenXml.2.7.2\lib\net46\DocumentFormat.OpenXml.dll</HintPath>
+    </Reference>
+    <Reference Include="System.Data" />
+    <Reference Include="System.Web" />
+    <Reference Include="System.Web.Mvc">
+      <HintPath>..\packages\Microsoft.AspNet.Mvc.5.3.0\lib\net45\System.Web.Mvc.dll</HintPath>
+    </Reference>
     <Reference Include="Newtonsoft.Json">
       <HintPath>..\packages\Newtonsoft.Json.13.0.4\lib\net45\Newtonsoft.Json.dll</HintPath>
     </Reference>
@@ -42,6 +53,7 @@
     <Compile Include="OrderingQuestionTests.cs" />
     <Compile Include="PracticeDriveTests.cs" />
     <Compile Include="AccountActivationTests.cs" />
+    <Compile Include="AdminUserImportTests.cs" />
     <Compile Include="SchoolAdminScopeTests.cs" />
     <Compile Include="Program.cs" />
     <None Include="packages.config" />
