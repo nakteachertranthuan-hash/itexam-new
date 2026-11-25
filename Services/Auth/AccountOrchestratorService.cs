@@ -81,11 +81,6 @@ namespace itexam_v2.Services.Auth
                 return model_Result<UserSessionModel>.Fail("Tài khoản của bạn đã bị khóa. Vui lòng liên hệ Giáo viên hoặc Quản trị viên.");
             }
 
-            if (AccountActivation.RequiresActivation(user))
-            {
-                return model_Result<UserSessionModel>.Fail(AccountActivation.NotActivatedMessage);
-            }
-
             if (string.IsNullOrWhiteSpace(user.PasswordHash))
             {
                 return model_Result<UserSessionModel>.Fail("Tài khoản này được tạo qua Google và chưa thiết lập mật khẩu. Vui lòng chọn 'Đăng nhập bằng Google'.");
@@ -94,6 +89,11 @@ namespace itexam_v2.Services.Auth
             if (!PasswordHasherHelper.VerifyPassword(verifyInput.Data.RawPassword, user.PasswordHash))
             {
                 return model_Result<UserSessionModel>.Fail("Tài khoản hoặc mật khẩu không chính xác.");
+            }
+
+            if (AccountActivation.RequiresActivation(user))
+            {
+                return model_Result<UserSessionModel>.Fail(AccountActivation.NotActivatedMessage);
             }
 
             // Làm mới SecurityStamp mỗi lần đăng nhập để chống dùng chung tài khoản thi hộ trên nhiều máy
