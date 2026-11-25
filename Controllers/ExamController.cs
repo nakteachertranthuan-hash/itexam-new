@@ -18,7 +18,7 @@ namespace itexam_v2.Controllers
     /// <summary>
     /// Controller điều phối hoạt động làm bài kiểm tra của Học sinh và xem kết quả theo chuẩn Thin Controller.
     /// </summary>
-    [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin)]
+    [CustomAuth(UserRole.Student, UserRole.Teacher)]
     public class ExamController : Controller
     {
         private readonly ItExamDbContext _db;
@@ -174,7 +174,7 @@ namespace itexam_v2.Controllers
         /// Xem bài làm thực hành đã thu (ảnh PNG hoặc PDF) trong phạm vi được xem kết quả lượt thi.
         /// </summary>
         [HttpGet]
-        [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
         public async Task<ActionResult> PracticeArtifact(int attemptId, int questionId)
         {
             Response.Cache.SetCacheability(HttpCacheability.NoCache);
@@ -205,7 +205,7 @@ namespace itexam_v2.Controllers
         /// Tự động xác định đường dẫn quay lại an toàn dựa trên vai trò người dùng.
         /// </summary>
         [HttpGet]
-        [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
         public async Task<ActionResult> Result(int id, string returnUrl = null)
         {
             var currentUser = _sessionHelper.GetCurrentSession();

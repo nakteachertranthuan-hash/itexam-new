@@ -445,7 +445,7 @@ namespace itexam_v2.Services.Dashboard
                     TotalStudents = await users.CountAsync(u => u.Role == UserRole.Student),
                     TotalQuestions = await _db.Questions.CountAsync(q => q.IsActive && q.SchoolId == schoolId),
                     TotalExams = await _db.Exams.CountAsync(e => e.SchoolId == schoolId),
-                    TotalLessons = await LessonScope.ForUser(_db.Lessons.AsNoTracking(), currentUser).CountAsync(),
+                    TotalLessons = await _db.Lessons.AsNoTracking().CountAsync(l => l.SchoolId == schoolId),
                     TotalExamSubmissions = await SchoolExamSubmissions(_db.ExamAttempts.AsNoTracking(), schoolId).CountAsync(),
                     TotalPracticeSubmissions = await SchoolPracticeSubmissions(_db.StudentPractices.AsNoTracking(), schoolId).CountAsync()
                 };

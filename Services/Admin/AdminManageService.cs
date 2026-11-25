@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
+using itexam_v2.Helpers.Security;
 using itexam_v2.Models.Admin;
 using itexam_v2.Models.Entities;
 
@@ -642,7 +643,7 @@ namespace itexam_v2.Services.Admin
 
                 if (!string.IsNullOrWhiteSpace(model.Password))
                 {
-                    user.PasswordHash = HashPasswordInternal(model.Password.Trim());
+                    user.PasswordHash = PasswordHasherHelper.HashPassword(model.Password.Trim());
                     user.SecurityStamp = Guid.NewGuid().ToString("N");
                 }
                 else if (roleChanged)
@@ -668,7 +669,7 @@ namespace itexam_v2.Services.Admin
             var newUser = new AppUser
             {
                 Username = username,
-                PasswordHash = HashPasswordInternal(model.Password.Trim()),
+                PasswordHash = PasswordHasherHelper.HashPassword(model.Password.Trim()),
                 FullName = fullName,
                 Email = email,
                 Role = model.Role,
@@ -784,7 +785,7 @@ namespace itexam_v2.Services.Admin
                 return model_Result<bool>.Fail("Bạn không có quyền đặt lại mật khẩu cho tài khoản này.");
             }
 
-            user.PasswordHash = HashPasswordInternal(newPassword.Trim());
+            user.PasswordHash = PasswordHasherHelper.HashPassword(newPassword.Trim());
             user.SecurityStamp = Guid.NewGuid().ToString("N");
             user.UpdatedAt = DateTime.Now;
             await _db.SaveChangesAsync();
@@ -942,13 +943,5 @@ namespace itexam_v2.Services.Admin
         /// <summary>
         /// TODO: Thay bằng đúng phương thức Hash mật khẩu đang dùng trong AuthService của dự án (VD: PasswordHelper.HashPassword(rawPassword)).
         /// </summary>
-        private static string HashPasswordInternal(string rawPassword)
-        {
-            using (var sha = SHA256.Create())
-            {
-                byte[] bytes = sha.ComputeHash(Encoding.UTF8.GetBytes(rawPassword));
-                return Convert.ToBase64String(bytes);
-            }
-        }
     }
 }

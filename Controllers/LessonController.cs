@@ -17,7 +17,7 @@ namespace itexam_v2.Controllers
     /// <summary>
     /// Controller điều phối phân hệ Học tập lý thuyết HTML theo chuẩn Thin Controller.
     /// </summary>
-    [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin)]
+    [CustomAuth(UserRole.Student, UserRole.Teacher)]
     public class LessonController : Controller
     {
         private readonly ItExamDbContext _db;
@@ -54,7 +54,7 @@ namespace itexam_v2.Controllers
         /// Xem nội dung chi tiết bài giảng HTML và tự động ghi nhận tiến độ đang học.
         /// </summary>
         [HttpGet]
-        [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
         public async Task<ActionResult> Study(int id)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -72,7 +72,7 @@ namespace itexam_v2.Controllers
         /// Trang quản lý và biên soạn bài giảng HTML dành cho Giáo viên và Admin.
         /// </summary>
         [HttpGet]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
         public async Task<ActionResult> Manage()
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -101,7 +101,7 @@ namespace itexam_v2.Controllers
         /// Giáo viên hoặc Admin lưu bài giảng HTML mới/chỉnh sửa.
         /// </summary>
         [HttpPost]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
         [ValidateAntiForgeryToken]
         public async Task<JsonResult> SaveLesson(LessonUpsertViewModel model)
         {

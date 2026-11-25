@@ -106,8 +106,7 @@ namespace itexam_v2.Services.Auth
 
         internal static IQueryable<Exam> ExamsInScope(IQueryable<Exam> exams, UserSessionModel user)
         {
-            if (IsSystemAdmin(user)) return exams;
-            if (user == null || !user.SchoolId.HasValue) return exams.Where(e => false);
+            if (user == null || user.IsAdmin || !user.SchoolId.HasValue) return exams.Where(e => false);
             int schoolId = user.SchoolId.Value;
             return exams.Where(e => e.SchoolId == schoolId);
         }
@@ -133,18 +132,12 @@ namespace itexam_v2.Services.Auth
         internal static IQueryable<PracticeTopic> PracticeTopicsForStaff(
             IQueryable<PracticeTopic> topics, UserSessionModel user, int teacherSubjectId)
         {
-            if (IsSystemAdmin(user))
-            {
-                return topics;
-            }
-
-            if (user == null || (!user.IsAdmin && !user.IsTeacher) || !user.SchoolId.HasValue)
+            if (user == null || !user.IsTeacher || !user.SchoolId.HasValue)
             {
                 return topics.Where(t => false);
             }
 
-            topics = PracticeTopicsInSchool(topics, user.SchoolId);
-            return user.IsTeacher ? topics.Where(t => t.SubjectId == teacherSubjectId) : topics;
+            return PracticeTopicsInSchool(topics, user.SchoolId).Where(t => t.SubjectId == teacherSubjectId);
         }
 
         internal static IQueryable<PracticeTopic> PracticeTopicsInSchool(IQueryable<PracticeTopic> topics, int? schoolId)
@@ -155,18 +148,13 @@ namespace itexam_v2.Services.Auth
         internal static IQueryable<StudentPractice> StudentPracticesForStaff(
             IQueryable<StudentPractice> practices, UserSessionModel user, int teacherSubjectId)
         {
-            if (IsSystemAdmin(user))
-            {
-                return practices;
-            }
-
-            if (user == null || (!user.IsAdmin && !user.IsTeacher) || !user.SchoolId.HasValue)
+            if (user == null || !user.IsTeacher || !user.SchoolId.HasValue)
             {
                 return practices.Where(p => false);
             }
 
-            practices = StudentPracticesInSchool(practices, user.SchoolId.Value);
-            return user.IsTeacher ? practices.Where(p => p.Topic.SubjectId == teacherSubjectId) : practices;
+            return StudentPracticesInSchool(practices, user.SchoolId.Value)
+                .Where(p => p.Topic.SubjectId == teacherSubjectId);
         }
 
         public async Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser)
@@ -174,15 +162,6 @@ namespace itexam_v2.Services.Auth
             if (currentUser == null)
             {
                 return new List<int>();
-            }
-
-            if (currentUser.IsAdmin)
-            {
-                if (!currentUser.SchoolId.HasValue) return null;
-
-                return await ClassesInSchool(_db.Classes.AsNoTracking(), currentUser.SchoolId.Value)
-                    .Select(c => c.Id)
-                    .ToListAsync();
             }
 
             if (!currentUser.IsTeacher)
@@ -218,13 +197,6 @@ namespace itexam_v2.Services.Auth
                 return false;
             }
 
-            if (currentUser.IsAdmin)
-            {
-                return !currentUser.SchoolId.HasValue ||
-                    await ClassesInSchool(_db.Classes.AsNoTracking(), currentUser.SchoolId.Value)
-                        .AnyAsync(c => c.Id == classId);
-            }
-
             if (!currentUser.IsTeacher)
             {
                 return false;
@@ -254,13 +226,6 @@ namespace itexam_v2.Services.Auth
             if (currentUser == null || studentId <= 0)
             {
                 return false;
-            }
-
-            if (currentUser.IsAdmin)
-            {
-                return !currentUser.SchoolId.HasValue ||
-                    await UsersInSchool(_db.Users.AsNoTracking(), currentUser.SchoolId.Value)
-                        .AnyAsync(u => u.Id == studentId && u.Role == UserRole.Student);
             }
 
             // Học sinh chỉ được truy cập dữ liệu của chính mình
@@ -298,11 +263,6 @@ namespace itexam_v2.Services.Auth
             if (currentUser == null)
             {
                 return false;
-            }
-
-            if (currentUser.IsAdmin)
-            {
-                return CanSchoolAdminReadMaterial(currentUser, resourceSchoolId);
             }
 
             if (!currentUser.IsTeacher)
