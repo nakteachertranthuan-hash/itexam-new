@@ -259,6 +259,47 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void GradingRefusesDriveWorkWithoutVerifiedOnTimeCopy()
+        {
+            var answer = new ExamAttemptAnswer { RequiresManualGrading = true, MaxScoreAtStart = 3m };
+            var captured = new DateTime(2026, 11, 25, 9, 0, 0);
+            Func<string, bool, DateTime?, ExamPracticeArtifactSummary> drive = (error, content, at) => new ExamPracticeArtifactSummary
+            {
+                AppType = WorkspaceAppType.GoogleDocs, HasDriveFile = true, HasContent = content, CapturedAt = at, CaptureError = error
+            };
+
+            foreach (var unverified in new[]
+            {
+                drive("Tệp bị sửa lúc 09:05:00, sau giờ nộp 09:00:00.", true, captured),
+                drive("Không xác minh được thời điểm sửa cuối của tệp.", true, captured),
+                drive("Không thu được bài làm: timeout", false, null),
+                drive(null, false, null)
+            })
+            {
+                Assert.That(ExamPracticeRules.ValidatePracticeGrade(answer, unverified, 0m), Is.EqualTo(ExamPracticeRules.NoVerifiedCopyMessage));
+                Assert.That(ExamPracticeRules.ValidatePracticeGrade(answer, unverified, 2m), Is.EqualTo(ExamPracticeRules.NoVerifiedCopyMessage));
+            }
+            Assert.That(ExamPracticeRules.IsPendingManualGrade(answer), Is.True, "Điểm vẫn chờ, không tự tính 0");
+
+            Assert.That(ExamPracticeRules.ValidatePracticeGrade(answer, drive(null, true, captured), 2m), Is.Null);
+            Assert.That(ExamPracticeRules.ValidatePracticeGrade(answer, new ExamPracticeArtifactSummary
+            {
+                AppType = WorkspaceAppType.DrawIO, HasContent = true, ContentType = "image/png"
+            }, 2m), Is.Null);
+            Assert.That(ExamPracticeRules.ValidatePracticeGrade(answer, null, 0m), Is.Null, "Học sinh không mở bài làm");
+            Assert.That(ExamPracticeRules.ValidatePracticeGrade(answer, drive(null, true, captured), 3.5m), Is.Not.Null);
+            Assert.That(ExamPracticeRules.ValidatePracticeGrade(new ExamAttemptAnswer(), null, 1m), Is.Not.Null);
+        }
+
+        [Test]
+        public void LateEditWarningsDoNotPointToInaccessibleDriveHistory()
+        {
+            var cutoff = new DateTime(2026, 11, 25, 9, 0, 0, DateTimeKind.Local);
+            Assert.That(ExamPracticeRules.LateEditError(cutoff.AddMinutes(5).ToUniversalTime(), cutoff), Does.Not.Contain("lịch sử"));
+            Assert.That(ExamPracticeRules.LateEditError(null, cutoff), Does.Not.Contain("lịch sử"));
+        }
+
+        [Test]
         public void GradingEndpointAllowsOnlyTheTeacherRole()
         {
             var auth = typeof(itexam_v2.Controllers.ExamController).GetMethod("GradePracticeAnswer")

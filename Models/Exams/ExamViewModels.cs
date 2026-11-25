@@ -165,6 +165,17 @@ namespace itexam_v2.Models.Exams
         public string ContentType { get; set; }
         public DateTime? CapturedAt { get; set; }
         public string CaptureError { get; set; }
+
+        /// <summary>
+        /// Bản bài làm chứng minh được là đúng giờ: ảnh PNG chỉ nhận trong giờ thi; bản Drive phải thu xong và không bị sửa sau giờ nộp.
+        /// </summary>
+        public bool IsVerifiedOnTime => HasContent && string.IsNullOrWhiteSpace(CaptureError) &&
+            (AppType == WorkspaceAppType.DrawIO || CapturedAt.HasValue);
+
+        /// <summary>
+        /// Học sinh đã làm trên Drive nhưng chưa có bản đúng giờ đã xác minh: không được chấm, điểm giữ chờ xử lý sự cố.
+        /// </summary>
+        public bool BlocksGrading => HasDriveFile && !IsVerifiedOnTime;
     }
 
     public class ExamPracticeWorkspaceViewModel

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using itexam_v2.Common.Enums;
 using itexam_v2.Models.Entities;
+using itexam_v2.Models.Exams;
 
 namespace itexam_v2.Services.Exams
 {
@@ -86,13 +87,28 @@ namespace itexam_v2.Services.Exams
         internal static string LateEditError(DateTime? modifiedUtc, DateTime cutoffLocal)
         {
             if (!modifiedUtc.HasValue)
-                return "Không xác minh được thời điểm sửa cuối của tệp, giáo viên cần kiểm tra lịch sử phiên bản trên Drive.";
+                return "Không xác minh được thời điểm sửa cuối của tệp.";
             DateTime modifiedLocal = DateTime.SpecifyKind(modifiedUtc.Value, DateTimeKind.Utc).ToLocalTime();
             if (modifiedLocal <= cutoffLocal.AddSeconds(LateEditToleranceSeconds))
                 return null;
             return string.Format(CultureInfo.InvariantCulture,
-                "Tệp bị sửa lúc {0:HH:mm:ss dd/MM/yyyy}, sau giờ nộp {1:HH:mm:ss dd/MM/yyyy}. Bản thu có thể chứa phần sửa muộn; giáo viên cần đối chiếu lịch sử phiên bản trên Drive trước khi chấm.",
+                "Tệp bị sửa lúc {0:HH:mm:ss dd/MM/yyyy}, sau giờ nộp {1:HH:mm:ss dd/MM/yyyy}.",
                 modifiedLocal, cutoffLocal);
+        }
+
+        internal const string NoVerifiedCopyMessage =
+            "Không có bản bài làm đúng giờ được xác minh nên chưa thể chấm. Điểm thực hành giữ trạng thái chờ để xử lý sự cố, không tự tính 0.";
+
+        /// <summary>
+        /// Điều kiện lưu điểm chấm tay: đúng câu thực hành, có bản đúng giờ đã xác minh (nếu học sinh làm trên Drive) và điểm hợp lệ.
+        /// </summary>
+        internal static string ValidatePracticeGrade(ExamAttemptAnswer answer, ExamPracticeArtifactSummary artifact, decimal score)
+        {
+            if (answer == null || !answer.RequiresManualGrading)
+                return "Câu này không phải câu thực hành cần chấm tay.";
+            if (artifact != null && artifact.BlocksGrading)
+                return NoVerifiedCopyMessage;
+            return ValidateManualScore(score, answer.MaxScoreAtStart);
         }
 
         internal static bool IsPng(byte[] content)

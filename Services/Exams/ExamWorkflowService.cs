@@ -475,18 +475,7 @@ namespace itexam_v2.Services.Exams
 
             if (attempt == null)
                 return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy kết quả đã nộp hoặc bạn không có quyền xem.");
-            var artifacts = await _db.ExamPracticeArtifacts.AsNoTracking()
-                .Where(a => a.AttemptId == attempt.Id)
-                .Select(a => new ExamPracticeArtifactSummary
-                {
-                    QuestionId = a.QuestionId,
-                    AppType = a.AppType,
-                    HasDriveFile = a.CloudFileId != null,
-                    HasContent = a.Content != null,
-                    ContentType = a.ContentType,
-                    CapturedAt = a.CapturedAt,
-                    CaptureError = a.CaptureError
-                }).ToListAsync();
+            var artifacts = await ArtifactSummaries(attempt.Id).ToListAsync();
             return model_Result<ExamAttemptResultViewModel>.Success(BuildAttemptResult(attempt, currentUser, artifacts));
         }
 
@@ -537,7 +526,8 @@ namespace itexam_v2.Services.Exams
             var file = await query.Where(a => CanReviewStatuses.Contains(a.Status) || (isStudent && a.Status == ExamAttemptStatus.Doing))
                 .SelectMany(a => _db.ExamPracticeArtifacts.Where(f => f.AttemptId == a.Id && f.QuestionId == questionId &&
                     f.SchoolId == a.Exam.SchoolId && f.StudentId == a.StudentId && f.Content != null &&
-                    (a.Status != ExamAttemptStatus.Doing || f.AppType == WorkspaceAppType.DrawIO)))
+                    (f.AppType == WorkspaceAppType.DrawIO ||
+                        (a.Status != ExamAttemptStatus.Doing && f.CapturedAt != null && f.CaptureError == null))))
                 .Select(f => new ExamPracticeArtifactFile { Content = f.Content, ContentType = f.ContentType })
                 .FirstOrDefaultAsync();
             return file == null
@@ -562,11 +552,11 @@ namespace itexam_v2.Services.Exams
                     .ToListAsync();
                 var attempt = await _db.ExamAttempts.Include(a => a.Answers).FirstAsync(a => a.Id == input.AttemptId);
                 var answer = attempt.Answers.FirstOrDefault(a => a.QuestionId == input.QuestionId);
-                if (answer == null || !answer.RequiresManualGrading)
-                    return model_Result<decimal>.Fail("Câu này không phải câu thực hành cần chấm tay.");
-                string scoreError = ExamPracticeRules.ValidateManualScore(input.Score, answer.MaxScoreAtStart);
-                if (scoreError != null)
-                    return model_Result<decimal>.Fail(scoreError);
+                var artifact = await ArtifactSummaries(attempt.Id)
+                    .FirstOrDefaultAsync(a => a.QuestionId == input.QuestionId);
+                string gradeError = ExamPracticeRules.ValidatePracticeGrade(answer, artifact, input.Score);
+                if (gradeError != null)
+                    return model_Result<decimal>.Fail(gradeError);
 
                 ApplyManualGrade(attempt, answer, input.Score, input.TeacherFeedback, currentUser.UserId, DateTime.Now);
                 await _db.SaveChangesAsync();
@@ -702,6 +692,22 @@ namespace itexam_v2.Services.Exams
         internal static string AnswerVersion(ExamAttemptAnswer answer)
         {
             return new SqlDateTime(answer.UpdatedAt).Value.Ticks.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private IQueryable<ExamPracticeArtifactSummary> ArtifactSummaries(int attemptId)
+        {
+            return _db.ExamPracticeArtifacts.AsNoTracking()
+                .Where(a => a.AttemptId == attemptId)
+                .Select(a => new ExamPracticeArtifactSummary
+                {
+                    QuestionId = a.QuestionId,
+                    AppType = a.AppType,
+                    HasDriveFile = a.CloudFileId != null,
+                    HasContent = a.Content != null,
+                    ContentType = a.ContentType,
+                    CapturedAt = a.CapturedAt,
+                    CaptureError = a.CaptureError
+                });
         }
 
         /// <summary>
