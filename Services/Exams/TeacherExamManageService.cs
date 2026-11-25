@@ -13,6 +13,8 @@ using itexam_v2.Models.Entities;
 using itexam_v2.Models.Teacher;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Questions;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace itexam_v2.Services.Exams
 {
@@ -421,6 +423,14 @@ namespace itexam_v2.Services.Exams
                         await _db.ExamQuestions.AnyAsync(eq => eq.QuestionId == entity.Id))
                         return model_Result<int>.Fail("Câu thực hành đã nằm trong đề kiểm tra, không thể đổi ứng dụng làm bài. Hãy tạo câu hỏi mới.");
 
+                    if (ChangesOrderingGradingDefinition(entity, model) &&
+                        await _db.ExamAttemptAnswers.AnyAsync(a => a.QuestionId == entity.Id &&
+                            a.Attempt.Status == ExamAttemptStatus.Doing))
+                    {
+                        return model_Result<int>.Fail("Đang có lượt làm bài chưa chấm với câu sắp xếp thứ tự này. " +
+                            "Chỉ được sửa nội dung câu dẫn, giải thích, khối lớp hoặc mức độ cho đến khi các lượt đó nộp bài.");
+                    }
+
                     if (entity.QuestionType != model.QuestionType)
                     {
                         var oldType = entity.QuestionType;
@@ -485,6 +495,32 @@ namespace itexam_v2.Services.Exams
 
             await _db.SaveChangesAsync();
             return model_Result<int>.Success(entity.Id, "Lưu câu hỏi vào ngân hàng thành công!");
+        }
+
+        /// <summary>
+        /// Câu sắp xếp: thay đổi loại, quy tắc điểm, các bước (id/nội dung) hoặc đáp án sẽ làm lượt đang làm bị chấm theo đề khác.
+        /// </summary>
+        public static bool ChangesOrderingGradingDefinition(Question existing, QuestionUpsertViewModel model)
+        {
+            if (existing.QuestionType != QuestionType.Ordering && model.QuestionType != QuestionType.Ordering)
+                return false;
+
+            return existing.QuestionType != model.QuestionType ||
+                existing.ScoringRule != model.ScoringRule ||
+                !SameJson(existing.OptionsJson, model.OptionsJson) ||
+                !SameJson(existing.AnswerKeyJson, model.AnswerKeyJson);
+        }
+
+        private static bool SameJson(string left, string right)
+        {
+            try
+            {
+                return JToken.DeepEquals(JToken.Parse(left ?? "null"), JToken.Parse(right ?? "null"));
+            }
+            catch (JsonException)
+            {
+                return string.Equals(left?.Trim(), right?.Trim(), StringComparison.Ordinal);
+            }
         }
 
         public async Task<model_Result<int>> SaveExamWithQuestionsAsync(ExamUpsertViewModel model)

@@ -1,11 +1,14 @@
 using System.Collections.Generic;
 using System.Linq;
 using itexam_v2.Common.Enums;
+using itexam_v2.Models.Entities;
+using itexam_v2.Models.Teacher;
 using itexam_v2.Models.QuestionPayloads;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Questions;
 using itexam_v2.Services.Questions.Strategies;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 
 namespace ItExam.Tests
@@ -123,6 +126,76 @@ namespace ItExam.Tests
             Assert.That(ExamQuestionMatrix.TryParse("{\"1\":1,\"8\":2}", out var counts), Is.True);
             Assert.That(counts[QuestionType.Ordering], Is.EqualTo(2));
             Assert.That(ExamQuestionMatrix.TryParse("{\"6\":1}", out _), Is.False);
+        }
+
+        [Test]
+        public void EditBetweenAttemptStartAndSubmissionCannotChangeOrderingGrading()
+        {
+            var question = new Question
+            {
+                QuestionType = QuestionType.Ordering,
+                ScoringRule = QuestionScoringRule.PartialEqual,
+                OptionsJson = Options(Ids),
+                AnswerKeyJson = Order(Ids)
+            };
+            string studentAnswerAtStart = Order(Ids);
+            var helper = new OrderingQuestionHelper();
+
+            QuestionUpsertViewModel Edit() => new QuestionUpsertViewModel
+            {
+                QuestionType = question.QuestionType,
+                ScoringRule = question.ScoringRule,
+                ContentHtml = "Câu dẫn đã sửa",
+                ExplanationHtml = "Giải thích mới",
+                OptionsJson = "  " + JObject.Parse(question.OptionsJson).ToString(Formatting.Indented),
+                AnswerKeyJson = question.AnswerKeyJson
+            };
+
+            Assert.That(TeacherExamManageService.ChangesOrderingGradingDefinition(question, Edit()), Is.False);
+
+            var addedStep = Edit();
+            addedStep.OptionsJson = Options(Ids.Concat(new[] { "z9yy" }).ToArray());
+            addedStep.AnswerKeyJson = Order(Ids.Concat(new[] { "z9yy" }).ToArray());
+            Assert.That(helper.Grade(addedStep.AnswerKeyJson, studentAnswerAtStart, 2m, question.ScoringRule).Data.EarnedScore,
+                Is.EqualTo(0m), "grading against the edited key would erase earned credit");
+            Assert.That(TeacherExamManageService.ChangesOrderingGradingDefinition(question, addedStep), Is.True);
+
+            var reordered = Edit();
+            reordered.AnswerKeyJson = Order(Ids.Reverse().ToArray());
+            var renamedIds = Edit();
+            renamedIds.OptionsJson = Options("n1", "n2", "n3", "n4");
+            renamedIds.AnswerKeyJson = Order("n1", "n2", "n3", "n4");
+            var newRule = Edit();
+            newRule.ScoringRule = QuestionScoringRule.AllOrNothing;
+            var newType = Edit();
+            newType.QuestionType = QuestionType.SingleChoice;
+            foreach (var edit in new[] { reordered, renamedIds, newRule, newType })
+                Assert.That(TeacherExamManageService.ChangesOrderingGradingDefinition(question, edit), Is.True);
+
+            Assert.That(helper.Grade(question.AnswerKeyJson, studentAnswerAtStart, 2m, question.ScoringRule).Data.EarnedScore,
+                Is.EqualTo(2m));
+        }
+
+        [Test]
+        public void EditGuardLeavesOtherQuestionTypesUnchanged()
+        {
+            var single = new Question
+            {
+                QuestionType = QuestionType.SingleChoice,
+                ScoringRule = QuestionScoringRule.AllOrNothing,
+                OptionsJson = "{\"options\":[]}",
+                AnswerKeyJson = "{\"correct\":\"A\"}"
+            };
+            var edit = new QuestionUpsertViewModel
+            {
+                QuestionType = QuestionType.SingleChoice,
+                ScoringRule = QuestionScoringRule.PartialEqual,
+                OptionsJson = "{\"options\":[1]}",
+                AnswerKeyJson = "{\"correct\":\"B\"}"
+            };
+            Assert.That(TeacherExamManageService.ChangesOrderingGradingDefinition(single, edit), Is.False);
+            edit.QuestionType = QuestionType.Ordering;
+            Assert.That(TeacherExamManageService.ChangesOrderingGradingDefinition(single, edit), Is.True);
         }
     }
 }
