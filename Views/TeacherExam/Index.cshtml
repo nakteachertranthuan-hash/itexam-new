@@ -553,8 +553,9 @@
         function syncScoringRuleForType(qType) {
             const $rule = $('#q-scoring-rule');
             const isOrdering = qType === QuestionType.Ordering;
+            const wasProgressive = $rule.val() === '3';
             $rule.find('option[value="3"]').prop('disabled', isOrdering);
-            if (isOrdering && $rule.val() === '3') $rule.val('2');
+            if (isOrdering && wasProgressive) $rule.val('2');
         }
 
         // Lưu danh sách câu hỏi được chọn vào đề: questionId -> { id, contentHtml, typeName, grade, score }
