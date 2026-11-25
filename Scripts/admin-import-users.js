@@ -7,6 +7,7 @@
     });
     var lastCreated = [];
     var previewedFile = null;
+    var previewedDestination = null;
 
     function modalEl() { return document.getElementById('importUsersModal'); }
     function getToken() {
@@ -60,9 +61,12 @@
         Swal.fire({ icon: 'error', text: message || 'Có lỗi xảy ra. Vui lòng thử lại.' });
     }
 
+    function destinationKey() { return getSchoolId() + '|' + getSchoolYear(); }
+
     function resetState() {
         lastCreated = [];
         previewedFile = null;
+        previewedDestination = null;
         $('#btn-import-execute').prop('disabled', true);
         $('#import-users-codes-box').addClass('d-none');
     }
@@ -80,6 +84,7 @@
                 setSummary(res.Message, res.Data.ErrorRows ? 'text-danger fw-semibold' : 'text-success fw-semibold');
                 if (res.Data.ValidRows > 0) {
                     previewedFile = file;
+                    previewedDestination = destinationKey();
                     $('#btn-import-execute').prop('disabled', false);
                 }
             },
@@ -91,6 +96,7 @@
     function execute() {
         var file = selectedFile();
         if (!file || file !== previewedFile) { fail('Tệp đã thay đổi, vui lòng bấm "Đọc file & Kiểm tra" lại.'); resetState(); return; }
+        if (previewedDestination !== destinationKey()) { fail('Trường hoặc năm học đã thay đổi, vui lòng bấm "Đọc file & Kiểm tra" lại.'); resetState(); return; }
         var $btn = $('#btn-import-execute');
         Swal.fire({
             icon: 'question',
