@@ -88,6 +88,19 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void SharedQuestionUsageCountsOnlyExamsVisibleToTheSchoolAdmin()
+        {
+            var question = new Question();
+            question.ExamQuestions.Add(new ExamQuestion { Exam = new Exam { SchoolId = OwnSchool } });
+            question.ExamQuestions.Add(new ExamQuestion { Exam = new Exam { SchoolId = OtherSchool } });
+            question.ExamQuestions.Add(new ExamQuestion { Exam = new Exam() });
+            var questions = new[] { question }.AsQueryable();
+
+            Assert.That(TeacherExamManageService.ProjectQuestionBank(questions, OwnSchool).Single().UsageCount, Is.EqualTo(2));
+            Assert.That(TeacherExamManageService.ProjectQuestionBank(questions, null).Single().UsageCount, Is.EqualTo(3));
+        }
+
+        [Test]
         public void SubmissionCountsIncludeSharedMaterialButNotUnsubmittedOrOtherSchoolActivity()
         {
             var attempts = new[]

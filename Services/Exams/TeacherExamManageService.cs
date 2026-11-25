@@ -92,36 +92,33 @@ namespace itexam_v2.Services.Exams
                 }
             }
 
-            var rawList = await query
+            var items = await ProjectQuestionBank(query
                 .OrderByDescending(q => q.Id)
-                .Take(200)
-                .Select(q => new
-                {
-                    q.Id,
-                    q.Grade,
-                    q.QuestionType,
-                    q.Difficulty,
-                    q.ScoringRule,
-                    q.ContentHtml,
-                    UsageCount = q.ExamQuestions.Count(),
-                    q.CreatedAt
-                })
+                .Take(200), adminSchoolId)
                 .ToListAsync();
 
-            var items = rawList.Select(q => new QuestionBankListItemViewModel
+            foreach (var item in items)
+            {
+                item.QuestionTypeName = GetQuestionTypeFriendlyName(item.QuestionType);
+            }
+
+            return model_Result<List<QuestionBankListItemViewModel>>.Success(items);
+        }
+
+        internal static IQueryable<QuestionBankListItemViewModel> ProjectQuestionBank(IQueryable<Question> query, int? adminSchoolId)
+        {
+            return query.Select(q => new QuestionBankListItemViewModel
             {
                 Id = q.Id,
                 Grade = q.Grade,
                 QuestionType = q.QuestionType,
-                QuestionTypeName = GetQuestionTypeFriendlyName(q.QuestionType),
                 Difficulty = q.Difficulty,
                 ScoringRule = q.ScoringRule,
                 ContentHtml = q.ContentHtml,
-                UsageCount = q.UsageCount,
+                UsageCount = q.ExamQuestions.Count(eq =>
+                    !adminSchoolId.HasValue || eq.Exam.SchoolId == null || eq.Exam.SchoolId == adminSchoolId),
                 CreatedAt = q.CreatedAt
-            }).ToList();
-
-            return model_Result<List<QuestionBankListItemViewModel>>.Success(items);
+            });
         }
 
         public async Task<model_Result<int>> SaveQuestionAsync(QuestionUpsertViewModel model)
