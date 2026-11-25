@@ -9,6 +9,7 @@ using itexam_v2.Services.Auth;
 using itexam_v2.Services.Dashboard;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Lessons;
+using itexam_v2.Services.Practices;
 using NUnit.Framework;
 
 namespace itexam_v2.Tests
@@ -149,7 +150,7 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public void ExamSubmissionCountsExcludeUnresolvedExamsWithoutChangingPracticeCounts()
+        public void ExamAndPracticeSubmissionCountsOnlyIncludeSchoolOwnedWork()
         {
             var attempts = new[]
             {
@@ -166,11 +167,97 @@ namespace itexam_v2.Tests
                 Practice(13, OwnSchool, null, PracticeStatus.Graded),
                 Practice(14, OwnSchool, null, PracticeStatus.InProgress),
                 Practice(21, OtherSchool, null, PracticeStatus.Graded),
-                Practice(22, OwnSchool, OtherSchool, PracticeStatus.Submitted)
+                Practice(22, OwnSchool, OtherSchool, PracticeStatus.Submitted),
+                Practice(23, OtherSchool, OwnSchool, PracticeStatus.Graded),
+                Practice(15, OwnSchool, OwnSchool, PracticeStatus.InProgress)
             }.AsQueryable();
 
             Assert.That(DashboardService.SchoolExamSubmissions(attempts, OwnSchool).Select(a => a.Id), Is.EqualTo(new[] { 11 }));
-            Assert.That(DashboardService.SchoolPracticeSubmissions(practices, OwnSchool).Select(p => p.Id), Is.EqualTo(new[] { 11, 12, 13 }));
+            Assert.That(DashboardService.SchoolPracticeSubmissions(practices, OwnSchool).Select(p => p.Id), Is.EqualTo(new[] { 12 }));
+        }
+
+        [TestCase(UserRole.Admin, OwnSchool, new[] { 1, 2 })]
+        [TestCase(UserRole.Admin, null, new[] { 1, 2, 3, 4 })]
+        [TestCase(UserRole.Teacher, OwnSchool, new[] { 1 })]
+        [TestCase(UserRole.Teacher, null, new int[0])]
+        [TestCase(UserRole.Student, OwnSchool, new int[0])]
+        public void PracticeStaffQueriesUseExplicitSchoolOwnershipAndTeacherSubject(UserRole role, int? schoolId, int[] expectedIds)
+        {
+            var user = new UserSessionModel { Role = role, SchoolId = schoolId };
+            var topics = new[]
+            {
+                new PracticeTopic { Id = 1, SchoolId = OwnSchool, SubjectId = 7 },
+                new PracticeTopic { Id = 2, SchoolId = OwnSchool, SubjectId = 8 },
+                new PracticeTopic { Id = 3, SchoolId = OtherSchool, SubjectId = 7 },
+                new PracticeTopic { Id = 4, SubjectId = 7, CreatedByUser = new AppUser { SchoolId = OwnSchool } }
+            };
+            var practices = topics.Select(t => new StudentPractice
+            {
+                Id = t.Id,
+                Topic = t,
+                Student = new AppUser { SchoolId = OwnSchool }
+            }).AsQueryable();
+
+            Assert.That(AccessScopeService.PracticeTopicsForStaff(topics.AsQueryable(), user, 7).Select(t => t.Id),
+                Is.EqualTo(expectedIds));
+            Assert.That(AccessScopeService.StudentPracticesForStaff(practices, user, 7).Select(p => p.Id),
+                Is.EqualTo(expectedIds));
+        }
+
+        [Test]
+        public void StudentPracticeCatalogDoesNotExposeUnassignedTopics()
+        {
+            var topics = new[]
+            {
+                new PracticeTopic { Id = 1, SchoolId = OwnSchool },
+                new PracticeTopic { Id = 2, SchoolId = OtherSchool },
+                new PracticeTopic { Id = 3 }
+            }.AsQueryable();
+
+            Assert.That(AccessScopeService.PracticeTopicsInSchool(topics, OwnSchool).Select(t => t.Id), Is.EqualTo(new[] { 1 }));
+            Assert.That(AccessScopeService.PracticeTopicsInSchool(topics, null), Is.Empty);
+        }
+
+        [TestCase(null, null, null)]
+        [TestCase(null, OwnSchool, OwnSchool)]
+        [TestCase(OwnSchool, null, null)]
+        [TestCase(OwnSchool, OwnSchool, OwnSchool)]
+        [TestCase(OwnSchool, OtherSchool, null)]
+        public void SystemAdminMustSelectAValidSchoolAndCannotTransferOwnedTopics(int? existing, int? selected, int? expected)
+        {
+            var admin = new UserSessionModel { Role = UserRole.Admin };
+            var teacher = new UserSessionModel { Role = UserRole.Teacher, SchoolId = OwnSchool };
+            Assert.That(PracticeWorkspaceService.ResolveTopicSchoolId(admin, existing, selected), Is.EqualTo(expected));
+            Assert.That(PracticeWorkspaceService.ResolveTopicSchoolId(teacher, null, OtherSchool), Is.EqualTo(OwnSchool));
+        }
+
+        [Test]
+        public void SchoolScopeDoesNotIncludeSubmissionsWithNoTopicOrUnknownStudentSchool()
+        {
+            var practices = new[]
+            {
+                new StudentPractice { Id = 1, Student = new AppUser { SchoolId = OwnSchool } },
+                new StudentPractice { Id = 2, Student = new AppUser(), Topic = new PracticeTopic { SchoolId = OwnSchool } }
+            }.AsQueryable();
+
+            Assert.That(AccessScopeService.StudentPracticesInSchool(practices, OwnSchool), Is.Empty);
+        }
+
+        [Test]
+        public void StudentKeepsReviewLinksForOwnHiddenAndOlderSubmissionsOnly()
+        {
+            var history = new[]
+            {
+                new StudentPractice { Id = 15, StudentId = 11, TopicId = 1 },
+                new StudentPractice { Id = 14, StudentId = 22, TopicId = 2 },
+                new StudentPractice { Id = 13, StudentId = 11, TopicId = 2 },
+                new StudentPractice { Id = 12, StudentId = 11, TopicId = 1 },
+                new StudentPractice { Id = 11, StudentId = 11 }
+            }.AsQueryable();
+            var ownHistory = AccessScopeService.PracticesOwnedByStudent(history, 11);
+
+            Assert.That(AccessScopeService.ReviewOnlyPractices(ownHistory, new[] { new PracticeTopic { Id = 1 } })
+                .Select(p => p.Id), Is.EqualTo(new[] { 13, 12, 11 }));
         }
 
         [TestCase(UserRole.Student, OwnSchool, new[] { 11 })]

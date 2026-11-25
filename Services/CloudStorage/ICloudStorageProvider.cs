@@ -52,21 +52,6 @@ namespace itexam_v2.Services.CloudStorage
             CancellationToken cancellationToken = default(CancellationToken));
 
         // 4. NGHIỆP VỤ TẠO MỚI, NHÂN BẢN FILE MẪU & CẬP NHẬT
-        Task<CloudFileMetadata> CreateEmptyNativeDocumentAsync(
-            string fileName,
-            CloudNativeDocType docType,
-            string parentFolderId = null,
-            CancellationToken cancellationToken = default(CancellationToken));
-
-        /// <summary>
-        /// Nhân bản (Copy) một tệp mẫu của Giáo viên thành tệp bài làm riêng của Học sinh.
-        /// </summary>
-        Task<CloudFileMetadata> CopyTemplateFileAsync(
-            string templateFileId,
-            string newFileName,
-            string parentFolderId = null,
-            CancellationToken cancellationToken = default(CancellationToken));
-
         Task<CloudFileMetadata> UpdateFileContentAsync(
             string cloudFileId,
             Stream newContentStream,
@@ -74,13 +59,6 @@ namespace itexam_v2.Services.CloudStorage
             CancellationToken cancellationToken = default(CancellationToken));
 
         // 5. NGHIỆP VỤ PHÂN QUYỀN & KHÓA NỘI DUNG
-        Task<CloudPermissionResult> SetFilePermissionAsync(
-            string cloudFileId,
-            DrivePermissionRole role,
-            string targetEmail = null,
-            string existingPermissionId = null,
-            CancellationToken cancellationToken = default(CancellationToken));
-
         Task<bool> RevokePermissionAsync(
             string cloudFileId,
             string permissionId,
@@ -94,5 +72,13 @@ namespace itexam_v2.Services.CloudStorage
             bool isReadOnly,
             string reason = null,
             CancellationToken cancellationToken = default(CancellationToken));
+    }
+
+    public interface IPracticeFileStorage
+    {
+        Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(string templateFileId, string fileName,
+            CloudNativeDocType docType, string studentEmail);
+        Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable, string studentEmail = null);
+        Task<Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage);
     }
 }

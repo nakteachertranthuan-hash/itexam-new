@@ -115,7 +115,58 @@ namespace itexam_v2.Services.Auth
         internal static IQueryable<StudentPractice> StudentPracticesInSchool(IQueryable<StudentPractice> practices, int schoolId)
         {
             return practices.Where(p => p.Student.SchoolId == schoolId &&
-                                        (p.Topic.SchoolId == null || p.Topic.SchoolId == schoolId));
+                                        p.Topic != null && p.Topic.SchoolId == schoolId);
+        }
+
+        internal static IQueryable<StudentPractice> PracticesOwnedByStudent(IQueryable<StudentPractice> practices, int studentId)
+        {
+            return practices.Where(p => p.StudentId == studentId);
+        }
+
+        internal static List<StudentPractice> ReviewOnlyPractices(IEnumerable<StudentPractice> practices,
+            IEnumerable<PracticeTopic> visibleTopics)
+        {
+            var visibleTopicIds = new HashSet<int>(visibleTopics.Select(t => t.Id));
+            return practices.Where(p => !p.TopicId.HasValue || !visibleTopicIds.Remove(p.TopicId.Value)).ToList();
+        }
+
+        internal static IQueryable<PracticeTopic> PracticeTopicsForStaff(
+            IQueryable<PracticeTopic> topics, UserSessionModel user, int teacherSubjectId)
+        {
+            if (IsSystemAdmin(user))
+            {
+                return topics;
+            }
+
+            if (user == null || (!user.IsAdmin && !user.IsTeacher) || !user.SchoolId.HasValue)
+            {
+                return topics.Where(t => false);
+            }
+
+            topics = PracticeTopicsInSchool(topics, user.SchoolId);
+            return user.IsTeacher ? topics.Where(t => t.SubjectId == teacherSubjectId) : topics;
+        }
+
+        internal static IQueryable<PracticeTopic> PracticeTopicsInSchool(IQueryable<PracticeTopic> topics, int? schoolId)
+        {
+            return schoolId.HasValue ? topics.Where(t => t.SchoolId == schoolId) : topics.Where(t => false);
+        }
+
+        internal static IQueryable<StudentPractice> StudentPracticesForStaff(
+            IQueryable<StudentPractice> practices, UserSessionModel user, int teacherSubjectId)
+        {
+            if (IsSystemAdmin(user))
+            {
+                return practices;
+            }
+
+            if (user == null || (!user.IsAdmin && !user.IsTeacher) || !user.SchoolId.HasValue)
+            {
+                return practices.Where(p => false);
+            }
+
+            practices = StudentPracticesInSchool(practices, user.SchoolId.Value);
+            return user.IsTeacher ? practices.Where(p => p.Topic.SubjectId == teacherSubjectId) : practices;
         }
 
         public async Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser)

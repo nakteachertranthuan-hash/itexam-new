@@ -65,7 +65,7 @@
         </div>
 
         <div class="row g-3">
-            <!-- Cột trái: Khung nhúng Google Docs / Sheets -->
+            <!-- Cột trái: Bản xem trước bài làm -->
             <div class="@(isTeacherOrAdmin ? "col-lg-9" : "col-12")">
                 @if (!isTeacherOrAdmin && (Model.Score.HasValue || !string.IsNullOrWhiteSpace(Model.TeacherFeedback)))
                 {
@@ -88,7 +88,8 @@
                 }
 
                 <div class="card border-0 shadow-sm overflow-hidden" style="height: calc(100vh - 165px);">
-                    <iframe src="@Model.EmbedUrl"
+                    <iframe src="@Url.Action("ReviewFile", "Practice", new { id = Model.Id })"
+                            title="Bản xem trước bài thực hành"
                             style="width: 100%; height: 100%; border: 0;"
                             allowfullscreen>
                     </iframe>

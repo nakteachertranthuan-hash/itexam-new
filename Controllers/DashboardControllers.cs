@@ -55,7 +55,7 @@ namespace itexam_v2.Controllers
     /// <summary>
     /// Controller bàn làm việc tổng hợp của Giáo viên (TeacherDashboard).
     /// </summary>
-    [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+    [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
     public class TeacherDashboardController : Controller
     {
         private readonly ItExamDbContext _db;
@@ -124,7 +124,7 @@ namespace itexam_v2.Controllers
     /// <summary>
     /// Controller bảng điều khiển hệ thống dành cho Quản trị viên (AdminDashboard).
     /// </summary>
-    [CustomAuth(UserRole.Admin)]
+    [CustomAuth(UserRole.Admin, VerifyWithDatabase = true)]
     public class AdminDashboardController : Controller
     {
         private readonly ItExamDbContext _db;

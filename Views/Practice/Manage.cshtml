@@ -1,5 +1,6 @@
 ﻿@model List<itexam_v2.Models.Practices.PracticeTopicListItemViewModel>
 @using itexam_v2.Common.Enums
+@using System.Web.Mvc
 @{
     ViewBag.Title = "Quản lý Bài thực hành Google Docs & Sheets - ITExam";
 }
@@ -57,6 +58,15 @@
                     </div>
                     <div class="card-body">
                         <input type="hidden" id="topic-id" value="" />
+
+                        @if (ViewBag.SchoolOptions != null)
+                        {
+                            <div class="mb-3">
+                                <label for="topic-school" class="form-label small fw-bold">Trường sở hữu</label>
+                                @Html.DropDownList("SchoolId", (IEnumerable<SelectListItem>)ViewBag.SchoolOptions,
+                                    "Chọn trường", new { id = "topic-school", @class = "form-select form-select-sm", required = "required" })
+                            </div>
+                        }
 
                         <div class="row g-2 mb-3">
                             <div class="col-md-4">
@@ -334,6 +344,7 @@
         // =====================================================================
         function applyTopicToEditor(t) {
             $('#topic-id').val(t.Id);
+            $('#topic-school').val(t.SchoolId || '').prop('disabled', !!t.SchoolId);
             $('#topic-grade').val(t.Grade);
             $('#topic-app-type').val(t.AppType);
             $('#topic-duration').val(t.DefaultDurationMinutes);
@@ -359,6 +370,7 @@
 
         function resetTopicEditorToCreateMode() {
             $('#topic-id').val('');
+            $('#topic-school').val('').prop('disabled', false);
             $('#topic-title').val('');
             $('#topic-duration').val(45);
             setInstructionsHtml('');
@@ -443,6 +455,7 @@
                 data: {
                     __RequestVerificationToken: getAntiForgeryToken(),
                     Id: editId ? parseInt(editId, 10) : null,
+                    SchoolId: $('#topic-school').val() || null,
                     Grade: $('#topic-grade').val(),
                     AppType: $('#topic-app-type').val(),
                     Title: $('#topic-title').val(),

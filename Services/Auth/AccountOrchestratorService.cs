@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Data.Entity;
+using System.Linq;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -200,6 +201,11 @@ namespace itexam_v2.Services.Auth
 
                         if (targetUser != null)
                         {
+                            if (await GoogleLinksForUser(_db.UserLogins, targetUser.Id).AnyAsync())
+                            {
+                                return model_Result<UserSessionModel>.Fail("Địa chỉ này đã thuộc tài khoản ITExam có liên kết Google khác. Hãy đăng nhập bằng tài khoản đã liên kết.");
+                            }
+
                             // Tự động gắn kết tài khoản Google vào tài khoản Local có cùng Email
                             var newLink = new UserLogin
                             {
@@ -257,10 +263,16 @@ namespace itexam_v2.Services.Auth
                         targetUser.UpdatedAt = DateTime.Now;
                     }
 
+                    if (existingLogin != null)
+                    {
+                        existingLogin.ProviderEmail = googleIdentity.Email;
+                    }
+
                     await _db.SaveChangesAsync();
                     transaction.Commit();
 
-                    var sessionModel = BuildAndStoreSession(targetUser, AuthProviderType.Google);
+                    var sessionModel = BuildAndStoreSession(targetUser, AuthProviderType.Google,
+                        googleIdentity.ProviderKey, googleIdentity.Email);
                     return model_Result<UserSessionModel>.Success(sessionModel, "Đăng nhập bằng Google thành công.");
                 }
                 catch (Exception ex)
@@ -394,7 +406,8 @@ namespace itexam_v2.Services.Auth
             user.School = targetClass.School;
             user.SchoolClass = targetClass;
 
-            var updatedSession = BuildAndStoreSession(user, sessionCheck.Data.AuthProvider);
+            var updatedSession = BuildAndStoreSession(user, sessionCheck.Data.AuthProvider,
+                sessionCheck.Data.VerifiedGoogleSubject, sessionCheck.Data.VerifiedGoogleEmail);
             return model_Result<UserSessionModel>.Success(updatedSession, "Hoàn tất thông tin Trường và Lớp học thành công.");
         }
 
@@ -404,7 +417,13 @@ namespace itexam_v2.Services.Auth
         }
 
         #region --- Các hàm phụ trợ nội bộ ---
-        private UserSessionModel BuildAndStoreSession(AppUser user, AuthProviderType authProvider)
+        internal static IQueryable<UserLogin> GoogleLinksForUser(IQueryable<UserLogin> links, int userId)
+        {
+            return links.Where(l => l.UserId == userId && l.Provider == AuthProviderType.Google);
+        }
+
+        private UserSessionModel BuildAndStoreSession(AppUser user, AuthProviderType authProvider,
+            string verifiedGoogleSubject = null, string verifiedGoogleEmail = null)
         {
             bool profileCompleted = (user.Role != UserRole.Student) ||
                                     (user.SchoolId.HasValue && user.ClassId.HasValue && user.SchoolClass != null);
@@ -422,6 +441,8 @@ namespace itexam_v2.Services.Auth
                 ClassName = user.SchoolClass?.ClassName,
                 Grade = user.SchoolClass?.Grade,
                 AuthProvider = authProvider,
+                VerifiedGoogleSubject = verifiedGoogleSubject,
+                VerifiedGoogleEmail = verifiedGoogleEmail,
                 SecurityStamp = user.SecurityStamp,
                 IsProfileCompleted = profileCompleted,
                 LastVerifiedAt = DateTime.Now

@@ -9,6 +9,8 @@ namespace itexam_v2.Models.Practices
     /// </summary>
     public class PracticeTopicUpsertViewModel
     {
+        public int? SchoolId { get; set; }
+
         public int? Id { get; set; }
         
         [Required(ErrorMessage = "Vui lòng chọn Khối lớp.")]

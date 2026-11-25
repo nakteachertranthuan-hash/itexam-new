@@ -8,8 +8,10 @@ using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Practices;
 using System.Data.Entity;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Web;
 using System.Web.Mvc;
 
 namespace itexam_v2.Controllers
@@ -27,12 +29,12 @@ namespace itexam_v2.Controllers
             _db = new ItExamDbContext();
             _sessionHelper = new SessionHelper();
             _authVerificationService = new AuthVerificationService(_db, _sessionHelper);
-            ICloudStorageProvider cloudProvider = new GoogleDriveStorageProvider();
+            var cloudProvider = new GoogleDriveStorageProvider();
             _practiceService = new PracticeWorkspaceService(_db, cloudProvider);
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Student)]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
         public async Task<ActionResult> Index()
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -44,20 +46,18 @@ namespace itexam_v2.Controllers
             GradeLevel grade = currentUser.Grade.Value;
             int? studentSchoolId = currentUser.SchoolId;
 
-            ViewBag.MyPractices = await _db.StudentPractices
-                .AsNoTracking()
-                .Where(p => p.StudentId == currentUser.UserId)
+            var myPractices = await AccessScopeService.PracticesOwnedByStudent(_db.StudentPractices.AsNoTracking(), currentUser.UserId)
                 .OrderByDescending(p => p.CreatedAt)
+                .ThenByDescending(p => p.Id)
                 .ToListAsync();
 
-            var topics = await _db.PracticeTopics
-                .AsNoTracking()
-                .Where(t => t.Grade == grade
-                            && t.IsPublished
-                            && (t.SchoolId == null || t.SchoolId == studentSchoolId))
+            var topics = await AccessScopeService.PracticeTopicsInSchool(_db.PracticeTopics.AsNoTracking(), studentSchoolId)
+                .Where(t => t.Grade == grade && t.IsPublished)
                 .OrderByDescending(t => t.CreatedAt)
                 .ToListAsync();
 
+            ViewBag.MyPractices = myPractices;
+            ViewBag.ReviewOnlyPractices = AccessScopeService.ReviewOnlyPractices(myPractices, topics);
             return View(topics);
         }
 
@@ -102,7 +102,7 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin, UserRole.Student)]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin, UserRole.Student, VerifyWithDatabase = true)]
         public async Task<ActionResult> Review(int id, string returnUrl = null)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -123,6 +123,24 @@ namespace itexam_v2.Controllers
             return View(result.Data);
         }
 
+        [HttpGet]
+        [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        public async Task<ActionResult> ReviewFile(int id)
+        {
+            Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            Response.Cache.SetNoStore();
+            Response.AppendHeader("X-Content-Type-Options", "nosniff");
+            try
+            {
+                var result = await _practiceService.ExportPracticePdfAsync(id, _sessionHelper.GetCurrentSession());
+                return result.IsSuccess ? (ActionResult)File(result.Data, "application/pdf") : HttpNotFound();
+            }
+            catch (IOException)
+            {
+                return new HttpStatusCodeResult(502, "Unable to preview this practice file.");
+            }
+        }
+
         private string ResolveSafeBackUrl(UserSessionModel currentUser, string returnUrl)
         {
             if (!string.IsNullOrWhiteSpace(returnUrl) && Url.IsLocalUrl(returnUrl))
@@ -139,10 +157,18 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
         public async Task<ActionResult> Manage()
         {
             var currentUser = _sessionHelper.GetCurrentSession();
+            if (currentUser.IsAdmin && !currentUser.SchoolId.HasValue)
+            {
+                ViewBag.SchoolOptions = await _db.Schools.AsNoTracking()
+                    .OrderBy(s => s.SchoolName)
+                    .Select(s => new SelectListItem { Value = s.Id.ToString(), Text = s.SchoolName })
+                    .ToListAsync();
+            }
+
             var initialResult = await _practiceService.GetPracticeTopicsForManageAsync(new PracticeTopicFilterInputModel(), currentUser);
             var list = initialResult.IsSuccess
                 ? initialResult.Data
@@ -152,7 +178,7 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
         public async Task<JsonResult> FilterTopics(PracticeTopicFilterInputModel filter)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -161,7 +187,7 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
         public async Task<JsonResult> GetTopicDetail(int id)
         {
             var currentUser = _sessionHelper.GetCurrentSession();

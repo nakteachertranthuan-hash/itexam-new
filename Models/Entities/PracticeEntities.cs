@@ -67,9 +67,14 @@ namespace itexam_v2.Models.Entities
         public WorkspaceAccessMode AccessMode { get; set; } = WorkspaceAccessMode.AnyoneCanEdit;
 
         /// <summary>
-        /// Lưu PermissionId trên Google Drive (mặc định là "anyoneWithLink") để hạ quyền nhanh.
+        /// Quyền Google Drive của học sinh; tiền tố u: đánh dấu tệp lưu trữ riêng.
         /// </summary>
-        public string PermissionId { get; set; } = "anyoneWithLink";
+        public string PermissionId { get; set; }
+
+        internal const string PrivatePermissionPrefix = "u:";
+        internal bool UsesPrivateStorage => PermissionId != null &&
+            PermissionId.StartsWith(PrivatePermissionPrefix, StringComparison.Ordinal) &&
+            PermissionId.Length > PrivatePermissionPrefix.Length;
 
         public DateTime? EditExpiresAt { get; set; }
         public PracticeStatus Status { get; set; } = PracticeStatus.InProgress;
