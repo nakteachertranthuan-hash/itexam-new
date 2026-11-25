@@ -435,8 +435,9 @@ namespace itexam_v2.Services.Exams
             }
             else
             {
-                if (!currentUser.SchoolId.HasValue && !AccessScopeService.IsSystemAdmin(currentUser))
-                    return model_Result<int>.Fail("Bạn cần được gán trường trước khi tạo câu hỏi.");
+                var schoolId = GetAuthoredSchoolId(currentUser, model.SchoolId);
+                if (!schoolId.HasValue || !await _db.Schools.AnyAsync(s => s.Id == schoolId && s.IsActive))
+                    return model_Result<int>.Fail("Vui lòng chọn một trường đang hoạt động cho câu hỏi.");
 
                 entity = new Question
                 {
@@ -449,7 +450,7 @@ namespace itexam_v2.Services.Exams
                     AnswerKeyJson = model.AnswerKeyJson.Trim(),
                     ExplanationHtml = model.ExplanationHtml?.Trim(),
                     IsActive = true,
-                    SchoolId = currentUser.SchoolId,
+                    SchoolId = schoolId,
                     SubjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser),
                     CreatedByUserId = currentUser.UserId,
                     CreatedAt = DateTime.Now
@@ -500,7 +501,7 @@ namespace itexam_v2.Services.Exams
             }
             else
             {
-                targetSchoolId = GetNewExamSchool(currentUser, model.SchoolId);
+                targetSchoolId = GetAuthoredSchoolId(currentUser, model.SchoolId);
                 if (!targetSchoolId.HasValue || !await _db.Schools.AnyAsync(s => s.Id == targetSchoolId && s.IsActive))
                 {
                     return model_Result<int>.Fail("Vui lòng chọn một trường đang hoạt động cho đề kiểm tra.");
@@ -625,7 +626,7 @@ namespace itexam_v2.Services.Exams
                 examQuestions.All(eq => eq.Question != null && AccessScopeService.CanSchoolAdminReadMaterial(currentUser, eq.Question.SchoolId));
         }
 
-        internal static int? GetNewExamSchool(UserSessionModel user, int? requestedSchoolId)
+        internal static int? GetAuthoredSchoolId(UserSessionModel user, int? requestedSchoolId)
         {
             return AccessScopeService.IsSystemAdmin(user) ? requestedSchoolId : user.SchoolId;
         }

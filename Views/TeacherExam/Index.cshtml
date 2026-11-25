@@ -152,6 +152,19 @@
                             <div class="card-body">
                                 <!-- Lưu Id câu hỏi khi ở chế độ Chỉnh sửa (Rỗng khi Thêm mới) -->
                                 <input type="hidden" id="q-id" value="" />
+                                @if (examSchools != null)
+                                {
+                                    <div class="mb-3" id="q-school-field">
+                                        <label for="q-school-id" class="form-label small fw-bold">Trường của câu hỏi</label>
+                                        <select id="q-school-id" class="form-select" required>
+                                            <option value="">-- Chọn trường --</option>
+                                            @foreach (var school in examSchools)
+                                            {
+                                                <option value="@school.Value">@school.Text</option>
+                                            }
+                                        </select>
+                                    </div>
+                                }
 
                                 <div class="row g-2 mb-3">
                                     <div class="col-md-4">
@@ -1069,6 +1082,7 @@
 
         function applyQuestionDataToEditor(q) {
             $('#q-id').val(q.Id);
+            $('#q-school-field').addClass('d-none');
             $('#q-grade').val(q.Grade);
             $('#q-difficulty').val(q.Difficulty);
             $('#q-scoring-rule').val(q.ScoringRule);
@@ -1115,6 +1129,8 @@
 
         function resetQuestionEditorToCreateMode() {
             $('#q-id').val('');
+            $('#q-school-id').val('');
+            $('#q-school-field').removeClass('d-none');
             EditorHelper.setContent('#q-content-html', '');
             EditorHelper.setContent('#q-explanation-html', '');
 
@@ -1355,6 +1371,11 @@
         // =====================================================================
         $('#btn-save-question').on('click', function () {
             const editingId = $('#q-id').val();
+            const $school = $('#q-school-id');
+            if (!editingId && $school.length && !$school.val()) {
+                Swal.fire({ icon: 'warning', text: 'Vui lòng chọn trường cho câu hỏi.' });
+                return;
+            }
             const qType = parseInt($('#q-type-selector').val(), 10);
             const contentHtml = EditorHelper.getContent('#q-content-html');//$('#q-content-html').val();
             const payloads = buildQuestionPayloads(qType);
@@ -1365,6 +1386,7 @@
                 data: {
                     __RequestVerificationToken: getAntiForgeryToken(),
                     Id: editingId ? parseInt(editingId, 10) : null,
+                    SchoolId: editingId ? null : $school.val(),
                     Grade: $('#q-grade').val(),
                     QuestionType: qType,
                     Difficulty: $('#q-difficulty').val(),

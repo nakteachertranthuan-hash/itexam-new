@@ -172,7 +172,7 @@ namespace itexam_v2.Tests
         public void SystemAdminMustSupplySchoolAndOtherAuthorsArePinned(UserRole role, int? school, int? requested, int? expected)
         {
             var user = new UserSessionModel { Role = role, SchoolId = school };
-            Assert.That(TeacherExamManageService.GetNewExamSchool(user, requested), Is.EqualTo(expected));
+            Assert.That(TeacherExamManageService.GetAuthoredSchoolId(user, requested), Is.EqualTo(expected));
         }
 
         [TestCase(OwnSchool, new[] { 2 })]

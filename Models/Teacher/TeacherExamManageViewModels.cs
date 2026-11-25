@@ -40,6 +40,7 @@ namespace itexam_v2.Models.Teacher
     public class QuestionUpsertViewModel
     {
         public int? Id { get; set; }
+        public int? SchoolId { get; set; }
 
         [Required(ErrorMessage = "Vui lòng chọn Khối lớp.")]
         public GradeLevel Grade { get; set; }
