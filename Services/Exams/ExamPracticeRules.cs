@@ -16,7 +16,8 @@ namespace itexam_v2.Services.Exams
         internal const decimal AutoGradedTotal = 7m;
         internal const decimal PracticeTotal = 3m;
         internal const int MaxImageBytes = 5 * 1024 * 1024;
-        internal const string DrawIoEmbedUrl = "https://app.diagrams.net/?splash=0&libraries=1&lang=vi";
+        // app.diagrams.net cấm nhúng (CSP frame-ancestors); embed.diagrams.net cho phép đặt trong iframe.
+        internal const string DrawIoEmbedUrl = "https://embed.diagrams.net/?splash=0&libraries=1&lang=vi";
 
         private static readonly byte[] PngSignature = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
 
