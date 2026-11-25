@@ -11,6 +11,7 @@ using itexam_v2.Filters;
 using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Teacher;
 using itexam_v2.Services.Auth;
+using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Questions;
 
@@ -29,7 +30,8 @@ namespace itexam_v2.Controllers
             _sessionHelper = new SessionHelper();
             var authVerifyService = new AuthVerificationService(_db, _sessionHelper);
             var strategyFactory = new QuestionStrategyFactory();
-            _teacherExamService = new TeacherExamManageService(_db, authVerifyService, strategyFactory);
+            _teacherExamService = new TeacherExamManageService(_db, authVerifyService, strategyFactory,
+                practiceService: new ExamPracticeService(_db, authVerifyService, new GoogleDriveStorageProvider()));
         }
 
         [HttpGet]

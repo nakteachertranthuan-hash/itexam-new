@@ -39,13 +39,16 @@ namespace itexam_v2.Services.Exams
         private readonly IAuthVerificationService _authVerificationService;
         private readonly IQuestionStrategyFactory _questionStrategyFactory;
         private readonly IAccessScopeService _accessScope;
+        private readonly IExamPracticeService _practiceService;
 
         public TeacherExamManageService(
             ItExamDbContext db,
             IAuthVerificationService authVerificationService,
             IQuestionStrategyFactory questionStrategyFactory,
-            IAccessScopeService accessScope = null)
+            IAccessScopeService accessScope = null,
+            IExamPracticeService practiceService = null)
         {
+            _practiceService = practiceService;
             _db = db ?? throw new ArgumentNullException(nameof(db));
             _authVerificationService = authVerificationService ?? throw new ArgumentNullException(nameof(authVerificationService));
             _questionStrategyFactory = questionStrategyFactory ?? throw new ArgumentNullException(nameof(questionStrategyFactory));
@@ -428,7 +431,7 @@ namespace itexam_v2.Services.Exams
                     bool changesOrderingGrading = ChangesOrderingGradingDefinition(entity, model);
                     if (changesOrderingGrading)
                     {
-                        workflow = new ExamWorkflowService(_db, _authVerificationService, _questionStrategyFactory, _accessScope);
+                        workflow = new ExamWorkflowService(_db, _authVerificationService, _questionStrategyFactory, _accessScope, _practiceService);
                         finalizedAttemptIds = await workflow.FinalizeAbandonedAttemptsAsync(entity.Id, DateTime.Now);
                     }
 
