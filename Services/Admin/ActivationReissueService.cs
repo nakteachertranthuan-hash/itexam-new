@@ -142,8 +142,11 @@ namespace itexam_v2.Services.Admin
                 string code = AccountActivation.GenerateCode();
                 int changed = await _db.Database.ExecuteSqlCommandAsync(
                     "UPDATE dbo.Users SET ActivationCodeHash = @p0, UpdatedAt = @p1 " +
-                    "WHERE Id = @p2 AND ActivationCodeHash = @p3 AND IsActive = 1",
-                    AccountActivation.HashCode(code), DateTime.Now, user.Id, user.ActivationCodeHash);
+                    "WHERE Id = @p2 AND ActivationCodeHash = @p3 AND IsActive = 1 AND Role = @p4 " +
+                    "AND ((@p5 IS NULL AND SchoolId IS NULL) OR SchoolId = @p5) " +
+                    "AND ((@p6 IS NULL AND ClassId IS NULL) OR ClassId = @p6)",
+                    AccountActivation.HashCode(code), DateTime.Now, user.Id, user.ActivationCodeHash,
+                    (int)user.Role, (object)user.SchoolId ?? DBNull.Value, (object)user.ClassId ?? DBNull.Value);
                 if (changed != 1)
                 {
                     row.Status = "skipped";
