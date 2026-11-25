@@ -71,6 +71,15 @@ namespace itexam_v2.Controllers
             return View(result.Data);
         }
 
+        [HttpGet]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        public async Task<JsonResult> RemainingTime(int attemptId)
+        {
+            Response.Cache.SetNoStore();
+            var result = await _examService.GetRemainingTimeAsync(attemptId, _sessionHelper.GetCurrentSession());
+            return Json(result, JsonRequestBehavior.AllowGet);
+        }
+
         /// <summary>
         /// API lưu nháp tự động từng câu trả lời khi học sinh thao tác trên giao diện (AJAX).
         /// </summary>

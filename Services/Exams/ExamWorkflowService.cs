@@ -19,6 +19,7 @@ namespace itexam_v2.Services.Exams
     {
         Task<model_Result<List<ExamCatalogItemViewModel>>> GetAvailableExamsForStudentAsync(UserSessionModel currentUser);
         Task<model_Result<ExamPaperViewModel>> StartOrResumeAttemptAsync(int examId, string accessCode = null, bool resumeOnly = false);
+        Task<model_Result<int>> GetRemainingTimeAsync(int attemptId, UserSessionModel student);
         Task<model_Result<string>> SaveSingleAnswerAsync(SaveAnswerInputModel input);
         Task<model_Result<ExamAttemptResultViewModel>> SubmitAndGradeExamAsync(SubmitExamInputModel input);
         Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser);
@@ -268,6 +269,24 @@ namespace itexam_v2.Services.Exams
             }
         }
 
+        public async Task<model_Result<int>> GetRemainingTimeAsync(int attemptId, UserSessionModel student)
+        {
+            if (student == null || !student.IsStudent || !student.SchoolId.HasValue)
+            {
+                return model_Result<int>.Fail("Không tìm thấy lượt làm bài của bạn.");
+            }
+
+            var attempt = await _db.ExamAttempts.AsNoTracking()
+                .Where(a => a.Id == attemptId && a.StudentId == student.UserId && a.Exam.SchoolId == student.SchoolId)
+                .Select(a => new { a.Status, a.ExpiresAt })
+                .FirstOrDefaultAsync();
+
+            return attempt == null
+                ? model_Result<int>.Fail("Không tìm thấy lượt làm bài của bạn.")
+                : model_Result<int>.Success(attempt.Status == ExamAttemptStatus.Doing
+                    ? RemainingSeconds(attempt.ExpiresAt, DateTime.Now) : 0);
+        }
+
         public async Task<model_Result<string>> SaveSingleAnswerAsync(SaveAnswerInputModel input)
         {
             if (input == null || input.AttemptId <= 0 || input.QuestionId <= 0)
@@ -297,7 +316,7 @@ namespace itexam_v2.Services.Exams
                 DateTime now = DateTime.Now;
                 if (!AcceptsAnswers(attempt, now))
                 {
-                    return model_Result<string>.Fail("Đã hết thời gian làm bài.");
+                    return model_Result<string>.Fail("Đã hết thời gian làm bài. Câu trả lời chưa được lưu.");
                 }
 
                 var answerRecord = await _db.ExamAttemptAnswers
@@ -474,6 +493,11 @@ namespace itexam_v2.Services.Exams
             return now >= attempt.ExpiresAt;
         }
 
+        internal static int RemainingSeconds(DateTime expiresAt, DateTime now)
+        {
+            return (int)Math.Max(0, Math.Ceiling((expiresAt - now).TotalSeconds));
+        }
+
         internal static bool CanReviewAttempt(ExamAttemptStatus status)
         {
             return status == ExamAttemptStatus.Submitted || status == ExamAttemptStatus.TimeoutSubmitted;
@@ -580,7 +604,6 @@ namespace itexam_v2.Services.Exams
             IList<ExamQuestion> examQuestions)
         {
             var questionLookup = examQuestions.ToDictionary(eq => eq.QuestionId, eq => eq);
-            int remainingSecs = (int)Math.Max(0, Math.Ceiling((attempt.ExpiresAt - DateTime.Now).TotalSeconds));
 
             var paper = new ExamPaperViewModel
             {
@@ -592,7 +615,7 @@ namespace itexam_v2.Services.Exams
                 DurationMinutes = exam.DurationMinutes,
                 StartTime = attempt.StartTime,
                 ExpiresAt = attempt.ExpiresAt,
-                RemainingSeconds = remainingSecs
+                RemainingSeconds = RemainingSeconds(attempt.ExpiresAt, DateTime.Now)
             };
 
             int displayIndex = 1;

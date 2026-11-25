@@ -166,6 +166,17 @@ namespace ItExam.Tests
             Assert.That(ExamWorkflowService.AcceptsAnswers(attempt, attempt.ExpiresAt.AddSeconds(secondsPastExpiry)), Is.EqualTo(allowed));
         }
 
+        [TestCase(-1001, 2)]
+        [TestCase(-1, 1)]
+        [TestCase(0, 0)]
+        [TestCase(1, 0)]
+        public void ServerCountdownRoundsUpAndStopsAtExpiry(int millisecondsPastExpiry, int secondsRemaining)
+        {
+            var expiry = new DateTime(2025, 1, 1);
+            Assert.That(ExamWorkflowService.RemainingSeconds(expiry, expiry.AddMilliseconds(millisecondsPastExpiry)),
+                Is.EqualTo(secondsRemaining));
+        }
+
         [TestCase(-1, false)]
         [TestCase(0, true)]
         [TestCase(1, true)]

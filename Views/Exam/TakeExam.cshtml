@@ -197,7 +197,6 @@
     <script>
     (function ($) {
         const attemptId = @Model.AttemptId;
-        const endAt = performance.now() + @Model.RemainingSeconds * 1000;
         const draftKey = 'itexam:exam-draft:@Model.StudentId:@Model.AttemptId';
         let isSubmitting = false;
         let timeoutTriggered = false;
@@ -603,6 +602,7 @@
 
             savingQuestions.add(questionId);
             entry.failed = false;
+            entry.failureMessage = null;
             updatePaletteProgress();
             let shouldRetry = false;
             $.ajax({
@@ -629,6 +629,7 @@
                         }
                     } else if (latest === entry) {
                         entry.failed = true;
+                        entry.failureMessage = res && res.Message;
                     }
                 },
                 error: function (xhr) {
@@ -686,8 +687,10 @@
             });
             $('#answered-counter').text(count + '/@Model.Questions.Count đã làm');
             const time = lastSavedAt && lastSavedAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+            const failedSave = Array.from(pendingAnswers.values()).find(function (entry) { return entry.failureMessage; });
             const message = pendingAnswers.size
-                ? 'Còn ' + pendingAnswers.size + ' câu chưa lưu' + (storageAvailable ? '' : ' — không thể giữ bản nháp khi tải lại')
+                ? 'Còn ' + pendingAnswers.size + ' câu chưa lưu' + (storageAvailable ? '' : ' — không thể giữ bản nháp khi tải lại') +
+                    (failedSave ? ' — ' + failedSave.failureMessage : '')
                 : (time ? 'Đã lưu lúc ' + time : 'Tự động lưu nháp');
             const $indicator = $('#autosave-indicator');
             if ($indicator.text().trim() !== message) $indicator.text(message);
@@ -698,13 +701,48 @@
         // 3. ĐỒNG HỒ ĐẾM NGƯỢC & NỘP BÀI CHẤM ĐIỂM TỰ ĐỘNG
         // =====================================================================
         function startCountdown() {
+            let lastTick = performance.now();
+            let lastWall = Date.now();
+            let endAt = lastTick + @Model.RemainingSeconds * 1000;
+            let syncing = false;
+
+            function syncCountdown() {
+                if (syncing || isSubmitting || timeoutTriggered || navigator.onLine === false) return;
+                syncing = true;
+                $.ajax({
+                    url: '@Url.Action("RemainingTime", "Exam")',
+                    type: 'GET',
+                    dataType: 'json',
+                    cache: false,
+                    timeout: 8000,
+                    data: { attemptId: attemptId },
+                    success: function (res) {
+                        if (res && res.IsSuccess) endAt = performance.now() + res.Data * 1000;
+                    },
+                    complete: function () {
+                        syncing = false;
+                        displayCountdown(performance.now());
+                    }
+                });
+            }
+
             function renderClock() {
-                const remainingSeconds = Math.max(0, Math.ceil((endAt - performance.now()) / 1000));
+                const tick = performance.now();
+                const wall = Date.now();
+                const needsSync = Math.abs((wall - lastWall) - (tick - lastTick)) > 2000;
+                lastTick = tick;
+                lastWall = wall;
+                if (needsSync) syncCountdown();
+                displayCountdown(tick);
+            }
+
+            function displayCountdown(tick) {
+                const remainingSeconds = Math.max(0, Math.ceil((endAt - tick) / 1000));
                 const mins = Math.floor(remainingSeconds / 60);
                 const secs = remainingSeconds % 60;
                 const display = (mins < 10 ? '0' + mins : mins) + ':' + (secs < 10 ? '0' + secs : secs);
                 $('#countdown-timer').text(display);
-                if (!remainingSeconds && !isSubmitting && !timeoutTriggered) {
+                if (!remainingSeconds && !syncing && !isSubmitting && !timeoutTriggered) {
                     timeoutTriggered = true;
                     submitExamNow(true);
                 }
@@ -712,7 +750,13 @@
 
             renderClock();
             setInterval(renderClock, 1000);
-            document.addEventListener('visibilitychange', renderClock);
+            document.addEventListener('visibilitychange', function () {
+                if (!document.hidden) syncCountdown();
+            });
+            window.addEventListener('pageshow', function (event) {
+                if (event.persisted) syncCountdown();
+            });
+            window.addEventListener('online', syncCountdown);
         }
 
         function submitExamNow(isTimeout) {
