@@ -44,10 +44,9 @@ namespace itexam_v2.Controllers
             GradeLevel grade = currentUser.Grade.Value;
             int? studentSchoolId = currentUser.SchoolId;
 
-            ViewBag.MyPractices = await _db.StudentPractices
-                .AsNoTracking()
-                .Where(p => p.StudentId == currentUser.UserId)
+            var myPractices = await AccessScopeService.PracticesOwnedByStudent(_db.StudentPractices.AsNoTracking(), currentUser.UserId)
                 .OrderByDescending(p => p.CreatedAt)
+                .ThenByDescending(p => p.Id)
                 .ToListAsync();
 
             var topics = await AccessScopeService.PracticeTopicsInSchool(_db.PracticeTopics.AsNoTracking(), studentSchoolId)
@@ -55,6 +54,8 @@ namespace itexam_v2.Controllers
                 .OrderByDescending(t => t.CreatedAt)
                 .ToListAsync();
 
+            ViewBag.MyPractices = myPractices;
+            ViewBag.ReviewOnlyPractices = AccessScopeService.ReviewOnlyPractices(myPractices, topics);
             return View(topics);
         }
 

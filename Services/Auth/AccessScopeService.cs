@@ -99,6 +99,18 @@ namespace itexam_v2.Services.Auth
                                         p.Topic != null && p.Topic.SchoolId == schoolId);
         }
 
+        internal static IQueryable<StudentPractice> PracticesOwnedByStudent(IQueryable<StudentPractice> practices, int studentId)
+        {
+            return practices.Where(p => p.StudentId == studentId);
+        }
+
+        internal static List<StudentPractice> ReviewOnlyPractices(IEnumerable<StudentPractice> practices,
+            IEnumerable<PracticeTopic> visibleTopics)
+        {
+            var visibleTopicIds = new HashSet<int>(visibleTopics.Select(t => t.Id));
+            return practices.Where(p => !p.TopicId.HasValue || !visibleTopicIds.Remove(p.TopicId.Value)).ToList();
+        }
+
         internal static IQueryable<PracticeTopic> PracticeTopicsForStaff(
             IQueryable<PracticeTopic> topics, UserSessionModel user, int teacherSubjectId)
         {

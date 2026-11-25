@@ -4,6 +4,7 @@
 @{
     ViewBag.Title = "Thực hành Ứng dụng Đám mây - ITExam";
     var myPractices = ViewBag.MyPractices as List<StudentPractice> ?? new List<StudentPractice>();
+    var reviewOnlyPractices = ViewBag.ReviewOnlyPractices as List<StudentPractice> ?? new List<StudentPractice>();
     var practiceByTopic = myPractices
         .Where(p => p.TopicId.HasValue)
         .GroupBy(p => p.TopicId.Value)
@@ -167,6 +168,26 @@
                 }
             }
         </div>
+
+        @if (reviewOnlyPractices.Count > 0)
+        {
+            <h4 class="fw-bold mt-4">Bài làm trước đây</h4>
+            <div class="row g-4">
+                @foreach (var practice in reviewOnlyPractices)
+                {
+                    <div class="col-md-6 col-lg-4">
+                        <div class="card h-100 border-0 shadow-sm">
+                            <div class="card-body">
+                                <h5 class="card-title fw-bold">@practice.PracticeTitle</h5>
+                                <p class="small text-muted">@practice.CreatedAt.ToString("dd/MM/yyyy HH:mm")</p>
+                                <a href="@Url.Action("Review", "Practice", new { id = practice.Id, returnUrl = Request.RawUrl })"
+                                   class="btn btn-outline-primary fw-semibold">Xem bài &amp; Nhận xét</a>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
     </div>
 
 </main>

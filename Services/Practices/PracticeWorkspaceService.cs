@@ -168,7 +168,7 @@ namespace itexam_v2.Services.Practices
         private IQueryable<StudentPractice> GetAccessiblePracticeQuery(UserSessionModel currentUser)
         {
             return currentUser.IsStudent
-                ? _db.StudentPractices.Where(p => p.StudentId == currentUser.UserId)
+                ? AccessScopeService.PracticesOwnedByStudent(_db.StudentPractices, currentUser.UserId)
                 : AccessScopeService.StudentPracticesForStaff(_db.StudentPractices, currentUser,
                     _accessScope.GetEffectiveTeacherSubjectId(currentUser));
         }

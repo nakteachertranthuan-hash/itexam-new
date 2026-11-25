@@ -215,6 +215,23 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void StudentKeepsReviewLinksForOwnHiddenAndOlderSubmissionsOnly()
+        {
+            var history = new[]
+            {
+                new StudentPractice { Id = 15, StudentId = 11, TopicId = 1 },
+                new StudentPractice { Id = 14, StudentId = 22, TopicId = 2 },
+                new StudentPractice { Id = 13, StudentId = 11, TopicId = 2 },
+                new StudentPractice { Id = 12, StudentId = 11, TopicId = 1 },
+                new StudentPractice { Id = 11, StudentId = 11 }
+            }.AsQueryable();
+            var ownHistory = AccessScopeService.PracticesOwnedByStudent(history, 11);
+
+            Assert.That(AccessScopeService.ReviewOnlyPractices(ownHistory, new[] { new PracticeTopic { Id = 1 } })
+                .Select(p => p.Id), Is.EqualTo(new[] { 13, 12, 11 }));
+        }
+
+        [Test]
         public void SchoolAdminResultShowsOnlyOwnOrSharedQuestionDetails()
         {
             var attempt = Attempt(11, OwnSchool, null, ExamAttemptStatus.Submitted);
