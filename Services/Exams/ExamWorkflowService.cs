@@ -689,8 +689,8 @@ namespace itexam_v2.Services.Exams
                     DisplayOrder = order++,
                     QuestionType = question.QuestionType,
                     ContentHtml = question.ContentHtml,
-                    OptionsJson = question.OptionsJson,
-                    AnswerKeyJson = question.AnswerKeyJson,
+                    OptionsJson = question.QuestionType == QuestionType.CloudPractice ? null : question.OptionsJson,
+                    AnswerKeyJson = question.QuestionType == QuestionType.CloudPractice ? null : question.AnswerKeyJson,
                     StudentAnswerJson = ans.StudentAnswerJson,
                     IsCorrect = ans.IsCorrect,
                     EarnedScore = ans.EarnedScore,
@@ -717,12 +717,22 @@ namespace itexam_v2.Services.Exams
             DateTime submittedAt)
         {
             var questionLookup = examQuestions.ToDictionary(eq => eq.QuestionId, eq => eq);
+            var answerIds = attempt.Answers.Select(a => a.QuestionId).ToList();
+            var practiceAnswerIds = new HashSet<int>(await _db.Questions.AsNoTracking()
+                .Where(q => answerIds.Contains(q.Id) && q.QuestionType == QuestionType.CloudPractice)
+                .Select(q => q.Id).ToListAsync());
             decimal totalEarned = 0m;
 
             foreach (var studentAns in attempt.Answers)
             {
                 if (!questionLookup.TryGetValue(studentAns.QuestionId, out ExamQuestion eq) || eq.Question == null)
                 {
+                    if (practiceAnswerIds.Contains(studentAns.QuestionId))
+                    {
+                        studentAns.RequiresManualGrading = true;
+                        studentAns.IsCorrect = false;
+                        studentAns.EarnedScore = 0m;
+                    }
                     continue;
                 }
 
