@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data.Entity;
+using System.Data.SqlTypes;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
@@ -457,9 +458,9 @@ namespace itexam_v2.Services.Exams
             return !examSchoolId.HasValue || examSchoolId == viewerSchoolId;
         }
 
-        private static string AnswerVersion(ExamAttemptAnswer answer)
+        internal static string AnswerVersion(ExamAttemptAnswer answer)
         {
-            return answer.UpdatedAt.Ticks.ToString(CultureInfo.InvariantCulture);
+            return new SqlDateTime(answer.UpdatedAt).Value.Ticks.ToString(CultureInfo.InvariantCulture);
         }
 
         internal static bool AcceptsAnswers(ExamAttempt attempt, DateTime now)

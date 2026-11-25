@@ -143,6 +143,18 @@ namespace ItExam.Tests
             Assert.That(ExamWorkflowService.CanStudentViewResult(student, attemptStudentId, examSchool), Is.EqualTo(allowed));
         }
 
+        [Test]
+        public void NewAnswerVersionMatchesSqlDateTimeRoundTrip()
+        {
+            var second = new DateTime(2026, 11, 25, 4, 0, 0);
+            var created = new ExamAttemptAnswer { UpdatedAt = second.AddTicks(40001) };
+            var persisted = new ExamAttemptAnswer { UpdatedAt = second.AddMilliseconds(3) };
+            var edited = new ExamAttemptAnswer { UpdatedAt = second.AddMilliseconds(7) };
+
+            Assert.That(ExamWorkflowService.AnswerVersion(created), Is.EqualTo(ExamWorkflowService.AnswerVersion(persisted)));
+            Assert.That(ExamWorkflowService.AnswerVersion(edited), Is.Not.EqualTo(ExamWorkflowService.AnswerVersion(persisted)));
+        }
+
         [TestCase(ExamAttemptStatus.Doing, 0, true)]
         [TestCase(ExamAttemptStatus.Doing, 30, true)]
         [TestCase(ExamAttemptStatus.Doing, 31, false)]
