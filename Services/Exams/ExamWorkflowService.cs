@@ -64,7 +64,7 @@ namespace itexam_v2.Services.Exams
                 .AsNoTracking()
                 .Where(e => e.Grade == studentGrade
                             && e.IsPublished
-                            && (e.SchoolId == null || e.SchoolId == studentSchoolId))
+                            && studentSchoolId.HasValue && e.SchoolId == studentSchoolId)
                 .OrderByDescending(e => e.CreatedAt)
                 .Select(e => new
                 {
@@ -137,7 +137,7 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamPaperViewModel>.Fail("Không tìm thấy đề kiểm tra hoặc đề kiểm tra đã đóng.");
             }
 
-            if (!_accessScope.CanStudentAccessMaterial(student, exam.SchoolId, exam.Grade, student.Grade.Value))
+            if (!MatchesStudentExamSchool(student.SchoolId, exam.SchoolId) || exam.Grade != student.Grade.Value)
             {
                 return model_Result<ExamPaperViewModel>.Fail("Đề kiểm tra này không thuộc Khối hoặc Trường học của bạn.");
             }
@@ -274,7 +274,7 @@ namespace itexam_v2.Services.Exams
                 return model_Result<string>.Fail("Dữ liệu lưu câu trả lời không hợp lệ.");
             }
 
-            var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: false, requireCompletedProfile: true);
+            var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: true);
             if (!verifySession.IsSuccess)
             {
                 return model_Result<string>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
@@ -403,8 +403,11 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy kết quả lượt làm bài.");
             }
 
-            if ((!currentUser.IsAdmin && !MatchesExamSchool(currentUser.SchoolId, attempt.Exam.SchoolId)) ||
-                !await _accessScope.CanAccessStudentAsync(currentUser, attempt.StudentId))
+            bool canViewResult = currentUser.IsStudent
+                ? CanStudentViewResult(currentUser, attempt.StudentId, attempt.Exam.SchoolId)
+                : (currentUser.IsAdmin || MatchesExamSchool(currentUser.SchoolId, attempt.Exam.SchoolId)) &&
+                    await _accessScope.CanAccessStudentAsync(currentUser, attempt.StudentId);
+            if (!canViewResult)
             {
                 return model_Result<ExamAttemptResultViewModel>.Fail("Bạn không có quyền xem kết quả bài kiểm tra này.");
             }
@@ -421,6 +424,11 @@ namespace itexam_v2.Services.Exams
 
         private async Task<ExamAttempt> LockStudentAttemptAsync(int attemptId, UserSessionModel student)
         {
+            if (!student.IsStudent || !student.SchoolId.HasValue)
+            {
+                return null;
+            }
+
             // Keep the attempt locked until the answer write or final grading commits.
             var id = await _db.Database.SqlQuery<int>(
                 "SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0 AND StudentId = @p1",
@@ -431,7 +439,17 @@ namespace itexam_v2.Services.Exams
             }
 
             return await _db.ExamAttempts.FirstOrDefaultAsync(a => a.Id == id &&
-                (a.Exam.SchoolId == null || a.Exam.SchoolId == student.SchoolId));
+                a.Exam.SchoolId == student.SchoolId);
+        }
+
+        internal static bool MatchesStudentExamSchool(int? studentSchoolId, int? examSchoolId)
+        {
+            return studentSchoolId.HasValue && studentSchoolId == examSchoolId;
+        }
+
+        internal static bool CanStudentViewResult(UserSessionModel student, int attemptStudentId, int? examSchoolId)
+        {
+            return student.UserId == attemptStudentId && MatchesStudentExamSchool(student.SchoolId, examSchoolId);
         }
 
         internal static bool MatchesExamSchool(int? viewerSchoolId, int? examSchoolId)

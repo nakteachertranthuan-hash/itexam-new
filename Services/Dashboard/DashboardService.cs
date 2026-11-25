@@ -113,10 +113,10 @@ namespace itexam_v2.Services.Dashboard
             // Thống kê Kiểm tra theo Khối & Trường
             vm.TotalExamsInGrade = await _db.Exams
                 .AsNoTracking()
-                .CountAsync(e => e.Grade == grade && e.IsPublished && (e.SchoolId == null || e.SchoolId == studentSchoolId));
+                .CountAsync(e => e.Grade == grade && e.IsPublished && studentSchoolId.HasValue && e.SchoolId == studentSchoolId);
 
             var scopedAttempts = _db.ExamAttempts.AsNoTracking()
-                .Where(a => a.StudentId == studentId && (a.Exam.SchoolId == null || a.Exam.SchoolId == studentSchoolId));
+                .Where(a => a.StudentId == studentId && studentSchoolId.HasValue && a.Exam.SchoolId == studentSchoolId);
             var submittedAttempts = scopedAttempts
                 .Where(a => a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted);
 
