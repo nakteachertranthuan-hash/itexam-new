@@ -414,12 +414,22 @@ namespace itexam_v2.Services.Exams
                         return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa câu hỏi thuộc trường hoặc môn học khác.");
                     }
 
+                    if (ExamPracticeRules.IsPractice(entity.QuestionType) && ExamPracticeRules.IsPractice(model.QuestionType) &&
+                        itexam_v2.Services.Questions.Strategies.CloudPracticeQuestionHelper.TryReadOptions(entity.OptionsJson, out var oldPractice) &&
+                        itexam_v2.Services.Questions.Strategies.CloudPracticeQuestionHelper.TryReadOptions(model.OptionsJson, out var newPractice) &&
+                        oldPractice.AppType != newPractice.AppType &&
+                        await _db.ExamQuestions.AnyAsync(eq => eq.QuestionId == entity.Id))
+                        return model_Result<int>.Fail("Câu thực hành đã nằm trong đề kiểm tra, không thể đổi ứng dụng làm bài. Hãy tạo câu hỏi mới.");
+
                     if (entity.QuestionType != model.QuestionType)
                     {
                         var oldType = entity.QuestionType;
-                        if ((ExamPracticeRules.IsPractice(oldType) || ExamPracticeRules.IsPractice(model.QuestionType)) &&
-                            await _db.ExamQuestions.AnyAsync(eq => eq.QuestionId == entity.Id))
-                            return model_Result<int>.Fail("Câu hỏi đã nằm trong đề kiểm tra, không thể đổi giữa câu thực hành và câu tự chấm vì sẽ lệch cơ cấu 7/3 điểm.");
+                        int questionId = entity.Id;
+                        bool usedInPracticeExam = await _db.ExamQuestions.AnyAsync(eq => eq.QuestionId == questionId &&
+                            eq.Exam.ExamQuestions.Any(item => item.Question.QuestionType == QuestionType.CloudPractice));
+                        if (usedInPracticeExam || ((ExamPracticeRules.IsPractice(oldType) || ExamPracticeRules.IsPractice(model.QuestionType)) &&
+                            await _db.ExamQuestions.AnyAsync(eq => eq.QuestionId == questionId)))
+                            return model_Result<int>.Fail("Câu hỏi đã nằm trong đề có bài thực hành, không thể đổi loại câu hỏi vì sẽ lệch cơ cấu 7/3 điểm.");
                         var matrixPools = await _db.ExamQuestions
                             .Where(eq => eq.QuestionId == entity.Id && eq.Exam.QuestionMatrixJson != null)
                             .Select(eq => new
