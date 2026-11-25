@@ -29,7 +29,7 @@ namespace itexam_v2.Services.Exams
                 foreach (var entry in matrix.Properties())
                 {
                     if (!int.TryParse(entry.Name, NumberStyles.None, CultureInfo.InvariantCulture, out int type) ||
-                        type < (int)QuestionType.SingleChoice || type > (int)QuestionType.Matching ||
+                        !IsMatrixType(type) ||
                         parsed.ContainsKey((QuestionType)type) || entry.Value.Type != JTokenType.Integer ||
                         !int.TryParse(entry.Value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int count) ||
                         count < 0)
@@ -47,6 +47,12 @@ namespace itexam_v2.Services.Exams
                 return false;
             counts = parsed;
             return true;
+        }
+
+        private static bool IsMatrixType(int type)
+        {
+            return (type >= (int)QuestionType.SingleChoice && type <= (int)QuestionType.Matching) ||
+                type == (int)QuestionType.CloudPractice;
         }
 
         internal static string Serialize(Dictionary<QuestionType, int> counts)

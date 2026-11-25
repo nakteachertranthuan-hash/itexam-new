@@ -148,6 +148,51 @@ namespace itexam_v2.Models.Exams
         public decimal EarnedScore { get; set; }
         public decimal? MaxScore { get; set; }
         public string ExplanationHtml { get; set; }
+
+        public bool RequiresManualGrading { get; set; }
+        public bool IsManuallyGraded { get; set; }
+        public bool IsPendingManualGrade => RequiresManualGrading && !IsManuallyGraded;
+        public string TeacherFeedback { get; set; }
+        public ExamPracticeArtifactSummary Artifact { get; set; }
+    }
+
+    public class ExamPracticeArtifactSummary
+    {
+        public int QuestionId { get; set; }
+        public WorkspaceAppType AppType { get; set; }
+        public bool HasDriveFile { get; set; }
+        public bool HasContent { get; set; }
+        public string ContentType { get; set; }
+        public DateTime? CapturedAt { get; set; }
+        public string CaptureError { get; set; }
+    }
+
+    public class ExamPracticeWorkspaceViewModel
+    {
+        public int QuestionId { get; set; }
+        public WorkspaceAppType AppType { get; set; }
+        public string WorkspaceUrl { get; set; }
+        public DateTime? UploadedAt { get; set; }
+    }
+
+    public class ExamPracticeArtifactFile
+    {
+        public byte[] Content { get; set; }
+        public string ContentType { get; set; }
+    }
+
+    public class PracticeGradeInputModel
+    {
+        [Range(1, int.MaxValue)]
+        public int AttemptId { get; set; }
+
+        [Range(1, int.MaxValue)]
+        public int QuestionId { get; set; }
+
+        public decimal Score { get; set; }
+
+        [StringLength(2000, ErrorMessage = "Nhận xét không vượt quá 2000 ký tự.")]
+        public string TeacherFeedback { get; set; }
     }
 
     /// <summary>
@@ -169,6 +214,13 @@ namespace itexam_v2.Models.Exams
         public int FullyCorrectCount { get; set; }
         public int TotalQuestions { get; set; }
         public ExamAttemptStatus Status { get; set; }
+
+        /// <summary>
+        /// Số câu thực hành chưa được giáo viên chấm; khi lớn hơn 0 thì TotalScore là điểm tạm tính.
+        /// </summary>
+        public int PendingManualCount { get; set; }
+        public decimal PendingManualMaxScore { get; set; }
+        public bool IsProvisional => PendingManualCount > 0;
 
         public List<ExamQuestionReviewViewModel> QuestionReviews { get; set; } = new List<ExamQuestionReviewViewModel>();
     }

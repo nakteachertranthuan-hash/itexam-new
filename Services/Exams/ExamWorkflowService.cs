@@ -23,6 +23,8 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<string>> SaveSingleAnswerAsync(SaveAnswerInputModel input);
         Task<model_Result<ExamAttemptResultViewModel>> SubmitAndGradeExamAsync(SubmitExamInputModel input);
         Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser);
+        Task<model_Result<ExamPracticeArtifactFile>> GetPracticeArtifactAsync(int attemptId, int questionId, UserSessionModel currentUser);
+        Task<model_Result<decimal>> GradePracticeAnswerAsync(PracticeGradeInputModel input, UserSessionModel currentUser);
     }
 
     public class ExamWorkflowService : IExamWorkflowService
@@ -34,6 +36,7 @@ namespace itexam_v2.Services.Exams
         private readonly IAuthVerificationService _authVerificationService;
         private readonly IQuestionStrategyFactory _questionStrategyFactory;
         private readonly IAccessScopeService _accessScope;
+        private readonly IExamPracticeService _practiceService;
 
         [ThreadStatic]
         private static Random _localRandom;
@@ -43,8 +46,10 @@ namespace itexam_v2.Services.Exams
             ItExamDbContext db,
             IAuthVerificationService authVerificationService,
             IQuestionStrategyFactory questionStrategyFactory,
-            IAccessScopeService accessScope = null)
+            IAccessScopeService accessScope = null,
+            IExamPracticeService practiceService = null)
         {
+            _practiceService = practiceService;
             _db = db ?? throw new ArgumentNullException(nameof(db));
             _authVerificationService = authVerificationService ?? throw new ArgumentNullException(nameof(authVerificationService));
             _questionStrategyFactory = questionStrategyFactory ?? throw new ArgumentNullException(nameof(questionStrategyFactory));
@@ -351,6 +356,7 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamAttemptResultViewModel>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
             }
 
+            bool finalizedNow = false;
             using (var transaction = _db.Database.BeginTransaction())
             {
                 try
@@ -396,6 +402,7 @@ namespace itexam_v2.Services.Exams
                         }
 
                         await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, hasExpired, now);
+                        finalizedNow = true;
                     }
                     transaction.Commit();
                 }
@@ -406,7 +413,26 @@ namespace itexam_v2.Services.Exams
                 }
             }
 
+            if (finalizedNow)
+                await CapturePracticeArtifactsSafeAsync(input.AttemptId);
             return await GetAttemptResultAsync(input.AttemptId, verifySession.Data);
+        }
+
+        /// <summary>
+        /// Thu bài thực hành sau khi điểm đã chốt; lỗi đã được ghi vào bài làm để giáo viên xem xét.
+        /// </summary>
+        internal async Task CapturePracticeArtifactsSafeAsync(int attemptId)
+        {
+            if (_practiceService == null)
+                return;
+            try
+            {
+                await _practiceService.CaptureAttemptArtifactsAsync(attemptId);
+            }
+            catch (Exception)
+            {
+                // Điểm đã được lưu; bài làm chưa thu được vẫn hiện cảnh báo cho giáo viên.
+            }
         }
 
         public async Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser)
@@ -430,19 +456,11 @@ namespace itexam_v2.Services.Exams
                 int? schoolId = currentUser.SchoolId;
                 query = query.Where(a => schoolId.HasValue && a.Exam.SchoolId == schoolId);
             }
-            else if (!AccessScopeService.IsSystemAdmin(currentUser))
+            else
             {
-                if (!currentUser.SchoolId.HasValue || (!currentUser.IsAdmin && !currentUser.IsTeacher))
+                query = await StaffReviewableAttemptsAsync(query, currentUser);
+                if (query == null)
                     return model_Result<ExamAttemptResultViewModel>.Fail("Bạn không có quyền xem kết quả bài kiểm tra này.");
-                query = AccessScopeService.ExamAttemptsInSchool(query, currentUser.SchoolId.Value)
-                    .Where(a => a.Student.Role == UserRole.Student);
-                if (currentUser.IsTeacher)
-                {
-                    var classIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser);
-                    int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
-                    query = query.Where(a => a.Exam.SubjectId == subjectId &&
-                        a.Student.ClassId.HasValue && classIds.Contains(a.Student.ClassId.Value));
-                }
             }
 
             var attempt = await query.Where(a => a.Status == ExamAttemptStatus.Submitted ||
@@ -453,7 +471,112 @@ namespace itexam_v2.Services.Exams
 
             if (attempt == null)
                 return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy kết quả đã nộp hoặc bạn không có quyền xem.");
-            return model_Result<ExamAttemptResultViewModel>.Success(BuildAttemptResult(attempt, currentUser));
+            var artifacts = await _db.ExamPracticeArtifacts.AsNoTracking()
+                .Where(a => a.AttemptId == attempt.Id)
+                .Select(a => new ExamPracticeArtifactSummary
+                {
+                    QuestionId = a.QuestionId,
+                    AppType = a.AppType,
+                    HasDriveFile = a.CloudFileId != null,
+                    HasContent = a.Content != null,
+                    ContentType = a.ContentType,
+                    CapturedAt = a.CapturedAt,
+                    CaptureError = a.CaptureError
+                }).ToListAsync();
+            return model_Result<ExamAttemptResultViewModel>.Success(BuildAttemptResult(attempt, currentUser, artifacts));
+        }
+
+        /// <summary>
+        /// Phạm vi lượt thi giáo viên/quản trị được xem và chấm (cùng quy tắc với trang kết quả). Null nếu không có quyền.
+        /// </summary>
+        private async Task<IQueryable<ExamAttempt>> StaffReviewableAttemptsAsync(IQueryable<ExamAttempt> query, UserSessionModel currentUser)
+        {
+            if (AccessScopeService.IsSystemAdmin(currentUser))
+                return query;
+            if (!currentUser.SchoolId.HasValue || (!currentUser.IsAdmin && !currentUser.IsTeacher))
+                return null;
+            query = AccessScopeService.ExamAttemptsInSchool(query, currentUser.SchoolId.Value)
+                .Where(a => a.Student.Role == UserRole.Student);
+            if (currentUser.IsTeacher)
+            {
+                var classIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser);
+                int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
+                query = query.Where(a => a.Exam.SubjectId == subjectId &&
+                    a.Student.ClassId.HasValue && classIds.Contains(a.Student.ClassId.Value));
+            }
+            return query;
+        }
+
+        public async Task<model_Result<ExamPracticeArtifactFile>> GetPracticeArtifactAsync(int attemptId, int questionId,
+            UserSessionModel currentUser)
+        {
+            if (currentUser == null)
+                return model_Result<ExamPracticeArtifactFile>.Fail("Vui lòng đăng nhập.");
+            var query = _db.ExamAttempts.AsNoTracking().Where(a => a.Id == attemptId);
+            if (currentUser.IsStudent)
+            {
+                int? schoolId = currentUser.SchoolId;
+                query = StudentFinalizedAttempts(query, currentUser).Where(a => schoolId.HasValue && a.Exam.SchoolId == schoolId);
+            }
+            else
+            {
+                query = await StaffReviewableAttemptsAsync(query, currentUser);
+                if (query == null)
+                    return model_Result<ExamPracticeArtifactFile>.Fail("Bạn không có quyền xem bài làm này.");
+            }
+
+            var file = await query.Where(a => CanReviewStatuses.Contains(a.Status))
+                .SelectMany(a => _db.ExamPracticeArtifacts.Where(f => f.AttemptId == a.Id && f.QuestionId == questionId &&
+                    f.SchoolId == a.Exam.SchoolId && f.StudentId == a.StudentId && f.Content != null))
+                .Select(f => new ExamPracticeArtifactFile { Content = f.Content, ContentType = f.ContentType })
+                .FirstOrDefaultAsync();
+            return file == null
+                ? model_Result<ExamPracticeArtifactFile>.Fail("Không tìm thấy bài làm thực hành.")
+                : model_Result<ExamPracticeArtifactFile>.Success(file);
+        }
+
+        public async Task<model_Result<decimal>> GradePracticeAnswerAsync(PracticeGradeInputModel input, UserSessionModel currentUser)
+        {
+            if (input == null || currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
+                return model_Result<decimal>.Fail("Bạn không có quyền chấm bài thực hành.");
+            if ((input.TeacherFeedback ?? string.Empty).Length > 2000)
+                return model_Result<decimal>.Fail("Nhận xét không vượt quá 2000 ký tự.");
+
+            var scoped = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking().Where(a => a.Id == input.AttemptId), currentUser);
+            if (scoped == null || !await scoped.AnyAsync(a => CanReviewStatuses.Contains(a.Status)))
+                return model_Result<decimal>.Fail("Không tìm thấy lượt thi đã nộp hoặc bạn không có quyền chấm.");
+
+            using (var transaction = _db.Database.BeginTransaction())
+            {
+                await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", input.AttemptId)
+                    .ToListAsync();
+                var attempt = await _db.ExamAttempts.Include(a => a.Answers).FirstAsync(a => a.Id == input.AttemptId);
+                var answer = attempt.Answers.FirstOrDefault(a => a.QuestionId == input.QuestionId);
+                if (answer == null || !answer.RequiresManualGrading)
+                    return model_Result<decimal>.Fail("Câu này không phải câu thực hành cần chấm tay.");
+                string scoreError = ExamPracticeRules.ValidateManualScore(input.Score, answer.MaxScoreAtStart);
+                if (scoreError != null)
+                    return model_Result<decimal>.Fail(scoreError);
+
+                ApplyManualGrade(attempt, answer, input.Score, input.TeacherFeedback, currentUser.UserId, DateTime.Now);
+                await _db.SaveChangesAsync();
+                transaction.Commit();
+                return model_Result<decimal>.Success(attempt.TotalScore, "Đã lưu điểm thực hành.");
+            }
+        }
+
+        private static readonly ExamAttemptStatus[] CanReviewStatuses =
+            { ExamAttemptStatus.Submitted, ExamAttemptStatus.TimeoutSubmitted };
+
+        internal static void ApplyManualGrade(ExamAttempt attempt, ExamAttemptAnswer answer, decimal score, string feedback,
+            int graderId, DateTime now)
+        {
+            answer.EarnedScore = score;
+            answer.IsCorrect = answer.MaxScoreAtStart.HasValue && score == answer.MaxScoreAtStart.Value;
+            answer.TeacherFeedback = string.IsNullOrWhiteSpace(feedback) ? null : feedback.Trim();
+            answer.ManualGradedAt = now;
+            answer.ManualGradedByUserId = graderId;
+            attempt.TotalScore = ExamPracticeRules.TotalScore(attempt.Answers);
         }
 
         #region --- Các hàm xử lý nội bộ ---
@@ -523,8 +646,10 @@ namespace itexam_v2.Services.Exams
             return status == ExamAttemptStatus.Submitted || status == ExamAttemptStatus.TimeoutSubmitted;
         }
 
-        internal static ExamAttemptResultViewModel BuildAttemptResult(ExamAttempt attempt, UserSessionModel currentUser = null)
+        internal static ExamAttemptResultViewModel BuildAttemptResult(ExamAttempt attempt, UserSessionModel currentUser = null,
+            IList<ExamPracticeArtifactSummary> artifacts = null)
         {
+            var artifactLookup = (artifacts ?? new List<ExamPracticeArtifactSummary>()).ToDictionary(a => a.QuestionId);
             var answers = attempt.Answers
                 .Where(a => AccessScopeService.CanSchoolAdminReadMaterial(currentUser, a.Question?.SchoolId))
                 .OrderBy(a => a.Id)
@@ -570,10 +695,18 @@ namespace itexam_v2.Services.Exams
                     IsCorrect = ans.IsCorrect,
                     EarnedScore = ans.EarnedScore,
                     MaxScore = ans.MaxScoreAtStart,
-                    ExplanationHtml = question.ExplanationHtml
+                    ExplanationHtml = question.ExplanationHtml,
+                    RequiresManualGrading = ans.RequiresManualGrading,
+                    IsManuallyGraded = ans.ManualGradedAt.HasValue,
+                    TeacherFeedback = ans.TeacherFeedback,
+                    Artifact = artifactLookup.TryGetValue(ans.QuestionId, out var artifact) ? artifact : null
                 });
             }
 
+            var pending = answers.Where(ExamPracticeRules.IsPendingManualGrade).ToList();
+            result.PendingManualCount = pending.Count;
+            result.PendingManualMaxScore = pending.Sum(a => a.MaxScoreAtStart ?? 0m);
+            result.FullyCorrectCount = answers.Count(a => a.IsCorrect && !a.RequiresManualGrading);
             return result;
         }
 
@@ -604,6 +737,7 @@ namespace itexam_v2.Services.Exams
 
                 if (gradeOutcome.IsSuccess && gradeOutcome.Data != null)
                 {
+                    studentAns.RequiresManualGrading = gradeOutcome.Data.RequiresManualGrading;
                     studentAns.IsCorrect = gradeOutcome.Data.IsFullCorrect;
                     studentAns.EarnedScore = gradeOutcome.Data.EarnedScore;
                     totalEarned += gradeOutcome.Data.EarnedScore;

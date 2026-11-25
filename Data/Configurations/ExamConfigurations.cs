@@ -1,4 +1,4 @@
-﻿using System.Data.Entity.ModelConfiguration;
+using System.Data.Entity.ModelConfiguration;
 using itexam_v2.Models.Entities;
 
 namespace itexam_v2.Data.Configurations
@@ -133,12 +133,42 @@ namespace itexam_v2.Data.Configurations
             Property(x => x.StudentAnswerJson).IsMaxLength();
             Property(x => x.EarnedScore).HasPrecision(5, 2);
             Property(x => x.MaxScoreAtStart).HasPrecision(5, 2);
+            Property(x => x.TeacherFeedback).HasMaxLength(2000);
 
             // Trong 1 lượt làm bài, mỗi câu hỏi chỉ có 1 bản ghi trả lời duy nhất
             HasIndex(x => new { x.AttemptId, x.QuestionId }).IsUnique();
 
             HasRequired(x => x.Attempt)
                 .WithMany(a => a.Answers)
+                .HasForeignKey(x => x.AttemptId)
+                .WillCascadeOnDelete(true);
+
+            HasRequired(x => x.Question)
+                .WithMany()
+                .HasForeignKey(x => x.QuestionId)
+                .WillCascadeOnDelete(false);
+        }
+    }
+
+    public class ExamPracticeArtifactConfiguration : EntityTypeConfiguration<ExamPracticeArtifact>
+    {
+        public ExamPracticeArtifactConfiguration()
+        {
+            ToTable("ExamPracticeArtifacts");
+            HasKey(x => x.Id);
+
+            Property(x => x.CloudFileId).HasMaxLength(200);
+            Property(x => x.PermissionId).HasMaxLength(200);
+            Property(x => x.EditUrl).HasMaxLength(1000);
+            Property(x => x.Content).IsMaxLength();
+            Property(x => x.ContentType).HasMaxLength(100);
+            Property(x => x.CaptureError).HasMaxLength(500);
+
+            HasIndex(x => new { x.AttemptId, x.QuestionId }).IsUnique();
+            HasIndex(x => new { x.SchoolId, x.StudentId });
+
+            HasRequired(x => x.Attempt)
+                .WithMany()
                 .HasForeignKey(x => x.AttemptId)
                 .WillCascadeOnDelete(true);
 

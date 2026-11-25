@@ -270,6 +270,8 @@
     <Compile Include="Services\Dashboard\DashboardService.cs" />
     <Compile Include="Services\Exams\ExamQuestionMatrix.cs" />
     <Compile Include="Services\Exams\ExamWorkflowService.cs" />
+    <Compile Include="Services\Exams\ExamPracticeRules.cs" />
+    <Compile Include="Services\Exams\ExamPracticeService.cs" />
     <Compile Include="Services\Exams\TeacherExamManageService.cs" />
     <Compile Include="Services\Lessons\LessonService.cs" />
     <Compile Include="Services\Practices\PracticeWorkspaceService.cs" />
@@ -278,6 +280,7 @@
     <Compile Include="Services\Questions\QuestionStrategyFactory.cs" />
     <Compile Include="Services\Questions\Strategies\ChoiceQuestionHelpers.cs" />
     <Compile Include="Services\Questions\Strategies\InteractiveQuestionHelpers.cs" />
+    <Compile Include="Services\Questions\Strategies\CloudPracticeQuestionHelper.cs" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="Content\main_theme.css" />

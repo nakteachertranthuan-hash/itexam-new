@@ -1,0 +1,229 @@
+using System;
+using System.Data.Entity;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
+using itexam_v2.Data;
+using itexam_v2.Models.Entities;
+using itexam_v2.Models.Exams;
+using itexam_v2.Services.Auth;
+using itexam_v2.Services.CloudStorage;
+using itexam_v2.Services.Practices;
+using itexam_v2.Services.Questions.Strategies;
+using Newtonsoft.Json;
+
+namespace itexam_v2.Services.Exams
+{
+    public interface IExamPracticeService
+    {
+        Task<model_Result<ExamPracticeWorkspaceViewModel>> OpenWorkspaceAsync(int attemptId, int questionId);
+        Task<model_Result<ExamPracticeWorkspaceViewModel>> UploadDrawingAsync(int attemptId, int questionId, byte[] content);
+        Task CaptureAttemptArtifactsAsync(int attemptId);
+    }
+
+    /// <summary>
+    /// Bài làm thực hành trong lượt thi: mở tệp Drive riêng (Docs/Sheets/Slides), nhận ảnh PNG draw.io,
+    /// và thu bản chụp bài làm khi nộp bài hoặc hết giờ. Không dùng chung dữ liệu với bài thực hành độc lập.
+    /// </summary>
+    public class ExamPracticeService : IExamPracticeService
+    {
+        private readonly ItExamDbContext _db;
+        private readonly IAuthVerificationService _authVerificationService;
+        private readonly IPracticeFileStorage _storage;
+
+        public ExamPracticeService(ItExamDbContext db, IAuthVerificationService authVerificationService, IPracticeFileStorage storage)
+        {
+            _db = db ?? throw new ArgumentNullException(nameof(db));
+            _authVerificationService = authVerificationService ?? throw new ArgumentNullException(nameof(authVerificationService));
+            _storage = storage ?? throw new ArgumentNullException(nameof(storage));
+        }
+
+        public async Task<model_Result<ExamPracticeWorkspaceViewModel>> OpenWorkspaceAsync(int attemptId, int questionId)
+        {
+            var verify = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: true);
+            if (!verify.IsSuccess)
+                return model_Result<ExamPracticeWorkspaceViewModel>.SessionFail(verify.VerifyStatus, verify.Message);
+            var student = verify.Data;
+
+            using (var transaction = _db.Database.BeginTransaction())
+            {
+                var context = await LoadOpenPracticeAsync(attemptId, questionId, student);
+                if (context.Error != null)
+                    return model_Result<ExamPracticeWorkspaceViewModel>.Fail(context.Error);
+
+                var artifact = await _db.ExamPracticeArtifacts
+                    .Where(a => a.AttemptId == attemptId && a.QuestionId == questionId)
+                    .Select(a => new { a.EditUrl, a.CapturedAt })
+                    .FirstOrDefaultAsync();
+                if (context.Options.AppType == WorkspaceAppType.DrawIO)
+                    return model_Result<ExamPracticeWorkspaceViewModel>.Success(
+                        Workspace(questionId, WorkspaceAppType.DrawIO, ExamPracticeRules.DrawIoEmbedUrl, artifact?.CapturedAt));
+                if (artifact != null)
+                    return model_Result<ExamPracticeWorkspaceViewModel>.Success(
+                        Workspace(questionId, context.Options.AppType, artifact.EditUrl, null));
+
+                string studentEmail = await PracticeWorkspaceService.GoogleLinkForCurrentSession(_db.UserLogins.AsNoTracking(), student)
+                    .Select(l => l.ProviderEmail)
+                    .FirstOrDefaultAsync();
+                if (!PracticeWorkspaceService.IsCurrentPracticeGoogleEmail(student, studentEmail))
+                    return model_Result<ExamPracticeWorkspaceViewModel>.Fail("Hãy đăng nhập ITExam bằng tài khoản Google đã liên kết để mở bài thực hành.");
+
+                string fileName = $"[Thi #{attemptId}]_{student.FullName}_Cau{questionId}";
+                var (file, permissionId) = await _storage.CreatePracticeFileAsync(context.Options.TemplateFileId?.Trim(), fileName,
+                    ExamPracticeRules.DocTypeFor(context.Options.AppType), studentEmail);
+                string editUrl = file.EmbedEditUrl ?? file.WebViewLink;
+                DateTime now = DateTime.Now;
+                _db.ExamPracticeArtifacts.Add(new ExamPracticeArtifact
+                {
+                    AttemptId = attemptId,
+                    QuestionId = questionId,
+                    SchoolId = context.SchoolId,
+                    StudentId = student.UserId,
+                    AppType = context.Options.AppType,
+                    CloudFileId = file.CloudFileId,
+                    PermissionId = permissionId,
+                    EditUrl = editUrl,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                });
+                MarkAnswer(context.Answer, "opened", now);
+                await _db.SaveChangesAsync();
+                transaction.Commit();
+                return model_Result<ExamPracticeWorkspaceViewModel>.Success(
+                    Workspace(questionId, context.Options.AppType, editUrl, null), "Đã mở tệp bài làm.");
+            }
+        }
+
+        public async Task<model_Result<ExamPracticeWorkspaceViewModel>> UploadDrawingAsync(int attemptId, int questionId, byte[] content)
+        {
+            if (!ExamPracticeRules.IsPng(content))
+                return model_Result<ExamPracticeWorkspaceViewModel>.Fail("Vui lòng chọn ảnh PNG xuất từ draw.io (tối đa 5 MB).");
+
+            var verify = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: true);
+            if (!verify.IsSuccess)
+                return model_Result<ExamPracticeWorkspaceViewModel>.SessionFail(verify.VerifyStatus, verify.Message);
+            var student = verify.Data;
+
+            using (var transaction = _db.Database.BeginTransaction())
+            {
+                var context = await LoadOpenPracticeAsync(attemptId, questionId, student);
+                if (context.Error != null)
+                    return model_Result<ExamPracticeWorkspaceViewModel>.Fail(context.Error);
+                if (context.Options.AppType != WorkspaceAppType.DrawIO)
+                    return model_Result<ExamPracticeWorkspaceViewModel>.Fail("Câu này nộp bài trực tiếp trên tệp Google, không cần tải ảnh.");
+
+                DateTime now = DateTime.Now;
+                var artifact = await _db.ExamPracticeArtifacts
+                    .FirstOrDefaultAsync(a => a.AttemptId == attemptId && a.QuestionId == questionId);
+                if (artifact == null)
+                {
+                    artifact = new ExamPracticeArtifact
+                    {
+                        AttemptId = attemptId,
+                        QuestionId = questionId,
+                        SchoolId = context.SchoolId,
+                        StudentId = student.UserId,
+                        AppType = WorkspaceAppType.DrawIO,
+                        CreatedAt = now
+                    };
+                    _db.ExamPracticeArtifacts.Add(artifact);
+                }
+                artifact.Content = content;
+                artifact.ContentType = "image/png";
+                artifact.CapturedAt = now;
+                artifact.CaptureError = null;
+                artifact.UpdatedAt = now;
+                MarkAnswer(context.Answer, "uploaded", now);
+                await _db.SaveChangesAsync();
+                transaction.Commit();
+                return model_Result<ExamPracticeWorkspaceViewModel>.Success(
+                    Workspace(questionId, WorkspaceAppType.DrawIO, ExamPracticeRules.DrawIoEmbedUrl, now), "Đã nộp ảnh sơ đồ.");
+            }
+        }
+
+        /// <summary>
+        /// Gọi sau khi lượt thi đã chốt điểm: khóa quyền sửa và lưu bản PDF của từng tệp Google.
+        /// Lỗi được ghi vào CaptureError để giáo viên xem xét, không bao giờ làm thay đổi điểm.
+        /// </summary>
+        public async Task CaptureAttemptArtifactsAsync(int attemptId)
+        {
+            var pending = await _db.ExamPracticeArtifacts
+                .Where(a => a.AttemptId == attemptId && a.AppType != WorkspaceAppType.DrawIO &&
+                    a.CloudFileId != null && a.CapturedAt == null)
+                .ToListAsync();
+            foreach (var artifact in pending)
+            {
+                try
+                {
+                    await _storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
+                    using (var pdf = await _storage.ExportPracticePdfAsync(artifact.CloudFileId, usesPrivateStorage: true))
+                    using (var buffer = new MemoryStream())
+                    {
+                        await pdf.CopyToAsync(buffer);
+                        artifact.Content = buffer.ToArray();
+                    }
+                    artifact.ContentType = "application/pdf";
+                    artifact.CapturedAt = DateTime.Now;
+                    artifact.CaptureError = null;
+                }
+                catch (Exception ex)
+                {
+                    artifact.CaptureError = ExamPracticeRules.Truncate("Không thu được bài làm: " + ex.Message, 500);
+                }
+                artifact.UpdatedAt = DateTime.Now;
+                await _db.SaveChangesAsync();
+            }
+        }
+
+        private sealed class OpenPracticeContext
+        {
+            public string Error { get; set; }
+            public int SchoolId { get; set; }
+            public ExamAttemptAnswer Answer { get; set; }
+            public Models.QuestionPayloads.CloudPracticeOptionsPayload Options { get; set; }
+        }
+
+        private async Task<OpenPracticeContext> LoadOpenPracticeAsync(int attemptId, int questionId, UserSessionModel student)
+        {
+            if (student == null || !student.IsStudent)
+                return new OpenPracticeContext { Error = "Chỉ học sinh mới làm được bài thực hành." };
+
+            var lockedId = await _db.Database.SqlQuery<int>(
+                "SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0 AND StudentId = @p1",
+                attemptId, student.UserId).SingleOrDefaultAsync();
+            var attempt = lockedId == 0 ? null : await _db.ExamAttempts.Include(a => a.Exam)
+                .FirstOrDefaultAsync(a => a.Id == lockedId);
+            if (attempt == null || !attempt.Exam.SchoolId.HasValue || attempt.Exam.SchoolId != student.SchoolId)
+                return new OpenPracticeContext { Error = "Không tìm thấy lượt làm bài của bạn." };
+            if (!ExamWorkflowService.AcceptsAnswers(attempt, DateTime.Now))
+                return new OpenPracticeContext { Error = "Lượt làm bài đã kết thúc, không thể làm thêm phần thực hành." };
+
+            var answer = await _db.ExamAttemptAnswers.Include(a => a.Question)
+                .FirstOrDefaultAsync(a => a.AttemptId == attemptId && a.QuestionId == questionId);
+            if (answer?.Question == null || !ExamPracticeRules.IsPractice(answer.Question.QuestionType) ||
+                !CloudPracticeQuestionHelper.TryReadOptions(answer.Question.OptionsJson, out var options))
+                return new OpenPracticeContext { Error = "Câu hỏi thực hành không thuộc đề kiểm tra này." };
+
+            return new OpenPracticeContext { SchoolId = attempt.Exam.SchoolId.Value, Answer = answer, Options = options };
+        }
+
+        private static void MarkAnswer(ExamAttemptAnswer answer, string state, DateTime now)
+        {
+            answer.StudentAnswerJson = JsonConvert.SerializeObject(new { practice = state });
+            answer.UpdatedAt = now;
+        }
+
+        private static ExamPracticeWorkspaceViewModel Workspace(int questionId, WorkspaceAppType appType, string url, DateTime? uploadedAt)
+        {
+            return new ExamPracticeWorkspaceViewModel
+            {
+                QuestionId = questionId,
+                AppType = appType,
+                WorkspaceUrl = url,
+                UploadedAt = uploadedAt
+            };
+        }
+    }
+}

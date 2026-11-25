@@ -412,6 +412,9 @@ namespace itexam_v2.Services.Exams
                     if (entity.QuestionType != model.QuestionType)
                     {
                         var oldType = entity.QuestionType;
+                        if ((ExamPracticeRules.IsPractice(oldType) || ExamPracticeRules.IsPractice(model.QuestionType)) &&
+                            await _db.ExamQuestions.AnyAsync(eq => eq.QuestionId == entity.Id))
+                            return model_Result<int>.Fail("Câu hỏi đã nằm trong đề kiểm tra, không thể đổi giữa câu thực hành và câu tự chấm vì sẽ lệch cơ cấu 7/3 điểm.");
                         var matrixPools = await _db.ExamQuestions
                             .Where(eq => eq.QuestionId == entity.Id && eq.Exam.QuestionMatrixJson != null)
                             .Select(eq => new
@@ -548,6 +551,14 @@ namespace itexam_v2.Services.Exams
                             string.Join(", #", invalidIds) + ".");
                     }
 
+                    var pickedTypes = await _db.Questions.AsNoTracking().Where(q => pickedIds.Contains(q.Id))
+                        .Select(q => new { q.Id, q.QuestionType }).ToDictionaryAsync(q => q.Id, q => q.QuestionType);
+                    string scoreError = ExamPracticeRules.ValidateMixedScore(distinctPicked
+                        .Where(item => pickedTypes.ContainsKey(item.QuestionId))
+                        .Select(item => (pickedTypes[item.QuestionId], ExamPracticeRules.EffectiveScore(item.Score))), matrix);
+                    if (scoreError != null)
+                        return model_Result<int>.Fail(scoreError);
+
                     string normalizedMatrix = null;
                     if (matrix != null)
                     {
@@ -620,7 +631,7 @@ namespace itexam_v2.Services.Exams
                             link = new ExamQuestion { ExamId = examEntity.Id, QuestionId = item.QuestionId };
                             _db.ExamQuestions.Add(link);
                         }
-                        link.Score = item.Score > 0 ? item.Score : 1.0m;
+                        link.Score = ExamPracticeRules.EffectiveScore(item.Score);
                         link.OrderIndex = item.OrderIndex > 0 ? item.OrderIndex : orderIdx++;
                     }
 
@@ -918,6 +929,8 @@ namespace itexam_v2.Services.Exams
                     return "Điền từ kéo thả";
                 case QuestionType.Matching:
                     return "Ghép nối cột A - B";
+                case QuestionType.CloudPractice:
+                    return "Thực hành (Docs/Sheets/Slides/draw.io)";
                 default:
                     return qType.ToString();
             }

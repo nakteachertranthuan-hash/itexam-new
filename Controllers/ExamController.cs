@@ -1,4 +1,6 @@
-﻿using System.Threading.Tasks;
+﻿using System.IO;
+using System.Threading.Tasks;
+using System.Web;
 using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -7,6 +9,7 @@ using itexam_v2.Filters;
 using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Exams;
 using itexam_v2.Services.Auth;
+using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Questions;
 
@@ -21,6 +24,7 @@ namespace itexam_v2.Controllers
         private readonly ItExamDbContext _db;
         private readonly ISessionHelper _sessionHelper;
         private readonly IExamWorkflowService _examService;
+        private readonly IExamPracticeService _practiceService;
 
         public ExamController()
         {
@@ -28,7 +32,9 @@ namespace itexam_v2.Controllers
             _sessionHelper = new SessionHelper();
             var authVerifyService = new AuthVerificationService(_db, _sessionHelper);
             var questionStrategyFactory = new QuestionStrategyFactory();
-            _examService = new ExamWorkflowService(_db, authVerifyService, questionStrategyFactory);
+            _practiceService = new ExamPracticeService(_db, authVerifyService, new GoogleDriveStorageProvider());
+            _examService = new ExamWorkflowService(_db, authVerifyService, questionStrategyFactory,
+                practiceService: _practiceService);
         }
 
         /// <summary>
@@ -127,6 +133,74 @@ namespace itexam_v2.Controllers
         }
 
         /// <summary>
+        /// Mở (hoặc tạo) vùng làm bài thực hành của học sinh cho một câu trong lượt thi đang làm.
+        /// </summary>
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> OpenPractice(int attemptId, int questionId)
+        {
+            try
+            {
+                return Json(await _practiceService.OpenWorkspaceAsync(attemptId, questionId));
+            }
+            catch (IOException)
+            {
+                return Json(model_Result<ExamPracticeWorkspaceViewModel>.Fail("Chưa mở được tệp Google. Vui lòng thử lại sau ít phút."));
+            }
+        }
+
+        /// <summary>
+        /// Nhận ảnh PNG học sinh xuất từ draw.io để nộp cho câu thực hành vẽ sơ đồ.
+        /// </summary>
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> UploadPracticeImage(int attemptId, int questionId, HttpPostedFileBase image)
+        {
+            if (image == null || image.ContentLength <= 0 || image.ContentLength > ExamPracticeRules.MaxImageBytes)
+                return Json(model_Result<ExamPracticeWorkspaceViewModel>.Fail("Vui lòng chọn ảnh PNG xuất từ draw.io (tối đa 5 MB)."));
+
+            byte[] content;
+            using (var buffer = new MemoryStream())
+            {
+                await image.InputStream.CopyToAsync(buffer);
+                content = buffer.ToArray();
+            }
+            return Json(await _practiceService.UploadDrawingAsync(attemptId, questionId, content));
+        }
+
+        /// <summary>
+        /// Xem bài làm thực hành đã thu (ảnh PNG hoặc PDF) trong phạm vi được xem kết quả lượt thi.
+        /// </summary>
+        [HttpGet]
+        [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        public async Task<ActionResult> PracticeArtifact(int attemptId, int questionId)
+        {
+            Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            Response.Cache.SetNoStore();
+            Response.AppendHeader("X-Content-Type-Options", "nosniff");
+            var result = await _examService.GetPracticeArtifactAsync(attemptId, questionId, _sessionHelper.GetCurrentSession());
+            if (!result.IsSuccess)
+                return HttpNotFound();
+            string contentType = result.Data.ContentType == "image/png" ? "image/png" : "application/pdf";
+            return File(result.Data.Content, contentType);
+        }
+
+        /// <summary>
+        /// Giáo viên chấm điểm câu thực hành; tổng điểm lượt thi được tính lại ngay.
+        /// </summary>
+        [HttpPost]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> GradePracticeAnswer(PracticeGradeInputModel input)
+        {
+            if (!ModelState.IsValid)
+                return Json(model_Result<decimal>.Fail("Dữ liệu chấm điểm không hợp lệ."));
+            return Json(await _examService.GradePracticeAnswerAsync(input, _sessionHelper.GetCurrentSession()));
+        }
+
+        /// <summary>
         /// Trang xem điểm và lời giải chi tiết sau khi nộp bài (Hỗ trợ cả Học sinh và Giáo viên/Admin).
         /// Tự động xác định đường dẫn quay lại an toàn dựa trên vai trò người dùng.
         /// </summary>
@@ -142,6 +216,15 @@ namespace itexam_v2.Controllers
             {
                 TempData["ErrorMessage"] = result.Message;
                 return Redirect(safeBackUrl);
+            }
+
+            if (currentUser != null && !currentUser.IsStudent && !result.Data.ReceiptOnly &&
+                result.Data.QuestionReviews.Exists(q => q.Artifact != null && q.Artifact.HasDriveFile && !q.Artifact.CapturedAt.HasValue))
+            {
+                await _practiceService.CaptureAttemptArtifactsAsync(id);
+                result = await _examService.GetAttemptResultAsync(id, currentUser);
+                if (!result.IsSuccess)
+                    return Redirect(safeBackUrl);
             }
 
             ViewBag.BackUrl = safeBackUrl;

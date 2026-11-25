@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using itexam_v2.Common.Enums;
 using Newtonsoft.Json;
 
 namespace itexam_v2.Models.QuestionPayloads
@@ -12,6 +13,29 @@ namespace itexam_v2.Models.QuestionPayloads
         public decimal EarnedScore { get; set; }
         public int CorrectSubItems { get; set; }
         public int TotalSubItems { get; set; }
+
+        /// <summary>
+        /// Câu không tự chấm được (thực hành): điểm 0 tạm thời, chờ giáo viên chấm tay.
+        /// </summary>
+        public bool RequiresManualGrading { get; set; }
+    }
+
+    // =========================================================================
+    // 7. CÂU HỎI THỰC HÀNH (CloudPractice)
+    // =========================================================================
+    public class CloudPracticeOptionsPayload
+    {
+        [JsonProperty("appType")]
+        public WorkspaceAppType AppType { get; set; }
+
+        [JsonProperty("templateFileId")]
+        public string TemplateFileId { get; set; }
+    }
+
+    public class CloudPracticeAnswerKeyPayload
+    {
+        [JsonProperty("rubric")]
+        public string Rubric { get; set; }
     }
 
     // =========================================================================

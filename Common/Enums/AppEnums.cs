@@ -111,7 +111,7 @@ namespace itexam_v2.Common.Enums
         [Display(Name = "Tự luận (Nhập văn bản)")]
         Essay = 6,
 
-        [Display(Name = "Bài thực hành đám mây (Google Docs, Sheets, Slides, DrawIO)")]
+        [Display(Name = "Bài thực hành (Google Docs, Sheets, Slides, draw.io)")]
         CloudPractice = 7
     }
 

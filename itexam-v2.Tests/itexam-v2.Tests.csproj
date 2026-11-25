@@ -35,6 +35,7 @@
     </ProjectReference>
     <Compile Include="AdminDeletionTests.cs" />
     <Compile Include="ExamMatrixTests.cs" />
+    <Compile Include="ExamPracticeTests.cs" />
     <Compile Include="PracticeDriveTests.cs" />
     <Compile Include="SchoolAdminScopeTests.cs" />
     <Compile Include="Program.cs" />
