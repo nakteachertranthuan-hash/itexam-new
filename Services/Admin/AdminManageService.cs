@@ -610,6 +610,11 @@ namespace itexam_v2.Services.Admin
             string username = model.Username.Trim();
             string fullName = model.FullName.Trim();
             string email = string.IsNullOrWhiteSpace(model.Email) ? null : model.Email.Trim();
+            int currentId = model.Id ?? 0;
+            if (email != null && await _db.Users.AnyAsync(u => u.Email == email && u.Id != currentId))
+            {
+                return model_Result<int>.Fail($"Email \"{email}\" đã được dùng cho tài khoản khác.");
+            }
 
             if (model.Id.HasValue && model.Id.Value > 0)
             {
@@ -634,7 +639,7 @@ namespace itexam_v2.Services.Admin
                 bool roleChanged = user.Role != model.Role;
                 user.Username = username;
                 user.FullName = fullName;
-                user.Email = email;
+                if (email != null) user.Email = email;
                 user.Role = model.Role;
                 user.SchoolId = targetSchoolId;
                 user.ClassId = validClassId;
@@ -667,6 +672,15 @@ namespace itexam_v2.Services.Admin
                 return model_Result<int>.Fail($"Tên đăng nhập \"{username}\" đã tồn tại.");
             }
 
+            if (email == null)
+            {
+                email = await GenerateUnusedEmailAsync(model.Role);
+                if (email == null)
+                {
+                    return model_Result<int>.Fail("Không tạo được email tự động, vui lòng thử lại hoặc nhập email.");
+                }
+            }
+
             var newUser = new AppUser
             {
                 Username = username,
@@ -685,6 +699,16 @@ namespace itexam_v2.Services.Admin
             _db.Users.Add(newUser);
             await _db.SaveChangesAsync();
             return model_Result<int>.Success(newUser.Id, $"Đã tạo tài khoản \"{username}\" thành công!");
+        }
+
+        private async Task<string> GenerateUnusedEmailAsync(UserRole role)
+        {
+            for (int attempt = 0; attempt < 10; attempt++)
+            {
+                string candidate = AdminUserImport.GenerateEmail(role);
+                if (!await _db.Users.AnyAsync(u => u.Email == candidate)) return candidate;
+            }
+            return null;
         }
 
         public async Task<model_Result<bool>> ToggleUserStatusAsync(int userId, UserSessionModel currentUser, bool lockOnly = false)
