@@ -130,6 +130,15 @@ namespace ItExam.Tests
             Assert.That(ExamWorkflowService.AcceptsAnswers(attempt, attempt.ExpiresAt.AddSeconds(secondsPastExpiry)), Is.EqualTo(allowed));
         }
 
+        [TestCase(-1, false)]
+        [TestCase(0, true)]
+        [TestCase(1, true)]
+        public void AutomaticSubmissionRequiresTheServerDeadline(int secondsPastExpiry, bool expired)
+        {
+            var attempt = new ExamAttempt { ExpiresAt = new DateTime(2025, 1, 1) };
+            Assert.That(ExamWorkflowService.HasExpired(attempt, attempt.ExpiresAt.AddSeconds(secondsPastExpiry)), Is.EqualTo(expired));
+        }
+
         [TestCase(ExamAttemptStatus.Submitted)]
         [TestCase(ExamAttemptStatus.TimeoutSubmitted)]
         public void SubmissionReceiptUsesPersistedTimeAndType(ExamAttemptStatus status)

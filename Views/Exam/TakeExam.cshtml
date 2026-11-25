@@ -197,7 +197,7 @@
     <script>
     (function ($) {
         const attemptId = @Model.AttemptId;
-        const endAt = Date.now() + @Model.RemainingSeconds * 1000;
+        const endAt = performance.now() + @Model.RemainingSeconds * 1000;
         const draftKey = 'itexam:exam-draft:@Model.StudentId:@Model.AttemptId';
         let isSubmitting = false;
         let timeoutTriggered = false;
@@ -699,7 +699,7 @@
         // =====================================================================
         function startCountdown() {
             function renderClock() {
-                const remainingSeconds = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+                const remainingSeconds = Math.max(0, Math.ceil((endAt - performance.now()) / 1000));
                 const mins = Math.floor(remainingSeconds / 60);
                 const secs = remainingSeconds % 60;
                 const display = (mins < 10 ? '0' + mins : mins) + ':' + (secs < 10 ? '0' + secs : secs);

@@ -342,6 +342,13 @@ namespace itexam_v2.Services.Exams
                     if (attempt.Status == ExamAttemptStatus.Doing)
                     {
                         DateTime now = DateTime.Now;
+                        bool hasExpired = HasExpired(attempt, now);
+                        if (input.IsTimeoutAutoSubmit && !hasExpired)
+                        {
+                            return model_Result<ExamAttemptResultViewModel>.Fail(
+                                "Bài kiểm tra chưa hết giờ. Vui lòng tải lại trang để đồng bộ đồng hồ.");
+                        }
+
                         await _db.Entry(attempt).Collection(a => a.Answers).LoadAsync();
                         var examQuestions = await _db.ExamQuestions
                             .Include(eq => eq.Question)
@@ -363,8 +370,7 @@ namespace itexam_v2.Services.Exams
                             }
                         }
 
-                        await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions,
-                            input.IsTimeoutAutoSubmit || now >= attempt.ExpiresAt, now);
+                        await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, hasExpired, now);
                     }
                     transaction.Commit();
                 }
@@ -442,6 +448,11 @@ namespace itexam_v2.Services.Exams
         {
             return attempt.Status == ExamAttemptStatus.Doing &&
                 now <= attempt.ExpiresAt.AddSeconds(NetworkGracePeriodSeconds);
+        }
+
+        internal static bool HasExpired(ExamAttempt attempt, DateTime now)
+        {
+            return now >= attempt.ExpiresAt;
         }
 
         internal static bool CanReviewAttempt(ExamAttemptStatus status)
