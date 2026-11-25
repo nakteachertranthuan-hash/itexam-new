@@ -6,6 +6,7 @@ using itexam_v2.Models.Entities;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Exams;
+using itexam_v2.Services.Lessons;
 using System;
 using System.Collections.Generic;
 using System.Data.Entity;
@@ -92,17 +93,14 @@ namespace itexam_v2.Services.Dashboard
             };
 
             // Thống kê Bài học lý thuyết theo Khối & Trường
-            vm.TotalLessonsInGrade = await _db.Lessons
-                .AsNoTracking()
-                .CountAsync(l => l.Grade == grade && l.IsPublished && (l.SchoolId == null || l.SchoolId == studentSchoolId));
+            var visibleLessons = LessonScope.ForStudent(_db.Lessons.AsNoTracking(), currentUser);
+            vm.TotalLessonsInGrade = await visibleLessons.CountAsync();
 
             vm.CompletedLessonsCount = await _db.StudentLessons
                 .AsNoTracking()
                 .CountAsync(sl => sl.StudentId == studentId &&
                                   sl.Status == LearningStatus.Completed &&
-                                  sl.Lesson.Grade == grade &&
-                                  sl.Lesson.IsPublished &&
-                                  (sl.Lesson.SchoolId == null || sl.Lesson.SchoolId == studentSchoolId));
+                                  visibleLessons.Any(l => l.Id == sl.LessonId));
 
             // Thống kê Thực hành Cloud theo Khối & Trường
             vm.TotalPracticeTopicsInGrade = await AccessScopeService.PracticeTopicsInSchool(_db.PracticeTopics.AsNoTracking(), studentSchoolId)
@@ -227,19 +225,15 @@ namespace itexam_v2.Services.Dashboard
             int? adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
             bool systemAdmin = AccessScopeService.IsSystemAdmin(currentUser);
 
-            var lessonQuery = _db.Lessons.AsNoTracking().AsQueryable();
+            var lessonQuery = LessonScope.ForUser(_db.Lessons.AsNoTracking(), currentUser);
             var topicQuery = AccessScopeService.PracticeTopicsForStaff(_db.PracticeTopics.AsNoTracking(), currentUser, teacherSubjectId);
             var questionQuery = TeacherExamManageService.QuestionsInBankScope(_db.Questions.AsNoTracking(), currentUser)
                 .Where(q => q.IsActive);
             var examQuery = AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), currentUser);
 
-            if (adminSchoolId.HasValue)
+            if (!currentUser.IsAdmin)
             {
-                lessonQuery = lessonQuery.Where(l => l.SchoolId == null || l.SchoolId == adminSchoolId);
-            }
-            else if (!currentUser.IsAdmin)
-            {
-                lessonQuery = lessonQuery.Where(l => l.SubjectId == teacherSubjectId && (l.SchoolId == null || l.SchoolId == teacherSchoolId));
+                lessonQuery = lessonQuery.Where(l => l.SubjectId == teacherSubjectId);
                 questionQuery = questionQuery.Where(q => q.SubjectId == teacherSubjectId);
                 examQuery = examQuery.Where(e => e.SubjectId == teacherSubjectId);
             }
@@ -448,7 +442,7 @@ namespace itexam_v2.Services.Dashboard
                     TotalStudents = await users.CountAsync(u => u.Role == UserRole.Student),
                     TotalQuestions = await _db.Questions.CountAsync(q => q.IsActive && q.SchoolId == schoolId),
                     TotalExams = await _db.Exams.CountAsync(e => e.SchoolId == schoolId),
-                    TotalLessons = await _db.Lessons.CountAsync(l => l.SchoolId == schoolId),
+                    TotalLessons = await LessonScope.ForUser(_db.Lessons.AsNoTracking(), currentUser).CountAsync(),
                     TotalExamSubmissions = await SchoolExamSubmissions(_db.ExamAttempts.AsNoTracking(), schoolId).CountAsync(),
                     TotalPracticeSubmissions = await SchoolPracticeSubmissions(_db.StudentPractices.AsNoTracking(), schoolId).CountAsync()
                 };
