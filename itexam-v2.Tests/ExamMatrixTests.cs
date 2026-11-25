@@ -141,6 +141,29 @@ namespace ItExam.Tests
             Assert.That(ExamWorkflowService.GetAttemptAnswerMaxScore(answer, null), Is.EqualTo(0.5m));
         }
 
+        [Test]
+        public void LegacyReviewUsesEarnedScoreForFullyCorrectAnswersAfterAPoolEdit()
+        {
+            var retained = new Question { Id = 1 };
+            var removed = new Question { Id = 2 };
+            var answers = new[]
+            {
+                new ExamAttemptAnswer { Id = 10, QuestionId = 1, Question = retained, IsCorrect = true, EarnedScore = 1m },
+                new ExamAttemptAnswer { Id = 11, QuestionId = 2, Question = removed, IsCorrect = true, EarnedScore = 0.5m }
+            };
+            var current = new Dictionary<int, ExamQuestion>
+            {
+                [1] = new ExamQuestion { QuestionId = 1, Question = retained, Score = 2m },
+                [3] = new ExamQuestion { QuestionId = 3, Question = new Question { Id = 3 }, Score = 1m }
+            };
+            var result = new ExamAttemptResultViewModel { TotalScore = 1.5m };
+
+            ExamWorkflowService.PopulateAttemptReviews(result, answers, current);
+
+            Assert.That(result.QuestionReviews.Select(review => review.MaxScore), Is.EqualTo(new[] { 1m, 0.5m }));
+            Assert.That(result.MaxPossibleScore, Is.EqualTo(result.TotalScore));
+        }
+
         private static List<ExamQuestion> Pool()
         {
             var types = new[]

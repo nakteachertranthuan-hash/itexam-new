@@ -438,7 +438,9 @@ namespace itexam_v2.Services.Exams
                     StudentAnswerJson = ans.StudentAnswerJson,
                     IsCorrect = ans.IsCorrect,
                     EarnedScore = ans.EarnedScore,
-                    MaxScore = GetAttemptAnswerMaxScore(ans, eq),
+                    MaxScore = ans.IsCorrect && !ans.MaxScoreAtStart.HasValue
+                        ? ans.EarnedScore
+                        : GetAttemptAnswerMaxScore(ans, eq),
                     ExplanationHtml = question.ExplanationHtml
                 });
             }
