@@ -235,6 +235,18 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void SchoolAdminCannotReadPracticeArtifactsEvenByDirectLink()
+        {
+            var service = new ExamWorkflowService(new itexam_v2.Data.ItExamDbContext(), new DenyAuth(), new QuestionStrategyFactory());
+            var result = service.GetPracticeArtifactAsync(1, 2, new UserSessionModel { Role = UserRole.Admin, SchoolId = 1 }).Result;
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Message, Is.EqualTo(ExamWorkflowService.SchoolAdminPracticeMessage));
+            Assert.That(ExamWorkflowService.IsSchoolAdmin(new UserSessionModel { Role = UserRole.Admin, SchoolId = 1 }), Is.True);
+            Assert.That(ExamWorkflowService.IsSchoolAdmin(new UserSessionModel { Role = UserRole.Teacher, SchoolId = 1 }), Is.False);
+            Assert.That(ExamWorkflowService.IsSchoolAdmin(new UserSessionModel { Role = UserRole.Student, SchoolId = 1 }), Is.False);
+        }
+
+        [Test]
         public void GradingEndpointAllowsOnlyTheTeacherRole()
         {
             var auth = typeof(itexam_v2.Controllers.ExamController).GetMethod("GradePracticeAnswer")

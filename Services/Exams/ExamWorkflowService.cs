@@ -462,6 +462,9 @@ namespace itexam_v2.Services.Exams
                 query = await StaffReviewableAttemptsAsync(query, currentUser);
                 if (query == null)
                     return model_Result<ExamAttemptResultViewModel>.Fail("Bạn không có quyền xem kết quả bài kiểm tra này.");
+                if (IsSchoolAdmin(currentUser) && await query.AnyAsync(a => a.Answers.Any(ans =>
+                        ans.RequiresManualGrading || ans.Question.QuestionType == QuestionType.CloudPractice)))
+                    return model_Result<ExamAttemptResultViewModel>.Fail(SchoolAdminPracticeMessage);
             }
 
             var attempt = await query.Where(a => a.Status == ExamAttemptStatus.Submitted ||
@@ -513,6 +516,8 @@ namespace itexam_v2.Services.Exams
         {
             if (currentUser == null)
                 return model_Result<ExamPracticeArtifactFile>.Fail("Vui lòng đăng nhập.");
+            if (IsSchoolAdmin(currentUser))
+                return model_Result<ExamPracticeArtifactFile>.Fail(SchoolAdminPracticeMessage);
             var query = _db.ExamAttempts.AsNoTracking().Where(a => a.Id == attemptId);
             bool isStudent = currentUser.IsStudent;
             if (isStudent)
@@ -623,6 +628,17 @@ namespace itexam_v2.Services.Exams
         /// <summary>
         /// Chấm tay chỉ dành cho giáo viên (phạm vi lớp/môn kiểm tra riêng); quản trị trường/hệ thống chỉ xem bài và thống kê.
         /// </summary>
+        internal const string SchoolAdminPracticeMessage =
+            "Quản trị trường chỉ xem thống kê tổng hợp; bài làm và điểm thực hành chỉ học sinh và giáo viên phụ trách được xem.";
+
+        /// <summary>
+        /// Quản trị trường chỉ xem thống kê tổng hợp, không đọc bài làm hay điểm từng học sinh của đề có thực hành.
+        /// </summary>
+        internal static bool IsSchoolAdmin(UserSessionModel currentUser)
+        {
+            return currentUser != null && currentUser.IsAdmin && currentUser.SchoolId.HasValue;
+        }
+
         internal static bool CanGradePractice(UserSessionModel currentUser)
         {
             return currentUser != null && currentUser.IsTeacher && currentUser.SchoolId.HasValue;
