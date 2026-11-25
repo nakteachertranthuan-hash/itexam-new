@@ -86,6 +86,7 @@ namespace itexam_v2.Models.Teacher
     public class ExamUpsertViewModel
     {
         public int? Id { get; set; }
+        public int? SchoolId { get; set; }
 
         [Required(ErrorMessage = "Vui lòng chọn Khối lớp cho đề kiểm tra.")]
         public GradeLevel Grade { get; set; }
@@ -123,6 +124,23 @@ namespace itexam_v2.Models.Teacher
         public GradeLevel? Grade { get; set; }
         public bool? IsPublished { get; set; }
         public string Keyword { get; set; }
+    }
+
+    [System.Serializable]
+    public class ExamSchoolMappingRow
+    {
+        public int Line { get; set; }
+        public int ExamId { get; set; }
+        public int SchoolId { get; set; }
+        public string EvidenceNote { get; set; }
+        public bool ExamIsSchoolless { get; set; }
+        public bool SchoolExists { get; set; }
+        public int? CreatorSchoolId { get; set; }
+        public List<int> AttemptSchoolIds { get; set; } = new List<int>();
+        public int UnknownSchoolAttempts { get; set; }
+        public int OpenAttempts { get; set; }
+        public string Status { get; set; }
+        public string Message { get; set; }
     }
 
     /// <summary>

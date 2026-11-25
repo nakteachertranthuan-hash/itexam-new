@@ -12,6 +12,13 @@
             @Html.AntiForgeryToken()
         }
 
+        @if (Model.HasUnresolvedOpenExam)
+        {
+            <div class="alert alert-warning" role="status">
+                Có lượt làm bài chưa nộp không thể tiếp tục vì đề kiểm tra chưa được gán trường. Lượt làm bài không bị tự động nộp.
+            </div>
+        }
+
         <!-- Cảnh báo khôi phục bài kiểm tra nếu học sinh đang làm dở -->
         @if (Model.ActiveExamId.HasValue)
         {

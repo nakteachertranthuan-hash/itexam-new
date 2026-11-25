@@ -66,6 +66,7 @@ namespace itexam_v2.Models.Dashboard
         public int? ActiveExamId { get; set; }
         public string ActiveExamTitle { get; set; }
         public DateTime? ActiveExamExpiresAt { get; set; }
+        public bool HasUnresolvedOpenExam { get; set; }
 
         public List<RecentExamAttemptItem> RecentAttempts { get; set; } = new List<RecentExamAttemptItem>();
         public List<RecentPracticeItem> RecentPractices { get; set; } = new List<RecentPracticeItem>();

@@ -1,7 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Entity;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -23,10 +27,13 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<ExamDetailForEditViewModel>> GetExamDetailForEditAsync(int examId, UserSessionModel currentUser = null);
         Task<model_Result<bool>> ToggleExamPublishStatusAsync(int examId);
         Task<model_Result<string>> UpdateExamAccessCodeAsync(int examId, string accessCode);
+        Task<model_Result<List<ExamSchoolMappingRow>>> PreviewSchoolAssignmentAsync(string csv);
+        Task<model_Result<int>> ApplySchoolAssignmentAsync(List<ExamSchoolMappingRow> reviewedRows);
     }
 
     public class TeacherExamManageService : ITeacherExamManageService
     {
+        private const int SchoolAssignmentBatchLimit = 200;
         private readonly ItExamDbContext _db;
         private readonly IAuthVerificationService _authVerificationService;
         private readonly IQuestionStrategyFactory _questionStrategyFactory;
@@ -42,6 +49,164 @@ namespace itexam_v2.Services.Exams
             _authVerificationService = authVerificationService ?? throw new ArgumentNullException(nameof(authVerificationService));
             _questionStrategyFactory = questionStrategyFactory ?? throw new ArgumentNullException(nameof(questionStrategyFactory));
             _accessScope = accessScope ?? new AccessScopeService(_db);
+        }
+
+        public async Task<model_Result<List<ExamSchoolMappingRow>>> PreviewSchoolAssignmentAsync(string csv)
+        {
+            var session = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: false);
+            if (!session.IsSuccess || !AccessScopeService.IsSystemAdmin(session.Data))
+                return model_Result<List<ExamSchoolMappingRow>>.Fail("Chỉ quản trị viên hệ thống được xem trước việc gán trường.");
+
+            if (string.IsNullOrWhiteSpace(csv) || csv.Length > 200000)
+                return model_Result<List<ExamSchoolMappingRow>>.Fail("Vui lòng nhập CSV không quá 200.000 ký tự.");
+
+            var rows = ParseSchoolAssignments(csv);
+            if (rows.Count == 0 || rows.Count > SchoolAssignmentBatchLimit)
+                return model_Result<List<ExamSchoolMappingRow>>.Fail("Vui lòng gửi từ 1 đến 200 dòng dữ liệu mỗi đợt.");
+
+            await EvaluateSchoolAssignmentsAsync(rows);
+            return model_Result<List<ExamSchoolMappingRow>>.Success(rows);
+        }
+
+        public async Task<model_Result<int>> ApplySchoolAssignmentAsync(List<ExamSchoolMappingRow> reviewedRows)
+        {
+            var session = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: false);
+            if (!session.IsSuccess || !AccessScopeService.IsSystemAdmin(session.Data))
+                return model_Result<int>.Fail("Chỉ quản trị viên hệ thống được gán trường cho đề kiểm tra.");
+
+            var candidates = reviewedRows.Where(r => r.Status == "OK").OrderBy(r => r.ExamId).ToList();
+            if (candidates.Count == 0)
+                return model_Result<int>.Fail("Không có dòng OK để áp dụng.");
+
+            using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
+            {
+                var current = candidates.Select(r => new ExamSchoolMappingRow
+                {
+                    ExamId = r.ExamId,
+                    SchoolId = r.SchoolId,
+                    EvidenceNote = r.EvidenceNote
+                }).ToList();
+                await EvaluateSchoolAssignmentsAsync(current);
+                if (current.Where((row, i) => !MatchesReviewedAssignment(candidates[i], row)).Any())
+                    return model_Result<int>.Fail("Dữ liệu đã thay đổi. Chưa có đề nào được gán; hãy xem trước lại.");
+
+                foreach (var row in current)
+                {
+                    int changed = await _db.Database.ExecuteSqlCommandAsync(
+                        "UPDATE dbo.Exams SET SchoolId = @p0 WHERE Id = @p1 AND SchoolId IS NULL",
+                        row.SchoolId, row.ExamId);
+                    if (changed != 1)
+                        return model_Result<int>.Fail("Đề đã thay đổi. Chưa có đề nào được gán; hãy xem trước lại.");
+                }
+                transaction.Commit();
+            }
+
+            Trace.TraceInformation("Exam school assignment: user={0}; utc={1:O}; mapping={2}",
+                session.Data.UserId, DateTime.UtcNow,
+                string.Join(",", candidates.Select(r => r.ExamId + ":" + r.SchoolId)));
+            return model_Result<int>.Success(candidates.Count);
+        }
+
+        internal static bool MatchesReviewedAssignment(ExamSchoolMappingRow reviewed, ExamSchoolMappingRow current)
+        {
+            return current.Status == "OK" && current.CreatorSchoolId == reviewed.CreatorSchoolId &&
+                current.OpenAttempts == reviewed.OpenAttempts &&
+                current.UnknownSchoolAttempts == reviewed.UnknownSchoolAttempts &&
+                current.AttemptSchoolIds.SequenceEqual(reviewed.AttemptSchoolIds);
+        }
+
+        internal static List<ExamSchoolMappingRow> ParseSchoolAssignments(string csv)
+        {
+            var rows = new List<ExamSchoolMappingRow>();
+            using (var reader = new StringReader(csv))
+            {
+                int lineNumber = 0;
+                string line;
+                while ((line = reader.ReadLine()) != null)
+                {
+                    lineNumber++;
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    var match = Regex.Match(line.Trim().TrimStart('\uFEFF'),
+                        "^(?<field>\"(?:[^\"\\r\\n]|\"\")*\"|[^,\"]*)(?:,(?<field>\"(?:[^\"\\r\\n]|\"\")*\"|[^,\"]*))*$");
+                    var fields = match.Groups["field"].Captures.Cast<Capture>()
+                        .Select(f => f.Value.StartsWith("\"", StringComparison.Ordinal)
+                            ? f.Value.Substring(1, f.Value.Length - 2).Replace("\"\"", "\"")
+                            : f.Value.Trim()).ToArray();
+                    if (rows.Count == 0 && fields.Length >= 2 &&
+                        fields[0].Equals("examId", StringComparison.OrdinalIgnoreCase) &&
+                        fields[1].Equals("schoolId", StringComparison.OrdinalIgnoreCase)) continue;
+
+                    var row = new ExamSchoolMappingRow { Line = lineNumber };
+                    int examId = 0, schoolId = 0;
+                    if (fields.Length >= 2)
+                    {
+                        int.TryParse(fields[0], out examId);
+                        int.TryParse(fields[1], out schoolId);
+                    }
+                    row.ExamId = examId;
+                    row.SchoolId = schoolId;
+                    row.EvidenceNote = fields.Length >= 3 ? fields[2] : null;
+                    rows.Add(row);
+                    if (rows.Count > SchoolAssignmentBatchLimit) break;
+                }
+            }
+            return rows;
+        }
+
+        private async Task EvaluateSchoolAssignmentsAsync(List<ExamSchoolMappingRow> rows)
+        {
+            var examIds = rows.Select(r => r.ExamId).Where(id => id > 0).Distinct().ToList();
+            var schoolIds = rows.Select(r => r.SchoolId).Where(id => id > 0).Distinct().ToList();
+            var examInfo = await _db.Exams.AsNoTracking().Where(e => examIds.Contains(e.Id))
+                .Select(e => new { e.Id, e.SchoolId, CreatorSchoolId = e.CreatedByUser.SchoolId }).ToListAsync();
+            var schools = await _db.Schools.AsNoTracking().Where(s => schoolIds.Contains(s.Id))
+                .Select(s => s.Id).ToListAsync();
+            var attemptInfo = await _db.ExamAttempts.AsNoTracking().Where(a => examIds.Contains(a.ExamId))
+                .GroupBy(a => new { a.ExamId, a.Student.SchoolId })
+                .Select(g => new
+                {
+                    g.Key.ExamId,
+                    g.Key.SchoolId,
+                    Total = g.Count(),
+                    Open = g.Count(a => a.Status == ExamAttemptStatus.Doing)
+                }).ToListAsync();
+
+            var exams = examInfo.ToDictionary(e => e.Id);
+            var attempts = attemptInfo.ToLookup(a => a.ExamId);
+            var duplicates = new HashSet<int>(rows.GroupBy(r => r.ExamId).Where(g => g.Count() > 1).Select(g => g.Key));
+            var existingSchools = new HashSet<int>(schools);
+            foreach (var row in rows)
+            {
+                var groups = attempts[row.ExamId];
+                var examExists = exams.TryGetValue(row.ExamId, out var exam);
+                row.SchoolExists = existingSchools.Contains(row.SchoolId);
+                row.ExamIsSchoolless = examExists && !exam.SchoolId.HasValue;
+                row.CreatorSchoolId = exam?.CreatorSchoolId;
+                row.AttemptSchoolIds = groups.Where(g => g.SchoolId.HasValue)
+                    .Select(g => g.SchoolId.Value).OrderBy(id => id).ToList();
+                row.UnknownSchoolAttempts = groups.Where(g => !g.SchoolId.HasValue).Sum(g => g.Total);
+                row.OpenAttempts = groups.Sum(g => g.Open);
+                ClassifySchoolAssignment(row, examExists, duplicates.Contains(row.ExamId));
+            }
+        }
+
+        internal static void ClassifySchoolAssignment(ExamSchoolMappingRow row, bool examExists, bool duplicate)
+        {
+            if (!examExists || !row.SchoolExists)
+            {
+                row.Status = "Invalid";
+                row.Message = "Mã đề hoặc mã trường không hợp lệ.";
+            }
+            else if (duplicate || !row.ExamIsSchoolless)
+            {
+                row.Status = "Conflict";
+                row.Message = duplicate ? "Mã đề xuất hiện nhiều lần." : "Đề đã được gán trường.";
+            }
+            else
+            {
+                row.Status = "OK";
+                row.Message = "Chỉ áp dụng nếu đã xác minh quyền sở hữu.";
+            }
         }
 
         public async Task<model_Result<List<QuestionBankListItemViewModel>>> GetQuestionBankAsync(
@@ -94,7 +259,7 @@ namespace itexam_v2.Services.Exams
 
             var items = await ProjectQuestionBank(query
                 .OrderByDescending(q => q.Id)
-                .Take(200), adminSchoolId)
+                .Take(200), currentUser)
                 .ToListAsync();
 
             foreach (var item in items)
@@ -105,8 +270,10 @@ namespace itexam_v2.Services.Exams
             return model_Result<List<QuestionBankListItemViewModel>>.Success(items);
         }
 
-        internal static IQueryable<QuestionBankListItemViewModel> ProjectQuestionBank(IQueryable<Question> query, int? adminSchoolId)
+        internal static IQueryable<QuestionBankListItemViewModel> ProjectQuestionBank(IQueryable<Question> query, UserSessionModel currentUser)
         {
+            bool systemAdmin = AccessScopeService.IsSystemAdmin(currentUser);
+            int? schoolId = currentUser?.SchoolId;
             return query.Select(q => new QuestionBankListItemViewModel
             {
                 Id = q.Id,
@@ -116,7 +283,7 @@ namespace itexam_v2.Services.Exams
                 ScoringRule = q.ScoringRule,
                 ContentHtml = q.ContentHtml,
                 UsageCount = q.ExamQuestions.Count(eq =>
-                    !adminSchoolId.HasValue || eq.Exam.SchoolId == null || eq.Exam.SchoolId == adminSchoolId),
+                    systemAdmin || (schoolId.HasValue && eq.Exam.SchoolId == schoolId)),
                 CreatedAt = q.CreatedAt
             });
         }
@@ -231,6 +398,33 @@ namespace itexam_v2.Services.Exams
                 return model_Result<int>.Fail("Bạn không có quyền tạo hoặc chỉnh sửa đề kiểm tra.");
             }
 
+            Exam examEntity = null;
+            int? targetSchoolId;
+            if (model.Id.GetValueOrDefault() > 0)
+            {
+                examEntity = await ManagedExams(currentUser).Include(e => e.ExamQuestions.Select(eq => eq.Question))
+                    .FirstOrDefaultAsync(e => e.Id == model.Id.Value);
+                if (examEntity == null || !AccessScopeService.CanAccessExamSchool(currentUser, examEntity.SchoolId) ||
+                    !_accessScope.CanModifyTeachingMaterial(currentUser, examEntity.SchoolId, examEntity.SubjectId))
+                {
+                    return model_Result<int>.Fail("Không tìm thấy đề kiểm tra hoặc bạn không có quyền chỉnh sửa.");
+                }
+
+                if (!CanReplaceExamPool(currentUser, examEntity.ExamQuestions))
+                {
+                    return model_Result<int>.Fail("Không thể lưu đề có câu hỏi ngoài phạm vi của bạn. Vui lòng liên hệ quản trị viên hệ thống.");
+                }
+                targetSchoolId = examEntity.SchoolId;
+            }
+            else
+            {
+                targetSchoolId = GetNewExamSchool(currentUser, model.SchoolId);
+                if (!targetSchoolId.HasValue || !await _db.Schools.AnyAsync(s => s.Id == targetSchoolId && s.IsActive))
+                {
+                    return model_Result<int>.Fail("Vui lòng chọn một trường đang hoạt động cho đề kiểm tra.");
+                }
+            }
+
             var distinctPicked = model.SelectedQuestions
                 .GroupBy(x => x.QuestionId)
                 .Select(g => g.First())
@@ -238,21 +432,12 @@ namespace itexam_v2.Services.Exams
 
             var pickedIds = distinctPicked.Select(x => x.QuestionId).ToList();
 
-            var validQuestionQuery = _db.Questions
-                .AsNoTracking()
+            var validQuestionQuery = QuestionsForExamSchool(_db.Questions.AsNoTracking(), targetSchoolId)
                 .Where(q => pickedIds.Contains(q.Id) && q.IsActive);
-
-            var adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
-            if (adminSchoolId.HasValue)
-            {
-                validQuestionQuery = validQuestionQuery.Where(q => q.SchoolId == null || q.SchoolId == adminSchoolId);
-            }
-            else if (!currentUser.IsAdmin)
+            if (currentUser.IsTeacher)
             {
                 int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
-                int? schoolId = currentUser.SchoolId;
-                validQuestionQuery = validQuestionQuery.Where(q => q.SubjectId == subjectId
-                                                                   && (q.SchoolId == null || q.SchoolId == schoolId));
+                validQuestionQuery = validQuestionQuery.Where(q => q.SubjectId == subjectId);
             }
 
             var validTypes = await validQuestionQuery.Select(q => q.QuestionType).ToListAsync();
@@ -281,28 +466,12 @@ namespace itexam_v2.Services.Exams
             {
                 try
                 {
-                    Exam examEntity;
-                    if (model.Id.HasValue && model.Id.Value > 0)
+                    if (examEntity != null)
                     {
-                        var existingExamQuery = adminSchoolId.HasValue
-                            ? _db.Exams.Include(e => e.ExamQuestions.Select(eq => eq.Question))
-                            : _db.Exams.Include(e => e.ExamQuestions);
-                        examEntity = await existingExamQuery.FirstOrDefaultAsync(e => e.Id == model.Id.Value);
-
-                        if (examEntity == null)
-                        {
-                            return model_Result<int>.Fail("Không tìm thấy đề kiểm tra cần chỉnh sửa.");
-                        }
-
-                        if (!_accessScope.CanModifyTeachingMaterial(currentUser, examEntity.SchoolId, examEntity.SubjectId))
-                        {
-                            return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa đề kiểm tra thuộc trường hoặc môn học khác.");
-                        }
-
-                        if (!CanReplaceExamPool(currentUser, examEntity.ExamQuestions))
-                        {
-                            return model_Result<int>.Fail("Không thể lưu đề có câu hỏi ngoài phạm vi của bạn. Vui lòng liên hệ quản trị viên hệ thống.");
-                        }
+                        if (!targetSchoolId.HasValue && (await _db.Database.SqlQuery<int>(
+                            "SELECT Id FROM dbo.Exams WITH (UPDLOCK) WHERE Id = @p0 AND SchoolId IS NULL",
+                            examEntity.Id).ToListAsync()).Count == 0)
+                            return model_Result<int>.Fail("Trường của đề đã thay đổi. Vui lòng tải lại đề trước khi lưu.");
 
                         examEntity.AccessCode = string.IsNullOrWhiteSpace(model.AccessCode) ? null : model.AccessCode.Trim();
                         examEntity.QuestionMatrixJson = normalizedMatrix;
@@ -332,7 +501,7 @@ namespace itexam_v2.Services.Exams
                             ShuffleQuestions = model.ShuffleQuestions,
                             ShuffleOptions = model.ShuffleOptions,
                             IsPublished = model.IsPublished,
-                            SchoolId = currentUser.SchoolId,
+                            SchoolId = targetSchoolId,
                             SubjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser),
                             CreatedByUserId = currentUser.UserId,
                             CreatedAt = DateTime.Now
@@ -372,25 +541,36 @@ namespace itexam_v2.Services.Exams
                 examQuestions.All(eq => eq.Question != null && AccessScopeService.CanSchoolAdminReadMaterial(currentUser, eq.Question.SchoolId));
         }
 
+        internal static int? GetNewExamSchool(UserSessionModel user, int? requestedSchoolId)
+        {
+            return AccessScopeService.IsSystemAdmin(user) ? requestedSchoolId : user.SchoolId;
+        }
+
+        internal static IQueryable<Question> QuestionsForExamSchool(IQueryable<Question> questions, int? schoolId)
+        {
+            return questions.Where(q => q.SchoolId == null || q.SchoolId == schoolId);
+        }
+
+        private IQueryable<Exam> ManagedExams(UserSessionModel user)
+        {
+            var exams = AccessScopeService.ExamsInScope(_db.Exams, user);
+            if (user != null && user.IsTeacher)
+            {
+                int subjectId = _accessScope.GetEffectiveTeacherSubjectId(user);
+                exams = exams.Where(e => e.SubjectId == subjectId);
+            }
+            return exams;
+        }
+
         public async Task<model_Result<List<ExamManageListItemViewModel>>> GetTeacherExamsAsync(
             ExamFilterInputModel filter,
             UserSessionModel currentUser = null)
         {
-            IQueryable<Exam> query = _db.Exams.AsNoTracking();
+            IQueryable<Exam> query = ManagedExams(currentUser).AsNoTracking();
 
             var adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
-            if (adminSchoolId.HasValue)
-            {
-                query = query.Where(e => e.SchoolId == null || e.SchoolId == adminSchoolId);
-            }
-            else if (currentUser != null && !currentUser.IsAdmin)
-            {
-                int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
-                int? schoolId = currentUser.SchoolId;
-                query = query.Where(e => e.SubjectId == subjectId
-                                         && (e.SchoolId == null || e.SchoolId == schoolId));
-            }
-
+            bool systemAdmin = AccessScopeService.IsSystemAdmin(currentUser);
+            int? schoolId = currentUser?.SchoolId;
             if (filter != null)
             {
                 if (filter.Grade.HasValue)
@@ -432,7 +612,7 @@ namespace itexam_v2.Services.Exams
                     TotalScore = e.ExamQuestions
                         .Where(eq => !adminSchoolId.HasValue || eq.Question.SchoolId == null || eq.Question.SchoolId == adminSchoolId)
                         .Select(eq => (decimal?)eq.Score).Sum() ?? 0m,
-                    AttemptCount = e.ExamAttempts.Count(a => !adminSchoolId.HasValue || a.Student.SchoolId == adminSchoolId),
+                    AttemptCount = e.ExamAttempts.Count(a => systemAdmin || a.Student.SchoolId == schoolId),
                     e.CreatedAt
                 })
                 .ToListAsync();
@@ -467,7 +647,7 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamDetailForEditViewModel>.Fail("Mã kỳ kiểm tra không hợp lệ.");
             }
 
-            var exam = await _db.Exams
+            var exam = await ManagedExams(currentUser)
                 .Include(e => e.ExamQuestions.Select(eq => eq.Question))
                 .AsNoTracking()
                 .FirstOrDefaultAsync(e => e.Id == examId);
@@ -477,7 +657,8 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamDetailForEditViewModel>.Fail("Không tìm thấy kỳ kiểm tra.");
             }
 
-            if (currentUser != null && !_accessScope.CanAccessTeachingMaterial(currentUser, exam.SchoolId, exam.SubjectId))
+            if (!AccessScopeService.CanAccessExamSchool(currentUser, exam.SchoolId) ||
+                !_accessScope.CanAccessTeachingMaterial(currentUser, exam.SchoolId, exam.SubjectId))
             {
                 return model_Result<ExamDetailForEditViewModel>.Fail("Bạn không có quyền xem chi tiết kỳ kiểm tra thuộc trường hoặc môn học khác.");
             }
@@ -528,13 +709,14 @@ namespace itexam_v2.Services.Exams
                 return model_Result<bool>.Fail("Bạn không có quyền thay đổi trạng thái kỳ kiểm tra.");
             }
 
-            var exam = await _db.Exams.FirstOrDefaultAsync(e => e.Id == examId);
+            var exam = await ManagedExams(currentUser).FirstOrDefaultAsync(e => e.Id == examId);
             if (exam == null)
             {
                 return model_Result<bool>.Fail("Không tìm thấy kỳ kiểm tra.");
             }
 
-            if (!_accessScope.CanModifyTeachingMaterial(currentUser, exam.SchoolId, exam.SubjectId))
+            if (!AccessScopeService.CanAccessExamSchool(currentUser, exam.SchoolId) ||
+                !_accessScope.CanModifyTeachingMaterial(currentUser, exam.SchoolId, exam.SubjectId))
             {
                 return model_Result<bool>.Fail("Bạn không có quyền bật/tắt kỳ kiểm tra thuộc trường hoặc môn học khác.");
             }
@@ -569,13 +751,14 @@ namespace itexam_v2.Services.Exams
                 return model_Result<string>.Fail("Mã kỳ kiểm tra không được vượt quá 50 ký tự.");
             }
 
-            var exam = await _db.Exams.FirstOrDefaultAsync(e => e.Id == examId);
+            var exam = await ManagedExams(currentUser).FirstOrDefaultAsync(e => e.Id == examId);
             if (exam == null)
             {
                 return model_Result<string>.Fail("Không tìm thấy kỳ kiểm tra.");
             }
 
-            if (!_accessScope.CanModifyTeachingMaterial(currentUser, exam.SchoolId, exam.SubjectId))
+            if (!AccessScopeService.CanAccessExamSchool(currentUser, exam.SchoolId) ||
+                !_accessScope.CanModifyTeachingMaterial(currentUser, exam.SchoolId, exam.SubjectId))
             {
                 return model_Result<string>.Fail("Bạn không có quyền cập nhật mã kỳ kiểm tra thuộc trường hoặc môn học khác.");
             }

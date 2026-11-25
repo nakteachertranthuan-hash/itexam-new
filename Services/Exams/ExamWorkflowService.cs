@@ -28,6 +28,7 @@ namespace itexam_v2.Services.Exams
     public class ExamWorkflowService : IExamWorkflowService
     {
         private const int NetworkGracePeriodSeconds = 30;
+        private const string ExamSchoolUnavailable = "Đề kiểm tra chưa được gán trường. Không thể bắt đầu hoặc tiếp tục lượt làm bài.";
 
         private readonly ItExamDbContext _db;
         private readonly IAuthVerificationService _authVerificationService;
@@ -59,14 +60,11 @@ namespace itexam_v2.Services.Exams
 
             GradeLevel studentGrade = currentUser.Grade.Value;
             int studentId = currentUser.UserId;
-            int? studentSchoolId = currentUser.SchoolId;
             var now = DateTime.Now;
 
-            var rawExams = await _db.Exams
-                .AsNoTracking()
+            var rawExams = await AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), currentUser)
                 .Where(e => e.Grade == studentGrade
-                            && e.IsPublished
-                            && (e.SchoolId == null || e.SchoolId == studentSchoolId))
+                            && e.IsPublished)
                 .OrderByDescending(e => e.CreatedAt)
                 .Select(e => new
                 {
@@ -129,19 +127,17 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamPaperViewModel>.Fail("Chức năng làm bài kiểm tra chỉ dành cho Học sinh.");
             }
 
-            var exam = await _db.Exams
+            var exam = await AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), student)
                 .Include(e => e.ExamQuestions.Select(eq => eq.Question))
-                .AsNoTracking()
-                .FirstOrDefaultAsync(e => e.Id == examId && e.IsPublished);
+                .FirstOrDefaultAsync(e => e.Id == examId && e.IsPublished && e.Grade == student.Grade.Value);
 
             if (exam == null)
             {
-                return model_Result<ExamPaperViewModel>.Fail("Không tìm thấy đề kiểm tra hoặc đề kiểm tra đã đóng.");
-            }
-
-            if (!_accessScope.CanStudentAccessMaterial(student, exam.SchoolId, exam.Grade, student.Grade.Value))
-            {
-                return model_Result<ExamPaperViewModel>.Fail("Đề kiểm tra này không thuộc Khối hoặc Trường học của bạn.");
+                bool unresolvedAttempt = await _db.ExamAttempts.AsNoTracking().AnyAsync(a =>
+                    a.ExamId == examId && a.StudentId == student.UserId &&
+                    a.Status == ExamAttemptStatus.Doing && a.Exam.SchoolId == null);
+                return model_Result<ExamPaperViewModel>.Fail(unresolvedAttempt ? ExamSchoolUnavailable :
+                    "Không thể bắt đầu hoặc tiếp tục: đề kiểm tra không khả dụng.");
             }
 
             var activeQuestions = exam.ExamQuestions
@@ -277,13 +273,15 @@ namespace itexam_v2.Services.Exams
             }
 
             var attempt = await _db.ExamAttempts.AsNoTracking()
-                .Where(a => a.Id == attemptId && a.StudentId == student.UserId &&
-                    (a.Exam.SchoolId == null || a.Exam.SchoolId == student.SchoolId))
-                .Select(a => new { a.Status, a.ExpiresAt })
+                .Where(a => a.Id == attemptId && a.StudentId == student.UserId)
+                .Select(a => new { a.Status, a.ExpiresAt, a.Exam.SchoolId })
                 .FirstOrDefaultAsync();
 
             return attempt == null
                 ? model_Result<int>.Fail("Không tìm thấy lượt làm bài của bạn.")
+                : !attempt.SchoolId.HasValue ? model_Result<int>.Fail(ExamSchoolUnavailable)
+                : !AccessScopeService.CanAccessExamSchool(student, attempt.SchoolId)
+                    ? model_Result<int>.Fail("Không tìm thấy lượt làm bài của bạn.")
                 : model_Result<int>.Success(attempt.Status == ExamAttemptStatus.Doing
                     ? RemainingSeconds(attempt.ExpiresAt, DateTime.Now) : 0);
         }
@@ -308,6 +306,9 @@ namespace itexam_v2.Services.Exams
                 {
                     return model_Result<string>.Fail("Không tìm thấy lượt làm bài của bạn.");
                 }
+
+                if (!attempt.Exam.SchoolId.HasValue)
+                    return model_Result<string>.Fail(ExamSchoolUnavailable);
 
                 if (attempt.Status != ExamAttemptStatus.Doing)
                 {
@@ -359,6 +360,9 @@ namespace itexam_v2.Services.Exams
                     {
                         return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy lượt làm bài.");
                     }
+
+                    if (!attempt.Exam.SchoolId.HasValue)
+                        return model_Result<ExamAttemptResultViewModel>.Fail(ExamSchoolUnavailable);
 
                     if (attempt.Status == ExamAttemptStatus.Doing)
                     {
@@ -412,37 +416,43 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamAttemptResultViewModel>.SessionFail(SessionVerifyStatus.SessionExpired, "Vui lòng đăng nhập.");
             }
 
-            var attempt = await _db.ExamAttempts
-                .Include(a => a.Exam)
-                .Include(a => a.Student.SchoolClass)
+            var query = _db.ExamAttempts.AsNoTracking().Where(a => a.Id == attemptId);
+            if (currentUser.IsStudent)
+            {
+                query = StudentFinalizedAttempts(query, currentUser);
+                var receipt = await query.Select(a => new { a.Exam.SchoolId, a.TotalScore, a.SubmitTime, a.Status })
+                    .FirstOrDefaultAsync();
+                if (receipt != null && !AccessScopeService.CanAccessExamSchool(currentUser, receipt.SchoolId))
+                    return model_Result<ExamAttemptResultViewModel>.Success(BuildReceiptOnly(new ExamAttempt
+                    {
+                        Id = attemptId, TotalScore = receipt.TotalScore, SubmitTime = receipt.SubmitTime, Status = receipt.Status
+                    }));
+                int? schoolId = currentUser.SchoolId;
+                query = query.Where(a => schoolId.HasValue && a.Exam.SchoolId == schoolId);
+            }
+            else if (!AccessScopeService.IsSystemAdmin(currentUser))
+            {
+                if (!currentUser.SchoolId.HasValue || (!currentUser.IsAdmin && !currentUser.IsTeacher))
+                    return model_Result<ExamAttemptResultViewModel>.Fail("Bạn không có quyền xem kết quả bài kiểm tra này.");
+                query = AccessScopeService.ExamAttemptsInSchool(query, currentUser.SchoolId.Value)
+                    .Where(a => a.Student.Role == UserRole.Student);
+                if (currentUser.IsTeacher)
+                {
+                    var classIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser);
+                    int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
+                    query = query.Where(a => a.Exam.SubjectId == subjectId &&
+                        a.Student.ClassId.HasValue && classIds.Contains(a.Student.ClassId.Value));
+                }
+            }
+
+            var attempt = await query.Where(a => a.Status == ExamAttemptStatus.Submitted ||
+                    a.Status == ExamAttemptStatus.TimeoutSubmitted)
+                .Include(a => a.Exam).Include(a => a.Student.SchoolClass)
                 .Include(a => a.Answers.Select(answer => answer.Question))
-                .AsNoTracking()
-                .FirstOrDefaultAsync(a => a.Id == attemptId);
+                .FirstOrDefaultAsync();
 
             if (attempt == null)
-            {
-                return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy kết quả lượt làm bài.");
-            }
-
-            bool canViewResult = currentUser.IsStudent
-                ? CanStudentViewResult(currentUser, attempt.StudentId, attempt.Exam.SchoolId)
-                : (currentUser.IsAdmin || MatchesExamSchool(currentUser.SchoolId, attempt.Exam.SchoolId)) &&
-                    await _accessScope.CanAccessStudentAsync(currentUser, attempt.StudentId);
-            if (!canViewResult)
-            {
-                return model_Result<ExamAttemptResultViewModel>.Fail("Bạn không có quyền xem kết quả bài kiểm tra này.");
-            }
-
-            if (!AccessScopeService.CanSchoolAdminReadMaterial(currentUser, attempt.Exam?.SchoolId))
-            {
-                return model_Result<ExamAttemptResultViewModel>.Fail("Bạn không có quyền xem kết quả bài kiểm tra này.");
-            }
-
-            if (!CanReviewAttempt(attempt.Status))
-            {
-                return model_Result<ExamAttemptResultViewModel>.Fail("Chỉ có thể xem kết quả sau khi nộp bài.");
-            }
-
+                return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy kết quả đã nộp hoặc bạn không có quyền xem.");
             return model_Result<ExamAttemptResultViewModel>.Success(BuildAttemptResult(attempt, currentUser));
         }
 
@@ -464,18 +474,27 @@ namespace itexam_v2.Services.Exams
                 return null;
             }
 
-            return await _db.ExamAttempts.FirstOrDefaultAsync(a => a.Id == id &&
+            return await _db.ExamAttempts.Include(a => a.Exam).FirstOrDefaultAsync(a => a.Id == id &&
                 (a.Exam.SchoolId == null || a.Exam.SchoolId == student.SchoolId));
         }
 
-        internal static bool CanStudentViewResult(UserSessionModel student, int attemptStudentId, int? examSchoolId)
+        internal static ExamAttemptResultViewModel BuildReceiptOnly(ExamAttempt attempt)
         {
-            return student.UserId == attemptStudentId && MatchesExamSchool(student.SchoolId, examSchoolId);
+            return new ExamAttemptResultViewModel
+            {
+                AttemptId = attempt.Id,
+                ExamTitle = "Biên nhận nộp bài",
+                ReceiptOnly = true,
+                TotalScore = attempt.TotalScore,
+                SubmittedAt = attempt.SubmitTime,
+                Status = attempt.Status
+            };
         }
 
-        internal static bool MatchesExamSchool(int? viewerSchoolId, int? examSchoolId)
+        internal static IQueryable<ExamAttempt> StudentFinalizedAttempts(IQueryable<ExamAttempt> attempts, UserSessionModel student)
         {
-            return !examSchoolId.HasValue || examSchoolId == viewerSchoolId;
+            return attempts.Where(a => a.StudentId == student.UserId &&
+                (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted));
         }
 
         internal static string AnswerVersion(ExamAttemptAnswer answer)
