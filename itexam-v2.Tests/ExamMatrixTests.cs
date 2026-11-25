@@ -101,6 +101,14 @@ namespace ItExam.Tests
             Assert.That(result.FullyCorrectCount, Is.EqualTo(1));
         }
 
+        [TestCase(ExamAttemptStatus.Doing, false)]
+        [TestCase(ExamAttemptStatus.Submitted, true)]
+        [TestCase(ExamAttemptStatus.TimeoutSubmitted, true)]
+        public void OnlyFinalizedAttemptsCanShowReviews(ExamAttemptStatus status, bool canReview)
+        {
+            Assert.That(ExamWorkflowService.CanReviewAttempt(status), Is.EqualTo(canReview));
+        }
+
         [Test]
         public void AttemptReviewKeepsTheRemovedQuestionAndItsOriginalMaximum()
         {

@@ -378,6 +378,11 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamAttemptResultViewModel>.Fail("Bạn không có quyền xem kết quả bài kiểm tra này.");
             }
 
+            if (!CanReviewAttempt(attempt.Status))
+            {
+                return model_Result<ExamAttemptResultViewModel>.Fail("Chỉ có thể xem kết quả sau khi nộp bài.");
+            }
+
             var examQuestions = await _db.ExamQuestions
                 .Include(eq => eq.Question)
                 .AsNoTracking()
@@ -403,6 +408,11 @@ namespace itexam_v2.Services.Exams
         }
 
         #region --- Các hàm xử lý nội bộ ---
+
+        internal static bool CanReviewAttempt(ExamAttemptStatus status)
+        {
+            return status == ExamAttemptStatus.Submitted || status == ExamAttemptStatus.TimeoutSubmitted;
+        }
 
         internal static void PopulateAttemptReviews(ExamAttemptResultViewModel result,
             IEnumerable<ExamAttemptAnswer> answers, IDictionary<int, ExamQuestion> examQuestions)
