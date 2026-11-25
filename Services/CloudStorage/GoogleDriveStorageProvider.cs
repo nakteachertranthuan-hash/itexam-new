@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Hosting;
@@ -17,6 +18,7 @@ using Google.Apis.Services;
 using Google.Apis.Upload;
 using itexam_v2.Common.Enums;
 using itexam_v2.Models.Cloud;
+using itexam_v2.Models.Entities;
 using Newtonsoft.Json;
 
 namespace itexam_v2.Services.CloudStorage
@@ -24,15 +26,22 @@ namespace itexam_v2.Services.CloudStorage
     /// <summary>
     /// Triển khai lưu trữ và điều khiển tài liệu thực hành trên Google Drive v3 thông qua Service Account.
     /// </summary>
-    public class GoogleDriveStorageProvider : ICloudStorageProvider
+    public class GoogleDriveStorageProvider : ICloudStorageProvider, IPracticeFileStorage
     {
-        public const string PublicLinkPermissionId = "anyoneWithLink";
-
         private static readonly Lazy<GoogleCredential> _credential = new Lazy<GoogleCredential>(LoadCredentialSync);
         private static readonly Lazy<DriveService> _driveService = new Lazy<DriveService>(CreateDriveService);
+        private static readonly Lazy<DriveService> _privatePracticeDrive = new Lazy<DriveService>(CreatePracticeDriveService);
+        private readonly Func<DriveService> _getPracticeDrive;
         private static readonly HttpClient _httpClient = new HttpClient();
 
         public CloudProviderType ProviderType => CloudProviderType.GoogleDrive;
+
+        public GoogleDriveStorageProvider() : this(() => _privatePracticeDrive.Value) { }
+
+        internal GoogleDriveStorageProvider(Func<DriveService> getPracticeDrive)
+        {
+            _getPracticeDrive = getPracticeDrive;
+        }
 
         private static GoogleCredential LoadCredentialSync()
         {
@@ -61,6 +70,21 @@ namespace itexam_v2.Services.CloudStorage
             {
                 HttpClientInitializer = _credential.Value,
                 ApplicationName = "itexam_v2_CloudWorkspace"
+            });
+        }
+
+        private static DriveService CreatePracticeDriveService()
+        {
+            var owner = ConfigurationManager.AppSettings["GoogleDrive:PrivatePracticeOwner"]?.Trim();
+            if (string.IsNullOrWhiteSpace(owner))
+            {
+                throw new ConfigurationErrorsException("Chưa cấu hình tài khoản Google Workspace lưu trữ tệp thực hành riêng.");
+            }
+
+            return new DriveService(new BaseClientService.Initializer
+            {
+                HttpClientInitializer = _credential.Value.CreateWithUser(owner),
+                ApplicationName = "itexam_v2_PrivatePractice"
             });
         }
 
@@ -250,13 +274,25 @@ namespace itexam_v2.Services.CloudStorage
             return memoryStream;
         }
 
-        public async Task<Stream> ExportNativeFileStreamAsync(
+        public Task<Stream> ExportNativeFileStreamAsync(
             string cloudFileId,
             string exportMimeType,
             CancellationToken cancellationToken = default(CancellationToken))
         {
+            return ExportFileAsync(_driveService.Value, cloudFileId, exportMimeType, cancellationToken);
+        }
+
+        public Task<Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage)
+        {
+            var drive = usesPrivateStorage ? _getPracticeDrive() : _driveService.Value;
+            return ExportFileAsync(drive, cloudFileId, "application/pdf", CancellationToken.None);
+        }
+
+        private static async Task<Stream> ExportFileAsync(DriveService drive, string cloudFileId,
+            string exportMimeType, CancellationToken cancellationToken)
+        {
             var memoryStream = new MemoryStream();
-            var req = _driveService.Value.Files.Export(cloudFileId, exportMimeType);
+            var req = drive.Files.Export(cloudFileId, exportMimeType);
 
             var progress = await req.DownloadAsync(memoryStream, cancellationToken);
             if (progress.Status != DownloadStatus.Completed)
@@ -286,55 +322,144 @@ namespace itexam_v2.Services.CloudStorage
         // =====================================================================
         // 4. WRITE / EDIT: Tạo mới, Nhân bản từ Template hoặc Ghi đè nội dung
         // =====================================================================
-        public async Task<CloudFileMetadata> CreateEmptyNativeDocumentAsync(
-            string fileName,
-            CloudNativeDocType docType,
-            string parentFolderId = null,
-            CancellationToken cancellationToken = default(CancellationToken))
+        public async Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(
+            string templateFileId, string fileName, CloudNativeDocType docType, string studentEmail)
         {
-            bool isNative;
-            string mimeType = ResolveTargetMimeType(docType, "application/octet-stream", out isNative);
-            string folderId = !string.IsNullOrWhiteSpace(parentFolderId)
-                ? parentFolderId
-                : ConfigurationManager.AppSettings["GoogleDrive:DefaultParentFolderId"];
+            if (string.IsNullOrWhiteSpace(studentEmail))
+            {
+                throw new ArgumentException("A verified Google email is required.", nameof(studentEmail));
+            }
 
+            if (!string.IsNullOrWhiteSpace(templateFileId) && !Regex.IsMatch(templateFileId, @"\A[A-Za-z0-9_-]+\z"))
+            {
+                throw new InvalidOperationException("Liên kết bên ngoài không phải là tệp mẫu Google Drive do hệ thống quản lý.");
+            }
+
+            var drive = _getPracticeDrive();
+            string mimeType = ResolveTargetMimeType(docType, "application/octet-stream", out _);
             var fileMeta = new Google.Apis.Drive.v3.Data.File
             {
                 Name = fileName,
-                MimeType = mimeType,
-                Parents = !string.IsNullOrWhiteSpace(folderId) ? new[] { folderId } : null
+                Parents = new[] { "root" },
+                WritersCanShare = false
             };
+            const string fields = "id,name,mimeType,webViewLink,webContentLink,ownedByMe,writersCanShare,driveId";
+            Google.Apis.Drive.v3.Data.File file;
 
-            var req = _driveService.Value.Files.Create(fileMeta);
-            req.SupportsAllDrives = true;
-            req.Fields = "id, name, mimeType, size, md5Checksum, webViewLink, webContentLink";
+            if (string.IsNullOrWhiteSpace(templateFileId))
+            {
+                fileMeta.MimeType = mimeType;
+                var create = drive.Files.Create(fileMeta);
+                create.IgnoreDefaultVisibility = true;
+                create.Fields = fields;
+                file = await create.ExecuteAsync();
+            }
+            else
+            {
+                var getTemplate = drive.Files.Get(templateFileId);
+                getTemplate.Fields = fields;
+                var template = await getTemplate.ExecuteAsync();
+                if (template.MimeType != mimeType || !IsPrivatePracticeFile(template) ||
+                    !IsOwnerOnly(await ListPracticePermissionsAsync(drive, template.Id)))
+                {
+                    throw new InvalidOperationException("Tệp mẫu thực hành phải là tệp riêng tư đúng loại do hệ thống sở hữu.");
+                }
 
-            var created = await req.ExecuteAsync(cancellationToken);
-            return MapToCloudMetadata(created);
+                var copy = drive.Files.Copy(fileMeta, template.Id);
+                copy.IgnoreDefaultVisibility = true;
+                copy.Fields = fields;
+                file = await copy.ExecuteAsync();
+            }
+
+            try
+            {
+                if (!IsPrivatePracticeFile(file) ||
+                    !IsOwnerOnly(await ListPracticePermissionsAsync(drive, file.Id)))
+                {
+                    throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp thực hành.");
+                }
+
+                var grant = drive.Permissions.Create(new Permission
+                {
+                    Type = "user",
+                    Role = "writer",
+                    EmailAddress = studentEmail
+                }, file.Id);
+                grant.SendNotificationEmail = false;
+                grant.Fields = "id";
+                var permission = await grant.ExecuteAsync();
+                var id = StudentPractice.PrivatePermissionPrefix + permission.Id;
+                if (string.IsNullOrWhiteSpace(permission.Id) || id.Length > 64)
+                {
+                    throw new InvalidOperationException("Không lưu được quyền chỉnh sửa tệp thực hành.");
+                }
+                return (MapToCloudMetadata(file), id);
+            }
+            catch
+            {
+                if (!string.IsNullOrWhiteSpace(file.Id))
+                {
+                    await drive.Files.Delete(file.Id).ExecuteAsync();
+                }
+                throw;
+            }
         }
 
-        public async Task<CloudFileMetadata> CopyTemplateFileAsync(
-            string templateFileId,
-            string newFileName,
-            string parentFolderId = null,
-            CancellationToken cancellationToken = default(CancellationToken))
+        private static bool IsPrivatePracticeFile(Google.Apis.Drive.v3.Data.File file)
         {
-            string folderId = !string.IsNullOrWhiteSpace(parentFolderId)
-                ? parentFolderId
-                : ConfigurationManager.AppSettings["GoogleDrive:DefaultParentFolderId"];
+            return file.OwnedByMe == true && file.WritersCanShare == false && string.IsNullOrEmpty(file.DriveId);
+        }
 
-            var copyMeta = new Google.Apis.Drive.v3.Data.File
+        private static bool IsOwnerOnly(List<Permission> permissions)
+        {
+            return permissions.Count == 1 && permissions[0].Role == "owner" && permissions[0].Type == "user";
+        }
+
+        private static async Task<List<Permission>> ListPracticePermissionsAsync(DriveService drive, string fileId)
+        {
+            var list = drive.Permissions.List(fileId);
+            list.Fields = "nextPageToken,permissions(id,type,role,emailAddress)";
+            var permissions = new List<Permission>();
+            do
             {
-                Name = newFileName,
-                Parents = !string.IsNullOrWhiteSpace(folderId) ? new[] { folderId } : null
-            };
+                var page = await list.ExecuteAsync();
+                if (page.Permissions != null) permissions.AddRange(page.Permissions);
+                list.PageToken = page.NextPageToken;
+            } while (!string.IsNullOrEmpty(list.PageToken));
+            return permissions;
+        }
 
-            var copyReq = _driveService.Value.Files.Copy(copyMeta, templateFileId);
-            copyReq.SupportsAllDrives = true;
-            copyReq.Fields = "id, name, mimeType, size, md5Checksum, webViewLink, webContentLink";
+        public async Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable,
+            string studentEmail = null)
+        {
+            if (string.IsNullOrEmpty(permissionId) || !permissionId.StartsWith(StudentPractice.PrivatePermissionPrefix, StringComparison.Ordinal)
+                || permissionId.Length <= StudentPractice.PrivatePermissionPrefix.Length ||
+                (editable && string.IsNullOrWhiteSpace(studentEmail)))
+            {
+                throw new InvalidOperationException("Tệp thực hành chưa được chuyển sang chế độ riêng tư.");
+            }
 
-            var copiedFile = await copyReq.ExecuteAsync(cancellationToken);
-            return MapToCloudMetadata(copiedFile);
+            var drive = _getPracticeDrive();
+            var get = drive.Files.Get(cloudFileId);
+            get.Fields = "id,ownedByMe,writersCanShare,driveId";
+            var file = await get.ExecuteAsync();
+            if (!IsPrivatePracticeFile(file))
+            {
+                throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp thực hành.");
+            }
+
+            var id = permissionId.Substring(StudentPractice.PrivatePermissionPrefix.Length);
+            var permissions = await ListPracticePermissionsAsync(drive, cloudFileId);
+            var grants = permissions.Where(p => p.Role != "owner").ToList();
+            if (permissions.Count != 2 || !IsOwnerOnly(permissions.Where(p => p.Role == "owner").ToList()) ||
+                grants.Count != 1 || grants[0].Id != id || grants[0].Type != "user" ||
+                (editable && !string.Equals(grants[0].EmailAddress, studentEmail, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException("Quyền truy cập tệp thực hành không khớp với tài khoản Google của học sinh.");
+            }
+
+            await drive.Permissions.Update(new Permission { Role = editable ? "writer" : "reader" },
+                cloudFileId, id).ExecuteAsync();
         }
 
         public async Task<CloudFileMetadata> UpdateFileContentAsync(
@@ -355,82 +480,6 @@ namespace itexam_v2.Services.CloudStorage
             }
 
             return MapToCloudMetadata(updateReq.ResponseBody);
-        }
-
-        // =====================================================================
-        // 5. CHANGE PERMISSION: Phân quyền, Hạ quyền AnyoneWithLink & Khóa File
-        // =====================================================================
-        public async Task<CloudPermissionResult> SetFilePermissionAsync(
-            string cloudFileId,
-            DrivePermissionRole role,
-            string targetEmail = null,
-            string existingPermissionId = null,
-            CancellationToken cancellationToken = default(CancellationToken))
-        {
-            string activePermissionId = existingPermissionId;
-
-            if (role == DrivePermissionRole.Private)
-            {
-                string permToRevoke = !string.IsNullOrWhiteSpace(existingPermissionId)
-                    ? existingPermissionId
-                    : PublicLinkPermissionId;
-
-                await RevokePermissionAsync(cloudFileId, permToRevoke, cancellationToken);
-                activePermissionId = null;
-            }
-            else if (role == DrivePermissionRole.AnyoneReader || role == DrivePermissionRole.AnyoneWriter)
-            {
-                string targetRoleName = (role == DrivePermissionRole.AnyoneWriter) ? "writer" : "reader";
-
-                // Ưu tiên tạo hoặc cập nhật trực tiếp quyền "anyoneWithLink" với AllowFileDiscovery = false
-                // Google Drive API v3 tự động ghi đè Role nếu quyền "anyone" đã tồn tại mà không cần Delete trước
-                var perm = new Permission
-                {
-                    Type = "anyone",
-                    Role = targetRoleName,
-                    AllowFileDiscovery = false
-                };
-
-                var createReq = _driveService.Value.Permissions.Create(perm, cloudFileId);
-                createReq.SupportsAllDrives = true;
-                createReq.Fields = "id";
-
-                var createdPerm = await createReq.ExecuteAsync(cancellationToken);
-                activePermissionId = createdPerm.Id ?? PublicLinkPermissionId;
-            }
-            else if (role == DrivePermissionRole.SpecificUser)
-            {
-                if (!string.IsNullOrWhiteSpace(existingPermissionId) && existingPermissionId != PublicLinkPermissionId)
-                {
-                    await RevokePermissionAsync(cloudFileId, existingPermissionId, cancellationToken);
-                }
-
-                var perm = new Permission
-                {
-                    Type = "user",
-                    Role = "writer",
-                    EmailAddress = targetEmail?.Trim()
-                };
-
-                var createReq = _driveService.Value.Permissions.Create(perm, cloudFileId);
-                createReq.SupportsAllDrives = true;
-                createReq.SendNotificationEmail = false;
-                createReq.Fields = "id";
-
-                var createdPerm = await createReq.ExecuteAsync(cancellationToken);
-                activePermissionId = createdPerm.Id;
-            }
-
-            var meta = await GetFileMetadataAsync(cloudFileId, cancellationToken);
-
-            return new CloudPermissionResult
-            {
-                PermissionId = activePermissionId,
-                AppliedRole = role,
-                WebViewLink = meta.WebViewLink,
-                EmbedEditUrl = meta.EmbedEditUrl,
-                EmbedPreviewUrl = meta.EmbedPreviewUrl
-            };
         }
 
         public async Task<bool> RevokePermissionAsync(

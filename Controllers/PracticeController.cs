@@ -8,8 +8,10 @@ using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Practices;
 using System.Data.Entity;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Web;
 using System.Web.Mvc;
 
 namespace itexam_v2.Controllers
@@ -27,7 +29,7 @@ namespace itexam_v2.Controllers
             _db = new ItExamDbContext();
             _sessionHelper = new SessionHelper();
             _authVerificationService = new AuthVerificationService(_db, _sessionHelper);
-            ICloudStorageProvider cloudProvider = new GoogleDriveStorageProvider();
+            var cloudProvider = new GoogleDriveStorageProvider();
             _practiceService = new PracticeWorkspaceService(_db, cloudProvider);
         }
 
@@ -119,6 +121,24 @@ namespace itexam_v2.Controllers
                 : "Quay lại danh sách";
 
             return View(result.Data);
+        }
+
+        [HttpGet]
+        [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
+        public async Task<ActionResult> ReviewFile(int id)
+        {
+            Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            Response.Cache.SetNoStore();
+            Response.AppendHeader("X-Content-Type-Options", "nosniff");
+            try
+            {
+                var result = await _practiceService.ExportPracticePdfAsync(id, _sessionHelper.GetCurrentSession());
+                return result.IsSuccess ? (ActionResult)File(result.Data, "application/pdf") : HttpNotFound();
+            }
+            catch (IOException)
+            {
+                return new HttpStatusCodeResult(502, "Unable to preview this practice file.");
+            }
         }
 
         private string ResolveSafeBackUrl(UserSessionModel currentUser, string returnUrl)

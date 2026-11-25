@@ -40,3 +40,15 @@ LEFT JOIN dbo.PracticeTopics AS t ON t.Id = p.TopicId
 LEFT JOIN dbo.Users AS student ON student.Id = p.StudentId
 WHERE t.SchoolId IS NULL OR student.SchoolId IS NULL OR t.SchoolId <> student.SchoolId
 ORDER BY p.Id;
+
+-- Export only this result set as CSV (including headers) for the Drive ACL inventory.
+SELECT 'submission' AS kind, p.CloudFileId AS file_id, p.TopicId AS topic_id,
+       p.Id AS submission_id, t.SchoolId AS topic_school_id, student.SchoolId AS student_school_id
+FROM dbo.StudentPractices AS p
+LEFT JOIN dbo.PracticeTopics AS t ON t.Id = p.TopicId
+LEFT JOIN dbo.Users AS student ON student.Id = p.StudentId
+UNION ALL
+SELECT 'template', t.TemplateFileId, t.Id, NULL, t.SchoolId, NULL
+FROM dbo.PracticeTopics AS t
+WHERE NULLIF(LTRIM(RTRIM(t.TemplateFileId)), '') IS NOT NULL
+ORDER BY file_id;
