@@ -1,0 +1,198 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using itexam_v2.Common.Enums;
+using itexam_v2.Models.Entities;
+using itexam_v2.Models.Exams;
+using itexam_v2.Services.Exams;
+using itexam_v2.Services.Questions;
+using itexam_v2.Services.Questions.Strategies;
+using NUnit.Framework;
+
+namespace ItExam.Tests
+{
+    [TestFixture]
+    public class ExamPracticeTests
+    {
+        private static readonly QuestionType Ordering = (QuestionType)8;
+
+        [Test]
+        public void ExamsWithoutPracticeKeepFreeScores()
+        {
+            var picked = new[] { (QuestionType.SingleChoice, 2m), (QuestionType.Matching, 0.5m) };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, null), Is.Null);
+        }
+
+        [Test]
+        public void ManualExamNeedsSevenAutoAndThreePracticePoints()
+        {
+            var valid = new[] { (QuestionType.SingleChoice, 4m), (QuestionType.TrueFalseCluster, 3m), (QuestionType.CloudPractice, 3m) };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(valid, null), Is.Null);
+
+            var invalid = new[] { (QuestionType.SingleChoice, 8m), (QuestionType.CloudPractice, 2m) };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(invalid, null), Does.Contain("8 điểm tự chấm").And.Contain("2 điểm thực hành"));
+        }
+
+        [Test]
+        public void OrderingQuestionsCountTowardTheSevenAutoGradedPoints()
+        {
+            var picked = new[] { (QuestionType.SingleChoice, 5m), (Ordering, 2m), (QuestionType.CloudPractice, 3m) };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, null), Is.Null);
+        }
+
+        [Test]
+        public void MatrixExamChecksDrawCountTimesScore()
+        {
+            var picked = new[]
+            {
+                (QuestionType.SingleChoice, 1m), (QuestionType.SingleChoice, 1m), (QuestionType.SingleChoice, 1m),
+                (QuestionType.Matching, 2m), (QuestionType.Matching, 2m),
+                (QuestionType.CloudPractice, 1.5m), (QuestionType.CloudPractice, 1.5m), (QuestionType.CloudPractice, 1.5m)
+            };
+            var matrix = new Dictionary<QuestionType, int>
+            {
+                [QuestionType.SingleChoice] = 3, [QuestionType.Matching] = 2, [QuestionType.CloudPractice] = 2
+            };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, matrix), Is.Null);
+
+            matrix[QuestionType.CloudPractice] = 1;
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, matrix), Is.Not.Null);
+        }
+
+        [Test]
+        public void MatrixExamRejectsMixedScoresWithinAType()
+        {
+            var picked = new[] { (QuestionType.SingleChoice, 3.5m), (QuestionType.SingleChoice, 3m), (QuestionType.CloudPractice, 3m) };
+            var matrix = new Dictionary<QuestionType, int> { [QuestionType.SingleChoice] = 2, [QuestionType.CloudPractice] = 1 };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, matrix), Does.Contain("cùng số điểm"));
+        }
+
+        [Test]
+        public void MatrixWithoutPracticeDrawIsUnchanged()
+        {
+            var picked = new[] { (QuestionType.SingleChoice, 3.5m), (QuestionType.CloudPractice, 9m) };
+            var matrix = new Dictionary<QuestionType, int> { [QuestionType.SingleChoice] = 1, [QuestionType.CloudPractice] = 0 };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, matrix), Is.Null);
+        }
+
+        [Test]
+        public void MatrixAcceptsPracticeTypeButStillRejectsEssay()
+        {
+            Assert.That(ExamQuestionMatrix.TryParse("{\"1\":3,\"7\":1}", out var counts), Is.True);
+            Assert.That(counts[QuestionType.CloudPractice], Is.EqualTo(1));
+            Assert.That(ExamQuestionMatrix.TryParse("{\"6\":1}", out _), Is.False);
+        }
+
+        [TestCase("{\"appType\":1}", "{}", true)]
+        [TestCase("{\"appType\":3,\"templateFileId\":\"1AbC_d-EfGh2345\"}", "{\"rubric\":\"Đủ 3 slide\"}", true)]
+        [TestCase("{\"appType\":4}", "{}", true)]
+        [TestCase("{\"appType\":4,\"templateFileId\":\"abc\"}", "{}", false)]
+        [TestCase("{\"appType\":1,\"templateFileId\":\"../x\"}", "{}", false)]
+        [TestCase("{\"appType\":9}", "{}", false)]
+        [TestCase("{}", "{}", false)]
+        public void PracticePayloadValidation(string options, string answerKey, bool expected)
+        {
+            Assert.That(new CloudPracticeQuestionHelper().ValidatePayload(options, answerKey).IsSuccess, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void ClientOptionsHideTemplateAndPracticeIsRegistered()
+        {
+            var helper = new CloudPracticeQuestionHelper();
+            string client = helper.BuildClientOptionsJson("{\"appType\":2,\"templateFileId\":\"secretFile\"}", true);
+            Assert.That(client, Does.Contain("\"appType\":2").And.Not.Contain("secretFile"));
+            Assert.That(new QuestionStrategyFactory().GetStrategy(QuestionType.CloudPractice), Is.InstanceOf<CloudPracticeQuestionHelper>());
+        }
+
+        [Test]
+        public void PracticeAnswersAreLeftForManualGradingInsteadOfZero()
+        {
+            var grade = new CloudPracticeQuestionHelper().Grade("{}", "{\"practice\":\"uploaded\"}", 3m, QuestionScoringRule.AllOrNothing);
+            Assert.That(grade.IsSuccess, Is.True);
+            Assert.That(grade.Data.RequiresManualGrading, Is.True);
+            Assert.That(grade.Data.EarnedScore, Is.Zero);
+        }
+
+        [Test]
+        public void ResultIsProvisionalUntilTeacherGradesPractice()
+        {
+            var attempt = MixedAttempt();
+            var result = ExamWorkflowService.BuildAttemptResult(attempt);
+
+            Assert.That(result.IsProvisional, Is.True);
+            Assert.That(result.PendingManualCount, Is.EqualTo(1));
+            Assert.That(result.PendingManualMaxScore, Is.EqualTo(3m));
+            Assert.That(result.FullyCorrectCount, Is.EqualTo(1));
+            Assert.That(result.QuestionReviews.Single(q => q.QuestionType == QuestionType.CloudPractice).IsPendingManualGrade, Is.True);
+
+            var practice = attempt.Answers.Single(a => a.RequiresManualGrading);
+            ExamWorkflowService.ApplyManualGrade(attempt, practice, 2.5m, "  Thiếu tiêu đề  ", 42, new DateTime(2026, 11, 25));
+
+            Assert.That(attempt.TotalScore, Is.EqualTo(9.5m));
+            Assert.That(practice.TeacherFeedback, Is.EqualTo("Thiếu tiêu đề"));
+            Assert.That(practice.ManualGradedByUserId, Is.EqualTo(42));
+            var graded = ExamWorkflowService.BuildAttemptResult(attempt);
+            Assert.That(graded.IsProvisional, Is.False);
+            Assert.That(graded.QuestionReviews.Single(q => q.QuestionType == QuestionType.CloudPractice).IsManuallyGraded, Is.True);
+        }
+
+        [Test]
+        public void ArtifactSummaryIsAttachedToItsQuestion()
+        {
+            var artifacts = new List<ExamPracticeArtifactSummary>
+            {
+                new ExamPracticeArtifactSummary { QuestionId = 2, AppType = WorkspaceAppType.DrawIO, HasContent = true, ContentType = "image/png" }
+            };
+            var result = ExamWorkflowService.BuildAttemptResult(MixedAttempt(), null, artifacts);
+            Assert.That(result.QuestionReviews.Single(q => q.QuestionId == 2).Artifact.HasContent, Is.True);
+            Assert.That(result.QuestionReviews.Single(q => q.QuestionId == 1).Artifact, Is.Null);
+        }
+
+        [TestCase(0, true)]
+        [TestCase(3, true)]
+        [TestCase(2.25, true)]
+        [TestCase(3.25, false)]
+        [TestCase(-1, false)]
+        [TestCase(1.125, false)]
+        public void ManualScoreMustStayWithinQuestionMax(decimal score, bool valid)
+        {
+            Assert.That(ExamPracticeRules.ValidateManualScore(score, 3m) == null, Is.EqualTo(valid));
+        }
+
+        [Test]
+        public void OnlyRealPngFilesAreAccepted()
+        {
+            var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D };
+            Assert.That(ExamPracticeRules.IsPng(png), Is.True);
+            Assert.That(ExamPracticeRules.IsPng(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0, 0 }), Is.False);
+            Assert.That(ExamPracticeRules.IsPng(png.Concat(new byte[ExamPracticeRules.MaxImageBytes]).ToArray()), Is.False);
+            Assert.That(ExamPracticeRules.IsPng(null), Is.False);
+        }
+
+        [TestCase(WorkspaceAppType.GoogleDocs, CloudNativeDocType.Document)]
+        [TestCase(WorkspaceAppType.GoogleSheets, CloudNativeDocType.Spreadsheet)]
+        [TestCase(WorkspaceAppType.GoogleSlides, CloudNativeDocType.Presentation)]
+        public void ExamPracticeCreatesTheMatchingGoogleFileType(WorkspaceAppType app, CloudNativeDocType expected)
+        {
+            Assert.That(ExamPracticeRules.DocTypeFor(app), Is.EqualTo(expected));
+        }
+
+        private static ExamAttempt MixedAttempt()
+        {
+            var answers = new List<ExamAttemptAnswer>
+            {
+                new ExamAttemptAnswer
+                {
+                    QuestionId = 1, Question = new Question { Id = 1, QuestionType = QuestionType.SingleChoice },
+                    MaxScoreAtStart = 7m, EarnedScore = 7m, IsCorrect = true
+                },
+                new ExamAttemptAnswer
+                {
+                    QuestionId = 2, Question = new Question { Id = 2, QuestionType = QuestionType.CloudPractice },
+                    MaxScoreAtStart = 3m, RequiresManualGrading = true
+                }
+            };
+            return new ExamAttempt { Exam = new Exam(), Answers = answers, TotalScore = 7m };
+        }
+    }
+}
