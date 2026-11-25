@@ -182,6 +182,33 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void ScoresAreRoundedToStoredPrecisionBeforeTheSevenThreeCheck()
+        {
+            var picked = new[] { 2.333m, 2.333m, 2.334m }
+                .Select(score => (QuestionType.SingleChoice, ExamPracticeRules.EffectiveScore(score)))
+                .Concat(new[] { (QuestionType.CloudPractice, 3m) });
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, null), Does.Contain("6.99 điểm tự chấm"));
+        }
+
+        [Test]
+        public void CutoffIsSubmissionTimeButNeverAfterDeadline()
+        {
+            var expires = new DateTime(2026, 11, 25, 9, 0, 0);
+            Assert.That(ExamPracticeRules.SubmissionCutoff(expires.AddMinutes(-10), expires), Is.EqualTo(expires.AddMinutes(-10)));
+            Assert.That(ExamPracticeRules.SubmissionCutoff(null, expires), Is.EqualTo(expires.AddSeconds(30)));
+            Assert.That(ExamPracticeRules.SubmissionCutoff(expires.AddHours(2), expires), Is.EqualTo(expires.AddSeconds(30)));
+        }
+
+        [Test]
+        public void DriveEditsAfterTheCutoffAreFlaggedForTheTeacher()
+        {
+            var cutoff = new DateTime(2026, 11, 25, 9, 0, 0, DateTimeKind.Local);
+            Assert.That(ExamPracticeRules.LateEditError(cutoff.AddSeconds(20).ToUniversalTime(), cutoff), Is.Null);
+            Assert.That(ExamPracticeRules.LateEditError(cutoff.AddMinutes(5).ToUniversalTime(), cutoff), Does.Contain("sau giờ nộp"));
+            Assert.That(ExamPracticeRules.LateEditError(null, cutoff), Is.Not.Null);
+        }
+
+        [Test]
         public void OnlyRealPngFilesAreAccepted()
         {
             var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D };

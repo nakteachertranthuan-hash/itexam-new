@@ -26,7 +26,7 @@ namespace itexam_v2.Services.Exams
 
         internal static decimal EffectiveScore(decimal requestedScore)
         {
-            return requestedScore > 0 ? requestedScore : 1.0m;
+            return requestedScore > 0 ? Math.Round(requestedScore, 2, MidpointRounding.AwayFromZero) : 1.0m;
         }
 
         /// <summary>
