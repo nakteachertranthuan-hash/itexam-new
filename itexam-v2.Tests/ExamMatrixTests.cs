@@ -82,6 +82,24 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void RetainedMatrixCountsUseTheCurrentQuestionTypes()
+        {
+            const string matrix = "{\"1\":1}";
+            var loadedQuestion = new Question { Id = 1, IsActive = true, QuestionType = QuestionType.SingleChoice };
+            var currentQuestions = new[]
+            {
+                new Question { Id = 1, IsActive = true, QuestionType = QuestionType.TrueFalseCluster },
+                new Question { Id = 2, IsActive = false, QuestionType = QuestionType.SingleChoice },
+                new Question { Id = 3, IsActive = true, QuestionType = QuestionType.SingleChoice }
+            }.AsQueryable();
+            var currentTypes = TeacherExamManageService.ActiveQuestionTypes(currentQuestions, new List<int> { 1, 2 });
+
+            Assert.That(ExamQuestionMatrix.GetEffectiveCount(matrix, 2, new[] { loadedQuestion.QuestionType }), Is.EqualTo(1));
+            Assert.That(currentTypes, Is.EqualTo(new[] { QuestionType.TrueFalseCluster }));
+            Assert.That(ExamQuestionMatrix.GetEffectiveCount(matrix, 2, currentTypes), Is.Zero);
+        }
+
+        [Test]
         public void AttemptTotalsUseOnlyTheDrawnQuestions()
         {
             var exam = new Exam { QuestionMatrixJson = "{\"1\":2,\"3\":1}" };

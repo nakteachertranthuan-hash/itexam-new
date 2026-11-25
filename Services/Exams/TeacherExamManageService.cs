@@ -396,42 +396,49 @@ namespace itexam_v2.Services.Exams
             Question entity;
             if (model.Id.HasValue && model.Id.Value > 0)
             {
-                entity = await ManagedQuestions(currentUser).FirstOrDefaultAsync(q => q.Id == model.Id.Value && q.IsActive);
-                if (entity == null)
+                using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
                 {
-                    return model_Result<int>.Fail("Không tìm thấy câu hỏi cần cập nhật.");
-                }
+                    entity = await ManagedQuestions(currentUser).FirstOrDefaultAsync(q => q.Id == model.Id.Value && q.IsActive);
+                    if (entity == null)
+                    {
+                        return model_Result<int>.Fail("Không tìm thấy câu hỏi cần cập nhật.");
+                    }
 
-                if (!_accessScope.CanModifyTeachingMaterial(currentUser, entity.SchoolId, entity.SubjectId))
-                {
-                    return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa câu hỏi thuộc trường hoặc môn học khác.");
-                }
+                    if (!_accessScope.CanModifyTeachingMaterial(currentUser, entity.SchoolId, entity.SubjectId))
+                    {
+                        return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa câu hỏi thuộc trường hoặc môn học khác.");
+                    }
 
-                if (entity.QuestionType != model.QuestionType)
-                {
-                    var oldType = entity.QuestionType;
-                    var matrixPools = await _db.ExamQuestions
-                        .Where(eq => eq.QuestionId == entity.Id && eq.Exam.QuestionMatrixJson != null)
-                        .Select(eq => new
-                        {
-                            eq.Exam.QuestionMatrixJson,
-                            Available = eq.Exam.ExamQuestions.Count(item => item.Question.IsActive &&
-                                item.Question.QuestionType == oldType)
-                        }).ToListAsync();
-                    if (matrixPools.Any(pool => ExamQuestionMatrix.LosingQuestionBreaksQuota(
-                        pool.QuestionMatrixJson, oldType, pool.Available)))
-                        return model_Result<int>.Fail("Đổi loại câu hỏi sẽ làm thiếu câu trong ma trận. Hãy cập nhật ma trận của đề trước.");
-                }
+                    if (entity.QuestionType != model.QuestionType)
+                    {
+                        var oldType = entity.QuestionType;
+                        var matrixPools = await _db.ExamQuestions
+                            .Where(eq => eq.QuestionId == entity.Id && eq.Exam.QuestionMatrixJson != null)
+                            .Select(eq => new
+                            {
+                                eq.Exam.QuestionMatrixJson,
+                                Available = eq.Exam.ExamQuestions.Count(item => item.Question.IsActive &&
+                                    item.Question.QuestionType == oldType)
+                            }).ToListAsync();
+                        if (matrixPools.Any(pool => ExamQuestionMatrix.LosingQuestionBreaksQuota(
+                            pool.QuestionMatrixJson, oldType, pool.Available)))
+                            return model_Result<int>.Fail("Đổi loại câu hỏi sẽ làm thiếu câu trong ma trận. Hãy cập nhật ma trận của đề trước.");
+                    }
 
-                entity.Grade = model.Grade;
-                entity.QuestionType = model.QuestionType;
-                entity.Difficulty = model.Difficulty;
-                entity.ScoringRule = model.ScoringRule;
-                entity.ContentHtml = model.ContentHtml.Trim();
-                entity.OptionsJson = model.OptionsJson.Trim();
-                entity.AnswerKeyJson = model.AnswerKeyJson.Trim();
-                entity.ExplanationHtml = model.ExplanationHtml?.Trim();
-                entity.UpdatedAt = DateTime.Now;
+                    entity.Grade = model.Grade;
+                    entity.QuestionType = model.QuestionType;
+                    entity.Difficulty = model.Difficulty;
+                    entity.ScoringRule = model.ScoringRule;
+                    entity.ContentHtml = model.ContentHtml.Trim();
+                    entity.OptionsJson = model.OptionsJson.Trim();
+                    entity.AnswerKeyJson = model.AnswerKeyJson.Trim();
+                    entity.ExplanationHtml = model.ExplanationHtml?.Trim();
+                    entity.UpdatedAt = DateTime.Now;
+
+                    await _db.SaveChangesAsync();
+                    transaction.Commit();
+                    return model_Result<int>.Success(entity.Id, "Lưu câu hỏi vào ngân hàng thành công!");
+                }
             }
             else
             {
@@ -518,44 +525,44 @@ namespace itexam_v2.Services.Exams
                 new Dictionary<int, ExamQuestion>();
             var newIds = NewExamQuestionIds(pickedIds, existingLinks.Keys);
 
-            var validQuestionQuery = QuestionsForExamSchool(_db.Questions.AsNoTracking(), targetSchoolId)
-                .Where(q => newIds.Contains(q.Id) && q.IsActive);
-            if (currentUser.IsTeacher)
-            {
-                int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
-                validQuestionQuery = validQuestionQuery.Where(q => q.SubjectId == subjectId);
-            }
-
-            var validQuestions = await validQuestionQuery.Select(q => new { q.Id, q.QuestionType }).ToListAsync();
-            var invalidIds = newIds.Except(validQuestions.Select(q => q.Id)).ToList();
-            if (invalidIds.Count > 0)
-            {
-                return model_Result<int>.Fail("Các câu hỏi sau không khả dụng hoặc ngoài phạm vi trường/môn học: #" +
-                    string.Join(", #", invalidIds) + ".");
-            }
-
             if (!ExamQuestionMatrix.TryParse(model.QuestionMatrixJson, out var matrix))
                 return model_Result<int>.Fail("Ma trận phải có ít nhất một câu hỏi và số câu của mỗi loại phải là số nguyên không âm.");
 
-            string normalizedMatrix = null;
-            if (matrix != null)
-            {
-                var retainedTypes = pickedIds.Where(id => existingLinks.ContainsKey(id) && existingLinks[id].Question.IsActive)
-                    .Select(id => existingLinks[id].Question.QuestionType);
-                var pool = validQuestions.Select(q => q.QuestionType).Concat(retainedTypes).ToLookup(type => type);
-                foreach (var entry in matrix)
-                {
-                    int available = pool[entry.Key].Count();
-                    if (entry.Value > available)
-                        return model_Result<int>.Fail($"Loại \"{GetQuestionTypeFriendlyName(entry.Key)}\" chỉ có {available} câu trong kho đề.");
-                }
-                normalizedMatrix = ExamQuestionMatrix.Serialize(matrix);
-            }
-
-            using (var transaction = _db.Database.BeginTransaction())
+            using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
             {
                 try
                 {
+                    var validQuestionQuery = QuestionsForExamSchool(_db.Questions.AsNoTracking(), targetSchoolId)
+                        .Where(q => newIds.Contains(q.Id) && q.IsActive);
+                    if (currentUser.IsTeacher)
+                    {
+                        int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
+                        validQuestionQuery = validQuestionQuery.Where(q => q.SubjectId == subjectId);
+                    }
+
+                    var validQuestions = await validQuestionQuery.Select(q => new { q.Id, q.QuestionType }).ToListAsync();
+                    var invalidIds = newIds.Except(validQuestions.Select(q => q.Id)).ToList();
+                    if (invalidIds.Count > 0)
+                    {
+                        return model_Result<int>.Fail("Các câu hỏi sau không khả dụng hoặc ngoài phạm vi trường/môn học: #" +
+                            string.Join(", #", invalidIds) + ".");
+                    }
+
+                    string normalizedMatrix = null;
+                    if (matrix != null)
+                    {
+                        var retainedIds = pickedIds.Intersect(existingLinks.Keys).ToList();
+                        var retainedTypes = await ActiveQuestionTypes(_db.Questions.AsNoTracking(), retainedIds).ToListAsync();
+                        var pool = validQuestions.Select(q => q.QuestionType).Concat(retainedTypes).ToLookup(type => type);
+                        foreach (var entry in matrix)
+                        {
+                            int available = pool[entry.Key].Count();
+                            if (entry.Value > available)
+                                return model_Result<int>.Fail($"Loại \"{GetQuestionTypeFriendlyName(entry.Key)}\" chỉ có {available} câu trong kho đề.");
+                        }
+                        normalizedMatrix = ExamQuestionMatrix.Serialize(matrix);
+                    }
+
                     if (examEntity != null)
                     {
                         var currentSchool = await _db.Database.SqlQuery<int?>(
@@ -633,6 +640,11 @@ namespace itexam_v2.Services.Exams
         internal static List<int> NewExamQuestionIds(IEnumerable<int> pickedIds, IEnumerable<int> savedIds)
         {
             return pickedIds.Except(savedIds).ToList();
+        }
+
+        internal static IQueryable<QuestionType> ActiveQuestionTypes(IQueryable<Question> questions, List<int> ids)
+        {
+            return questions.Where(q => ids.Contains(q.Id) && q.IsActive).Select(q => q.QuestionType);
         }
 
         internal static bool CanReplaceExamPool(UserSessionModel currentUser, IEnumerable<ExamQuestion> examQuestions)
