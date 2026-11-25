@@ -63,5 +63,11 @@ namespace itexam_v2.Services.Exams
             return activeTypes.GroupBy(type => type)
                 .Sum(group => counts.TryGetValue(group.Key, out int count) ? System.Math.Min(count, group.Count()) : 0);
         }
+
+        internal static bool LosingQuestionBreaksQuota(string json, QuestionType oldType, int availableOfOldType)
+        {
+            return TryParse(json, out var counts) && counts != null &&
+                counts.TryGetValue(oldType, out int quota) && quota > 0 && availableOfOldType <= quota;
+        }
     }
 }

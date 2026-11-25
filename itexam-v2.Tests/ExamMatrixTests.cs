@@ -69,6 +69,16 @@ namespace ItExam.Tests
             Assert.That(ExamQuestionMatrix.GetEffectiveCount(null, pool.Count, new QuestionType[0]), Is.EqualTo(5));
         }
 
+        [TestCase("{\"1\":2,\"3\":1}", 2, true)]
+        [TestCase("{\"1\":2,\"3\":1}", 3, false)]
+        [TestCase("{\"1\":0,\"3\":1}", 1, false)]
+        [TestCase(null, 1, false)]
+        public void RetypingAQuestionCannotLeaveItsExistingMatrixShort(string matrix, int available, bool blocked)
+        {
+            Assert.That(ExamQuestionMatrix.LosingQuestionBreaksQuota(matrix, QuestionType.SingleChoice, available),
+                Is.EqualTo(blocked));
+        }
+
         [Test]
         public void AttemptTotalsUseOnlyTheDrawnQuestions()
         {

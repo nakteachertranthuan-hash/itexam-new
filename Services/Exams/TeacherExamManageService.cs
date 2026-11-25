@@ -159,6 +159,22 @@ namespace itexam_v2.Services.Exams
                     return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa câu hỏi thuộc trường hoặc môn học khác.");
                 }
 
+                if (entity.QuestionType != model.QuestionType)
+                {
+                    var oldType = entity.QuestionType;
+                    var matrixPools = await _db.ExamQuestions
+                        .Where(eq => eq.QuestionId == entity.Id && eq.Exam.QuestionMatrixJson != null)
+                        .Select(eq => new
+                        {
+                            eq.Exam.QuestionMatrixJson,
+                            Available = eq.Exam.ExamQuestions.Count(item => item.Question.IsActive &&
+                                item.Question.QuestionType == oldType)
+                        }).ToListAsync();
+                    if (matrixPools.Any(pool => ExamQuestionMatrix.LosingQuestionBreaksQuota(
+                        pool.QuestionMatrixJson, oldType, pool.Available)))
+                        return model_Result<int>.Fail("Đổi loại câu hỏi sẽ làm thiếu câu trong ma trận. Hãy cập nhật ma trận của đề trước.");
+                }
+
                 entity.Grade = model.Grade;
                 entity.QuestionType = model.QuestionType;
                 entity.Difficulty = model.Difficulty;
