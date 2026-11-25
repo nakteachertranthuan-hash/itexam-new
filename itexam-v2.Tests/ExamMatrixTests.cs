@@ -1,0 +1,109 @@
+using System.Collections.Generic;
+using System.Linq;
+using itexam_v2.Common.Enums;
+using itexam_v2.Models.Entities;
+using itexam_v2.Models.Exams;
+using itexam_v2.Services.Exams;
+using NUnit.Framework;
+
+namespace ItExam.Tests
+{
+    [TestFixture]
+    public class ExamMatrixTests
+    {
+        [TestCase("{}")]
+        [TestCase("[]")]
+        [TestCase("null")]
+        [TestCase("{\"1\":0}")]
+        [TestCase("{\"1\":-1}")]
+        [TestCase("{\"1\":1.5}")]
+        [TestCase("{\"1\":\"1\"}")]
+        [TestCase("{\"1\":2147483648}")]
+        [TestCase("{\"6\":2}")]
+        [TestCase("{\"1\":1,\"1\":2}")]
+        public void InvalidMatricesAreRejected(string json)
+        {
+            Assert.That(ExamQuestionMatrix.TryParse(json, out _), Is.False);
+        }
+
+        [Test]
+        public void ZeroCountSurvivesNormalizationAndReopen()
+        {
+            Assert.That(ExamQuestionMatrix.TryParse("{\"3\":1,\"1\":2,\"2\":0}", out var counts), Is.True);
+            var saved = ExamQuestionMatrix.Serialize(counts);
+            Assert.That(saved, Is.EqualTo("{\"1\":2,\"2\":0,\"3\":1}"));
+            Assert.That(ExamQuestionMatrix.TryParse(saved, out var reopened), Is.True);
+            Assert.That(reopened[QuestionType.MultipleChoice], Is.Zero);
+        }
+
+        [Test]
+        public void DrawUsesFixedTypeOrderAndDoesNotRepeatQuestions()
+        {
+            var exam = new Exam { QuestionMatrixJson = "{\"3\":1,\"1\":2,\"2\":0}", ShuffleQuestions = false };
+            var draw = ExamWorkflowService.BuildAttemptQuestionList(exam, Pool());
+            Assert.That(draw.Select(pick => pick.Question.QuestionType), Is.EqualTo(new[]
+            {
+                QuestionType.SingleChoice, QuestionType.SingleChoice, QuestionType.TrueFalseCluster
+            }));
+            Assert.That(draw.Select(pick => pick.QuestionId).Distinct().Count(), Is.EqualTo(3));
+        }
+
+        [Test]
+        public void NoMatrixPreservesLegacyPoolOrderWhenShuffleIsDisabled()
+        {
+            var pool = Pool();
+            Assert.That(ExamWorkflowService.BuildAttemptQuestionList(new Exam { ShuffleQuestions = false }, pool),
+                Is.EqualTo(pool));
+        }
+
+        [Test]
+        public void EffectiveDrawDoesNotExceedAvailableQuestionsPerType()
+        {
+            const string json = "{\"1\":2,\"2\":0,\"3\":1}";
+            var pool = Pool();
+            Assert.That(ExamQuestionMatrix.GetEffectiveCount(json, pool.Count, pool.Select(pick => pick.Question.QuestionType)),
+                Is.EqualTo(3));
+            var available = pool.Take(3).ToList();
+            Assert.That(ExamQuestionMatrix.GetEffectiveCount(json, pool.Count, available.Select(pick => pick.Question.QuestionType)),
+                Is.EqualTo(2));
+            Assert.That(ExamQuestionMatrix.GetEffectiveCount(null, pool.Count, new QuestionType[0]), Is.EqualTo(5));
+        }
+
+        [Test]
+        public void AttemptTotalsUseOnlyTheDrawnQuestions()
+        {
+            var exam = new Exam { QuestionMatrixJson = "{\"1\":2,\"3\":1}" };
+            var draw = ExamWorkflowService.BuildAttemptQuestionList(exam, Pool());
+            var result = new ExamAttemptResultViewModel();
+            foreach (var pick in draw)
+            {
+                result.QuestionReviews.Add(new ExamQuestionReviewViewModel
+                {
+                    MaxScore = pick.Score,
+                    IsCorrect = pick.Question.QuestionType == QuestionType.TrueFalseCluster
+                });
+            }
+
+            ExamWorkflowService.SetAttemptTotals(result);
+
+            Assert.That(result.TotalQuestions, Is.EqualTo(3));
+            Assert.That(result.MaxPossibleScore, Is.EqualTo(2.0m));
+            Assert.That(result.FullyCorrectCount, Is.EqualTo(1));
+        }
+
+        private static List<ExamQuestion> Pool()
+        {
+            var types = new[]
+            {
+                QuestionType.TrueFalseCluster, QuestionType.SingleChoice, QuestionType.MultipleChoice,
+                QuestionType.SingleChoice, QuestionType.SingleChoice
+            };
+            return types.Select((type, index) => new ExamQuestion
+            {
+                QuestionId = index + 1,
+                Question = new Question { QuestionType = type },
+                Score = type == QuestionType.SingleChoice ? 0.5m : 1.0m
+            }).ToList();
+        }
+    }
+}

@@ -423,14 +423,19 @@ namespace itexam_v2.Services.Exams
                 });
             }
 
-            resultVm.TotalQuestions = resultVm.QuestionReviews.Count;
-            resultVm.FullyCorrectCount = resultVm.QuestionReviews.Count(r => r.IsCorrect);
-            resultVm.MaxPossibleScore = resultVm.QuestionReviews.Sum(r => r.MaxScore);
+            SetAttemptTotals(resultVm);
 
             return model_Result<ExamAttemptResultViewModel>.Success(resultVm);
         }
 
         #region --- Các hàm xử lý nội bộ ---
+
+        internal static void SetAttemptTotals(ExamAttemptResultViewModel result)
+        {
+            result.TotalQuestions = result.QuestionReviews.Count;
+            result.FullyCorrectCount = result.QuestionReviews.Count(r => r.IsCorrect);
+            result.MaxPossibleScore = result.QuestionReviews.Sum(r => r.MaxScore);
+        }
 
         private async Task GradeAndFinalizeAttemptInternalAsync(
             ExamAttempt attempt,
@@ -522,7 +527,7 @@ namespace itexam_v2.Services.Exams
             return paper;
         }
 
-        private static List<ExamQuestion> BuildAttemptQuestionList(Exam exam, IList<ExamQuestion> activeQuestions)
+        internal static List<ExamQuestion> BuildAttemptQuestionList(Exam exam, IList<ExamQuestion> activeQuestions)
         {
             if (!ExamQuestionMatrix.TryParse(exam.QuestionMatrixJson, out var counts) || counts == null)
             {

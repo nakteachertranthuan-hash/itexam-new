@@ -65,11 +65,27 @@ namespace itexam_v2.Services.Admin
             return requestedSchoolId;
         }
 
-        private static bool CanManageSchool(UserSessionModel currentUser, int targetSchoolId)
+        internal static bool CanManageSchool(UserSessionModel currentUser, int? targetSchoolId)
         {
             if (currentUser == null || !currentUser.IsAdmin) return false;
             if (!currentUser.SchoolId.HasValue) return true; // SuperAdmin
             return currentUser.SchoolId.Value == targetSchoolId;
+        }
+
+        internal static bool CanDeleteUser(UserSessionModel currentUser, AppUser user)
+        {
+            return user != null && CanManageSchool(currentUser, user.SchoolId) && currentUser.UserId != user.Id &&
+                (user.Role == UserRole.Student || user.Role == UserRole.Teacher);
+        }
+
+        internal static model_Result<bool> GetProtectedDeletionFailure(bool hasProtectedRecords, bool isActive, string reason)
+        {
+            return hasProtectedRecords ? model_Result<bool>.Fail(reason, isActive) : null;
+        }
+
+        internal static bool IsActiveAfterToggle(bool isActive, bool lockOnly)
+        {
+            return !lockOnly && !isActive;
         }
 
         public async Task<model_Result<AdminManageIndexViewModel>> GetIndexInitDataAsync(UserSessionModel currentUser)
@@ -405,7 +421,7 @@ namespace itexam_v2.Services.Admin
                 return model_Result<bool>.Fail("Bạn không có quyền thao tác trên lớp học của trường khác.");
             }
 
-            cls.IsActive = !lockOnly && !cls.IsActive;
+            cls.IsActive = IsActiveAfterToggle(cls.IsActive, lockOnly);
             await _db.SaveChangesAsync();
 
             string msg = cls.IsActive
@@ -425,8 +441,10 @@ namespace itexam_v2.Services.Admin
                 if (cls == null || !CanManageSchool(currentUser, cls.SchoolId))
                     return model_Result<bool>.Fail("Không tìm thấy lớp học hoặc bạn không có quyền xóa lớp này.");
 
-                if (await _db.Users.AnyAsync(u => u.ClassId == classId))
-                    return model_Result<bool>.Fail("Không thể xóa lớp vì vẫn còn học sinh gắn với lớp.", cls.IsActive);
+                var protectedFailure = GetProtectedDeletionFailure(await _db.Users.AnyAsync(u => u.ClassId == classId),
+                    cls.IsActive, "Không thể xóa lớp vì vẫn còn học sinh gắn với lớp.");
+                if (protectedFailure != null)
+                    return protectedFailure;
 
                 var assignments = await _db.TeacherClassAssignments.Where(a => a.ClassId == classId).ToListAsync();
                 _db.TeacherClassAssignments.RemoveRange(assignments);
@@ -677,7 +695,7 @@ namespace itexam_v2.Services.Admin
                 return model_Result<bool>.Fail("Bạn không có quyền thao tác trên tài khoản này.");
             }
 
-            user.IsActive = !lockOnly && !user.IsActive;
+            user.IsActive = IsActiveAfterToggle(user.IsActive, lockOnly);
             user.SecurityStamp = Guid.NewGuid().ToString("N"); // Đá văng phiên cũ ngay lập tức
             user.UpdatedAt = DateTime.Now;
             await _db.SaveChangesAsync();
@@ -696,26 +714,28 @@ namespace itexam_v2.Services.Admin
             using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
             {
                 var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId);
-                if (user == null || (user.Role != UserRole.Student && user.Role != UserRole.Teacher) ||
-                    (currentUser.SchoolId.HasValue && user.SchoolId != currentUser.SchoolId))
+                if (!CanDeleteUser(currentUser, user))
                     return model_Result<bool>.Fail("Không tìm thấy tài khoản hoặc bạn không có quyền xóa tài khoản này.");
 
-                if (user.Role == UserRole.Student &&
-                    (await _db.ExamAttempts.AnyAsync(a => a.StudentId == userId) ||
-                     await _db.StudentPractices.AnyAsync(p => p.StudentId == userId) ||
-                     await _db.StudentLessons.AnyAsync(l => l.StudentId == userId)))
-                    return model_Result<bool>.Fail("Không thể xóa học sinh vì đã có bài thi, bài thực hành hoặc tiến độ học.", user.IsActive);
+                var protectedFailure = user.Role == UserRole.Student
+                    ? GetProtectedDeletionFailure(await _db.ExamAttempts.AnyAsync(a => a.StudentId == userId) ||
+                        await _db.StudentPractices.AnyAsync(p => p.StudentId == userId) ||
+                        await _db.StudentLessons.AnyAsync(l => l.StudentId == userId),
+                        user.IsActive, "Không thể xóa học sinh vì đã có bài thi, bài thực hành hoặc tiến độ học.")
+                    : GetProtectedDeletionFailure(await _db.Questions.AnyAsync(q => q.CreatedByUserId == userId) ||
+                        await _db.Exams.AnyAsync(e => e.CreatedByUserId == userId) ||
+                        await _db.Lessons.AnyAsync(l => l.CreatedByUserId == userId) ||
+                        await _db.PracticeTopics.AnyAsync(t => t.CreatedByUserId == userId) ||
+                        await _db.StudentPractices.AnyAsync(p => p.GradedByUserId == userId),
+                        user.IsActive, "Không thể xóa giáo viên vì đã tạo học liệu hoặc chấm bài.");
+                if (protectedFailure != null)
+                    return protectedFailure;
 
-                if (user.Role == UserRole.Teacher &&
-                    (await _db.Questions.AnyAsync(q => q.CreatedByUserId == userId) ||
-                     await _db.Exams.AnyAsync(e => e.CreatedByUserId == userId) ||
-                     await _db.Lessons.AnyAsync(l => l.CreatedByUserId == userId) ||
-                     await _db.PracticeTopics.AnyAsync(t => t.CreatedByUserId == userId) ||
-                     await _db.StudentPractices.AnyAsync(p => p.GradedByUserId == userId)))
-                    return model_Result<bool>.Fail("Không thể xóa giáo viên vì đã tạo học liệu hoặc chấm bài.", user.IsActive);
-
-                if (await _db.TeacherClassAssignments.AnyAsync(a => a.AssignedByUserId == userId && a.TeacherId != userId))
-                    return model_Result<bool>.Fail("Không thể xóa tài khoản vì đã phân công giáo viên.", user.IsActive);
+                protectedFailure = GetProtectedDeletionFailure(
+                    await _db.TeacherClassAssignments.AnyAsync(a => a.AssignedByUserId == userId && a.TeacherId != userId),
+                    user.IsActive, "Không thể xóa tài khoản vì đã phân công giáo viên.");
+                if (protectedFailure != null)
+                    return protectedFailure;
 
                 var logins = await _db.UserLogins.Where(l => l.UserId == userId).ToListAsync();
                 var assignments = await _db.TeacherClassAssignments.Where(a => a.TeacherId == userId).ToListAsync();
