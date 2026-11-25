@@ -10,8 +10,8 @@
         durationTaken = TimeSpan.Zero;
     }
 
-    int partialCount = Model.QuestionReviews.Count(q => !q.IsCorrect && q.EarnedScore > 0);
-    int wrongCount = Model.QuestionReviews.Count(q => !q.IsCorrect && q.EarnedScore == 0);
+    int partialCount = Model.QuestionReviews.Count(q => !q.IsPendingManualGrade && !q.IsCorrect && q.EarnedScore > 0);
+    int wrongCount = Model.QuestionReviews.Count(q => !q.IsPendingManualGrade && !q.IsCorrect && q.EarnedScore == 0);
 
     // Kiểm tra vai trò người đang xem để hiển thị đúng nút điều hướng
     var currentUser = new SessionHelper().GetCurrentSession();
@@ -120,10 +120,14 @@
                     <div class="col-md-5">
                         <div class="p-3 bg-light rounded-3 border d-flex justify-content-around align-items-center text-center">
                             <div>
-                                <div class="text-muted small fw-semibold">TỔNG ĐIỂM ĐẠT ĐƯỢC</div>
-                                <div class="display-5 fw-bold text-primary">
+                                <div class="text-muted small fw-semibold">@(Model.IsProvisional ? "ĐIỂM TẠM TÍNH" : "TỔNG ĐIỂM ĐẠT ĐƯỢC")</div>
+                                <div class="display-5 fw-bold text-primary" id="result-total-score">
                                     @Model.TotalScore.ToString("0.##") <span class="fs-5 text-muted">/ @(Model.MaxPossibleScore?.ToString("0.##") ?? "—")</span>
                                 </div>
+                                @if (Model.IsProvisional)
+                                {
+                                    <div class="small text-secondary fw-semibold">Phần thực hành (@Model.PendingManualMaxScore.ToString("0.##") điểm) chờ giáo viên chấm</div>
+                                }
                             </div>
                             <div class="vr"></div>
                             <div class="text-start small">
@@ -151,9 +155,9 @@
             <div class="col-lg-9">
                 @foreach (var item in Model.QuestionReviews)
                 {
-                    string statusFilter = item.IsCorrect ? "correct" : (item.EarnedScore > 0 ? "partial" : "wrong");
-                    string badgeColor = item.IsCorrect ? "bg-success" : (item.EarnedScore > 0 ? "bg-warning text-dark" : "bg-danger");
-                    string statusLabel = item.IsCorrect ? "Đúng hoàn toàn" : (item.EarnedScore > 0 ? "Đúng một phần" : "Chưa chính xác");
+                    string statusFilter = item.IsPendingManualGrade ? "pending" : item.IsCorrect ? "correct" : (item.EarnedScore > 0 ? "partial" : "wrong");
+                    string badgeColor = item.IsPendingManualGrade ? "bg-secondary" : item.IsCorrect ? "bg-success" : (item.EarnedScore > 0 ? "bg-warning text-dark" : "bg-danger");
+                    string statusLabel = item.IsPendingManualGrade ? "Chờ giáo viên chấm" : item.RequiresManualGrading ? "Giáo viên đã chấm" : item.IsCorrect ? "Đúng hoàn toàn" : (item.EarnedScore > 0 ? "Đúng một phần" : "Chưa chính xác");
 
                     <div class="card border-0 shadow-sm mb-4 review-question-card"
                          id="review-card-@item.QuestionId"
@@ -178,6 +182,63 @@
 
                             <!-- Vùng hiển thị đối chiếu Đáp án của Học sinh và Đáp án đúng -->
                             <div class="review-interactive-area" id="review-area-@item.QuestionId"></div>
+
+                            @if (item.QuestionType == QuestionType.CloudPractice)
+                            {
+                                var artifact = item.Artifact;
+                                string artifactUrl = Url.Action("PracticeArtifact", "Exam", new { attemptId = Model.AttemptId, questionId = item.QuestionId });
+                                <div class="practice-review mb-3">
+                                    @if (artifact != null && artifact.HasContent)
+                                    {
+                                        if (artifact.ContentType == "image/png")
+                                        {
+                                            <img src="@artifactUrl" alt="Sơ đồ học sinh nộp cho câu @item.DisplayOrder" class="img-fluid border rounded" />
+                                        }
+                                        else
+                                        {
+                                            <iframe src="@artifactUrl" title="Bài làm câu @item.DisplayOrder" class="w-100 border rounded" style="height:600px"></iframe>
+                                        }
+                                        <a href="@artifactUrl" target="_blank" rel="noopener" class="small d-inline-block mt-1">Mở bài làm trong tab mới</a>
+                                    }
+                                    else if (artifact != null && !string.IsNullOrWhiteSpace(artifact.CaptureError))
+                                    {
+                                        <div class="alert alert-warning small mb-0">Hệ thống chưa thu được bài làm (@artifact.CaptureError). Giáo viên cần xem xét trước khi chấm; điểm không bị tự động tính 0.</div>
+                                    }
+                                    else if (artifact != null && artifact.HasDriveFile)
+                                    {
+                                        <div class="alert alert-warning small mb-0">Bài làm đang được thu từ Google Drive. Tải lại trang sau ít phút.</div>
+                                    }
+                                    else
+                                    {
+                                        <div class="alert alert-secondary small mb-0">Học sinh chưa nộp bài làm cho câu này.</div>
+                                    }
+
+                                    @if (!string.IsNullOrWhiteSpace(item.TeacherFeedback))
+                                    {
+                                        <div class="small mt-2"><strong>Nhận xét của giáo viên:</strong> @item.TeacherFeedback</div>
+                                    }
+
+                                    @if (isTeacherOrAdmin)
+                                    {
+                                        <form class="practice-grade-form row g-2 align-items-end mt-2" data-question-id="@item.QuestionId">
+                                            <div class="col-sm-3">
+                                                <label class="form-label small fw-bold" for="grade-score-@item.QuestionId">Điểm (tối đa @(item.MaxScore?.ToString("0.##")))</label>
+                                                <input type="number" class="form-control form-control-sm" id="grade-score-@item.QuestionId" name="Score"
+                                                       min="0" max="@(item.MaxScore?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))" step="0.25" required
+                                                       value="@(item.IsManuallyGraded ? item.EarnedScore.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) : "")" />
+                                            </div>
+                                            <div class="col-sm-7">
+                                                <label class="form-label small fw-bold" for="grade-feedback-@item.QuestionId">Nhận xét</label>
+                                                <input type="text" class="form-control form-control-sm" id="grade-feedback-@item.QuestionId" name="TeacherFeedback"
+                                                       maxlength="2000" value="@item.TeacherFeedback" />
+                                            </div>
+                                            <div class="col-sm-2 d-grid">
+                                                <button type="submit" class="btn btn-sm btn-primary">@(item.IsManuallyGraded ? "Cập nhật điểm" : "Lưu điểm")</button>
+                                            </div>
+                                        </form>
+                                    }
+                                </div>
+                            }
 
                             <!-- Lời giải chi tiết của Giáo viên (nếu có) -->
                             @if (!string.IsNullOrWhiteSpace(item.ExplanationHtml))
@@ -221,6 +282,12 @@
                             <button type="button" class="btn btn-sm btn-outline-warning filter-btn" data-filter="partial">
                                 Câu đúng một phần (@partialCount)
                             </button>
+                            @if (Model.IsProvisional)
+                            {
+                                <button type="button" class="btn btn-sm btn-outline-secondary filter-btn" data-filter="pending">
+                                    Câu chờ chấm (@Model.PendingManualCount)
+                                </button>
+                            }
                             <button type="button" class="btn btn-sm btn-outline-danger filter-btn" data-filter="wrong">
                                 Câu sai / Chưa làm (@wrongCount)
                             </button>
@@ -231,7 +298,7 @@
                         <div class="d-flex flex-wrap gap-2 mb-4">
                             @foreach (var item in Model.QuestionReviews)
                             {
-                                string btnClass = item.IsCorrect
+                                string btnClass = item.IsPendingManualGrade ? "btn-secondary" : item.IsCorrect
                                     ? "btn-success"
                                     : (item.EarnedScore > 0 ? "btn-warning text-dark" : "btn-danger");
 
@@ -284,6 +351,32 @@
                 Object.keys(localStorage).filter(key => key === draftKey || key.startsWith(draftKey + ':'))
                     .forEach(key => localStorage.removeItem(key));
             } catch (e) { }
+        </script>
+    }
+    @if (isTeacherOrAdmin)
+    {
+        <form id="practice-grade-antiforgery" hidden>@Html.AntiForgeryToken()</form>
+        <script>
+            $('.practice-grade-form').on('submit', function (e) {
+                e.preventDefault();
+                const $form = $(this);
+                const $btn = $form.find('button[type="submit"]').prop('disabled', true);
+                $.post('@Url.Action("GradePracticeAnswer", "Exam")', {
+                    __RequestVerificationToken: $('#practice-grade-antiforgery input[name="__RequestVerificationToken"]').val(),
+                    AttemptId: @Model.AttemptId,
+                    QuestionId: $form.data('question-id'),
+                    Score: $form.find('[name="Score"]').val(),
+                    TeacherFeedback: $form.find('[name="TeacherFeedback"]').val()
+                }).done(function (res) {
+                    if (res && res.IsSuccess) {
+                        window.location.reload();
+                    } else {
+                        window.alert((res && res.Message) || 'Chưa lưu được điểm.');
+                    }
+                }).fail(function () {
+                    window.alert('Mất kết nối, chưa lưu được điểm.');
+                }).always(function () { $btn.prop('disabled', false); });
+            });
         </script>
     }
     <script>
