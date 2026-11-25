@@ -37,6 +37,7 @@ namespace itexam_v2.Tests
 
             Assert.That(scope.CanAccessTeachingMaterial(admin, schoolId, 7), Is.EqualTo(canRead));
             Assert.That(scope.CanModifyTeachingMaterial(admin, schoolId, 7), Is.EqualTo(canModify));
+            Assert.That(LessonService.CanEditLesson(admin, schoolId), Is.EqualTo(canModify));
         }
 
         [TestCase(OwnSchool)]
@@ -52,6 +53,7 @@ namespace itexam_v2.Tests
             Assert.That(await scope.CanAccessStudentAsync(admin, 100), Is.True);
             Assert.That(scope.CanAccessTeachingMaterial(admin, schoolId, 7), Is.True);
             Assert.That(scope.CanModifyTeachingMaterial(admin, schoolId, 7), Is.True);
+            Assert.That(LessonService.CanEditLesson(admin, schoolId), Is.True);
         }
 
         [Test]
