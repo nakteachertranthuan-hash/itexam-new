@@ -452,10 +452,14 @@ namespace itexam_v2.Services.CloudStorage
             var permissions = await ListPracticePermissionsAsync(drive, cloudFileId);
             var grants = permissions.Where(p => p.Role != "owner").ToList();
             if (permissions.Count != 2 || !IsOwnerOnly(permissions.Where(p => p.Role == "owner").ToList()) ||
-                grants.Count != 1 || grants[0].Id != id || grants[0].Type != "user" ||
-                (editable && !string.Equals(grants[0].EmailAddress, studentEmail, StringComparison.OrdinalIgnoreCase)))
+                grants.Count != 1 || grants[0].Id != id || grants[0].Type != "user")
             {
                 throw new InvalidOperationException("Quyền truy cập tệp thực hành không khớp với tài khoản Google của học sinh.");
+            }
+
+            if (editable && !string.Equals(grants[0].EmailAddress, studentEmail, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Hãy đăng nhập ITExam bằng tài khoản Google đã dùng để tạo bài thực hành này.");
             }
 
             await drive.Permissions.Update(new Permission { Role = editable ? "writer" : "reader" },

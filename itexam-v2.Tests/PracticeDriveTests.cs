@@ -51,6 +51,27 @@ namespace itexam_v2.Tests
             Assert.That(AccountOrchestratorService.GoogleLinksForUser(links, 4).Any(), Is.False);
         }
 
+        [Test]
+        public void MultipleLinksSelectOnlyTheGoogleIdentityUsedToSignIn()
+        {
+            var links = new[]
+            {
+                new UserLogin { UserId = 3, Provider = AuthProviderType.Google, ProviderKey = "first", ProviderEmail = "first@example.edu" },
+                new UserLogin { UserId = 3, Provider = AuthProviderType.Google, ProviderKey = "second", ProviderEmail = "second@example.edu" },
+                new UserLogin { UserId = 4, Provider = AuthProviderType.Google, ProviderKey = "other", ProviderEmail = "other@example.edu" }
+            }.AsQueryable();
+            var session = new UserSessionModel
+            {
+                UserId = 3, AuthProvider = AuthProviderType.Google, VerifiedGoogleSubject = "second",
+                VerifiedGoogleEmail = "second@example.edu"
+            };
+            var selected = PracticeWorkspaceService.GoogleLinkForCurrentSession(links, session).Single();
+            Assert.That(PracticeWorkspaceService.IsCurrentPracticeGoogleEmail(session, selected.ProviderEmail), Is.True);
+            Assert.That(selected.ProviderEmail, Is.EqualTo("second@example.edu"));
+            session.VerifiedGoogleSubject = "other";
+            Assert.That(PracticeWorkspaceService.GoogleLinkForCurrentSession(links, session), Is.Empty);
+        }
+
         [TestCase(null, CloudNativeDocType.Document, "document")]
         [TestCase("template", CloudNativeDocType.Spreadsheet, "spreadsheet")]
         public async Task CreatesOrCopiesPrivateWorkspaceForVerifiedStudentOnly(string templateId, CloudNativeDocType docType, string mimeSuffix)

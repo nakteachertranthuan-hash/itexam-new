@@ -6,8 +6,12 @@ linked Google account. The writer cannot change sharing; on pause, submission,
 grading, or class lock, ITExam changes that same grant to reader. Staff do not
 receive persistent Drive grants: the school-, subject- and class-authorized
 ITExam review page streams a PDF from Drive. Students can review their own
-submissions there as well and use the linked Google account to edit in a new
-Google tab if the embedded editor is blocked.
+submissions there as well. To edit, sign in to ITExam with the linked Google
+account, then open a new Google tab if the embedded editor is blocked. With
+multiple linked accounts, new files use the current Google sign-in. To resume
+an existing file, use the account it was shared with; contact an operator if
+that account is no longer available. ITExam refreshes the verified email
+against the stable Google identity at each Google sign-in.
 
 The template field accepts an ID of a native Docs/Sheets file of the right type,
 owned by the dedicated Drive account with no other permissions and with writer

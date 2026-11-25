@@ -83,14 +83,9 @@ namespace itexam_v2.Services.Practices
                     return model_Result<StudentPractice>.Fail("Tệp cũ chưa được chuyển sang chế độ riêng tư. Em vẫn có thể xem lại bài làm.");
                 }
 
-                var googleEmails = await _db.UserLogins.AsNoTracking()
-                    .Where(l => l.UserId == currentUser.UserId && l.Provider == AuthProviderType.Google &&
-                                l.ProviderEmail != null && l.ProviderEmail != "")
+                var studentEmail = await GoogleLinkForCurrentSession(_db.UserLogins.AsNoTracking(), currentUser)
                     .Select(l => l.ProviderEmail)
-                    .Distinct()
-                    .Take(2)
-                    .ToListAsync();
-                var studentEmail = googleEmails.Count == 1 ? googleEmails[0].Trim() : null;
+                    .FirstOrDefaultAsync();
                 if (!IsCurrentPracticeGoogleEmail(currentUser, studentEmail))
                 {
                     return model_Result<StudentPractice>.Fail("Hãy đăng nhập ITExam bằng tài khoản Google đã liên kết để mở bài thực hành.");
@@ -182,6 +177,17 @@ namespace itexam_v2.Services.Practices
                    !string.IsNullOrWhiteSpace(user.VerifiedGoogleSubject) &&
                    !string.IsNullOrWhiteSpace(storedEmail) &&
                    string.Equals(storedEmail, user.VerifiedGoogleEmail, StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static IQueryable<UserLogin> GoogleLinkForCurrentSession(IQueryable<UserLogin> links, UserSessionModel user)
+        {
+            if (user.AuthProvider != AuthProviderType.Google || string.IsNullOrWhiteSpace(user.VerifiedGoogleSubject))
+            {
+                return links.Where(l => false);
+            }
+
+            return AccountOrchestratorService.GoogleLinksForUser(links, user.UserId)
+                .Where(l => l.ProviderKey == user.VerifiedGoogleSubject);
         }
 
         private IQueryable<PracticeTopic> GetAccessibleTopicQuery(UserSessionModel currentUser)
