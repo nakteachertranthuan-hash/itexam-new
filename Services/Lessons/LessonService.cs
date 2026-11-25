@@ -263,7 +263,7 @@ namespace itexam_v2.Services.Lessons
                     return model_Result<int>.Fail("Không tìm thấy bài học cần chỉnh sửa.");
                 }
 
-                if (!AccessScopeService.CanSchoolAdminModifyMaterial(currentUser, entity.SchoolId))
+                if (!CanEditLesson(currentUser, entity.SchoolId))
                 {
                     return model_Result<int>.Fail("Bạn chỉ có thể chỉnh sửa bài giảng của trường mình.");
                 }
@@ -295,6 +295,12 @@ namespace itexam_v2.Services.Lessons
 
             await _db.SaveChangesAsync();
             return model_Result<int>.Success(entity.Id, "Lưu bài giảng thành công.");
+        }
+
+        internal static bool CanEditLesson(UserSessionModel currentUser, int? lessonSchoolId)
+        {
+            return AccessScopeService.CanSchoolAdminModifyMaterial(currentUser, lessonSchoolId) &&
+                (!currentUser.IsTeacher || !lessonSchoolId.HasValue || lessonSchoolId == currentUser.SchoolId);
         }
     }
 }

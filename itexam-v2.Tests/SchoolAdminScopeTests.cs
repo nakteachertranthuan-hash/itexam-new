@@ -6,6 +6,7 @@ using itexam_v2.Models.Entities;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Dashboard;
 using itexam_v2.Services.Exams;
+using itexam_v2.Services.Lessons;
 using NUnit.Framework;
 
 namespace itexam_v2.Tests
@@ -15,6 +16,16 @@ namespace itexam_v2.Tests
     {
         private const int OwnSchool = 1;
         private const int OtherSchool = 2;
+
+        [TestCase(OwnSchool, true)]
+        [TestCase(OtherSchool, false)]
+        [TestCase(null, true)]
+        public void TeacherCanOnlyEditSchoolOwnedLessonsFromTheirOwnSchool(int? schoolId, bool canEdit)
+        {
+            var teacher = new UserSessionModel { Role = UserRole.Teacher, SchoolId = OwnSchool };
+
+            Assert.That(LessonService.CanEditLesson(teacher, schoolId), Is.EqualTo(canEdit));
+        }
 
         [TestCase(OwnSchool, true, true)]
         [TestCase(OtherSchool, false, false)]
