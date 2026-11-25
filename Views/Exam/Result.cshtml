@@ -181,9 +181,7 @@
                             <script type="application/json" id="rev-key-@item.QuestionId">
                             @Html.Raw(item.AnswerKeyJson ?? "{}")
                             </script>
-                            <script type="application/json" id="rev-student-@item.QuestionId">
-                            @Html.Raw(string.IsNullOrWhiteSpace(item.StudentAnswerJson) ? "null" : item.StudentAnswerJson)
-                            </script>
+                            <div hidden id="rev-student-@item.QuestionId">@item.StudentAnswerJson</div>
                         </div>
                     </div>
                 }
