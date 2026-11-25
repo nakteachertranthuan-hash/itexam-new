@@ -105,7 +105,7 @@ namespace itexam_v2.Controllers
         public async Task<ActionResult> ExportExamResults(int examId)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
-            await _examService.FinalizeExpiredAttemptsAsync(currentUser);
+            await _examService.FinalizeExpiredAttemptsForExamAsync(examId, currentUser);
             var result = await _dashboardService.ExportExamResultsAsync(examId, currentUser);
             if (!result.IsSuccess)
             {
