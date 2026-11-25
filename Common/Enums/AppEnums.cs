@@ -112,7 +112,10 @@ namespace itexam_v2.Common.Enums
         Essay = 6,
 
         [Display(Name = "Bài thực hành đám mây (Google Docs, Sheets, Slides, DrawIO)")]
-        CloudPractice = 7
+        CloudPractice = 7,
+
+        [Display(Name = "Sắp xếp thứ tự (3-8 bước)")]
+        Ordering = 8
     }
 
     /// <summary>

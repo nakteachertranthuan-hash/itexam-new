@@ -302,7 +302,8 @@
                 MultipleChoice: 2,
                 TrueFalseCluster: 3,
                 FillInBlankDragDrop: 4,
-                Matching: 5
+                Matching: 5,
+                Ordering: 8
             };
 
             function parseJsonSafe(rawText) {
@@ -339,6 +340,9 @@
                             break;
                         case QuestionType.Matching:
                             renderMatchingReview(options, key, student, $area);
+                            break;
+                        case QuestionType.Ordering:
+                            renderOrderingReview(options, key, student, $area);
                             break;
                     }
                 });
@@ -505,6 +509,37 @@
                     $tr.append($('<td class="fw-medium"></td>').text((index + 1) + '. ' + lItem.content));
                     $tr.append($('<td></td>').text(rightTextLookup[pickedRightId] || '(Chưa ghép)'));
                     $tr.append($('<td class="fw-semibold text-success"></td>').text(rightTextLookup[correctRightId] || '—'));
+                    $tr.append($('<td class="text-center"></td>').html(
+                        isMatch
+                            ? '<span class="badge bg-success">Đúng</span>'
+                            : '<span class="badge bg-danger">Sai</span>'
+                    ));
+                    $tbody.append($tr);
+                });
+
+                $table.append($tbody);
+                $area.append($table);
+            }
+
+            // 8. Đối chiếu câu Sắp xếp thứ tự (so từng vị trí)
+            function renderOrderingReview(options, key, student, $area) {
+                const contentById = Object.create(null);
+                (options.items || []).forEach(function (item) { contentById[item.id] = item.content; });
+                const correctOrder = key.order || [];
+                const studentOrder = (student && Array.isArray(student.order)) ? student.order : [];
+
+                const $table = $('<table class="table table-bordered align-middle mb-0"></table>');
+                $table.append('<thead class="table-light"><tr><th class="text-center" style="width:80px;">Vị trí</th><th>Thứ tự của bạn</th><th>Thứ tự đúng</th><th class="text-center" style="width:90px;">Kết quả</th></tr></thead>');
+                const $tbody = $('<tbody></tbody>');
+
+                correctOrder.forEach(function (correctId, index) {
+                    const pickedId = studentOrder[index];
+                    const isMatch = !!pickedId && pickedId === correctId;
+
+                    const $tr = $('<tr></tr>');
+                    $tr.append($('<td class="text-center fw-bold"></td>').text(index + 1));
+                    $tr.append($('<td></td>').text(pickedId ? (contentById[pickedId] || '—') : '(Chưa sắp xếp)'));
+                    $tr.append($('<td class="fw-semibold text-success"></td>').text(contentById[correctId] || '—'));
                     $tr.append($('<td class="text-center"></td>').html(
                         isMatch
                             ? '<span class="badge bg-success">Đúng</span>'

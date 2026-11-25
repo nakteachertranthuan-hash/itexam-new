@@ -13,6 +13,8 @@ using itexam_v2.Models.Entities;
 using itexam_v2.Models.Teacher;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Questions;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace itexam_v2.Services.Exams
 {
@@ -386,6 +388,11 @@ namespace itexam_v2.Services.Exams
                 return model_Result<int>.Fail("Chỉ Giáo viên hoặc Quản trị viên mới có quyền thêm/sửa câu hỏi.");
             }
 
+            if (model.QuestionType == QuestionType.Ordering && model.ScoringRule == QuestionScoringRule.PartialProgressive)
+            {
+                return model_Result<int>.Fail("Câu sắp xếp thứ tự chỉ hỗ trợ \"Đúng hết mới có điểm\" hoặc \"Chia đều từng vị trí\".");
+            }
+
             IQuestionStrategy strategy = _questionStrategyFactory.GetStrategy(model.QuestionType);
             var payloadValidation = strategy.ValidatePayload(model.OptionsJson, model.AnswerKeyJson);
             if (!payloadValidation.IsSuccess)
@@ -407,6 +414,21 @@ namespace itexam_v2.Services.Exams
                     if (!_accessScope.CanModifyTeachingMaterial(currentUser, entity.SchoolId, entity.SubjectId))
                     {
                         return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa câu hỏi thuộc trường hoặc môn học khác.");
+                    }
+
+                    bool changesOrderingGrading = ChangesOrderingGradingDefinition(entity, model);
+                    if (changesOrderingGrading)
+                    {
+                        await new ExamWorkflowService(_db, _authVerificationService, _questionStrategyFactory, _accessScope)
+                            .FinalizeAbandonedAttemptsAsync(entity.Id, DateTime.Now);
+                    }
+
+                    if (changesOrderingGrading &&
+                        await _db.ExamAttemptAnswers.AnyAsync(a => a.QuestionId == entity.Id &&
+                            a.Attempt.Status == ExamAttemptStatus.Doing))
+                    {
+                        return model_Result<int>.Fail("Đang có lượt làm bài chưa chấm với câu sắp xếp thứ tự này. " +
+                            "Chỉ được sửa nội dung câu dẫn, giải thích, khối lớp hoặc mức độ cho đến khi các lượt đó nộp bài.");
                     }
 
                     if (entity.QuestionType != model.QuestionType)
@@ -467,6 +489,40 @@ namespace itexam_v2.Services.Exams
 
             await _db.SaveChangesAsync();
             return model_Result<int>.Success(entity.Id, "Lưu câu hỏi vào ngân hàng thành công!");
+        }
+
+        /// <summary>
+        /// Câu sắp xếp: thay đổi loại, quy tắc điểm, các bước (id/nội dung) hoặc đáp án sẽ làm lượt đang làm bị chấm theo đề khác.
+        /// </summary>
+        public static bool ChangesOrderingGradingDefinition(Question existing, QuestionUpsertViewModel model)
+        {
+            if (existing.QuestionType != QuestionType.Ordering && model.QuestionType != QuestionType.Ordering)
+                return false;
+
+            return existing.QuestionType != model.QuestionType ||
+                existing.ScoringRule != model.ScoringRule ||
+                !SameJson(existing.OptionsJson, model.OptionsJson) ||
+                !SameJson(existing.AnswerKeyJson, model.AnswerKeyJson);
+        }
+
+        private static JToken ParseJsonVerbatim(string json)
+        {
+            using (var reader = new JsonTextReader(new StringReader(json ?? "null")) { DateParseHandling = DateParseHandling.None })
+            {
+                return JToken.ReadFrom(reader);
+            }
+        }
+
+        private static bool SameJson(string left, string right)
+        {
+            try
+            {
+                return JToken.DeepEquals(ParseJsonVerbatim(left), ParseJsonVerbatim(right));
+            }
+            catch (JsonException)
+            {
+                return string.Equals(left?.Trim(), right?.Trim(), StringComparison.Ordinal);
+            }
         }
 
         public async Task<model_Result<int>> SaveExamWithQuestionsAsync(ExamUpsertViewModel model)
@@ -918,6 +974,8 @@ namespace itexam_v2.Services.Exams
                     return "Điền từ kéo thả";
                 case QuestionType.Matching:
                     return "Ghép nối cột A - B";
+                case QuestionType.Ordering:
+                    return "Sắp xếp thứ tự";
                 default:
                     return qType.ToString();
             }

@@ -21,6 +21,9 @@
     <Reference Include="Google.Apis.Drive.v3">
       <HintPath>..\packages\Google.Apis.Drive.v3.1.78.0.4327\lib\net462\Google.Apis.Drive.v3.dll</HintPath>
     </Reference>
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>..\packages\Newtonsoft.Json.13.0.4\lib\net45\Newtonsoft.Json.dll</HintPath>
+    </Reference>
     <Reference Include="nunit.framework">
       <HintPath>..\packages\NUnit.3.14.0\lib\net45\nunit.framework.dll</HintPath>
     </Reference>
@@ -35,6 +38,7 @@
     </ProjectReference>
     <Compile Include="AdminDeletionTests.cs" />
     <Compile Include="ExamMatrixTests.cs" />
+    <Compile Include="OrderingQuestionTests.cs" />
     <Compile Include="PracticeDriveTests.cs" />
     <Compile Include="SchoolAdminScopeTests.cs" />
     <Compile Include="Program.cs" />
