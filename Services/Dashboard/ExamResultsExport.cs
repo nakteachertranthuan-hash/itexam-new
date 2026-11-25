@@ -50,6 +50,7 @@ namespace itexam_v2.Services.Dashboard
     public static class ExamResultsWorkbook
     {
         public const string PendingText = "Chờ chấm";
+        public const string ProvisionalSuffix = " (tạm tính)";
         private static readonly char[] InvalidSheetChars = { '[', ']', ':', '*', '?', '/', '\\' };
 
         public static readonly string[] Headers =
@@ -148,7 +149,10 @@ namespace itexam_v2.Services.Dashboard
                         if (row.ObjectiveScore.HasValue) ws.Cell(r, 7).SetValue(row.ObjectiveScore.Value);
                         if (row.PracticeScore.HasValue) ws.Cell(r, 8).SetValue(row.PracticeScore.Value);
                         else if (row.ObjectiveScore.HasValue) SetText(ws.Cell(r, 8), row.PracticePending ? PendingText : "-");
-                        if (row.TotalScore.HasValue) ws.Cell(r, 9).SetValue(row.TotalScore.Value);
+                        if (row.TotalScore.HasValue && row.PracticePending)
+                            SetText(ws.Cell(r, 9), row.TotalScore.Value.ToString("0.##", CultureInfo.InvariantCulture) + ProvisionalSuffix);
+                        else if (row.TotalScore.HasValue)
+                            ws.Cell(r, 9).SetValue(row.TotalScore.Value);
                         SetText(ws.Cell(r, 10), row.Feedback);
                         r++;
                     }

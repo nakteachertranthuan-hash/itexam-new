@@ -157,6 +157,8 @@ namespace itexam_v2.Tests
                 Assert.That(ws.Cell(4, 7).GetDouble(), Is.EqualTo(7d));
                 Assert.That(ws.Cell(4, 8).GetString(), Is.EqualTo(ExamResultsWorkbook.PendingText));
                 Assert.That(ws.Cell(5, 8).GetString(), Is.EqualTo("-"));
+                Assert.That(ws.Cell(4, 9).GetString(), Is.EqualTo("7" + ExamResultsWorkbook.ProvisionalSuffix));
+                Assert.That(ws.Cell(5, 9).GetDouble(), Is.EqualTo(7d));
             }
         }
 
