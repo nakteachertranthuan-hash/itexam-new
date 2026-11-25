@@ -39,13 +39,16 @@ namespace itexam_v2.Services.Exams
         private readonly IAuthVerificationService _authVerificationService;
         private readonly IQuestionStrategyFactory _questionStrategyFactory;
         private readonly IAccessScopeService _accessScope;
+        private readonly IExamPracticeService _practiceService;
 
         public TeacherExamManageService(
             ItExamDbContext db,
             IAuthVerificationService authVerificationService,
             IQuestionStrategyFactory questionStrategyFactory,
-            IAccessScopeService accessScope = null)
+            IAccessScopeService accessScope = null,
+            IExamPracticeService practiceService = null)
         {
+            _practiceService = practiceService;
             _db = db ?? throw new ArgumentNullException(nameof(db));
             _authVerificationService = authVerificationService ?? throw new ArgumentNullException(nameof(authVerificationService));
             _questionStrategyFactory = questionStrategyFactory ?? throw new ArgumentNullException(nameof(questionStrategyFactory));
@@ -403,6 +406,8 @@ namespace itexam_v2.Services.Exams
             Question entity;
             if (model.Id.HasValue && model.Id.Value > 0)
             {
+                ExamWorkflowService workflow = null;
+                IList<int> finalizedAttemptIds = new List<int>();
                 using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
                 {
                     entity = await ManagedQuestions(currentUser).FirstOrDefaultAsync(q => q.Id == model.Id.Value && q.IsActive);
@@ -416,11 +421,18 @@ namespace itexam_v2.Services.Exams
                         return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa câu hỏi thuộc trường hoặc môn học khác.");
                     }
 
+                    if (ExamPracticeRules.IsPractice(entity.QuestionType) && ExamPracticeRules.IsPractice(model.QuestionType) &&
+                        itexam_v2.Services.Questions.Strategies.CloudPracticeQuestionHelper.TryReadOptions(entity.OptionsJson, out var oldPractice) &&
+                        itexam_v2.Services.Questions.Strategies.CloudPracticeQuestionHelper.TryReadOptions(model.OptionsJson, out var newPractice) &&
+                        oldPractice.AppType != newPractice.AppType &&
+                        await _db.ExamQuestions.AnyAsync(eq => eq.QuestionId == entity.Id))
+                        return model_Result<int>.Fail("Câu thực hành đã nằm trong đề kiểm tra, không thể đổi ứng dụng làm bài. Hãy tạo câu hỏi mới.");
+
                     bool changesOrderingGrading = ChangesOrderingGradingDefinition(entity, model);
                     if (changesOrderingGrading)
                     {
-                        await new ExamWorkflowService(_db, _authVerificationService, _questionStrategyFactory, _accessScope)
-                            .FinalizeAbandonedAttemptsAsync(entity.Id, DateTime.Now);
+                        workflow = new ExamWorkflowService(_db, _authVerificationService, _questionStrategyFactory, _accessScope, _practiceService);
+                        finalizedAttemptIds = await workflow.FinalizeAbandonedAttemptsAsync(entity.Id, DateTime.Now);
                     }
 
                     if (changesOrderingGrading &&
@@ -434,6 +446,12 @@ namespace itexam_v2.Services.Exams
                     if (entity.QuestionType != model.QuestionType)
                     {
                         var oldType = entity.QuestionType;
+                        int questionId = entity.Id;
+                        bool usedInPracticeExam = await _db.ExamQuestions.AnyAsync(eq => eq.QuestionId == questionId &&
+                            eq.Exam.ExamQuestions.Any(item => item.Question.QuestionType == QuestionType.CloudPractice));
+                        if (usedInPracticeExam || ((ExamPracticeRules.IsPractice(oldType) || ExamPracticeRules.IsPractice(model.QuestionType)) &&
+                            await _db.ExamQuestions.AnyAsync(eq => eq.QuestionId == questionId)))
+                            return model_Result<int>.Fail("Câu hỏi đã nằm trong đề có bài thực hành, không thể đổi loại câu hỏi vì sẽ lệch cơ cấu 7/3 điểm.");
                         var matrixPools = await _db.ExamQuestions
                             .Where(eq => eq.QuestionId == entity.Id && eq.Exam.QuestionMatrixJson != null)
                             .Select(eq => new
@@ -459,8 +477,11 @@ namespace itexam_v2.Services.Exams
 
                     await _db.SaveChangesAsync();
                     transaction.Commit();
-                    return model_Result<int>.Success(entity.Id, "Lưu câu hỏi vào ngân hàng thành công!");
                 }
+
+                foreach (int attemptId in finalizedAttemptIds)
+                    await workflow.CapturePracticeArtifactsSafeAsync(attemptId);
+                return model_Result<int>.Success(entity.Id, "Lưu câu hỏi vào ngân hàng thành công!");
             }
             else
             {
@@ -604,6 +625,14 @@ namespace itexam_v2.Services.Exams
                             string.Join(", #", invalidIds) + ".");
                     }
 
+                    var pickedTypes = await _db.Questions.AsNoTracking().Where(q => pickedIds.Contains(q.Id))
+                        .Select(q => new { q.Id, q.QuestionType }).ToDictionaryAsync(q => q.Id, q => q.QuestionType);
+                    string scoreError = ExamPracticeRules.ValidateMixedScore(distinctPicked
+                        .Where(item => pickedTypes.ContainsKey(item.QuestionId))
+                        .Select(item => (pickedTypes[item.QuestionId], ExamPracticeRules.EffectiveScore(item.Score))), matrix);
+                    if (scoreError != null)
+                        return model_Result<int>.Fail(scoreError);
+
                     string normalizedMatrix = null;
                     if (matrix != null)
                     {
@@ -676,7 +705,7 @@ namespace itexam_v2.Services.Exams
                             link = new ExamQuestion { ExamId = examEntity.Id, QuestionId = item.QuestionId };
                             _db.ExamQuestions.Add(link);
                         }
-                        link.Score = item.Score > 0 ? item.Score : 1.0m;
+                        link.Score = ExamPracticeRules.EffectiveScore(item.Score);
                         link.OrderIndex = item.OrderIndex > 0 ? item.OrderIndex : orderIdx++;
                     }
 
@@ -974,6 +1003,8 @@ namespace itexam_v2.Services.Exams
                     return "Điền từ kéo thả";
                 case QuestionType.Matching:
                     return "Ghép nối cột A - B";
+                case QuestionType.CloudPractice:
+                    return "Thực hành (Docs/Sheets/Slides/draw.io)";
                 case QuestionType.Ordering:
                     return "Sắp xếp thứ tự";
                 default:

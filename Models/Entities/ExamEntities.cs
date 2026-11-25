@@ -169,7 +169,44 @@ namespace itexam_v2.Models.Entities
         public decimal? MaxScoreAtStart { get; set; }
         public DateTime UpdatedAt { get; set; } = DateTime.Now;
 
+        /// <summary>
+        /// Câu thực hành: điểm do giáo viên chấm tay, tổng điểm lượt thi là tạm tính cho tới khi chấm xong.
+        /// </summary>
+        public bool RequiresManualGrading { get; set; }
+        public DateTime? ManualGradedAt { get; set; }
+        public int? ManualGradedByUserId { get; set; }
+        public string TeacherFeedback { get; set; }
+
         // Navigation properties
+        public virtual ExamAttempt Attempt { get; set; }
+        public virtual Question Question { get; set; }
+    }
+
+    /// <summary>
+    /// Bài làm thực hành của một học sinh cho một câu trong một lượt thi (tệp Drive riêng hoặc ảnh PNG draw.io).
+    /// Content là bản chụp đã thu lúc nộp bài/hết giờ, chỉ người có quyền xem kết quả lượt thi mới tải được.
+    /// </summary>
+    public class ExamPracticeArtifact
+    {
+        public int Id { get; set; }
+        public int AttemptId { get; set; }
+        public int QuestionId { get; set; }
+        public int SchoolId { get; set; }
+        public int StudentId { get; set; }
+        public WorkspaceAppType AppType { get; set; }
+
+        public string CloudFileId { get; set; }
+        public string PermissionId { get; set; }
+        public string EditUrl { get; set; }
+
+        public byte[] Content { get; set; }
+        public string ContentType { get; set; }
+        public DateTime? CapturedAt { get; set; }
+        public string CaptureError { get; set; }
+
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+        public DateTime UpdatedAt { get; set; } = DateTime.Now;
+
         public virtual ExamAttempt Attempt { get; set; }
         public virtual Question Question { get; set; }
     }

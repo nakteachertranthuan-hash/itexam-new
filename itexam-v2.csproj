@@ -244,6 +244,10 @@
     <Compile Include="Migrations\202611250449082_AddExamSchoolAssignmentAudit.Designer.cs">
       <DependentUpon>202611250449082_AddExamSchoolAssignmentAudit.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202611250800000_AddExamPracticeArtifacts.cs" />
+    <Compile Include="Migrations\202611250800000_AddExamPracticeArtifacts.Designer.cs">
+      <DependentUpon>202611250800000_AddExamPracticeArtifacts.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\Configuration.cs" />
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -270,6 +274,8 @@
     <Compile Include="Services\Dashboard\DashboardService.cs" />
     <Compile Include="Services\Exams\ExamQuestionMatrix.cs" />
     <Compile Include="Services\Exams\ExamWorkflowService.cs" />
+    <Compile Include="Services\Exams\ExamPracticeRules.cs" />
+    <Compile Include="Services\Exams\ExamPracticeService.cs" />
     <Compile Include="Services\Exams\TeacherExamManageService.cs" />
     <Compile Include="Services\Lessons\LessonService.cs" />
     <Compile Include="Services\Practices\PracticeWorkspaceService.cs" />
@@ -278,6 +284,7 @@
     <Compile Include="Services\Questions\QuestionStrategyFactory.cs" />
     <Compile Include="Services\Questions\Strategies\ChoiceQuestionHelpers.cs" />
     <Compile Include="Services\Questions\Strategies\InteractiveQuestionHelpers.cs" />
+    <Compile Include="Services\Questions\Strategies\CloudPracticeQuestionHelper.cs" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="Content\main_theme.css" />
@@ -572,6 +579,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611250449082_AddExamSchoolAssignmentAudit.resx">
       <DependentUpon>202611250449082_AddExamSchoolAssignmentAudit.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611250800000_AddExamPracticeArtifacts.resx">
+      <DependentUpon>202611250800000_AddExamPracticeArtifacts.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

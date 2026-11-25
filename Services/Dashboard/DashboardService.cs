@@ -253,6 +253,9 @@ namespace itexam_v2.Services.Dashboard
             }
             if (currentUser.IsTeacher)
                 recentAttemptsQuery = recentAttemptsQuery.Where(a => a.Exam.SubjectId == teacherSubjectId);
+            if (ExamWorkflowService.IsSchoolAdmin(currentUser))
+                recentAttemptsQuery = recentAttemptsQuery.Where(a => !a.Answers.Any(ans =>
+                    ans.Question.QuestionType == itexam_v2.Common.Enums.QuestionType.CloudPractice));
 
             if (accessibleClassIds != null)
             {
@@ -602,6 +605,9 @@ namespace itexam_v2.Services.Dashboard
             }
 
             var studentIds = studentsInClass.Select(s => s.Id).ToList();
+            bool hidePracticeScores = ExamWorkflowService.IsSchoolAdmin(currentUser) &&
+                await _db.ExamAttemptAnswers.AnyAsync(ans => ans.Attempt.ExamId == examId &&
+                    ans.Question.QuestionType == itexam_v2.Common.Enums.QuestionType.CloudPractice);
 
             var attempts = await _db.ExamAttempts
                 .AsNoTracking()
@@ -658,9 +664,9 @@ namespace itexam_v2.Services.Dashboard
                         Username = st.Username,
                         ClassName = targetClass.ClassName,
                         StatusCode = "Completed",
-                        AttemptId = latestCompleted.Id,
+                        AttemptId = hidePracticeScores ? (int?)null : latestCompleted.Id,
                         AttemptNumber = latestCompleted.AttemptNumber,
-                        TotalScore = latestCompleted.TotalScore,
+                        TotalScore = hidePracticeScores ? (decimal?)null : latestCompleted.TotalScore,
                         IsCurrentlyRetaking = hasDoingAttempt,
                         SubmitTimeText = latestCompleted.SubmitTime.HasValue
                             ? latestCompleted.SubmitTime.Value.ToString("dd/MM/yyyy HH:mm")

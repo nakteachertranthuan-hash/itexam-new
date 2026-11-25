@@ -125,7 +125,7 @@ namespace ItExam.Tests
         {
             Assert.That(ExamQuestionMatrix.TryParse("{\"1\":1,\"8\":2}", out var counts), Is.True);
             Assert.That(counts[QuestionType.Ordering], Is.EqualTo(2));
-            Assert.That(ExamQuestionMatrix.TryParse("{\"7\":1}", out _), Is.False);
+            Assert.That(ExamQuestionMatrix.TryParse("{\"6\":1}", out _), Is.False);
         }
 
         [Test]

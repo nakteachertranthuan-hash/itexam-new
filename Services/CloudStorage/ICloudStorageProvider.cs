@@ -80,5 +80,6 @@ namespace itexam_v2.Services.CloudStorage
             CloudNativeDocType docType, string studentEmail);
         Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable, string studentEmail = null);
         Task<Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage);
+        Task<System.DateTime?> GetPracticeFileModifiedUtcAsync(string cloudFileId);
     }
 }

@@ -18,7 +18,8 @@ namespace itexam_v2.Services.Exams
             QuestionType.TrueFalseCluster,
             QuestionType.FillInBlankDragDrop,
             QuestionType.Matching,
-            QuestionType.Ordering
+            QuestionType.Ordering,
+            QuestionType.CloudPractice
         };
 
         internal static bool TryParse(string json, out Dictionary<QuestionType, int> counts)
@@ -58,6 +59,7 @@ namespace itexam_v2.Services.Exams
             counts = parsed;
             return true;
         }
+
 
         internal static string Serialize(Dictionary<QuestionType, int> counts)
         {

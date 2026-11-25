@@ -1,0 +1,359 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
+using itexam_v2.Models.Entities;
+using itexam_v2.Models.Exams;
+using itexam_v2.Services.Exams;
+using itexam_v2.Services.Questions;
+using itexam_v2.Services.Questions.Strategies;
+using NUnit.Framework;
+
+namespace ItExam.Tests
+{
+    [TestFixture]
+    public class ExamPracticeTests
+    {
+        [Test]
+        public void ExamsWithoutPracticeKeepFreeScores()
+        {
+            var picked = new[] { (QuestionType.SingleChoice, 2m), (QuestionType.Matching, 0.5m) };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, null), Is.Null);
+        }
+
+        [Test]
+        public void ManualExamNeedsSevenAutoAndThreePracticePoints()
+        {
+            var valid = new[] { (QuestionType.SingleChoice, 4m), (QuestionType.TrueFalseCluster, 3m), (QuestionType.CloudPractice, 3m) };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(valid, null), Is.Null);
+
+            var invalid = new[] { (QuestionType.SingleChoice, 8m), (QuestionType.CloudPractice, 2m) };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(invalid, null), Does.Contain("8 điểm tự chấm").And.Contain("2 điểm thực hành"));
+        }
+
+        [Test]
+        public void OrderingQuestionsCountTowardTheSevenAutoGradedPoints()
+        {
+            var picked = new[] { (QuestionType.SingleChoice, 5m), (QuestionType.Ordering, 2m), (QuestionType.CloudPractice, 3m) };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, null), Is.Null);
+        }
+
+        [Test]
+        public void MatrixExamChecksDrawCountTimesScore()
+        {
+            var picked = new[]
+            {
+                (QuestionType.SingleChoice, 1m), (QuestionType.SingleChoice, 1m), (QuestionType.SingleChoice, 1m),
+                (QuestionType.Matching, 2m), (QuestionType.Matching, 2m),
+                (QuestionType.CloudPractice, 1.5m), (QuestionType.CloudPractice, 1.5m), (QuestionType.CloudPractice, 1.5m)
+            };
+            var matrix = new Dictionary<QuestionType, int>
+            {
+                [QuestionType.SingleChoice] = 3, [QuestionType.Matching] = 2, [QuestionType.CloudPractice] = 2
+            };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, matrix), Is.Null);
+
+            matrix[QuestionType.CloudPractice] = 1;
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, matrix), Is.Not.Null);
+        }
+
+        [Test]
+        public void MatrixExamRejectsMixedScoresWithinAType()
+        {
+            var picked = new[] { (QuestionType.SingleChoice, 3.5m), (QuestionType.SingleChoice, 3m), (QuestionType.CloudPractice, 3m) };
+            var matrix = new Dictionary<QuestionType, int> { [QuestionType.SingleChoice] = 2, [QuestionType.CloudPractice] = 1 };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, matrix), Does.Contain("cùng số điểm"));
+        }
+
+        [Test]
+        public void MatrixWithoutPracticeDrawIsUnchanged()
+        {
+            var picked = new[] { (QuestionType.SingleChoice, 3.5m), (QuestionType.CloudPractice, 9m) };
+            var matrix = new Dictionary<QuestionType, int> { [QuestionType.SingleChoice] = 1, [QuestionType.CloudPractice] = 0 };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, matrix), Is.Null);
+        }
+
+        [Test]
+        public void MatrixWithOrderingAndPracticeNeedsSevenPlusThree()
+        {
+            Assert.That(ExamQuestionMatrix.TryParse("{\"1\":3,\"8\":2,\"7\":1}", out var counts), Is.True);
+            var picked = new[]
+            {
+                (QuestionType.SingleChoice, 1m), (QuestionType.SingleChoice, 1m), (QuestionType.SingleChoice, 1m), (QuestionType.SingleChoice, 1m),
+                (QuestionType.Ordering, 2m), (QuestionType.Ordering, 2m), (QuestionType.Ordering, 2m),
+                (QuestionType.CloudPractice, 3m)
+            };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, counts), Is.Null);
+
+            counts[QuestionType.Ordering] = 1;
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, counts), Does.Contain("5 điểm tự chấm"));
+        }
+
+        [Test]
+        public void OrderingAndPracticeStrategiesAreBothRegistered()
+        {
+            var factory = new QuestionStrategyFactory();
+            Assert.That(factory.GetStrategy(QuestionType.Ordering).SupportedType, Is.EqualTo(QuestionType.Ordering));
+            Assert.That(factory.GetStrategy(QuestionType.CloudPractice).SupportedType, Is.EqualTo(QuestionType.CloudPractice));
+        }
+
+        [Test]
+        public void MatrixAcceptsPracticeTypeButStillRejectsEssay()
+        {
+            Assert.That(ExamQuestionMatrix.TryParse("{\"1\":3,\"7\":1}", out var counts), Is.True);
+            Assert.That(counts[QuestionType.CloudPractice], Is.EqualTo(1));
+            Assert.That(ExamQuestionMatrix.TryParse("{\"6\":1}", out _), Is.False);
+        }
+
+        [TestCase("{\"appType\":1}", "{}", true)]
+        [TestCase("{\"appType\":3,\"templateFileId\":\"1AbC_d-EfGh2345\"}", "{\"rubric\":\"Đủ 3 slide\"}", true)]
+        [TestCase("{\"appType\":4}", "{}", true)]
+        [TestCase("{\"appType\":4,\"templateFileId\":\"abc\"}", "{}", false)]
+        [TestCase("{\"appType\":1,\"templateFileId\":\"../x\"}", "{}", false)]
+        [TestCase("{\"appType\":9}", "{}", false)]
+        [TestCase("{}", "{}", false)]
+        public void PracticePayloadValidation(string options, string answerKey, bool expected)
+        {
+            Assert.That(new CloudPracticeQuestionHelper().ValidatePayload(options, answerKey).IsSuccess, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void ClientOptionsHideTemplateAndPracticeIsRegistered()
+        {
+            var helper = new CloudPracticeQuestionHelper();
+            string client = helper.BuildClientOptionsJson("{\"appType\":2,\"templateFileId\":\"secretFile\"}", true);
+            Assert.That(client, Does.Contain("\"appType\":2").And.Not.Contain("secretFile"));
+            Assert.That(new QuestionStrategyFactory().GetStrategy(QuestionType.CloudPractice), Is.InstanceOf<CloudPracticeQuestionHelper>());
+        }
+
+        [Test]
+        public void PracticeAnswersAreLeftForManualGradingInsteadOfZero()
+        {
+            var grade = new CloudPracticeQuestionHelper().Grade("{}", "{\"practice\":\"uploaded\"}", 3m, QuestionScoringRule.AllOrNothing);
+            Assert.That(grade.IsSuccess, Is.True);
+            Assert.That(grade.Data.RequiresManualGrading, Is.True);
+            Assert.That(grade.Data.EarnedScore, Is.Zero);
+        }
+
+        [Test]
+        public void ResultIsProvisionalUntilTeacherGradesPractice()
+        {
+            var attempt = MixedAttempt();
+            var result = ExamWorkflowService.BuildAttemptResult(attempt);
+
+            Assert.That(result.IsProvisional, Is.True);
+            Assert.That(result.PendingManualCount, Is.EqualTo(1));
+            Assert.That(result.PendingManualMaxScore, Is.EqualTo(3m));
+            Assert.That(result.FullyCorrectCount, Is.EqualTo(1));
+            Assert.That(result.QuestionReviews.Single(q => q.QuestionType == QuestionType.CloudPractice).IsPendingManualGrade, Is.True);
+            Assert.That(result.MaxPossibleScore, Is.EqualTo(10m));
+            Assert.That(result.ProvisionalMaxScore, Is.EqualTo(7m), "Điểm tạm tính hiển thị trên 7, không phải trên 10");
+            var practiceReview = result.QuestionReviews.Single(q => q.QuestionType == QuestionType.CloudPractice);
+            Assert.That(practiceReview.AnswerKeyJson, Is.Null, "Không gửi rubric cho học sinh");
+            Assert.That(practiceReview.OptionsJson, Is.Null);
+
+            var practice = attempt.Answers.Single(a => a.RequiresManualGrading);
+            ExamWorkflowService.ApplyManualGrade(attempt, practice, 2.5m, "  Thiếu tiêu đề  ", 42, new DateTime(2026, 11, 25));
+
+            Assert.That(attempt.TotalScore, Is.EqualTo(9.5m));
+            Assert.That(practice.TeacherFeedback, Is.EqualTo("Thiếu tiêu đề"));
+            Assert.That(practice.ManualGradedByUserId, Is.EqualTo(42));
+            var graded = ExamWorkflowService.BuildAttemptResult(attempt);
+            Assert.That(graded.IsProvisional, Is.False);
+            Assert.That(graded.QuestionReviews.Single(q => q.QuestionType == QuestionType.CloudPractice).IsManuallyGraded, Is.True);
+        }
+
+        [Test]
+        public void ArtifactSummaryIsAttachedToItsQuestion()
+        {
+            var artifacts = new List<ExamPracticeArtifactSummary>
+            {
+                new ExamPracticeArtifactSummary { QuestionId = 2, AppType = WorkspaceAppType.DrawIO, HasContent = true, ContentType = "image/png" }
+            };
+            var result = ExamWorkflowService.BuildAttemptResult(MixedAttempt(), null, artifacts);
+            Assert.That(result.QuestionReviews.Single(q => q.QuestionId == 2).Artifact.HasContent, Is.True);
+            Assert.That(result.QuestionReviews.Single(q => q.QuestionId == 1).Artifact, Is.Null);
+        }
+
+        [TestCase(0, true)]
+        [TestCase(3, true)]
+        [TestCase(2.25, true)]
+        [TestCase(3.25, false)]
+        [TestCase(-1, false)]
+        [TestCase(1.125, false)]
+        public void ManualScoreMustStayWithinQuestionMax(decimal score, bool valid)
+        {
+            Assert.That(ExamPracticeRules.ValidateManualScore(score, 3m) == null, Is.EqualTo(valid));
+        }
+
+        [Test]
+        public void ScoresAreRoundedToStoredPrecisionBeforeTheSevenThreeCheck()
+        {
+            var picked = new[] { 2.333m, 2.333m, 2.334m }
+                .Select(score => (QuestionType.SingleChoice, ExamPracticeRules.EffectiveScore(score)))
+                .Concat(new[] { (QuestionType.CloudPractice, 3m) });
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, null), Does.Contain("6.99 điểm tự chấm"));
+        }
+
+        [Test]
+        public void CutoffIsSubmissionTimeButNeverAfterDeadline()
+        {
+            var expires = new DateTime(2026, 11, 25, 9, 0, 0);
+            Assert.That(ExamPracticeRules.SubmissionCutoff(expires.AddMinutes(-10), expires), Is.EqualTo(expires.AddMinutes(-10)));
+            Assert.That(ExamPracticeRules.SubmissionCutoff(null, expires), Is.EqualTo(expires.AddSeconds(30)));
+            Assert.That(ExamPracticeRules.SubmissionCutoff(expires.AddHours(2), expires), Is.EqualTo(expires.AddSeconds(30)));
+        }
+
+        [Test]
+        public void DriveEditsAfterTheCutoffAreFlaggedForTheTeacher()
+        {
+            var cutoff = new DateTime(2026, 11, 25, 9, 0, 0, DateTimeKind.Local);
+            Assert.That(ExamPracticeRules.LateEditError(cutoff.AddSeconds(20).ToUniversalTime(), cutoff), Is.Null);
+            Assert.That(ExamPracticeRules.LateEditError(cutoff.AddMinutes(5).ToUniversalTime(), cutoff), Does.Contain("sau giờ nộp"));
+            Assert.That(ExamPracticeRules.LateEditError(null, cutoff), Is.Not.Null);
+        }
+
+        [Test]
+        public void OnlySchoolTeachersCanGradePractice()
+        {
+            Assert.That(ExamWorkflowService.CanGradePractice(new UserSessionModel { Role = UserRole.Teacher, SchoolId = 1 }), Is.True);
+            Assert.That(ExamWorkflowService.CanGradePractice(new UserSessionModel { Role = UserRole.Admin, SchoolId = 1 }), Is.False, "Quản trị trường chỉ xem thống kê");
+            Assert.That(ExamWorkflowService.CanGradePractice(new UserSessionModel { Role = UserRole.Admin }), Is.False, "Quản trị hệ thống");
+            Assert.That(ExamWorkflowService.CanGradePractice(new UserSessionModel { Role = UserRole.Student, SchoolId = 1 }), Is.False);
+            Assert.That(ExamWorkflowService.CanGradePractice(null), Is.False);
+        }
+
+        [Test]
+        public void SchoolAdminGradeRequestIsRejectedBeforeTouchingData()
+        {
+            var service = new ExamWorkflowService(new itexam_v2.Data.ItExamDbContext(), new DenyAuth(), new QuestionStrategyFactory());
+            var input = new PracticeGradeInputModel { AttemptId = 1, QuestionId = 2, Score = 1m };
+            var result = service.GradePracticeAnswerAsync(input, new UserSessionModel { Role = UserRole.Admin, SchoolId = 1 }).Result;
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Message, Does.Contain("Chỉ giáo viên"));
+        }
+
+        [Test]
+        public void SchoolAdminCannotReadPracticeArtifactsEvenByDirectLink()
+        {
+            var service = new ExamWorkflowService(new itexam_v2.Data.ItExamDbContext(), new DenyAuth(), new QuestionStrategyFactory());
+            var result = service.GetPracticeArtifactAsync(1, 2, new UserSessionModel { Role = UserRole.Admin, SchoolId = 1 }).Result;
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Message, Is.EqualTo(ExamWorkflowService.SchoolAdminPracticeMessage));
+            Assert.That(ExamWorkflowService.IsSchoolAdmin(new UserSessionModel { Role = UserRole.Admin, SchoolId = 1 }), Is.True);
+            Assert.That(ExamWorkflowService.IsSchoolAdmin(new UserSessionModel { Role = UserRole.Teacher, SchoolId = 1 }), Is.False);
+            Assert.That(ExamWorkflowService.IsSchoolAdmin(new UserSessionModel { Role = UserRole.Student, SchoolId = 1 }), Is.False);
+        }
+
+        [Test]
+        public void ExpirySweepWaitsForTheAnswerGracePeriod()
+        {
+            var expires = new DateTime(2026, 11, 25, 9, 0, 0);
+            var attempt = new ExamAttempt { Status = ExamAttemptStatus.Doing, ExpiresAt = expires };
+            Assert.That(ExamWorkflowService.CanSweepExpired(attempt, expires.AddSeconds(10)), Is.False);
+            Assert.That(ExamWorkflowService.CanSweepExpired(attempt, expires.AddSeconds(30)), Is.False);
+            Assert.That(ExamWorkflowService.CanSweepExpired(attempt, expires.AddSeconds(31)), Is.True);
+            attempt.Status = ExamAttemptStatus.Submitted;
+            Assert.That(ExamWorkflowService.CanSweepExpired(attempt, expires.AddMinutes(5)), Is.False);
+        }
+
+        [Test]
+        public void GradingRefusesDriveWorkWithoutVerifiedOnTimeCopy()
+        {
+            var answer = new ExamAttemptAnswer { RequiresManualGrading = true, MaxScoreAtStart = 3m };
+            var captured = new DateTime(2026, 11, 25, 9, 0, 0);
+            Func<string, bool, DateTime?, ExamPracticeArtifactSummary> drive = (error, content, at) => new ExamPracticeArtifactSummary
+            {
+                AppType = WorkspaceAppType.GoogleDocs, HasDriveFile = true, HasContent = content, CapturedAt = at, CaptureError = error
+            };
+
+            foreach (var unverified in new[]
+            {
+                drive("Tệp bị sửa lúc 09:05:00, sau giờ nộp 09:00:00.", true, captured),
+                drive("Không xác minh được thời điểm sửa cuối của tệp.", true, captured),
+                drive("Không thu được bài làm: timeout", false, null),
+                drive(null, false, null)
+            })
+            {
+                Assert.That(ExamPracticeRules.ValidatePracticeGrade(answer, unverified, 0m), Is.EqualTo(ExamPracticeRules.NoVerifiedCopyMessage));
+                Assert.That(ExamPracticeRules.ValidatePracticeGrade(answer, unverified, 2m), Is.EqualTo(ExamPracticeRules.NoVerifiedCopyMessage));
+            }
+            Assert.That(ExamPracticeRules.IsPendingManualGrade(answer), Is.True, "Điểm vẫn chờ, không tự tính 0");
+
+            Assert.That(ExamPracticeRules.ValidatePracticeGrade(answer, drive(null, true, captured), 2m), Is.Null);
+            Assert.That(ExamPracticeRules.ValidatePracticeGrade(answer, new ExamPracticeArtifactSummary
+            {
+                AppType = WorkspaceAppType.DrawIO, HasContent = true, ContentType = "image/png"
+            }, 2m), Is.Null);
+            Assert.That(ExamPracticeRules.ValidatePracticeGrade(answer, null, 0m), Is.Null, "Học sinh không mở bài làm");
+            Assert.That(ExamPracticeRules.ValidatePracticeGrade(answer, drive(null, true, captured), 3.5m), Is.Not.Null);
+            Assert.That(ExamPracticeRules.ValidatePracticeGrade(new ExamAttemptAnswer(), null, 1m), Is.Not.Null);
+        }
+
+        [Test]
+        public void LateEditWarningsDoNotPointToInaccessibleDriveHistory()
+        {
+            var cutoff = new DateTime(2026, 11, 25, 9, 0, 0, DateTimeKind.Local);
+            Assert.That(ExamPracticeRules.LateEditError(cutoff.AddMinutes(5).ToUniversalTime(), cutoff), Does.Not.Contain("lịch sử"));
+            Assert.That(ExamPracticeRules.LateEditError(null, cutoff), Does.Not.Contain("lịch sử"));
+        }
+
+        [Test]
+        public void GradingEndpointAllowsOnlyTheTeacherRole()
+        {
+            var auth = typeof(itexam_v2.Controllers.ExamController).GetMethod("GradePracticeAnswer")
+                .GetCustomAttributes(typeof(itexam_v2.Filters.CustomAuthAttribute), false)
+                .Cast<itexam_v2.Filters.CustomAuthAttribute>().Single();
+            var roles = (UserRole[])typeof(itexam_v2.Filters.CustomAuthAttribute)
+                .GetField("_allowedRoles", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                .GetValue(auth);
+            Assert.That(roles, Is.EquivalentTo(new[] { UserRole.Teacher }));
+        }
+
+        [Test]
+        public void OnlyRealPngFilesAreAccepted()
+        {
+            var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D };
+            Assert.That(ExamPracticeRules.IsPng(png), Is.True);
+            Assert.That(ExamPracticeRules.IsPng(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0, 0 }), Is.False);
+            Assert.That(ExamPracticeRules.IsPng(png.Concat(new byte[ExamPracticeRules.MaxImageBytes]).ToArray()), Is.False);
+            Assert.That(ExamPracticeRules.IsPng(null), Is.False);
+        }
+
+        [TestCase(WorkspaceAppType.GoogleDocs, CloudNativeDocType.Document)]
+        [TestCase(WorkspaceAppType.GoogleSheets, CloudNativeDocType.Spreadsheet)]
+        [TestCase(WorkspaceAppType.GoogleSlides, CloudNativeDocType.Presentation)]
+        public void ExamPracticeCreatesTheMatchingGoogleFileType(WorkspaceAppType app, CloudNativeDocType expected)
+        {
+            Assert.That(ExamPracticeRules.DocTypeFor(app), Is.EqualTo(expected));
+        }
+
+        private static ExamAttempt MixedAttempt()
+        {
+            var answers = new List<ExamAttemptAnswer>
+            {
+                new ExamAttemptAnswer
+                {
+                    QuestionId = 1, Question = new Question { Id = 1, QuestionType = QuestionType.SingleChoice },
+                    MaxScoreAtStart = 7m, EarnedScore = 7m, IsCorrect = true
+                },
+                new ExamAttemptAnswer
+                {
+                    QuestionId = 2, Question = new Question { Id = 2, QuestionType = QuestionType.CloudPractice },
+                    MaxScoreAtStart = 3m, RequiresManualGrading = true
+                }
+            };
+            return new ExamAttempt { Exam = new Exam(), Answers = answers, TotalScore = 7m };
+        }
+    }
+
+    internal class DenyAuth : itexam_v2.Services.Auth.IAuthVerificationService
+    {
+        public System.Threading.Tasks.Task<itexam_v2.Common.Models.model_Result<UserSessionModel>> VerifyActiveSessionAsync(
+            bool forceDbCheck = true, bool requireCompletedProfile = true)
+        {
+            throw new InvalidOperationException("Không được chạm tới phiên đăng nhập");
+        }
+    }
+}

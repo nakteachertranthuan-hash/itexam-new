@@ -288,6 +288,14 @@ namespace itexam_v2.Services.CloudStorage
             return ExportFileAsync(drive, cloudFileId, "application/pdf", CancellationToken.None);
         }
 
+        public async Task<DateTime?> GetPracticeFileModifiedUtcAsync(string cloudFileId)
+        {
+            var get = _getPracticeDrive().Files.Get(cloudFileId);
+            get.Fields = "id,modifiedTime";
+            var file = await get.ExecuteAsync();
+            return file.ModifiedTimeDateTimeOffset?.UtcDateTime;
+        }
+
         private static async Task<Stream> ExportFileAsync(DriveService drive, string cloudFileId,
             string exportMimeType, CancellationToken cancellationToken)
         {

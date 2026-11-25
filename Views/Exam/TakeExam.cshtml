@@ -211,8 +211,10 @@
             TrueFalseCluster: 3,
             FillInBlankDragDrop: 4,
             Matching: 5,
+            CloudPractice: 7,
             Ordering: 8
         };
+        const PracticeAppLabels = { 1: 'Google Docs', 2: 'Google Sheets', 3: 'Google Slides', 4: 'draw.io' };
 
         // Lưu trữ chuỗi JSON câu trả lời hiện tại của từng câu hỏi
         const studentAnswersMap = {};
@@ -278,6 +280,9 @@
                         break;
                     case QuestionType.Matching:
                         renderMatching(qId, optionsData, savedAns, $container);
+                        break;
+                    case QuestionType.CloudPractice:
+                        renderCloudPractice(qId, optionsData, serverAnswer, $container);
                         break;
                     case QuestionType.Ordering:
                         renderOrdering(qId, optionsData, savedAns, $container);
@@ -614,6 +619,129 @@
         // =====================================================================
         // 2. LƯU NHÁP TỰ ĐỘNG (AUTO-SAVE) & CẬP NHẬT BẢNG ĐIỀU HƯỚNG
         // =====================================================================
+        // Loại 7: Thực hành (Google Docs/Sheets/Slides trong tệp riêng, draw.io nộp ảnh PNG)
+        function renderCloudPractice(qId, optionsData, savedAns, $container) {
+            const appType = parseInt(optionsData.appType, 10);
+            const isDrawIo = appType === 4;
+            const $status = $('<div class="small mt-2" role="status"></div>');
+            const $frameBox = $('<div class="mt-3"></div>');
+            const $open = $('<button type="button" class="btn btn-outline-primary btn-sm"></button>')
+                .text(isDrawIo ? 'Mở draw.io để vẽ' : 'Mở bài làm ' + (PracticeAppLabels[appType] || ''));
+            $container.append($('<div class="alert alert-info small mb-2"></div>').text(isDrawIo
+                ? 'Vẽ sơ đồ trong draw.io, bấm "Tải ảnh PNG về máy", rồi chọn ảnh đó và bấm "Nộp ảnh PNG". Chỉ ảnh đã nộp mới được chấm.'
+                : 'Bài làm được lưu tự động trên tệp Google riêng của em. Khi nộp bài hoặc hết giờ, hệ thống khóa và thu bài để giáo viên chấm.'));
+            $container.append($open, $frameBox);
+
+            function markState(state, text) {
+                studentAnswersMap[qId] = JSON.stringify({ practice: state });
+                $status.attr('class', 'small mt-2 text-success').text(text);
+                updatePaletteProgress();
+            }
+            const $preview = $('<img class="img-fluid border rounded mt-2 d-none" />')
+                .attr('alt', 'Ảnh PNG đã nộp câu ' + qId);
+            function showUploadedPreview() {
+                $preview.attr('src', '@Url.Action("PracticeArtifact", "Exam")?attemptId=' + attemptId +
+                    '&questionId=' + qId + '&v=' + Date.now()).removeClass('d-none');
+            }
+            if (savedAns && savedAns.practice === 'uploaded') {
+                markState('uploaded', 'Đã nộp ảnh PNG. Có thể nộp lại ảnh mới trước khi hết giờ.');
+                if (isDrawIo) showUploadedPreview();
+            } else if (savedAns && savedAns.practice === 'opened') {
+                markState('opened', 'Đã mở tệp bài làm.');
+            }
+
+            const drawIoOrigin = 'https://embed.diagrams.net';
+            let $drawFrame = null;
+            function showFrame(url) {
+                const $frame = $('<iframe class="w-100 border rounded" style="height:600px" allow="clipboard-read; clipboard-write"></iframe>')
+                    .attr({ src: url, title: 'Vùng làm bài thực hành câu ' + qId });
+                // Tab mới dùng bản draw.io đầy đủ (File > Export as > PNG), vì bản nhúng cần trang thi điều khiển.
+                const newTabUrl = isDrawIo ? 'https://app.diagrams.net/?splash=0&lang=vi' : url;
+                $frameBox.empty().append($frame,
+                    $('<a target="_blank" rel="noopener" class="small d-inline-block mt-1">Mở trong tab mới</a>').attr('href', newTabUrl));
+                if (isDrawIo) {
+                    $drawFrame = $frame.addClass('drawio-frame');
+                    $exportPng.removeClass('d-none');
+                }
+            }
+
+            function postToDrawIo(message) {
+                if ($drawFrame && $drawFrame[0].contentWindow)
+                    $drawFrame[0].contentWindow.postMessage(JSON.stringify(message), drawIoOrigin);
+            }
+            const $exportPng = $('<button type="button" class="btn btn-outline-success btn-sm ms-2 d-none">Tải ảnh PNG về máy</button>')
+                .on('click', function () { postToDrawIo({ action: 'export', format: 'png', currentPage: true, spinKey: 'export' }); });
+            if (isDrawIo) {
+                $open.after($exportPng);
+                window.addEventListener('message', function (evt) {
+                    if (evt.origin !== drawIoOrigin || !$drawFrame || evt.source !== $drawFrame[0].contentWindow) return;
+                    let msg;
+                    try { msg = JSON.parse(evt.data); } catch (e) { return; }
+                    if (msg.event === 'init') {
+                        postToDrawIo({ action: 'load', xml: '', autosave: 0 });
+                    } else if (msg.event === 'export' && msg.data) {
+                        const link = document.createElement('a');
+                        link.href = msg.data;
+                        link.download = 'so-do-cau-' + qId + '.png';
+                        document.body.appendChild(link);
+                        link.click();
+                        link.remove();
+                        $status.attr('class', 'small mt-2 text-primary').text('Đã tải ảnh PNG về máy. Hãy chọn ảnh đó và bấm "Nộp ảnh PNG".');
+                    }
+                });
+            }
+
+            $open.on('click', function () {
+                $open.prop('disabled', true);
+                $.post('@Url.Action("OpenPractice", "Exam")', {
+                    __RequestVerificationToken: getAntiForgeryToken(), attemptId: attemptId, questionId: qId
+                }).done(function (res) {
+                    if (res && res.IsSuccess && res.Data && res.Data.WorkspaceUrl) {
+                        showFrame(res.Data.WorkspaceUrl);
+                        if (!isDrawIo) markState('opened', 'Đã mở tệp bài làm.');
+                    } else {
+                        $status.attr('class', 'small mt-2 text-danger').text((res && res.Message) || 'Chưa mở được bài làm.');
+                    }
+                }).fail(function () {
+                    $status.attr('class', 'small mt-2 text-danger').text('Mất kết nối, chưa mở được bài làm.');
+                }).always(function () { $open.prop('disabled', false); });
+            });
+
+            if (isDrawIo) {
+                const $file = $('<input type="file" accept=".png,image/png" class="form-control form-control-sm" />')
+                    .attr('aria-label', 'Chọn ảnh PNG câu ' + qId);
+                const $upload = $('<button type="button" class="btn btn-success btn-sm">Nộp ảnh PNG</button>');
+                $container.append($('<div class="d-flex gap-2 mt-3 align-items-center"></div>').append($file, $upload));
+                $upload.on('click', function () {
+                    const file = $file[0].files[0];
+                    if (!file) {
+                        $status.attr('class', 'small mt-2 text-danger').text('Hãy chọn ảnh PNG đã xuất từ draw.io.');
+                        return;
+                    }
+                    const form = new FormData();
+                    form.append('__RequestVerificationToken', getAntiForgeryToken());
+                    form.append('attemptId', attemptId);
+                    form.append('questionId', qId);
+                    form.append('image', file);
+                    $upload.prop('disabled', true);
+                    $.ajax({
+                        url: '@Url.Action("UploadPracticeImage", "Exam")', type: 'POST', data: form,
+                        processData: false, contentType: false, dataType: 'json', timeout: 30000
+                    }).done(function (res) {
+                        if (res && res.IsSuccess) {
+                            markState('uploaded', 'Đã nộp ảnh PNG (xem ảnh bên dưới). Có thể nộp lại ảnh mới trước khi hết giờ.');
+                            showUploadedPreview();
+                        } else {
+                            $status.attr('class', 'small mt-2 text-danger').text((res && res.Message) || 'Chưa nộp được ảnh.');
+                        }
+                    }).fail(function () {
+                        $status.attr('class', 'small mt-2 text-danger').text('Mất kết nối, chưa nộp được ảnh. Hãy thử lại.');
+                    }).always(function () { $upload.prop('disabled', false); });
+                });
+            }
+            $container.append($status, $preview);
+        }
+
         function recordAndAutoSave(questionId, answerObj) {
             if (isSubmitting) return;
             const jsonString = JSON.stringify(answerObj);
@@ -732,7 +860,7 @@
 
         function hasAnswer(json) {
             const answer = parseJsonSafe(json);
-            return !!answer && (!!answer.selectedId ||
+            return !!answer && (!!answer.selectedId || answer.practice === 'uploaded' || answer.practice === 'opened' ||
                 [answer.selectedIds, answer.answers, answer.filledBlanks, answer.pairs, answer.order]
                     .some(function (value) { return value && Object.keys(value).length > 0; }));
         }
@@ -860,6 +988,8 @@
                 },
                 success: function (res) {
                     if (res && res.IsSuccess && res.Data && res.Data.redirectUrl) {
+                        // Bài đã nộp (ảnh PNG đã lưu); gỡ draw.io để khung không hỏi "Leave site?" khi chuyển trang.
+                        $('iframe.drawio-frame').remove();
                         window.location.href = res.Data.redirectUrl;
                     } else {
                         isSubmitting = false;
