@@ -164,7 +164,7 @@ namespace itexam_v2.Services.Exams
 
             if (activeAttempt != null)
             {
-                if (activeAttempt.ExpiresAt > now)
+                if (AcceptsAnswers(activeAttempt, DateTime.Now))
                 {
                     var resumedPaper = BuildExamPaperViewModel(exam, activeAttempt, activeQuestions);
                     return model_Result<ExamPaperViewModel>.Success(resumedPaper, "Đã khôi phục bài làm đang diễn ra của bạn.");
