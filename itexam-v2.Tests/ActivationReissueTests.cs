@@ -47,7 +47,9 @@ namespace itexam_v2.Tests
             Assert.That(ActivationReissueService.CanManage(User(UserRole.Teacher, school: 1), schoolAdmin, null), Is.True);
             Assert.That(ActivationReissueService.CanManage(User(UserRole.Student, school: 2), schoolAdmin, null), Is.False);
             Assert.That(ActivationReissueService.CanManage(User(UserRole.Admin, school: 1), schoolAdmin, null), Is.False);
-            Assert.That(ActivationReissueService.CanManage(User(UserRole.Student, school: 2), systemAdmin, null), Is.True);
+            Assert.That(ActivationReissueService.CanManage(User(UserRole.Student, school: 2), systemAdmin, null), Is.False);
+            Assert.That(ActivationReissueService.CanManage(User(UserRole.Student, school: 1), systemAdmin, null), Is.False);
+            Assert.That(ActivationReissueService.CanManage(User(UserRole.Student, school: null), systemAdmin, null), Is.False);
         }
 
         [Test]

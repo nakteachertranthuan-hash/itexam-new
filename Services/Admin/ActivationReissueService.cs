@@ -35,7 +35,8 @@ namespace itexam_v2.Services.Admin
     }
 
     /// <summary>
-    /// Cấp lại mã kích hoạt cho tài khoản chưa kích hoạt (mất mã): Admin trong trường mình, giáo viên cho học sinh lớp được phân công.
+    /// Cấp lại mã kích hoạt cho tài khoản chưa kích hoạt (mất mã): Admin trường trong trường mình (Admin hệ thống không có quyền này),
+    /// giáo viên cho học sinh lớp được phân công.
     /// </summary>
     public class ActivationReissueService : IActivationReissueService
     {
@@ -54,7 +55,7 @@ namespace itexam_v2.Services.Admin
         {
             if (user == null || currentUser == null) return false;
             if (currentUser.IsAdmin)
-                return user.Role != UserRole.Admin && (!currentUser.SchoolId.HasValue || user.SchoolId == currentUser.SchoolId);
+                return currentUser.SchoolId.HasValue && user.Role != UserRole.Admin && user.SchoolId == currentUser.SchoolId;
             if (currentUser.IsTeacher)
                 return user.Role == UserRole.Student && user.ClassId.HasValue && teacherClassIds != null &&
                     teacherClassIds.Contains(user.ClassId.Value) &&
