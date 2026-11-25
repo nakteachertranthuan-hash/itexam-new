@@ -88,6 +88,19 @@ namespace itexam_v2.Services.Admin
             return !lockOnly && !isActive;
         }
 
+        internal static async Task<model_Result<bool>> GetUserDeletionHistoryFailureAsync(AppUser user,
+            Func<Task<bool>> hasStudentHistory, Func<Task<bool>> hasTeachingHistory, Func<Task<bool>> hasAssignmentsMade)
+        {
+            if (await hasStudentHistory())
+                return GetProtectedDeletionFailure(true, user.IsActive,
+                    "Không thể xóa tài khoản vì đã có bài thi, bài thực hành hoặc tiến độ học.");
+            if (await hasTeachingHistory())
+                return GetProtectedDeletionFailure(true, user.IsActive,
+                    "Không thể xóa tài khoản vì đã tạo học liệu hoặc chấm bài.");
+            return GetProtectedDeletionFailure(await hasAssignmentsMade(), user.IsActive,
+                "Không thể xóa tài khoản vì đã phân công giáo viên.");
+        }
+
         public async Task<model_Result<AdminManageIndexViewModel>> GetIndexInitDataAsync(UserSessionModel currentUser)
         {
             if (currentUser == null || !currentUser.IsAdmin)
@@ -717,23 +730,16 @@ namespace itexam_v2.Services.Admin
                 if (!CanDeleteUser(currentUser, user))
                     return model_Result<bool>.Fail("Không tìm thấy tài khoản hoặc bạn không có quyền xóa tài khoản này.");
 
-                var protectedFailure = user.Role == UserRole.Student
-                    ? GetProtectedDeletionFailure(await _db.ExamAttempts.AnyAsync(a => a.StudentId == userId) ||
+                var protectedFailure = await GetUserDeletionHistoryFailureAsync(user,
+                    async () => await _db.ExamAttempts.AnyAsync(a => a.StudentId == userId) ||
                         await _db.StudentPractices.AnyAsync(p => p.StudentId == userId) ||
                         await _db.StudentLessons.AnyAsync(l => l.StudentId == userId),
-                        user.IsActive, "Không thể xóa học sinh vì đã có bài thi, bài thực hành hoặc tiến độ học.")
-                    : GetProtectedDeletionFailure(await _db.Questions.AnyAsync(q => q.CreatedByUserId == userId) ||
+                    async () => await _db.Questions.AnyAsync(q => q.CreatedByUserId == userId) ||
                         await _db.Exams.AnyAsync(e => e.CreatedByUserId == userId) ||
                         await _db.Lessons.AnyAsync(l => l.CreatedByUserId == userId) ||
                         await _db.PracticeTopics.AnyAsync(t => t.CreatedByUserId == userId) ||
                         await _db.StudentPractices.AnyAsync(p => p.GradedByUserId == userId),
-                        user.IsActive, "Không thể xóa giáo viên vì đã tạo học liệu hoặc chấm bài.");
-                if (protectedFailure != null)
-                    return protectedFailure;
-
-                protectedFailure = GetProtectedDeletionFailure(
-                    await _db.TeacherClassAssignments.AnyAsync(a => a.AssignedByUserId == userId && a.TeacherId != userId),
-                    user.IsActive, "Không thể xóa tài khoản vì đã phân công giáo viên.");
+                    () => _db.TeacherClassAssignments.AnyAsync(a => a.AssignedByUserId == userId && a.TeacherId != userId));
                 if (protectedFailure != null)
                     return protectedFailure;
 

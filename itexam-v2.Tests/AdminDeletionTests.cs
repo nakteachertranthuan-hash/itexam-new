@@ -1,3 +1,4 @@
+using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Models.Entities;
@@ -69,6 +70,21 @@ namespace ItExam.Tests
         public void LockOnlyNeverReopensButManualToggleStillCan(bool isActive, bool lockOnly, bool expected)
         {
             Assert.That(AdminManageService.IsActiveAfterToggle(isActive, lockOnly), Is.EqualTo(expected));
+        }
+
+        [TestCase(UserRole.Teacher, true, false)]
+        [TestCase(UserRole.Student, false, true)]
+        public async Task RecordsFromAFormerRoleStillBlockDeletionAndAllowLock(UserRole currentRole,
+            bool studentHistory, bool teachingHistory)
+        {
+            var user = new AppUser { Role = currentRole, IsActive = true };
+            var failure = await AdminManageService.GetUserDeletionHistoryFailureAsync(user,
+                () => Task.FromResult(studentHistory), () => Task.FromResult(teachingHistory),
+                () => Task.FromResult(false));
+
+            Assert.That(failure, Is.Not.Null);
+            Assert.That(failure.IsSuccess, Is.False);
+            Assert.That(failure.Data, Is.True);
         }
 
         private static UserSessionModel Admin(int? schoolId)
