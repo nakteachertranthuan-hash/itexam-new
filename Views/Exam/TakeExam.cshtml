@@ -628,7 +628,7 @@
             const $open = $('<button type="button" class="btn btn-outline-primary btn-sm"></button>')
                 .text(isDrawIo ? 'Mở draw.io để vẽ' : 'Mở bài làm ' + (PracticeAppLabels[appType] || ''));
             $container.append($('<div class="alert alert-info small mb-2"></div>').text(isDrawIo
-                ? 'Vẽ sơ đồ trong draw.io, chọn File > Export as > PNG để tải ảnh về máy, rồi bấm "Nộp ảnh PNG". Chỉ ảnh đã nộp mới được chấm.'
+                ? 'Vẽ sơ đồ trong draw.io, bấm "Tải ảnh PNG về máy", rồi chọn ảnh đó và bấm "Nộp ảnh PNG". Chỉ ảnh đã nộp mới được chấm.'
                 : 'Bài làm được lưu tự động trên tệp Google riêng của em. Khi nộp bài hoặc hết giờ, hệ thống khóa và thu bài để giáo viên chấm.'));
             $container.append($open, $frameBox);
 
@@ -650,11 +650,45 @@
                 markState('opened', 'Đã mở tệp bài làm.');
             }
 
+            const drawIoOrigin = 'https://embed.diagrams.net';
+            let $drawFrame = null;
             function showFrame(url) {
-                $frameBox.empty().append(
-                    $('<iframe class="w-100 border rounded" style="height:600px" allow="clipboard-read; clipboard-write"></iframe>')
-                        .attr({ src: url, title: 'Vùng làm bài thực hành câu ' + qId }),
-                    $('<a target="_blank" rel="noopener" class="small d-inline-block mt-1">Mở trong tab mới</a>').attr('href', url));
+                const $frame = $('<iframe class="w-100 border rounded" style="height:600px" allow="clipboard-read; clipboard-write"></iframe>')
+                    .attr({ src: url, title: 'Vùng làm bài thực hành câu ' + qId });
+                // Tab mới dùng bản draw.io đầy đủ (File > Export as > PNG), vì bản nhúng cần trang thi điều khiển.
+                const newTabUrl = isDrawIo ? 'https://app.diagrams.net/?splash=0&lang=vi' : url;
+                $frameBox.empty().append($frame,
+                    $('<a target="_blank" rel="noopener" class="small d-inline-block mt-1">Mở trong tab mới</a>').attr('href', newTabUrl));
+                if (isDrawIo) {
+                    $drawFrame = $frame;
+                    $exportPng.removeClass('d-none');
+                }
+            }
+
+            function postToDrawIo(message) {
+                if ($drawFrame && $drawFrame[0].contentWindow)
+                    $drawFrame[0].contentWindow.postMessage(JSON.stringify(message), drawIoOrigin);
+            }
+            const $exportPng = $('<button type="button" class="btn btn-outline-success btn-sm ms-2 d-none">Tải ảnh PNG về máy</button>')
+                .on('click', function () { postToDrawIo({ action: 'export', format: 'png', spinKey: 'export' }); });
+            if (isDrawIo) {
+                $open.after($exportPng);
+                window.addEventListener('message', function (evt) {
+                    if (evt.origin !== drawIoOrigin || !$drawFrame || evt.source !== $drawFrame[0].contentWindow) return;
+                    let msg;
+                    try { msg = JSON.parse(evt.data); } catch (e) { return; }
+                    if (msg.event === 'init') {
+                        postToDrawIo({ action: 'load', xml: '', autosave: 0 });
+                    } else if (msg.event === 'export' && msg.data) {
+                        const link = document.createElement('a');
+                        link.href = msg.data;
+                        link.download = 'so-do-cau-' + qId + '.png';
+                        document.body.appendChild(link);
+                        link.click();
+                        link.remove();
+                        $status.attr('class', 'small mt-2 text-primary').text('Đã tải ảnh PNG về máy. Hãy chọn ảnh đó và bấm "Nộp ảnh PNG".');
+                    }
+                });
             }
 
             $open.on('click', function () {
