@@ -115,27 +115,20 @@ namespace ItExam.Tests
         [TestCase(7, 8, false)]
         [TestCase(null, 8, false)]
         [TestCase(7, null, true)]
-        public void StaffResultSchoolScopeAllowsOnlySameSchoolOrSharedExams(int? viewerSchool, int? examSchool, bool allowed)
+        [TestCase(null, null, true)]
+        public void ResultSchoolScopeAllowsOnlySameSchoolOrSharedExams(int? viewerSchool, int? examSchool, bool allowed)
         {
             Assert.That(ExamWorkflowService.MatchesExamSchool(viewerSchool, examSchool), Is.EqualTo(allowed));
-        }
-
-        [TestCase(7, 7, true)]
-        [TestCase(7, 8, false)]
-        [TestCase(null, 7, false)]
-        [TestCase(7, null, false)]
-        [TestCase(null, null, false)]
-        public void StudentExamRequiresConcreteSameSchool(int? studentSchool, int? examSchool, bool allowed)
-        {
-            Assert.That(ExamWorkflowService.MatchesStudentExamSchool(studentSchool, examSchool), Is.EqualTo(allowed));
         }
 
         [TestCase(7, 7, 42, true)]
         [TestCase(7, 7, 43, false)]
         [TestCase(7, 8, 42, false)]
         [TestCase(null, 7, 42, false)]
-        [TestCase(7, null, 42, false)]
-        public void StudentResultRequiresOwnAttemptAndConcreteSameSchool(
+        [TestCase(7, null, 42, true)]
+        [TestCase(null, null, 42, true)]
+        [TestCase(7, null, 43, false)]
+        public void StudentResultRequiresOwnAttemptAndSameSchoolOrSharedExam(
             int? studentSchool, int? examSchool, int attemptStudentId, bool allowed)
         {
             var student = new UserSessionModel { UserId = 42, Role = UserRole.Student, SchoolId = studentSchool };

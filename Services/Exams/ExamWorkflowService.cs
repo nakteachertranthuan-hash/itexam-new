@@ -66,7 +66,7 @@ namespace itexam_v2.Services.Exams
                 .AsNoTracking()
                 .Where(e => e.Grade == studentGrade
                             && e.IsPublished
-                            && studentSchoolId.HasValue && e.SchoolId == studentSchoolId)
+                            && (e.SchoolId == null || e.SchoolId == studentSchoolId))
                 .OrderByDescending(e => e.CreatedAt)
                 .Select(e => new
                 {
@@ -139,7 +139,7 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamPaperViewModel>.Fail("Không tìm thấy đề kiểm tra hoặc đề kiểm tra đã đóng.");
             }
 
-            if (!MatchesStudentExamSchool(student.SchoolId, exam.SchoolId) || exam.Grade != student.Grade.Value)
+            if (!_accessScope.CanStudentAccessMaterial(student, exam.SchoolId, exam.Grade, student.Grade.Value))
             {
                 return model_Result<ExamPaperViewModel>.Fail("Đề kiểm tra này không thuộc Khối hoặc Trường học của bạn.");
             }
@@ -271,13 +271,14 @@ namespace itexam_v2.Services.Exams
 
         public async Task<model_Result<int>> GetRemainingTimeAsync(int attemptId, UserSessionModel student)
         {
-            if (student == null || !student.IsStudent || !student.SchoolId.HasValue)
+            if (student == null || !student.IsStudent)
             {
                 return model_Result<int>.Fail("Không tìm thấy lượt làm bài của bạn.");
             }
 
             var attempt = await _db.ExamAttempts.AsNoTracking()
-                .Where(a => a.Id == attemptId && a.StudentId == student.UserId && a.Exam.SchoolId == student.SchoolId)
+                .Where(a => a.Id == attemptId && a.StudentId == student.UserId &&
+                    (a.Exam.SchoolId == null || a.Exam.SchoolId == student.SchoolId))
                 .Select(a => new { a.Status, a.ExpiresAt })
                 .FirstOrDefaultAsync();
 
@@ -294,7 +295,7 @@ namespace itexam_v2.Services.Exams
                 return model_Result<string>.Fail("Dữ liệu lưu câu trả lời không hợp lệ.");
             }
 
-            var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: true);
+            var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: false, requireCompletedProfile: true);
             if (!verifySession.IsSuccess)
             {
                 return model_Result<string>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
@@ -444,7 +445,7 @@ namespace itexam_v2.Services.Exams
 
         private async Task<ExamAttempt> LockStudentAttemptAsync(int attemptId, UserSessionModel student)
         {
-            if (!student.IsStudent || !student.SchoolId.HasValue)
+            if (!student.IsStudent)
             {
                 return null;
             }
@@ -459,17 +460,12 @@ namespace itexam_v2.Services.Exams
             }
 
             return await _db.ExamAttempts.FirstOrDefaultAsync(a => a.Id == id &&
-                a.Exam.SchoolId == student.SchoolId);
-        }
-
-        internal static bool MatchesStudentExamSchool(int? studentSchoolId, int? examSchoolId)
-        {
-            return studentSchoolId.HasValue && studentSchoolId == examSchoolId;
+                (a.Exam.SchoolId == null || a.Exam.SchoolId == student.SchoolId));
         }
 
         internal static bool CanStudentViewResult(UserSessionModel student, int attemptStudentId, int? examSchoolId)
         {
-            return student.UserId == attemptStudentId && MatchesStudentExamSchool(student.SchoolId, examSchoolId);
+            return student.UserId == attemptStudentId && MatchesExamSchool(student.SchoolId, examSchoolId);
         }
 
         internal static bool MatchesExamSchool(int? viewerSchoolId, int? examSchoolId)
