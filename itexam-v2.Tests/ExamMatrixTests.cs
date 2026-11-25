@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Linq;
 using itexam_v2.Common.Enums;
 using itexam_v2.Models.Entities;
-using itexam_v2.Models.Exams;
 using itexam_v2.Services.Exams;
 using NUnit.Framework;
 
@@ -84,17 +83,18 @@ namespace ItExam.Tests
         {
             var exam = new Exam { QuestionMatrixJson = "{\"1\":2,\"3\":1}" };
             var draw = ExamWorkflowService.BuildAttemptQuestionList(exam, Pool());
-            var result = new ExamAttemptResultViewModel();
-            foreach (var pick in draw)
+            var attempt = new ExamAttempt
             {
-                result.QuestionReviews.Add(new ExamQuestionReviewViewModel
+                Exam = exam,
+                Answers = draw.Select(pick => new ExamAttemptAnswer
                 {
-                    MaxScore = pick.Score,
+                    Question = pick.Question,
+                    MaxScoreAtStart = pick.Score,
                     IsCorrect = pick.Question.QuestionType == QuestionType.TrueFalseCluster
-                });
-            }
+                }).ToList()
+            };
 
-            ExamWorkflowService.SetAttemptTotals(result);
+            var result = ExamWorkflowService.BuildAttemptResult(attempt);
 
             Assert.That(result.TotalQuestions, Is.EqualTo(3));
             Assert.That(result.MaxPossibleScore, Is.EqualTo(2.0m));
@@ -114,54 +114,73 @@ namespace ItExam.Tests
         {
             var retained = new Question { Id = 1 };
             var removed = new Question { Id = 2 };
-            var result = new ExamAttemptResultViewModel { TotalScore = 1.5m };
             var answers = new[]
             {
                 new ExamAttemptAnswer { Id = 10, QuestionId = 1, Question = retained, MaxScoreAtStart = 1m, EarnedScore = 1m },
                 new ExamAttemptAnswer { Id = 11, QuestionId = 2, Question = removed, MaxScoreAtStart = 1m, EarnedScore = 0.5m }
             };
-            var current = new Dictionary<int, ExamQuestion>
+            var editedExam = new Exam();
+            editedExam.ExamQuestions.Add(new ExamQuestion { QuestionId = 1, Question = retained, Score = 0.5m });
+            editedExam.ExamQuestions.Add(new ExamQuestion { QuestionId = 3, Question = new Question { Id = 3 }, Score = 1m });
+            var attempt = new ExamAttempt
             {
-                [1] = new ExamQuestion { QuestionId = 1, Question = retained, Score = 0.5m },
-                [3] = new ExamQuestion { QuestionId = 3, Question = new Question { Id = 3 }, Score = 1m }
+                Exam = editedExam,
+                Answers = answers,
+                TotalScore = 1.5m,
+                Status = ExamAttemptStatus.Submitted
             };
 
-            ExamWorkflowService.PopulateAttemptReviews(result, answers, current);
+            var result = ExamWorkflowService.BuildAttemptResult(attempt);
 
             Assert.That(result.QuestionReviews.Select(review => review.QuestionId), Is.EqualTo(new[] { 1, 2 }));
             Assert.That(result.TotalQuestions, Is.EqualTo(2));
             Assert.That(result.MaxPossibleScore, Is.EqualTo(2m));
-            Assert.That(result.TotalScore, Is.LessThanOrEqualTo(result.MaxPossibleScore));
+            Assert.That(result.TotalScore, Is.LessThanOrEqualTo(result.MaxPossibleScore.Value));
         }
 
-        [Test]
-        public void LegacyAttemptWithNoRemainingPoolRecordKeepsAtLeastItsEarnedScore()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void EditedLegacyExamShowsStoredGradesWithoutGuessingMaxima(bool loweredQuestionHasSnapshot)
         {
-            var answer = new ExamAttemptAnswer { EarnedScore = 0.5m };
-            Assert.That(ExamWorkflowService.GetAttemptAnswerMaxScore(answer, null), Is.EqualTo(0.5m));
-        }
-
-        [Test]
-        public void LegacyReviewUsesEarnedScoreForFullyCorrectAnswersAfterAPoolEdit()
-        {
-            var retained = new Question { Id = 1 };
-            var removed = new Question { Id = 2 };
+            var raised = new Question { Id = 1 };
+            var lowered = new Question { Id = 2 };
+            var removed = new Question { Id = 3 };
+            var exam = new Exam();
+            var raisedPick = new ExamQuestion { QuestionId = 1, Question = raised, Score = 1m };
+            var loweredPick = new ExamQuestion { QuestionId = 2, Question = lowered, Score = 2m };
+            var removedPick = new ExamQuestion { QuestionId = 3, Question = removed, Score = 0.5m };
+            exam.ExamQuestions.Add(raisedPick);
+            exam.ExamQuestions.Add(loweredPick);
+            exam.ExamQuestions.Add(removedPick);
             var answers = new[]
             {
-                new ExamAttemptAnswer { Id = 10, QuestionId = 1, Question = retained, IsCorrect = true, EarnedScore = 1m },
-                new ExamAttemptAnswer { Id = 11, QuestionId = 2, Question = removed, IsCorrect = true, EarnedScore = 0.5m }
+                new ExamAttemptAnswer { Id = 10, QuestionId = 1, Question = raised, IsCorrect = true, EarnedScore = 1m },
+                new ExamAttemptAnswer { Id = 11, QuestionId = 2, Question = lowered, EarnedScore = 1.5m,
+                    MaxScoreAtStart = loweredQuestionHasSnapshot ? loweredPick.Score : (decimal?)null },
+                new ExamAttemptAnswer { Id = 12, QuestionId = 3, Question = removed, EarnedScore = 0.25m }
             };
-            var current = new Dictionary<int, ExamQuestion>
+            var attempt = new ExamAttempt
             {
-                [1] = new ExamQuestion { QuestionId = 1, Question = retained, Score = 2m },
-                [3] = new ExamQuestion { QuestionId = 3, Question = new Question { Id = 3 }, Score = 1m }
+                Exam = exam,
+                Answers = answers,
+                Status = ExamAttemptStatus.Submitted,
+                TotalScore = 2.75m
             };
-            var result = new ExamAttemptResultViewModel { TotalScore = 1.5m };
+            raisedPick.Score = 2m;
+            loweredPick.Score = 0.5m;
+            exam.ExamQuestions.Remove(removedPick);
+            exam.ExamQuestions.Add(new ExamQuestion { QuestionId = 4, Question = new Question { Id = 4 }, Score = 1m });
 
-            ExamWorkflowService.PopulateAttemptReviews(result, answers, current);
+            var result = ExamWorkflowService.BuildAttemptResult(attempt);
 
-            Assert.That(result.QuestionReviews.Select(review => review.MaxScore), Is.EqualTo(new[] { 1m, 0.5m }));
-            Assert.That(result.MaxPossibleScore, Is.EqualTo(result.TotalScore));
+            Assert.That(result.QuestionReviews.Select(review => review.QuestionId), Is.EqualTo(new[] { 1, 2, 3 }));
+            Assert.That(result.QuestionReviews.Select(review => review.MaxScore),
+                Is.EqualTo(new decimal?[] { null, loweredQuestionHasSnapshot ? 2m : (decimal?)null, null }));
+            Assert.That(result.MaxPossibleScore, Is.Null);
+            Assert.That(result.QuestionReviews.Select(review => review.EarnedScore), Is.EqualTo(new[] { 1m, 1.5m, 0.25m }));
+            Assert.That(answers.Select(answer => answer.EarnedScore), Is.EqualTo(new[] { 1m, 1.5m, 0.25m }));
+            Assert.That(result.TotalScore, Is.EqualTo(2.75m));
+            Assert.That(attempt.TotalScore, Is.EqualTo(2.75m));
         }
 
         private static List<ExamQuestion> Pool()

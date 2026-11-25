@@ -112,7 +112,7 @@
                                 <span class="fw-bold text-primary">
                                     Câu @q.DisplayOrder
                                 </span>
-                                <span class="badge bg-light text-dark border">@q.MaxScore điểm</span>
+                                <span class="badge bg-light text-dark border">@(q.MaxScore.HasValue ? q.MaxScore + " điểm" : "Điểm tối đa: —")</span>
                             </div>
                             <div class="card-body">
                                 <!-- Nội dung câu dẫn HTML do giáo viên biên soạn -->

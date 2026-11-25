@@ -103,7 +103,7 @@
                             <div>
                                 <div class="text-muted small fw-semibold">TỔNG ĐIỂM ĐẠT ĐƯỢC</div>
                                 <div class="display-5 fw-bold text-primary">
-                                    @Model.TotalScore.ToString("0.##") <span class="fs-5 text-muted">/ @Model.MaxPossibleScore.ToString("0.##")</span>
+                                    @Model.TotalScore.ToString("0.##") <span class="fs-5 text-muted">/ @(Model.MaxPossibleScore?.ToString("0.##") ?? "—")</span>
                                 </div>
                             </div>
                             <div class="vr"></div>
@@ -147,7 +147,7 @@
                                 <span class="badge @badgeColor">@statusLabel</span>
                             </div>
                             <span class="fw-bold">
-                                Điểm: <span class="text-primary">@item.EarnedScore.ToString("0.##")</span> / @item.MaxScore.ToString("0.##")
+                                Điểm: <span class="text-primary">@item.EarnedScore.ToString("0.##")</span> / @(item.MaxScore?.ToString("0.##") ?? "—")
                             </span>
                         </div>
 
