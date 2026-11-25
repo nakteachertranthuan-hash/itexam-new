@@ -21,17 +21,29 @@
         }
 
     .palette-btn {
-        width: 40px;
+        min-width: 46px;
         height: 40px;
         font-weight: 600;
         border-radius: 8px;
         transition: all 0.2s ease;
     }
 
-        .palette-btn.answered {
+        .palette-btn.save-saved {
             background-color: #198754;
             color: #fff;
             border-color: #198754;
+        }
+
+        .palette-btn.save-pending {
+            background-color: #fff3cd;
+            color: #664d03;
+            border-color: #997404;
+        }
+
+        .palette-btn.save-error {
+            background-color: #f8d7da;
+            color: #842029;
+            border-color: #842029;
         }
 
     .blank-dropzone {
@@ -93,7 +105,7 @@
                             <span class="badge bg-primary">Lượt thi thứ @Model.AttemptNumber</span>
                             <span class="text-muted small ms-2">Tổng số: @Model.Questions.Count câu hỏi</span>
                         </div>
-                        <div id="autosave-indicator" class="text-muted small d-flex align-items-center gap-1">
+                        <div id="autosave-indicator" role="status" class="text-muted small d-flex align-items-center gap-1">
                             <span class="iconify" data-icon="bi:cloud"></span>
                             <span>Tự động lưu nháp</span>
                         </div>
@@ -107,6 +119,7 @@
                              id="question-card-@q.QuestionId"
                              data-question-id="@q.QuestionId"
                              data-question-type="@((int)q.QuestionType)"
+                             data-answer-version="@q.SavedAnswerVersion"
                              data-display-order="@q.DisplayOrder">
                             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                                 <span class="fw-bold text-primary">
@@ -157,10 +170,14 @@
                                             class="btn btn-outline-secondary palette-btn"
                                             id="palette-btn-@q.QuestionId"
                                             onclick="scrollToQuestion(@q.QuestionId)">
-                                        @q.DisplayOrder
+                                        @q.DisplayOrder<span class="palette-save-symbol ms-1" aria-hidden="true"></span>
                                     </button>
                                 }
                             </div>
+                            <div class="small text-muted mt-2">✓ Đã lưu · … Chờ lưu · ! Chưa lưu được</div>
+                            <button type="button" id="retry-unsaved" class="btn btn-sm btn-outline-primary mt-2" hidden>
+                                Thử lưu lại
+                            </button>
                         </div>
 
                         <button type="button"
@@ -180,8 +197,11 @@
     <script>
     (function ($) {
         const attemptId = @Model.AttemptId;
-        let remainingSeconds = @Model.RemainingSeconds;
+        const draftKey = 'itexam:exam-draft:@Model.StudentId:@Model.AttemptId';
         let isSubmitting = false;
+        let timeoutTriggered = false;
+        let lastSavedAt = null;
+        let storageAvailable = true;
         let selectedWordForClickFill = null;
 
         // Ánh xạ hằng số QuestionType từ AppEnums.cs
@@ -195,6 +215,16 @@
 
         // Lưu trữ chuỗi JSON câu trả lời hiện tại của từng câu hỏi
         const studentAnswersMap = {};
+        const savedVersions = new Map();
+        const pendingAnswers = new Map();
+        const savingQuestions = new Set();
+        const retryTimers = new Map();
+        const retryDelays = [1000, 3000];
+        const saveLabels = {
+            saved: { text: 'Đã lưu', symbol: '✓' },
+            pending: { text: 'Chờ lưu', symbol: '…' },
+            error: { text: 'Chưa lưu được', symbol: '!' }
+        };
 
         function getAntiForgeryToken() {
             return $('#exam-antiforgery-form input[name="__RequestVerificationToken"]').val();
@@ -217,7 +247,19 @@
                 const qId = parseInt($card.data('question-id'), 10);
                 const qType = parseInt($card.data('question-type'), 10);
                 const optionsData = parseJsonSafe($('#options-json-' + qId).text()) || {};
-                const savedAns = parseJsonSafe($('#saved-ans-' + qId).text());
+                const serverAnswer = parseJsonSafe($('#saved-ans-' + qId).text());
+                const version = $card.attr('data-answer-version');
+                savedVersions.set(qId, version);
+                const draftJson = readDraft(qId);
+                const stored = parseJsonSafe(draftJson);
+                const draft = stored && stored.baseVersion === version && typeof stored.json === 'string'
+                    ? parseJsonSafe(stored.json) : null;
+                const savedAns = draft || serverAnswer;
+                if (draft && JSON.stringify(draft) !== JSON.stringify(serverAnswer)) {
+                    pendingAnswers.set(qId, { json: stored.json, stored: draftJson, retries: 0, failed: false });
+                } else if (draftJson) {
+                    discardDraft(qId, draftJson);
+                }
                 const $container = $('#interactive-' + qId);
 
                 switch (qType) {
@@ -236,6 +278,9 @@
                     case QuestionType.Matching:
                         renderMatching(qId, optionsData, savedAns, $container);
                         break;
+                }
+                if (savedAns) {
+                    studentAnswersMap[qId] = JSON.stringify(savedAns);
                 }
             });
             updatePaletteProgress();
@@ -500,29 +545,126 @@
         // 2. LƯU NHÁP TỰ ĐỘNG (AUTO-SAVE) & CẬP NHẬT BẢNG ĐIỀU HƯỚNG
         // =====================================================================
         function recordAndAutoSave(questionId, answerObj) {
+            if (isSubmitting) return;
             const jsonString = JSON.stringify(answerObj);
             studentAnswersMap[questionId] = jsonString;
+            cancelRetry(questionId);
+            const entry = { json: jsonString, retries: 0, failed: false };
+            writeDraft(questionId, entry);
+            pendingAnswers.set(questionId, entry);
             updatePaletteProgress();
+            saveQuestion(questionId);
+        }
 
-            $('#autosave-indicator').html('<span class="iconify" data-icon="bi:cloud-arrow-up"></span><span>Đang lưu...</span>');
+        function readDraft(questionId) {
+            try {
+                return localStorage.getItem(draftKey + ':' + questionId);
+            } catch (e) {
+                storageAvailable = false;
+                return null;
+            }
+        }
 
+        function writeDraft(questionId, entry) {
+            try {
+                const serialized = JSON.stringify({ json: entry.json, baseVersion: savedVersions.get(questionId) });
+                localStorage.setItem(draftKey + ':' + questionId, serialized);
+                entry.stored = serialized;
+                storageAvailable = true;
+            } catch (e) {
+                storageAvailable = false;
+            }
+        }
+
+        function discardDraft(questionId, json) {
+            try {
+                if (localStorage.getItem(draftKey + ':' + questionId) === json) {
+                    localStorage.removeItem(draftKey + ':' + questionId);
+                }
+            } catch (e) {
+                storageAvailable = false;
+            }
+        }
+
+        function cancelRetry(questionId) {
+            clearTimeout(retryTimers.get(questionId));
+            retryTimers.delete(questionId);
+        }
+
+        function saveQuestion(questionId) {
+            const entry = pendingAnswers.get(questionId);
+            if (!entry || isSubmitting || savingQuestions.has(questionId)) return;
+            if (navigator.onLine === false) {
+                entry.failed = true;
+                updatePaletteProgress();
+                return;
+            }
+
+            savingQuestions.add(questionId);
+            entry.failed = false;
+            entry.failureMessage = null;
+            updatePaletteProgress();
+            let shouldRetry = false;
             $.ajax({
                 url: '@Url.Action("SaveAnswer", "Exam")',
                 type: 'POST',
+                dataType: 'json',
+                timeout: 8000,
                 data: {
                     __RequestVerificationToken: getAntiForgeryToken(),
                     AttemptId: attemptId,
                     QuestionId: questionId,
-                    StudentAnswerJson: jsonString
+                    StudentAnswerJson: entry.json
                 },
                 success: function (res) {
+                    const latest = pendingAnswers.get(questionId);
                     if (res && res.IsSuccess) {
-                        $('#autosave-indicator').html('<span class="iconify text-success" data-icon="bi:cloud-check"></span><span class="text-success">Đã lưu nháp</span>');
-                    } else {
-                        $('#autosave-indicator').html('<span class="iconify text-warning" data-icon="bi:cloud-slash"></span><span class="text-warning">Chưa lưu được</span>');
+                        savedVersions.set(questionId, res.Data);
+                        lastSavedAt = new Date();
+                        if (latest === entry) {
+                            pendingAnswers.delete(questionId);
+                            discardDraft(questionId, entry.stored);
+                        } else if (latest && readDraft(questionId) === latest.stored) {
+                            writeDraft(questionId, latest);
+                        }
+                    } else if (latest === entry) {
+                        entry.failed = true;
+                        entry.failureMessage = res && res.Message;
+                    }
+                },
+                error: function (xhr) {
+                    entry.failed = true;
+                    shouldRetry = xhr.status === 0 || xhr.status === 408 || xhr.status === 429 || xhr.status >= 500;
+                },
+                complete: function () {
+                    savingQuestions.delete(questionId);
+                    updatePaletteProgress();
+                    if (pendingAnswers.get(questionId) !== entry) {
+                        saveQuestion(questionId);
+                    } else if (shouldRetry && !isSubmitting && navigator.onLine !== false && entry.retries < retryDelays.length) {
+                        const delay = retryDelays[entry.retries++];
+                        retryTimers.set(questionId, setTimeout(function () {
+                            retryTimers.delete(questionId);
+                            saveQuestion(questionId);
+                        }, delay));
                     }
                 }
             });
+        }
+
+        function retryPendingAnswers() {
+            pendingAnswers.forEach(function (entry, questionId) {
+                cancelRetry(questionId);
+                entry.retries = 0;
+                saveQuestion(questionId);
+            });
+        }
+
+        function hasAnswer(json) {
+            const answer = parseJsonSafe(json);
+            return !!answer && (!!answer.selectedId ||
+                [answer.selectedIds, answer.answers, answer.filledBlanks, answer.pairs]
+                    .some(function (value) { return value && Object.keys(value).length > 0; }));
         }
 
         function updatePaletteProgress() {
@@ -532,43 +674,91 @@
                 const ans = studentAnswersMap[qId];
                 const $btn = $('#palette-btn-' + qId);
 
-                if (ans && ans !== '{}' && ans !== '{"selectedIds":[]}' && ans !== '{"answers":{}}' && ans !== '{"filledBlanks":{}}' && ans !== '{"pairs":{}}') {
-                    $btn.addClass('answered');
-                    count++;
-                } else {
-                    $btn.removeClass('answered');
-                }
+                const answered = hasAnswer(ans);
+                if (answered) count++;
+                const pending = pendingAnswers.get(qId);
+                const state = pending ? (pending.failed ? 'error' : 'pending') : (ans ? 'saved' : null);
+                const label = state ? saveLabels[state] : { text: 'Chưa trả lời', symbol: '' };
+                $btn.removeClass('save-saved save-pending save-error');
+                if (state) $btn.addClass('save-' + state);
+                $btn.attr('title', label.text)
+                    .attr('aria-label', 'Câu ' + $(this).data('display-order') + ': ' + label.text + (state && !answered ? ', chưa trả lời' : ''))
+                    .find('.palette-save-symbol').text(label.symbol);
             });
             $('#answered-counter').text(count + '/@Model.Questions.Count đã làm');
+            const time = lastSavedAt && lastSavedAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+            const failedSave = Array.from(pendingAnswers.values()).find(function (entry) { return entry.failureMessage; });
+            const message = pendingAnswers.size
+                ? 'Còn ' + pendingAnswers.size + ' câu chưa lưu' + (storageAvailable ? '' : ' — không thể giữ bản nháp khi tải lại') +
+                    (failedSave ? ' — ' + failedSave.failureMessage : '')
+                : (time ? 'Đã lưu lúc ' + time : 'Tự động lưu nháp');
+            const $indicator = $('#autosave-indicator');
+            if ($indicator.text().trim() !== message) $indicator.text(message);
+            $('#retry-unsaved').prop('hidden', !Array.from(pendingAnswers.values()).some(function (entry) { return entry.failed; }));
         }
 
         // =====================================================================
         // 3. ĐỒNG HỒ ĐẾM NGƯỢC & NỘP BÀI CHẤM ĐIỂM TỰ ĐỘNG
         // =====================================================================
         function startCountdown() {
-            function renderClock() {
+            let lastTick = performance.now();
+            let lastWall = Date.now();
+            let endAt = lastTick + @Model.RemainingSeconds * 1000;
+            let syncing = false;
+
+            function syncCountdown() {
+                if (syncing || isSubmitting || timeoutTriggered || navigator.onLine === false) return;
+                syncing = true;
+                $.ajax({
+                    url: '@Url.Action("RemainingTime", "Exam")',
+                    type: 'GET',
+                    dataType: 'json',
+                    cache: false,
+                    timeout: 8000,
+                    data: { attemptId: attemptId },
+                    success: function (res) {
+                        if (res && res.IsSuccess) endAt = performance.now() + res.Data * 1000;
+                    },
+                    complete: function () {
+                        syncing = false;
+                        displayCountdown(performance.now());
+                    }
+                });
+            }
+
+            function renderClock(forceSync) {
+                const tick = performance.now();
+                const wall = Date.now();
+                const needsSync = Math.abs((wall - lastWall) - (tick - lastTick)) > 2000;
+                lastTick = tick;
+                lastWall = wall;
+                displayCountdown(tick);
+                if (forceSync || needsSync) syncCountdown();
+            }
+
+            function displayCountdown(tick) {
+                const remainingSeconds = Math.max(0, Math.ceil((endAt - tick) / 1000));
                 const mins = Math.floor(remainingSeconds / 60);
                 const secs = remainingSeconds % 60;
                 const display = (mins < 10 ? '0' + mins : mins) + ':' + (secs < 10 ? '0' + secs : secs);
                 $('#countdown-timer').text(display);
+                if (!remainingSeconds && !isSubmitting && !timeoutTriggered) {
+                    timeoutTriggered = true;
+                    submitExamNow(true);
+                }
             }
 
             renderClock();
-            const timerInterval = setInterval(function () {
-                if (isSubmitting) {
-                    clearInterval(timerInterval);
-                    return;
-                }
-                remainingSeconds--;
-                if (remainingSeconds <= 0) {
-                    remainingSeconds = 0;
-                    renderClock();
-                    clearInterval(timerInterval);
-                    submitExamNow(true);
-                } else {
-                    renderClock();
-                }
-            }, 1000);
+            setInterval(renderClock, 1000);
+            document.addEventListener('visibilitychange', function () {
+                if (!document.hidden) renderClock(true);
+            });
+            window.addEventListener('pageshow', function (event) {
+                if (event.persisted) renderClock(true);
+            });
+            window.addEventListener('online', function () {
+                renderClock(true);
+            });
         }
 
         function submitExamNow(isTimeout) {
@@ -576,19 +766,22 @@
             isSubmitting = true;
 
             $('#btn-submit-exam').prop('disabled', true).text('Đang chấm điểm...');
+            $('#questions-container').attr('inert', '');
 
             const finalAnswers = [];
-            Object.keys(studentAnswersMap).forEach(function (qId) {
+            pendingAnswers.forEach(function (entry, qId) {
                 finalAnswers.push({
                     AttemptId: attemptId,
                     QuestionId: parseInt(qId, 10),
-                    StudentAnswerJson: studentAnswersMap[qId]
+                    StudentAnswerJson: entry.json
                 });
             });
 
             $.ajax({
                 url: '@Url.Action("SubmitExam", "Exam")',
                 type: 'POST',
+                dataType: 'json',
+                timeout: 20000,
                 data: {
                     __RequestVerificationToken: getAntiForgeryToken(),
                     AttemptId: attemptId,
@@ -600,6 +793,8 @@
                         window.location.href = res.Data.redirectUrl;
                     } else {
                         isSubmitting = false;
+                        $('#questions-container').removeAttr('inert');
+                        retryPendingAnswers();
                         $('#btn-submit-exam').prop('disabled', false).text('Nộp bài kiểm tra');
                         Swal.fire({
                             icon: 'error',
@@ -610,6 +805,8 @@
                 },
                 error: function () {
                     isSubmitting = false;
+                    $('#questions-container').removeAttr('inert');
+                    retryPendingAnswers();
                     $('#btn-submit-exam').prop('disabled', false).text('Nộp bài kiểm tra');
                     Swal.fire({
                         icon: 'error',
@@ -632,12 +829,17 @@
         $(function () {
             initAllQuestions();
             startCountdown();
+            retryPendingAnswers();
+            window.addEventListener('online', retryPendingAnswers);
+            $('#retry-unsaved').on('click', retryPendingAnswers);
 
             $('#btn-submit-exam').on('click', function () {
+                const unansweredCount = @Model.Questions.Count - Object.values(studentAnswersMap).filter(hasAnswer).length;
                 Swal.fire({
                     icon: 'warning',
                     title: 'Xác nhận nộp bài',
-                    text: 'Bạn có chắc chắn muốn nộp bài kiểm tra ngay bây giờ?',
+                    text: 'Còn ' + unansweredCount + ' câu chưa trả lời và ' + pendingAnswers.size +
+                        ' câu chưa lưu. Các câu chưa lưu sẽ được gửi cùng bài nộp nếu còn trong thời hạn cho phép. Bạn có muốn nộp bài?',
                     showCancelButton: true,
                     confirmButtonText: 'Nộp bài',
                     cancelButtonText: 'Hủy'

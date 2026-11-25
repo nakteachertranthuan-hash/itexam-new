@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.Exams;
 using NUnit.Framework;
@@ -107,6 +109,84 @@ namespace ItExam.Tests
         public void OnlyFinalizedAttemptsCanShowReviews(ExamAttemptStatus status, bool canReview)
         {
             Assert.That(ExamWorkflowService.CanReviewAttempt(status), Is.EqualTo(canReview));
+        }
+
+        [TestCase(7, 7, true)]
+        [TestCase(7, 8, false)]
+        [TestCase(null, 8, false)]
+        [TestCase(7, null, true)]
+        [TestCase(null, null, true)]
+        public void ResultSchoolScopeAllowsOnlySameSchoolOrSharedExams(int? viewerSchool, int? examSchool, bool allowed)
+        {
+            Assert.That(ExamWorkflowService.MatchesExamSchool(viewerSchool, examSchool), Is.EqualTo(allowed));
+        }
+
+        [TestCase(7, 7, 42, true)]
+        [TestCase(7, 7, 43, false)]
+        [TestCase(7, 8, 42, false)]
+        [TestCase(null, 7, 42, false)]
+        [TestCase(7, null, 42, true)]
+        [TestCase(null, null, 42, true)]
+        [TestCase(7, null, 43, false)]
+        public void StudentResultRequiresOwnAttemptAndSameSchoolOrSharedExam(
+            int? studentSchool, int? examSchool, int attemptStudentId, bool allowed)
+        {
+            var student = new UserSessionModel { UserId = 42, Role = UserRole.Student, SchoolId = studentSchool };
+
+            Assert.That(ExamWorkflowService.CanStudentViewResult(student, attemptStudentId, examSchool), Is.EqualTo(allowed));
+        }
+
+        [Test]
+        public void NewAnswerVersionMatchesSqlDateTimeRoundTrip()
+        {
+            var second = new DateTime(2026, 11, 25, 4, 0, 0);
+            var created = new ExamAttemptAnswer { UpdatedAt = second.AddTicks(40001) };
+            var persisted = new ExamAttemptAnswer { UpdatedAt = second.AddMilliseconds(3) };
+            var edited = new ExamAttemptAnswer { UpdatedAt = second.AddMilliseconds(7) };
+
+            Assert.That(ExamWorkflowService.AnswerVersion(created), Is.EqualTo(ExamWorkflowService.AnswerVersion(persisted)));
+            Assert.That(ExamWorkflowService.AnswerVersion(edited), Is.Not.EqualTo(ExamWorkflowService.AnswerVersion(persisted)));
+        }
+
+        [TestCase(ExamAttemptStatus.Doing, 0, true)]
+        [TestCase(ExamAttemptStatus.Doing, 30, true)]
+        [TestCase(ExamAttemptStatus.Doing, 31, false)]
+        [TestCase(ExamAttemptStatus.Submitted, -1, false)]
+        [TestCase(ExamAttemptStatus.TimeoutSubmitted, -1, false)]
+        public void AnswersAreOnlyAcceptedForOpenAttemptsWithinGrace(ExamAttemptStatus status, int secondsPastExpiry, bool allowed)
+        {
+            var attempt = new ExamAttempt { Status = status, ExpiresAt = new DateTime(2025, 1, 1) };
+            Assert.That(ExamWorkflowService.AcceptsAnswers(attempt, attempt.ExpiresAt.AddSeconds(secondsPastExpiry)), Is.EqualTo(allowed));
+        }
+
+        [TestCase(-1001, 2)]
+        [TestCase(-1, 1)]
+        [TestCase(0, 0)]
+        [TestCase(1, 0)]
+        public void ServerCountdownRoundsUpAndStopsAtExpiry(int millisecondsPastExpiry, int secondsRemaining)
+        {
+            var expiry = new DateTime(2025, 1, 1);
+            Assert.That(ExamWorkflowService.RemainingSeconds(expiry, expiry.AddMilliseconds(millisecondsPastExpiry)),
+                Is.EqualTo(secondsRemaining));
+        }
+
+        [TestCase(-1, false)]
+        [TestCase(0, true)]
+        [TestCase(1, true)]
+        public void AutomaticSubmissionRequiresTheServerDeadline(int secondsPastExpiry, bool expired)
+        {
+            var attempt = new ExamAttempt { ExpiresAt = new DateTime(2025, 1, 1) };
+            Assert.That(ExamWorkflowService.HasExpired(attempt, attempt.ExpiresAt.AddSeconds(secondsPastExpiry)), Is.EqualTo(expired));
+        }
+
+        [TestCase(ExamAttemptStatus.Submitted)]
+        [TestCase(ExamAttemptStatus.TimeoutSubmitted)]
+        public void SubmissionReceiptUsesPersistedTimeAndType(ExamAttemptStatus status)
+        {
+            var time = new DateTime(2025, 1, 1, 10, 30, 45);
+            var result = ExamWorkflowService.BuildAttemptResult(new ExamAttempt { SubmitTime = time, Status = status });
+            Assert.That(result.SubmittedAt, Is.EqualTo(time));
+            Assert.That(result.Status, Is.EqualTo(status));
         }
 
         [Test]

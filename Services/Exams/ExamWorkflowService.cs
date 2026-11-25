@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data.Entity;
+using System.Data.SqlTypes;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
@@ -16,8 +18,9 @@ namespace itexam_v2.Services.Exams
     public interface IExamWorkflowService
     {
         Task<model_Result<List<ExamCatalogItemViewModel>>> GetAvailableExamsForStudentAsync(UserSessionModel currentUser);
-        Task<model_Result<ExamPaperViewModel>> StartOrResumeAttemptAsync(int examId, string accessCode = null);
-        Task<model_Result<bool>> SaveSingleAnswerAsync(SaveAnswerInputModel input);
+        Task<model_Result<ExamPaperViewModel>> StartOrResumeAttemptAsync(int examId, string accessCode = null, bool resumeOnly = false);
+        Task<model_Result<int>> GetRemainingTimeAsync(int attemptId, UserSessionModel student);
+        Task<model_Result<string>> SaveSingleAnswerAsync(SaveAnswerInputModel input);
         Task<model_Result<ExamAttemptResultViewModel>> SubmitAndGradeExamAsync(SubmitExamInputModel input);
         Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser);
     }
@@ -57,6 +60,7 @@ namespace itexam_v2.Services.Exams
             GradeLevel studentGrade = currentUser.Grade.Value;
             int studentId = currentUser.UserId;
             int? studentSchoolId = currentUser.SchoolId;
+            var now = DateTime.Now;
 
             var rawExams = await _db.Exams
                 .AsNoTracking()
@@ -81,7 +85,13 @@ namespace itexam_v2.Services.Exams
                     HighestScore = e.ExamAttempts
                         .Where(a => a.StudentId == studentId && a.Status != ExamAttemptStatus.Doing)
                         .Max(a => (decimal?)a.TotalScore),
-                    HasActiveAttempt = e.ExamAttempts.Any(a => a.StudentId == studentId && a.Status == ExamAttemptStatus.Doing)
+                    LatestResultAttemptId = e.ExamAttempts
+                        .Where(a => a.StudentId == studentId &&
+                            (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted))
+                        .OrderByDescending(a => a.SubmitTime).ThenByDescending(a => a.Id)
+                        .Select(a => (int?)a.Id).FirstOrDefault(),
+                    HasActiveAttempt = e.ExamAttempts.Any(a => a.StudentId == studentId && a.Status == ExamAttemptStatus.Doing && a.ExpiresAt > now),
+                    HasExpiredAttempt = e.ExamAttempts.Any(a => a.StudentId == studentId && a.Status == ExamAttemptStatus.Doing && a.ExpiresAt <= now)
                 })
                 .ToListAsync();
 
@@ -97,13 +107,15 @@ namespace itexam_v2.Services.Exams
                 TotalQuestions = ExamQuestionMatrix.GetEffectiveCount(e.QuestionMatrixJson, e.TotalQuestions, e.ActiveTypes),
                 UsedAttempts = e.UsedAttempts,
                 HighestScore = e.HighestScore,
-                HasActiveAttempt = e.HasActiveAttempt
+                LatestResultAttemptId = e.LatestResultAttemptId,
+                HasActiveAttempt = e.HasActiveAttempt,
+                HasExpiredAttempt = e.HasExpiredAttempt
             }).ToList();
 
             return model_Result<List<ExamCatalogItemViewModel>>.Success(exams);
         }
 
-        public async Task<model_Result<ExamPaperViewModel>> StartOrResumeAttemptAsync(int examId, string accessCode = null)
+        public async Task<model_Result<ExamPaperViewModel>> StartOrResumeAttemptAsync(int examId, string accessCode = null, bool resumeOnly = false)
         {
             var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: true);
             if (!verifySession.IsSuccess)
@@ -145,7 +157,9 @@ namespace itexam_v2.Services.Exams
             DateTime now = DateTime.Now;
 
             var activeAttempt = await _db.ExamAttempts
+                .AsNoTracking()
                 .Include(a => a.Answers)
+                .OrderByDescending(a => a.ExpiresAt)
                 .FirstOrDefaultAsync(a =>
                     a.ExamId == examId &&
                     a.StudentId == student.UserId &&
@@ -153,13 +167,33 @@ namespace itexam_v2.Services.Exams
 
             if (activeAttempt != null)
             {
-                if (activeAttempt.ExpiresAt > now)
+                if (AcceptsAnswers(activeAttempt, DateTime.Now))
                 {
                     var resumedPaper = BuildExamPaperViewModel(exam, activeAttempt, activeQuestions);
                     return model_Result<ExamPaperViewModel>.Success(resumedPaper, "Đã khôi phục bài làm đang diễn ra của bạn.");
                 }
 
-                await GradeAndFinalizeAttemptInternalAsync(activeAttempt, activeQuestions, isTimeout: true);
+                var finalized = await SubmitAndGradeExamAsync(new SubmitExamInputModel
+                {
+                    AttemptId = activeAttempt.Id,
+                    IsTimeoutAutoSubmit = true
+                });
+
+                return finalized.IsSuccess
+                    ? model_Result<ExamPaperViewModel>.Success(new ExamPaperViewModel { AttemptId = activeAttempt.Id, IsFinalized = true })
+                    : model_Result<ExamPaperViewModel>.Fail(finalized.Message);
+            }
+
+            if (resumeOnly)
+            {
+                var latestResult = await _db.ExamAttempts.AsNoTracking()
+                    .Where(a => a.ExamId == examId && a.StudentId == student.UserId &&
+                        (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted))
+                    .OrderByDescending(a => a.SubmitTime).ThenByDescending(a => a.Id)
+                    .Select(a => (int?)a.Id).FirstOrDefaultAsync();
+                return latestResult.HasValue
+                    ? model_Result<ExamPaperViewModel>.Success(new ExamPaperViewModel { AttemptId = latestResult.Value, IsFinalized = true })
+                    : model_Result<ExamPaperViewModel>.Fail("Không còn lượt làm bài đang diễn ra.");
             }
 
             if (!string.IsNullOrWhiteSpace(exam.AccessCode))
@@ -235,54 +269,72 @@ namespace itexam_v2.Services.Exams
             }
         }
 
-        public async Task<model_Result<bool>> SaveSingleAnswerAsync(SaveAnswerInputModel input)
+        public async Task<model_Result<int>> GetRemainingTimeAsync(int attemptId, UserSessionModel student)
+        {
+            if (student == null || !student.IsStudent)
+            {
+                return model_Result<int>.Fail("Không tìm thấy lượt làm bài của bạn.");
+            }
+
+            var attempt = await _db.ExamAttempts.AsNoTracking()
+                .Where(a => a.Id == attemptId && a.StudentId == student.UserId &&
+                    (a.Exam.SchoolId == null || a.Exam.SchoolId == student.SchoolId))
+                .Select(a => new { a.Status, a.ExpiresAt })
+                .FirstOrDefaultAsync();
+
+            return attempt == null
+                ? model_Result<int>.Fail("Không tìm thấy lượt làm bài của bạn.")
+                : model_Result<int>.Success(attempt.Status == ExamAttemptStatus.Doing
+                    ? RemainingSeconds(attempt.ExpiresAt, DateTime.Now) : 0);
+        }
+
+        public async Task<model_Result<string>> SaveSingleAnswerAsync(SaveAnswerInputModel input)
         {
             if (input == null || input.AttemptId <= 0 || input.QuestionId <= 0)
             {
-                return model_Result<bool>.Fail("Dữ liệu lưu câu trả lời không hợp lệ.");
+                return model_Result<string>.Fail("Dữ liệu lưu câu trả lời không hợp lệ.");
             }
 
             var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: false, requireCompletedProfile: true);
             if (!verifySession.IsSuccess)
             {
-                return model_Result<bool>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
+                return model_Result<string>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
             }
 
-            int studentId = verifySession.Data.UserId;
-            DateTime now = DateTime.Now;
-
-            var attempt = await _db.ExamAttempts
-                .AsNoTracking()
-                .FirstOrDefaultAsync(a => a.Id == input.AttemptId && a.StudentId == studentId);
-
-            if (attempt == null)
+            using (var transaction = _db.Database.BeginTransaction())
             {
-                return model_Result<bool>.Fail("Không tìm thấy lượt làm bài của bạn.");
+                var attempt = await LockStudentAttemptAsync(input.AttemptId, verifySession.Data);
+                if (attempt == null)
+                {
+                    return model_Result<string>.Fail("Không tìm thấy lượt làm bài của bạn.");
+                }
+
+                if (attempt.Status != ExamAttemptStatus.Doing)
+                {
+                    return model_Result<string>.Fail("Bài kiểm tra này đã được nộp, không thể chỉnh sửa thêm.");
+                }
+
+                DateTime now = DateTime.Now;
+                if (!AcceptsAnswers(attempt, now))
+                {
+                    return model_Result<string>.Fail("Đã hết thời gian làm bài. Câu trả lời chưa được lưu.");
+                }
+
+                var answerRecord = await _db.ExamAttemptAnswers
+                    .FirstOrDefaultAsync(ans => ans.AttemptId == input.AttemptId && ans.QuestionId == input.QuestionId);
+
+                if (answerRecord == null)
+                {
+                    return model_Result<string>.Fail("Câu hỏi không thuộc đề kiểm tra này.");
+                }
+
+                answerRecord.StudentAnswerJson = input.StudentAnswerJson;
+                answerRecord.UpdatedAt = now;
+                await _db.SaveChangesAsync();
+                await _db.Entry(answerRecord).ReloadAsync();
+                transaction.Commit();
+                return model_Result<string>.Success(AnswerVersion(answerRecord), "Đã lưu câu trả lời.");
             }
-
-            if (attempt.Status != ExamAttemptStatus.Doing)
-            {
-                return model_Result<bool>.Fail("Bài kiểm tra này đã được nộp, không thể chỉnh sửa thêm.");
-            }
-
-            if (now > attempt.ExpiresAt.AddSeconds(NetworkGracePeriodSeconds))
-            {
-                return model_Result<bool>.Fail("Đã hết thời gian làm bài.");
-            }
-
-            var answerRecord = await _db.ExamAttemptAnswers
-                .FirstOrDefaultAsync(ans => ans.AttemptId == input.AttemptId && ans.QuestionId == input.QuestionId);
-
-            if (answerRecord == null)
-            {
-                return model_Result<bool>.Fail("Câu hỏi không thuộc đề kiểm tra này.");
-            }
-
-            answerRecord.StudentAnswerJson = input.StudentAnswerJson;
-            answerRecord.UpdatedAt = now;
-
-            await _db.SaveChangesAsync();
-            return model_Result<bool>.Success(true, "Đã lưu câu trả lời.");
         }
 
         public async Task<model_Result<ExamAttemptResultViewModel>> SubmitAndGradeExamAsync(SubmitExamInputModel input)
@@ -298,50 +350,49 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamAttemptResultViewModel>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
             }
 
-            int studentId = verifySession.Data.UserId;
-
-            var attempt = await _db.ExamAttempts
-                .Include(a => a.Answers)
-                .FirstOrDefaultAsync(a => a.Id == input.AttemptId && a.StudentId == studentId);
-
-            if (attempt == null)
-            {
-                return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy lượt làm bài.");
-            }
-
-            if (attempt.Status != ExamAttemptStatus.Doing)
-            {
-                return await GetAttemptResultAsync(attempt.Id, verifySession.Data);
-            }
-
-            var examQuestions = await _db.ExamQuestions
-                .Include(eq => eq.Question)
-                .AsNoTracking()
-                .Where(eq => eq.ExamId == attempt.ExamId)
-                .ToListAsync();
-
             using (var transaction = _db.Database.BeginTransaction())
             {
                 try
                 {
-                    if (input.FinalAnswers != null && input.FinalAnswers.Count > 0)
+                    var attempt = await LockStudentAttemptAsync(input.AttemptId, verifySession.Data);
+                    if (attempt == null)
                     {
-                        var answerLookup = attempt.Answers.ToDictionary(a => a.QuestionId, a => a);
-                        foreach (var finalAns in input.FinalAnswers)
-                        {
-                            if (answerLookup.TryGetValue(finalAns.QuestionId, out ExamAttemptAnswer dbAns) &&
-                                !string.IsNullOrWhiteSpace(finalAns.StudentAnswerJson))
-                            {
-                                dbAns.StudentAnswerJson = finalAns.StudentAnswerJson;
-                                dbAns.UpdatedAt = DateTime.Now;
-                            }
-                        }
+                        return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy lượt làm bài.");
                     }
 
-                    bool isLateOrTimeout = input.IsTimeoutAutoSubmit ||
-                                           DateTime.Now > attempt.ExpiresAt.AddSeconds(NetworkGracePeriodSeconds);
+                    if (attempt.Status == ExamAttemptStatus.Doing)
+                    {
+                        DateTime now = DateTime.Now;
+                        bool hasExpired = HasExpired(attempt, now);
+                        if (input.IsTimeoutAutoSubmit && !hasExpired)
+                        {
+                            return model_Result<ExamAttemptResultViewModel>.Fail(
+                                "Bài kiểm tra chưa hết giờ. Vui lòng tải lại trang để đồng bộ đồng hồ.");
+                        }
 
-                    await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, isLateOrTimeout);
+                        await _db.Entry(attempt).Collection(a => a.Answers).LoadAsync();
+                        var examQuestions = await _db.ExamQuestions
+                            .Include(eq => eq.Question)
+                            .AsNoTracking()
+                            .Where(eq => eq.ExamId == attempt.ExamId)
+                            .ToListAsync();
+
+                        if (AcceptsAnswers(attempt, now) && input.FinalAnswers != null)
+                        {
+                            var answerLookup = attempt.Answers.ToDictionary(a => a.QuestionId, a => a);
+                            foreach (var finalAns in input.FinalAnswers)
+                            {
+                                if (answerLookup.TryGetValue(finalAns.QuestionId, out ExamAttemptAnswer dbAns) &&
+                                    !string.IsNullOrWhiteSpace(finalAns.StudentAnswerJson))
+                                {
+                                    dbAns.StudentAnswerJson = finalAns.StudentAnswerJson;
+                                    dbAns.UpdatedAt = now;
+                                }
+                            }
+                        }
+
+                        await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, hasExpired, now);
+                    }
                     transaction.Commit();
                 }
                 catch (Exception ex)
@@ -351,7 +402,7 @@ namespace itexam_v2.Services.Exams
                 }
             }
 
-            return await GetAttemptResultAsync(attempt.Id, verifySession.Data);
+            return await GetAttemptResultAsync(input.AttemptId, verifySession.Data);
         }
 
         public async Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser)
@@ -373,7 +424,11 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy kết quả lượt làm bài.");
             }
 
-            if (!await _accessScope.CanAccessStudentAsync(currentUser, attempt.StudentId))
+            bool canViewResult = currentUser.IsStudent
+                ? CanStudentViewResult(currentUser, attempt.StudentId, attempt.Exam.SchoolId)
+                : (currentUser.IsAdmin || MatchesExamSchool(currentUser.SchoolId, attempt.Exam.SchoolId)) &&
+                    await _accessScope.CanAccessStudentAsync(currentUser, attempt.StudentId);
+            if (!canViewResult)
             {
                 return model_Result<ExamAttemptResultViewModel>.Fail("Bạn không có quyền xem kết quả bài kiểm tra này.");
             }
@@ -392,6 +447,57 @@ namespace itexam_v2.Services.Exams
         }
 
         #region --- Các hàm xử lý nội bộ ---
+
+        private async Task<ExamAttempt> LockStudentAttemptAsync(int attemptId, UserSessionModel student)
+        {
+            if (!student.IsStudent)
+            {
+                return null;
+            }
+
+            // Keep the attempt locked until the answer write or final grading commits.
+            var id = await _db.Database.SqlQuery<int>(
+                "SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0 AND StudentId = @p1",
+                attemptId, student.UserId).SingleOrDefaultAsync();
+            if (id == 0)
+            {
+                return null;
+            }
+
+            return await _db.ExamAttempts.FirstOrDefaultAsync(a => a.Id == id &&
+                (a.Exam.SchoolId == null || a.Exam.SchoolId == student.SchoolId));
+        }
+
+        internal static bool CanStudentViewResult(UserSessionModel student, int attemptStudentId, int? examSchoolId)
+        {
+            return student.UserId == attemptStudentId && MatchesExamSchool(student.SchoolId, examSchoolId);
+        }
+
+        internal static bool MatchesExamSchool(int? viewerSchoolId, int? examSchoolId)
+        {
+            return !examSchoolId.HasValue || examSchoolId == viewerSchoolId;
+        }
+
+        internal static string AnswerVersion(ExamAttemptAnswer answer)
+        {
+            return new SqlDateTime(answer.UpdatedAt).Value.Ticks.ToString(CultureInfo.InvariantCulture);
+        }
+
+        internal static bool AcceptsAnswers(ExamAttempt attempt, DateTime now)
+        {
+            return attempt.Status == ExamAttemptStatus.Doing &&
+                now <= attempt.ExpiresAt.AddSeconds(NetworkGracePeriodSeconds);
+        }
+
+        internal static bool HasExpired(ExamAttempt attempt, DateTime now)
+        {
+            return now >= attempt.ExpiresAt;
+        }
+
+        internal static int RemainingSeconds(DateTime expiresAt, DateTime now)
+        {
+            return (int)Math.Max(0, Math.Ceiling((expiresAt - now).TotalSeconds));
+        }
 
         internal static bool CanReviewAttempt(ExamAttemptStatus status)
         {
@@ -414,7 +520,7 @@ namespace itexam_v2.Services.Exams
                     ? attempt.Student?.SchoolClass?.ClassName : null,
                 AttemptNumber = attempt.AttemptNumber,
                 StartTime = attempt.StartTime,
-                SubmitTime = attempt.SubmitTime ?? DateTime.Now,
+                SubmittedAt = attempt.SubmitTime,
                 TotalScore = attempt.TotalScore,
                 Status = attempt.Status,
                 TotalQuestions = answers.Count,
@@ -455,7 +561,8 @@ namespace itexam_v2.Services.Exams
         private async Task GradeAndFinalizeAttemptInternalAsync(
             ExamAttempt attempt,
             IList<ExamQuestion> examQuestions,
-            bool isTimeout)
+            bool isTimeout,
+            DateTime submittedAt)
         {
             var questionLookup = examQuestions.ToDictionary(eq => eq.QuestionId, eq => eq);
             decimal totalEarned = 0m;
@@ -490,7 +597,7 @@ namespace itexam_v2.Services.Exams
             }
 
             attempt.TotalScore = Math.Round(totalEarned, 2);
-            attempt.SubmitTime = DateTime.Now;
+            attempt.SubmitTime = submittedAt;
             attempt.Status = isTimeout ? ExamAttemptStatus.TimeoutSubmitted : ExamAttemptStatus.Submitted;
 
             await _db.SaveChangesAsync();
@@ -502,18 +609,18 @@ namespace itexam_v2.Services.Exams
             IList<ExamQuestion> examQuestions)
         {
             var questionLookup = examQuestions.ToDictionary(eq => eq.QuestionId, eq => eq);
-            int remainingSecs = (int)Math.Max(0, (attempt.ExpiresAt - DateTime.Now).TotalSeconds);
 
             var paper = new ExamPaperViewModel
             {
                 AttemptId = attempt.Id,
+                StudentId = attempt.StudentId,
                 ExamId = exam.Id,
                 ExamTitle = exam.Title,
                 AttemptNumber = attempt.AttemptNumber,
                 DurationMinutes = exam.DurationMinutes,
                 StartTime = attempt.StartTime,
                 ExpiresAt = attempt.ExpiresAt,
-                RemainingSeconds = remainingSecs
+                RemainingSeconds = RemainingSeconds(attempt.ExpiresAt, DateTime.Now)
             };
 
             int displayIndex = 1;
@@ -535,7 +642,8 @@ namespace itexam_v2.Services.Exams
                     MaxScore = ansRecord.MaxScoreAtStart,
                     ContentHtml = eq.Question.ContentHtml,
                     ClientOptionsJson = clientOptionsJson,
-                    SavedStudentAnswerJson = ansRecord.StudentAnswerJson
+                    SavedStudentAnswerJson = ansRecord.StudentAnswerJson,
+                    SavedAnswerVersion = AnswerVersion(ansRecord)
                 });
             }
 
