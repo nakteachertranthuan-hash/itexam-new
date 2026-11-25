@@ -13,7 +13,7 @@ namespace itexam_v2.Controllers
     /// <summary>
     /// Controller cổng học tập trung tâm của Học sinh (StudentPortal).
     /// </summary>
-    [CustomAuth(UserRole.Student)]
+    [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
     public class StudentPortalController : Controller
     {
         private readonly ItExamDbContext _db;

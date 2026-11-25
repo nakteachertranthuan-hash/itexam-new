@@ -23,7 +23,7 @@
                         <span class="text-muted small ms-1">(Hạn thu bài: @(Model.ActiveExamExpiresAt?.ToString("HH:mm:ss")))</span>
                     </div>
                 </div>
-                <a href="@Url.Action("TakeExam", "Exam", new { id = Model.ActiveExamId.Value })"
+                <a href="@Url.Action("TakeExam", "Exam", new { id = Model.ActiveExamId.Value, resumeOnly = true })"
                    class="btn btn-sm btn-danger fw-bold px-3">
                     Tiếp tục làm bài ngay
                 </a>
@@ -155,58 +155,23 @@
                                     <thead class="table-light">
                                         <tr>
                                             <th>Đề kiểm tra</th>
+                                            <th>Giờ nộp</th>
                                             <th class="text-center">Điểm</th>
                                             <th class="text-end">Chi tiết</th>
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        @foreach (var pr in Model.RecentPractices)
+                                        @foreach (var attempt in Model.RecentAttempts)
                                         {
-                                            <div class="p-3 border rounded mb-2 bg-white">
-                                                <div class="d-flex justify-content-between align-items-start gap-2">
-                                                    <div>
-                                                        <div class="fw-semibold text-dark">@pr.PracticeTitle</div>
-                                                        @if (pr.Status == PracticeStatus.Graded)
-                                                        {
-                                                            <span class="badge bg-primary mt-1">
-                                                                GV đã nhận xét@(pr.Score.HasValue ? $" • {pr.Score.Value:0.##} đ" : "")
-                                                            </span>
-                                                        }
-                                                        else if (pr.Status == PracticeStatus.Submitted)
-                                                        {
-                                                            <span class="badge bg-success mt-1">Đã nộp</span>
-                                                        }
-                                                        else
-                                                        {
-                                                            <span class="badge bg-warning text-dark mt-1">Đang làm</span>
-                                                        }
-                                                    </div>
-
-                                                    <div>
-                                                        @if (pr.Status == PracticeStatus.Graded || pr.Status == PracticeStatus.Submitted)
-                                                        {
-                                                            <a href="@Url.Action("Review", "Practice", new { id = pr.PracticeId, returnUrl = Request.RawUrl })"
-                                                               class="btn btn-sm btn-outline-primary rounded-pill px-3">
-                                                                Xem bài
-                                                            </a>
-                                                        }
-                                                        else
-                                                        {
-                                                            <a href="@Url.Action("Work", "Practice", new { topicId = pr.TopicId })"
-                                                               class="btn btn-sm btn-warning text-dark rounded-pill px-3 fw-semibold">
-                                                                Làm tiếp
-                                                            </a>
-                                                        }
-                                                    </div>
-                                                </div>
-
-                                                @if (!string.IsNullOrWhiteSpace(pr.TeacherFeedback))
-                                                {
-                                                    <div class="small text-primary bg-light rounded p-2 mt-2" style="white-space: pre-line;">
-                                                        <strong>Nhận xét của GV:</strong> @pr.TeacherFeedback
-                                                    </div>
-                                                }
-                                            </div>
+                                            <tr>
+                                                <td class="fw-semibold">@attempt.ExamTitle</td>
+                                                <td>@(attempt.SubmitTime?.ToString("HH:mm dd/MM/yyyy") ?? "—")</td>
+                                                <td class="text-center">@attempt.TotalScore.ToString("0.##")</td>
+                                                <td class="text-end">
+                                                    <a href="@Url.Action("Result", "Exam", new { id = attempt.AttemptId, returnUrl = Request.RawUrl })"
+                                                       class="btn btn-sm btn-outline-primary">Xem kết quả</a>
+                                                </td>
+                                            </tr>
                                         }
                                     </tbody>
                                 </table>

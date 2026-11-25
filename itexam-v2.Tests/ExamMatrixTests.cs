@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using itexam_v2.Common.Enums;
@@ -107,6 +108,36 @@ namespace ItExam.Tests
         public void OnlyFinalizedAttemptsCanShowReviews(ExamAttemptStatus status, bool canReview)
         {
             Assert.That(ExamWorkflowService.CanReviewAttempt(status), Is.EqualTo(canReview));
+        }
+
+        [TestCase(7, 7, true)]
+        [TestCase(7, 8, false)]
+        [TestCase(null, 8, false)]
+        [TestCase(7, null, true)]
+        public void ResultSchoolScopeAllowsOnlySameSchoolOrSharedExams(int? viewerSchool, int? examSchool, bool allowed)
+        {
+            Assert.That(ExamWorkflowService.MatchesExamSchool(viewerSchool, examSchool), Is.EqualTo(allowed));
+        }
+
+        [TestCase(ExamAttemptStatus.Doing, 0, true)]
+        [TestCase(ExamAttemptStatus.Doing, 30, true)]
+        [TestCase(ExamAttemptStatus.Doing, 31, false)]
+        [TestCase(ExamAttemptStatus.Submitted, -1, false)]
+        [TestCase(ExamAttemptStatus.TimeoutSubmitted, -1, false)]
+        public void AnswersAreOnlyAcceptedForOpenAttemptsWithinGrace(ExamAttemptStatus status, int secondsPastExpiry, bool allowed)
+        {
+            var attempt = new ExamAttempt { Status = status, ExpiresAt = new DateTime(2025, 1, 1) };
+            Assert.That(ExamWorkflowService.AcceptsAnswers(attempt, attempt.ExpiresAt.AddSeconds(secondsPastExpiry)), Is.EqualTo(allowed));
+        }
+
+        [TestCase(ExamAttemptStatus.Submitted)]
+        [TestCase(ExamAttemptStatus.TimeoutSubmitted)]
+        public void SubmissionReceiptUsesPersistedTimeAndType(ExamAttemptStatus status)
+        {
+            var time = new DateTime(2025, 1, 1, 10, 30, 45);
+            var result = ExamWorkflowService.BuildAttemptResult(new ExamAttempt { SubmitTime = time, Status = status });
+            Assert.That(result.SubmittedAt, Is.EqualTo(time));
+            Assert.That(result.Status, Is.EqualTo(status));
         }
 
         [Test]

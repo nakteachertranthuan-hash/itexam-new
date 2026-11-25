@@ -27,6 +27,8 @@ namespace itexam_v2.Models.Exams
         /// Điểm cao nhất học sinh đạt được trong các lần làm bài trước (Null nếu chưa thi).
         /// </summary>
         public decimal? HighestScore { get; set; }
+        public int? LatestResultAttemptId { get; set; }
+        public bool HasExpiredAttempt { get; set; }
 
         /// <summary>
         /// Đánh dấu học sinh đang có một lượt làm bài dở dang chưa nộp.
@@ -66,6 +68,8 @@ namespace itexam_v2.Models.Exams
     public class ExamPaperViewModel
     {
         public int AttemptId { get; set; }
+        public int StudentId { get; set; }
+        public bool IsFinalized { get; set; }
         public int ExamId { get; set; }
         public string ExamTitle { get; set; }
         public int AttemptNumber { get; set; }
@@ -157,7 +161,7 @@ namespace itexam_v2.Models.Exams
         public string ClassName { get; set; }
         public int AttemptNumber { get; set; }
         public DateTime StartTime { get; set; }
-        public DateTime SubmitTime { get; set; }
+        public DateTime? SubmittedAt { get; set; }
         public decimal TotalScore { get; set; }
         public decimal? MaxPossibleScore { get; set; }
         public int FullyCorrectCount { get; set; }

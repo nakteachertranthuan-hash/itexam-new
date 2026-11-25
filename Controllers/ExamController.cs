@@ -35,7 +35,7 @@ namespace itexam_v2.Controllers
         /// Trang danh sách các bài kiểm tra dành cho Khối (Grade) của học sinh đang đăng nhập.
         /// </summary>
         [HttpGet]
-        [CustomAuth(UserRole.Student)]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
         public async Task<ActionResult> Index()
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -54,13 +54,18 @@ namespace itexam_v2.Controllers
         /// </summary>
         [HttpGet]
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
-        public async Task<ActionResult> TakeExam(int id, string accessCode = null)
+        public async Task<ActionResult> TakeExam(int id, string accessCode = null, bool resumeOnly = false)
         {
-            var result = await _examService.StartOrResumeAttemptAsync(id, accessCode);
+            var result = await _examService.StartOrResumeAttemptAsync(id, accessCode, resumeOnly);
             if (!result.IsSuccess)
             {
                 TempData["ErrorMessage"] = result.Message;
                 return RedirectToAction("Index");
+            }
+
+            if (result.Data.IsFinalized)
+            {
+                return RedirectToAction("Result", new { id = result.Data.AttemptId });
             }
 
             return View(result.Data);
@@ -117,7 +122,7 @@ namespace itexam_v2.Controllers
         /// Tự động xác định đường dẫn quay lại an toàn dựa trên vai trò người dùng.
         /// </summary>
         [HttpGet]
-        [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin)]
+        [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
         public async Task<ActionResult> Result(int id, string returnUrl = null)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -131,9 +136,11 @@ namespace itexam_v2.Controllers
             }
 
             ViewBag.BackUrl = safeBackUrl;
-            ViewBag.BackButtonText = (currentUser != null && (currentUser.IsTeacher || currentUser.IsAdmin))
-                ? "Quay lại Bàn làm việc GV"
-                : "Về danh sách đề kiểm tra";
+            ViewBag.BackButtonText = !string.IsNullOrWhiteSpace(returnUrl) && Url.IsLocalUrl(returnUrl)
+                ? "Quay lại"
+                : (currentUser != null && (currentUser.IsTeacher || currentUser.IsAdmin))
+                    ? "Quay lại Bàn làm việc GV"
+                    : "Về danh sách đề kiểm tra";
 
             return View(result.Data);
         }

@@ -104,10 +104,13 @@
                     Đang làm dở (@activeDoingCount)
                 </button>
                 <button type="button" class="btn btn-outline-primary exam-filter-btn" data-filter="unattempted">
-                    Chưa làm (@exams.Count(x => x.UsedAttempts == 0 && !x.HasActiveAttempt))
+                    Chưa làm (@exams.Count(x => x.UsedAttempts == 0 && !x.HasActiveAttempt && !x.HasExpiredAttempt))
+                </button>
+                <button type="button" class="btn btn-outline-primary exam-filter-btn" data-filter="expired">
+                    Đã hết giờ (@exams.Count(x => x.HasExpiredAttempt && !x.HasActiveAttempt))
                 </button>
                 <button type="button" class="btn btn-outline-primary exam-filter-btn" data-filter="completed">
-                    Đã làm (@completedExamsCount)
+                    Đã làm (@exams.Count(x => x.UsedAttempts > 0 && !x.HasActiveAttempt && !x.HasExpiredAttempt))
                 </button>
             </div>
 
@@ -145,7 +148,7 @@
 
                     string filterCategory = exam.HasActiveAttempt
                         ? "doing"
-                        : (exam.UsedAttempts > 0 ? "completed" : "unattempted");
+                        : (exam.HasExpiredAttempt ? "expired" : (exam.UsedAttempts > 0 ? "completed" : "unattempted"));
 
                     <div class="col-md-6 col-lg-4 exam-card-item"
                          data-category="@filterCategory"
@@ -164,6 +167,10 @@
                                             <span class="iconify" data-icon="mdi:progress-clock" data-width="14"></span>
                                             <span>Đang làm dở</span>
                                         </span>
+                                    }
+                                    else if (exam.HasExpiredAttempt)
+                                    {
+                                        <span class="badge bg-secondary">Đã hết giờ</span>
                                     }
                                     else if (isOutOfAttempts)
                                     {
@@ -225,11 +232,16 @@
                                 <div class="mt-auto">
                                     @if (exam.HasActiveAttempt)
                                     {
-                                        <a href="@Url.Action("TakeExam", "Exam", new { id = exam.ExamId })"
+                                        <a href="@Url.Action("TakeExam", "Exam", new { id = exam.ExamId, resumeOnly = true })"
                                            class="btn btn-warning w-100 fw-bold d-flex align-items-center justify-content-center gap-1">
                                             <span class="iconify" data-icon="mdi:play-speed" data-width="20"></span>
                                             <span>Tiếp tục làm bài ngay</span>
                                         </a>
+                                    }
+                                    else if (exam.HasExpiredAttempt)
+                                    {
+                                        <a href="@Url.Action("TakeExam", "Exam", new { id = exam.ExamId, resumeOnly = true })"
+                                           class="btn btn-outline-primary w-100 fw-semibold">Xem kết quả bài đã hết giờ</a>
                                     }
                                     else if (isOutOfAttempts)
                                     {
@@ -258,6 +270,11 @@
                                             <span class="iconify" data-icon="mdi:pencil-box-outline" data-width="19"></span>
                                             <span>@(exam.UsedAttempts > 0 ? "Thi lại đề này" : "Bắt đầu làm bài")</span>
                                         </button>
+                                    }
+                                    @if (exam.LatestResultAttemptId.HasValue)
+                                    {
+                                        <a href="@Url.Action("Result", "Exam", new { id = exam.LatestResultAttemptId.Value })"
+                                           class="btn btn-outline-primary w-100 mt-2">Xem kết quả gần nhất</a>
                                     }
                                 </div>
                             </div>

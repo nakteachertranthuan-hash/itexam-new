@@ -115,23 +115,22 @@ namespace itexam_v2.Services.Dashboard
                 .AsNoTracking()
                 .CountAsync(e => e.Grade == grade && e.IsPublished && (e.SchoolId == null || e.SchoolId == studentSchoolId));
 
-            vm.CompletedExamsCount = await _db.ExamAttempts
-                .AsNoTracking()
-                .Where(a => a.StudentId == studentId && a.Status != ExamAttemptStatus.Doing)
+            var scopedAttempts = _db.ExamAttempts.AsNoTracking()
+                .Where(a => a.StudentId == studentId && (a.Exam.SchoolId == null || a.Exam.SchoolId == studentSchoolId));
+            var submittedAttempts = scopedAttempts
+                .Where(a => a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted);
+
+            vm.CompletedExamsCount = await submittedAttempts
                 .Select(a => a.ExamId)
                 .Distinct()
                 .CountAsync();
 
-            vm.AverageExamScore = await _db.ExamAttempts
-                .AsNoTracking()
-                .Where(a => a.StudentId == studentId && a.Status != ExamAttemptStatus.Doing)
+            vm.AverageExamScore = await submittedAttempts
                 .AverageAsync(a => (decimal?)a.TotalScore);
 
-            var activeAttempt = await _db.ExamAttempts
-                .AsNoTracking()
-                .Where(a => a.StudentId == studentId &&
-                            a.Status == ExamAttemptStatus.Doing &&
-                            a.ExpiresAt > now)
+            var activeAttempt = await scopedAttempts
+                .Where(a => a.Exam.IsPublished && a.Exam.Grade == grade &&
+                    a.Status == ExamAttemptStatus.Doing && a.ExpiresAt > now)
                 .Select(a => new
                 {
                     a.ExamId,
@@ -147,10 +146,8 @@ namespace itexam_v2.Services.Dashboard
                 vm.ActiveExamExpiresAt = activeAttempt.ExpiresAt;
             }
 
-            vm.RecentAttempts = await _db.ExamAttempts
-                .AsNoTracking()
-                .Where(a => a.StudentId == studentId)
-                .OrderByDescending(a => a.StartTime)
+            vm.RecentAttempts = await submittedAttempts
+                .OrderByDescending(a => a.SubmitTime).ThenByDescending(a => a.Id)
                 .Take(5)
                 .Select(a => new RecentExamAttemptItem
                 {

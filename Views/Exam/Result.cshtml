@@ -4,7 +4,7 @@
 @{
     ViewBag.Title = "Kết quả kiểm tra: " + Model.ExamTitle;
 
-    TimeSpan durationTaken = Model.SubmitTime - Model.StartTime;
+    TimeSpan durationTaken = (Model.SubmittedAt ?? Model.StartTime) - Model.StartTime;
     if (durationTaken.TotalSeconds < 0)
     {
         durationTaken = TimeSpan.Zero;
@@ -71,6 +71,11 @@
 </style>
 <main>
     <div class="container-fluid py-4 px-lg-5">
+        <div class="alert alert-success" role="status">
+            <strong>Đã nhận bài nộp</strong> — Lượt @Model.AttemptNumber,
+            @(Model.Status == ExamAttemptStatus.TimeoutSubmitted ? "tự động thu khi hết giờ" : "học sinh chủ động nộp").
+            <div>Giờ máy chủ ghi nhận: <strong>@(Model.SubmittedAt?.ToString("HH:mm:ss dd/MM/yyyy") ?? "Không có dữ liệu")</strong></div>
+        </div>
         <!-- Thẻ tổng hợp điểm số và thông tin lượt thi -->
         <div class="card border-0 shadow-sm mb-4">
             <div class="card-body p-4">
@@ -256,6 +261,14 @@
     </div>
 </main>
 @section scripts {
+    @if (isStudent)
+    {
+        <script>
+            try {
+                localStorage.removeItem('itexam:exam-draft:@currentUser.UserId:@Model.AttemptId');
+            } catch (e) { }
+        </script>
+    }
     <script>
         function closeOrGoBack(fallbackUrl) {
             // Cố gắng đóng tab
