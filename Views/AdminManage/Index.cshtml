@@ -371,6 +371,7 @@
 (function ($) {
     const isSuperAdmin = @(Model.IsSuperAdmin ? "true" : "false");
     const roleTeacher = @((int)UserRole.Teacher);
+    const roleAdmin = @((int)UserRole.Admin);
     const roleStudent = @((int)UserRole.Student);
 
     let cachedClasses = [];
@@ -606,8 +607,8 @@
                 const $tr = $('<tr></tr>');
                 $tr.append($('<td class="fw-semibold"></td>').text(u.Username));
                 $tr.append($('<td></td>').text(u.FullName));
-                $tr.append($('<td class="text-center"></td>').html(u.Role === roleTeacher ? '<span class="badge bg-info text-dark">Giáo viên</span>' : '<span class="badge bg-light text-dark border">Học sinh</span>'));
-                $tr.append($('<td class="small"></td>').text(u.Role === roleTeacher ? (u.SubjectName || 'Tin học') : (u.ClassName ? 'Lớp ' + u.ClassName : '-')));
+                $tr.append($('<td class="text-center"></td>').html(u.Role === roleAdmin ? '<span class="badge bg-warning text-dark">Quản trị</span>' : u.Role === roleTeacher ? '<span class="badge bg-info text-dark">Giáo viên</span>' : '<span class="badge bg-light text-dark border">Học sinh</span>'));
+                $tr.append($('<td class="small"></td>').text(u.Role === roleAdmin ? '-' : u.Role === roleTeacher ? (u.SubjectName || 'Tin học') : (u.ClassName ? 'Lớp ' + u.ClassName : '-')));
                 $tr.append($('<td class="text-center"></td>').html(u.IsActive ? '<span class="badge bg-success">Hoạt động</span>' : '<span class="badge bg-danger">Đã khóa</span>'));
 
                 const $act = $('<td class="text-end"></td>');
