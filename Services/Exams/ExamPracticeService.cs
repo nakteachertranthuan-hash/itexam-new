@@ -149,6 +149,13 @@ namespace itexam_v2.Services.Exams
         /// </summary>
         public async Task CaptureAttemptArtifactsAsync(int attemptId)
         {
+            var attempt = await _db.ExamAttempts.AsNoTracking().Where(a => a.Id == attemptId &&
+                    (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted))
+                .Select(a => new { a.SubmitTime, a.ExpiresAt }).FirstOrDefaultAsync();
+            if (attempt == null)
+                return;
+            DateTime cutoff = ExamPracticeRules.SubmissionCutoff(attempt.SubmitTime, attempt.ExpiresAt);
+
             var pending = await _db.ExamPracticeArtifacts
                 .Where(a => a.AttemptId == attemptId && a.AppType != WorkspaceAppType.DrawIO &&
                     a.CloudFileId != null && a.CapturedAt == null)
@@ -158,6 +165,9 @@ namespace itexam_v2.Services.Exams
                 try
                 {
                     await _storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
+                    // Đọc thời điểm sửa cuối sau khi đã khóa quyền sửa, nên mọi lần sửa muộn (kể cả trước một lần thu lại) đều bị phát hiện.
+                    string lateEdit = ExamPracticeRules.LateEditError(
+                        await _storage.GetPracticeFileModifiedUtcAsync(artifact.CloudFileId), cutoff);
                     using (var pdf = await _storage.ExportPracticePdfAsync(artifact.CloudFileId, usesPrivateStorage: true))
                     using (var buffer = new MemoryStream())
                     {
@@ -166,7 +176,7 @@ namespace itexam_v2.Services.Exams
                     }
                     artifact.ContentType = "application/pdf";
                     artifact.CapturedAt = DateTime.Now;
-                    artifact.CaptureError = null;
+                    artifact.CaptureError = lateEdit;
                 }
                 catch (Exception ex)
                 {

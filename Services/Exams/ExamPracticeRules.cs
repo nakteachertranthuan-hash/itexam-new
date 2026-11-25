@@ -69,6 +69,32 @@ namespace itexam_v2.Services.Exams
             return null;
         }
 
+        internal const int LateEditToleranceSeconds = 30;
+
+        /// <summary>
+        /// Mốc giờ nộp của bài thực hành: lúc nộp bài, nhưng không muộn hơn giờ hết hạn (cộng thời gian chờ mạng).
+        /// </summary>
+        internal static DateTime SubmissionCutoff(DateTime? submitTime, DateTime expiresAt)
+        {
+            DateTime latest = expiresAt.AddSeconds(LateEditToleranceSeconds);
+            return submitTime.HasValue && submitTime.Value < latest ? submitTime.Value : latest;
+        }
+
+        /// <summary>
+        /// Trả về cảnh báo khi không xác minh được thời điểm sửa cuối hoặc tệp bị sửa sau giờ nộp; null nếu bản thu đúng hạn.
+        /// </summary>
+        internal static string LateEditError(DateTime? modifiedUtc, DateTime cutoffLocal)
+        {
+            if (!modifiedUtc.HasValue)
+                return "Không xác minh được thời điểm sửa cuối của tệp, giáo viên cần kiểm tra lịch sử phiên bản trên Drive.";
+            DateTime modifiedLocal = DateTime.SpecifyKind(modifiedUtc.Value, DateTimeKind.Utc).ToLocalTime();
+            if (modifiedLocal <= cutoffLocal.AddSeconds(LateEditToleranceSeconds))
+                return null;
+            return string.Format(CultureInfo.InvariantCulture,
+                "Tệp bị sửa lúc {0:HH:mm:ss dd/MM/yyyy}, sau giờ nộp {1:HH:mm:ss dd/MM/yyyy}. Bản thu có thể chứa phần sửa muộn; giáo viên cần đối chiếu lịch sử phiên bản trên Drive trước khi chấm.",
+                modifiedLocal, cutoffLocal);
+        }
+
         internal static bool IsPng(byte[] content)
         {
             return content != null && content.Length > PngSignature.Length && content.Length <= MaxImageBytes &&
