@@ -726,14 +726,14 @@
                 });
             }
 
-            function renderClock() {
+            function renderClock(forceSync) {
                 const tick = performance.now();
                 const wall = Date.now();
                 const needsSync = Math.abs((wall - lastWall) - (tick - lastTick)) > 2000;
                 lastTick = tick;
                 lastWall = wall;
-                if (needsSync) syncCountdown();
                 displayCountdown(tick);
+                if (forceSync || needsSync) syncCountdown();
             }
 
             function displayCountdown(tick) {
@@ -742,7 +742,7 @@
                 const secs = remainingSeconds % 60;
                 const display = (mins < 10 ? '0' + mins : mins) + ':' + (secs < 10 ? '0' + secs : secs);
                 $('#countdown-timer').text(display);
-                if (!remainingSeconds && !syncing && !isSubmitting && !timeoutTriggered) {
+                if (!remainingSeconds && !isSubmitting && !timeoutTriggered) {
                     timeoutTriggered = true;
                     submitExamNow(true);
                 }
@@ -751,12 +751,14 @@
             renderClock();
             setInterval(renderClock, 1000);
             document.addEventListener('visibilitychange', function () {
-                if (!document.hidden) syncCountdown();
+                if (!document.hidden) renderClock(true);
             });
             window.addEventListener('pageshow', function (event) {
-                if (event.persisted) syncCountdown();
+                if (event.persisted) renderClock(true);
             });
-            window.addEventListener('online', syncCountdown);
+            window.addEventListener('online', function () {
+                renderClock(true);
+            });
         }
 
         function submitExamNow(isTimeout) {
