@@ -24,7 +24,7 @@ namespace itexam_v2.Models.Entities
         public virtual AppUser CreatedByUser { get; set; }
         public virtual ICollection<StudentLesson> StudentLessons { get; set; } = new HashSet<StudentLesson>();
         /// <summary>
-        /// Phạm vi Trường học sở hữu học liệu (Null = học liệu mẫu dùng chung toàn hệ thống).
+        /// Trường sở hữu bài giảng; null nếu chưa xác định trường.
         /// </summary>
         public int? SchoolId { get; set; }
 

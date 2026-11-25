@@ -72,6 +72,7 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
         public async Task<ActionResult> Index()
         {
             var currentUser = _sessionHelper.GetCurrentSession();

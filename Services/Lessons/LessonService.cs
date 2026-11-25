@@ -12,6 +12,36 @@ using itexam_v2.Services.Auth;
 
 namespace itexam_v2.Services.Lessons
 {
+    internal static class LessonScope
+    {
+        internal static bool CanCreate(UserSessionModel user)
+        {
+            return user != null &&
+                (user.IsAdmin && !user.SchoolId.HasValue || (user.IsAdmin || user.IsTeacher) && user.SchoolId > 0);
+        }
+
+        internal static IQueryable<Lesson> ForUser(IQueryable<Lesson> lessons, UserSessionModel user)
+        {
+            if (user == null || (!user.IsAdmin && !user.IsTeacher && !user.IsStudent))
+                return lessons.Where(l => false);
+
+            var schoolId = user.SchoolId;
+            if (user.IsAdmin && !schoolId.HasValue)
+                return lessons;
+
+            return schoolId > 0 ? lessons.Where(l => l.SchoolId == schoolId) : lessons.Where(l => false);
+        }
+
+        internal static IQueryable<Lesson> ForStudent(IQueryable<Lesson> lessons, UserSessionModel student)
+        {
+            if (student == null || !student.IsStudent || !student.Grade.HasValue)
+                return lessons.Where(l => false);
+
+            var grade = student.Grade.Value;
+            return ForUser(lessons, student).Where(l => l.Grade == grade && l.IsPublished);
+        }
+    }
+
     /// <summary>
     /// Giao diện xử lý nghiệp vụ Học tập lý thuyết và theo dõi tiến độ học sinh.
     /// </summary>
@@ -44,13 +74,10 @@ namespace itexam_v2.Services.Lessons
                 return model_Result<List<LessonCatalogItemViewModel>>.Fail("Tài khoản học sinh chưa có thông tin Khối lớp hợp lệ.");
             }
 
-            GradeLevel targetGrade = currentUser.Grade.Value;
             int studentId = currentUser.UserId;
 
             // Sử dụng GroupJoin để EF6 dịch sang câu lệnh LEFT JOIN trực tiếp trên SQL Server
-            var query = _db.Lessons
-                .AsNoTracking()
-                .Where(l => l.Grade == targetGrade && l.IsPublished)
+            var query = LessonScope.ForStudent(_db.Lessons.AsNoTracking(), currentUser)
                 .GroupJoin(
                     _db.StudentLessons.AsNoTracking().Where(sl => sl.StudentId == studentId),
                     lesson => lesson.Id,
@@ -88,23 +115,14 @@ namespace itexam_v2.Services.Lessons
                 return model_Result<LessonDetailViewModel>.SessionFail(SessionVerifyStatus.SessionExpired, "Vui lòng đăng nhập.");
             }
 
-            var lesson = await _db.Lessons
-                .AsNoTracking()
-                .FirstOrDefaultAsync(l => l.Id == lessonId && (l.IsPublished || !currentUser.IsStudent));
+            var lessons = currentUser.IsStudent
+                ? LessonScope.ForStudent(_db.Lessons.AsNoTracking(), currentUser)
+                : LessonScope.ForUser(_db.Lessons.AsNoTracking(), currentUser);
+            var lesson = await lessons.FirstOrDefaultAsync(l => l.Id == lessonId);
 
             if (lesson == null)
             {
                 return model_Result<LessonDetailViewModel>.Fail("Không tìm thấy bài học hoặc bài học chưa được xuất bản.");
-            }
-
-            if (!AccessScopeService.CanSchoolAdminReadMaterial(currentUser, lesson.SchoolId))
-            {
-                return model_Result<LessonDetailViewModel>.Fail("Bạn không có quyền xem bài giảng của trường khác.");
-            }
-
-            if (!currentUser.CanAccessGrade(lesson.Grade))
-            {
-                return model_Result<LessonDetailViewModel>.Fail($"Bài học này dành cho {lesson.Grade}, không thuộc khối lớp của bạn.");
             }
 
             LearningStatus currentStatus = LearningStatus.NotStarted;
@@ -143,11 +161,8 @@ namespace itexam_v2.Services.Lessons
             }
 
             // Tìm ID bài học trước và bài học tiếp theo trong cùng Khối để làm nút điều hướng
-            var adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
-            var siblingIds = await _db.Lessons
-                .AsNoTracking()
-                .Where(l => l.Grade == lesson.Grade && l.IsPublished &&
-                    (!adminSchoolId.HasValue || l.SchoolId == null || l.SchoolId == adminSchoolId))
+            var siblingIds = await lessons
+                .Where(l => l.Grade == lesson.Grade && l.IsPublished)
                 .OrderBy(l => l.OrderIndex)
                 .ThenBy(l => l.Id)
                 .Select(l => l.Id)
@@ -191,11 +206,7 @@ namespace itexam_v2.Services.Lessons
                 return model_Result<bool>.Fail("Chỉ tài khoản Học sinh mới cần đánh dấu hoàn thành bài học.");
             }
 
-            var lesson = await _db.Lessons
-                .AsNoTracking()
-                .FirstOrDefaultAsync(l => l.Id == lessonId && l.IsPublished);
-
-            if (lesson == null || !student.CanAccessGrade(lesson.Grade))
+            if (!await LessonScope.ForStudent(_db.Lessons.AsNoTracking(), student).AnyAsync(l => l.Id == lessonId))
             {
                 return model_Result<bool>.Fail("Bài học không tồn tại hoặc không thuộc khối lớp của bạn.");
             }
@@ -248,24 +259,19 @@ namespace itexam_v2.Services.Lessons
             }
 
             UserSessionModel currentUser = verifySession.Data;
-            if (!currentUser.IsTeacher && !currentUser.IsAdmin)
+            if (!LessonScope.CanCreate(currentUser))
             {
                 return model_Result<int>.Fail("Bạn không có quyền biên soạn bài học.");
             }
 
-            var adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
             Lesson entity;
             if (model.Id.HasValue && model.Id.Value > 0)
             {
-                entity = await _db.Lessons.FirstOrDefaultAsync(l => l.Id == model.Id.Value);
+                entity = await LessonScope.ForUser(_db.Lessons, currentUser)
+                    .FirstOrDefaultAsync(l => l.Id == model.Id.Value);
                 if (entity == null)
                 {
                     return model_Result<int>.Fail("Không tìm thấy bài học cần chỉnh sửa.");
-                }
-
-                if (!CanEditLesson(currentUser, entity.SchoolId))
-                {
-                    return model_Result<int>.Fail("Bạn chỉ có thể chỉnh sửa bài giảng của trường mình.");
                 }
 
                 entity.Grade = model.Grade;
@@ -286,7 +292,7 @@ namespace itexam_v2.Services.Lessons
                     ContentHtml = model.ContentHtml,
                     OrderIndex = model.OrderIndex,
                     IsPublished = model.IsPublished,
-                    SchoolId = adminSchoolId,
+                    SchoolId = currentUser.SchoolId,
                     CreatedByUserId = currentUser.UserId,
                     CreatedAt = DateTime.Now
                 };
@@ -295,12 +301,6 @@ namespace itexam_v2.Services.Lessons
 
             await _db.SaveChangesAsync();
             return model_Result<int>.Success(entity.Id, "Lưu bài giảng thành công.");
-        }
-
-        internal static bool CanEditLesson(UserSessionModel currentUser, int? lessonSchoolId)
-        {
-            return AccessScopeService.CanSchoolAdminModifyMaterial(currentUser, lessonSchoolId) &&
-                (!currentUser.IsTeacher || !lessonSchoolId.HasValue || lessonSchoolId == currentUser.SchoolId);
         }
     }
 }

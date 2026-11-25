@@ -36,7 +36,7 @@ namespace itexam_v2.Controllers
         /// Danh sách các bài học theo Khối lớp của học sinh.
         /// </summary>
         [HttpGet]
-        [CustomAuth(UserRole.Student)]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
         public async Task<ActionResult> Index()
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -54,7 +54,7 @@ namespace itexam_v2.Controllers
         /// Xem nội dung chi tiết bài giảng HTML và tự động ghi nhận tiến độ đang học.
         /// </summary>
         [HttpGet]
-        [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin)]
+        [CustomAuth(UserRole.Student, UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
         public async Task<ActionResult> Study(int id)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
@@ -72,24 +72,17 @@ namespace itexam_v2.Controllers
         /// Trang quản lý và biên soạn bài giảng HTML dành cho Giáo viên và Admin.
         /// </summary>
         [HttpGet]
-        [CustomAuth(UserRole.Teacher, UserRole.Admin)]
+        [CustomAuth(UserRole.Teacher, UserRole.Admin, VerifyWithDatabase = true)]
         public async Task<ActionResult> Manage()
         {
-            var lessons = _db.Lessons.AsNoTracking().AsQueryable();
             var currentUser = _sessionHelper.GetCurrentSession();
-            var adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
-            if (adminSchoolId.HasValue)
-            {
-                lessons = lessons.Where(l => l.SchoolId == null || l.SchoolId == adminSchoolId);
-            }
-
-            var allLessons = await lessons
+            var allLessons = await LessonScope.ForUser(_db.Lessons.AsNoTracking(), currentUser)
                 .OrderBy(l => l.Grade)
                 .ThenBy(l => l.OrderIndex)
                 .ToListAsync();
 
             ViewBag.EditableLessonIds = new HashSet<int>(
-                allLessons.Where(l => LessonService.CanEditLesson(currentUser, l.SchoolId)).Select(l => l.Id));
+                allLessons.Select(l => l.Id));
             return View(allLessons);
         }
         /// <summary>
