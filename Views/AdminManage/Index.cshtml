@@ -142,10 +142,13 @@
                             <button type="button" id="btn-open-import-users" class="btn btn-sm btn-outline-success fw-semibold">
                                 Nhập từ Excel
                             </button>
-                            <button type="button" id="btn-reissue-pending" class="btn btn-sm btn-outline-secondary fw-semibold"
-                                    title="Cấp lại mã cho các tài khoản chưa kích hoạt trong danh sách đang lọc">
-                                Cấp lại mã (chờ kích hoạt)
-                            </button>
+                            @if (!Model.IsSuperAdmin)
+                            {
+                                <button type="button" id="btn-reissue-pending" class="btn btn-sm btn-outline-secondary fw-semibold"
+                                        title="Cấp lại mã cho các tài khoản chưa kích hoạt trong danh sách đang lọc">
+                                    Cấp lại mã (chờ kích hoạt)
+                                </button>
+                            }
                             <button type="button" id="btn-open-create-user" class="btn btn-sm btn-success fw-semibold">
                                 + Tạo tài khoản
                             </button>
@@ -378,6 +381,7 @@
     const roleTeacher = @((int)UserRole.Teacher);
     const roleAdmin = @((int)UserRole.Admin);
     const reissueUrl = '@Url.Action("ReissueActivationCodes", "AdminManage")';
+    const canReissue = @(Model.IsSuperAdmin ? "false" : "true");
     const roleStudent = @((int)UserRole.Student);
 
     let cachedClasses = [];
@@ -652,7 +656,7 @@
                     bootstrap.Modal.getOrCreateInstance(document.getElementById('userModal')).show();
                 }).appendTo($act);
 
-                if (u.IsPendingActivation && u.Role !== roleAdmin) {
+                if (canReissue && u.IsPendingActivation && u.Role !== roleAdmin) {
                     $('<button class="btn btn-sm btn-outline-secondary me-1">Cấp lại mã</button>').on('click', function () {
                         Swal.fire({
                             title: 'Cấp lại mã kích hoạt?',
