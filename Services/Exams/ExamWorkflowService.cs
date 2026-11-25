@@ -58,13 +58,13 @@ namespace itexam_v2.Services.Exams
             int studentId = currentUser.UserId;
             int? studentSchoolId = currentUser.SchoolId;
 
-            var exams = await _db.Exams
+            var rawExams = await _db.Exams
                 .AsNoTracking()
                 .Where(e => e.Grade == studentGrade
                             && e.IsPublished
                             && (e.SchoolId == null || e.SchoolId == studentSchoolId))
                 .OrderByDescending(e => e.CreatedAt)
-                .Select(e => new ExamCatalogItemViewModel
+                .Select(e => new
                 {
                     RequiresAccessCode = (e.AccessCode != null && e.AccessCode.Trim() != ""),
                     ExamId = e.Id,
@@ -74,6 +74,9 @@ namespace itexam_v2.Services.Exams
                     DurationMinutes = e.DurationMinutes,
                     MaxAttempts = e.MaxAttempts,
                     TotalQuestions = e.ExamQuestions.Count(),
+                    e.QuestionMatrixJson,
+                    ActiveTypes = e.ExamQuestions.Where(eq => e.QuestionMatrixJson != null && eq.Question.IsActive)
+                        .Select(eq => eq.Question.QuestionType),
                     UsedAttempts = e.ExamAttempts.Count(a => a.StudentId == studentId && a.Status != ExamAttemptStatus.Doing),
                     HighestScore = e.ExamAttempts
                         .Where(a => a.StudentId == studentId && a.Status != ExamAttemptStatus.Doing)
@@ -81,6 +84,21 @@ namespace itexam_v2.Services.Exams
                     HasActiveAttempt = e.ExamAttempts.Any(a => a.StudentId == studentId && a.Status == ExamAttemptStatus.Doing)
                 })
                 .ToListAsync();
+
+            var exams = rawExams.Select(e => new ExamCatalogItemViewModel
+            {
+                RequiresAccessCode = e.RequiresAccessCode,
+                ExamId = e.ExamId,
+                Title = e.Title,
+                Description = e.Description,
+                Grade = e.Grade,
+                DurationMinutes = e.DurationMinutes,
+                MaxAttempts = e.MaxAttempts,
+                TotalQuestions = ExamQuestionMatrix.GetEffectiveCount(e.QuestionMatrixJson, e.TotalQuestions, e.ActiveTypes),
+                UsedAttempts = e.UsedAttempts,
+                HighestScore = e.HighestScore,
+                HasActiveAttempt = e.HasActiveAttempt
+            }).ToList();
 
             return model_Result<List<ExamCatalogItemViewModel>>.Success(exams);
         }
@@ -167,11 +185,9 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamPaperViewModel>.Fail($"Bạn đã sử dụng hết số lượt làm bài cho phép ({exam.MaxAttempts} lượt).");
             }
 
-            var orderedExamQuestions = activeQuestions.ToList();
-            if (exam.ShuffleQuestions)
-            {
-                ShuffleList(orderedExamQuestions);
-            }
+            var orderedExamQuestions = BuildAttemptQuestionList(exam, activeQuestions);
+            if (orderedExamQuestions.Count == 0)
+                return model_Result<ExamPaperViewModel>.Fail("Không còn câu hỏi khả dụng theo ma trận của đề kiểm tra.");
 
             using (var transaction = _db.Database.BeginTransaction())
             {
@@ -200,6 +216,7 @@ namespace itexam_v2.Services.Exams
                             StudentAnswerJson = null,
                             IsCorrect = false,
                             EarnedScore = 0m,
+                            MaxScoreAtStart = eq.Score,
                             UpdatedAt = now
                         });
                     }
@@ -347,7 +364,7 @@ namespace itexam_v2.Services.Exams
             var attempt = await _db.ExamAttempts
                 .Include(a => a.Exam)
                 .Include(a => a.Student.SchoolClass)
-                .Include(a => a.Answers)
+                .Include(a => a.Answers.Select(answer => answer.Question))
                 .AsNoTracking()
                 .FirstOrDefaultAsync(a => a.Id == attemptId);
 
@@ -361,13 +378,25 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamAttemptResultViewModel>.Fail("Bạn không có quyền xem kết quả bài kiểm tra này.");
             }
 
-            var examQuestions = await _db.ExamQuestions
-                .Include(eq => eq.Question)
-                .AsNoTracking()
-                .Where(eq => eq.ExamId == attempt.ExamId)
-                .ToDictionaryAsync(eq => eq.QuestionId, eq => eq);
+            if (!CanReviewAttempt(attempt.Status))
+            {
+                return model_Result<ExamAttemptResultViewModel>.Fail("Chỉ có thể xem kết quả sau khi nộp bài.");
+            }
 
-            var resultVm = new ExamAttemptResultViewModel
+            return model_Result<ExamAttemptResultViewModel>.Success(BuildAttemptResult(attempt));
+        }
+
+        #region --- Các hàm xử lý nội bộ ---
+
+        internal static bool CanReviewAttempt(ExamAttemptStatus status)
+        {
+            return status == ExamAttemptStatus.Submitted || status == ExamAttemptStatus.TimeoutSubmitted;
+        }
+
+        internal static ExamAttemptResultViewModel BuildAttemptResult(ExamAttempt attempt)
+        {
+            var answers = attempt.Answers.OrderBy(a => a.Id).ToList();
+            var result = new ExamAttemptResultViewModel
             {
                 AttemptId = attempt.Id,
                 ExamId = attempt.ExamId,
@@ -378,43 +407,41 @@ namespace itexam_v2.Services.Exams
                 StartTime = attempt.StartTime,
                 SubmitTime = attempt.SubmitTime ?? DateTime.Now,
                 TotalScore = attempt.TotalScore,
-                MaxPossibleScore = examQuestions.Values.Sum(eq => eq.Score),
-                Status = attempt.Status
+                Status = attempt.Status,
+                TotalQuestions = answers.Count,
+                FullyCorrectCount = answers.Count(a => a.IsCorrect),
+                MaxPossibleScore = answers.Count > 0 && answers.All(a => a.MaxScoreAtStart.HasValue)
+                    ? answers.Sum(a => a.MaxScoreAtStart)
+                    : null
             };
 
             int order = 1;
-            var orderedAnswers = attempt.Answers.OrderBy(a => a.Id).ToList();
-
-            foreach (var ans in orderedAnswers)
+            foreach (var ans in answers)
             {
-                if (!examQuestions.TryGetValue(ans.QuestionId, out ExamQuestion eq) || eq.Question == null)
+                var question = ans.Question;
+                if (question == null)
                 {
                     continue;
                 }
 
-                resultVm.QuestionReviews.Add(new ExamQuestionReviewViewModel
+                result.QuestionReviews.Add(new ExamQuestionReviewViewModel
                 {
-                    QuestionId = eq.QuestionId,
+                    QuestionId = ans.QuestionId,
                     DisplayOrder = order++,
-                    QuestionType = eq.Question.QuestionType,
-                    ContentHtml = eq.Question.ContentHtml,
-                    OptionsJson = eq.Question.OptionsJson,
-                    AnswerKeyJson = eq.Question.AnswerKeyJson,
+                    QuestionType = question.QuestionType,
+                    ContentHtml = question.ContentHtml,
+                    OptionsJson = question.OptionsJson,
+                    AnswerKeyJson = question.AnswerKeyJson,
                     StudentAnswerJson = ans.StudentAnswerJson,
                     IsCorrect = ans.IsCorrect,
                     EarnedScore = ans.EarnedScore,
-                    MaxScore = eq.Score,
-                    ExplanationHtml = eq.Question.ExplanationHtml
+                    MaxScore = ans.MaxScoreAtStart,
+                    ExplanationHtml = question.ExplanationHtml
                 });
             }
 
-            resultVm.TotalQuestions = resultVm.QuestionReviews.Count;
-            resultVm.FullyCorrectCount = resultVm.QuestionReviews.Count(r => r.IsCorrect);
-
-            return model_Result<ExamAttemptResultViewModel>.Success(resultVm);
+            return result;
         }
-
-        #region --- Các hàm xử lý nội bộ ---
 
         private async Task GradeAndFinalizeAttemptInternalAsync(
             ExamAttempt attempt,
@@ -437,7 +464,7 @@ namespace itexam_v2.Services.Exams
                 var gradeOutcome = strategy.Grade(
                     question.AnswerKeyJson,
                     studentAns.StudentAnswerJson,
-                    eq.Score,
+                    studentAns.MaxScoreAtStart ?? Math.Max(studentAns.EarnedScore, eq.Score),
                     question.ScoringRule);
 
                 if (gradeOutcome.IsSuccess && gradeOutcome.Data != null)
@@ -496,7 +523,7 @@ namespace itexam_v2.Services.Exams
                     QuestionId = eq.QuestionId,
                     DisplayOrder = displayIndex++,
                     QuestionType = eq.Question.QuestionType,
-                    MaxScore = eq.Score,
+                    MaxScore = ansRecord.MaxScoreAtStart,
                     ContentHtml = eq.Question.ContentHtml,
                     ClientOptionsJson = clientOptionsJson,
                     SavedStudentAnswerJson = ansRecord.StudentAnswerJson
@@ -504,6 +531,28 @@ namespace itexam_v2.Services.Exams
             }
 
             return paper;
+        }
+
+        internal static List<ExamQuestion> BuildAttemptQuestionList(Exam exam, IList<ExamQuestion> activeQuestions)
+        {
+            if (!ExamQuestionMatrix.TryParse(exam.QuestionMatrixJson, out var counts) || counts == null)
+            {
+                var fullPool = activeQuestions.ToList();
+                if (exam.ShuffleQuestions)
+                    ShuffleList(fullPool);
+                return fullPool;
+            }
+
+            var result = new List<ExamQuestion>();
+            foreach (var group in activeQuestions.GroupBy(eq => eq.Question.QuestionType).OrderBy(group => group.Key))
+            {
+                if (!counts.TryGetValue(group.Key, out int count) || count == 0)
+                    continue;
+                var pool = group.ToList();
+                ShuffleList(pool);
+                result.AddRange(pool.Take(count));
+            }
+            return result;
         }
 
         private static void ShuffleList<T>(IList<T> list)

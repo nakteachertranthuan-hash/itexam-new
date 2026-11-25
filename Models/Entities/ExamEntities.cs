@@ -68,6 +68,7 @@ namespace itexam_v2.Models.Entities
         /// Mã kỳ kiểm tra (Mật khẩu vào phòng thi). Để Null hoặc rỗng nếu không yêu cầu mã.
         /// </summary>
         public string AccessCode { get; set; }
+        public string QuestionMatrixJson { get; set; }
 
         public bool ShuffleQuestions { get; set; } = true;
         public bool ShuffleOptions { get; set; } = true;
@@ -153,6 +154,7 @@ namespace itexam_v2.Models.Entities
 
         public bool IsCorrect { get; set; }
         public decimal EarnedScore { get; set; }
+        public decimal? MaxScoreAtStart { get; set; }
         public DateTime UpdatedAt { get; set; } = DateTime.Now;
 
         // Navigation properties

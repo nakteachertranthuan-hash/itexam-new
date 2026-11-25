@@ -87,10 +87,17 @@ namespace itexam_v2.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> ToggleClassStatus(int classId)
+        public async Task<JsonResult> ToggleClassStatus(int classId, bool lockOnly = false)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
-            return Json(await _adminService.ToggleClassStatusAsync(classId, currentUser));
+            return Json(await _adminService.ToggleClassStatusAsync(classId, currentUser, lockOnly));
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> DeleteClass(int classId)
+        {
+            return Json(await _adminService.DeleteClassAsync(classId, _sessionHelper.GetCurrentSession()));
         }
 
         // --- 3. TÀI KHOẢN ---
@@ -117,10 +124,17 @@ namespace itexam_v2.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> ToggleUserStatus(int userId)
+        public async Task<JsonResult> ToggleUserStatus(int userId, bool lockOnly = false)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
-            return Json(await _adminService.ToggleUserStatusAsync(userId, currentUser));
+            return Json(await _adminService.ToggleUserStatusAsync(userId, currentUser, lockOnly));
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> DeleteUser(int userId)
+        {
+            return Json(await _adminService.DeleteUserAsync(userId, _sessionHelper.GetCurrentSession()));
         }
 
         [HttpPost]

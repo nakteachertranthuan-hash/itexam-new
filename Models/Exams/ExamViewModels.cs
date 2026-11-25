@@ -46,7 +46,7 @@ namespace itexam_v2.Models.Exams
         public int QuestionId { get; set; }
         public int DisplayOrder { get; set; }
         public QuestionType QuestionType { get; set; }
-        public decimal MaxScore { get; set; }
+        public decimal? MaxScore { get; set; }
         public string ContentHtml { get; set; }
 
         /// <summary>
@@ -141,7 +141,7 @@ namespace itexam_v2.Models.Exams
 
         public bool IsCorrect { get; set; }
         public decimal EarnedScore { get; set; }
-        public decimal MaxScore { get; set; }
+        public decimal? MaxScore { get; set; }
         public string ExplanationHtml { get; set; }
     }
 
@@ -159,7 +159,7 @@ namespace itexam_v2.Models.Exams
         public DateTime StartTime { get; set; }
         public DateTime SubmitTime { get; set; }
         public decimal TotalScore { get; set; }
-        public decimal MaxPossibleScore { get; set; }
+        public decimal? MaxPossibleScore { get; set; }
         public int FullyCorrectCount { get; set; }
         public int TotalQuestions { get; set; }
         public ExamAttemptStatus Status { get; set; }

@@ -44,6 +44,7 @@ namespace itexam_v2.Data.Configurations
             Property(x => x.Title).IsRequired().HasMaxLength(300);
             Property(x => x.Description).HasMaxLength(1000);
             Property(x => x.AccessCode).IsOptional().HasMaxLength(50);
+            Property(x => x.QuestionMatrixJson).IsOptional().HasMaxLength(500);
 
             HasIndex(x => new { x.Grade, x.IsPublished });
 
@@ -119,6 +120,7 @@ namespace itexam_v2.Data.Configurations
 
             Property(x => x.StudentAnswerJson).IsMaxLength();
             Property(x => x.EarnedScore).HasPrecision(5, 2);
+            Property(x => x.MaxScoreAtStart).HasPrecision(5, 2);
 
             // Trong 1 lượt làm bài, mỗi câu hỏi chỉ có 1 bản ghi trả lời duy nhất
             HasIndex(x => new { x.AttemptId, x.QuestionId }).IsUnique();

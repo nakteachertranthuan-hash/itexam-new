@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Entity;
+using System.Data.Entity.Infrastructure;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -25,12 +27,14 @@ namespace itexam_v2.Services.Admin
         // 2. Lớp học
         Task<model_Result<List<AdminClassItemViewModel>>> GetClassesAsync(int? schoolId, GradeLevel? grade, string schoolYear, UserSessionModel currentUser);
         Task<model_Result<int>> SaveClassAsync(AdminClassUpsertInputModel model, UserSessionModel currentUser);
-        Task<model_Result<bool>> ToggleClassStatusAsync(int classId, UserSessionModel currentUser);
+        Task<model_Result<bool>> ToggleClassStatusAsync(int classId, UserSessionModel currentUser, bool lockOnly = false);
+        Task<model_Result<bool>> DeleteClassAsync(int classId, UserSessionModel currentUser);
 
         // 3. Tài khoản
         Task<model_Result<List<AdminUserItemViewModel>>> GetUsersAsync(AdminUserFilterInputModel filter, UserSessionModel currentUser);
         Task<model_Result<int>> SaveUserAsync(AdminUserUpsertInputModel model, UserSessionModel currentUser);
-        Task<model_Result<bool>> ToggleUserStatusAsync(int userId, UserSessionModel currentUser);
+        Task<model_Result<bool>> ToggleUserStatusAsync(int userId, UserSessionModel currentUser, bool lockOnly = false);
+        Task<model_Result<bool>> DeleteUserAsync(int userId, UserSessionModel currentUser);
         Task<model_Result<bool>> ResetUserPasswordAsync(int userId, string newPassword, UserSessionModel currentUser);
 
         // 4. Phân công Giáo viên
@@ -61,11 +65,40 @@ namespace itexam_v2.Services.Admin
             return requestedSchoolId;
         }
 
-        private static bool CanManageSchool(UserSessionModel currentUser, int targetSchoolId)
+        internal static bool CanManageSchool(UserSessionModel currentUser, int? targetSchoolId)
         {
             if (currentUser == null || !currentUser.IsAdmin) return false;
             if (!currentUser.SchoolId.HasValue) return true; // SuperAdmin
             return currentUser.SchoolId.Value == targetSchoolId;
+        }
+
+        internal static bool CanDeleteUser(UserSessionModel currentUser, AppUser user)
+        {
+            return user != null && CanManageSchool(currentUser, user.SchoolId) && currentUser.UserId != user.Id &&
+                (user.Role == UserRole.Student || user.Role == UserRole.Teacher);
+        }
+
+        internal static model_Result<bool> GetProtectedDeletionFailure(bool hasProtectedRecords, bool isActive, string reason)
+        {
+            return hasProtectedRecords ? model_Result<bool>.Fail(reason, isActive) : null;
+        }
+
+        internal static bool IsActiveAfterToggle(bool isActive, bool lockOnly)
+        {
+            return !lockOnly && !isActive;
+        }
+
+        internal static async Task<model_Result<bool>> GetUserDeletionHistoryFailureAsync(AppUser user,
+            Func<Task<bool>> hasStudentHistory, Func<Task<bool>> hasTeachingHistory, Func<Task<bool>> hasAssignmentsMade)
+        {
+            if (await hasStudentHistory())
+                return GetProtectedDeletionFailure(true, user.IsActive,
+                    "Không thể xóa tài khoản vì đã có bài thi, bài thực hành hoặc tiến độ học.");
+            if (await hasTeachingHistory())
+                return GetProtectedDeletionFailure(true, user.IsActive,
+                    "Không thể xóa tài khoản vì đã tạo học liệu hoặc chấm bài.");
+            return GetProtectedDeletionFailure(await hasAssignmentsMade(), user.IsActive,
+                "Không thể xóa tài khoản vì đã phân công giáo viên.");
         }
 
         public async Task<model_Result<AdminManageIndexViewModel>> GetIndexInitDataAsync(UserSessionModel currentUser)
@@ -383,7 +416,7 @@ namespace itexam_v2.Services.Admin
             return model_Result<int>.Success(newClass.Id, $"Đã tạo lớp {className} thành công!");
         }
 
-        public async Task<model_Result<bool>> ToggleClassStatusAsync(int classId, UserSessionModel currentUser)
+        public async Task<model_Result<bool>> ToggleClassStatusAsync(int classId, UserSessionModel currentUser, bool lockOnly = false)
         {
             if (currentUser == null || !currentUser.IsAdmin)
             {
@@ -401,13 +434,45 @@ namespace itexam_v2.Services.Admin
                 return model_Result<bool>.Fail("Bạn không có quyền thao tác trên lớp học của trường khác.");
             }
 
-            cls.IsActive = !cls.IsActive;
+            cls.IsActive = IsActiveAfterToggle(cls.IsActive, lockOnly);
             await _db.SaveChangesAsync();
 
             string msg = cls.IsActive
                 ? $"Đã mở lại lớp {cls.ClassName}."
                 : $"Đã khóa lớp {cls.ClassName}.";
             return model_Result<bool>.Success(cls.IsActive, msg);
+        }
+
+        public async Task<model_Result<bool>> DeleteClassAsync(int classId, UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin)
+                return model_Result<bool>.Fail("Bạn không có quyền xóa lớp học.");
+
+            using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
+            {
+                var cls = await _db.Classes.FirstOrDefaultAsync(c => c.Id == classId);
+                if (cls == null || !CanManageSchool(currentUser, cls.SchoolId))
+                    return model_Result<bool>.Fail("Không tìm thấy lớp học hoặc bạn không có quyền xóa lớp này.");
+
+                var protectedFailure = GetProtectedDeletionFailure(await _db.Users.AnyAsync(u => u.ClassId == classId),
+                    cls.IsActive, "Không thể xóa lớp vì vẫn còn học sinh gắn với lớp.");
+                if (protectedFailure != null)
+                    return protectedFailure;
+
+                var assignments = await _db.TeacherClassAssignments.Where(a => a.ClassId == classId).ToListAsync();
+                _db.TeacherClassAssignments.RemoveRange(assignments);
+                _db.Classes.Remove(cls);
+                try
+                {
+                    await _db.SaveChangesAsync();
+                    transaction.Commit();
+                    return model_Result<bool>.Success(true, $"Đã xóa vĩnh viễn lớp {cls.ClassName}.");
+                }
+                catch (DbUpdateException)
+                {
+                    return model_Result<bool>.Fail("Không thể xóa lớp. Vui lòng tải lại danh sách và thử lại.");
+                }
+            }
         }
 
         // =====================================================================
@@ -620,7 +685,7 @@ namespace itexam_v2.Services.Admin
             return model_Result<int>.Success(newUser.Id, $"Đã tạo tài khoản \"{username}\" thành công!");
         }
 
-        public async Task<model_Result<bool>> ToggleUserStatusAsync(int userId, UserSessionModel currentUser)
+        public async Task<model_Result<bool>> ToggleUserStatusAsync(int userId, UserSessionModel currentUser, bool lockOnly = false)
         {
             if (currentUser == null || !currentUser.IsAdmin)
             {
@@ -643,7 +708,7 @@ namespace itexam_v2.Services.Admin
                 return model_Result<bool>.Fail("Bạn không có quyền thao tác trên tài khoản này.");
             }
 
-            user.IsActive = !user.IsActive;
+            user.IsActive = IsActiveAfterToggle(user.IsActive, lockOnly);
             user.SecurityStamp = Guid.NewGuid().ToString("N"); // Đá văng phiên cũ ngay lập tức
             user.UpdatedAt = DateTime.Now;
             await _db.SaveChangesAsync();
@@ -652,6 +717,48 @@ namespace itexam_v2.Services.Admin
                 ? $"Đã mở khóa tài khoản {user.Username}."
                 : $"Đã khóa tài khoản {user.Username}.";
             return model_Result<bool>.Success(user.IsActive, msg);
+        }
+
+        public async Task<model_Result<bool>> DeleteUserAsync(int userId, UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin || userId == currentUser.UserId)
+                return model_Result<bool>.Fail("Bạn không có quyền xóa tài khoản này.");
+
+            using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
+            {
+                var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId);
+                if (!CanDeleteUser(currentUser, user))
+                    return model_Result<bool>.Fail("Không tìm thấy tài khoản hoặc bạn không có quyền xóa tài khoản này.");
+
+                var protectedFailure = await GetUserDeletionHistoryFailureAsync(user,
+                    async () => await _db.ExamAttempts.AnyAsync(a => a.StudentId == userId) ||
+                        await _db.StudentPractices.AnyAsync(p => p.StudentId == userId) ||
+                        await _db.StudentLessons.AnyAsync(l => l.StudentId == userId),
+                    async () => await _db.Questions.AnyAsync(q => q.CreatedByUserId == userId) ||
+                        await _db.Exams.AnyAsync(e => e.CreatedByUserId == userId) ||
+                        await _db.Lessons.AnyAsync(l => l.CreatedByUserId == userId) ||
+                        await _db.PracticeTopics.AnyAsync(t => t.CreatedByUserId == userId) ||
+                        await _db.StudentPractices.AnyAsync(p => p.GradedByUserId == userId),
+                    () => _db.TeacherClassAssignments.AnyAsync(a => a.AssignedByUserId == userId && a.TeacherId != userId));
+                if (protectedFailure != null)
+                    return protectedFailure;
+
+                var logins = await _db.UserLogins.Where(l => l.UserId == userId).ToListAsync();
+                var assignments = await _db.TeacherClassAssignments.Where(a => a.TeacherId == userId).ToListAsync();
+                _db.UserLogins.RemoveRange(logins);
+                _db.TeacherClassAssignments.RemoveRange(assignments);
+                _db.Users.Remove(user);
+                try
+                {
+                    await _db.SaveChangesAsync();
+                    transaction.Commit();
+                    return model_Result<bool>.Success(true, $"Đã xóa vĩnh viễn tài khoản {user.Username}.");
+                }
+                catch (DbUpdateException)
+                {
+                    return model_Result<bool>.Fail("Không thể xóa tài khoản. Vui lòng tải lại danh sách và thử lại.");
+                }
+            }
         }
 
         public async Task<model_Result<bool>> ResetUserPasswordAsync(int userId, string newPassword, UserSessionModel currentUser)

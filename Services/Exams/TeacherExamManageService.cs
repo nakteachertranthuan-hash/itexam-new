@@ -159,6 +159,22 @@ namespace itexam_v2.Services.Exams
                     return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa câu hỏi thuộc trường hoặc môn học khác.");
                 }
 
+                if (entity.QuestionType != model.QuestionType)
+                {
+                    var oldType = entity.QuestionType;
+                    var matrixPools = await _db.ExamQuestions
+                        .Where(eq => eq.QuestionId == entity.Id && eq.Exam.QuestionMatrixJson != null)
+                        .Select(eq => new
+                        {
+                            eq.Exam.QuestionMatrixJson,
+                            Available = eq.Exam.ExamQuestions.Count(item => item.Question.IsActive &&
+                                item.Question.QuestionType == oldType)
+                        }).ToListAsync();
+                    if (matrixPools.Any(pool => ExamQuestionMatrix.LosingQuestionBreaksQuota(
+                        pool.QuestionMatrixJson, oldType, pool.Available)))
+                        return model_Result<int>.Fail("Đổi loại câu hỏi sẽ làm thiếu câu trong ma trận. Hãy cập nhật ma trận của đề trước.");
+                }
+
                 entity.Grade = model.Grade;
                 entity.QuestionType = model.QuestionType;
                 entity.Difficulty = model.Difficulty;
@@ -232,10 +248,26 @@ namespace itexam_v2.Services.Exams
                                                                    && (q.SchoolId == null || q.SchoolId == schoolId));
             }
 
-            int validCount = await validQuestionQuery.CountAsync();
-            if (validCount != pickedIds.Count)
+            var validTypes = await validQuestionQuery.Select(q => q.QuestionType).ToListAsync();
+            if (validTypes.Count != pickedIds.Count)
             {
                 return model_Result<int>.Fail("Một số câu hỏi được chọn không tồn tại hoặc nằm ngoài phạm vi trường/môn học của bạn.");
+            }
+
+            if (!ExamQuestionMatrix.TryParse(model.QuestionMatrixJson, out var matrix))
+                return model_Result<int>.Fail("Ma trận phải có ít nhất một câu hỏi và số câu của mỗi loại phải là số nguyên không âm.");
+
+            string normalizedMatrix = null;
+            if (matrix != null)
+            {
+                var pool = validTypes.ToLookup(type => type);
+                foreach (var entry in matrix)
+                {
+                    int available = pool[entry.Key].Count();
+                    if (entry.Value > available)
+                        return model_Result<int>.Fail($"Loại \"{GetQuestionTypeFriendlyName(entry.Key)}\" chỉ có {available} câu trong kho đề.");
+                }
+                normalizedMatrix = ExamQuestionMatrix.Serialize(matrix);
             }
 
             using (var transaction = _db.Database.BeginTransaction())
@@ -260,6 +292,7 @@ namespace itexam_v2.Services.Exams
                         }
 
                         examEntity.AccessCode = string.IsNullOrWhiteSpace(model.AccessCode) ? null : model.AccessCode.Trim();
+                        examEntity.QuestionMatrixJson = normalizedMatrix;
                         examEntity.Grade = model.Grade;
                         examEntity.Title = model.Title.Trim();
                         examEntity.Description = model.Description?.Trim();
@@ -277,6 +310,7 @@ namespace itexam_v2.Services.Exams
                         examEntity = new Exam
                         {
                             AccessCode = string.IsNullOrWhiteSpace(model.AccessCode) ? null : model.AccessCode.Trim(),
+                            QuestionMatrixJson = normalizedMatrix,
                             Grade = model.Grade,
                             Title = model.Title.Trim(),
                             Description = model.Description?.Trim(),
@@ -363,10 +397,13 @@ namespace itexam_v2.Services.Exams
                     e.Title,
                     e.Description,
                     e.AccessCode,
+                    e.QuestionMatrixJson,
                     e.DurationMinutes,
                     e.MaxAttempts,
                     e.IsPublished,
                     QuestionCount = e.ExamQuestions.Count(),
+                    ActiveTypes = e.ExamQuestions.Where(eq => e.QuestionMatrixJson != null && eq.Question.IsActive)
+                        .Select(eq => eq.Question.QuestionType),
                     TotalScore = e.ExamQuestions.Select(eq => (decimal?)eq.Score).Sum() ?? 0m,
                     AttemptCount = e.ExamAttempts.Count(),
                     e.CreatedAt
@@ -380,10 +417,12 @@ namespace itexam_v2.Services.Exams
                 Title = e.Title,
                 Description = e.Description,
                 AccessCode = e.AccessCode,
+                QuestionMatrixJson = e.QuestionMatrixJson,
                 DurationMinutes = e.DurationMinutes,
                 MaxAttempts = e.MaxAttempts,
                 IsPublished = e.IsPublished,
                 QuestionCount = e.QuestionCount,
+                EffectiveQuestionCount = ExamQuestionMatrix.GetEffectiveCount(e.QuestionMatrixJson, e.QuestionCount, e.ActiveTypes),
                 TotalScore = e.TotalScore,
                 AttemptCount = e.AttemptCount,
                 CreatedAtText = e.CreatedAt.ToString("dd/MM/yyyy HH:mm")
@@ -423,6 +462,7 @@ namespace itexam_v2.Services.Exams
                 Title = exam.Title,
                 Description = exam.Description,
                 AccessCode = exam.AccessCode,
+                QuestionMatrixJson = exam.QuestionMatrixJson,
                 DurationMinutes = exam.DurationMinutes,
                 MaxAttempts = exam.MaxAttempts,
                 ShuffleQuestions = exam.ShuffleQuestions,
@@ -435,6 +475,7 @@ namespace itexam_v2.Services.Exams
                     {
                         QuestionId = eq.QuestionId,
                         Grade = eq.Question.Grade,
+                        QuestionType = eq.Question.QuestionType,
                         QuestionTypeName = GetQuestionTypeFriendlyName(eq.Question.QuestionType),
                         ContentHtml = eq.Question.ContentHtml,
                         Score = eq.Score,

@@ -99,6 +99,7 @@ namespace itexam_v2.Models.Teacher
 
         [StringLength(50, ErrorMessage = "Mã kỳ kiểm tra không vượt quá 50 ký tự.")]
         public string AccessCode { get; set; }
+        public string QuestionMatrixJson { get; set; }
 
         [Range(5, 180, ErrorMessage = "Thời gian làm bài phải từ 5 đến 180 phút.")]
         public int DurationMinutes { get; set; } = 45;
@@ -134,10 +135,12 @@ namespace itexam_v2.Models.Teacher
         public string Title { get; set; }
         public string Description { get; set; }
         public string AccessCode { get; set; }
+        public string QuestionMatrixJson { get; set; }
         public int DurationMinutes { get; set; }
         public int MaxAttempts { get; set; }
         public bool IsPublished { get; set; }
         public int QuestionCount { get; set; }
+        public int EffectiveQuestionCount { get; set; }
         public decimal TotalScore { get; set; }
         public int AttemptCount { get; set; }
         public string CreatedAtText { get; set; }
@@ -153,6 +156,7 @@ namespace itexam_v2.Models.Teacher
         public string Title { get; set; }
         public string Description { get; set; }
         public string AccessCode { get; set; }
+        public string QuestionMatrixJson { get; set; }
         public int DurationMinutes { get; set; }
         public int MaxAttempts { get; set; }
         public bool ShuffleQuestions { get; set; }
@@ -166,6 +170,7 @@ namespace itexam_v2.Models.Teacher
     {
         public int QuestionId { get; set; }
         public GradeLevel Grade { get; set; }
+        public QuestionType QuestionType { get; set; }
         public string QuestionTypeName { get; set; }
         public string ContentHtml { get; set; }
         public decimal Score { get; set; }
