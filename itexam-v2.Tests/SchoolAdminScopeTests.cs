@@ -101,6 +101,23 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void SchoolAdminCannotReplaceAnExamPoolWithHiddenQuestions()
+        {
+            var admin = new UserSessionModel { Role = UserRole.Admin, SchoolId = OwnSchool };
+            var systemAdmin = new UserSessionModel { Role = UserRole.Admin };
+            var pool = new[]
+            {
+                new ExamQuestion { Question = new Question { SchoolId = OwnSchool } },
+                new ExamQuestion { Question = new Question() },
+                new ExamQuestion { Question = new Question { SchoolId = OtherSchool } }
+            };
+
+            Assert.That(TeacherExamManageService.CanReplaceExamPool(admin, pool.Take(2)), Is.True);
+            Assert.That(TeacherExamManageService.CanReplaceExamPool(admin, pool), Is.False);
+            Assert.That(TeacherExamManageService.CanReplaceExamPool(systemAdmin, pool), Is.True);
+        }
+
+        [Test]
         public void SubmissionCountsIncludeSharedMaterialButNotUnsubmittedOrOtherSchoolActivity()
         {
             var attempts = new[]

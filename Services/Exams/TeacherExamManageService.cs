@@ -284,9 +284,10 @@ namespace itexam_v2.Services.Exams
                     Exam examEntity;
                     if (model.Id.HasValue && model.Id.Value > 0)
                     {
-                        examEntity = await _db.Exams
-                            .Include(e => e.ExamQuestions)
-                            .FirstOrDefaultAsync(e => e.Id == model.Id.Value);
+                        var existingExamQuery = adminSchoolId.HasValue
+                            ? _db.Exams.Include(e => e.ExamQuestions.Select(eq => eq.Question))
+                            : _db.Exams.Include(e => e.ExamQuestions);
+                        examEntity = await existingExamQuery.FirstOrDefaultAsync(e => e.Id == model.Id.Value);
 
                         if (examEntity == null)
                         {
@@ -296,6 +297,11 @@ namespace itexam_v2.Services.Exams
                         if (!_accessScope.CanModifyTeachingMaterial(currentUser, examEntity.SchoolId, examEntity.SubjectId))
                         {
                             return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa đề kiểm tra thuộc trường hoặc môn học khác.");
+                        }
+
+                        if (!CanReplaceExamPool(currentUser, examEntity.ExamQuestions))
+                        {
+                            return model_Result<int>.Fail("Không thể lưu đề có câu hỏi ngoài phạm vi của bạn. Vui lòng liên hệ quản trị viên hệ thống.");
                         }
 
                         examEntity.AccessCode = string.IsNullOrWhiteSpace(model.AccessCode) ? null : model.AccessCode.Trim();
@@ -358,6 +364,12 @@ namespace itexam_v2.Services.Exams
                     return model_Result<int>.Fail($"Lỗi hệ thống khi lưu đề kiểm tra: {ex.Message}");
                 }
             }
+        }
+
+        internal static bool CanReplaceExamPool(UserSessionModel currentUser, IEnumerable<ExamQuestion> examQuestions)
+        {
+            return !AccessScopeService.GetSchoolAdminId(currentUser).HasValue ||
+                examQuestions.All(eq => eq.Question != null && AccessScopeService.CanSchoolAdminReadMaterial(currentUser, eq.Question.SchoolId));
         }
 
         public async Task<model_Result<List<ExamManageListItemViewModel>>> GetTeacherExamsAsync(
