@@ -3,13 +3,12 @@
 -- verified rows and fill schoolId/evidenceNote before pasting into the review workflow.
 -- Current school membership is evidence only, never authorization to assign.
 -- Rollout gate (not paged): a nonzero count means stop before enabling isolation.
--- ExpiresAt uses the application's local time, including its 30-second answer grace.
-SELECT COUNT_BIG(*) AS activeUnresolvedAttempts
+-- Count every attempt not finalized, including those that have expired.
+SELECT COUNT_BIG(*) AS unfinishedUnresolvedAttempts
 FROM dbo.Exams AS e
 JOIN dbo.ExamAttempts AS a ON a.ExamId = e.Id
 WHERE e.SchoolId IS NULL
-  AND a.Status = 1
-  AND a.ExpiresAt >= DATEADD(second, -30, GETDATE());
+  AND a.Status NOT IN (2, 3); -- Submitted, TimeoutSubmitted
 
 WITH ExamPage AS (
     SELECT TOP (200) e.Id, e.SchoolId, e.CreatedByUserId
