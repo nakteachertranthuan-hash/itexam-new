@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using itexam_v2.Common.Enums;
 using itexam_v2.Models.QuestionPayloads;
@@ -68,16 +69,18 @@ namespace ItExam.Tests
         }
 
         [Test]
-        public void ClientOptionsAreAlwaysShuffledAwayFromTheCorrectOrder()
+        public void ClientOptionsAreShuffledUniformlyWithoutHidingTheCorrectOrder()
         {
             var helper = new OrderingQuestionHelper();
-            for (int i = 0; i < 200; i++)
+            var seen = new HashSet<string>();
+            for (int i = 0; i < 600; i++)
             {
                 var client = JsonConvert.DeserializeObject<OrderingOptionsPayload>(helper.BuildClientOptionsJson(Options("a", "b", "c"), false));
                 var ids = client.Items.Select(item => item.Id).ToList();
                 Assert.That(ids, Is.EquivalentTo(new[] { "a", "b", "c" }));
-                Assert.That(ids, Is.Not.EqualTo(new[] { "a", "b", "c" }));
+                seen.Add(string.Join(",", ids));
             }
+            Assert.That(seen, Has.Count.EqualTo(6));
         }
 
         [Test]

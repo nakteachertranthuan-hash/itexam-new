@@ -281,15 +281,9 @@ namespace itexam_v2.Services.Questions.Strategies
             if (!TryDeserialize(optionsJson, out OrderingOptionsPayload payload) || payload.Items == null)
                 return optionsJson;
 
-            // Thứ tự gốc chính là đáp án nên luôn trộn (kể cả khi tắt trộn phương án) và không trả lại đúng thứ tự gốc
-            var correct = payload.Items.Select(i => i.Id).ToList();
-            if (correct.Distinct(StringComparer.Ordinal).Count() > 1)
-            {
-                do
-                {
-                    ShuffleList(payload.Items);
-                } while (payload.Items.Select(i => i.Id).SequenceEqual(correct, StringComparer.Ordinal));
-            }
+            // Thứ tự gốc chính là đáp án nên luôn trộn (kể cả khi tắt trộn phương án).
+            // Trộn đều, không loại trừ thứ tự đúng: loại trừ sẽ để lộ đáp án khi học sinh tải lại trang nhiều lần.
+            ShuffleList(payload.Items);
 
             return JsonConvert.SerializeObject(payload);
         }
