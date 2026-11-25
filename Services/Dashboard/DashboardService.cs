@@ -664,7 +664,7 @@ namespace itexam_v2.Services.Dashboard
                         Username = st.Username,
                         ClassName = targetClass.ClassName,
                         StatusCode = "Completed",
-                        AttemptId = latestCompleted.Id,
+                        AttemptId = hidePracticeScores ? (int?)null : latestCompleted.Id,
                         AttemptNumber = latestCompleted.AttemptNumber,
                         TotalScore = hidePracticeScores ? (decimal?)null : latestCompleted.TotalScore,
                         IsCurrentlyRetaking = hasDoingAttempt,
