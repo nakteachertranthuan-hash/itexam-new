@@ -231,6 +231,17 @@ namespace itexam_v2.Tests
             Assert.That(rows[0].EvidenceNote, Is.EqualTo("Archive, signed"));
         }
 
+        [Test]
+        public void MappingCsvPreservesMultilineEvidenceAndEscapedQuotes()
+        {
+            var rows = TeacherExamManageService.ParseSchoolAssignments(
+                "\uFEFFexamId,schoolId,evidenceNote\r\n10,2,\"Archive, dated\r\nPage \"\"3\"\"\"\r\n11,1,\"Register\n2025\"");
+            Assert.That(rows.Select(r => r.ExamId), Is.EqualTo(new[] { 10, 11 }));
+            Assert.That(rows.Select(r => r.Line), Is.EqualTo(new[] { 2, 4 }));
+            Assert.That(rows[0].EvidenceNote, Is.EqualTo("Archive, dated\r\nPage \"3\""));
+            Assert.That(rows[1].EvidenceNote, Is.EqualTo("Register\n2025"));
+        }
+
         [TestCase(true, true, true, false, "OK")]
         [TestCase(true, true, false, false, "Conflict")]
         [TestCase(true, true, true, true, "Conflict")]

@@ -4,7 +4,7 @@ using System.Data;
 using System.Data.Entity;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
+using System.Text;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -132,39 +132,97 @@ namespace itexam_v2.Services.Exams
         internal static List<ExamSchoolMappingRow> ParseSchoolAssignments(string csv)
         {
             var rows = new List<ExamSchoolMappingRow>();
-            using (var reader = new StringReader(csv))
+            using (var reader = new StringReader(csv.TrimStart('\uFEFF')))
             {
-                int lineNumber = 0;
-                string line;
-                while ((line = reader.ReadLine()) != null)
+                int lineNumber = 1;
+                bool firstRecord = true;
+                while (reader.Peek() >= 0)
                 {
-                    lineNumber++;
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-                    var match = Regex.Match(line.Trim().TrimStart('\uFEFF'),
-                        "^(?<field>\"(?:[^\"\\r\\n]|\"\")*\"|[^,\"]*)(?:,(?<field>\"(?:[^\"\\r\\n]|\"\")*\"|[^,\"]*))*$");
-                    var fields = match.Groups["field"].Captures.Cast<Capture>()
-                        .Select(f => f.Value.StartsWith("\"", StringComparison.Ordinal)
-                            ? f.Value.Substring(1, f.Value.Length - 2).Replace("\"\"", "\"")
-                            : f.Value.Trim()).ToArray();
-                    if (rows.Count == 0 && fields.Length >= 2 &&
+                    int recordLine = lineNumber;
+                    var fields = ReadMappingCsvRecord(reader, ref lineNumber);
+                    if (fields.Count == 1 && string.IsNullOrWhiteSpace(fields[0])) continue;
+                    bool header = firstRecord && fields.Count >= 2 &&
                         fields[0].Equals("examId", StringComparison.OrdinalIgnoreCase) &&
-                        fields[1].Equals("schoolId", StringComparison.OrdinalIgnoreCase)) continue;
+                        fields[1].Equals("schoolId", StringComparison.OrdinalIgnoreCase);
+                    firstRecord = false;
+                    if (header) continue;
 
-                    var row = new ExamSchoolMappingRow { Line = lineNumber };
+                    var row = new ExamSchoolMappingRow { Line = recordLine };
                     int examId = 0, schoolId = 0;
-                    if (fields.Length >= 2)
+                    if (fields.Count >= 2)
                     {
                         int.TryParse(fields[0], out examId);
                         int.TryParse(fields[1], out schoolId);
                     }
                     row.ExamId = examId;
                     row.SchoolId = schoolId;
-                    row.EvidenceNote = fields.Length >= 3 ? fields[2] : null;
+                    row.EvidenceNote = fields.Count >= 3 ? fields[2] : null;
                     rows.Add(row);
                     if (rows.Count > SchoolAssignmentBatchLimit) break;
                 }
             }
             return rows;
+        }
+
+        private static List<string> ReadMappingCsvRecord(StringReader reader, ref int lineNumber)
+        {
+            var fields = new List<string>();
+            var field = new StringBuilder();
+            bool quoted = false, closedQuote = false, malformed = false;
+            while (true)
+            {
+                int next = reader.Read();
+                if (next < 0)
+                {
+                    malformed |= quoted;
+                    break;
+                }
+                char c = (char)next;
+                if (c == '\r' || c == '\n')
+                {
+                    lineNumber++;
+                    bool crlf = c == '\r' && reader.Peek() == '\n';
+                    if (crlf) reader.Read();
+                    if (!quoted) break;
+                    field.Append(c);
+                    if (crlf) field.Append('\n');
+                }
+                else if (quoted)
+                {
+                    if (c != '"') field.Append(c);
+                    else if (reader.Peek() == '"')
+                    {
+                        reader.Read();
+                        field.Append('"');
+                    }
+                    else
+                    {
+                        quoted = false;
+                        closedQuote = true;
+                    }
+                }
+                else if (c == ',')
+                {
+                    fields.Add(closedQuote ? field.ToString() : field.ToString().Trim());
+                    field.Clear();
+                    closedQuote = false;
+                }
+                else if (c == '"' && !closedQuote && field.Length == 0)
+                {
+                    quoted = true;
+                }
+                else if (c == '"' || closedQuote)
+                {
+                    malformed = true;
+                }
+                else
+                {
+                    field.Append(c);
+                }
+            }
+            if (malformed) return new List<string>();
+            fields.Add(closedQuote ? field.ToString() : field.ToString().Trim());
+            return fields;
         }
 
         private async Task EvaluateSchoolAssignmentsAsync(List<ExamSchoolMappingRow> rows)
