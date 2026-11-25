@@ -17,6 +17,7 @@ namespace itexam_v2.Services.Dashboard
     public interface IDashboardService
     {
         Task<model_Result<StudentDashboardViewModel>> GetStudentDashboardAsync(UserSessionModel currentUser);
+        Task<model_Result<StudentExamHistoryViewModel>> GetStudentExamHistoryAsync(UserSessionModel currentUser, int page);
         Task<model_Result<TeacherDashboardViewModel>> GetTeacherDashboardAsync(UserSessionModel currentUser);
         Task<model_Result<AdminDashboardViewModel>> GetAdminDashboardAsync(UserSessionModel currentUser);
         Task<model_Result<int>> LockExpiredPracticesAsync();
@@ -151,20 +152,7 @@ namespace itexam_v2.Services.Dashboard
                 vm.ActiveExamExpiresAt = activeAttempt.ExpiresAt;
             }
 
-            vm.RecentAttempts = await submittedAttempts
-                .OrderByDescending(a => a.SubmitTime).ThenByDescending(a => a.Id)
-                .Take(5)
-                .Select(a => new RecentExamAttemptItem
-                {
-                    AttemptId = a.Id,
-                    ExamId = studentSchoolId.HasValue && a.Exam.SchoolId == studentSchoolId ? a.ExamId : 0,
-                    ExamTitle = studentSchoolId.HasValue && a.Exam.SchoolId == studentSchoolId ? a.Exam.Title : "Biên nhận nộp bài",
-                    TotalScore = a.TotalScore,
-                    Status = a.Status,
-                    StartTime = a.StartTime,
-                    SubmitTime = a.SubmitTime
-                })
-                .ToListAsync();
+            vm.RecentAttempts = await StudentExamHistoryPage(_db.ExamAttempts.AsNoTracking(), currentUser, 0, 5).ToListAsync();
 
             vm.RecentPractices = await _db.StudentPractices
                 .AsNoTracking()
@@ -186,6 +174,42 @@ namespace itexam_v2.Services.Dashboard
                 .ToListAsync();
 
             return model_Result<StudentDashboardViewModel>.Success(vm);
+        }
+
+        public async Task<model_Result<StudentExamHistoryViewModel>> GetStudentExamHistoryAsync(UserSessionModel currentUser, int page)
+        {
+            if (currentUser == null || !currentUser.IsStudent)
+                return model_Result<StudentExamHistoryViewModel>.Fail("Chỉ học sinh được xem lịch sử kiểm tra của mình.");
+
+            const int pageSize = 20;
+            page = Math.Min(Math.Max(1, page), int.MaxValue / pageSize);
+            var attempts = await StudentExamHistoryPage(_db.ExamAttempts.AsNoTracking(), currentUser,
+                (page - 1) * pageSize, pageSize + 1).ToListAsync();
+            return model_Result<StudentExamHistoryViewModel>.Success(new StudentExamHistoryViewModel
+            {
+                Page = page,
+                Attempts = attempts.Take(pageSize).ToList(),
+                HasNextPage = attempts.Count > pageSize
+            });
+        }
+
+        internal static IQueryable<RecentExamAttemptItem> StudentExamHistoryPage(
+            IQueryable<ExamAttempt> attempts, UserSessionModel student, int offset, int limit)
+        {
+            var schoolId = student.SchoolId;
+            return ExamWorkflowService.StudentFinalizedAttempts(attempts, student)
+                .OrderByDescending(a => a.SubmitTime).ThenByDescending(a => a.Id)
+                .Skip(offset).Take(limit)
+                .Select(a => new RecentExamAttemptItem
+                {
+                    AttemptId = a.Id,
+                    ExamId = schoolId.HasValue && a.Exam.SchoolId == schoolId ? a.ExamId : 0,
+                    ExamTitle = schoolId.HasValue && a.Exam.SchoolId == schoolId ? a.Exam.Title : "Biên nhận nộp bài",
+                    TotalScore = a.TotalScore,
+                    Status = a.Status,
+                    StartTime = a.StartTime,
+                    SubmitTime = a.SubmitTime
+                });
         }
 
         // =====================================================================

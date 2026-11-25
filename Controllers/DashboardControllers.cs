@@ -37,6 +37,14 @@ namespace itexam_v2.Controllers
             return View(result.Data);
         }
 
+        [HttpGet]
+        public async Task<ActionResult> ExamHistory(int page = 1)
+        {
+            var result = await _dashboardService.GetStudentExamHistoryAsync(_sessionHelper.GetCurrentSession(), page);
+            if (!result.IsSuccess) return new HttpStatusCodeResult(403);
+            return View(result.Data);
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing) _db?.Dispose();

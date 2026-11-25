@@ -20,6 +20,13 @@ namespace itexam_v2.Models.Dashboard
         public DateTime? SubmitTime { get; set; }
     }
 
+    public class StudentExamHistoryViewModel
+    {
+        public List<RecentExamAttemptItem> Attempts { get; set; }
+        public int Page { get; set; }
+        public bool HasNextPage { get; set; }
+    }
+
     /// <summary>
     /// Dữ liệu tóm tắt bài thực hành Google Docs/Sheets hiển thị trên Dashboard.
     /// </summary>

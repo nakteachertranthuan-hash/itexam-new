@@ -512,6 +512,7 @@
     <Content Include="Views\Lesson\Manage.cshtml" />
     <Content Include="Views\Lesson\Study.cshtml" />
     <Content Include="Views\StudentPortal\Index.cshtml" />
+    <Content Include="Views\StudentPortal\ExamHistory.cshtml" />
     <Content Include="Views\TeacherDashboard\Index.cshtml" />
     <Content Include="Views\AdminDashboard\Index.cshtml" />
     <Content Include="Scripts\tinymce\langs\README.md" />

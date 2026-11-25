@@ -204,6 +204,24 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void OlderStudentHistoryPagesKeepOwnReceiptsButNotForeignTitles()
+        {
+            var student = new UserSessionModel { UserId = 42, Role = UserRole.Student, SchoolId = OwnSchool };
+            var attempts = Enumerable.Range(1, 23).Select(id => new ExamAttempt
+            {
+                Id = id,
+                StudentId = id == 23 ? 43 : 42,
+                Status = id == 22 ? ExamAttemptStatus.Doing : ExamAttemptStatus.Submitted,
+                Exam = new Exam { SchoolId = id == 1 ? (int?)null : OwnSchool, Title = "School-only title" }
+            }).AsQueryable();
+
+            var older = DashboardService.StudentExamHistoryPage(attempts, student, 20, 20).Single();
+            Assert.That(older.AttemptId, Is.EqualTo(1));
+            Assert.That(older.ExamTitle, Is.EqualTo("Biên nhận nộp bài"));
+            Assert.That(older.ExamId, Is.Zero);
+        }
+
+        [Test]
         public void MappingCsvAcceptsInventoryColumnsAndQuotedEvidenceButDoesNotInferSchool()
         {
             var rows = TeacherExamManageService.ParseSchoolAssignments(
