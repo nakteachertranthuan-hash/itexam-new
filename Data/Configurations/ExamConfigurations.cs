@@ -3,6 +3,18 @@ using itexam_v2.Models.Entities;
 
 namespace itexam_v2.Data.Configurations
 {
+    public class ExamSchoolAssignmentConfiguration : EntityTypeConfiguration<ExamSchoolAssignment>
+    {
+        public ExamSchoolAssignmentConfiguration()
+        {
+            ToTable("ExamSchoolAssignments");
+            HasIndex(x => x.BatchId);
+            HasIndex(x => x.ExamId);
+            Property(x => x.AppliedAtUtc).HasColumnType("datetime2");
+            Property(x => x.EvidenceNote).IsRequired().HasMaxLength(500);
+        }
+    }
+
     public class QuestionConfiguration : EntityTypeConfiguration<Question>
     {
         public QuestionConfiguration()
