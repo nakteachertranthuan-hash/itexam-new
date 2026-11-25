@@ -241,24 +241,19 @@
         // 1. DỰNG GIAO DIỆN ĐA HÌNH CHO 5 LOẠI CÂU HỎI
         // =====================================================================
         function initAllQuestions() {
-            let drafts = {};
-            try {
-                drafts = parseJsonSafe(localStorage.getItem(draftKey)) || {};
-            } catch (e) {
-                storageAvailable = false;
-            }
-
             $('.question-card').each(function () {
                 const $card = $(this);
                 const qId = parseInt($card.data('question-id'), 10);
                 const qType = parseInt($card.data('question-type'), 10);
                 const optionsData = parseJsonSafe($('#options-json-' + qId).text()) || {};
                 const savedJson = $('#saved-ans-' + qId).text();
-                const draftJson = drafts[qId];
+                const draftJson = readDraft(qId);
                 const draft = typeof draftJson === 'string' ? parseJsonSafe(draftJson) : null;
                 const savedAns = draft || parseJsonSafe(savedJson);
                 if (draft && JSON.stringify(draft) !== JSON.stringify(parseJsonSafe(savedJson))) {
                     pendingAnswers.set(qId, { json: draftJson, retries: 0, failed: false });
+                } else if (draftJson) {
+                    discardDraft(qId, draftJson);
                 }
                 const $container = $('#interactive-' + qId);
 
@@ -283,7 +278,6 @@
                     studentAnswersMap[qId] = JSON.stringify(savedAns);
                 }
             });
-            persistDrafts();
             updatePaletteProgress();
         }
 
@@ -551,21 +545,34 @@
             studentAnswersMap[questionId] = jsonString;
             cancelRetry(questionId);
             pendingAnswers.set(questionId, { json: jsonString, retries: 0, failed: false });
-            persistDrafts();
+            writeDraft(questionId, jsonString);
             updatePaletteProgress();
             saveQuestion(questionId);
         }
 
-        function persistDrafts() {
+        function readDraft(questionId) {
             try {
-                if (!pendingAnswers.size) {
-                    localStorage.removeItem(draftKey);
-                } else {
-                    const drafts = {};
-                    pendingAnswers.forEach(function (entry, id) { drafts[id] = entry.json; });
-                    localStorage.setItem(draftKey, JSON.stringify(drafts));
-                }
+                return localStorage.getItem(draftKey + ':' + questionId);
+            } catch (e) {
+                storageAvailable = false;
+                return null;
+            }
+        }
+
+        function writeDraft(questionId, json) {
+            try {
+                localStorage.setItem(draftKey + ':' + questionId, json);
                 storageAvailable = true;
+            } catch (e) {
+                storageAvailable = false;
+            }
+        }
+
+        function discardDraft(questionId, json) {
+            try {
+                if (localStorage.getItem(draftKey + ':' + questionId) === json) {
+                    localStorage.removeItem(draftKey + ':' + questionId);
+                }
             } catch (e) {
                 storageAvailable = false;
             }
@@ -605,7 +612,7 @@
                     if (res && res.IsSuccess) {
                         pendingAnswers.delete(questionId);
                         lastSavedAt = new Date();
-                        persistDrafts();
+                        discardDraft(questionId, entry.json);
                     } else {
                         entry.failed = true;
                     }
@@ -723,8 +730,6 @@
                 },
                 success: function (res) {
                     if (res && res.IsSuccess && res.Data && res.Data.redirectUrl) {
-                        pendingAnswers.clear();
-                        persistDrafts();
                         window.location.href = res.Data.redirectUrl;
                     } else {
                         isSubmitting = false;
