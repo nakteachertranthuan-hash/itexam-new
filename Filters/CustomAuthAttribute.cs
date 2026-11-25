@@ -100,6 +100,20 @@ namespace itexam_v2.Filters
                 return;
             }
 
+            if (!shouldForceDbCheck && currentSession.IsAdmin && _allowedRoles.Contains(UserRole.Admin))
+            {
+                using (var db = new ItExamDbContext())
+                {
+                    if (!db.Users.Any(u => u.Id == currentSession.UserId && u.Role == UserRole.Admin &&
+                                          u.SchoolId == currentSession.SchoolId))
+                    {
+                        sessionHelper.ClearSession();
+                        HandleUnauthenticatedRequest(filterContext, "Phạm vi quản trị đã thay đổi. Vui lòng đăng nhập lại.");
+                        return;
+                    }
+                }
+            }
+
             // 4. Kiểm tra Phân quyền theo Vai trò (Admin, Teacher, Student)
             if (_allowedRoles.Length > 0 && !_allowedRoles.Contains(currentSession.Role))
             {

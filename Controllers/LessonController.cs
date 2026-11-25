@@ -6,6 +6,7 @@ using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Lessons;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Lessons;
+using System.Collections.Generic;
 using System.Data.Entity;
 using System.Linq;
 using System.Threading.Tasks;
@@ -74,12 +75,21 @@ namespace itexam_v2.Controllers
         [CustomAuth(UserRole.Teacher, UserRole.Admin)]
         public async Task<ActionResult> Manage()
         {
-            var allLessons = await _db.Lessons
-                .AsNoTracking()
+            var lessons = _db.Lessons.AsNoTracking().AsQueryable();
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
+            if (adminSchoolId.HasValue)
+            {
+                lessons = lessons.Where(l => l.SchoolId == null || l.SchoolId == adminSchoolId);
+            }
+
+            var allLessons = await lessons
                 .OrderBy(l => l.Grade)
                 .ThenBy(l => l.OrderIndex)
                 .ToListAsync();
 
+            ViewBag.EditableLessonIds = new HashSet<int>(
+                allLessons.Where(l => LessonService.CanEditLesson(currentUser, l.SchoolId)).Select(l => l.Id));
             return View(allLessons);
         }
         /// <summary>
