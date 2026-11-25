@@ -101,6 +101,38 @@ namespace ItExam.Tests
             Assert.That(result.FullyCorrectCount, Is.EqualTo(1));
         }
 
+        [Test]
+        public void AttemptReviewKeepsTheRemovedQuestionAndItsOriginalMaximum()
+        {
+            var retained = new Question { Id = 1 };
+            var removed = new Question { Id = 2 };
+            var result = new ExamAttemptResultViewModel { TotalScore = 1.5m };
+            var answers = new[]
+            {
+                new ExamAttemptAnswer { Id = 10, QuestionId = 1, Question = retained, MaxScoreAtStart = 1m, EarnedScore = 1m },
+                new ExamAttemptAnswer { Id = 11, QuestionId = 2, Question = removed, MaxScoreAtStart = 1m, EarnedScore = 0.5m }
+            };
+            var current = new Dictionary<int, ExamQuestion>
+            {
+                [1] = new ExamQuestion { QuestionId = 1, Question = retained, Score = 0.5m },
+                [3] = new ExamQuestion { QuestionId = 3, Question = new Question { Id = 3 }, Score = 1m }
+            };
+
+            ExamWorkflowService.PopulateAttemptReviews(result, answers, current);
+
+            Assert.That(result.QuestionReviews.Select(review => review.QuestionId), Is.EqualTo(new[] { 1, 2 }));
+            Assert.That(result.TotalQuestions, Is.EqualTo(2));
+            Assert.That(result.MaxPossibleScore, Is.EqualTo(2m));
+            Assert.That(result.TotalScore, Is.LessThanOrEqualTo(result.MaxPossibleScore));
+        }
+
+        [Test]
+        public void LegacyAttemptWithNoRemainingPoolRecordKeepsAtLeastItsEarnedScore()
+        {
+            var answer = new ExamAttemptAnswer { EarnedScore = 0.5m };
+            Assert.That(ExamWorkflowService.GetAttemptAnswerMaxScore(answer, null), Is.EqualTo(0.5m));
+        }
+
         private static List<ExamQuestion> Pool()
         {
             var types = new[]

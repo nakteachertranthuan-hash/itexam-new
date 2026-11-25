@@ -216,6 +216,7 @@ namespace itexam_v2.Services.Exams
                             StudentAnswerJson = null,
                             IsCorrect = false,
                             EarnedScore = 0m,
+                            MaxScoreAtStart = eq.Score,
                             UpdatedAt = now
                         });
                     }
@@ -363,7 +364,7 @@ namespace itexam_v2.Services.Exams
             var attempt = await _db.ExamAttempts
                 .Include(a => a.Exam)
                 .Include(a => a.Student.SchoolClass)
-                .Include(a => a.Answers)
+                .Include(a => a.Answers.Select(answer => answer.Question))
                 .AsNoTracking()
                 .FirstOrDefaultAsync(a => a.Id == attemptId);
 
@@ -397,44 +398,54 @@ namespace itexam_v2.Services.Exams
                 Status = attempt.Status
             };
 
-            int order = 1;
-            var orderedAnswers = attempt.Answers.OrderBy(a => a.Id).ToList();
-
-            foreach (var ans in orderedAnswers)
-            {
-                if (!examQuestions.TryGetValue(ans.QuestionId, out ExamQuestion eq) || eq.Question == null)
-                {
-                    continue;
-                }
-
-                resultVm.QuestionReviews.Add(new ExamQuestionReviewViewModel
-                {
-                    QuestionId = eq.QuestionId,
-                    DisplayOrder = order++,
-                    QuestionType = eq.Question.QuestionType,
-                    ContentHtml = eq.Question.ContentHtml,
-                    OptionsJson = eq.Question.OptionsJson,
-                    AnswerKeyJson = eq.Question.AnswerKeyJson,
-                    StudentAnswerJson = ans.StudentAnswerJson,
-                    IsCorrect = ans.IsCorrect,
-                    EarnedScore = ans.EarnedScore,
-                    MaxScore = eq.Score,
-                    ExplanationHtml = eq.Question.ExplanationHtml
-                });
-            }
-
-            SetAttemptTotals(resultVm);
-
+            PopulateAttemptReviews(resultVm, attempt.Answers, examQuestions);
             return model_Result<ExamAttemptResultViewModel>.Success(resultVm);
         }
 
         #region --- Các hàm xử lý nội bộ ---
+
+        internal static void PopulateAttemptReviews(ExamAttemptResultViewModel result,
+            IEnumerable<ExamAttemptAnswer> answers, IDictionary<int, ExamQuestion> examQuestions)
+        {
+            int order = 1;
+            foreach (var ans in answers.OrderBy(a => a.Id))
+            {
+                examQuestions.TryGetValue(ans.QuestionId, out ExamQuestion eq);
+                var question = ans.Question ?? eq?.Question;
+                if (question == null)
+                {
+                    continue;
+                }
+
+                result.QuestionReviews.Add(new ExamQuestionReviewViewModel
+                {
+                    QuestionId = ans.QuestionId,
+                    DisplayOrder = order++,
+                    QuestionType = question.QuestionType,
+                    ContentHtml = question.ContentHtml,
+                    OptionsJson = question.OptionsJson,
+                    AnswerKeyJson = question.AnswerKeyJson,
+                    StudentAnswerJson = ans.StudentAnswerJson,
+                    IsCorrect = ans.IsCorrect,
+                    EarnedScore = ans.EarnedScore,
+                    MaxScore = GetAttemptAnswerMaxScore(ans, eq),
+                    ExplanationHtml = question.ExplanationHtml
+                });
+            }
+
+            SetAttemptTotals(result);
+        }
 
         internal static void SetAttemptTotals(ExamAttemptResultViewModel result)
         {
             result.TotalQuestions = result.QuestionReviews.Count;
             result.FullyCorrectCount = result.QuestionReviews.Count(r => r.IsCorrect);
             result.MaxPossibleScore = result.QuestionReviews.Sum(r => r.MaxScore);
+        }
+
+        internal static decimal GetAttemptAnswerMaxScore(ExamAttemptAnswer answer, ExamQuestion currentPick)
+        {
+            return answer.MaxScoreAtStart ?? Math.Max(answer.EarnedScore, currentPick?.Score ?? 0m);
         }
 
         private async Task GradeAndFinalizeAttemptInternalAsync(
@@ -458,7 +469,7 @@ namespace itexam_v2.Services.Exams
                 var gradeOutcome = strategy.Grade(
                     question.AnswerKeyJson,
                     studentAns.StudentAnswerJson,
-                    eq.Score,
+                    GetAttemptAnswerMaxScore(studentAns, eq),
                     question.ScoringRule);
 
                 if (gradeOutcome.IsSuccess && gradeOutcome.Data != null)
@@ -517,7 +528,7 @@ namespace itexam_v2.Services.Exams
                     QuestionId = eq.QuestionId,
                     DisplayOrder = displayIndex++,
                     QuestionType = eq.Question.QuestionType,
-                    MaxScore = eq.Score,
+                    MaxScore = GetAttemptAnswerMaxScore(ansRecord, eq),
                     ContentHtml = eq.Question.ContentHtml,
                     ClientOptionsJson = clientOptionsJson,
                     SavedStudentAnswerJson = ansRecord.StudentAnswerJson

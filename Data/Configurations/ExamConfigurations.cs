@@ -120,6 +120,7 @@ namespace itexam_v2.Data.Configurations
 
             Property(x => x.StudentAnswerJson).IsMaxLength();
             Property(x => x.EarnedScore).HasPrecision(5, 2);
+            Property(x => x.MaxScoreAtStart).HasPrecision(5, 2);
 
             // Trong 1 lượt làm bài, mỗi câu hỏi chỉ có 1 bản ghi trả lời duy nhất
             HasIndex(x => new { x.AttemptId, x.QuestionId }).IsUnique();

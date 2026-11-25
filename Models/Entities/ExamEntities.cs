@@ -154,6 +154,7 @@ namespace itexam_v2.Models.Entities
 
         public bool IsCorrect { get; set; }
         public decimal EarnedScore { get; set; }
+        public decimal? MaxScoreAtStart { get; set; }
         public DateTime UpdatedAt { get; set; } = DateTime.Now;
 
         // Navigation properties
