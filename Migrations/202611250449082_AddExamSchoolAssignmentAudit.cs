@@ -26,6 +26,8 @@ namespace itexam_v2.Migrations
 
         public override void Down()
         {
+            Sql("IF EXISTS (SELECT 1 FROM dbo.ExamSchoolAssignments WITH (TABLOCKX, HOLDLOCK)) " +
+                "THROW 51000, 'Cannot roll back the exam school assignment audit with recorded assignments.', 1;");
             DropTable("dbo.ExamSchoolAssignments");
         }
     }
