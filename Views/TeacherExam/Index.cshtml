@@ -85,7 +85,7 @@
                 <p class="mt-2 mb-0" id="exam-school-mapping-status" role="status"></p>
                 <div class="table-responsive d-none" id="exam-school-mapping-preview">
                     <table class="table table-sm">
-                        <thead><tr><th>Dòng</th><th>Đề</th><th>Trường đích</th><th>Chưa gán</th><th>Trường tồn tại</th><th>Trường người tạo</th><th>Trường học sinh</th><th>Lượt đang mở</th><th>Căn cứ</th><th>Trạng thái</th></tr></thead>
+                        <thead><tr><th>Dòng</th><th>Đề</th><th>Trường đích</th><th>Chưa gán</th><th>Trường tồn tại</th><th>Trường người tạo</th><th>Trường học sinh</th><th>Lượt đang mở</th><th>Căn cứ</th><th>Câu hỏi không phù hợp</th><th>Trạng thái</th></tr></thead>
                         <tbody></tbody>
                     </table>
                 </div>
@@ -568,7 +568,8 @@
                     [row.Line, row.ExamId, row.SchoolId, row.ExamIsSchoolless ? 'Có' : 'Không',
                         row.SchoolExists ? 'Có' : 'Không', row.CreatorSchoolId || '—',
                         (row.AttemptSchoolIds.join(', ') || '—') + ' (' + row.UnknownSchoolAttempts + ' lượt không rõ trường)',
-                        row.OpenAttempts, row.EvidenceNote || '—', row.Status + ': ' + row.Message
+                        row.OpenAttempts, row.EvidenceNote || '—', row.IncompatibleQuestionIds.join(', ') || '—',
+                        row.Status + ': ' + row.Message
                     ].forEach(function (value) { $('<td>').text(value).appendTo($row); });
                 });
                 $mappingApply.toggleClass('d-none', !res.Data.some(function (r) { return r.Status === 'OK'; }));

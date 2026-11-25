@@ -9,3 +9,4 @@ The operator is a **system administrator**. Do not infer ownership from a creato
 5. Verify the applied rows in `dbo.ExamSchoolAssignments` by batch ID. Each row records the actor, UTC time, old and new school, and the evidence reference. Retain the audit table and the supporting evidence under the school's approved retention policy.
 
 An unowned question is not evidence of a system-wide question. There is no explicit shared-bank marker in the current schema, so schoolless questions cannot be selected for an exam. This rollout does not infer their ownership or change existing question records.
+An exam with unowned or other-school questions in its pool or historical answers stays unresolved; the review shows the incompatible question IDs.

@@ -184,6 +184,12 @@ namespace itexam_v2.Services.Exams
                     Total = g.Count(),
                     Open = g.Count(a => a.Status == ExamAttemptStatus.Doing)
                 }).ToListAsync();
+            var poolQuestions = _db.ExamQuestions.AsNoTracking().Where(q => examIds.Contains(q.ExamId))
+                .Select(q => new { q.ExamId, q.QuestionId, q.Question.SchoolId });
+            var answeredQuestions = _db.ExamAttemptAnswers.AsNoTracking()
+                .Where(a => examIds.Contains(a.Attempt.ExamId))
+                .Select(a => new { a.Attempt.ExamId, a.QuestionId, a.Question.SchoolId });
+            var linkedQuestions = (await poolQuestions.Union(answeredQuestions).ToListAsync()).ToLookup(q => q.ExamId);
 
             var exams = examInfo.ToDictionary(e => e.Id);
             var attempts = attemptInfo.ToLookup(a => a.ExamId);
@@ -200,6 +206,9 @@ namespace itexam_v2.Services.Exams
                     .Select(g => g.SchoolId.Value).OrderBy(id => id).ToList();
                 row.UnknownSchoolAttempts = groups.Where(g => !g.SchoolId.HasValue).Sum(g => g.Total);
                 row.OpenAttempts = groups.Sum(g => g.Open);
+                row.IncompatibleQuestionIds = linkedQuestions[row.ExamId]
+                    .Where(q => q.SchoolId != row.SchoolId)
+                    .Select(q => q.QuestionId).Distinct().OrderBy(id => id).ToList();
                 ClassifySchoolAssignment(row, examExists, duplicates.Contains(row.ExamId));
             }
         }
@@ -215,6 +224,11 @@ namespace itexam_v2.Services.Exams
             {
                 row.Status = "Conflict";
                 row.Message = duplicate ? "Mã đề xuất hiện nhiều lần." : "Đề đã được gán trường.";
+            }
+            else if (row.IncompatibleQuestionIds.Count > 0)
+            {
+                row.Status = "Conflict";
+                row.Message = "Đề hoặc lượt làm bài có câu hỏi chưa gán trường hoặc thuộc trường khác.";
             }
             else if (string.IsNullOrWhiteSpace(row.EvidenceNote) || row.EvidenceNote.Length > 500)
             {

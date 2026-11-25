@@ -139,6 +139,7 @@ namespace itexam_v2.Models.Teacher
         public List<int> AttemptSchoolIds { get; set; } = new List<int>();
         public int UnknownSchoolAttempts { get; set; }
         public int OpenAttempts { get; set; }
+        public List<int> IncompatibleQuestionIds { get; set; } = new List<int>();
         public string Status { get; set; }
         public string Message { get; set; }
     }

@@ -238,6 +238,20 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void MappingCannotExposeIncompatibleQuestionsFromThePoolOrHistoricalAnswers()
+        {
+            var row = new ExamSchoolMappingRow
+            {
+                SchoolExists = true, ExamIsSchoolless = true, EvidenceNote = "Verified archive",
+                IncompatibleQuestionIds = { 19, 52 }
+            };
+            TeacherExamManageService.ClassifySchoolAssignment(row, true, false);
+            Assert.That(row.Status, Is.EqualTo("Conflict"));
+            Assert.That(TeacherExamManageService.MatchesReviewedAssignment(
+                new ExamSchoolMappingRow { Status = "OK" }, row), Is.False);
+        }
+
+        [Test]
         public void AssignmentAuditPreservesEachMappingAndItsEvidence()
         {
             var rows = new[]
