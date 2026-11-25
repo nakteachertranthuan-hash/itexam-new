@@ -637,8 +637,15 @@
                 $status.attr('class', 'small mt-2 text-success').text(text);
                 updatePaletteProgress();
             }
+            const $preview = $('<img class="img-fluid border rounded mt-2 d-none" />')
+                .attr('alt', 'Ảnh PNG đã nộp câu ' + qId);
+            function showUploadedPreview() {
+                $preview.attr('src', '@Url.Action("PracticeArtifact", "Exam")?attemptId=' + attemptId +
+                    '&questionId=' + qId + '&v=' + Date.now()).removeClass('d-none');
+            }
             if (savedAns && savedAns.practice === 'uploaded') {
                 markState('uploaded', 'Đã nộp ảnh PNG. Có thể nộp lại ảnh mới trước khi hết giờ.');
+                if (isDrawIo) showUploadedPreview();
             } else if (savedAns && savedAns.practice === 'opened') {
                 markState('opened', 'Đã mở tệp bài làm.');
             }
@@ -688,7 +695,8 @@
                         processData: false, contentType: false, dataType: 'json', timeout: 30000
                     }).done(function (res) {
                         if (res && res.IsSuccess) {
-                            markState('uploaded', 'Đã nộp ảnh PNG. Có thể nộp lại ảnh mới trước khi hết giờ.');
+                            markState('uploaded', 'Đã nộp ảnh PNG (xem ảnh bên dưới). Có thể nộp lại ảnh mới trước khi hết giờ.');
+                            showUploadedPreview();
                         } else {
                             $status.attr('class', 'small mt-2 text-danger').text((res && res.Message) || 'Chưa nộp được ảnh.');
                         }
@@ -697,7 +705,7 @@
                     }).always(function () { $upload.prop('disabled', false); });
                 });
             }
-            $container.append($status);
+            $container.append($status, $preview);
         }
 
         function recordAndAutoSave(questionId, answerObj) {

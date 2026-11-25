@@ -120,13 +120,20 @@
                     <div class="col-md-5">
                         <div class="p-3 bg-light rounded-3 border d-flex justify-content-around align-items-center text-center">
                             <div>
-                                <div class="text-muted small fw-semibold">@(Model.IsProvisional ? "ĐIỂM TẠM TÍNH" : "TỔNG ĐIỂM ĐẠT ĐƯỢC")</div>
+                                <div class="text-muted small fw-semibold">@(Model.IsProvisional ? "ĐIỂM TỰ CHẤM (TẠM TÍNH)" : "TỔNG ĐIỂM ĐẠT ĐƯỢC")</div>
                                 <div class="display-5 fw-bold text-primary" id="result-total-score">
-                                    @Model.TotalScore.ToString("0.##") <span class="fs-5 text-muted">/ @(Model.MaxPossibleScore?.ToString("0.##") ?? "—")</span>
+                                    @if (Model.IsProvisional)
+                                    {
+                                        @Model.TotalScore.ToString("0.##") <span class="fs-5 text-muted">/ @Model.ProvisionalMaxScore.ToString("0.##")</span>
+                                    }
+                                    else
+                                    {
+                                        @Model.TotalScore.ToString("0.##") <span class="fs-5 text-muted">/ @(Model.MaxPossibleScore?.ToString("0.##") ?? "—")</span>
+                                    }
                                 </div>
                                 @if (Model.IsProvisional)
                                 {
-                                    <div class="small text-secondary fw-semibold">Phần thực hành (@Model.PendingManualMaxScore.ToString("0.##") điểm) chờ giáo viên chấm</div>
+                                    <div class="small text-secondary fw-semibold">Phần thực hành (@Model.PendingManualMaxScore.ToString("0.##") điểm) chờ giáo viên chấm. Tổng điểm trên @(Model.MaxPossibleScore?.ToString("0.##") ?? "—") có sau khi chấm xong.</div>
                                 }
                             </div>
                             <div class="vr"></div>

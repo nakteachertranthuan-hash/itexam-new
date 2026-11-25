@@ -146,6 +146,11 @@ namespace ItExam.Tests
             Assert.That(result.PendingManualMaxScore, Is.EqualTo(3m));
             Assert.That(result.FullyCorrectCount, Is.EqualTo(1));
             Assert.That(result.QuestionReviews.Single(q => q.QuestionType == QuestionType.CloudPractice).IsPendingManualGrade, Is.True);
+            Assert.That(result.MaxPossibleScore, Is.EqualTo(10m));
+            Assert.That(result.ProvisionalMaxScore, Is.EqualTo(7m), "Điểm tạm tính hiển thị trên 7, không phải trên 10");
+            var practiceReview = result.QuestionReviews.Single(q => q.QuestionType == QuestionType.CloudPractice);
+            Assert.That(practiceReview.AnswerKeyJson, Is.Null, "Không gửi rubric cho học sinh");
+            Assert.That(practiceReview.OptionsJson, Is.Null);
 
             var practice = attempt.Answers.Single(a => a.RequiresManualGrading);
             ExamWorkflowService.ApplyManualGrade(attempt, practice, 2.5m, "  Thiếu tiêu đề  ", 42, new DateTime(2026, 11, 25));

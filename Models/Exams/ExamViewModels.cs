@@ -221,6 +221,7 @@ namespace itexam_v2.Models.Exams
         public int PendingManualCount { get; set; }
         public decimal PendingManualMaxScore { get; set; }
         public bool IsProvisional => PendingManualCount > 0;
+        public decimal ProvisionalMaxScore => System.Math.Max(0m, (MaxPossibleScore ?? 0m) - PendingManualMaxScore);
 
         public List<ExamQuestionReviewViewModel> QuestionReviews { get; set; } = new List<ExamQuestionReviewViewModel>();
     }
