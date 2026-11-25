@@ -403,6 +403,8 @@ namespace itexam_v2.Services.Exams
             Question entity;
             if (model.Id.HasValue && model.Id.Value > 0)
             {
+                ExamWorkflowService workflow = null;
+                IList<int> finalizedAttemptIds = new List<int>();
                 using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
                 {
                     entity = await ManagedQuestions(currentUser).FirstOrDefaultAsync(q => q.Id == model.Id.Value && q.IsActive);
@@ -423,7 +425,14 @@ namespace itexam_v2.Services.Exams
                         await _db.ExamQuestions.AnyAsync(eq => eq.QuestionId == entity.Id))
                         return model_Result<int>.Fail("Câu thực hành đã nằm trong đề kiểm tra, không thể đổi ứng dụng làm bài. Hãy tạo câu hỏi mới.");
 
-                    if (ChangesOrderingGradingDefinition(entity, model) &&
+                    bool changesOrderingGrading = ChangesOrderingGradingDefinition(entity, model);
+                    if (changesOrderingGrading)
+                    {
+                        workflow = new ExamWorkflowService(_db, _authVerificationService, _questionStrategyFactory, _accessScope);
+                        finalizedAttemptIds = await workflow.FinalizeAbandonedAttemptsAsync(entity.Id, DateTime.Now);
+                    }
+
+                    if (changesOrderingGrading &&
                         await _db.ExamAttemptAnswers.AnyAsync(a => a.QuestionId == entity.Id &&
                             a.Attempt.Status == ExamAttemptStatus.Doing))
                     {
@@ -465,8 +474,11 @@ namespace itexam_v2.Services.Exams
 
                     await _db.SaveChangesAsync();
                     transaction.Commit();
-                    return model_Result<int>.Success(entity.Id, "Lưu câu hỏi vào ngân hàng thành công!");
                 }
+
+                foreach (int attemptId in finalizedAttemptIds)
+                    await workflow.CapturePracticeArtifactsSafeAsync(attemptId);
+                return model_Result<int>.Success(entity.Id, "Lưu câu hỏi vào ngân hàng thành công!");
             }
             else
             {
@@ -511,11 +523,19 @@ namespace itexam_v2.Services.Exams
                 !SameJson(existing.AnswerKeyJson, model.AnswerKeyJson);
         }
 
+        private static JToken ParseJsonVerbatim(string json)
+        {
+            using (var reader = new JsonTextReader(new StringReader(json ?? "null")) { DateParseHandling = DateParseHandling.None })
+            {
+                return JToken.ReadFrom(reader);
+            }
+        }
+
         private static bool SameJson(string left, string right)
         {
             try
             {
-                return JToken.DeepEquals(JToken.Parse(left ?? "null"), JToken.Parse(right ?? "null"));
+                return JToken.DeepEquals(ParseJsonVerbatim(left), ParseJsonVerbatim(right));
             }
             catch (JsonException)
             {

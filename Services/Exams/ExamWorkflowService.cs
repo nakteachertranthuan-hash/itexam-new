@@ -803,6 +803,34 @@ namespace itexam_v2.Services.Exams
             return result;
         }
 
+        /// <summary>
+        /// Chấm các lượt đã hết giờ nhưng học sinh bỏ dở có chứa câu hỏi này, theo đáp án hiện tại trong CSDL.
+        /// Giống lượt quét hết giờ: chờ hết thời gian ân hạn, giờ nộp là giờ hết hạn, câu thực hành giữ trạng thái chờ chấm.
+        /// Trả về các lượt đã chốt để thu bài thực hành sau khi giao dịch hoàn tất.
+        /// </summary>
+        internal async Task<IList<int>> FinalizeAbandonedAttemptsAsync(int questionId, DateTime now)
+        {
+            DateTime cutoff = now.AddSeconds(-NetworkGracePeriodSeconds);
+            var abandoned = await _db.ExamAttempts
+                .Include(a => a.Answers)
+                .Where(a => a.Status == ExamAttemptStatus.Doing && a.ExpiresAt < cutoff &&
+                    a.Answers.Any(ans => ans.QuestionId == questionId))
+                .ToListAsync();
+
+            var finalized = new List<int>();
+            foreach (var attempt in abandoned.Where(a => CanSweepExpired(a, now)))
+            {
+                var examQuestions = await _db.ExamQuestions
+                    .Include(eq => eq.Question)
+                    .AsNoTracking()
+                    .Where(eq => eq.ExamId == attempt.ExamId)
+                    .ToListAsync();
+                await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, true, attempt.ExpiresAt);
+                finalized.Add(attempt.Id);
+            }
+            return finalized;
+        }
+
         private async Task GradeAndFinalizeAttemptInternalAsync(
             ExamAttempt attempt,
             IList<ExamQuestion> examQuestions,
