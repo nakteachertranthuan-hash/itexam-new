@@ -583,9 +583,9 @@ namespace itexam_v2.Services.Exams
         {
             if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
                 return 0;
-            DateTime now = DateTime.Now;
+            DateTime graceEnded = DateTime.Now.AddSeconds(-NetworkGracePeriodSeconds);
             var scoped = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking()
-                .Where(a => a.Status == ExamAttemptStatus.Doing && a.ExpiresAt <= now), currentUser);
+                .Where(a => a.Status == ExamAttemptStatus.Doing && a.ExpiresAt < graceEnded), currentUser);
             if (scoped == null)
                 return 0;
             var ids = await scoped.OrderBy(a => a.ExpiresAt).Select(a => a.Id).Take(50).ToListAsync();
@@ -614,7 +614,7 @@ namespace itexam_v2.Services.Exams
                 await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", attemptId)
                     .ToListAsync();
                 var attempt = await _db.ExamAttempts.FirstOrDefaultAsync(a => a.Id == attemptId);
-                if (attempt == null || attempt.Status != ExamAttemptStatus.Doing || !HasExpired(attempt, DateTime.Now))
+                if (attempt == null || !CanSweepExpired(attempt, DateTime.Now))
                     return false;
                 await _db.Entry(attempt).Collection(a => a.Answers).LoadAsync();
                 var examQuestions = await _db.ExamQuestions.Include(eq => eq.Question).AsNoTracking()
@@ -702,6 +702,14 @@ namespace itexam_v2.Services.Exams
         internal static string AnswerVersion(ExamAttemptAnswer answer)
         {
             return new SqlDateTime(answer.UpdatedAt).Value.Ticks.ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// Chỉ chốt hộ khi đã qua cả thời gian ân hạn mạng, để bài nộp đúng giờ còn đang gửi không bị bỏ đáp án.
+        /// </summary>
+        internal static bool CanSweepExpired(ExamAttempt attempt, DateTime now)
+        {
+            return attempt.Status == ExamAttemptStatus.Doing && !AcceptsAnswers(attempt, now);
         }
 
         internal static bool AcceptsAnswers(ExamAttempt attempt, DateTime now)

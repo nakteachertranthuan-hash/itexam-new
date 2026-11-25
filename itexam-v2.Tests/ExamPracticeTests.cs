@@ -247,6 +247,18 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void ExpirySweepWaitsForTheAnswerGracePeriod()
+        {
+            var expires = new DateTime(2026, 11, 25, 9, 0, 0);
+            var attempt = new ExamAttempt { Status = ExamAttemptStatus.Doing, ExpiresAt = expires };
+            Assert.That(ExamWorkflowService.CanSweepExpired(attempt, expires.AddSeconds(10)), Is.False);
+            Assert.That(ExamWorkflowService.CanSweepExpired(attempt, expires.AddSeconds(30)), Is.False);
+            Assert.That(ExamWorkflowService.CanSweepExpired(attempt, expires.AddSeconds(31)), Is.True);
+            attempt.Status = ExamAttemptStatus.Submitted;
+            Assert.That(ExamWorkflowService.CanSweepExpired(attempt, expires.AddMinutes(5)), Is.False);
+        }
+
+        [Test]
         public void GradingEndpointAllowsOnlyTheTeacherRole()
         {
             var auth = typeof(itexam_v2.Controllers.ExamController).GetMethod("GradePracticeAnswer")
