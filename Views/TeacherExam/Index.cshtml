@@ -139,15 +139,25 @@
                     <!-- Cột trái: Form tạo mới / chỉnh sửa câu hỏi đa hình -->
                     <div class="col-lg-5">
                         <div class="card border-0 shadow-sm" id="question-editor-card">
-                            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
                                 <h5 class="fw-bold mb-0 text-primary" id="question-editor-title">
                                     Thêm câu hỏi mới vào Ngân hàng
                                 </h5>
-                                <button type="button"
-                                        id="btn-cancel-edit-question"
-                                        class="btn btn-sm btn-outline-secondary d-none">
-                                    Hủy sửa
-                                </button>
+                                <div class="d-flex gap-2">
+                                    <button type="button"
+                                            id="btn-open-word-import"
+                                            class="btn btn-sm btn-outline-primary fw-semibold d-flex align-items-center gap-1"
+                                            data-bs-toggle="modal"
+                                            data-bs-target="#importQuestionsWordModal">
+                                        <span class="iconify" data-icon="mdi:file-word-box-outline" data-width="18"></span>
+                                        <span>Nhập từ Word (.docx)</span>
+                                    </button>
+                                    <button type="button"
+                                            id="btn-cancel-edit-question"
+                                            class="btn btn-sm btn-outline-secondary d-none">
+                                        Hủy sửa
+                                    </button>
+                                </div>
                             </div>
                             <div class="card-body">
                                 <!-- Lưu Id câu hỏi khi ở chế độ Chỉnh sửa (Rỗng khi Thêm mới) -->
@@ -504,6 +514,7 @@
             </div>
         </div>
     </div>
+    @Html.Partial("_ImportQuestionsModal")
 </main>
 
 @section scripts{
@@ -1903,6 +1914,154 @@
 
         $('#btn-filter-exams').on('click', loadExamsManagerList);
         $('#tab-exam-manager').on('shown.bs.tab', loadExamsManagerList);
+
+        // =====================================================================
+        // NHẬP CÂU HỎI TỪ TỆP WORD (.docx)
+        // =====================================================================
+        var wordImportValidCount = 0;
+
+        function syncWordImportSaveState() {
+            var hasGrade = !!$('#import-q-grade').val();
+            $('#btn-import-q-execute').prop('disabled', !(wordImportValidCount > 0 && hasGrade));
+        }
+
+        function resetWordImportPreview() {
+            wordImportValidCount = 0;
+            $('#import-q-grade').val('').prop('disabled', true);
+            $('#btn-import-q-execute').prop('disabled', true);
+            $('#import-q-summary').empty();
+            $('#import-q-rows').html('<tr><td colspan="8" class="text-center text-muted py-3">Chọn tệp Word (.docx) rồi bấm &quot;Đọc file &amp; Kiểm tra&quot;. Sau khi xem trước, chọn Khối lớp để lưu.</td></tr>');
+        }
+
+        function renderWordImportRows(data) {
+            var $tbody = $('#import-q-rows').empty();
+            if (!data || !data.Rows || !data.Rows.length) {
+                $tbody.html('<tr><td colspan="8" class="text-center text-muted py-3">Không có câu hỏi nào.</td></tr>');
+                return;
+            }
+            data.Rows.forEach(function (r) {
+                var rowClass = r.Status === 'error' ? 'table-danger' : (r.Status === 'created' ? 'table-success' : '');
+                var badgeClass = r.Status === 'error' ? 'bg-danger' : (r.Status === 'created' ? 'bg-success' : 'bg-info text-dark');
+                var badgeText = r.Status === 'error' ? 'Lỗi' : (r.Status === 'created' ? 'Đã lưu #' + r.CreatedQuestionId : 'Hợp lệ');
+                var $tr = $('<tr></tr>').addClass(rowClass);
+                $tr.append($('<td class="text-center"></td>').text(r.QuestionIndex > 0 ? r.QuestionIndex : '-'));
+                $tr.append($('<td class="text-center"></td>').text(r.LineNumber));
+                $tr.append($('<td class="fw-bold"></td>').text(r.Tag || ''));
+                $tr.append($('<td></td>').text(r.QuestionTypeName || ''));
+                $tr.append($('<td></td>').text(r.DifficultyName || ''));
+                $tr.append($('<td></td>').text(r.ContentPreview || ''));
+                $tr.append($('<td class="small"></td>').text(r.AnswerSummary || ''));
+                var $statusCell = $('<td class="small"></td>');
+                $statusCell.append($('<span class="badge me-1"></span>').addClass(badgeClass).text(badgeText));
+                $statusCell.append($('<span></span>').text(r.Message || ''));
+                $tr.append($statusCell);
+                $tbody.append($tr);
+            });
+        }
+
+        $('#import-q-file, #import-q-difficulty, #import-q-scoring').on('change', function () {
+            resetWordImportPreview();
+        });
+
+        $('#import-q-grade').on('change', syncWordImportSaveState);
+
+        $('#btn-import-q-preview').on('click', function () {
+            var fileInput = document.getElementById('import-q-file');
+            if (!fileInput || !fileInput.files || !fileInput.files.length) {
+                $('#import-q-summary').html('<span class="text-danger fw-semibold">Vui lòng chọn tệp Word (.docx).</span>');
+                return;
+            }
+
+            var fd = new FormData();
+            fd.append('__RequestVerificationToken', getAntiForgeryToken());
+            fd.append('file', fileInput.files[0]);
+            fd.append('difficulty', $('#import-q-difficulty').val());
+            fd.append('scoringRule', $('#import-q-scoring').val());
+
+            var $btn = $(this).prop('disabled', true);
+            $('#import-q-summary').html('<span class="text-muted">Đang đọc và kiểm tra tệp Word...</span>');
+
+            $.ajax({
+                url: $btn.data('url'),
+                type: 'POST',
+                data: fd,
+                processData: false,
+                contentType: false
+            }).done(function (res) {
+                if (!res || !res.IsSuccess) {
+                    resetWordImportPreview();
+                    $('#import-q-summary').html($('<span class="text-danger fw-semibold"></span>').text((res && res.Message) || 'Không đọc được tệp Word.'));
+                    return;
+                }
+                var d = res.Data || {};
+                wordImportValidCount = d.ValidQuestions || 0;
+                renderWordImportRows(d);
+                $('#import-q-summary').empty().append(
+                    $('<span class="fw-semibold"></span>')
+                        .addClass((d.ErrorQuestions || 0) > 0 ? 'text-warning-emphasis' : 'text-success')
+                        .text('Tổng: ' + (d.TotalQuestions || 0) + ' | Hợp lệ: ' + wordImportValidCount + ' | Lỗi: ' + (d.ErrorQuestions || 0) + '. ' + (res.Message || ''))
+                );
+                if (wordImportValidCount > 0) {
+                    $('#import-q-grade').prop('disabled', false);
+                } else {
+                    $('#import-q-grade').val('').prop('disabled', true);
+                }
+                syncWordImportSaveState();
+            }).fail(function () {
+                resetWordImportPreview();
+                $('#import-q-summary').html('<span class="text-danger fw-semibold">Lỗi kết nối khi kiểm tra tệp Word.</span>');
+            }).always(function () {
+                $btn.prop('disabled', false);
+            });
+        });
+
+        $('#btn-import-q-execute').on('click', function () {
+            var fileInput = document.getElementById('import-q-file');
+            var gradeVal = $('#import-q-grade').val();
+            if (!fileInput || !fileInput.files || !fileInput.files.length) {
+                $('#import-q-summary').html('<span class="text-danger fw-semibold">Vui lòng chọn tệp Word (.docx).</span>');
+                return;
+            }
+            if (!gradeVal) {
+                $('#import-q-summary').html('<span class="text-danger fw-semibold">Vui lòng chọn Khối lớp trước khi lưu vào cơ sở dữ liệu.</span>');
+                return;
+            }
+
+            var fd = new FormData();
+            fd.append('__RequestVerificationToken', getAntiForgeryToken());
+            fd.append('file', fileInput.files[0]);
+            fd.append('grade', gradeVal);
+            fd.append('difficulty', $('#import-q-difficulty').val());
+            fd.append('scoringRule', $('#import-q-scoring').val());
+
+            var $btn = $(this).prop('disabled', true);
+            $('#import-q-summary').html('<span class="text-muted">Đang lưu câu hỏi vào Ngân hàng...</span>');
+
+            $.ajax({
+                url: $btn.data('url'),
+                type: 'POST',
+                data: fd,
+                processData: false,
+                contentType: false
+            }).done(function (res) {
+                if (!res || !res.IsSuccess) {
+                    $('#import-q-summary').html($('<span class="text-danger fw-semibold"></span>').text((res && res.Message) || 'Lưu câu hỏi thất bại.'));
+                    syncWordImportSaveState();
+                    return;
+                }
+                var d = res.Data || {};
+                wordImportValidCount = 0;
+                renderWordImportRows(d);
+                $('#import-q-summary').empty().append(
+                    $('<span class="text-success fw-bold"></span>').text(res.Message || ('Đã lưu ' + (d.CreatedQuestions || 0) + ' câu hỏi.'))
+                );
+                $('#btn-import-q-execute').prop('disabled', true);
+                loadBankFromServer();
+            }).fail(function () {
+                $('#import-q-summary').html('<span class="text-danger fw-semibold">Lỗi kết nối khi lưu câu hỏi.</span>');
+                syncWordImportSaveState();
+            });
+        });
 
         $(function () {
             $('#q-type-selector').on('change', function () {

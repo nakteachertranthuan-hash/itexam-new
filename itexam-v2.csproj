@@ -182,6 +182,7 @@
     <Reference Include="System.Web.Abstractions" />
     <Reference Include="System.Web.Routing" />
     <Reference Include="System.Xml" />
+    <Reference Include="WindowsBase" />
     <Reference Include="System.Configuration" />
     <Reference Include="System.Web.Services" />
     <Reference Include="System.EnterpriseServices" />
@@ -312,6 +313,8 @@
     <Compile Include="Services\Questions\IQuestionStrategy.cs" />
     <Compile Include="Services\Questions\QuestionStrategyBase.cs" />
     <Compile Include="Services\Questions\QuestionStrategyFactory.cs" />
+    <Compile Include="Services\Questions\QuestionWordImport.cs" />
+    <Compile Include="Services\Questions\QuestionWordImportService.cs" />
     <Compile Include="Services\Questions\Strategies\ChoiceQuestionHelpers.cs" />
     <Compile Include="Services\Questions\Strategies\InteractiveQuestionHelpers.cs" />
     <Compile Include="Services\Questions\Strategies\CloudPracticeQuestionHelper.cs" />
@@ -549,6 +552,7 @@
     <Content Include="Views\Practice\Review.cshtml" />
     <Content Include="Views\Exam\Result.cshtml" />
     <Content Include="Views\TeacherExam\Index.cshtml" />
+    <Content Include="Views\TeacherExam\_ImportQuestionsModal.cshtml" />
     <Content Include="Views\Lesson\Index.cshtml" />
     <Content Include="Views\Lesson\Manage.cshtml" />
     <Content Include="Views\Lesson\Study.cshtml" />

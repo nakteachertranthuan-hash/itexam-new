@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data.Entity;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Web;
 using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -23,6 +24,7 @@ namespace itexam_v2.Controllers
         private readonly ItExamDbContext _db;
         private readonly ISessionHelper _sessionHelper;
         private readonly ITeacherExamManageService _teacherExamService;
+        private readonly IQuestionWordImportService _wordImportService;
 
         public TeacherExamController()
         {
@@ -32,6 +34,7 @@ namespace itexam_v2.Controllers
             var strategyFactory = new QuestionStrategyFactory();
             _teacherExamService = new TeacherExamManageService(_db, authVerifyService, strategyFactory,
                 practiceService: new ExamPracticeService(_db, authVerifyService, new GoogleDriveStorageProvider()));
+            _wordImportService = new QuestionWordImportService(_db, authVerifyService, strategyFactory);
         }
 
         [HttpGet]
@@ -171,6 +174,49 @@ namespace itexam_v2.Controllers
         {
             var result = await _teacherExamService.UpdateExamAccessCodeAsync(examId, accessCode);
             return Json(result);
+        }
+
+        [HttpGet]
+        public ActionResult DownloadImportQuestionsTemplate()
+        {
+            byte[] bytes = _wordImportService.BuildTemplate();
+            return File(bytes, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Mau_nhap_cau_hoi_Word.docx");
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> PreviewImportQuestions(
+            HttpPostedFileBase file,
+            QuestionDifficulty? difficulty,
+            QuestionScoringRule? scoringRule)
+        {
+            var res = await _wordImportService.PreviewAsync(
+                file?.InputStream,
+                file?.FileName,
+                difficulty ?? QuestionDifficulty.Medium,
+                scoringRule ?? QuestionScoringRule.AllOrNothing);
+            var json = Json(res);
+            json.MaxJsonLength = int.MaxValue;
+            return json;
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ExecuteImportQuestions(
+            HttpPostedFileBase file,
+            GradeLevel? grade,
+            QuestionDifficulty? difficulty,
+            QuestionScoringRule? scoringRule)
+        {
+            var res = await _wordImportService.ExecuteAsync(
+                file?.InputStream,
+                file?.FileName,
+                grade,
+                difficulty ?? QuestionDifficulty.Medium,
+                scoringRule ?? QuestionScoringRule.AllOrNothing);
+            var json = Json(res);
+            json.MaxJsonLength = int.MaxValue;
+            return json;
         }
 
         protected override void Dispose(bool disposing)
