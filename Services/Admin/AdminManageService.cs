@@ -640,6 +640,8 @@ namespace itexam_v2.Services.Admin
                 }
 
                 bool roleChanged = user.Role != model.Role;
+                int? previousClassId = user.ClassId;
+                bool classChanged = user.ClassId != validClassId;
                 user.Username = username;
                 user.FullName = fullName;
                 if (email != null) user.Email = email;
@@ -655,9 +657,18 @@ namespace itexam_v2.Services.Admin
                     user.ActivationCodeHash = null;
                     user.SecurityStamp = Guid.NewGuid().ToString("N");
                 }
-                else if (roleChanged)
+                else if (roleChanged || classChanged)
                 {
                     user.SecurityStamp = Guid.NewGuid().ToString("N");
+                }
+
+                if (user.Role == UserRole.Student && classChanged)
+                {
+                    SchoolClass newCls = validClassId.HasValue
+                        ? await _db.Classes.AsNoTracking().FirstOrDefaultAsync(c => c.Id == validClassId.Value)
+                        : null;
+                    await SchoolYearRolloverService.SyncManualClassChangeAsync(
+                        _db, user, previousClassId, newCls, currentUser.UserId, DateTime.Now);
                 }
 
                 await _db.SaveChangesAsync();
@@ -707,6 +718,18 @@ namespace itexam_v2.Services.Admin
 
             _db.Users.Add(newUser);
             await _db.SaveChangesAsync();
+
+            if (newUser.Role == UserRole.Student && validClassId.HasValue)
+            {
+                var assignedCls = await _db.Classes.AsNoTracking().FirstOrDefaultAsync(c => c.Id == validClassId.Value);
+                if (assignedCls != null)
+                {
+                    await SchoolYearRolloverService.SyncManualClassChangeAsync(
+                        _db, newUser, null, assignedCls, currentUser.UserId, DateTime.Now);
+                    await _db.SaveChangesAsync();
+                }
+            }
+
             return model_Result<int>.Success(newUser.Id, $"Đã tạo tài khoản \"{username}\" thành công!");
         }
 

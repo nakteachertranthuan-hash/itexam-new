@@ -45,6 +45,7 @@ namespace itexam_v2.Data
         public DbSet<ExamPracticeArtifact> ExamPracticeArtifacts { get; set; }
         public DbSet<Subject> Subjects { get; set; }
         public DbSet<TeacherClassAssignment> TeacherClassAssignments { get; set; }
+        public DbSet<StudentClassHistory> StudentClassHistories { get; set; }
 
         protected override void OnModelCreating(DbModelBuilder modelBuilder)
         {
@@ -74,6 +75,7 @@ namespace itexam_v2.Data
 
             modelBuilder.Configurations.Add(new SubjectConfiguration());
             modelBuilder.Configurations.Add(new TeacherClassAssignmentConfiguration());
+            modelBuilder.Configurations.Add(new StudentClassHistoryConfiguration());
 
             base.OnModelCreating(modelBuilder);
         }

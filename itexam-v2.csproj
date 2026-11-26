@@ -275,12 +275,17 @@
     <Compile Include="Migrations\202611251700000_AddUserActivationCode.Designer.cs">
       <DependentUpon>202611251700000_AddUserActivationCode.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202611260205000_AddStudentClassHistoryAndClassSnapshots.cs" />
+    <Compile Include="Migrations\202611260205000_AddStudentClassHistoryAndClassSnapshots.Designer.cs">
+      <DependentUpon>202611260205000_AddStudentClassHistoryAndClassSnapshots.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\202611260230000_AddLessonLearningPathAndQuiz.cs" />
     <Compile Include="Migrations\202611260230000_AddLessonLearningPathAndQuiz.Designer.cs">
       <DependentUpon>202611260230000_AddLessonLearningPathAndQuiz.cs</DependentUpon>
     </Compile>
     <Compile Include="Migrations\Configuration.cs" />
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
+    <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
     <Compile Include="Models\Cloud\CloudStorageModels.cs" />
     <Compile Include="Models\Dashboard\DashboardViewModels.cs" />
@@ -298,6 +303,8 @@
     <Compile Include="Services\Admin\AdminUserImport.cs" />
     <Compile Include="Services\Admin\AdminUserImportService.cs" />
     <Compile Include="Services\Admin\ActivationReissueService.cs" />
+    <Compile Include="Services\Admin\SchoolYearRollover.cs" />
+    <Compile Include="Services\Admin\SchoolYearRolloverService.cs" />
     <Compile Include="Services\Dashboard\ExamResultsExport.cs" />
     <Compile Include="Services\Auth\AccessScopeService.cs" />
     <Compile Include="Services\Auth\AccountOrchestratorService.cs" />
@@ -572,6 +579,7 @@
     <Content Include="Views\Practice\Manage.cshtml" />
     <Content Include="Views\AdminManage\Index.cshtml" />
     <Content Include="Views\AdminManage\_ImportUsersModal.cshtml" />
+    <Content Include="Views\AdminManage\_SchoolYearRolloverTab.cshtml" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="Content\requiredCSS\bootstrap.rtl.min.css.map" />
@@ -625,6 +633,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611251700000_AddUserActivationCode.resx">
       <DependentUpon>202611251700000_AddUserActivationCode.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611260205000_AddStudentClassHistoryAndClassSnapshots.resx">
+      <DependentUpon>202611260205000_AddStudentClassHistoryAndClassSnapshots.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611260230000_AddLessonLearningPathAndQuiz.resx">
       <DependentUpon>202611260230000_AddLessonLearningPathAndQuiz.cs</DependentUpon>

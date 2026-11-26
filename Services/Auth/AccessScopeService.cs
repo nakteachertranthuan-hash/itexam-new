@@ -19,17 +19,17 @@ namespace itexam_v2.Services.Auth
         /// Trả về danh sách ClassId được phân công (IsActive = true) nếu là Giáo viên.
         /// Trả về danh sách rỗng nếu không có quyền hoặc chưa được phân công lớp nào.
         /// </summary>
-        Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser);
+        Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser, bool includeArchivedClasses = false);
 
         /// <summary>
         /// Kiểm tra người dùng có quyền xem/chấm bài/khóa tệp của một lớp cụ thể hay không.
         /// </summary>
-        Task<bool> CanAccessClassAsync(UserSessionModel currentUser, int classId);
+        Task<bool> CanAccessClassAsync(UserSessionModel currentUser, int classId, bool includeArchivedClasses = false);
 
         /// <summary>
         /// Kiểm tra người dùng có quyền xem/chấm bài của một học sinh cụ thể hay không (chống IDOR).
         /// </summary>
-        Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId);
+        Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId, bool includeArchivedClasses = false);
 
         /// <summary>
         /// Kiểm tra Giáo viên/Admin có quyền xem & dùng chung học liệu (Bài giảng, Thực hành, Câu hỏi, Đề thi) hay không.
@@ -157,7 +157,7 @@ namespace itexam_v2.Services.Auth
                 .Where(p => p.Topic.SubjectId == teacherSubjectId);
         }
 
-        public async Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser)
+        public async Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser, bool includeArchivedClasses = false)
         {
             if (currentUser == null)
             {
@@ -176,7 +176,7 @@ namespace itexam_v2.Services.Auth
                 .Where(a => a.TeacherId == currentUser.UserId
                             && a.IsActive
                             && a.SubjectId == subjectId
-                            && a.SchoolClass.IsActive);
+                            && (includeArchivedClasses || a.SchoolClass.IsActive));
 
             if (currentUser.SchoolId.HasValue)
             {
@@ -190,7 +190,7 @@ namespace itexam_v2.Services.Auth
                 .ToListAsync();
         }
 
-        public async Task<bool> CanAccessClassAsync(UserSessionModel currentUser, int classId)
+        public async Task<bool> CanAccessClassAsync(UserSessionModel currentUser, int classId, bool includeArchivedClasses = false)
         {
             if (currentUser == null || classId <= 0)
             {
@@ -210,7 +210,7 @@ namespace itexam_v2.Services.Auth
                             && a.ClassId == classId
                             && a.SubjectId == subjectId
                             && a.IsActive
-                            && a.SchoolClass.IsActive);
+                            && (includeArchivedClasses || a.SchoolClass.IsActive));
 
             if (currentUser.SchoolId.HasValue)
             {
@@ -221,7 +221,7 @@ namespace itexam_v2.Services.Auth
             return await query.AnyAsync();
         }
 
-        public async Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId)
+        public async Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId, bool includeArchivedClasses = false)
         {
             if (currentUser == null || studentId <= 0)
             {
@@ -245,7 +245,7 @@ namespace itexam_v2.Services.Auth
                 .Select(u => new { u.ClassId, u.SchoolId })
                 .FirstOrDefaultAsync();
 
-            if (studentInfo == null || !studentInfo.ClassId.HasValue)
+            if (studentInfo == null)
             {
                 return false;
             }
@@ -255,7 +255,25 @@ namespace itexam_v2.Services.Auth
                 return false;
             }
 
-            return await CanAccessClassAsync(currentUser, studentInfo.ClassId.Value);
+            if (studentInfo.ClassId.HasValue)
+            {
+                return await CanAccessClassAsync(currentUser, studentInfo.ClassId.Value, includeArchivedClasses);
+            }
+
+            if (!includeArchivedClasses)
+            {
+                return false;
+            }
+
+            var accessibleClassIds = await GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: true);
+            if (accessibleClassIds.Count == 0)
+            {
+                return false;
+            }
+
+            return await _db.StudentClassHistories
+                .AsNoTracking()
+                .AnyAsync(h => h.StudentId == studentId && accessibleClassIds.Contains(h.ClassId));
         }
 
         public bool CanAccessTeachingMaterial(UserSessionModel currentUser, int? resourceSchoolId, int resourceSubjectId)

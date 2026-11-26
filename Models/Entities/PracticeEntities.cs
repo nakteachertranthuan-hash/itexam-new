@@ -51,6 +51,7 @@ namespace itexam_v2.Models.Entities
         public int Id { get; set; }
         public int? TopicId { get; set; }
         public int StudentId { get; set; }
+        public int? ClassId { get; set; }
         public string PracticeTitle { get; set; }
         public WorkspaceAppType AppType { get; set; }
 
@@ -86,6 +87,7 @@ namespace itexam_v2.Models.Entities
         // Navigation properties
         public virtual PracticeTopic Topic { get; set; }
         public virtual AppUser Student { get; set; }
+        public virtual SchoolClass SchoolClass { get; set; }
         // Kết quả chấm điểm & nhận xét của Giáo viên
         public decimal? Score { get; set; }
         public string TeacherFeedback { get; set; }

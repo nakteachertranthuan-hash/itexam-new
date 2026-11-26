@@ -100,6 +100,7 @@ namespace itexam_v2.Models.Dashboard
 
         public List<RecentExamAttemptItem> RecentStudentAttempts { get; set; } = new List<RecentExamAttemptItem>();
         public List<RecentPracticeItem> RecentStudentPractices { get; set; } = new List<RecentPracticeItem>();
+        public List<string> AvailableSchoolYears { get; set; } = new List<string>();
     }
 
     /// <summary>
@@ -126,6 +127,8 @@ namespace itexam_v2.Models.Dashboard
         public int Id { get; set; }
         public string ClassName { get; set; }
         public GradeLevel Grade { get; set; }
+        public string SchoolYear { get; set; }
+        public bool IsActive { get; set; } = true;
         public string SchoolName { get; set; }
         public int StudentCount { get; set; }
     }

@@ -38,6 +38,7 @@ namespace itexam_v2.Models.Entities
         public virtual School School { get; set; }
         public virtual ICollection<AppUser> Students { get; set; } = new HashSet<AppUser>();
         public virtual ICollection<TeacherClassAssignment> TeacherAssignments { get; set; } = new HashSet<TeacherClassAssignment>();
+        public virtual ICollection<StudentClassHistory> ClassHistories { get; set; } = new HashSet<StudentClassHistory>();
     }
     /// <summary>
     /// Thực thể Môn học (VD: Tin học, Tiếng Anh) giúp mở rộng hệ thống đa môn học.
@@ -122,6 +123,33 @@ namespace itexam_v2.Models.Entities
         public virtual School School { get; set; }
         public virtual SchoolClass SchoolClass { get; set; }
         public virtual ICollection<UserLogin> UserLogins { get; set; } = new HashSet<UserLogin>();
+        public virtual ICollection<StudentClassHistory> ClassHistories { get; set; } = new HashSet<StudentClassHistory>();
+    }
+
+    /// <summary>
+    /// Lịch sử phân lớp của học sinh theo từng năm học (giữ nguyên dữ liệu lớp cũ khi lên lớp/chuyển lớp/tốt nghiệp).
+    /// </summary>
+    public class StudentClassHistory
+    {
+        public int Id { get; set; }
+        public int StudentId { get; set; }
+        public int ClassId { get; set; }
+        public int SchoolId { get; set; }
+        public string SchoolYear { get; set; }
+        public GradeLevel Grade { get; set; }
+        public DateTime EffectiveFrom { get; set; } = DateTime.Now;
+        public DateTime? EffectiveTo { get; set; }
+        public StudentClassHistoryStatus Status { get; set; } = StudentClassHistoryStatus.Active;
+        public string RolloverBatchId { get; set; }
+        public string Note { get; set; }
+        public int? CreatedByUserId { get; set; }
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
+
+        // Navigation properties
+        public virtual AppUser Student { get; set; }
+        public virtual SchoolClass SchoolClass { get; set; }
+        public virtual School School { get; set; }
+        public virtual AppUser CreatedByUser { get; set; }
     }
 
     /// <summary>

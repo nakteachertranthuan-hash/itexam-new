@@ -135,6 +135,7 @@ namespace itexam_v2.Models.Entities
         public int Id { get; set; }
         public int ExamId { get; set; }
         public int StudentId { get; set; }
+        public int? ClassId { get; set; }
         public int AttemptNumber { get; set; } = 1;
 
         public DateTime StartTime { get; set; } = DateTime.Now;
@@ -147,6 +148,7 @@ namespace itexam_v2.Models.Entities
         // Navigation properties
         public virtual Exam Exam { get; set; }
         public virtual AppUser Student { get; set; }
+        public virtual SchoolClass SchoolClass { get; set; }
         public virtual ICollection<ExamAttemptAnswer> Answers { get; set; } = new HashSet<ExamAttemptAnswer>();
     }
 
