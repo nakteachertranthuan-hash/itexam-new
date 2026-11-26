@@ -24,6 +24,9 @@ namespace itexam_v2.Services.Email
     public class GoogleWorkspaceEmailService : IEmailSenderService
     {
         public const string GmailSendScope = "https://www.googleapis.com/auth/gmail.send";
+        public const string ServiceAccountJsonEnvVar = "ITEXAM_GOOGLE_EMAIL_SA_JSON";
+        public const string ServiceAccountKeyPathEnvVar = "ITEXAM_GOOGLE_EMAIL_SA_KEY_PATH";
+        public const string ServiceAccountKeyPathAppSetting = "GoogleEmail:ServiceAccountKeyPath";
         private const string GmailSendEndpoint = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
 
         private static readonly HttpClient _sharedHttpClient = new HttpClient
@@ -59,24 +62,63 @@ namespace itexam_v2.Services.Email
             _senderDisplayName = string.IsNullOrWhiteSpace(senderDisplayName) ? "ITExam" : senderDisplayName.Trim();
         }
 
-        private static GoogleCredential LoadCredentialSync()
+        /// <summary>
+        /// Kiểm tra đường dẫn khóa Service Account phải nằm ngoài repo (không dùng lại tệp /App_Data/SA.json đã bị thu hồi).
+        /// </summary>
+        public static string ResolveExternalKeyPath(string envKeyPath, string appSettingKeyPath)
         {
-            string virtualPath = ConfigurationManager.AppSettings["GoogleDrive:ServiceAccountKeyPath"];
-            if (string.IsNullOrWhiteSpace(virtualPath))
+            string configured = !string.IsNullOrWhiteSpace(envKeyPath)
+                ? envKeyPath.Trim()
+                : (appSettingKeyPath ?? string.Empty).Trim();
+
+            if (string.IsNullOrWhiteSpace(configured))
             {
-                throw new ConfigurationErrorsException("Chưa cấu hình 'GoogleDrive:ServiceAccountKeyPath' trong AppSettings.config.");
+                throw new ConfigurationErrorsException(
+                    "Chưa cấu hình khóa Google Service Account ngoài repo để gửi email. Hãy thiết lập biến môi trường '" +
+                    ServiceAccountJsonEnvVar + "' hoặc '" + ServiceAccountKeyPathEnvVar +
+                    "' (hoặc AppSetting '" + ServiceAccountKeyPathAppSetting + "' trỏ tới tệp bảo mật ngoài thư mục dự án).");
             }
 
+            string normalized = configured.Replace('\\', '/');
+            if (normalized.IndexOf("/App_Data/SA.json", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                string.Equals(normalized.TrimStart('~', '/'), "App_Data/SA.json", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ConfigurationErrorsException(
+                    "Không được sử dụng tệp '/App_Data/SA.json' trong repo cho việc gửi email. Vui lòng dùng khóa Service Account mới lưu ngoài mã nguồn.");
+            }
+
+            return configured;
+        }
+
+        private static GoogleCredential LoadCredentialSync()
+        {
             string senderEmail = ConfigurationManager.AppSettings["GoogleSenderEmail"]?.Trim();
             if (string.IsNullOrWhiteSpace(senderEmail))
             {
                 throw new ConfigurationErrorsException("Chưa cấu hình 'GoogleSenderEmail' trong AppSettings.config.");
             }
 
-            string physicalPath = HostingEnvironment.MapPath(virtualPath) ?? virtualPath;
+            string inlineJson = Environment.GetEnvironmentVariable(ServiceAccountJsonEnvVar);
+            if (!string.IsNullOrWhiteSpace(inlineJson))
+            {
+                var fromJson = CredentialFactory.FromJson<ServiceAccountCredential>(inlineJson);
+                return fromJson
+                    .ToGoogleCredential()
+                    .CreateScoped(GmailSendScope)
+                    .CreateWithUser(senderEmail);
+            }
+
+            string keyPath = ResolveExternalKeyPath(
+                Environment.GetEnvironmentVariable(ServiceAccountKeyPathEnvVar),
+                ConfigurationManager.AppSettings[ServiceAccountKeyPathAppSetting]);
+
+            string physicalPath = Path.IsPathRooted(keyPath)
+                ? keyPath
+                : (HostingEnvironment.MapPath(keyPath) ?? keyPath);
+
             if (!File.Exists(physicalPath))
             {
-                throw new FileNotFoundException("Không tìm thấy tệp JSON của Google Service Account.", physicalPath);
+                throw new FileNotFoundException("Không tìm thấy tệp JSON của Google Service Account gửi email.", physicalPath);
             }
 
             var serviceAccount = CredentialFactory.FromFile<ServiceAccountCredential>(physicalPath);

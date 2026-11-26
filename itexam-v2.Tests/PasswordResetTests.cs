@@ -124,6 +124,54 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void FindEligibleGoogleVerifiedUser_FailsClosed_WhenGoogleProviderEmailIsMissing()
+        {
+            var legacyUsers = new List<AppUser>
+            {
+                CreateUser(4, "legacy_null_gg", "legacy@gmail.com", isActive: true, googleEmail: ""),
+                new AppUser
+                {
+                    Id = 5,
+                    Username = "legacy_null_gg_2",
+                    Email = "legacy2@gmail.com",
+                    IsActive = true,
+                    UserLogins = new List<UserLogin>
+                    {
+                        new UserLogin
+                        {
+                            UserId = 5,
+                            Provider = AuthProviderType.Google,
+                            ProviderKey = "google-sub-5",
+                            ProviderEmail = null
+                        }
+                    }
+                }
+            };
+
+            string matchedEmail;
+            Assert.That(PasswordResetRules.FindEligibleGoogleVerifiedUser(legacyUsers, "legacy@gmail.com", out matchedEmail), Is.Null);
+            Assert.That(matchedEmail, Is.Null);
+            Assert.That(PasswordResetRules.FindEligibleGoogleVerifiedUser(legacyUsers, "legacy2@gmail.com", out matchedEmail), Is.Null);
+            Assert.That(matchedEmail, Is.Null);
+        }
+
+        [Test]
+        public void GoogleWorkspaceEmailService_RejectsRevokedRepoTrackedSaPath_AndAcceptsExternalPath()
+        {
+            var ex1 = Assert.Catch(() => GoogleWorkspaceEmailService.ResolveExternalKeyPath(null, null));
+            Assert.That(ex1.GetType().Name, Is.EqualTo("ConfigurationErrorsException"));
+
+            var ex2 = Assert.Catch(() => GoogleWorkspaceEmailService.ResolveExternalKeyPath(null, "/App_Data/SA.json"));
+            Assert.That(ex2.GetType().Name, Is.EqualTo("ConfigurationErrorsException"));
+
+            var ex3 = Assert.Catch(() => GoogleWorkspaceEmailService.ResolveExternalKeyPath("~/App_Data/SA.json", null));
+            Assert.That(ex3.GetType().Name, Is.EqualTo("ConfigurationErrorsException"));
+
+            string resolved = GoogleWorkspaceEmailService.ResolveExternalKeyPath("C:\\secrets\\itexam-gmail-sa.json", null);
+            Assert.That(resolved, Is.EqualTo("C:\\secrets\\itexam-gmail-sa.json"));
+        }
+
+        [Test]
         public void GenerateVerificationCode_ProducesSixNumericDigits()
         {
             for (int i = 0; i < 20; i++)

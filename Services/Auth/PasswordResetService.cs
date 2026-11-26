@@ -133,15 +133,12 @@ namespace itexam_v2.Services.Auth
                 }
 
                 var googleLogin = user.UserLogins.FirstOrDefault(l => l.Provider == AuthProviderType.Google);
-                if (googleLogin == null)
+                if (googleLogin == null || string.IsNullOrWhiteSpace(googleLogin.ProviderEmail))
                 {
                     continue;
                 }
 
-                string authoritativeEmail = !string.IsNullOrWhiteSpace(googleLogin.ProviderEmail)
-                    ? NormalizeEmail(googleLogin.ProviderEmail)
-                    : NormalizeEmail(user.Email);
-
+                string authoritativeEmail = NormalizeEmail(googleLogin.ProviderEmail);
                 if (!string.IsNullOrWhiteSpace(authoritativeEmail) &&
                     string.Equals(authoritativeEmail, normalized, StringComparison.OrdinalIgnoreCase))
                 {
@@ -313,13 +310,14 @@ namespace itexam_v2.Services.Auth
                 return model_Result<string>.Fail("Vui lòng nhập địa chỉ email hợp lệ.");
             }
 
-            // Chỉ tìm các tài khoản đang hoạt động đã liên kết với Google và khớp chính xác email đã xác minh trong DB
+            // Chỉ tìm các tài khoản đang hoạt động đã liên kết Google và khớp chính xác ProviderEmail đã xác minh trong DB
             var candidateUsers = await _db.Users
                 .Include(u => u.UserLogins)
                 .Where(u => u.IsActive &&
-                            u.UserLogins.Any(l => l.Provider == AuthProviderType.Google) &&
-                            (u.UserLogins.Any(l => l.Provider == AuthProviderType.Google && l.ProviderEmail != null && l.ProviderEmail.ToLower() == normalizedEmail) ||
-                             (u.Email != null && u.Email.ToLower() == normalizedEmail)))
+                            u.UserLogins.Any(l =>
+                                l.Provider == AuthProviderType.Google &&
+                                l.ProviderEmail != null &&
+                                l.ProviderEmail.ToLower() == normalizedEmail))
                 .ToListAsync();
 
             string verifiedEmail;
