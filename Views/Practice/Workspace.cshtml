@@ -272,9 +272,10 @@
                 const exportedRevision = state.revision;
                 setStatus('Đang lưu sơ đồ...', 'text-primary');
                 return new Promise(function (resolve, reject) {
-                    state.pending = { resolve: resolve, reject: reject };
+                    const request = { resolve: resolve, reject: reject };
+                    state.pending = request;
                     setTimeout(function () {
-                        if (state.pending) { state.pending = null; reject(new Error('timeout')); }
+                        if (state.pending === request) { state.pending = null; reject(new Error('timeout')); }
                     }, 20000);
                     post({ action: 'export', format: 'xmlpng', currentPage: true, spinKey: 'saving' });
                 }).then(function (dataUrl) {
