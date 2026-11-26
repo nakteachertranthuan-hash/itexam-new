@@ -268,7 +268,10 @@
             }
 
             function exportAndUpload() {
-                if (state.loadFailed) return Promise.reject(new Error(loadFailedMessage));
+                if (state.loadFailed) {
+                    setStatus(loadFailedMessage, 'text-danger');
+                    return Promise.reject(new Error(loadFailedMessage));
+                }
                 const exportedRevision = state.revision;
                 setStatus('Đang lưu sơ đồ...', 'text-primary');
                 return new Promise(function (resolve, reject) {
