@@ -54,9 +54,9 @@ namespace itexam_v2.Helpers.Security
 
             result.HasMinLength = value.Length >= MinLength;
             result.HasMaxLength = value.Length <= MaxLength;
-            result.HasUppercase = value.Any(char.IsUpper);
-            result.HasLowercase = value.Any(char.IsLower);
-            result.HasDigit = value.Any(char.IsDigit);
+            result.HasUppercase = value.Any(c => c >= 'A' && c <= 'Z');
+            result.HasLowercase = value.Any(c => c >= 'a' && c <= 'z');
+            result.HasDigit = value.Any(c => c >= '0' && c <= '9');
             result.HasSpecialChar = value.Any(c => !char.IsLetterOrDigit(c) && !char.IsWhiteSpace(c));
             result.HasNoWhitespace = value.Length > 0 && !value.Any(char.IsWhiteSpace);
 

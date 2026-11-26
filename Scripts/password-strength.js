@@ -88,7 +88,7 @@
                 list.push({
                     id: 'special',
                     label: 'Ít nhất 1 ký tự đặc biệt (!@#$%^&*...)',
-                    test: function (pw) { return /[^A-Za-z0-9\s]/.test(pw); }
+                    test: function (pw) { return /[^\p{L}\p{N}\s]/u.test(pw); }
                 });
             }
             if (this.rules.disallowWhitespace) {

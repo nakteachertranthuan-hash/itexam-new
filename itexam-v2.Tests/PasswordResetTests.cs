@@ -85,6 +85,8 @@ namespace itexam_v2.Tests
         [TestCase("Strong@abc", false, Description = "Missing digit")]
         [TestCase("Strong1234", false, Description = "Missing special char")]
         [TestCase("Strong @123", false, Description = "Contains whitespace")]
+        [TestCase("Ábcdef1!", false, Description = "Accented uppercase does not count as ASCII A-Z")]
+        [TestCase("Abcdef1á", false, Description = "Accented letter does not count as special char")]
         public void PasswordStrengthPolicy_RejectsWeakPasswords(string password, bool expectedValid)
         {
             var result = PasswordStrengthPolicy.Validate(password);
