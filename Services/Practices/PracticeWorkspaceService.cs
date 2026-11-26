@@ -24,7 +24,7 @@ namespace itexam_v2.Services.Practices
         Task<bool> HasDrawingAsync(int practiceId);
         Task<model_Result<StudentPractice>> StartOrResumePracticeAsync(int topicId, UserSessionModel currentUser);
         Task<model_Result<bool>> CloseAndDowngradePracticeAsync(int practiceId, UserSessionModel currentUser, bool markAsSubmitted = true,
-            long? openedToken = null);
+            Guid? openedToken = null);
         Task<model_Result<StudentPractice>> GetPracticeForReviewAsync(int practiceId, UserSessionModel currentUser);
         Task<model_Result<Stream>> ExportPracticePdfAsync(int practiceId, UserSessionModel currentUser);
         Task<model_Result<object>> GradePracticeAsync(int practiceId, string scoreRaw, string teacherFeedback, UserSessionModel currentUser);
@@ -190,9 +190,7 @@ namespace itexam_v2.Services.Practices
                     return model_Result<StudentPractice>.Fail(lockReason);
                 }
 
-                existingPractice.AccessMode = WorkspaceAccessMode.AnyoneCanEdit;
-                existingPractice.EditExpiresAt = DateTime.Now.AddMinutes(durationMins);
-                existingPractice.Status = PracticeStatus.InProgress;
+                OpenDrawing(existingPractice, durationMins);
                 existingPractice.Topic = null;
                 await _db.SaveChangesAsync();
 
@@ -216,7 +214,7 @@ namespace itexam_v2.Services.Practices
         /// </summary>
         internal static StudentPractice NewDrawingPractice(PracticeTopic topic, UserSessionModel student, string title, int durationMins)
         {
-            return new StudentPractice
+            var practice = new StudentPractice
             {
                 TopicId = topic.Id,
                 StudentId = student.UserId,
@@ -226,26 +224,29 @@ namespace itexam_v2.Services.Practices
                 CloudFileId = string.Empty,
                 FileUrl = ExamPracticeRules.DrawIoEmbedUrl,
                 EmbedUrl = ExamPracticeRules.DrawIoEmbedUrl,
-                AccessMode = WorkspaceAccessMode.AnyoneCanEdit,
-                EditExpiresAt = DateTime.Now.AddMinutes(durationMins),
-                Status = PracticeStatus.InProgress,
                 CreatedAt = DateTime.Now
             };
+            OpenDrawing(practice, durationMins);
+            return practice;
         }
 
         /// <summary>
-        /// Mã của lần mở bài: EditExpiresAt do StartOrResume đặt mỗi lần mở.
+        /// Mỗi lần mở bài draw.io nhận một WorkspaceOpenId mới, kể cả hai lần mở trong cùng một nhịp đồng hồ.
         /// </summary>
-        internal static long? WorkspaceOpenToken(StudentPractice practice)
+        internal static void OpenDrawing(StudentPractice practice, int durationMins)
         {
-            return practice.EditExpiresAt?.Ticks;
+            practice.AccessMode = WorkspaceAccessMode.AnyoneCanEdit;
+            practice.EditExpiresAt = DateTime.Now.AddMinutes(durationMins);
+            practice.Status = PracticeStatus.InProgress;
+            practice.WorkspaceOpenId = Guid.NewGuid();
         }
 
         /// <summary>
         /// Lệnh đóng tự động (pagehide) của một trang draw.io cũ đến sau khi học sinh đã mở lại bài (ví dụ bấm F5)
-        /// thì bỏ qua để không khóa lần mở mới. Nộp bài, đóng chủ động và khóa của giáo viên không gửi mã nên luôn được áp dụng.
+        /// thì bỏ qua để không khóa lần mở mới. Nộp bài, đóng chủ động và khóa của giáo viên không gửi mã nên luôn được áp dụng;
+        /// lệnh đóng không bao giờ mở khóa nên không làm yếu khóa của giáo viên.
         /// </summary>
-        internal static bool IsStaleWorkspaceClose(StudentPractice practice, UserSessionModel user, bool markAsSubmitted, long? openedToken)
+        internal static bool IsStaleWorkspaceClose(StudentPractice practice, UserSessionModel user, bool markAsSubmitted, Guid? openedToken)
         {
             if (markAsSubmitted || !openedToken.HasValue || user == null || !user.IsStudent ||
                 practice.AppType != WorkspaceAppType.DrawIO)
@@ -253,9 +254,7 @@ namespace itexam_v2.Services.Practices
                 return false;
             }
 
-            long? current = WorkspaceOpenToken(practice);
-            // SQL datetime làm tròn tới ~3 ms; hai lần mở bài khác nhau luôn cách nhau lâu hơn 1 giây.
-            return !current.HasValue || Math.Abs(current.Value - openedToken.Value) > TimeSpan.TicksPerSecond;
+            return practice.WorkspaceOpenId != openedToken;
         }
 
         internal static string ReopenBlockReason(StudentPractice practice)
@@ -423,7 +422,7 @@ namespace itexam_v2.Services.Practices
         }
 
         public async Task<model_Result<bool>> CloseAndDowngradePracticeAsync(int practiceId, UserSessionModel currentUser, bool markAsSubmitted = true,
-            long? openedToken = null)
+            Guid? openedToken = null)
         {
             if (currentUser == null)
             {

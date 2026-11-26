@@ -78,6 +78,12 @@ namespace itexam_v2.Models.Entities
             PermissionId.Length > PrivatePermissionPrefix.Length;
 
         public DateTime? EditExpiresAt { get; set; }
+
+        /// <summary>
+        /// Mã duy nhất của lần mở bài draw.io gần nhất; lệnh đóng tự động của trang cũ mang mã khác sẽ bị bỏ qua.
+        /// </summary>
+        public Guid? WorkspaceOpenId { get; set; }
+
         public PracticeStatus Status { get; set; } = PracticeStatus.InProgress;
         public string TeacherComment { get; set; }
 

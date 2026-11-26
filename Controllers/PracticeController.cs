@@ -8,6 +8,7 @@ using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Practices;
+using System;
 using System.Data.Entity;
 using System.IO;
 using System.Linq;
@@ -133,7 +134,7 @@ namespace itexam_v2.Controllers
         [HttpPost]
         [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> CloseSession(int practiceId, bool markAsSubmitted = true, long? openedToken = null)
+        public async Task<JsonResult> CloseSession(int practiceId, bool markAsSubmitted = true, Guid? openedToken = null)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _practiceService.CloseAndDowngradePracticeAsync(practiceId, currentUser, markAsSubmitted, openedToken);

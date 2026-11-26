@@ -6,6 +6,7 @@ namespace itexam_v2.Migrations
     {
         public override void Up()
         {
+            AddColumn("dbo.StudentPractices", "WorkspaceOpenId", c => c.Guid());
             CreateTable(
                 "dbo.StudentPracticeImages",
                 c => new
@@ -25,6 +26,7 @@ namespace itexam_v2.Migrations
             DropForeignKey("dbo.StudentPracticeImages", "PracticeId", "dbo.StudentPractices");
             DropIndex("dbo.StudentPracticeImages", new[] { "PracticeId" });
             DropTable("dbo.StudentPracticeImages");
+            DropColumn("dbo.StudentPractices", "WorkspaceOpenId");
         }
     }
 }

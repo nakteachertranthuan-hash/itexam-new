@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
@@ -108,25 +108,43 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public void OnlyAStaleStudentPagehideCloseOfADrawingIsIgnored()
+        public void ADelayedCloseFromAnEarlierOpenNeverRelocksTheNextOpen()
         {
-            var opened = new DateTime(2026, 11, 27, 0, 30, 0, 0);
-            var practice = new StudentPractice { AppType = WorkspaceAppType.DrawIO, EditExpiresAt = opened };
-            long sameOpen = opened.AddMilliseconds(-3).Ticks;
-            long olderOpen = opened.AddSeconds(-20).Ticks;
+            var practice = new StudentPractice { AppType = WorkspaceAppType.DrawIO, StudentId = Owner.UserId };
+            PracticeWorkspaceService.OpenDrawing(practice, 45);
+            Guid? first = practice.WorkspaceOpenId;
+            DateTime? firstExpiry = practice.EditExpiresAt;
+            PracticeWorkspaceService.OpenDrawing(practice, 45);
+            practice.EditExpiresAt = firstExpiry; // hai lần mở trong cùng một nhịp đồng hồ
+            Guid? second = practice.WorkspaceOpenId;
+
+            Assert.That(first, Is.Not.Null);
+            Assert.That(second, Is.Not.EqualTo(first));
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, first), Is.True);
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, second), Is.False);
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, null), Is.False);
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, true, first), Is.False);
+
+            var docs = new StudentPractice { AppType = WorkspaceAppType.GoogleDocs, WorkspaceOpenId = second };
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(docs, Owner, false, first), Is.False);
+        }
+
+        [Test]
+        public async Task ATeacherLockIsNeverSkippedOrUndoneByStudentCloses()
+        {
+            var practice = new StudentPractice { AppType = WorkspaceAppType.DrawIO, StudentId = Owner.UserId, CloudFileId = string.Empty };
+            PracticeWorkspaceService.OpenDrawing(practice, 45);
+            Guid? opened = practice.WorkspaceOpenId;
             var teacher = new UserSessionModel { Role = UserRole.Teacher, UserId = 30, SchoolId = 1 };
 
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, olderOpen), Is.True);
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, sameOpen), Is.False);
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, null), Is.False);
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, true, olderOpen), Is.False);
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, teacher, false, olderOpen), Is.False);
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, teacher, false, Guid.NewGuid()), Is.False);
+            Assert.That(await PracticeWorkspaceService.ApplyGradeAsync(new NoDriveStorage(), practice, teacher.UserId, 8m, null), Is.True);
+            Assert.That(practice.AccessMode, Is.EqualTo(WorkspaceAccessMode.AnyoneViewOnly));
 
-            var docs = new StudentPractice { AppType = WorkspaceAppType.GoogleDocs, EditExpiresAt = opened };
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(docs, Owner, false, olderOpen), Is.False);
-
-            var locked = new StudentPractice { AppType = WorkspaceAppType.DrawIO, EditExpiresAt = null };
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(locked, Owner, false, olderOpen), Is.True);
+            // Lệnh đóng tự động của trang học sinh đến sau khóa của giáo viên: hoặc bị bỏ qua, hoặc chỉ khóa lại, không mở khóa.
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, opened), Is.False);
+            Assert.That(PracticeWorkspaceService.ReopenBlockReason(practice), Is.Not.Null);
+            Assert.That(PracticeWorkspaceService.DrawingUploadBlockReason(practice, Owner), Is.Not.Null);
         }
 
         [Test]
