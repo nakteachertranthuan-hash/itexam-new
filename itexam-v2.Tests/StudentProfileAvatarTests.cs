@@ -14,6 +14,7 @@ using itexam_v2.Common.Models;
 using itexam_v2.Controllers;
 using itexam_v2.Filters;
 using itexam_v2.Helpers.Security;
+using itexam_v2.Models.Auth;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services;
 using itexam_v2.Services.Admin;
@@ -539,6 +540,19 @@ namespace itexam_v2.Tests
             {
                 Assert.That(antiForgery, Is.Not.Null, $"{actionName} must declare [ValidateAntiForgeryToken].");
             }
+        }
+
+        [TestCase(typeof(ChangePasswordViewModel), nameof(ChangePasswordViewModel.CurrentPassword))]
+        [TestCase(typeof(ChangePasswordViewModel), nameof(ChangePasswordViewModel.NewPassword))]
+        [TestCase(typeof(ChangePasswordViewModel), nameof(ChangePasswordViewModel.ConfirmPassword))]
+        [TestCase(typeof(SetLocalPasswordViewModel), nameof(SetLocalPasswordViewModel.NewPassword))]
+        [TestCase(typeof(SetLocalPasswordViewModel), nameof(SetLocalPasswordViewModel.ConfirmPassword))]
+        public void PasswordViewModels_AllowHtmlPunctuationInPasswords(Type modelType, string propertyName)
+        {
+            PropertyInfo prop = modelType.GetProperty(propertyName);
+            Assert.That(prop, Is.Not.Null);
+            Assert.That(prop.GetCustomAttribute<AllowHtmlAttribute>(), Is.Not.Null,
+                $"{modelType.Name}.{propertyName} must have [AllowHtml] so passwords containing '<a' are not rejected by MVC request validation.");
         }
 
         #endregion

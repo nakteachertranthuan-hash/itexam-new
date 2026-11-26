@@ -124,11 +124,13 @@ namespace itexam_v2.Models.Auth
 
     public class SetLocalPasswordViewModel
     {
+        [System.Web.Mvc.AllowHtml]
         [Required(ErrorMessage = "Vui lòng nhập mật khẩu mới.")]
         [StringLength(100, MinimumLength = 6, ErrorMessage = "Mật khẩu phải có ít nhất 6 ký tự.")]
         [DataType(DataType.Password)]
         public string NewPassword { get; set; }
 
+        [System.Web.Mvc.AllowHtml]
         [Compare("NewPassword", ErrorMessage = "Mật khẩu xác nhận không khớp.")]
         [DataType(DataType.Password)]
         public string ConfirmPassword { get; set; }
@@ -136,15 +138,18 @@ namespace itexam_v2.Models.Auth
 
     public class ChangePasswordViewModel
     {
+        [System.Web.Mvc.AllowHtml]
         [Required(ErrorMessage = "Vui lòng nhập mật khẩu hiện tại.")]
         [DataType(DataType.Password)]
         public string CurrentPassword { get; set; }
 
+        [System.Web.Mvc.AllowHtml]
         [Required(ErrorMessage = "Vui lòng nhập mật khẩu mới.")]
         [StringLength(100, MinimumLength = 6, ErrorMessage = "Mật khẩu mới phải có ít nhất 6 ký tự.")]
         [DataType(DataType.Password)]
         public string NewPassword { get; set; }
 
+        [System.Web.Mvc.AllowHtml]
         [Compare("NewPassword", ErrorMessage = "Mật khẩu xác nhận không khớp.")]
         [DataType(DataType.Password)]
         public string ConfirmPassword { get; set; }
