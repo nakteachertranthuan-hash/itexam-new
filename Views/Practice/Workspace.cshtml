@@ -324,6 +324,7 @@
             return {
                 save: save,
                 previewUrl: function () { return imageUrl + '?v=' + Date.now(); },
+                isEmpty: function () { return !state.hasSaved && state.revision === 0; },
                 needsSave: function (markSubmitted) { return isDirty() || (markSubmitted && !state.hasSaved); },
                 detach: function () { $(frame).remove(); }
             };
@@ -423,6 +424,11 @@
 
         // Bài draw.io: lưu ảnh sơ đồ mới nhất trước khi khóa bài, không khóa nếu chưa lưu được.
         function finishWorkspace(markSubmitted) {
+            if (drawing && markSubmitted && drawing.isEmpty()) {
+                Swal.fire({ icon: 'info', text: 'Em chưa vẽ gì nên chưa thể nộp bài. Hãy vẽ sơ đồ rồi bấm Lưu sơ đồ.', confirmButtonText: 'Đóng' });
+                return;
+            }
+
             if (!drawing || !drawing.needsSave(markSubmitted)) {
                 closePracticeWorkspace(markSubmitted);
                 return;
@@ -458,6 +464,11 @@
         $('#btn-submit-practice').on('click', function () {
             if (!drawing) {
                 confirmSubmit();
+                return;
+            }
+
+            if (drawing.isEmpty()) {
+                Swal.fire({ icon: 'info', text: 'Em chưa vẽ gì. Hãy vẽ sơ đồ rồi mới nộp bài.', confirmButtonText: 'Đóng' });
                 return;
             }
 
