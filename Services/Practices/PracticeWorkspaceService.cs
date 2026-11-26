@@ -71,8 +71,10 @@ namespace itexam_v2.Services.Practices
                     return model_Result<StudentPractice>.Fail("Bài thực hành này không thuộc Khối hoặc Trường học của bạn.");
                 }
 
+                int? currentClassId = currentUser.ClassId;
                 var existingPractice = await _db.StudentPractices
-                    .Where(p => p.TopicId == topic.Id && p.StudentId == currentUser.UserId)
+                    .Where(p => p.TopicId == topic.Id && p.StudentId == currentUser.UserId
+                        && (!currentClassId.HasValue || p.ClassId == currentClassId || !p.ClassId.HasValue))
                     .OrderByDescending(p => p.Id)
                     .FirstOrDefaultAsync();
 
