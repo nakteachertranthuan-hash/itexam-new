@@ -34,6 +34,13 @@ namespace itexam_v2.Services.Practices
         Task<model_Result<bool>> DeletePracticeTopicAsync(int topicId, UserSessionModel currentUser);
     }
 
+    internal enum DrawingCloseAction
+    {
+        Apply,
+        Ignore,
+        Refuse
+    }
+
     public class PracticeWorkspaceService : IPracticeWorkspaceService
     {
         private static readonly ConcurrentDictionary<string, SemaphoreSlim> _studentTopicLocks
@@ -242,27 +249,29 @@ namespace itexam_v2.Services.Practices
         }
 
         /// <summary>
-        /// Lệnh đóng tự động (pagehide) của một trang draw.io cũ đến sau khi học sinh đã mở lại bài (ví dụ bấm F5)
-        /// thì bỏ qua để không khóa lần mở mới. Nộp bài, đóng chủ động và khóa của giáo viên không gửi mã nên luôn được áp dụng;
-        /// lệnh đóng không bao giờ mở khóa nên không làm yếu khóa của giáo viên.
+        /// Quyết định lệnh đóng bài draw.io:
+        /// - bài đã khóa: lệnh đóng bỏ qua (giữ thời điểm thu/nộp đã lưu); riêng Nộp bài cho bài chỉ tạm khóa bị từ chối rõ ràng
+        ///   để học sinh mở lại và xác nhận đúng ảnh mới nhất;
+        /// - lệnh đóng tự động (pagehide) mang mã của một lần mở cũ thì bỏ qua để không khóa lần mở mới.
+        /// Nộp bài, đóng chủ động và khóa của giáo viên không gửi mã; lệnh đóng không bao giờ mở khóa.
         /// </summary>
-        internal static bool IsStaleWorkspaceClose(StudentPractice practice, UserSessionModel user, bool markAsSubmitted, Guid? openedToken)
+        internal static DrawingCloseAction ResolveDrawingClose(StudentPractice practice, UserSessionModel user, bool markAsSubmitted, Guid? openedToken)
         {
-            // Bài vẽ đã khóa (giáo viên thu bài, chấm hoặc học sinh đã đóng): không ghi đè thời điểm nộp/đóng đã lưu.
-            // Riêng bài học sinh mới tạm khóa (vẫn InProgress) thì lệnh Nộp bài vẫn được áp dụng.
-            if (practice.AppType == WorkspaceAppType.DrawIO && practice.AccessMode == WorkspaceAccessMode.AnyoneViewOnly &&
-                !(markAsSubmitted && practice.Status == PracticeStatus.InProgress))
+            if (practice.AppType != WorkspaceAppType.DrawIO)
             {
-                return true;
+                return DrawingCloseAction.Apply;
             }
 
-            if (markAsSubmitted || !openedToken.HasValue || user == null || !user.IsStudent ||
-                practice.AppType != WorkspaceAppType.DrawIO)
+            if (practice.AccessMode == WorkspaceAccessMode.AnyoneViewOnly)
             {
-                return false;
+                return markAsSubmitted && practice.Status == PracticeStatus.InProgress
+                    ? DrawingCloseAction.Refuse
+                    : DrawingCloseAction.Ignore;
             }
 
-            return practice.WorkspaceOpenId != openedToken;
+            bool staleAutoClose = !markAsSubmitted && openedToken.HasValue && user != null && user.IsStudent &&
+                practice.WorkspaceOpenId != openedToken;
+            return staleAutoClose ? DrawingCloseAction.Ignore : DrawingCloseAction.Apply;
         }
 
         internal static string ReopenBlockReason(StudentPractice practice)
@@ -452,9 +461,12 @@ namespace itexam_v2.Services.Practices
 
                 if (practice.AppType == WorkspaceAppType.DrawIO)
                 {
-                    if (IsStaleWorkspaceClose(practice, currentUser, markAsSubmitted, openedToken))
+                    switch (ResolveDrawingClose(practice, currentUser, markAsSubmitted, openedToken))
                     {
-                        return model_Result<bool>.Success(false, "Bài vẽ đã được mở lại ở trang mới nên không khóa lại.");
+                        case DrawingCloseAction.Refuse:
+                            return model_Result<bool>.Fail("Bài vẽ đã được tạm khóa ở cửa sổ khác. Hãy mở lại bài từ danh sách rồi bấm Nộp bài.");
+                        case DrawingCloseAction.Ignore:
+                            return model_Result<bool>.Success(false, "Bài vẽ đã khóa hoặc đã được mở lại ở trang mới nên không thay đổi.");
                     }
 
                     if (markAsSubmitted && practice.Status == PracticeStatus.InProgress && !await HasDrawingAsync(practice.Id))

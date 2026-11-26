@@ -120,27 +120,27 @@ namespace itexam_v2.Tests
 
             Assert.That(first, Is.Not.Null);
             Assert.That(second, Is.Not.EqualTo(first));
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, first), Is.True);
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, second), Is.False);
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, null), Is.False);
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, true, first), Is.False);
+            Assert.That(PracticeWorkspaceService.ResolveDrawingClose(practice, Owner, false, first), Is.EqualTo(DrawingCloseAction.Ignore));
+            Assert.That(PracticeWorkspaceService.ResolveDrawingClose(practice, Owner, false, second), Is.EqualTo(DrawingCloseAction.Apply));
+            Assert.That(PracticeWorkspaceService.ResolveDrawingClose(practice, Owner, false, null), Is.EqualTo(DrawingCloseAction.Apply));
+            Assert.That(PracticeWorkspaceService.ResolveDrawingClose(practice, Owner, true, first), Is.EqualTo(DrawingCloseAction.Apply));
 
             var docs = new StudentPractice { AppType = WorkspaceAppType.GoogleDocs, WorkspaceOpenId = second };
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(docs, Owner, false, first), Is.False);
+            Assert.That(PracticeWorkspaceService.ResolveDrawingClose(docs, Owner, false, first), Is.EqualTo(DrawingCloseAction.Apply));
         }
 
         [Test]
-        public void SubmittingAPausedDrawingFromAnotherTabIsApplied()
+        public void SubmittingAPausedDrawingFromAnotherTabIsRefusedNotSilentlyDropped()
         {
             var practice = new StudentPractice { AppType = WorkspaceAppType.DrawIO, StudentId = Owner.UserId };
             PracticeWorkspaceService.OpenDrawing(practice, 45);
             practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly; // Tạm khóa ở tab khác, vẫn InProgress
 
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, true, null), Is.False);
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, practice.WorkspaceOpenId), Is.True);
+            Assert.That(PracticeWorkspaceService.ResolveDrawingClose(practice, Owner, true, null), Is.EqualTo(DrawingCloseAction.Refuse));
+            Assert.That(PracticeWorkspaceService.ResolveDrawingClose(practice, Owner, false, practice.WorkspaceOpenId), Is.EqualTo(DrawingCloseAction.Ignore));
 
             practice.Status = PracticeStatus.Submitted; // giáo viên đã thu bài
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, true, null), Is.True);
+            Assert.That(PracticeWorkspaceService.ResolveDrawingClose(practice, Owner, true, null), Is.EqualTo(DrawingCloseAction.Ignore));
         }
 
         [Test]
@@ -151,15 +151,15 @@ namespace itexam_v2.Tests
             Guid? opened = practice.WorkspaceOpenId;
             var teacher = new UserSessionModel { Role = UserRole.Teacher, UserId = 30, SchoolId = 1 };
 
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, teacher, false, Guid.NewGuid()), Is.False);
+            Assert.That(PracticeWorkspaceService.ResolveDrawingClose(practice, teacher, false, Guid.NewGuid()), Is.EqualTo(DrawingCloseAction.Apply));
             Assert.That(await PracticeWorkspaceService.ApplyGradeAsync(new NoDriveStorage(), practice, teacher.UserId, 8m, null), Is.True);
             Assert.That(practice.AccessMode, Is.EqualTo(WorkspaceAccessMode.AnyoneViewOnly));
 
             // Mọi lệnh đóng đến sau khóa của giáo viên đều bị bỏ qua: không mở khóa, không ghi đè thời điểm thu bài.
             DateTime? collectedAt = practice.ClosedOrSubmittedAt;
             Assert.That(collectedAt, Is.Not.Null);
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, opened), Is.True);
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, true, null), Is.True);
+            Assert.That(PracticeWorkspaceService.ResolveDrawingClose(practice, Owner, false, opened), Is.EqualTo(DrawingCloseAction.Ignore));
+            Assert.That(PracticeWorkspaceService.ResolveDrawingClose(practice, Owner, true, null), Is.EqualTo(DrawingCloseAction.Ignore));
             Assert.That(practice.ClosedOrSubmittedAt, Is.EqualTo(collectedAt));
             Assert.That(PracticeWorkspaceService.ReopenBlockReason(practice), Is.Not.Null);
             Assert.That(PracticeWorkspaceService.DrawingUploadBlockReason(practice, Owner), Is.Not.Null);
