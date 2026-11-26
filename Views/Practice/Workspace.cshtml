@@ -211,6 +211,7 @@
             const uploadUrl = '@Url.Action("UploadDrawing", "Practice")';
             const imageUrl = '@Url.Action("DrawingImage", "Practice", new { id = Model.Id })';
             const state = { hasSaved: @(hasDrawing ? "true" : "false"), revision: 0, savedRevision: 0, pending: null, inFlight: null, loadFailed: false };
+            const loadFailedStatus = 'Không tải được sơ đồ đã lưu, hãy tải lại trang.';
             const loadFailedMessage = 'Chưa tải lại được sơ đồ đã lưu nên chưa thể lưu đè. Ảnh cũ vẫn còn trên hệ thống; hãy tải lại trang.';
             function isDirty() { return state.revision !== state.savedRevision; }
 
@@ -253,7 +254,7 @@
                                     window.location.reload();
                                 }));
                             $(frame).replaceWith($notice);
-                            setStatus(loadFailedMessage, 'text-danger');
+                            setStatus(loadFailedStatus, 'text-danger');
                         });
                 } else if (msg.event === 'autosave') {
                     state.revision++;
@@ -276,7 +277,7 @@
 
             function exportAndUpload() {
                 if (state.loadFailed) {
-                    setStatus(loadFailedMessage, 'text-danger');
+                    setStatus(loadFailedStatus, 'text-danger');
                     return Promise.reject(new Error(loadFailedMessage));
                 }
                 const exportedRevision = state.revision;
