@@ -174,6 +174,38 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void GoogleWorkspaceEmailService_FallsBackToDeploymentKeyOnlyWhenNothingIsConfigured()
+        {
+            Assert.That(GoogleWorkspaceEmailService.ResolveKeyPath(null, " "), Is.EqualTo("~/App_Data/keys_sa.json"));
+            Assert.That(GoogleWorkspaceEmailService.ResolveKeyPath("C:\\secrets\\env.json", "~/App_Data/keys_sa.json"),
+                Is.EqualTo("C:\\secrets\\env.json"));
+            Assert.That(GoogleWorkspaceEmailService.ResolveKeyPath(null, "D:\\secrets\\setting.json"),
+                Is.EqualTo("D:\\secrets\\setting.json"));
+            Assert.That(GoogleWorkspaceEmailService.ResolveKeyPath(null, "~/App_Data/keys_sa.json"),
+                Is.EqualTo("~/App_Data/keys_sa.json"));
+
+            var legacyEnv = Assert.Catch(() => GoogleWorkspaceEmailService.ResolveKeyPath("~/App_Data/SA.json", null));
+            Assert.That(legacyEnv.GetType().Name, Is.EqualTo("ConfigurationErrorsException"));
+            var legacySetting = Assert.Catch(() => GoogleWorkspaceEmailService.ResolveKeyPath(null, "\\App_Data\\SA.json"));
+            Assert.That(legacySetting.GetType().Name, Is.EqualTo("ConfigurationErrorsException"));
+        }
+
+        [Test]
+        public void ShippedConfig_PointsDriveAtTheSameDeploymentKeyAsEmail()
+        {
+            string path = System.IO.Path.GetFullPath(System.IO.Path.Combine(
+                TestContext.CurrentContext.TestDirectory, "..", "..", "..", "AppSettings.config"));
+            string config = System.IO.File.ReadAllText(path);
+
+            var drive = System.Text.RegularExpressions.Regex.Match(config,
+                "<add\\s+key=\"GoogleDrive:ServiceAccountKeyPath\"\\s+value=\"([^\"]*)\"");
+            Assert.That(drive.Success, Is.True);
+            Assert.That(drive.Groups[1].Value, Is.EqualTo(GoogleWorkspaceEmailService.DeploymentKeyPath));
+            Assert.That(config, Does.Not.Contain("key=\"" + GoogleWorkspaceEmailService.ServiceAccountKeyPathAppSetting + "\""));
+            Assert.That(GoogleWorkspaceEmailService.ResolveKeyPath(null, null), Is.EqualTo(drive.Groups[1].Value));
+        }
+
+        [Test]
         public void GenerateVerificationCode_ProducesSixNumericDigits()
         {
             for (int i = 0; i < 20; i++)

@@ -5,7 +5,7 @@ namespace itexam_v2.Models.Entities
 {
     public enum LoginTransferStatus
     {
-        Pending, Approved, Denied, Expired, Consumed
+        Pending, Approved, Denied, Expired, Consumed, SessionEnded
     }
 
     public class LoginTransferRequest

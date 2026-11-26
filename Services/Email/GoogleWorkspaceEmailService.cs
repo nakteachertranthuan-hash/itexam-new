@@ -27,6 +27,12 @@ namespace itexam_v2.Services.Email
         public const string ServiceAccountJsonEnvVar = "ITEXAM_GOOGLE_EMAIL_SA_JSON";
         public const string ServiceAccountKeyPathEnvVar = "ITEXAM_GOOGLE_EMAIL_SA_KEY_PATH";
         public const string ServiceAccountKeyPathAppSetting = "GoogleEmail:ServiceAccountKeyPath";
+
+        /// <summary>
+        /// Vị trí mặc định cho khóa mới khi không cấu hình biến môi trường hay AppSetting: tệp chỉ đặt thủ công trên máy chủ,
+        /// không commit (xem .gitignore) và không được đóng gói khi publish (xem itexam-v2.wpp.targets).
+        /// </summary>
+        public const string DeploymentKeyPath = "~/App_Data/keys_sa.json";
         private const string GmailSendEndpoint = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
 
         private static readonly HttpClient _sharedHttpClient = new HttpClient
@@ -65,6 +71,12 @@ namespace itexam_v2.Services.Email
         /// <summary>
         /// Kiểm tra đường dẫn khóa Service Account phải nằm ngoài repo (không dùng lại tệp /App_Data/SA.json đã bị thu hồi).
         /// </summary>
+        public static string ResolveKeyPath(string envKeyPath, string appSettingKeyPath)
+        {
+            bool configured = !string.IsNullOrWhiteSpace(envKeyPath) || !string.IsNullOrWhiteSpace(appSettingKeyPath);
+            return configured ? ResolveExternalKeyPath(envKeyPath, appSettingKeyPath) : DeploymentKeyPath;
+        }
+
         public static string ResolveExternalKeyPath(string envKeyPath, string appSettingKeyPath)
         {
             string configured = !string.IsNullOrWhiteSpace(envKeyPath)
@@ -108,7 +120,7 @@ namespace itexam_v2.Services.Email
                     .CreateWithUser(senderEmail);
             }
 
-            string keyPath = ResolveExternalKeyPath(
+            string keyPath = ResolveKeyPath(
                 Environment.GetEnvironmentVariable(ServiceAccountKeyPathEnvVar),
                 ConfigurationManager.AppSettings[ServiceAccountKeyPathAppSetting]);
 
@@ -118,7 +130,10 @@ namespace itexam_v2.Services.Email
 
             if (!File.Exists(physicalPath))
             {
-                throw new FileNotFoundException("Không tìm thấy tệp JSON của Google Service Account gửi email.", physicalPath);
+                throw new FileNotFoundException(
+                    "Không tìm thấy tệp JSON của Google Service Account gửi email. Hãy đặt khóa mới tại '" + DeploymentKeyPath +
+                    "' trên máy chủ hoặc cấu hình '" + ServiceAccountKeyPathEnvVar + "' / AppSetting '" + ServiceAccountKeyPathAppSetting + "'.",
+                    physicalPath);
             }
 
             var serviceAccount = CredentialFactory.FromFile<ServiceAccountCredential>(physicalPath);

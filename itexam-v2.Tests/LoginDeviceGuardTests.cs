@@ -123,9 +123,12 @@ namespace itexam_v2.Tests
             expired.ExpiresAt = Now;
 
             Assert.That(LoginDeviceGuardService.TryDecide(denied, user, Now, false, user.Id), Is.True);
+            Assert.That(LoginDeviceGuardService.GetBrowserState(denied, Now).Status, Is.EqualTo(LoginTransferStatus.Denied));
             Assert.That(LoginDeviceGuardService.TryConsume(denied, user, Now), Is.False);
             Assert.That(LoginDeviceGuardService.TryDecide(expired, user, Now, true, user.Id), Is.False);
             Assert.That(LoginDeviceGuardService.TryDecide(null, user, Now, true, user.Id), Is.False);
+            Assert.That(LoginDeviceGuardService.GetBrowserState(expired, Now).Status, Is.EqualTo(LoginTransferStatus.Expired));
+            Assert.That(LoginDeviceGuardService.GetBrowserState(null, Now).Status, Is.EqualTo(LoginTransferStatus.Expired));
         }
 
         [Test]
@@ -200,24 +203,35 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public void TeacherEndsOldSessionAndDeniesAllWaitingBrowsersBeforeFreshSignIn()
+        public async Task TeacherEndsOldSessionAndInstructsAllWaitingBrowsersToSignInAfresh()
         {
             var user = ActiveStudent();
             var old = SessionFor(user);
             var pending = NewRequest(user);
+            var otherPending = NewRequest(user);
             var approved = NewRequest(user);
             approved.Status = LoginTransferStatus.Approved;
 
-            LoginDeviceGuardService.EndStudentSession(user, new[] { pending, approved }, Now, 29);
+            LoginDeviceGuardService.EndStudentSession(user, new[] { pending, otherPending, approved }, Now, 29);
 
             Assert.That(LoginDeviceGuardService.HasValidSession(user, Now, IdleTimeout), Is.False);
-            Assert.That(pending.Status, Is.EqualTo(LoginTransferStatus.Denied));
-            Assert.That(approved.Status, Is.EqualTo(LoginTransferStatus.Denied));
-            Assert.That(pending.DecidedByUserId, Is.EqualTo(29));
-            Assert.That(LoginDeviceGuardService.TryConsume(approved, user, Now), Is.False);
-            LoginDeviceGuardService.StartSession(user, Now);
+            foreach (var cancelled in new[] { pending, otherPending, approved })
+            {
+                var state = LoginDeviceGuardService.GetBrowserState(cancelled, Now);
+                Assert.That(state.Status, Is.EqualTo(LoginTransferStatus.SessionEnded));
+                Assert.That(state.CanSendCode, Is.False);
+                Assert.That(state.TeacherHelpDeclined, Is.False);
+                Assert.That(cancelled.DecidedByUserId, Is.EqualTo(29));
+                Assert.That(LoginDeviceGuardService.TryConsume(cancelled, user, Now), Is.False);
+            }
+            var guard = new LoginDeviceGuardService(null);
+            var freshAttempt = new LoginDeviceAttempt();
+            Assert.That(await guard.GuardAsync(user, freshAttempt, AuthProviderType.Local), Is.True);
+            Assert.That(freshAttempt.Token, Is.Null);
             Assert.That(LoginDeviceGuardService.TryConsume(pending, user, Now), Is.False);
-            Assert.That(LoginDeviceGuardService.MatchesSession(user, old, Now, IdleTimeout), Is.False);
+            var freshNow = DateTime.UtcNow;
+            Assert.That(LoginDeviceGuardService.MatchesSession(user, old, freshNow, IdleTimeout), Is.False);
+            Assert.That(LoginDeviceGuardService.MatchesSession(user, SessionFor(user), freshNow, IdleTimeout), Is.True);
         }
 
         [Test]
@@ -239,6 +253,9 @@ namespace itexam_v2.Tests
             Assert.That(request.TeacherHelpDeniedByUserId, Is.EqualTo(28));
             Assert.That(LoginDeviceGuardService.IsOpenTeacherHelp(request, user, Now), Is.False);
             Assert.That(request.Status, Is.EqualTo(LoginTransferStatus.Pending));
+            var state = LoginDeviceGuardService.GetBrowserState(request, Now);
+            Assert.That(state.Status, Is.EqualTo(LoginTransferStatus.Pending));
+            Assert.That(state.TeacherHelpDeclined, Is.True);
             Assert.That(LoginDeviceGuardService.TryConsume(request, user, Now), Is.False);
             Assert.That(LoginDeviceGuardService.MatchesSession(user, owner, Now, IdleTimeout), Is.True);
         }
@@ -313,7 +330,7 @@ namespace itexam_v2.Tests
 
         private static LoginTransferRequest NewRequest(AppUser user)
         {
-            return new LoginTransferRequest { UserId = user.Id, ExpectedStamp = user.SecurityStamp, ExpiresAt = Now.AddMinutes(5) };
+            return new LoginTransferRequest { User = user, UserId = user.Id, ExpectedStamp = user.SecurityStamp, ExpiresAt = Now.AddMinutes(5) };
         }
 
         private static void SetCode(LoginTransferRequest request, string token, string code)

@@ -88,9 +88,13 @@
                         else statusText.textContent = result.Message;
                     });
                 }
-                statusText.textContent = state.status === 'Denied'
-                    ? 'Yêu cầu đã bị từ chối. Nếu phiên cũ đã được kết thúc, hãy đăng nhập lại.'
-                    : 'Yêu cầu không còn hiệu lực. Vui lòng đăng nhập lại.';
+                if (state.status === 'SessionEnded') {
+                    statusText.textContent = 'Giáo viên đã hủy phiên đăng nhập cũ. Em hãy đăng nhập lại.';
+                } else {
+                    statusText.textContent = state.status === 'Denied'
+                        ? 'Yêu cầu đã bị từ chối. Nếu phiên cũ đã được kết thúc, hãy đăng nhập lại.'
+                        : 'Yêu cầu không còn hiệu lực. Vui lòng đăng nhập lại.';
+                }
             }).catch(function () {
                 if (stopped) statusText.textContent = 'Không thể hoàn tất đăng nhập. Hãy tải lại trang hoặc đăng nhập lại.';
             }).finally(function () {
