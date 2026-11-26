@@ -362,5 +362,4 @@ MigrationBackup/
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
 /App_Data/SA.json
-/App_Data/SA.json
-/App_Data/SA.json
+/App_Data/keys_sa.json
