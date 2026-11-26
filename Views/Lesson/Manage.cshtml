@@ -420,7 +420,7 @@
                 $('#editor-form-title').text('Chỉnh sửa Bài học #' + raw.Id);
 
                 EditorHelper.setContent('lesson-title', escapeAttr(raw.Title || ''));
-                EditorHelper.setContent('lesson-summary', escapeAttr(raw.Summary || ''));
+                EditorHelper.setContent('lesson-summary', escapeAttr(raw.Summary || '').replace(/\r?\n/g, '<br>'));
                 EditorHelper.setContent('lesson-content-html', raw.ContentHtml || '');
 
                 quizItems = Array.isArray(raw.QuizQuestions) ? raw.QuizQuestions : [];
