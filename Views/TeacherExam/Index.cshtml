@@ -884,23 +884,38 @@
                     $matchList.append($row);
                 }
 
+                let rightDistractorsText = '';
                 if (prefillOptions && Array.isArray(prefillOptions.leftColumn) && prefillOptions.leftColumn.length > 0) {
                     const rightLookup = {};
                     (prefillOptions.rightColumn || []).forEach(function (r) {
                         rightLookup[r.id] = r.content;
                     });
                     const pairLookup = (prefillAnswerKey && prefillAnswerKey.pairs) ? prefillAnswerKey.pairs : {};
+                    const pairedRightIds = new Set(Object.values(pairLookup));
 
                     prefillOptions.leftColumn.forEach(function (lItem, i) {
                         const targetRightId = pairLookup[lItem.id];
                         const rightText = targetRightId ? (rightLookup[targetRightId] || '') : '';
                         appendMatchRow(i + 1, lItem.content, rightText);
                     });
+
+                    const unpairedRight = (prefillOptions.rightColumn || [])
+                        .filter(function (r) { return !pairedRightIds.has(r.id) && r.content; })
+                        .map(function (r) { return r.content; });
+                    rightDistractorsText = unpairedRight.join(' | ');
                 } else {
                     for (let i = 1; i <= 3; i++) {
                         appendMatchRow(i, '', '');
                     }
                 }
+
+                const $matchDistWrap = $('<div class="mt-2"></div>');
+                $matchDistWrap.append('<label class="small fw-bold">Phương án nhiễu cột B (tùy chọn, cách nhau bằng dấu <code>|</code>):</label>');
+                $matchDistWrap.append(
+                    $('<input type="text" id="match-right-distractors" class="form-control form-control-sm" placeholder="Ví dụ: Phương án nhiễu 1 | Phương án nhiễu 2" />')
+                        .val(rightDistractorsText)
+                );
+                $box.append($matchDistWrap);
 
                 $('#btn-add-match').on('click', function () {
                     const nextIdx = $matchList.find('.match-builder-row').length + 1;
@@ -1068,11 +1083,13 @@
                 const rightColumn = [];
                 const pairs = {};
 
+                let maxIdx = 0;
                 $('.match-builder-row').each(function () {
                     const idx = $(this).data('index');
                     const lText = $(this).find('.match-left-input').val().trim();
                     const rText = $(this).find('.match-right-input').val().trim();
                     if (lText && rText) {
+                        if (idx > maxIdx) maxIdx = idx;
                         const lId = 'L' + idx;
                         const rId = 'R' + idx;
                         leftColumn.push({ id: lId, content: lText });
@@ -1080,6 +1097,18 @@
                         pairs[lId] = rId;
                     }
                 });
+
+                const extraRightRaw = ($('#match-right-distractors').val() || '').trim();
+                if (extraRightRaw) {
+                    let extraIdx = maxIdx;
+                    extraRightRaw.split('|').forEach(function (txt) {
+                        const clean = txt.trim();
+                        if (clean) {
+                            extraIdx++;
+                            rightColumn.push({ id: 'R' + extraIdx, content: clean });
+                        }
+                    });
+                }
 
                 return {
                     optionsJson: JSON.stringify({ leftColumn: leftColumn, rightColumn: rightColumn }),
