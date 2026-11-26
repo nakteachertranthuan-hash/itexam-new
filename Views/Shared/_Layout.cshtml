@@ -1,6 +1,7 @@
 ﻿@using itexam_v2.Common.Enums
 @using itexam_v2.Common.Models
 @using itexam_v2.Helpers.Session
+@using itexam_v2.Services.Auth
 @using itexam_v2.Services.CloudStorage
 @{
     ISessionHelper sessionHelper = new SessionHelper();
@@ -257,6 +258,19 @@
                             <span class="iconify me-1" data-icon="bi:collection-play"></span>Ngân hàng - Đề thi
                         </a>
                     </li>
+                    <li class="dropdown">
+                        <button type="button" id="teacher-login-bell" class="btn btn-sm btn-outline-primary position-relative"
+                                data-bs-toggle="dropdown" aria-expanded="false" aria-label="Thông báo yêu cầu hủy phiên">
+                            <span class="iconify" data-icon="bi:bell" aria-hidden="true"></span>
+                            <span id="teacher-login-unread" class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" hidden></span>
+                        </button>
+                        <div class="dropdown-menu dropdown-menu-end shadow" aria-labelledby="teacher-login-bell">
+                            <h2 class="dropdown-header">Yêu cầu hủy phiên đăng nhập</h2>
+                            <div id="teacher-login-requests" style="max-height: 50vh; overflow-y: auto;">
+                                <p class="dropdown-item-text mb-0">Không có yêu cầu đang chờ.</p>
+                            </div>
+                        </div>
+                    </li>
                     <li>
                         <span class="nav-user-pill">
                             <span class="iconify text-success" data-icon="bi:person-workspace"></span>
@@ -314,6 +328,15 @@
         {
             @Html.AntiForgeryToken()
         }
+        <div id="login-owner-alerts" class="container" aria-live="polite"
+             data-ping="@Url.Action("SessionPing", "LoginAlerts")"
+             data-decide="@Url.Action("DecideLoginTransfer", "Account")"
+             data-teacher-decide="@Url.Action("DecideStudentLoginHelp", "TeacherDashboard")"
+             data-login="@Url.Action("Login", "Account")"
+             data-profile="@(currentUser.IsStudent ? Url.Action("Profile", "Account") : null)"
+             data-hub="@Url.Content("~/signalr")"
+             data-ticket="@LoginAlertTicket.Issue(currentUser)"
+             data-user-id="@currentUser.UserId"></div>
     }
 
     <!-- NỘI DUNG CHÍNH CỦA TỪNG TRANG -->
@@ -344,6 +367,11 @@
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.7.12/dist/sweetalert2.all.min.js"></script>-->
     <script src="~/Scripts/sweetalert2.all.min.js"></script>
     <link href="~/Content/sweetalert2.min.css" rel="stylesheet" />
+    @if (currentUser != null)
+    {
+        <script src="@Url.Content("~/Scripts/requiredJS/jquery.signalR-2.4.3.min.js")"></script>
+        <script src="@Url.Content("~/Scripts/login-owner-alerts.js")"></script>
+    }
     <!-- Nạp js từ các trang con -->
     @RenderSection("scripts", required: false)
 </body>

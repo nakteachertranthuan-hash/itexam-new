@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Security.Cryptography;
 using System.Web;
 using System.Web.Security;
 using itexam_v2.Common.Models;
@@ -13,6 +14,7 @@ namespace itexam_v2.Helpers.Session
         UserSessionModel GetCurrentSession();
         void SetSession(UserSessionModel sessionModel);
         void SetAuthCookie(string username);
+        void RenewAuthCookie(string username, TimeSpan minimumLifetime);
         void ClearSession();
     }
 
@@ -61,6 +63,31 @@ namespace itexam_v2.Helpers.Session
         public void SetAuthCookie(string username)
         {
             FormsAuthentication.SetAuthCookie(username, createPersistentCookie: false);
+        }
+
+        public void RenewAuthCookie(string username, TimeSpan minimumLifetime)
+        {
+            var context = HttpContext.Current;
+            if (context == null || string.IsNullOrEmpty(username)) return;
+
+            FormsAuthenticationTicket ticket = null;
+            var value = context.Request.Cookies[FormsAuthentication.FormsCookieName]?.Value;
+            if (!string.IsNullOrEmpty(value))
+            {
+                try { ticket = FormsAuthentication.Decrypt(value); }
+                catch (CryptographicException) { }
+                catch (ArgumentException) { }
+            }
+
+            if (NeedsAuthCookieRenewal(ticket, username, DateTime.Now, minimumLifetime))
+                SetAuthCookie(username);
+        }
+
+        internal static bool NeedsAuthCookieRenewal(FormsAuthenticationTicket ticket, string username,
+            DateTime now, TimeSpan minimumLifetime)
+        {
+            return ticket == null || !string.Equals(ticket.Name, username, StringComparison.OrdinalIgnoreCase) ||
+                ticket.Expiration < now + minimumLifetime;
         }
 
         /// <summary>

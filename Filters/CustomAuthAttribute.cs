@@ -22,7 +22,7 @@ namespace itexam_v2.Filters
         private readonly UserRole[] _allowedRoles;
 
         /// <summary>
-        /// Nếu đặt bằng True (hoặc khi request là POST/PUT/DELETE), hệ thống sẽ kiểm tra chéo lại với Database.
+        /// Làm mới hồ sơ từ cơ sở dữ liệu trên mỗi yêu cầu. Hạn phiên luôn được kiểm tra.
         /// </summary>
         public bool VerifyWithDatabase { get; set; } = false;
 
@@ -60,58 +60,25 @@ namespace itexam_v2.Filters
                 return;
             }
 
-            // 3. Tự động bật đối chiếu Database nếu là các thao tác làm thay đổi dữ liệu (POST/PUT/DELETE)
-            // hoặc khi Action được đánh dấu VerifyWithDatabase = true
             string httpMethod = filterContext.HttpContext.Request.HttpMethod;
             bool isStateChangingRequest = !string.Equals(httpMethod, "GET", StringComparison.OrdinalIgnoreCase);
-            bool shouldForceDbCheck = VerifyWithDatabase || isStateChangingRequest;
-
-            if (shouldForceDbCheck)
+            using (var db = new ItExamDbContext())
             {
-                using (var db = new ItExamDbContext())
+                var verifyService = new AuthVerificationService(db, sessionHelper);
+                var verifyResult = verifyService.VerifyActiveSession(
+                    forceDbCheck: VerifyWithDatabase || isStateChangingRequest || currentSession.IsAdmin,
+                    requireCompletedProfile: RequireCompletedProfile);
+                if (!verifyResult.IsSuccess)
                 {
-                    var verifyService = new AuthVerificationService(db, sessionHelper);
-                    // Thực thi đồng bộ an toàn bên trong bộ lọc của MVC 5
-                    var verifyResult =
-                        verifyService.VerifyActiveSessionAsync(
-                        forceDbCheck: true,
-                        requireCompletedProfile: RequireCompletedProfile)
-                        .GetAwaiter().GetResult();
-
-                    if (!verifyResult.IsSuccess)
+                    if (verifyResult.VerifyStatus == SessionVerifyStatus.ProfileIncomplete)
                     {
-                        if (verifyResult.VerifyStatus == SessionVerifyStatus.ProfileIncomplete)
-                        {
-                            RedirectToCompleteProfile(filterContext);
-                            return;
-                        }
-
-                        HandleUnauthenticatedRequest(filterContext, verifyResult.Message);
+                        RedirectToCompleteProfile(filterContext);
                         return;
                     }
-
-                    currentSession = verifyResult.Data;
+                    HandleUnauthenticatedRequest(filterContext, verifyResult.Message);
+                    return;
                 }
-            }
-            else if (RequireCompletedProfile && currentSession.IsStudent && !currentSession.IsProfileCompleted)
-            {
-                // Nếu là GET request của học sinh mới đăng nhập Google chưa chọn Trường/Lớp
-                RedirectToCompleteProfile(filterContext);
-                return;
-            }
-
-            if (!shouldForceDbCheck && currentSession.IsAdmin && _allowedRoles.Contains(UserRole.Admin))
-            {
-                using (var db = new ItExamDbContext())
-                {
-                    if (!db.Users.Any(u => u.Id == currentSession.UserId && u.Role == UserRole.Admin &&
-                                          u.SchoolId == currentSession.SchoolId))
-                    {
-                        sessionHelper.ClearSession();
-                        HandleUnauthenticatedRequest(filterContext, "Phạm vi quản trị đã thay đổi. Vui lòng đăng nhập lại.");
-                        return;
-                    }
-                }
+                currentSession = verifyResult.Data;
             }
 
             // 4. Kiểm tra Phân quyền theo Vai trò (Admin, Teacher, Student)

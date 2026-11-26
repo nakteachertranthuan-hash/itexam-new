@@ -131,6 +131,13 @@ namespace itexam_v2.Controllers
             return result;
         }
 
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> DecideStudentLoginHelp(int requestId, bool endSession)
+        {
+            return Json(await new LoginDeviceGuardService(_db).DecideTeacherHelpAsync(requestId, _sessionHelper.GetCurrentSession(), endSession));
+        }
+
         /// <summary>
         /// API lấy danh sách trạng thái làm bài (Chưa làm / Đang làm / Đã nộp) của cả lớp cho một đề kiểm tra.
         /// </summary>

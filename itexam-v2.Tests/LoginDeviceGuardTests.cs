@@ -1,0 +1,325 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Web.Security;
+using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
+using itexam_v2.Helpers.Session;
+using itexam_v2.Models.Entities;
+using itexam_v2.Services.Auth;
+using NUnit.Framework;
+
+namespace itexam_v2.Tests
+{
+    [TestFixture]
+    public class LoginDeviceGuardTests
+    {
+        private static readonly DateTime Now = new DateTime(2026, 11, 26, 8, 0, 0, DateTimeKind.Utc);
+        private static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(20);
+
+        [TestCase(null)]
+        [TestCase(-12)]
+        public void LostHeartbeatDoesNotReleaseSessionOrRotateStamp(int? lastSeenMinutes)
+        {
+            var user = ActiveStudent();
+            user.LastSeenAt = lastSeenMinutes.HasValue ? Now.AddMinutes(lastSeenMinutes.Value) : (DateTime?)null;
+            var stamp = user.SecurityStamp;
+
+            Assert.That(LoginDeviceGuardService.HasValidSession(user, Now, IdleTimeout), Is.True);
+            Assert.That(user.SecurityStamp, Is.EqualTo(stamp));
+        }
+
+        [Test]
+        public void SleepingTabCanResumeReceivingPendingAlertsWithoutExtendingIdleValidity()
+        {
+            var user = ActiveStudent();
+            user.LastSeenAt = Now.AddMinutes(-17);
+            var owner = SessionFor(user);
+            var waiting = NewRequest(user);
+
+            Assert.That(LoginDeviceGuardService.RecordPresence(user, owner, Now, IdleTimeout), Is.True);
+            Assert.That(LoginDeviceGuardService.IsCurrent(waiting, user, Now, LoginTransferStatus.Pending), Is.True);
+            Assert.That(waiting.Status, Is.EqualTo(LoginTransferStatus.Pending));
+            Assert.That(LoginDeviceGuardService.TryConsume(waiting, user, Now), Is.False);
+            Assert.That(user.LastSeenAt, Is.EqualTo(Now));
+            Assert.That(user.ActiveSessionLastActivityAt, Is.EqualTo(Now.AddMinutes(-10)));
+            Assert.That(LoginDeviceGuardService.RecordPresence(user, owner, Now.AddMinutes(10), IdleTimeout), Is.False);
+        }
+
+        [Test]
+        public void IdleExpiryInvalidatesOwnerEvenWithRecentPresenceAndAllowsNewLogin()
+        {
+            var user = ActiveStudent();
+            var old = SessionFor(user);
+            user.ActiveSessionLastActivityAt = Now - IdleTimeout;
+            user.LastSeenAt = Now.AddSeconds(-2);
+
+            Assert.That(LoginDeviceGuardService.HasValidSession(user, Now, IdleTimeout), Is.False);
+            Assert.That(LoginDeviceGuardService.MatchesSession(user, old, Now, IdleTimeout), Is.False);
+            LoginDeviceGuardService.StartSession(user, Now);
+            Assert.That(LoginDeviceGuardService.MatchesSession(user, old, Now, IdleTimeout), Is.False);
+            Assert.That(LoginDeviceGuardService.MatchesSession(user, SessionFor(user), Now, IdleTimeout), Is.True);
+        }
+
+        [Test]
+        public void PasswordResetRevokesTheOldSessionAndDoesNotBlockFreshLogin()
+        {
+            var user = ActiveStudent();
+            user.UserLogins.Add(new UserLogin { Provider = AuthProviderType.Google });
+            var revoked = SessionFor(user);
+            var token = new PasswordResetToken();
+
+            Assert.That(PasswordResetRules.ApplyPasswordReset(user, token, "Strong@123", "Strong@123", Now).IsSuccess, Is.True);
+            Assert.That(user.ActiveSessionLastActivityAt, Is.EqualTo(Now.AddMinutes(-10)));
+            Assert.That(LoginDeviceGuardService.HasValidSession(user, Now, IdleTimeout), Is.False);
+            Assert.That(LoginDeviceGuardService.MatchesSession(user, revoked, Now, IdleTimeout), Is.False);
+            LoginDeviceGuardService.StartSession(user, Now);
+            Assert.That(LoginDeviceGuardService.MatchesSession(user, SessionFor(user), Now, IdleTimeout), Is.True);
+        }
+
+        [Test]
+        public void ExplicitLogoutReleasesLockAndOldStampCannotReceiveAlerts()
+        {
+            var user = ActiveStudent();
+            var old = SessionFor(user);
+            LoginDeviceGuardService.EndSession(user);
+
+            Assert.That(user.LastSeenAt, Is.Null);
+            Assert.That(LoginDeviceGuardService.HasValidSession(user, Now, IdleTimeout), Is.False);
+            LoginDeviceGuardService.StartSession(user, Now);
+            Assert.That(LoginDeviceGuardService.RecordPresence(user, old, Now.AddSeconds(1), IdleTimeout), Is.False);
+            Assert.That(user.LastSeenAt, Is.EqualTo(Now));
+        }
+
+        [Test]
+        public void NewAttemptSupersedesOldOneAndTheWinnerCanBeConsumedOnlyOnce()
+        {
+            var user = ActiveStudent();
+            var owner = SessionFor(user);
+            var first = NewRequest(user);
+            var latest = NewRequest(user);
+
+            Assert.That(LoginDeviceGuardService.HasReservedTransfer(new[] { first }, user, Now), Is.False);
+            LoginDeviceGuardService.Supersede(first, Now);
+            Assert.That(LoginDeviceGuardService.TryDecide(first, user, Now, true, owner.UserId), Is.False);
+            Assert.That(LoginDeviceGuardService.TryConsume(first, user, Now), Is.False);
+            Assert.That(LoginDeviceGuardService.TryDecide(latest, user, Now, true, owner.UserId), Is.True);
+            Assert.That(LoginDeviceGuardService.HasReservedTransfer(new[] { latest }, user, Now), Is.True);
+            Assert.That(LoginDeviceGuardService.TryDecide(latest, user, Now, true, owner.UserId), Is.False);
+            Assert.That(LoginDeviceGuardService.MatchesSession(user, owner, Now, IdleTimeout), Is.True);
+            Assert.That(LoginDeviceGuardService.TryConsume(latest, user, Now), Is.True);
+            Assert.That(LoginDeviceGuardService.TryConsume(latest, user, Now), Is.False);
+            Assert.That(LoginDeviceGuardService.HasReservedTransfer(new[] { latest }, user, Now), Is.False);
+            Assert.That(LoginDeviceGuardService.MatchesSession(user, owner, Now, IdleTimeout), Is.False);
+        }
+
+        [Test]
+        public void DeniedAndExpiredRequestsCannotAuthorizeTransfer()
+        {
+            var user = ActiveStudent();
+            var denied = NewRequest(user);
+            var expired = NewRequest(user);
+            expired.ExpiresAt = Now;
+
+            Assert.That(LoginDeviceGuardService.TryDecide(denied, user, Now, false, user.Id), Is.True);
+            Assert.That(LoginDeviceGuardService.TryConsume(denied, user, Now), Is.False);
+            Assert.That(LoginDeviceGuardService.TryDecide(expired, user, Now, true, user.Id), Is.False);
+            Assert.That(LoginDeviceGuardService.TryDecide(null, user, Now, true, user.Id), Is.False);
+        }
+
+        [Test]
+        public void VerifiedEmailCodeApprovesOnlyTheRequestWhereItWasSent()
+        {
+            var user = ActiveStudent();
+            var owner = SessionFor(user);
+            var first = NewRequest(user);
+            var second = NewRequest(user);
+            SetCode(first, "browser-a", "052471");
+            SetCode(second, "browser-b", "047690");
+
+            Assert.That(LoginDeviceGuardService.EvaluateCode(second, user, "browser-b", "052471", Now, 0).IsSuccess, Is.False);
+            Assert.That(LoginDeviceGuardService.EvaluateCode(first, user, "browser-b", "052471", Now, 1).IsSuccess, Is.False);
+            Assert.That(LoginDeviceGuardService.EvaluateCode(first, user, "browser-a", "052471", Now, 2).IsSuccess, Is.True);
+            Assert.That(LoginDeviceGuardService.TryConsume(second, user, Now), Is.False);
+            Assert.That(LoginDeviceGuardService.TryConsume(first, user, Now), Is.True);
+            Assert.That(LoginDeviceGuardService.RecordPresence(user, owner, Now, IdleTimeout), Is.False);
+        }
+
+        [Test]
+        public void VerificationCodeHasAnAttemptLimitAndRequiresAnIssuedUnexpiredCode()
+        {
+            var user = ActiveStudent();
+            var waiting = NewRequest(user);
+            Assert.That(LoginDeviceGuardService.EvaluateCode(waiting, user, "browser", "123456", Now, 0).IsSuccess, Is.False);
+            SetCode(waiting, "browser", "123456");
+            waiting.CodeSentAt = Now.AddMinutes(-10);
+            Assert.That(LoginDeviceGuardService.EvaluateCode(waiting, user, "browser", "123456", Now, 0).IsSuccess, Is.False);
+            SetCode(waiting, "browser", "123456");
+            for (var i = 0; i < PasswordResetRules.MaxFailedAttempts; i++)
+                Assert.That(LoginDeviceGuardService.EvaluateCode(waiting, user, "browser", "111111", Now, waiting.CodeFailedAttempts).IsSuccess, Is.False);
+            Assert.That(LoginDeviceGuardService.EvaluateCode(waiting, user, "browser", "123456", Now, waiting.CodeFailedAttempts).IsSuccess, Is.False);
+            Assert.That(waiting.Status, Is.EqualTo(LoginTransferStatus.Pending));
+        }
+
+        [Test]
+        public void SupersededRequestsCountTowardTheSameUsersOtpCooldownAndAttemptBudget()
+        {
+            var user = ActiveStudent();
+            var old = NewRequest(user);
+            old.CodeSentAt = Now.AddSeconds(-30);
+            old.CodeFailedAttempts = PasswordResetRules.MaxFailedAttempts;
+            LoginDeviceGuardService.Supersede(old, Now);
+            var next = NewRequest(user);
+            var other = new LoginTransferRequest { UserId = user.Id + 1, CodeSentAt = Now, CodeFailedAttempts = 5 };
+            var requests = new[] { old, next, other }.AsQueryable();
+            var recent = LoginDeviceGuardService.RecentCodeRequests(requests, user.Id, Now).ToList();
+            Assert.That(recent, Is.EqualTo(new[] { old }));
+            Assert.That(PasswordResetRules.IsWithinResendCooldown(recent.Select(r => r.CodeSentAt).Max(), Now, out _), Is.True);
+            SetCode(next, "next", "123456");
+            Assert.That(LoginDeviceGuardService.EvaluateCode(next, user, "next", "123456", Now,
+                recent.Sum(r => r.CodeFailedAttempts)).IsSuccess, Is.False);
+            Assert.That(LoginDeviceGuardService.RecentCodeRequests(requests, user.Id, Now.AddMinutes(10)), Is.Empty);
+        }
+
+        [TestCase(UserRole.Admin, 5, true, UserRole.Student, false)]
+        [TestCase(UserRole.Admin, null, true, UserRole.Student, false)]
+        [TestCase(UserRole.Teacher, 5, false, UserRole.Student, false)]
+        [TestCase(UserRole.Teacher, 8, true, UserRole.Student, false)]
+        [TestCase(UserRole.Teacher, null, true, UserRole.Student, false)]
+        [TestCase(UserRole.Teacher, 5, true, UserRole.Teacher, false)]
+        [TestCase(UserRole.Teacher, 5, true, UserRole.Admin, false)]
+        [TestCase(UserRole.Teacher, 5, true, UserRole.Student, true)]
+        public void EndingASessionIsRestrictedToAssignedSameSchoolTeachers(UserRole role, int? schoolId,
+            bool assigned, UserRole targetRole, bool allowed)
+        {
+            var user = ActiveStudent();
+            user.Role = targetRole;
+            var actor = new UserSessionModel { Role = role, SchoolId = schoolId };
+            Assert.That(LoginDeviceGuardService.CanTeacherEndSession(user, actor, assigned), Is.EqualTo(allowed));
+        }
+
+        [Test]
+        public void TeacherEndsOldSessionAndDeniesAllWaitingBrowsersBeforeFreshSignIn()
+        {
+            var user = ActiveStudent();
+            var old = SessionFor(user);
+            var pending = NewRequest(user);
+            var approved = NewRequest(user);
+            approved.Status = LoginTransferStatus.Approved;
+
+            LoginDeviceGuardService.EndStudentSession(user, new[] { pending, approved }, Now, 29);
+
+            Assert.That(LoginDeviceGuardService.HasValidSession(user, Now, IdleTimeout), Is.False);
+            Assert.That(pending.Status, Is.EqualTo(LoginTransferStatus.Denied));
+            Assert.That(approved.Status, Is.EqualTo(LoginTransferStatus.Denied));
+            Assert.That(pending.DecidedByUserId, Is.EqualTo(29));
+            Assert.That(LoginDeviceGuardService.TryConsume(approved, user, Now), Is.False);
+            LoginDeviceGuardService.StartSession(user, Now);
+            Assert.That(LoginDeviceGuardService.TryConsume(pending, user, Now), Is.False);
+            Assert.That(LoginDeviceGuardService.MatchesSession(user, old, Now, IdleTimeout), Is.False);
+        }
+
+        [Test]
+        public void HelpRetryDoesNotDuplicateNotificationAndTeacherDenialDoesNotEndOwnerSession()
+        {
+            var user = ActiveStudent();
+            var owner = SessionFor(user);
+            var request = NewRequest(user);
+            Assert.That(LoginDeviceGuardService.IsOpenTeacherHelp(request, user, Now), Is.False);
+
+            LoginDeviceGuardService.RequestTeacherHelp(request, Now);
+            LoginDeviceGuardService.RequestTeacherHelp(request, Now.AddSeconds(1));
+            Assert.That(request.TeacherHelpRequestedAt, Is.EqualTo(Now));
+            Assert.That(LoginDeviceGuardService.IsOpenTeacherHelp(request, user, Now), Is.True);
+            Assert.That(LoginDeviceGuardService.TryConsume(request, user, Now), Is.False);
+            Assert.That(LoginDeviceGuardService.MatchesSession(user, owner, Now, IdleTimeout), Is.True);
+
+            LoginDeviceGuardService.DenyTeacherHelp(request, Now, 28);
+            Assert.That(request.TeacherHelpDeniedByUserId, Is.EqualTo(28));
+            Assert.That(LoginDeviceGuardService.IsOpenTeacherHelp(request, user, Now), Is.False);
+            Assert.That(request.Status, Is.EqualTo(LoginTransferStatus.Pending));
+            Assert.That(LoginDeviceGuardService.TryConsume(request, user, Now), Is.False);
+            Assert.That(LoginDeviceGuardService.MatchesSession(user, owner, Now, IdleTimeout), Is.True);
+        }
+
+        [Test]
+        public async Task SignalRUsesOnlyTheCurrentStampGroupAndDoesNotExtendValidity()
+        {
+            var user = ActiveStudent();
+            var oldSession = SessionFor(user);
+            user.Username = "hsA";
+            var oldGroup = LoginAlertTicket.AuthorizedGroup(user, oldSession, user.Username, Now);
+            Assert.That(oldGroup, Does.StartWith("u:42:"));
+            Assert.That(LoginAlertTicket.AuthorizedGroup(user, oldSession, "another-user", Now), Is.Null);
+            Assert.That(LoginAlertTicket.AuthorizedGroup(user, oldSession, user.Username, Now.AddMinutes(10)), Is.Null);
+
+            LoginDeviceGuardService.StartSession(user, Now);
+            Assert.That(LoginAlertTicket.AuthorizedGroup(user, oldSession, user.Username, Now), Is.Null);
+            var targets = new List<string>();
+            Func<string, Task> send = group => { targets.Add(group); return Task.CompletedTask; };
+            await SignalRLoginAlertNotifier.PublishForCurrentSessionAsync(user, Now.AddMinutes(1), send);
+            await SignalRLoginAlertNotifier.PublishForCurrentSessionAsync(user, Now.AddMinutes(20), send);
+            Assert.That(targets, Is.EqualTo(new[] { LoginAlertTicket.AuthorizedGroup(user, SessionFor(user), user.Username, Now) }));
+            Assert.That(targets, Does.Not.Contain(oldGroup));
+            Assert.That(user.ActiveSessionLastActivityAt, Is.EqualTo(Now));
+        }
+
+        [Test]
+        public void VerifiedActivityRenewsFormsCookieBeforeItCanExpireAheadOfTheServerSession()
+        {
+            var now = Now.ToLocalTime();
+            var healthy = new FormsAuthenticationTicket(1, "student", now, now.AddMinutes(30), false, "");
+            var expiring = new FormsAuthenticationTicket(1, "student", now.AddMinutes(-11), now.AddMinutes(19), false, "");
+            var expired = new FormsAuthenticationTicket(1, "student", now.AddMinutes(-31), now.AddMinutes(-1), false, "");
+
+            Assert.That(SessionHelper.NeedsAuthCookieRenewal(healthy, "student", now, IdleTimeout), Is.False);
+            Assert.That(SessionHelper.NeedsAuthCookieRenewal(expiring, "student", now, IdleTimeout), Is.True);
+            Assert.That(SessionHelper.NeedsAuthCookieRenewal(expired, "student", now, IdleTimeout), Is.True);
+            Assert.That(SessionHelper.NeedsAuthCookieRenewal(null, "student", now, IdleTimeout), Is.True);
+            Assert.That(SessionHelper.NeedsAuthCookieRenewal(healthy, "other-student", now, IdleTimeout), Is.True);
+        }
+
+        [Test]
+        public void ConnectionTicketsRejectTamperingAndExpire()
+        {
+            var now = DateTime.UtcNow;
+            var original = SessionFor(ActiveStudent());
+            var ticket = LoginAlertTicket.Issue(original);
+            Assert.That(LoginAlertTicket.TryRead(ticket, now, out var parsed), Is.True);
+            Assert.That(parsed.SecurityStamp, Is.EqualTo(original.SecurityStamp));
+            Assert.That(LoginAlertTicket.TryRead(ticket, now.AddMinutes(3), out _), Is.False);
+            Assert.That(LoginAlertTicket.TryRead("not-a-ticket", now, out _), Is.False);
+        }
+
+        [Test]
+        public void RecoveryMasksTheLinkedEmailBeforeRenderingOnTheNewDevice()
+        {
+            Assert.That(LoginDeviceGuardService.MaskEmail("student@example.test"), Is.EqualTo("s***@example.test"));
+            Assert.That(LoginDeviceGuardService.MaskEmail(null), Is.Null);
+        }
+
+        private static AppUser ActiveStudent()
+        {
+            var user = new AppUser { Id = 42, Role = UserRole.Student, SchoolId = 5, ClassId = 6 };
+            LoginDeviceGuardService.StartSession(user, Now.AddMinutes(-10));
+            return user;
+        }
+
+        private static UserSessionModel SessionFor(AppUser user)
+        {
+            return new UserSessionModel { UserId = user.Id, Role = user.Role, SecurityStamp = user.SecurityStamp };
+        }
+
+        private static LoginTransferRequest NewRequest(AppUser user)
+        {
+            return new LoginTransferRequest { UserId = user.Id, ExpectedStamp = user.SecurityStamp, ExpiresAt = Now.AddMinutes(5) };
+        }
+
+        private static void SetCode(LoginTransferRequest request, string token, string code)
+        {
+            request.CodeHash = LoginDeviceGuardService.HashCode(token, code);
+            request.CodeSentAt = Now;
+        }
+    }
+}

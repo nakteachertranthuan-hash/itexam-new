@@ -201,7 +201,7 @@
                                         <span class="flag-icon me-1">⚑</span>
                                         <span class="flag-label">@(q.IsFlagged ? "Đã đánh dấu xem lại" : "Đánh dấu xem lại")</span>
                                     </button>
-                                    @if (!isPreviewMode)
+                                    @if (!Model.IsPreviewMode)
                                     {
                                         <button type="button"
                                                 class="btn btn-sm btn-outline-danger btn-report-issue"
