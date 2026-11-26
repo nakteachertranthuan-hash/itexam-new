@@ -243,9 +243,12 @@
                             reader.readAsDataURL(blob);
                         })
                         .catch(function () {
-                            // Không cho lưu đè: khung trống lúc này sẽ thay mất sơ đồ đã lưu nếu tự động lưu.
+                            // Không mở khung trống: bản vẽ mới sẽ không lưu được và học sinh dễ mất công vẽ.
                             state.loadFailed = true;
-                            loadEmpty();
+                            const $notice = $('<div class="alert alert-danger m-3"></div>').text(loadFailedMessage);
+                            $notice.append(' ', $('<button type="button" class="btn btn-sm btn-danger ms-2">Tải lại trang</button>')
+                                .on('click', function () { window.location.reload(); }));
+                            $(frame).replaceWith($notice);
                             setStatus(loadFailedMessage, 'text-danger');
                         });
                 } else if (msg.event === 'autosave') {
