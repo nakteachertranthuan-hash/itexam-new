@@ -419,8 +419,8 @@
                 $('#lesson-quiz-pass-score').val(raw.QuizPassScore || 6.5);
                 $('#editor-form-title').text('Chỉnh sửa Bài học #' + raw.Id);
 
-                $('#lesson-title').val(raw.Title || '');
-                $('#lesson-summary').val(raw.Summary || '');
+                EditorHelper.setContent('lesson-title', escapeAttr(raw.Title || ''));
+                EditorHelper.setContent('lesson-summary', escapeAttr(raw.Summary || ''));
                 EditorHelper.setContent('lesson-content-html', raw.ContentHtml || '');
 
                 quizItems = Array.isArray(raw.QuizQuestions) ? raw.QuizQuestions : [];
