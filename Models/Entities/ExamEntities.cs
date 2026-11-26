@@ -167,6 +167,7 @@ namespace itexam_v2.Models.Entities
         public string StudentAnswerJson { get; set; }
 
         public bool IsCorrect { get; set; }
+        public bool IsFlagged { get; set; } = false;
         public decimal EarnedScore { get; set; }
         public decimal? MaxScoreAtStart { get; set; }
         public DateTime UpdatedAt { get; set; } = DateTime.Now;

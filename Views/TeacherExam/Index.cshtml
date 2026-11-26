@@ -1854,13 +1854,15 @@
                 $tdToggle.append($switchWrap);
                 $tr.append($tdToggle);
 
-                // Cột 5: Nút Sửa đề & Câu hỏi (Nạp toàn bộ đề sang Tab 2)
-                const $tdActions = $('<td class="text-end"></td>');
+                // Cột 5: Nút Xem thử & Sửa đề
+                const $tdActions = $('<td class="text-end text-nowrap"></td>');
+                const $btnPreviewExam = $('<a target="_blank" class="btn btn-sm btn-outline-info me-1"><span class="iconify me-1" data-icon="bi:eye"></span>Xem thử</a>')
+                    .attr('href', '@Url.Action("PreviewExam", "TeacherExam")?id=' + encodeURIComponent(ex.Id));
                 const $btnEditExam = $('<button type="button" class="btn btn-sm btn-outline-primary"><span class="iconify me-1" data-icon="bi:pencil-square"></span>Sửa đề</button>')
                     .on('click', function () {
                         loadExamIntoBuilderForEdit(ex.Id);
                     });
-                $tdActions.append($btnEditExam);
+                $tdActions.append($btnPreviewExam, $btnEditExam);
                 $tr.append($tdActions);
 
                 $tbody.append($tr);

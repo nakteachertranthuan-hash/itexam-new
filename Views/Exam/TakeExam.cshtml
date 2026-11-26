@@ -1,7 +1,7 @@
 ﻿@model itexam_v2.Models.Exams.ExamPaperViewModel
 @using Newtonsoft.Json
 @{
-    ViewBag.Title = "Làm bài: " + Model.ExamTitle;
+    ViewBag.Title = (Model.IsPreviewMode ? "[Xem thử] " : "Làm bài: ") + Model.ExamTitle;
 }
 
 <style>
@@ -45,6 +45,42 @@
             color: #842029;
             border-color: #842029;
         }
+
+        .palette-btn.is-flagged {
+            box-shadow: 0 0 0 2px #f59e0b;
+            border-color: #d97706 !important;
+            position: relative;
+        }
+
+        .palette-btn.is-flagged::after {
+            content: "⚑";
+            position: absolute;
+            top: -6px;
+            right: -4px;
+            font-size: 0.72rem;
+            line-height: 1;
+            background: #f59e0b;
+            color: #fff;
+            border-radius: 999px;
+            padding: 2px 4px;
+        }
+
+    .btn-flag-question.is-flagged {
+        background-color: #f59e0b;
+        border-color: #d97706;
+        color: #ffffff;
+    }
+
+    .question-card.is-flagged-card {
+        border-left: 4px solid #f59e0b !important;
+    }
+
+    .preview-grade-result {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        font-size: 0.9rem;
+    }
 
     .blank-dropzone {
         display: inline-flex;
@@ -95,6 +131,30 @@
             @Html.AntiForgeryToken()
         }
 
+        @if (Model.IsPreviewMode)
+        {
+            <div class="alert alert-warning border-warning shadow-sm d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4" role="alert">
+                <div>
+                    <span class="badge bg-warning text-dark me-2">CHẾ ĐỘ XEM THỬ GIÁO VIÊN</span>
+                    <span class="badge @(Model.PreviewIsPublished ? "bg-success" : "bg-secondary") me-2">
+                        @(Model.PreviewIsPublished ? "Đang công bố" : "Đề nháp chưa công bố")
+                    </span>
+                    <span class="small">
+                        Bạn đang xem đề theo đúng góc nhìn học sinh. Mọi thao tác chỉ chạy thử, <strong>không tạo lượt thi thật</strong> và không lưu vào cơ sở dữ liệu.
+                    </span>
+                </div>
+                <div class="d-flex gap-2">
+                    <a href="@Url.Action("PreviewExam", "TeacherExam", new { id = Model.ExamId })" class="btn btn-sm btn-outline-dark">
+                        <span class="iconify me-1" data-icon="bi:shuffle"></span>Làm mới đề trộn
+                    </a>
+                    <a href="@Url.Action("Index", "TeacherExam")" class="btn btn-sm btn-dark">
+                        <span class="iconify me-1" data-icon="bi:arrow-left"></span>Quay lại quản lý đề
+                    </a>
+                </div>
+            </div>
+            <div id="preview-summary-banner" class="alert alert-info d-none mb-4"></div>
+        }
+
         <div class="row g-4">
             <!-- Cột trái: Danh sách câu hỏi đa hình -->
             <div class="col-lg-9">
@@ -102,12 +162,19 @@
                     <div class="card-body d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <div>
                             <h4 class="fw-bold mb-1 text-blue-to-green d-flex">@Model.ExamTitle</h4>
-                            <span class="badge bg-primary">Lượt thi thứ @Model.AttemptNumber</span>
+                            @if (Model.IsPreviewMode)
+                            {
+                                <span class="badge bg-warning text-dark">Xem thử trước khi công bố</span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-primary">Lượt thi thứ @Model.AttemptNumber</span>
+                            }
                             <span class="text-muted small ms-2">Tổng số: @Model.Questions.Count câu hỏi</span>
                         </div>
                         <div id="autosave-indicator" role="status" class="text-muted small d-flex align-items-center gap-1">
                             <span class="iconify" data-icon="bi:cloud"></span>
-                            <span>Tự động lưu nháp</span>
+                            <span>@(Model.IsPreviewMode ? "Chế độ xem thử (không lưu DB)" : "Tự động lưu nháp")</span>
                         </div>
                     </div>
                 </div>
@@ -115,17 +182,27 @@
                 <div id="questions-container">
                     @foreach (var q in Model.Questions)
                     {
-                        <div class="card shadow-sm border-0 mb-4 question-card"
+                        <div class="card shadow-sm border-0 mb-4 question-card @(q.IsFlagged ? "is-flagged-card" : "")"
                              id="question-card-@q.QuestionId"
                              data-question-id="@q.QuestionId"
                              data-question-type="@((int)q.QuestionType)"
                              data-answer-version="@q.SavedAnswerVersion"
+                             data-flagged="@(q.IsFlagged ? "true" : "false")"
                              data-display-order="@q.DisplayOrder">
-                            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
                                 <span class="fw-bold text-primary">
                                     Câu @q.DisplayOrder
                                 </span>
-                                <span class="badge bg-light text-dark border">@(q.MaxScore.HasValue ? q.MaxScore + " điểm" : "Điểm tối đa: —")</span>
+                                <div class="d-flex align-items-center gap-2">
+                                    <button type="button"
+                                            class="btn btn-sm btn-outline-warning btn-flag-question @(q.IsFlagged ? "is-flagged" : "")"
+                                            data-question-id="@q.QuestionId"
+                                            aria-pressed="@(q.IsFlagged ? "true" : "false")">
+                                        <span class="flag-icon me-1">⚑</span>
+                                        <span class="flag-label">@(q.IsFlagged ? "Đã đánh dấu xem lại" : "Đánh dấu xem lại")</span>
+                                    </button>
+                                    <span class="badge bg-light text-dark border">@(q.MaxScore.HasValue ? q.MaxScore + " điểm" : "Điểm tối đa: —")</span>
+                                </div>
                             </div>
                             <div class="card-body">
                                 <!-- Nội dung câu dẫn HTML do giáo viên biên soạn -->
@@ -135,6 +212,9 @@
 
                                 <!-- Vùng hiển thị phương án tương tác theo từng QuestionType -->
                                 <div class="question-interactive-area" id="interactive-@q.QuestionId"></div>
+
+                                <!-- Kết quả chấm thử (chỉ dùng ở chế độ xem thử giáo viên) -->
+                                <div class="preview-grade-result d-none" id="preview-grade-@q.QuestionId"></div>
 
                                 <!-- Lưu trữ JSON an toàn để script khởi tạo giao diện -->
                                 <script type="application/json" id="options-json-@q.QuestionId">
@@ -154,7 +234,7 @@
                 <div class="card shadow-sm border-0 exam-sticky-sidebar">
                     <div class="card-body">
                         <div class="text-center p-3 bg-light rounded-3 mb-3">
-                            <div class="text-muted small mb-1">THỜI GIAN CÒN LẠI</div>
+                            <div class="text-muted small mb-1">@(Model.IsPreviewMode ? "THỜI LƯỢNG ĐỀ THI" : "THỜI GIAN CÒN LẠI")</div>
                             <div id="countdown-timer" class="display-6 fw-bold text-danger">00:00</div>
                         </div>
 
@@ -163,29 +243,49 @@
                                 <span>Danh sách câu hỏi</span>
                                 <span id="answered-counter">0/@Model.Questions.Count đã làm</span>
                             </div>
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <span class="small text-warning fw-semibold" id="flagged-counter">⚑ 0 câu cần xem lại</span>
+                                <button type="button" id="btn-filter-flagged" class="btn btn-outline-warning btn-sm py-0 px-2" style="font-size: 0.78rem;">
+                                    Chỉ xem câu gắn cờ
+                                </button>
+                            </div>
                             <div class="d-flex flex-wrap gap-2" id="question-palette">
                                 @foreach (var q in Model.Questions)
                                 {
                                     <button type="button"
-                                            class="btn btn-outline-secondary palette-btn"
+                                            class="btn btn-outline-secondary palette-btn @(q.IsFlagged ? "is-flagged" : "")"
                                             id="palette-btn-@q.QuestionId"
                                             onclick="scrollToQuestion(@q.QuestionId)">
                                         @q.DisplayOrder<span class="palette-save-symbol ms-1" aria-hidden="true"></span>
                                     </button>
                                 }
                             </div>
-                            <div class="small text-muted mt-2">✓ Đã lưu · … Chờ lưu · ! Chưa lưu được</div>
+                            <div class="small text-muted mt-2">
+                                @(Model.IsPreviewMode ? "⚑ Đánh dấu xem lại" : "✓ Đã lưu · … Chờ lưu · ! Chưa lưu được · ⚑ Xem lại")
+                            </div>
                             <button type="button" id="retry-unsaved" class="btn btn-sm btn-outline-primary mt-2" hidden>
                                 Thử lưu lại
                             </button>
                         </div>
 
-                        <button type="button"
-                                id="btn-submit-exam"
-                                class="btn btn-success w-100 py-2 fw-bold d-flex align-items-center justify-content-center gap-2">
-                            <span class="iconify" data-icon="bi:send"></span>
-                            <span>Nộp bài kiểm tra</span>
-                        </button>
+                        @if (Model.IsPreviewMode)
+                        {
+                            <button type="button"
+                                    id="btn-grade-preview"
+                                    class="btn btn-primary w-100 py-2 fw-bold d-flex align-items-center justify-content-center gap-2">
+                                <span class="iconify" data-icon="bi:check2-circle"></span>
+                                <span>Chấm thử đáp án (không lưu)</span>
+                            </button>
+                        }
+                        else
+                        {
+                            <button type="button"
+                                    id="btn-submit-exam"
+                                    class="btn btn-success w-100 py-2 fw-bold d-flex align-items-center justify-content-center gap-2">
+                                <span class="iconify" data-icon="bi:send"></span>
+                                <span>Nộp bài kiểm tra</span>
+                            </button>
+                        }
                     </div>
                 </div>
             </div>
@@ -197,12 +297,17 @@
     <script>
     (function ($) {
         const attemptId = @Model.AttemptId;
+        const examId = @Model.ExamId;
+        const isPreviewMode = @(Model.IsPreviewMode ? "true" : "false");
         const draftKey = 'itexam:exam-draft:@Model.StudentId:@Model.AttemptId';
+        const flagStorageKey = 'itexam:exam-flags:@Model.StudentId:@Model.AttemptId';
         let isSubmitting = false;
         let timeoutTriggered = false;
         let lastSavedAt = null;
         let storageAvailable = true;
         let selectedWordForClickFill = null;
+        let filterFlaggedOnly = false;
+        const flaggedQuestions = new Set();
 
         // Ánh xạ hằng số QuestionType từ AppEnums.cs
         const QuestionType = {
@@ -623,6 +728,12 @@
         function renderCloudPractice(qId, optionsData, savedAns, $container) {
             const appType = parseInt(optionsData.appType, 10);
             const isDrawIo = appType === 4;
+            if (isPreviewMode) {
+                $container.append($('<div class="alert alert-warning small mb-0"></div>').text(
+                    'Câu thực hành (' + (PracticeAppLabels[appType] || 'Cloud') +
+                    '): ở chế độ xem thử giáo viên, hệ thống không tạo tệp Google Drive / bản chụp thật. Học sinh sẽ mở vùng làm bài và nộp sản phẩm trực tiếp tại đây.'));
+                return;
+            }
             const $status = $('<div class="small mt-2" role="status"></div>');
             const $frameBox = $('<div class="mt-3"></div>');
             const $open = $('<button type="button" class="btn btn-outline-primary btn-sm"></button>')
@@ -746,6 +857,10 @@
             if (isSubmitting) return;
             const jsonString = JSON.stringify(answerObj);
             studentAnswersMap[questionId] = jsonString;
+            if (isPreviewMode) {
+                updatePaletteProgress();
+                return;
+            }
             cancelRetry(questionId);
             const entry = { json: jsonString, retries: 0, failed: false };
             writeDraft(questionId, entry);
@@ -884,6 +999,11 @@
                     .find('.palette-save-symbol').text(label.symbol);
             });
             $('#answered-counter').text(count + '/@Model.Questions.Count đã làm');
+            if (isPreviewMode) {
+                $('#autosave-indicator').text('Chế độ xem thử (không lưu DB)');
+                $('#retry-unsaved').prop('hidden', true);
+                return;
+            }
             const time = lastSavedAt && lastSavedAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
             const failedSave = Array.from(pendingAnswers.values()).find(function (entry) { return entry.failureMessage; });
             const message = pendingAnswers.size
@@ -896,9 +1016,123 @@
         }
 
         // =====================================================================
+        // 2B. ĐÁNH DẤU CÂU CẦN XEM LẠI (FLAGGING)
+        // =====================================================================
+        function initFlags() {
+            $('.question-card').each(function () {
+                const qId = parseInt($(this).data('question-id'), 10);
+                if (String($(this).attr('data-flagged')) === 'true') {
+                    flaggedQuestions.add(qId);
+                }
+            });
+            if (!isPreviewMode) {
+                try {
+                    const raw = localStorage.getItem(flagStorageKey);
+                    if (raw) {
+                        const saved = JSON.parse(raw);
+                        if (Array.isArray(saved) && flaggedQuestions.size === 0) {
+                            saved.forEach(function (id) {
+                                const parsed = parseInt(id, 10);
+                                if (!isNaN(parsed)) flaggedQuestions.add(parsed);
+                            });
+                        }
+                    }
+                } catch (e) { }
+            }
+            updateFlaggedUI();
+        }
+
+        function persistFlagsLocally() {
+            if (isPreviewMode) return;
+            try {
+                localStorage.setItem(flagStorageKey, JSON.stringify(Array.from(flaggedQuestions)));
+            } catch (e) { }
+        }
+
+        function updateFlaggedUI() {
+            $('.question-card').each(function () {
+                const $card = $(this);
+                const qId = parseInt($card.data('question-id'), 10);
+                const isFlagged = flaggedQuestions.has(qId);
+                $card.toggleClass('is-flagged-card', isFlagged);
+                $card.attr('data-flagged', isFlagged ? 'true' : 'false');
+                const $flagBtn = $card.find('.btn-flag-question');
+                $flagBtn.toggleClass('is-flagged', isFlagged)
+                    .attr('aria-pressed', isFlagged ? 'true' : 'false');
+                $flagBtn.find('.flag-label').text(isFlagged ? 'Đã đánh dấu xem lại' : 'Đánh dấu xem lại');
+                $('#palette-btn-' + qId).toggleClass('is-flagged', isFlagged);
+            });
+
+            const count = flaggedQuestions.size;
+            $('#flagged-counter').text('⚑ ' + count + ' câu cần xem lại');
+            const $filterBtn = $('#btn-filter-flagged');
+            $filterBtn.toggleClass('btn-warning text-dark', filterFlaggedOnly)
+                .toggleClass('btn-outline-warning', !filterFlaggedOnly)
+                .text(filterFlaggedOnly ? 'Hiện tất cả câu' : 'Chỉ xem câu gắn cờ');
+
+            applyFlagFilter();
+        }
+
+        function applyFlagFilter() {
+            if (!filterFlaggedOnly) {
+                $('.question-card').removeClass('d-none');
+                return;
+            }
+            $('.question-card').each(function () {
+                const qId = parseInt($(this).data('question-id'), 10);
+                $(this).toggleClass('d-none', !flaggedQuestions.has(qId));
+            });
+        }
+
+        function toggleFlagQuestion(qId) {
+            if (isSubmitting) return;
+            const nextState = !flaggedQuestions.has(qId);
+            if (nextState) flaggedQuestions.add(qId);
+            else flaggedQuestions.delete(qId);
+            persistFlagsLocally();
+            updateFlaggedUI();
+
+            if (isPreviewMode) return;
+
+            $.ajax({
+                url: '@Url.Action("ToggleFlagQuestion", "Exam")',
+                type: 'POST',
+                dataType: 'json',
+                timeout: 8000,
+                data: {
+                    __RequestVerificationToken: getAntiForgeryToken(),
+                    AttemptId: attemptId,
+                    QuestionId: qId,
+                    IsFlagged: nextState
+                }
+            });
+        }
+
+        function getFlaggedDisplayOrders() {
+            const orders = [];
+            $('.question-card').each(function () {
+                const qId = parseInt($(this).data('question-id'), 10);
+                if (flaggedQuestions.has(qId)) {
+                    orders.push({
+                        questionId: qId,
+                        order: parseInt($(this).data('display-order'), 10)
+                    });
+                }
+            });
+            orders.sort(function (a, b) { return a.order - b.order; });
+            return orders;
+        }
+
+        // =====================================================================
         // 3. ĐỒNG HỒ ĐẾM NGƯỢC & NỘP BÀI CHẤM ĐIỂM TỰ ĐỘNG
         // =====================================================================
         function startCountdown() {
+            if (isPreviewMode) {
+                const mins = Math.floor(@Model.RemainingSeconds / 60);
+                const secs = @Model.RemainingSeconds % 60;
+                $('#countdown-timer').text((mins < 10 ? '0' + mins : mins) + ':' + (secs < 10 ? '0' + secs : secs));
+                return;
+            }
             let lastTick = performance.now();
             let lastWall = Date.now();
             let endAt = lastTick + @Model.RemainingSeconds * 1000;
@@ -1017,7 +1251,89 @@
             });
         }
 
+        function gradePreviewNow() {
+            if (!isPreviewMode) return;
+            const $btn = $('#btn-grade-preview');
+            $btn.prop('disabled', true).text('Đang chấm thử...');
+
+            const answers = [];
+            $('.question-card').each(function () {
+                const qId = parseInt($(this).data('question-id'), 10);
+                answers.push({
+                    QuestionId: qId,
+                    StudentAnswerJson: studentAnswersMap[qId] || null
+                });
+            });
+
+            $.ajax({
+                url: '@Url.Action("GradePreview", "TeacherExam")',
+                type: 'POST',
+                dataType: 'json',
+                timeout: 15000,
+                data: {
+                    __RequestVerificationToken: getAntiForgeryToken(),
+                    ExamId: examId,
+                    Answers: answers
+                },
+                success: function (res) {
+                    $btn.prop('disabled', false).html('<span class="iconify" data-icon="bi:check2-circle"></span><span>Chấm thử đáp án (không lưu)</span>');
+                    if (!res || !res.IsSuccess || !res.Data) {
+                        Swal.fire({
+                            icon: 'error',
+                            text: (res && res.Message) ? res.Message : 'Không thể chấm thử đề.',
+                            confirmButtonText: 'Đóng'
+                        });
+                        return;
+                    }
+
+                    const data = res.Data;
+                    const $summary = $('#preview-summary-banner');
+                    let summaryText = 'Kết quả chấm thử (chỉ trong bộ nhớ, không lưu DB): ' +
+                        data.TotalScore + '/' + data.MaxPossibleScore + ' điểm · Đúng ' +
+                        data.CorrectCount + '/' + data.TotalQuestions + ' câu';
+                    if (data.ManualGradingCount > 0) {
+                        summaryText += ' (' + data.ManualGradingCount + ' câu thực hành chấm tay)';
+                    }
+                    $summary.removeClass('d-none').text(summaryText);
+
+                    (data.Details || []).forEach(function (item) {
+                        const $box = $('#preview-grade-' + item.QuestionId);
+                        $box.removeClass('d-none alert-success alert-danger alert-warning');
+                        if (item.RequiresManualGrading) {
+                            $box.addClass('alert-warning');
+                            $box.empty().append($('<strong></strong>').text('Câu thực hành — Giáo viên chấm tay (' + item.MaxScore + ' điểm).'));
+                        } else if (item.IsCorrect) {
+                            $box.addClass('alert-success');
+                            $box.empty().append($('<strong></strong>').text('✓ Đúng (' + item.EarnedScore + '/' + item.MaxScore + ' điểm)'));
+                        } else {
+                            $box.addClass('alert-danger');
+                            $box.empty().append($('<strong></strong>').text('✕ Chưa đúng (' + item.EarnedScore + '/' + item.MaxScore + ' điểm)'));
+                        }
+
+                        if (item.ExplanationHtml) {
+                            const $exp = $('<div class="mt-2 pt-2 border-top small"></div>').html(item.ExplanationHtml);
+                            $box.append($exp);
+                        }
+                    });
+
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                },
+                error: function () {
+                    $btn.prop('disabled', false).html('<span class="iconify" data-icon="bi:check2-circle"></span><span>Chấm thử đáp án (không lưu)</span>');
+                    Swal.fire({
+                        icon: 'error',
+                        text: 'Lỗi kết nối mạng khi chấm thử.',
+                        confirmButtonText: 'Đóng'
+                    });
+                }
+            });
+        }
+
         window.scrollToQuestion = function (qId) {
+            if (filterFlaggedOnly && !flaggedQuestions.has(qId)) {
+                filterFlaggedOnly = false;
+                updateFlaggedUI();
+            }
             const el = document.getElementById('question-card-' + qId);
             if (el) {
                 el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1028,24 +1344,66 @@
         // =====================================================================
         $(function () {
             initAllQuestions();
+            initFlags();
             startCountdown();
-            retryPendingAnswers();
-            window.addEventListener('online', retryPendingAnswers);
-            $('#retry-unsaved').on('click', retryPendingAnswers);
+            if (!isPreviewMode) {
+                retryPendingAnswers();
+                window.addEventListener('online', retryPendingAnswers);
+                $('#retry-unsaved').on('click', retryPendingAnswers);
+            }
+
+            $(document).on('click', '.btn-flag-question', function () {
+                const qId = parseInt($(this).data('question-id'), 10);
+                if (!isNaN(qId)) toggleFlagQuestion(qId);
+            });
+
+            $('#btn-filter-flagged').on('click', function () {
+                if (!filterFlaggedOnly && flaggedQuestions.size === 0) {
+                    Swal.fire({
+                        icon: 'info',
+                        text: 'Bạn chưa đánh dấu câu nào cần xem lại.',
+                        confirmButtonText: 'Đóng'
+                    });
+                    return;
+                }
+                filterFlaggedOnly = !filterFlaggedOnly;
+                updateFlaggedUI();
+            });
+
+            $('#btn-grade-preview').on('click', function () {
+                gradePreviewNow();
+            });
 
             $('#btn-submit-exam').on('click', function () {
                 const unansweredCount = @Model.Questions.Count - Object.values(studentAnswersMap).filter(hasAnswer).length;
+                const flaggedList = getFlaggedDisplayOrders();
+                const warnings = [];
+                if (unansweredCount > 0) {
+                    warnings.push('Còn ' + unansweredCount + ' câu chưa trả lời.');
+                }
+                if (flaggedList.length > 0) {
+                    const labels = flaggedList.map(function (f) { return 'Câu ' + f.order; }).join(', ');
+                    warnings.push('Bạn đang đánh dấu ' + flaggedList.length + ' câu cần xem lại: ' + labels + '.');
+                }
+                if (pendingAnswers.size > 0) {
+                    warnings.push('Còn ' + pendingAnswers.size + ' câu chưa lưu (sẽ được gửi cùng bài nộp nếu còn trong thời hạn).');
+                }
+                const confirmText = warnings.length > 0
+                    ? warnings.join(' ') + ' Bạn có chắc chắn muốn nộp bài không?'
+                    : 'Bạn đã hoàn thành tất cả câu hỏi. Xác nhận nộp bài kiểm tra?';
+
                 Swal.fire({
-                    icon: 'warning',
+                    icon: warnings.length > 0 ? 'warning' : 'question',
                     title: 'Xác nhận nộp bài',
-                    text: 'Còn ' + unansweredCount + ' câu chưa trả lời và ' + pendingAnswers.size +
-                        ' câu chưa lưu. Các câu chưa lưu sẽ được gửi cùng bài nộp nếu còn trong thời hạn cho phép. Bạn có muốn nộp bài?',
+                    text: confirmText,
                     showCancelButton: true,
-                    confirmButtonText: 'Nộp bài',
-                    cancelButtonText: 'Hủy'
+                    confirmButtonText: 'Vẫn nộp bài',
+                    cancelButtonText: flaggedList.length > 0 ? 'Quay lại xem câu gắn cờ' : 'Hủy'
                 }).then(function (result) {
                     if (result.isConfirmed) {
                         submitExamNow(false);
+                    } else if (flaggedList.length > 0) {
+                        scrollToQuestion(flaggedList[0].questionId);
                     }
                 });
             });

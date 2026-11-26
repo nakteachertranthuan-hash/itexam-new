@@ -21,6 +21,9 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<ExamPaperViewModel>> StartOrResumeAttemptAsync(int examId, string accessCode = null, bool resumeOnly = false);
         Task<model_Result<int>> GetRemainingTimeAsync(int attemptId, UserSessionModel student);
         Task<model_Result<string>> SaveSingleAnswerAsync(SaveAnswerInputModel input);
+        Task<model_Result<bool>> ToggleFlagQuestionAsync(ToggleFlagQuestionInputModel input);
+        Task<model_Result<ExamPaperViewModel>> BuildExamPreviewForTeacherAsync(int examId, UserSessionModel currentUser);
+        Task<model_Result<TeacherPreviewGradeResultViewModel>> GradeExamPreviewAsync(TeacherPreviewGradeInputModel input, UserSessionModel currentUser);
         Task<model_Result<ExamAttemptResultViewModel>> SubmitAndGradeExamAsync(SubmitExamInputModel input);
         Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser);
         Task<model_Result<ExamPracticeArtifactFile>> GetPracticeArtifactAsync(int attemptId, int questionId, UserSessionModel currentUser);
@@ -344,6 +347,123 @@ namespace itexam_v2.Services.Exams
                 transaction.Commit();
                 return model_Result<string>.Success(AnswerVersion(answerRecord), "Đã lưu câu trả lời.");
             }
+        }
+
+        public async Task<model_Result<bool>> ToggleFlagQuestionAsync(ToggleFlagQuestionInputModel input)
+        {
+            if (input == null || input.AttemptId <= 0 || input.QuestionId <= 0)
+            {
+                return model_Result<bool>.Fail("Dữ liệu đánh dấu câu hỏi không hợp lệ.");
+            }
+
+            var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: false, requireCompletedProfile: true);
+            if (!verifySession.IsSuccess)
+            {
+                return model_Result<bool>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
+            }
+
+            using (var transaction = _db.Database.BeginTransaction())
+            {
+                var attempt = await LockStudentAttemptAsync(input.AttemptId, verifySession.Data);
+                if (attempt == null)
+                {
+                    return model_Result<bool>.Fail("Không tìm thấy lượt làm bài của bạn.");
+                }
+
+                if (!attempt.Exam.SchoolId.HasValue)
+                    return model_Result<bool>.Fail(ExamSchoolUnavailable);
+
+                if (attempt.Status != ExamAttemptStatus.Doing)
+                {
+                    return model_Result<bool>.Fail("Bài kiểm tra này đã được nộp.");
+                }
+
+                if (!AcceptsAnswers(attempt, DateTime.Now))
+                {
+                    return model_Result<bool>.Fail("Đã hết thời gian làm bài.");
+                }
+
+                var answerRecord = await _db.ExamAttemptAnswers
+                    .FirstOrDefaultAsync(ans => ans.AttemptId == input.AttemptId && ans.QuestionId == input.QuestionId);
+
+                if (answerRecord == null)
+                {
+                    return model_Result<bool>.Fail("Câu hỏi không thuộc đề kiểm tra này.");
+                }
+
+                answerRecord.IsFlagged = input.IsFlagged;
+                await _db.SaveChangesAsync();
+                transaction.Commit();
+                return model_Result<bool>.Success(answerRecord.IsFlagged,
+                    answerRecord.IsFlagged ? "Đã đánh dấu câu cần xem lại." : "Đã bỏ đánh dấu câu hỏi.");
+            }
+        }
+
+        public async Task<model_Result<ExamPaperViewModel>> BuildExamPreviewForTeacherAsync(int examId, UserSessionModel currentUser)
+        {
+            if (examId <= 0)
+            {
+                return model_Result<ExamPaperViewModel>.Fail("Mã đề kiểm tra không hợp lệ.");
+            }
+
+            if (currentUser == null || !currentUser.IsTeacher)
+            {
+                return model_Result<ExamPaperViewModel>.Fail("Chức năng xem thử đề chỉ dành cho Giáo viên.");
+            }
+
+            var exam = await AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), currentUser)
+                .Include(e => e.ExamQuestions.Select(eq => eq.Question))
+                .FirstOrDefaultAsync(e => e.Id == examId);
+
+            if (exam == null)
+            {
+                return model_Result<ExamPaperViewModel>.Fail("Không tìm thấy đề kiểm tra hoặc bạn không có quyền xem thử đề này.");
+            }
+
+            var activeQuestions = exam.ExamQuestions
+                .Where(eq => eq.Question != null && eq.Question.IsActive)
+                .OrderBy(eq => eq.OrderIndex)
+                .ToList();
+
+            if (activeQuestions.Count == 0)
+            {
+                return model_Result<ExamPaperViewModel>.Fail("Đề kiểm tra hiện chưa có câu hỏi nào đang hoạt động để xem thử.");
+            }
+
+            var selectedQuestions = BuildAttemptQuestionList(exam, activeQuestions);
+            var paper = BuildPreviewExamPaperViewModel(exam, selectedQuestions, _questionStrategyFactory);
+            return model_Result<ExamPaperViewModel>.Success(paper, "Đang mở chế độ xem thử đề kiểm tra.");
+        }
+
+        public async Task<model_Result<TeacherPreviewGradeResultViewModel>> GradeExamPreviewAsync(
+            TeacherPreviewGradeInputModel input,
+            UserSessionModel currentUser)
+        {
+            if (input == null || input.ExamId <= 0)
+            {
+                return model_Result<TeacherPreviewGradeResultViewModel>.Fail("Dữ liệu chấm thử không hợp lệ.");
+            }
+
+            if (currentUser == null || !currentUser.IsTeacher)
+            {
+                return model_Result<TeacherPreviewGradeResultViewModel>.Fail("Chức năng chấm thử chỉ dành cho Giáo viên.");
+            }
+
+            var exam = await AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), currentUser)
+                .Include(e => e.ExamQuestions.Select(eq => eq.Question))
+                .FirstOrDefaultAsync(e => e.Id == input.ExamId);
+
+            if (exam == null)
+            {
+                return model_Result<TeacherPreviewGradeResultViewModel>.Fail("Không tìm thấy đề kiểm tra hoặc bạn không có quyền xem thử đề này.");
+            }
+
+            var activeQuestions = exam.ExamQuestions
+                .Where(eq => eq.Question != null && eq.Question.IsActive)
+                .ToList();
+
+            var graded = GradePreviewQuestions(exam.Id, activeQuestions, input.Answers, _questionStrategyFactory);
+            return model_Result<TeacherPreviewGradeResultViewModel>.Success(graded, "Đã chấm thử trong bộ nhớ (không lưu lượt thi).");
         }
 
         public async Task<model_Result<ExamAttemptResultViewModel>> SubmitAndGradeExamAsync(SubmitExamInputModel input)
@@ -948,11 +1068,116 @@ namespace itexam_v2.Services.Exams
                     ContentHtml = eq.Question.ContentHtml,
                     ClientOptionsJson = clientOptionsJson,
                     SavedStudentAnswerJson = ansRecord.StudentAnswerJson,
-                    SavedAnswerVersion = AnswerVersion(ansRecord)
+                    SavedAnswerVersion = AnswerVersion(ansRecord),
+                    IsFlagged = ansRecord.IsFlagged
                 });
             }
 
             return paper;
+        }
+
+        internal static ExamPaperViewModel BuildPreviewExamPaperViewModel(
+            Exam exam,
+            IList<ExamQuestion> selectedQuestions,
+            IQuestionStrategyFactory strategyFactory)
+        {
+            DateTime now = DateTime.Now;
+            var paper = new ExamPaperViewModel
+            {
+                AttemptId = 0,
+                StudentId = 0,
+                IsFinalized = false,
+                IsPreviewMode = true,
+                PreviewIsPublished = exam.IsPublished,
+                ExamId = exam.Id,
+                ExamTitle = exam.Title,
+                AttemptNumber = 0,
+                DurationMinutes = exam.DurationMinutes,
+                StartTime = now,
+                ExpiresAt = now.AddMinutes(exam.DurationMinutes),
+                RemainingSeconds = Math.Max(0, exam.DurationMinutes * 60)
+            };
+
+            int displayIndex = 1;
+            foreach (var eq in selectedQuestions)
+            {
+                if (eq == null || eq.Question == null) continue;
+                IQuestionStrategy strategy = strategyFactory.GetStrategy(eq.Question.QuestionType);
+                string clientOptionsJson = strategy.BuildClientOptionsJson(eq.Question.OptionsJson, exam.ShuffleOptions);
+
+                paper.Questions.Add(new ExamQuestionClientViewModel
+                {
+                    QuestionId = eq.QuestionId,
+                    DisplayOrder = displayIndex++,
+                    QuestionType = eq.Question.QuestionType,
+                    MaxScore = eq.Score,
+                    ContentHtml = eq.Question.ContentHtml,
+                    ClientOptionsJson = clientOptionsJson,
+                    SavedStudentAnswerJson = null,
+                    SavedAnswerVersion = null,
+                    IsFlagged = false
+                });
+            }
+
+            return paper;
+        }
+
+        internal static TeacherPreviewGradeResultViewModel GradePreviewQuestions(
+            int examId,
+            IList<ExamQuestion> examQuestions,
+            IList<TeacherPreviewAnswerItem> submittedAnswers,
+            IQuestionStrategyFactory strategyFactory)
+        {
+            var questionLookup = (examQuestions ?? new List<ExamQuestion>())
+                .Where(eq => eq != null && eq.Question != null)
+                .ToDictionary(eq => eq.QuestionId, eq => eq);
+
+            var answerItems = submittedAnswers ?? new List<TeacherPreviewAnswerItem>();
+            var seenIds = new HashSet<int>();
+            var result = new TeacherPreviewGradeResultViewModel
+            {
+                ExamId = examId
+            };
+
+            decimal totalScore = 0m;
+            decimal maxPossible = 0m;
+
+            foreach (var item in answerItems)
+            {
+                if (item == null || !seenIds.Add(item.QuestionId))
+                    continue;
+
+                if (!questionLookup.TryGetValue(item.QuestionId, out ExamQuestion eq))
+                    continue;
+
+                Question q = eq.Question;
+                IQuestionStrategy strategy = strategyFactory.GetStrategy(q.QuestionType);
+                var outcome = strategy.Grade(q.AnswerKeyJson, item.StudentAnswerJson, eq.Score, q.ScoringRule);
+
+                bool requiresManual = outcome.IsSuccess && outcome.Data != null && outcome.Data.RequiresManualGrading;
+                bool isCorrect = outcome.IsSuccess && outcome.Data != null && outcome.Data.IsFullCorrect;
+                decimal earned = (outcome.IsSuccess && outcome.Data != null) ? outcome.Data.EarnedScore : 0m;
+
+                maxPossible += eq.Score;
+                totalScore += earned;
+                if (requiresManual) result.ManualGradingCount++;
+                else if (isCorrect) result.CorrectCount++;
+
+                result.Details.Add(new TeacherPreviewQuestionGradeViewModel
+                {
+                    QuestionId = eq.QuestionId,
+                    IsCorrect = isCorrect,
+                    RequiresManualGrading = requiresManual,
+                    EarnedScore = earned,
+                    MaxScore = eq.Score,
+                    ExplanationHtml = q.ExplanationHtml
+                });
+            }
+
+            result.TotalQuestions = result.Details.Count;
+            result.TotalScore = Math.Round(totalScore, 2);
+            result.MaxPossibleScore = Math.Round(maxPossible, 2);
+            return result;
         }
 
         internal static List<ExamQuestion> BuildAttemptQuestionList(Exam exam, IList<ExamQuestion> activeQuestions)
