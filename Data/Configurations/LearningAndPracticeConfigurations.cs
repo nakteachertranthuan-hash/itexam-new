@@ -13,8 +13,11 @@ namespace itexam_v2.Data.Configurations
             Property(x => x.Title).IsRequired().HasMaxLength(300);
             Property(x => x.Summary).HasMaxLength(1000);
             Property(x => x.ContentHtml).IsRequired().IsMaxLength(); // nvarchar(max)
+            Property(x => x.QuizQuestionsJson).IsOptional().IsMaxLength();
+            Property(x => x.QuizPassScore).HasPrecision(4, 2);
 
             HasIndex(x => x.Grade);
+            HasIndex(x => x.PracticeTopicId);
 
             HasRequired(x => x.CreatedByUser)
                 .WithMany()
@@ -28,6 +31,36 @@ namespace itexam_v2.Data.Configurations
             HasRequired(x => x.Subject)
                 .WithMany()
                 .HasForeignKey(x => x.SubjectId)
+                .WillCascadeOnDelete(false);
+
+            HasOptional(x => x.PracticeTopic)
+                .WithMany()
+                .HasForeignKey(x => x.PracticeTopicId)
+                .WillCascadeOnDelete(false);
+        }
+    }
+
+    public class StudentLessonQuizAttemptConfiguration : EntityTypeConfiguration<StudentLessonQuizAttempt>
+    {
+        public StudentLessonQuizAttemptConfiguration()
+        {
+            ToTable("StudentLessonQuizAttempts");
+            HasKey(x => x.Id);
+
+            Property(x => x.AnswersJson).IsOptional().IsMaxLength();
+            Property(x => x.Score).HasPrecision(5, 2);
+
+            HasIndex(x => new { x.LessonId, x.StudentId });
+            HasIndex(x => new { x.StudentId, x.SubmittedAt });
+
+            HasRequired(x => x.Lesson)
+                .WithMany(l => l.QuizAttempts)
+                .HasForeignKey(x => x.LessonId)
+                .WillCascadeOnDelete(true);
+
+            HasRequired(x => x.Student)
+                .WithMany()
+                .HasForeignKey(x => x.StudentId)
                 .WillCascadeOnDelete(false);
         }
     }

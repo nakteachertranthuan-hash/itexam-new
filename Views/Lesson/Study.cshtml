@@ -3,11 +3,13 @@
 @{
     ViewBag.Title = Model.Title;
     bool isCompleted = Model.Status == LearningStatus.Completed;
+    bool hasPractice = Model.PracticeTopicId.HasValue;
+    bool hasQuiz = Model.QuizQuestions != null && Model.QuizQuestions.Count > 0;
 }
 
 <style>
     .lesson-reader-container {
-        max-width: 920px;
+        max-width: 960px;
         margin: 0 auto;
     }
 
@@ -59,7 +61,7 @@
             <a href="@Url.Action("Index", "Lesson")"
                class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1">
                 <span class="iconify" data-icon="mdi:arrow-left" data-width="18"></span>
-                <span>Danh sách bài học</span>
+                <span>Lộ trình bài học</span>
             </a>
 
             <div id="lesson-status-badge">
@@ -67,7 +69,7 @@
                 {
                     <span class="badge bg-success px-3 py-2 d-inline-flex align-items-center gap-1">
                         <span class="iconify" data-icon="mdi:check-decagram" data-width="16"></span>
-                        <span>Đã hoàn thành (@(Model.CompletedAt?.ToString("dd/MM/yyyy HH:mm") ?? "Hôm nay"))</span>
+                        <span>Đã hoàn thành lý thuyết (@(Model.CompletedAt?.ToString("dd/MM/yyyy HH:mm") ?? "Hôm nay"))</span>
                     </span>
                 }
                 else
@@ -80,11 +82,44 @@
             </div>
         </div>
 
-        <!-- Khung nội dung bài giảng HTML chính -->
-        <div class="card border-0 shadow-sm mb-4">
+        @if (Model.NeedsReview && !string.IsNullOrWhiteSpace(Model.ReviewReason))
+        {
+            <div class="alert alert-warning border-warning d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+                <div>
+                    <strong>Gợi ý ôn tập:</strong> @Model.ReviewReason
+                </div>
+                <a href="#step-theory" class="btn btn-sm btn-warning fw-semibold">Ôn lại lý thuyết</a>
+            </div>
+        }
+
+        <!-- Thanh 3 chặng lộ trình học trong bài -->
+        <div class="card border-0 shadow-sm mb-3">
+            <div class="card-body py-2 px-3 d-flex align-items-center flex-wrap gap-2">
+                <a href="#step-theory" class="btn btn-sm btn-primary fw-semibold">
+                    1. Lý thuyết @(isCompleted ? "✓" : "")
+                </a>
+                @if (hasPractice)
+                {
+                    <span class="text-muted">→</span>
+                    <a href="#step-practice" class="btn btn-sm btn-outline-success fw-semibold">
+                        2. Thực hành @(Model.StudentPracticeScore.HasValue ? $"({Model.StudentPracticeScore.Value:0.##}/10)" : "")
+                    </a>
+                }
+                @if (hasQuiz)
+                {
+                    <span class="text-muted">→</span>
+                    <a href="#step-quiz" class="btn btn-sm @(Model.QuizPassed ? "btn-success" : "btn-outline-info") fw-semibold">
+                        @(hasPractice ? "3." : "2.") Kiểm tra cuối bài (@Model.QuizQuestions.Count câu@(Model.BestQuizScore.HasValue ? $" · Cao nhất {Model.BestQuizScore.Value:0.##}/10" : ""))
+                    </a>
+                }
+            </div>
+        </div>
+
+        <!-- CHẶNG 1: LÝ THUYẾT -->
+        <div id="step-theory" class="card border-0 shadow-sm mb-4">
             <div class="card-header bg-white p-4 border-bottom">
                 <div class="text-primary fw-bold small mb-1">
-                    BÀI SỐ @Model.OrderIndex - KHỐI @((int)Model.Grade)
+                    CHẶNG 1: LÝ THUYẾT · BÀI SỐ @Model.OrderIndex - KHỐI @((int)Model.Grade)
                 </div>
                 <h2 class="fw-bold mb-2">@Model.Title</h2>
                 @if (!string.IsNullOrWhiteSpace(Model.Summary))
@@ -99,10 +134,141 @@
         </div>
 
         <!-- Vùng thông báo phản hồi khi bấm Hoàn thành -->
-        <div id="complete-feedback-alert" class="alert alert-success d-none align-items-center gap-2 mb-3">
+        <div id="complete-feedback-alert" class="alert alert-success d-none align-items-center gap-2 mb-4">
             <span class="iconify" data-icon="mdi:party-popper" data-width="22"></span>
             <span id="complete-feedback-text" class="fw-semibold"></span>
         </div>
+
+        <!-- CHẶNG 2: THỰC HÀNH (NẾU CÓ) -->
+        @if (hasPractice)
+        {
+            <div id="step-practice" class="card border-0 shadow-sm mb-4 border-start border-4 border-success">
+                <div class="card-header bg-white p-4 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <div>
+                        <div class="text-success fw-bold small mb-1">CHẶNG 2: BÀI TẬP THỰC HÀNH</div>
+                        <h4 class="fw-bold mb-0">@Model.PracticeTopicTitle</h4>
+                    </div>
+                    <span class="badge bg-success bg-opacity-10 text-success px-3 py-2">@Model.PracticeAppType</span>
+                </div>
+                <div class="card-body p-4">
+                    @if (!string.IsNullOrWhiteSpace(Model.PracticeInstructionsHtml))
+                    {
+                        <div class="lesson-html-body mb-3">@Html.Raw(Model.PracticeInstructionsHtml)</div>
+                    }
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 pt-2 border-top">
+                        <div class="small text-muted">
+                            Trạng thái hiện tại:
+                            @if (Model.StudentPracticeScore.HasValue)
+                            {
+                                <strong class="text-success">Đã chấm điểm (@Model.StudentPracticeScore.Value.ToString("0.##")/10)</strong>
+                            }
+                            else if (Model.StudentPracticeStatus == PracticeStatus.Submitted)
+                            {
+                                <strong class="text-primary">Đã nộp bài</strong>
+                            }
+                            else if (Model.StudentPracticeStatus == PracticeStatus.InProgress)
+                            {
+                                <strong class="text-warning">Đang thực hiện</strong>
+                            }
+                            else
+                            {
+                                <strong>Chưa bắt đầu</strong>
+                            }
+                        </div>
+                        @if (Model.StudentPracticeId.HasValue && Model.StudentPracticeIsLocked)
+                        {
+                            <a href="@Url.Action("Review", "Practice", new { id = Model.StudentPracticeId.Value, returnUrl = Url.Action("Study", "Lesson", new { id = Model.LessonId }) })"
+                               class="btn btn-outline-success fw-semibold d-inline-flex align-items-center gap-1">
+                                <span>Xem lại bài thực hành</span>
+                                <span class="iconify" data-icon="mdi:eye-outline" data-width="18"></span>
+                            </a>
+                        }
+                        else
+                        {
+                            <a href="@Url.Action("Workspace", "Practice", new { topicId = Model.PracticeTopicId.Value })"
+                               class="btn btn-success fw-semibold d-inline-flex align-items-center gap-1">
+                                <span>Mở bài tập thực hành</span>
+                                <span class="iconify" data-icon="mdi:open-in-new" data-width="18"></span>
+                            </a>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+
+        <!-- CHẶNG 3: BÀI KIỂM TRA CUỐI BÀI ({Q1} / {Q2}) -->
+        @if (hasQuiz)
+        {
+            <div id="step-quiz" class="card border-0 shadow-sm mb-4 border-start border-4 border-primary">
+                <div class="card-header bg-white p-4 border-bottom d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <div>
+                        <div class="text-primary fw-bold small mb-1">
+                            @(hasPractice ? "CHẶNG 3" : "CHẶNG 2"): KIỂM TRA KIẾN THỨC CUỐI BÀI
+                        </div>
+                        <h4 class="fw-bold mb-0">Trắc nghiệm nhanh (@Model.QuizQuestions.Count câu · Đạt từ @Model.QuizPassScore.ToString("0.##")/10)</h4>
+                    </div>
+                    @if (Model.QuizAttemptsCount > 0 && Model.BestQuizScore.HasValue)
+                    {
+                        <span class="badge @(Model.QuizPassed ? "bg-success" : "bg-danger") px-3 py-2">
+                            Điểm cao nhất: @Model.BestQuizScore.Value.ToString("0.##")/10 (@Model.QuizAttemptsCount lượt)
+                        </span>
+                    }
+                </div>
+                <div class="card-body p-4">
+                    <div id="lesson-quiz-result" class="alert d-none mb-4"></div>
+
+                    <div id="lesson-quiz-form">
+                        @foreach (var q in Model.QuizQuestions)
+                        {
+                            bool isMulti = q.QuestionType == QuestionType.MultipleChoice;
+                            string inputType = isMulti ? "checkbox" : "radio";
+                            <div class="p-3 border rounded-3 mb-3 lesson-quiz-question" data-qid="@q.Id" data-qtype="@((int)q.QuestionType)">
+                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                    <span class="fw-bold text-dark">Câu @q.Index. @q.Content</span>
+                                    <span class="badge @(isMulti ? "bg-info text-dark" : "bg-light text-dark border") ms-2 flex-shrink-0">
+                                        @(isMulti ? "Chọn nhiều đáp án" : "Chọn 1 đáp án")
+                                    </span>
+                                </div>
+                                <div class="d-flex flex-column gap-2">
+                                    @foreach (var opt in q.Options)
+                                    {
+                                        string inputId = $"quiz_{q.Id}_{opt.Id}";
+                                        <label class="form-check p-2 ps-4 border rounded mb-0 bg-white" for="@inputId" style="cursor:pointer;">
+                                            <input class="form-check-input lesson-quiz-choice"
+                                                   type="@inputType"
+                                                   name="quiz_@q.Id"
+                                                   id="@inputId"
+                                                   value="@opt.Id" />
+                                            <span class="fw-semibold me-1">@opt.Id.</span>
+                                            <span>@opt.Text</span>
+                                        </label>
+                                    }
+                                </div>
+                                <div class="lesson-quiz-feedback small mt-2 d-none"></div>
+                            </div>
+                        }
+
+                        @if (Model.IsStudentView)
+                        {
+                            <div class="d-flex justify-content-end gap-2">
+                                <button type="button" id="btn-retry-quiz" class="btn btn-outline-secondary d-none">
+                                    Làm lại bài kiểm tra
+                                </button>
+                                <button type="button" id="btn-submit-quiz" class="btn btn-primary px-4 fw-bold">
+                                    Nộp bài kiểm tra
+                                </button>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="alert alert-info small mb-0">
+                                Bạn đang xem trước bài kiểm tra với tư cách Giáo viên. Học sinh sẽ làm và nộp bài trực tiếp tại đây.
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
 
         <!-- Thanh công cụ cuối bài: Bài trước / Đánh dấu hoàn thành / Bài tiếp theo -->
         <div class="card border-0 shadow lesson-sticky-footer">
@@ -122,27 +288,30 @@
                     }
                 </div>
 
-                <div>
-                    @if (isCompleted)
-                    {
-                        <button type="button"
-                                id="btn-complete-lesson"
-                                class="btn btn-success px-4 fw-bold d-inline-flex align-items-center gap-2"
-                                disabled>
-                            <span class="iconify" data-icon="mdi:check-circle" data-width="20"></span>
-                            <span>Bạn đã hoàn thành bài học này</span>
-                        </button>
-                    }
-                    else
-                    {
-                        <button type="button"
-                                id="btn-complete-lesson"
-                                class="btn btn-primary px-4 fw-bold d-inline-flex align-items-center gap-2">
-                            <span class="iconify" data-icon="mdi:check-circle-outline" data-width="20"></span>
-                            <span>Đánh dấu Đã hoàn thành bài học</span>
-                        </button>
-                    }
-                </div>
+                @if (Model.IsStudentView)
+                {
+                    <div>
+                        @if (isCompleted)
+                        {
+                            <button type="button"
+                                    id="btn-complete-lesson"
+                                    class="btn btn-success px-4 fw-bold d-inline-flex align-items-center gap-2"
+                                    disabled>
+                                <span class="iconify" data-icon="mdi:check-circle" data-width="20"></span>
+                                <span>Bạn đã hoàn thành lý thuyết</span>
+                            </button>
+                        }
+                        else
+                        {
+                            <button type="button"
+                                    id="btn-complete-lesson"
+                                    class="btn btn-primary px-4 fw-bold d-inline-flex align-items-center gap-2">
+                                <span class="iconify" data-icon="mdi:check-circle-outline" data-width="20"></span>
+                                <span>Đánh dấu Đã hoàn thành lý thuyết</span>
+                            </button>
+                        }
+                    </div>
+                }
 
                 <div>
                     @if (Model.NextLessonId.HasValue)
@@ -158,7 +327,7 @@
                     {
                         <a href="@Url.Action("Index", "Practice")"
                            class="btn btn-outline-success d-inline-flex align-items-center gap-1">
-                            <span>Sang phần Thực hành</span>
+                            <span>Sang kho Thực hành</span>
                             <span class="iconify" data-icon="mdi:google-drive" data-width="18"></span>
                         </a>
                     }
@@ -191,20 +360,19 @@
                 success: function (res) {
                     if (res && res.IsSuccess) {
                         $btn.removeClass('btn-primary').addClass('btn-success')
-                            .html('<span class="iconify" data-icon="mdi:check-circle" data-width="20"></span><span>Bạn đã hoàn thành bài học này</span>');
+                            .html('<span class="iconify" data-icon="mdi:check-circle" data-width="20"></span><span>Bạn đã hoàn thành lý thuyết</span>');
 
                         $('#lesson-status-badge').html(
                             '<span class="badge bg-success px-3 py-2 d-inline-flex align-items-center gap-1">' +
                             '<span class="iconify" data-icon="mdi:check-decagram" data-width="16"></span>' +
-                            '<span>Đã hoàn thành (Vừa xong)</span></span>'
+                            '<span>Đã hoàn thành lý thuyết (Vừa xong)</span></span>'
                         );
 
-                        // Dùng .text() để hiển thị thông báo an toàn chống XSS
-                        $('#complete-feedback-text').text(res.Message || 'Đã ghi nhận hoàn thành bài học!');
+                        $('#complete-feedback-text').text(res.Message || 'Đã ghi nhận hoàn thành lý thuyết!');
                         $('#complete-feedback-alert').removeClass('d-none').addClass('d-flex');
                         $('#btn-next-lesson').removeClass('btn-outline-primary').addClass('btn-primary');
                     } else {
-                        $btn.prop('disabled', false).text('Đánh dấu Đã hoàn thành bài học');
+                        $btn.prop('disabled', false).text('Đánh dấu Đã hoàn thành lý thuyết');
                         Swal.fire({
                             icon: 'warning',
                             text: (res && res.Message) ? res.Message : 'Không thể cập nhật tiến độ lúc này.',
@@ -213,7 +381,7 @@
                     }
                 },
                 error: function () {
-                    $btn.prop('disabled', false).text('Đánh dấu Đã hoàn thành bài học');
+                    $btn.prop('disabled', false).text('Đánh dấu Đã hoàn thành lý thuyết');
                     Swal.fire({
                         icon: 'error',
                         text: 'Lỗi kết nối máy chủ khi lưu tiến độ bài học.',
@@ -221,6 +389,82 @@
                     });
                 }
             });
+        });
+
+        $('#btn-submit-quiz').on('click', function () {
+            const $btn = $(this);
+            const payload = {
+                __RequestVerificationToken: getAntiForgeryToken(),
+                LessonId: lessonId
+            };
+
+            let qIdx = 0;
+            $('.lesson-quiz-question').each(function () {
+                const $q = $(this);
+                const qid = $q.data('qid');
+                payload['Answers[' + qIdx + '].QuestionId'] = qid;
+                let sIdx = 0;
+                $q.find('.lesson-quiz-choice:checked').each(function () {
+                    payload['Answers[' + qIdx + '].SelectedOptionIds[' + sIdx + ']'] = $(this).val();
+                    sIdx++;
+                });
+                qIdx++;
+            });
+
+            $btn.prop('disabled', true).text('Đang chấm bài...');
+
+            $.ajax({
+                url: '@Url.Action("SubmitLessonQuiz", "Lesson")',
+                type: 'POST',
+                data: payload,
+                success: function (res) {
+                    $btn.prop('disabled', false).text('Nộp bài kiểm tra');
+                    if (!res || !res.IsSuccess || !res.Data) {
+                        Swal.fire({ icon: 'warning', text: (res && res.Message) || 'Không thể chấm bài kiểm tra.' });
+                        return;
+                    }
+
+                    const data = res.Data;
+                    const $box = $('#lesson-quiz-result');
+                    $box.removeClass('d-none alert-success alert-warning')
+                        .addClass(data.IsPassed ? 'alert-success' : 'alert-warning');
+
+                    let html = '<div class="fw-bold mb-1">Kết quả lần ' + data.AttemptNumber + ': ' + data.Score + '/10 (' + data.CorrectCount + '/' + data.TotalQuestions + ' câu đúng)</div>'
+                        + '<div>' + $('<div>').text(data.RecommendationMessage || '').html() + '</div>';
+                    if (data.NeedsReview) {
+                        html += '<div class="mt-2"><a href="#step-theory" class="btn btn-sm btn-warning fw-semibold">Quay lại ôn phần Lý thuyết</a></div>';
+                    }
+                    $box.html(html);
+
+                    (data.Details || []).forEach(function (d) {
+                        const $q = $('.lesson-quiz-question[data-qid="' + d.QuestionId + '"]');
+                        $q.removeClass('border-success border-danger')
+                            .addClass(d.IsCorrect ? 'border-success' : 'border-danger');
+                        const $fb = $q.find('.lesson-quiz-feedback');
+                        let fbText = d.IsCorrect
+                            ? 'Chính xác!'
+                            : 'Chưa đúng. Đáp án đúng: ' + (d.CorrectOptionIds || []).join(', ');
+                        if (d.Explanation) fbText += ' — ' + d.Explanation;
+                        $fb.removeClass('d-none text-success text-danger')
+                            .addClass(d.IsCorrect ? 'text-success fw-semibold' : 'text-danger fw-semibold')
+                            .text(fbText);
+                    });
+
+                    $('#btn-retry-quiz').removeClass('d-none');
+                },
+                error: function () {
+                    $btn.prop('disabled', false).text('Nộp bài kiểm tra');
+                    Swal.fire({ icon: 'error', text: 'Lỗi kết nối máy chủ khi nộp bài kiểm tra.' });
+                }
+            });
+        });
+
+        $('#btn-retry-quiz').on('click', function () {
+            $('.lesson-quiz-choice').prop('checked', false);
+            $('.lesson-quiz-question').removeClass('border-success border-danger');
+            $('.lesson-quiz-feedback').addClass('d-none').text('');
+            $('#lesson-quiz-result').addClass('d-none').empty();
+            $(this).addClass('d-none');
         });
     })(jQuery);
     </script>

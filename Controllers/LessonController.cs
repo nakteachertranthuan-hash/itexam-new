@@ -77,10 +77,25 @@ namespace itexam_v2.Controllers
         {
             var currentUser = _sessionHelper.GetCurrentSession();
             var allLessons = await LessonScope.ForUser(_db.Lessons.AsNoTracking(), currentUser)
+                .Include(l => l.PracticeTopic)
                 .OrderBy(l => l.Grade)
                 .ThenBy(l => l.OrderIndex)
                 .ToListAsync();
 
+            var practiceTopics = await _db.PracticeTopics.AsNoTracking()
+                .Where(p => p.IsPublished && (!p.SchoolId.HasValue || p.SchoolId == currentUser.SchoolId))
+                .OrderBy(p => p.Grade)
+                .ThenBy(p => p.Title)
+                .Select(p => new LessonPracticeOptionViewModel
+                {
+                    Id = p.Id,
+                    Grade = p.Grade,
+                    Title = p.Title,
+                    AppType = p.AppType
+                })
+                .ToListAsync();
+
+            ViewBag.PracticeTopics = practiceTopics;
             ViewBag.EditableLessonIds = new HashSet<int>(
                 allLessons.Select(l => l.Id));
             return View(allLessons);
@@ -94,6 +109,18 @@ namespace itexam_v2.Controllers
         public async Task<JsonResult> CompleteLesson(int lessonId)
         {
             var result = await _lessonService.MarkLessonCompletedAsync(lessonId);
+            return Json(result);
+        }
+
+        /// <summary>
+        /// Học sinh nộp bài kiểm tra cuối bài học ({Q1} / {Q2}).
+        /// </summary>
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> SubmitLessonQuiz(LessonQuizSubmitRequest request)
+        {
+            var result = await _lessonService.SubmitLessonQuizAsync(request);
             return Json(result);
         }
 

@@ -29,6 +29,7 @@ namespace itexam_v2.Data
         // 2. Phân hệ Học tập
         public DbSet<Lesson> Lessons { get; set; }
         public DbSet<StudentLesson> StudentLessons { get; set; }
+        public DbSet<StudentLessonQuizAttempt> StudentLessonQuizAttempts { get; set; }
 
         // 3. Phân hệ Thực hành Cloud
         public DbSet<PracticeTopic> PracticeTopics { get; set; }
@@ -60,6 +61,7 @@ namespace itexam_v2.Data
 
             modelBuilder.Configurations.Add(new LessonConfiguration());
             modelBuilder.Configurations.Add(new StudentLessonConfiguration());
+            modelBuilder.Configurations.Add(new StudentLessonQuizAttemptConfiguration());
             modelBuilder.Configurations.Add(new PracticeTopicConfiguration());
             modelBuilder.Configurations.Add(new StudentPracticeConfiguration());
 

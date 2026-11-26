@@ -279,6 +279,10 @@
     <Compile Include="Migrations\202611260205000_AddStudentClassHistoryAndClassSnapshots.Designer.cs">
       <DependentUpon>202611260205000_AddStudentClassHistoryAndClassSnapshots.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202611260230000_AddLessonLearningPathAndQuiz.cs" />
+    <Compile Include="Migrations\202611260230000_AddLessonLearningPathAndQuiz.Designer.cs">
+      <DependentUpon>202611260230000_AddLessonLearningPathAndQuiz.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\Configuration.cs" />
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
@@ -315,6 +319,7 @@
     <Compile Include="Services\Exams\ExamPracticeRules.cs" />
     <Compile Include="Services\Exams\ExamPracticeService.cs" />
     <Compile Include="Services\Exams\TeacherExamManageService.cs" />
+    <Compile Include="Services\Lessons\LessonLearningPath.cs" />
     <Compile Include="Services\Lessons\LessonService.cs" />
     <Compile Include="Services\Practices\PracticeWorkspaceService.cs" />
     <Compile Include="Services\Questions\IQuestionStrategy.cs" />
@@ -631,6 +636,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611260205000_AddStudentClassHistoryAndClassSnapshots.resx">
       <DependentUpon>202611260205000_AddStudentClassHistoryAndClassSnapshots.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611260230000_AddLessonLearningPathAndQuiz.resx">
+      <DependentUpon>202611260230000_AddLessonLearningPathAndQuiz.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

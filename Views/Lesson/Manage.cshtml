@@ -1,8 +1,11 @@
 ﻿@model List<itexam_v2.Models.Entities.Lesson>
+@using itexam_v2.Models.Lessons
+@using itexam_v2.Services.Lessons
 @{
-    ViewBag.Title = "Biên soạn Bài giảng HTML - ITExam";
+    ViewBag.Title = "Biên soạn Bài giảng & Lộ trình học - ITExam";
     var lessons = Model ?? new List<itexam_v2.Models.Entities.Lesson>();
     var editableLessonIds = (ISet<int>)ViewBag.EditableLessonIds;
+    var practiceTopics = ViewBag.PracticeTopics as List<LessonPracticeOptionViewModel> ?? new List<LessonPracticeOptionViewModel>();
 }
 <main>
     <div class="container-fluid py-4 px-lg-5">
@@ -12,11 +15,11 @@
         }
 
         <div class="row g-4">
-            <!-- Cột trái: Trình biên soạn bài học HTML -->
-            <div class="col-lg-6">
+            <!-- Cột trái: Trình biên soạn bài học 3 chặng (Lý thuyết → Thực hành → Kiểm tra Q1/Q2) -->
+            <div class="col-lg-7">
                 <div class="card border-0 shadow-sm">
                     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
-                        <h5 class="fw-bold mb-0 text-primary" id="editor-form-title">Soạn Bài học Lý thuyết mới</h5>
+                        <h5 class="fw-bold mb-0 text-primary" id="editor-form-title">Soạn Bài học &amp; Lộ trình mới</h5>
                         <button type="button" id="btn-reset-lesson" class="btn btn-sm btn-outline-secondary">Làm mới form</button>
                     </div>
                     <div class="card-body">
@@ -44,8 +47,9 @@
                             </div>
                         </div>
 
+                        <!-- Chặng 1: Lý thuyết -->
                         <div class="mb-3">
-                            <label class="form-label small fw-bold">Tiêu đề bài học</label>
+                            <label class="form-label small fw-bold">1. Tiêu đề bài học</label>
                             <div id="lesson-title" class="form-control tinymce-editor" contenteditable="true"></div>
                         </div>
 
@@ -54,34 +58,84 @@
                             <div id="lesson-summary" class="form-control tinymce-editor" contenteditable="true"></div>
                         </div>
 
-                        <div class="mb-3">
-                            <label class="form-label small fw-bold">Nội dung bài giảng (HTML) </label>
+                        <div class="mb-4">
+                            <label class="form-label small fw-bold">Nội dung Lý thuyết (HTML)</label>
                             <div id="lesson-content-html" class="form-control tinymce-editor" style="min-height: 200px;" contenteditable="true"></div>
+                        </div>
+
+                        <!-- Chặng 2: Thực hành (tùy chọn) -->
+                        <div class="p-3 bg-light border rounded-3 mb-4">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <label class="form-label small fw-bold text-success mb-0">
+                                    2. Phần Thực hành gắn kèm sau Lý thuyết (tùy chọn)
+                                </label>
+                                <span class="badge bg-success bg-opacity-10 text-success">Không bắt buộc</span>
+                            </div>
+                            <select id="lesson-practice-topic" class="form-select form-select-sm">
+                                <option value="">-- Không gắn bài thực hành --</option>
+                                @foreach (var pt in practiceTopics)
+                                {
+                                    <option value="@pt.Id" data-grade="@((int)pt.Grade)">
+                                        [Khối @((int)pt.Grade)] @pt.Title (@pt.AppType)
+                                    </option>
+                                }
+                            </select>
+                            <div class="form-text">Chỉ hiển thị các bài thực hành thuộc cùng Khối lớp với bài học.</div>
+                        </div>
+
+                        <!-- Chặng 3: Bài kiểm tra cuối bài ({Q1} và {Q2}) -->
+                        <div class="p-3 bg-light border rounded-3 mb-4">
+                            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                                <div>
+                                    <div class="small fw-bold text-primary">3. Bài kiểm tra cuối bài học (Tự tạo ngay trong Lesson)</div>
+                                    <div class="text-muted small">Hỗ trợ 2 loại: <code>{Q1}</code> 1 lựa chọn và <code>{Q2}</code> nhiều lựa chọn. Học sinh dưới ngưỡng đạt sẽ được gợi ý ôn lại.</div>
+                                </div>
+                                <div class="d-flex align-items-center gap-2">
+                                    <label class="small fw-semibold mb-0" for="lesson-quiz-pass-score">Ngưỡng đạt:</label>
+                                    <input type="number" id="lesson-quiz-pass-score" class="form-control form-control-sm" style="width: 82px;" value="6.5" min="1" max="10" step="0.5" />
+                                    <span class="small text-muted">/10</span>
+                                </div>
+                            </div>
+
+                            <div class="d-flex flex-wrap gap-2 mb-3">
+                                <button type="button" id="btn-add-q1" class="btn btn-sm btn-outline-primary fw-semibold">
+                                    + Thêm câu {Q1} (1 lựa chọn)
+                                </button>
+                                <button type="button" id="btn-add-q2" class="btn btn-sm btn-outline-info fw-semibold">
+                                    + Thêm câu {Q2} (Nhiều lựa chọn)
+                                </button>
+                            </div>
+
+                            <div id="lesson-quiz-builder" class="d-flex flex-column gap-3"></div>
+                            <div id="lesson-quiz-empty" class="text-muted small fst-italic">
+                                Chưa có câu hỏi kiểm tra nào. Nhấn nút bên trên nếu muốn thêm bài kiểm tra cuối bài.
+                            </div>
                         </div>
 
                         <button type="button"
                                 id="btn-save-lesson"
                                 class="btn btn-primary w-100 py-2 fw-bold d-flex align-items-center justify-content-center gap-2">
                             <span class="iconify" data-icon="mdi:content-save-outline" data-width="20"></span>
-                            <span>Lưu Bài giảng HTML</span>
+                            <span>Lưu Bài giảng &amp; Lộ trình học</span>
                         </button>
                     </div>
                 </div>
             </div>
 
             <!-- Cột phải: Danh sách bài giảng hiện có theo Khối -->
-            <div class="col-lg-6">
+            <div class="col-lg-5">
                 <div class="card border-0 shadow-sm">
                     <div class="card-header bg-white py-3">
-                        <h5 class="fw-bold mb-0">Danh sách Bài giảng trong Hệ thống (@lessons.Count bài)</h5>
+                        <h5 class="fw-bold mb-0">Danh sách Bài giảng (@lessons.Count bài)</h5>
                     </div>
-                    <div class="card-body" style="max-height: 640px; overflow-y: auto;">
+                    <div class="card-body" style="max-height: 760px; overflow-y: auto;">
                         @foreach (var item in lessons)
                         {
                             bool canEdit = editableLessonIds.Contains(item.Id);
+                            var quizList = LessonLearningPath.ParseQuizJson(item.QuizQuestionsJson);
                             <div class="p-3 border rounded mb-2 bg-white d-flex justify-content-between align-items-start gap-2">
                                 <div>
-                                    <div class="mb-1">
+                                    <div class="d-flex flex-wrap gap-1 mb-1">
                                         <span class="badge bg-primary">Khối @((int)item.Grade)</span>
                                         <span class="badge bg-light text-dark border">Bài số @item.OrderIndex</span>
                                         @if (item.IsPublished)
@@ -91,6 +145,14 @@
                                         else
                                         {
                                             <span class="badge bg-secondary">Bản nháp</span>
+                                        }
+                                        @if (item.PracticeTopicId.HasValue && item.PracticeTopic != null)
+                                        {
+                                            <span class="badge bg-success bg-opacity-75">Thực hành</span>
+                                        }
+                                        @if (quizList.Count > 0)
+                                        {
+                                            <span class="badge bg-info text-dark">Kiểm tra: @quizList.Count câu</span>
                                         }
                                     </div>
                                     <h6 class="fw-bold mb-1">@item.Title</h6>
@@ -106,8 +168,11 @@
                                             item.Title,
                                             item.Summary,
                                             item.ContentHtml,
-                                            item.IsPublished
-                                        }))
+                                            item.IsPublished,
+                                            item.PracticeTopicId,
+                                            item.QuizPassScore,
+                                            QuizQuestions = quizList
+                                        }, new Newtonsoft.Json.JsonSerializerSettings { StringEscapeHandling = Newtonsoft.Json.StringEscapeHandling.EscapeHtml }))
                                         </script>
                                     }
                                 </div>
@@ -142,14 +207,204 @@
     <script src="~/Scripts/tinymce/tinymce.min.js"></script>
     <script>
         $(document).ready(function () {
-            EditorHelper.init(".tinymce-editor")
+            EditorHelper.init(".tinymce-editor");
         });
     </script>
 
     <script>
     (function ($) {
+        let quizItems = [];
+
         function getAntiForgeryToken() {
             return $('#manage-lesson-form input[name="__RequestVerificationToken"]').val();
+        }
+
+        function escapeAttr(val) {
+            return String(val || '')
+                .replace(/&/g, '&amp;')
+                .replace(/"/g, '&quot;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;');
+        }
+
+        function filterPracticeTopicsByGrade() {
+            const grade = String($('#lesson-grade').val() || '');
+            const $sel = $('#lesson-practice-topic');
+            const currentVal = $sel.val();
+            let currentStillVisible = false;
+
+            $sel.find('option').each(function () {
+                const $opt = $(this);
+                const optGrade = $opt.attr('data-grade');
+                if (!optGrade) {
+                    $opt.show().prop('disabled', false);
+                    return;
+                }
+                const match = optGrade === grade;
+                $opt.toggle(match).prop('disabled', !match);
+                if (match && $opt.val() === currentVal) currentStillVisible = true;
+            });
+
+            if (currentVal && !currentStillVisible) {
+                $sel.val('');
+            }
+        }
+
+        function syncQuizItemsFromDom() {
+            const updated = [];
+            $('#lesson-quiz-builder .quiz-q-card').each(function (idx) {
+                const $card = $(this);
+                const qType = parseInt($card.find('.quiz-q-type').val(), 10) || 1;
+                const content = $card.find('.quiz-q-content').val() || '';
+                const explanation = $card.find('.quiz-q-explanation').val() || '';
+                const options = [];
+                const correctIds = [];
+
+                $card.find('.quiz-opt-row').each(function (optIdx) {
+                    const $row = $(this);
+                    const id = String.fromCharCode(65 + optIdx);
+                    const text = $row.find('.quiz-opt-text').val() || '';
+                    const isCorrect = $row.find('.quiz-opt-correct').is(':checked');
+                    options.push({ Id: id, Text: text });
+                    if (isCorrect) correctIds.push(id);
+                });
+
+                updated.push({
+                    Id: 'q' + (idx + 1),
+                    QuestionType: qType,
+                    Content: content,
+                    Options: options,
+                    CorrectOptionIds: correctIds,
+                    Explanation: explanation
+                });
+            });
+            quizItems = updated;
+        }
+
+        function renderQuizBuilder() {
+            const $container = $('#lesson-quiz-builder');
+            $container.empty();
+            $('#lesson-quiz-empty').toggle(quizItems.length === 0);
+
+            quizItems.forEach(function (q, qIdx) {
+                const isMulti = q.QuestionType === 2;
+                const inputType = isMulti ? 'checkbox' : 'radio';
+                const badgeText = isMulti ? '{Q2} Nhiều lựa chọn (≥2 đúng)' : '{Q1} 1 lựa chọn (đúng 1)';
+                const badgeCls = isMulti ? 'bg-info text-dark' : 'bg-primary';
+                const opts = q.Options && q.Options.length ? q.Options : [
+                    { Id: 'A', Text: '' }, { Id: 'B', Text: '' }, { Id: 'C', Text: '' }, { Id: 'D', Text: '' }
+                ];
+                const correctSet = new Set((q.CorrectOptionIds || []).map(function (x) { return String(x).toUpperCase(); }));
+
+                let optHtml = '';
+                opts.forEach(function (opt, oIdx) {
+                    const letter = String.fromCharCode(65 + oIdx);
+                    const checked = correctSet.has((opt.Id || letter).toUpperCase()) ? 'checked' : '';
+                    optHtml += '<div class="input-group input-group-sm mb-1 quiz-opt-row">'
+                        + '<span class="input-group-text">'
+                        + '<input class="form-check-input mt-0 quiz-opt-correct" type="' + inputType + '" name="quiz-correct-' + qIdx + '" ' + checked + ' title="Đánh dấu đáp án đúng" />'
+                        + '<span class="ms-1 fw-bold">' + letter + '</span>'
+                        + '</span>'
+                        + '<input type="text" class="form-control quiz-opt-text" placeholder="Nội dung phương án ' + letter + '" value="' + escapeAttr(opt.Text) + '" />'
+                        + (opts.length > 2 ? '<button type="button" class="btn btn-outline-danger btn-remove-opt" data-q="' + qIdx + '" data-o="' + oIdx + '" title="Xóa phương án">&times;</button>' : '')
+                        + '</div>';
+                });
+
+                const cardHtml = '<div class="card border quiz-q-card" data-q="' + qIdx + '">'
+                    + '<div class="card-header bg-white py-2 d-flex justify-content-between align-items-center gap-2">'
+                    + '<div class="d-flex align-items-center gap-2">'
+                    + '<span class="fw-bold small">Câu ' + (qIdx + 1) + '</span>'
+                    + '<span class="badge ' + badgeCls + '">' + badgeText + '</span>'
+                    + '</div>'
+                    + '<div class="d-flex align-items-center gap-2">'
+                    + '<select class="form-select form-select-sm quiz-q-type" data-q="' + qIdx + '" style="width:auto;">'
+                    + '<option value="1" ' + (!isMulti ? 'selected' : '') + '>{Q1} 1 lựa chọn</option>'
+                    + '<option value="2" ' + (isMulti ? 'selected' : '') + '>{Q2} Nhiều lựa chọn</option>'
+                    + '</select>'
+                    + '<button type="button" class="btn btn-sm btn-outline-danger btn-remove-q" data-q="' + qIdx + '">Xóa</button>'
+                    + '</div>'
+                    + '</div>'
+                    + '<div class="card-body py-2">'
+                    + '<textarea class="form-control form-control-sm mb-2 quiz-q-content" rows="2" placeholder="Nhập nội dung câu hỏi...">' + escapeAttr(q.Content) + '</textarea>'
+                    + optHtml
+                    + '<div class="d-flex justify-content-between align-items-center mt-2 gap-2">'
+                    + (opts.length < 6 ? '<button type="button" class="btn btn-sm btn-link p-0 text-decoration-none btn-add-opt" data-q="' + qIdx + '">+ Thêm phương án</button>' : '<span></span>')
+                    + '<input type="text" class="form-control form-control-sm quiz-q-explanation" style="max-width:65%;" placeholder="Giải thích đáp án (tùy chọn)" value="' + escapeAttr(q.Explanation) + '" />'
+                    + '</div>'
+                    + '</div>'
+                    + '</div>';
+
+                $container.append(cardHtml);
+            });
+        }
+
+        function addQuestion(qType) {
+            syncQuizItemsFromDom();
+            quizItems.push({
+                Id: 'q' + (quizItems.length + 1),
+                QuestionType: qType,
+                Content: '',
+                Options: [
+                    { Id: 'A', Text: '' },
+                    { Id: 'B', Text: '' },
+                    { Id: 'C', Text: '' },
+                    { Id: 'D', Text: '' }
+                ],
+                CorrectOptionIds: qType === 2 ? ['A', 'B'] : ['A'],
+                Explanation: ''
+            });
+            renderQuizBuilder();
+        }
+
+        $('#lesson-grade').on('change', filterPracticeTopicsByGrade);
+        $('#btn-add-q1').on('click', function () { addQuestion(1); });
+        $('#btn-add-q2').on('click', function () { addQuestion(2); });
+
+        $('#lesson-quiz-builder')
+            .on('change', '.quiz-q-type', function () {
+                const idx = parseInt($(this).data('q'), 10);
+                syncQuizItemsFromDom();
+                if (quizItems[idx]) {
+                    const newType = parseInt($(this).val(), 10) || 1;
+                    quizItems[idx].QuestionType = newType;
+                    if (newType === 1 && quizItems[idx].CorrectOptionIds.length > 1) {
+                        quizItems[idx].CorrectOptionIds = [quizItems[idx].CorrectOptionIds[0]];
+                    }
+                }
+                renderQuizBuilder();
+            })
+            .on('click', '.btn-remove-q', function () {
+                const idx = parseInt($(this).data('q'), 10);
+                syncQuizItemsFromDom();
+                quizItems.splice(idx, 1);
+                renderQuizBuilder();
+            })
+            .on('click', '.btn-add-opt', function () {
+                const idx = parseInt($(this).data('q'), 10);
+                syncQuizItemsFromDom();
+                if (quizItems[idx] && quizItems[idx].Options.length < 6) {
+                    const nextLetter = String.fromCharCode(65 + quizItems[idx].Options.length);
+                    quizItems[idx].Options.push({ Id: nextLetter, Text: '' });
+                }
+                renderQuizBuilder();
+            })
+            .on('click', '.btn-remove-opt', function () {
+                const qIdx = parseInt($(this).data('q'), 10);
+                const oIdx = parseInt($(this).data('o'), 10);
+                syncQuizItemsFromDom();
+                if (quizItems[qIdx] && quizItems[qIdx].Options.length > 2) {
+                    const removedId = quizItems[qIdx].Options[oIdx].Id;
+                    quizItems[qIdx].Options.splice(oIdx, 1);
+                    quizItems[qIdx].CorrectOptionIds = (quizItems[qIdx].CorrectOptionIds || []).filter(function (id) { return id !== removedId; });
+                }
+                renderQuizBuilder();
+            });
+
+        function readEditorPlainText(id) {
+            const ed = window.tinymce && tinymce.get(id);
+            if (ed) return (ed.getContent({ format: 'text' }) || '').trim();
+            const $el = $('#' + id);
+            return ($el.val() || $el.text() || '').trim();
         }
 
         window.loadLessonToEdit = function (id) {
@@ -157,16 +412,19 @@
                 const raw = JSON.parse($('#raw-lesson-' + id).text());
                 $('#lesson-id').val(raw.Id);
                 $('#lesson-grade').val(raw.Grade);
+                filterPracticeTopicsByGrade();
                 $('#lesson-order').val(raw.OrderIndex);
-                $('#lesson-title').val(raw.Title);
-                $('#lesson-summary').val(raw.Summary);
                 $('#lesson-published').prop('checked', raw.IsPublished);
+                $('#lesson-practice-topic').val(raw.PracticeTopicId || '');
+                $('#lesson-quiz-pass-score').val(raw.QuizPassScore || 6.5);
                 $('#editor-form-title').text('Chỉnh sửa Bài học #' + raw.Id);
 
-                // Cập nhật nội dung cho TinyMCE
-                EditorHelper.setContent('lesson-title', raw.Title);
-                EditorHelper.setContent('lesson-summary', raw.Summary);
-                EditorHelper.setContent('lesson-content-html', raw.ContentHtml);
+                EditorHelper.setContent('lesson-title', escapeAttr(raw.Title || ''));
+                EditorHelper.setContent('lesson-summary', escapeAttr(raw.Summary || '').replace(/\r?\n/g, '<br>'));
+                EditorHelper.setContent('lesson-content-html', raw.ContentHtml || '');
+
+                quizItems = Array.isArray(raw.QuizQuestions) ? raw.QuizQuestions : [];
+                renderQuizBuilder();
             } catch (e) {
                 Swal.fire({
                     icon: 'error',
@@ -178,21 +436,22 @@
 
         $('#btn-reset-lesson').on('click', function () {
             $('#lesson-id').val('');
-            $('#lesson-title').val('');
-            $('#lesson-summary').val('');
-            $('#editor-form-title').text('Soạn Bài học Lý thuyết mới');
-
-            // Xóa nội dung trong TinyMCE
+            $('#lesson-practice-topic').val('');
+            $('#lesson-quiz-pass-score').val('6.5');
+            $('#editor-form-title').text('Soạn Bài học & Lộ trình mới');
+            quizItems = [];
+            renderQuizBuilder();
             EditorHelper.clearAll();
+            filterPracticeTopicsByGrade();
         });
 
         $('#btn-save-lesson').on('click', function () {
-            // Lấy nội dung trực tiếp từ TinyMCE trước khi gửi Ajax
+            syncQuizItemsFromDom();
             let contentHtml = '';
-            if (tinymce.get('lesson-content-html')) {
+            if (window.tinymce && tinymce.get('lesson-content-html')) {
                 contentHtml = tinymce.get('lesson-content-html').getContent();
             } else {
-                contentHtml = $('#lesson-content-html').val();
+                contentHtml = $('#lesson-content-html').html() || $('#lesson-content-html').val() || '';
             }
 
             $.ajax({
@@ -203,10 +462,13 @@
                     Id: $('#lesson-id').val() || null,
                     Grade: $('#lesson-grade').val(),
                     OrderIndex: $('#lesson-order').val(),
-                    Title: $('#lesson-title').val(),
-                    Summary: $('#lesson-summary').val(),
+                    Title: readEditorPlainText('lesson-title'),
+                    Summary: readEditorPlainText('lesson-summary'),
                     ContentHtml: contentHtml,
-                    IsPublished: $('#lesson-published').is(':checked')
+                    IsPublished: $('#lesson-published').is(':checked'),
+                    PracticeTopicId: $('#lesson-practice-topic').val() || null,
+                    QuizPassScore: $('#lesson-quiz-pass-score').val() || 6.5,
+                    QuizQuestionsJson: quizItems.length > 0 ? JSON.stringify(quizItems) : ''
                 },
                 success: function (res) {
                     if (res && res.IsSuccess) {
@@ -220,13 +482,16 @@
                     } else {
                         Swal.fire({
                             icon: 'warning',
-                            text: (res && res.Message) ? res.Message : 'Vui lòng kiểm tra lại tiêu đề và nội dung bài học.',
+                            text: (res && res.Message) ? res.Message : 'Vui lòng kiểm tra lại thông tin bài học và câu hỏi kiểm tra.',
                             confirmButtonText: 'Đóng'
                         });
                     }
                 }
             });
         });
+
+        filterPracticeTopicsByGrade();
+        renderQuizBuilder();
     })(jQuery);
     </script>
 }

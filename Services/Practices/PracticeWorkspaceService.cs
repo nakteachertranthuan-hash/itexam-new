@@ -612,6 +612,12 @@ namespace itexam_v2.Services.Practices
                 return model_Result<bool>.Fail("Không thể xóa bài thực hành này vì đã có học sinh tạo tệp hoặc nộp bài.");
             }
 
+            bool isLinkedToLessons = await _db.Lessons.AnyAsync(l => l.PracticeTopicId == topicId);
+            if (isLinkedToLessons)
+            {
+                return model_Result<bool>.Fail("Không thể xóa bài thực hành này vì đang được gắn vào bài học trong Lộ trình học. Vui lòng gỡ liên kết khỏi bài học trước khi xóa.");
+            }
+
             _db.PracticeTopics.Remove(topic);
             await _db.SaveChangesAsync();
 
