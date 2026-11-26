@@ -287,6 +287,10 @@
     <Compile Include="Migrations\202611260430000_AddUserAvatarKey.Designer.cs">
       <DependentUpon>202611260430000_AddUserAvatarKey.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202611260520000_AddPasswordResetTokens.cs" />
+    <Compile Include="Migrations\202611260520000_AddPasswordResetTokens.Designer.cs">
+      <DependentUpon>202611260520000_AddPasswordResetTokens.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\Configuration.cs" />
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
@@ -315,6 +319,10 @@
     <Compile Include="Services\Auth\AuthProviders.cs" />
     <Compile Include="Services\Auth\AuthVerificationService.cs" />
     <Compile Include="Services\Auth\StudentProfileService.cs" />
+    <Compile Include="Services\Auth\PasswordResetService.cs" />
+    <Compile Include="Services\Email\GoogleWorkspaceEmailService.cs" />
+    <Compile Include="Helpers\Email\RazorViewRenderer.cs" />
+    <Compile Include="Helpers\Security\PasswordStrengthPolicy.cs" />
     <Compile Include="Services\CloudStorage\AvatarImageProcessor.cs" />
     <Compile Include="Services\CloudStorage\GoogleDriveStorageProvider.cs" />
     <Compile Include="Services\CloudStorage\ICloudStorageProvider.cs" />
@@ -390,6 +398,7 @@
     <Content Include="Scripts\customFetch.js" />
     <Content Include="Scripts\activation-codes.js" />
     <Content Include="Scripts\main_js.js" />
+    <Content Include="Scripts\password-strength.js" />
     <Content Include="Scripts\requiredJS\bootstrap.bundle.js" />
     <Content Include="Scripts\requiredJS\bootstrap.bundle.min.js" />
     <Content Include="Scripts\requiredJS\bootstrap.esm.js" />
@@ -565,6 +574,10 @@
     <Content Include="Views\Account\Login.cshtml" />
     <Content Include="Views\Account\CompleteProfile.cshtml" />
     <Content Include="Views\Account\Profile.cshtml" />
+    <Content Include="Views\Account\ForgotPassword.cshtml" />
+    <Content Include="Views\Account\VerifyResetCode.cshtml" />
+    <Content Include="Views\Account\ResetPassword.cshtml" />
+    <Content Include="Views\Emails\PasswordResetCode.cshtml" />
     <Content Include="Views\Exam\TakeExam.cshtml" />
     <Content Include="Views\Practice\Index.cshtml" />
     <Content Include="Views\Practice\Workspace.cshtml" />
@@ -649,6 +662,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611260430000_AddUserAvatarKey.resx">
       <DependentUpon>202611260430000_AddUserAvatarKey.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611260520000_AddPasswordResetTokens.resx">
+      <DependentUpon>202611260520000_AddPasswordResetTokens.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

@@ -178,4 +178,52 @@ namespace itexam_v2.Models.Auth
         public byte[] Content { get; set; }
         public string ContentType { get; set; }
     }
+
+    public class ForgotPasswordViewModel
+    {
+        [Required(ErrorMessage = "Vui lòng nhập địa chỉ email Google đã liên kết.")]
+        [EmailAddress(ErrorMessage = "Địa chỉ email không đúng định dạng.")]
+        [StringLength(255)]
+        public string Email { get; set; }
+    }
+
+    public class VerifyResetCodeViewModel
+    {
+        [Required(ErrorMessage = "Vui lòng nhập địa chỉ email Google đã liên kết.")]
+        [EmailAddress(ErrorMessage = "Địa chỉ email không đúng định dạng.")]
+        [StringLength(255)]
+        public string Email { get; set; }
+
+        [Required(ErrorMessage = "Vui lòng nhập mã xác minh gồm 6 chữ số.")]
+        [StringLength(12, MinimumLength = 6, ErrorMessage = "Mã xác minh gồm 6 chữ số.")]
+        public string VerificationCode { get; set; }
+    }
+
+    public class ResetPasswordViewModel
+    {
+        public string Username { get; set; }
+        public string VerifiedEmail { get; set; }
+
+        [System.Web.Mvc.AllowHtml]
+        [Required(ErrorMessage = "Vui lòng nhập mật khẩu mới.")]
+        [StringLength(100, MinimumLength = 8, ErrorMessage = "Mật khẩu mới phải có ít nhất 8 ký tự.")]
+        [DataType(DataType.Password)]
+        public string NewPassword { get; set; }
+
+        [System.Web.Mvc.AllowHtml]
+        [Required(ErrorMessage = "Vui lòng xác nhận mật khẩu mới.")]
+        [Compare("NewPassword", ErrorMessage = "Mật khẩu xác nhận không khớp.")]
+        [DataType(DataType.Password)]
+        public string ConfirmPassword { get; set; }
+    }
+
+    public class PasswordResetEmailViewModel
+    {
+        public string FullName { get; set; }
+        public string Username { get; set; }
+        public string VerifiedEmail { get; set; }
+        public string VerificationCode { get; set; }
+        public int ExpiryMinutes { get; set; }
+        public string RequestedAtDisplay { get; set; }
+    }
 }

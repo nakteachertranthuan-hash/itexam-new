@@ -1,0 +1,82 @@
+﻿@model itexam_v2.Models.Auth.VerifyResetCodeViewModel
+@{
+    ViewBag.Title = "Nhập mã xác minh - ITExam";
+    string infoMessage = TempData["ResetNotice"] as string;
+}
+
+<main class="auth-index">
+    <div class="circle circle-1"></div>
+    <div class="circle circle-2"></div>
+
+    <div class="container">
+        <h2 class="text-center mb-2" style="font-size: 1.4rem;">Nhập mã xác minh</h2>
+        <p class="text-center text-muted mb-3" style="font-size: 0.9rem;">
+            Nhập mã gồm <strong>6 chữ số</strong> đã được gửi tới email Google đã xác minh của bạn để chuyển sang bước đặt mật khẩu mới.
+        </p>
+
+        @if (!string.IsNullOrWhiteSpace(infoMessage))
+        {
+            <div class="alert alert-success py-2 px-3 mb-2" style="font-size: 0.9rem; border-radius: 8px;">
+                @infoMessage
+            </div>
+        }
+
+        @if (!ViewData.ModelState.IsValid)
+        {
+            <div class="alert alert-danger py-2 px-3 mb-2" style="font-size: 0.9rem; border-radius: 8px;">
+                @Html.ValidationSummary(false, "", new { @class = "mb-0 ps-3" })
+            </div>
+        }
+
+        <form id="verify-reset-code-form" class="form-box" action="@Url.Action("VerifyResetCode", "Account")" method="post" style="position: static; width: 100%;">
+            @Html.AntiForgeryToken()
+
+            <div class="input-group">
+                <label for="verify-email">Email Google đã xác minh</label>
+                <input type="email"
+                       id="verify-email"
+                       name="Email"
+                       value="@(Model?.Email)"
+                       class="input-field"
+                       placeholder="Nhập lại email đã nhận mã"
+                       autocomplete="email"
+                       required />
+            </div>
+
+            <div class="input-group">
+                <label for="verify-code">Mã xác minh (6 chữ số)</label>
+                <input type="text"
+                       id="verify-code"
+                       name="VerificationCode"
+                       value="@(Model?.VerificationCode)"
+                       class="input-field"
+                       placeholder="VD: 123456"
+                       inputmode="numeric"
+                       maxlength="6"
+                       pattern="[0-9]{6}"
+                       autocomplete="one-time-code"
+                       style="letter-spacing: 0.25em; font-weight: 600; text-align: center;"
+                       required />
+            </div>
+
+            <button type="submit" class="submit-btn">Xác minh mã</button>
+        </form>
+
+        @if (!string.IsNullOrWhiteSpace(Model?.Email))
+        {
+            <form action="@Url.Action("ForgotPassword", "Account")" method="post" class="text-center mt-2">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="Email" value="@Model.Email" />
+                <button type="submit" class="btn btn-link p-0" style="font-size: 0.88rem; text-decoration: none;">
+                    Gửi lại mã xác minh
+                </button>
+            </form>
+        }
+
+        <div class="forgot-pass">
+            <a href="@Url.Action("ForgotPassword", "Account")">Dùng email khác</a>
+            &middot;
+            <a href="@Url.Action("Login", "Account")">Quay lại đăng nhập</a>
+        </div>
+    </div>
+</main>

@@ -63,6 +63,7 @@
     <Compile Include="LessonLearningPathTests.cs" />
     <Compile Include="SchoolAdminScopeTests.cs" />
     <Compile Include="StudentProfileAvatarTests.cs" />
+    <Compile Include="PasswordResetTests.cs" />
     <Compile Include="Program.cs" />
     <None Include="packages.config" />
   </ItemGroup>

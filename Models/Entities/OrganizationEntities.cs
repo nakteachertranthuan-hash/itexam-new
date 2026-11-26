@@ -129,6 +129,7 @@ namespace itexam_v2.Models.Entities
         public virtual SchoolClass SchoolClass { get; set; }
         public virtual ICollection<UserLogin> UserLogins { get; set; } = new HashSet<UserLogin>();
         public virtual ICollection<StudentClassHistory> ClassHistories { get; set; } = new HashSet<StudentClassHistory>();
+        public virtual ICollection<PasswordResetToken> PasswordResetTokens { get; set; } = new HashSet<PasswordResetToken>();
     }
 
     /// <summary>
@@ -175,6 +176,28 @@ namespace itexam_v2.Models.Entities
         public DateTime LinkedAt { get; set; } = DateTime.Now;
 
         // Navigation property
+        public virtual AppUser User { get; set; }
+    }
+
+    /// <summary>
+    /// Mã xác minh khôi phục mật khẩu gửi qua email Google đã liên kết.
+    /// Chỉ lưu giá trị băm SHA-256 của mã OTP và phiên đặt lại mật khẩu.
+    /// </summary>
+    public class PasswordResetToken
+    {
+        public int Id { get; set; }
+        public int UserId { get; set; }
+        public string VerifiedEmail { get; set; }
+        public string CodeHash { get; set; }
+        public string ResetSessionTokenHash { get; set; }
+        public int FailedAttempts { get; set; } = 0;
+        public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+        public DateTime ExpiresAtUtc { get; set; }
+        public DateTime? VerifiedAtUtc { get; set; }
+        public DateTime? ResetSessionExpiresAtUtc { get; set; }
+        public DateTime? UsedAtUtc { get; set; }
+        public bool IsRevoked { get; set; } = false;
+
         public virtual AppUser User { get; set; }
     }
 

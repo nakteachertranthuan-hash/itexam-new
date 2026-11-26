@@ -1,0 +1,346 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Reflection;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Mvc;
+using itexam_v2.Common.Enums;
+using itexam_v2.Controllers;
+using itexam_v2.Helpers.Security;
+using itexam_v2.Models.Auth;
+using itexam_v2.Models.Entities;
+using itexam_v2.Services.Auth;
+using itexam_v2.Services.Email;
+using Newtonsoft.Json.Linq;
+using NUnit.Framework;
+
+namespace itexam_v2.Tests
+{
+    [TestFixture]
+    public class PasswordResetTests
+    {
+        private static AppUser CreateUser(int id, string username, string email, bool isActive = true, string googleEmail = null)
+        {
+            var user = new AppUser
+            {
+                Id = id,
+                Username = username,
+                Email = email,
+                FullName = "Nguyễn Văn A",
+                IsActive = isActive,
+                Role = UserRole.Student,
+                SecurityStamp = "old-stamp"
+            };
+
+            if (googleEmail != null)
+            {
+                user.UserLogins.Add(new UserLogin
+                {
+                    UserId = id,
+                    Provider = AuthProviderType.Google,
+                    ProviderKey = "google-sub-" + id,
+                    ProviderEmail = googleEmail
+                });
+            }
+
+            return user;
+        }
+
+        private class FakeHttpMessageHandler : HttpMessageHandler
+        {
+            public HttpRequestMessage LastRequest { get; private set; }
+            public string LastBody { get; private set; }
+            public HttpStatusCode StatusCode { get; set; } = HttpStatusCode.OK;
+            public string ResponseBody { get; set; } = "{\"id\":\"msg-1\"}";
+
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                LastRequest = request;
+                LastBody = request.Content != null ? await request.Content.ReadAsStringAsync() : null;
+                return new HttpResponseMessage(StatusCode)
+                {
+                    Content = new StringContent(ResponseBody, Encoding.UTF8, "application/json")
+                };
+            }
+        }
+
+        [Test]
+        public void PasswordStrengthPolicy_AcceptsStrongPassword_IncludingAngleBracket()
+        {
+            var r1 = PasswordStrengthPolicy.Validate("Strong@123");
+            var r2 = PasswordStrengthPolicy.Validate("Strong<123");
+
+            Assert.That(r1.IsValid, Is.True);
+            Assert.That(r1.Errors, Is.Empty);
+            Assert.That(r2.IsValid, Is.True);
+        }
+
+        [TestCase("Ab1@", false, Description = "Too short")]
+        [TestCase("strong@123", false, Description = "Missing uppercase")]
+        [TestCase("STRONG@123", false, Description = "Missing lowercase")]
+        [TestCase("Strong@abc", false, Description = "Missing digit")]
+        [TestCase("Strong1234", false, Description = "Missing special char")]
+        [TestCase("Strong @123", false, Description = "Contains whitespace")]
+        public void PasswordStrengthPolicy_RejectsWeakPasswords(string password, bool expectedValid)
+        {
+            var result = PasswordStrengthPolicy.Validate(password);
+            Assert.That(result.IsValid, Is.EqualTo(expectedValid));
+            Assert.That(result.Errors, Is.Not.Empty);
+        }
+
+        [Test]
+        public void FindEligibleGoogleVerifiedUser_AllowsOnlyActiveGoogleLinkedExactEmail()
+        {
+            var users = new List<AppUser>
+            {
+                CreateUser(1, "local_only", "local@gmail.com", isActive: true, googleEmail: null),
+                CreateUser(2, "inactive_gg", "inactive@gmail.com", isActive: false, googleEmail: "inactive@gmail.com"),
+                CreateUser(3, "active_gg", "old@example.com", isActive: true, googleEmail: "Verified.Student@gmail.com")
+            };
+
+            string matchedEmail;
+
+            // Tài khoản chưa liên kết Google -> từ chối
+            Assert.That(PasswordResetRules.FindEligibleGoogleVerifiedUser(users, "local@gmail.com", out matchedEmail), Is.Null);
+
+            // Tài khoản bị vô hiệu hóa -> từ chối
+            Assert.That(PasswordResetRules.FindEligibleGoogleVerifiedUser(users, "inactive@gmail.com", out matchedEmail), Is.Null);
+
+            // Email không trùng ProviderEmail đã xác minh Google -> từ chối
+            Assert.That(PasswordResetRules.FindEligibleGoogleVerifiedUser(users, "old@example.com", out matchedEmail), Is.Null);
+
+            // Email không có trong DB -> từ chối
+            Assert.That(PasswordResetRules.FindEligibleGoogleVerifiedUser(users, "spam@gmail.com", out matchedEmail), Is.Null);
+
+            // Khớp chính xác email Google (không phân biệt hoa thường) -> chấp nhận
+            var found = PasswordResetRules.FindEligibleGoogleVerifiedUser(users, "  verified.student@gmail.com ", out matchedEmail);
+            Assert.That(found, Is.Not.Null);
+            Assert.That(found.Id, Is.EqualTo(3));
+            Assert.That(matchedEmail, Is.EqualTo("verified.student@gmail.com"));
+        }
+
+        [Test]
+        public void GenerateVerificationCode_ProducesSixNumericDigits()
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                string code = PasswordResetRules.GenerateVerificationCode();
+                Assert.That(code.Length, Is.EqualTo(6));
+                Assert.That(code.All(char.IsDigit), Is.True);
+            }
+        }
+
+        [Test]
+        public void IsWithinResendCooldown_EnforcesSixtySecondWindow()
+        {
+            var now = new DateTime(2026, 11, 26, 12, 0, 0, DateTimeKind.Utc);
+            int wait;
+
+            Assert.That(PasswordResetRules.IsWithinResendCooldown(now.AddSeconds(-20), now, out wait), Is.True);
+            Assert.That(wait, Is.EqualTo(40));
+
+            Assert.That(PasswordResetRules.IsWithinResendCooldown(now.AddSeconds(-60), now, out wait), Is.False);
+            Assert.That(wait, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void EvaluateVerificationCode_SucceedsOnMatchingCode_AndRevokesAfterFiveWrongAttempts()
+        {
+            var now = new DateTime(2026, 11, 26, 12, 0, 0, DateTimeKind.Utc);
+            var token = new PasswordResetToken
+            {
+                UserId = 3,
+                VerifiedEmail = "verified@gmail.com",
+                CodeHash = PasswordResetRules.ComputeSha256Hex("482910"),
+                CreatedAtUtc = now,
+                ExpiresAtUtc = now.AddMinutes(10)
+            };
+
+            // 4 lần sai -> vẫn chưa bị thu hồi
+            for (int i = 1; i <= 4; i++)
+            {
+                var wrong = PasswordResetRules.EvaluateVerificationCode(token, "000000", now.AddMinutes(1));
+                Assert.That(wrong.IsSuccess, Is.False);
+                Assert.That(token.FailedAttempts, Is.EqualTo(i));
+                Assert.That(token.IsRevoked, Is.False);
+            }
+
+            // Lần sai thứ 5 -> thu hồi token
+            var fifth = PasswordResetRules.EvaluateVerificationCode(token, "000000", now.AddMinutes(1));
+            Assert.That(fifth.IsSuccess, Is.False);
+            Assert.That(token.IsRevoked, Is.True);
+
+            // Sau khi thu hồi, nhập đúng mã cũng bị từ chối
+            var afterRevoke = PasswordResetRules.EvaluateVerificationCode(token, "482910", now.AddMinutes(1));
+            Assert.That(afterRevoke.IsSuccess, Is.False);
+
+            // Token mới hợp lệ -> xác minh thành công
+            var freshToken = new PasswordResetToken
+            {
+                UserId = 3,
+                VerifiedEmail = "verified@gmail.com",
+                CodeHash = PasswordResetRules.ComputeSha256Hex("482910"),
+                CreatedAtUtc = now,
+                ExpiresAtUtc = now.AddMinutes(10)
+            };
+            var ok = PasswordResetRules.EvaluateVerificationCode(freshToken, "482910", now.AddMinutes(2));
+            Assert.That(ok.IsSuccess, Is.True);
+        }
+
+        [Test]
+        public void EvaluateVerificationCode_RejectsExpiredCode()
+        {
+            var now = new DateTime(2026, 11, 26, 12, 0, 0, DateTimeKind.Utc);
+            var token = new PasswordResetToken
+            {
+                CodeHash = PasswordResetRules.ComputeSha256Hex("123456"),
+                CreatedAtUtc = now,
+                ExpiresAtUtc = now.AddMinutes(10)
+            };
+
+            var expired = PasswordResetRules.EvaluateVerificationCode(token, "123456", now.AddMinutes(11));
+            Assert.That(expired.IsSuccess, Is.False);
+            Assert.That(token.IsRevoked, Is.True);
+        }
+
+        [Test]
+        public void EvaluateResetSession_RequiresVerifiedTokenAndRejectsTamperedOrExpired()
+        {
+            var now = new DateTime(2026, 11, 26, 12, 0, 0, DateTimeKind.Utc);
+            var unverified = new PasswordResetToken
+            {
+                CodeHash = PasswordResetRules.ComputeSha256Hex("123456"),
+                CreatedAtUtc = now,
+                ExpiresAtUtc = now.AddMinutes(10)
+            };
+
+            Assert.That(PasswordResetRules.EvaluateResetSession(unverified, "anything", now).IsSuccess, Is.False);
+
+            string sessionToken = PasswordResetRules.GenerateResetSessionToken();
+            var verified = new PasswordResetToken
+            {
+                CodeHash = PasswordResetRules.ComputeSha256Hex("123456"),
+                CreatedAtUtc = now,
+                ExpiresAtUtc = now.AddMinutes(10),
+                VerifiedAtUtc = now.AddMinutes(1),
+                ResetSessionTokenHash = PasswordResetRules.ComputeSha256Hex(sessionToken),
+                ResetSessionExpiresAtUtc = now.AddMinutes(16)
+            };
+
+            Assert.That(PasswordResetRules.EvaluateResetSession(verified, "wrong-token", now.AddMinutes(2)).IsSuccess, Is.False);
+            Assert.That(PasswordResetRules.EvaluateResetSession(verified, sessionToken, now.AddMinutes(2)).IsSuccess, Is.True);
+            Assert.That(PasswordResetRules.EvaluateResetSession(verified, sessionToken, now.AddMinutes(17)).IsSuccess, Is.False);
+            Assert.That(verified.IsRevoked, Is.True);
+        }
+
+        [Test]
+        public void ApplyPasswordReset_UpdatesPasswordHashRotatesSecurityStampAndConsumesToken()
+        {
+            var now = new DateTime(2026, 11, 26, 12, 5, 0, DateTimeKind.Utc);
+            var user = CreateUser(10, "hs_test", "hs@gmail.com", isActive: true, googleEmail: "hs@gmail.com");
+            var token = new PasswordResetToken { UserId = 10, VerifiedEmail = "hs@gmail.com" };
+
+            // Mật khẩu yếu -> từ chối
+            var weak = PasswordResetRules.ApplyPasswordReset(user, token, "123456", "123456", now);
+            Assert.That(weak.IsSuccess, Is.False);
+            Assert.That(token.UsedAtUtc, Is.Null);
+
+            // Xác nhận không khớp -> từ chối
+            var mismatch = PasswordResetRules.ApplyPasswordReset(user, token, "Strong@123", "Strong@124", now);
+            Assert.That(mismatch.IsSuccess, Is.False);
+            Assert.That(token.UsedAtUtc, Is.Null);
+
+            // Hợp lệ -> đổi mật khẩu, đổi SecurityStamp, đánh dấu token đã dùng
+            var ok = PasswordResetRules.ApplyPasswordReset(user, token, "Strong@123", "Strong@123", now);
+            Assert.That(ok.IsSuccess, Is.True);
+            Assert.That(PasswordHasherHelper.VerifyPassword("Strong@123", user.PasswordHash), Is.True);
+            Assert.That(user.SecurityStamp, Is.Not.EqualTo("old-stamp"));
+            Assert.That(token.UsedAtUtc, Is.EqualTo(now));
+            Assert.That(token.IsRevoked, Is.True);
+        }
+
+        [Test]
+        public void GoogleWorkspaceEmailService_BuildRawMimeMessage_EncodesUtf8AndStripsHeaderInjection()
+        {
+            string rawBase64Url = GoogleWorkspaceEmailService.BuildRawMimeMessage(
+                "no-reply@itexam.online",
+                "ITExam\r\nBcc: evil@attacker.com",
+                "student@gmail.com",
+                "Mã xác minh\r\nInjected: yes",
+                "<p>Mã của bạn: <strong>654321</strong></p>");
+
+            Assert.That(rawBase64Url, Does.Not.Contain("+"));
+            Assert.That(rawBase64Url, Does.Not.Contain("/"));
+            Assert.That(rawBase64Url, Does.Not.Contain("="));
+
+            string padded = rawBase64Url.Replace('-', '+').Replace('_', '/');
+            while (padded.Length % 4 != 0) padded += "=";
+            string mime = Encoding.UTF8.GetString(Convert.FromBase64String(padded));
+
+            Assert.That(mime, Does.Contain("To: student@gmail.com\r\n"));
+            Assert.That(mime, Does.Contain("Content-Type: text/html; charset=UTF-8\r\n"));
+            Assert.That(mime, Does.Not.Contain("\r\nBcc:"));
+            Assert.That(mime, Does.Not.Contain("\r\nInjected:"));
+        }
+
+        [Test]
+        public async Task GoogleWorkspaceEmailService_SendHtmlEmailAsync_PostsBearerRawPayloadToGmailApi()
+        {
+            var handler = new FakeHttpMessageHandler();
+            using (var httpClient = new HttpClient(handler))
+            {
+                var service = new GoogleWorkspaceEmailService(
+                    httpClient,
+                    ct => Task.FromResult("fake-sa-token"),
+                    "no-reply@itexam.online",
+                    "ItexamEmailSender");
+
+                await service.SendHtmlEmailAsync("student@gmail.com", "[ITExam] Mã xác minh", "<h1>123456</h1>");
+
+                Assert.That(handler.LastRequest, Is.Not.Null);
+                Assert.That(handler.LastRequest.Method, Is.EqualTo(HttpMethod.Post));
+                Assert.That(handler.LastRequest.RequestUri.ToString(),
+                    Is.EqualTo("https://gmail.googleapis.com/gmail/v1/users/me/messages/send"));
+                Assert.That(handler.LastRequest.Headers.Authorization.Scheme, Is.EqualTo("Bearer"));
+                Assert.That(handler.LastRequest.Headers.Authorization.Parameter, Is.EqualTo("fake-sa-token"));
+
+                var json = JObject.Parse(handler.LastBody);
+                Assert.That(json["raw"]?.ToString(), Is.Not.Null.And.Not.Empty);
+            }
+        }
+
+        [Test]
+        public void AccountController_PasswordResetActions_HaveExpectedHttpMethodsAndAntiForgery()
+        {
+            var type = typeof(AccountController);
+
+            var forgotGet = type.GetMethod("ForgotPassword", Type.EmptyTypes);
+            var forgotPost = type.GetMethod("ForgotPassword", new[] { typeof(ForgotPasswordViewModel) });
+            var verifyGet = type.GetMethod("VerifyResetCode", Type.EmptyTypes);
+            var verifyPost = type.GetMethod("VerifyResetCode", new[] { typeof(VerifyResetCodeViewModel) });
+            var resetGet = type.GetMethod("ResetPassword", Type.EmptyTypes);
+            var resetPost = type.GetMethod("ResetPassword", new[] { typeof(ResetPasswordViewModel) });
+
+            Assert.That(forgotGet?.GetCustomAttribute<HttpGetAttribute>(), Is.Not.Null);
+            Assert.That(forgotGet?.GetCustomAttribute<AllowAnonymousAttribute>(), Is.Not.Null);
+
+            Assert.That(forgotPost?.GetCustomAttribute<HttpPostAttribute>(), Is.Not.Null);
+            Assert.That(forgotPost?.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>(), Is.Not.Null);
+
+            Assert.That(verifyGet?.GetCustomAttribute<HttpGetAttribute>(), Is.Not.Null);
+            Assert.That(verifyPost?.GetCustomAttribute<HttpPostAttribute>(), Is.Not.Null);
+            Assert.That(verifyPost?.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>(), Is.Not.Null);
+
+            Assert.That(resetGet?.GetCustomAttribute<HttpGetAttribute>(), Is.Not.Null);
+            Assert.That(resetPost?.GetCustomAttribute<HttpPostAttribute>(), Is.Not.Null);
+            Assert.That(resetPost?.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>(), Is.Not.Null);
+
+            Assert.That(typeof(ResetPasswordViewModel).GetProperty("NewPassword").GetCustomAttribute<AllowHtmlAttribute>(), Is.Not.Null);
+            Assert.That(typeof(ResetPasswordViewModel).GetProperty("ConfirmPassword").GetCustomAttribute<AllowHtmlAttribute>(), Is.Not.Null);
+        }
+    }
+}

@@ -92,6 +92,27 @@ namespace itexam_v2.Data.Configurations
                 .WillCascadeOnDelete(true);
         }
     }
+
+    public class PasswordResetTokenConfiguration : EntityTypeConfiguration<PasswordResetToken>
+    {
+        public PasswordResetTokenConfiguration()
+        {
+            ToTable("PasswordResetTokens");
+            HasKey(x => x.Id);
+
+            Property(x => x.VerifiedEmail).IsRequired().HasMaxLength(255);
+            Property(x => x.CodeHash).IsRequired().HasMaxLength(128).IsUnicode(false);
+            Property(x => x.ResetSessionTokenHash).IsOptional().HasMaxLength(128).IsUnicode(false);
+
+            HasIndex(x => new { x.UserId, x.IsRevoked, x.UsedAtUtc });
+            HasIndex(x => x.ResetSessionTokenHash);
+
+            HasRequired(x => x.User)
+                .WithMany(u => u.PasswordResetTokens)
+                .HasForeignKey(x => x.UserId)
+                .WillCascadeOnDelete(true);
+        }
+    }
     public class SubjectConfiguration : EntityTypeConfiguration<Subject>
     {
         public SubjectConfiguration()
