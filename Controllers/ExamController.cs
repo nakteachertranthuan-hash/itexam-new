@@ -25,6 +25,7 @@ namespace itexam_v2.Controllers
         private readonly ISessionHelper _sessionHelper;
         private readonly IExamWorkflowService _examService;
         private readonly IExamPracticeService _practiceService;
+        private readonly IQuestionIssueReportService _issueReportService;
         private readonly IWrongQuestionPracticeService _wrongQuestionService;
 
         public ExamController()
@@ -36,6 +37,7 @@ namespace itexam_v2.Controllers
             _practiceService = new ExamPracticeService(_db, authVerifyService, new GoogleDriveStorageProvider());
             _examService = new ExamWorkflowService(_db, authVerifyService, questionStrategyFactory,
                 practiceService: _practiceService);
+            _issueReportService = new QuestionIssueReportService(_db);
             _wrongQuestionService = new WrongQuestionPracticeService(_db, questionStrategyFactory);
         }
 
@@ -292,6 +294,21 @@ namespace itexam_v2.Controllers
                     : "Về danh sách đề kiểm tra";
 
             return View(result.Data);
+        }
+
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ReportQuestionIssue(SubmitQuestionIssueReportInputModel input)
+        {
+            if (!ModelState.IsValid)
+            {
+                return Json(model_Result<int>.Fail("Vui lòng nhập đầy đủ mô tả lỗi (tối thiểu 5 ký tự)."));
+            }
+
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _issueReportService.SubmitReportAsync(input, currentUser);
+            return Json(result);
         }
 
         /// <summary>

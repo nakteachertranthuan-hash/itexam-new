@@ -351,4 +351,40 @@ namespace itexam_v2.Common.Enums
         [Display(Name = "Chuyển lớp khác")]
         Transfer = 4
     }
+
+    /// <summary>
+    /// Phân loại lỗi câu hỏi do học sinh phản ánh.
+    /// </summary>
+    public enum QuestionIssueType : int
+    {
+        [Display(Name = "Đáp án chưa chính xác")]
+        WrongAnswerKey = 1,
+
+        [Display(Name = "Lỗi chính tả / Đề chưa rõ")]
+        TypoOrUnclear = 2,
+
+        [Display(Name = "Lỗi hình ảnh / Định dạng")]
+        BrokenMediaOrFormat = 3,
+
+        [Display(Name = "Lỗi khác")]
+        Other = 4
+    }
+
+    /// <summary>
+    /// Trạng thái xử lý phản ánh lỗi câu hỏi của giáo viên.
+    /// </summary>
+    public enum QuestionIssueStatus : int
+    {
+        [Display(Name = "Chờ xem xét")]
+        Open = 1,
+
+        [Display(Name = "Đang kiểm tra")]
+        InReview = 2,
+
+        [Display(Name = "Đã chỉnh sửa")]
+        Resolved = 3,
+
+        [Display(Name = "Không lỗi / Từ chối")]
+        Dismissed = 4
+    }
 }

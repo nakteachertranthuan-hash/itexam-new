@@ -201,6 +201,16 @@
                                         <span class="flag-icon me-1">⚑</span>
                                         <span class="flag-label">@(q.IsFlagged ? "Đã đánh dấu xem lại" : "Đánh dấu xem lại")</span>
                                     </button>
+                                    @if (!isPreviewMode)
+                                    {
+                                        <button type="button"
+                                                class="btn btn-sm btn-outline-danger btn-report-issue"
+                                                data-question-id="@q.QuestionId"
+                                                data-question-order="@q.DisplayOrder"
+                                                title="Báo lỗi đề hoặc đáp án cho giáo viên">
+                                            <span class="iconify me-1" data-icon="mdi:alert-circle-outline"></span>Báo lỗi
+                                        </button>
+                                    }
                                     <span class="badge bg-light text-dark border">@(q.MaxScore.HasValue ? q.MaxScore + " điểm" : "Điểm tối đa: —")</span>
                                 </div>
                             </div>
@@ -1355,6 +1365,67 @@
             $(document).on('click', '.btn-flag-question', function () {
                 const qId = parseInt($(this).data('question-id'), 10);
                 if (!isNaN(qId)) toggleFlagQuestion(qId);
+            });
+
+            $(document).on('click', '.btn-report-issue', function () {
+                if (isPreviewMode) return;
+                const qId = parseInt($(this).data('question-id'), 10);
+                const qOrder = $(this).data('question-order') || '';
+                if (isNaN(qId)) return;
+
+                Swal.fire({
+                    title: 'Báo lỗi Câu ' + qOrder,
+                    html:
+                        '<div class="text-start">' +
+                        '<label class="form-label small fw-bold" for="swal-issue-type">Loại lỗi</label>' +
+                        '<select id="swal-issue-type" class="form-select form-select-sm mb-2">' +
+                        '<option value="1">Đáp án chưa chính xác</option>' +
+                        '<option value="2">Lỗi chính tả / Đề chưa rõ</option>' +
+                        '<option value="3">Lỗi hình ảnh / Định dạng</option>' +
+                        '<option value="4">Lỗi khác</option>' +
+                        '</select>' +
+                        '<label class="form-label small fw-bold" for="swal-issue-desc">Mô tả ngắn gọn (5–1000 ký tự)</label>' +
+                        '<textarea id="swal-issue-desc" class="form-control form-control-sm" rows="3" maxlength="1000" placeholder="Ví dụ: Đề bị thiếu hình, hoặc không có phương án đúng..."></textarea>' +
+                        '<div class="form-text">Phản ánh được gửi ngay cho giáo viên và không làm gián đoạn bài thi của em.</div>' +
+                        '</div>',
+                    showCancelButton: true,
+                    confirmButtonText: 'Gửi báo lỗi',
+                    cancelButtonText: 'Hủy',
+                    focusConfirm: false,
+                    preConfirm: function () {
+                        const issueType = parseInt($('#swal-issue-type').val(), 10) || 1;
+                        const desc = ($('#swal-issue-desc').val() || '').trim();
+                        if (desc.length < 5) {
+                            Swal.showValidationMessage('Vui lòng mô tả lỗi tối thiểu 5 ký tự.');
+                            return false;
+                        }
+                        return { issueType: issueType, description: desc };
+                    }
+                }).then(function (dialog) {
+                    if (!dialog.isConfirmed || !dialog.value) return;
+                    $.ajax({
+                        url: '@Url.Action("ReportQuestionIssue", "Exam")',
+                        type: 'POST',
+                        dataType: 'json',
+                        data: {
+                            __RequestVerificationToken: getAntiForgeryToken(),
+                            AttemptId: attemptId,
+                            QuestionId: qId,
+                            IssueType: dialog.value.issueType,
+                            Description: dialog.value.description
+                        },
+                        success: function (res) {
+                            if (res && res.IsSuccess) {
+                                Swal.fire({ icon: 'success', text: res.Message || 'Đã gửi báo lỗi cho giáo viên.', timer: 2200, showConfirmButton: false });
+                            } else {
+                                Swal.fire({ icon: 'warning', text: (res && res.Message) ? res.Message : 'Không thể gửi báo lỗi.' });
+                            }
+                        },
+                        error: function () {
+                            Swal.fire({ icon: 'error', text: 'Lỗi kết nối khi gửi báo lỗi câu hỏi.' });
+                        }
+                    });
+                });
             });
 
             $('#btn-filter-flagged').on('click', function () {

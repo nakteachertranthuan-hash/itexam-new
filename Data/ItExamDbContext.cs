@@ -45,6 +45,7 @@ namespace itexam_v2.Data
         public DbSet<ExamAttemptAnswer> ExamAttemptAnswers { get; set; }
         public DbSet<ExamPracticeArtifact> ExamPracticeArtifacts { get; set; }
         public DbSet<StudentWrongQuestionProgress> StudentWrongQuestionProgresses { get; set; }
+        public DbSet<QuestionIssueReport> QuestionIssueReports { get; set; }
         public DbSet<Subject> Subjects { get; set; }
         public DbSet<TeacherClassAssignment> TeacherClassAssignments { get; set; }
         public DbSet<StudentClassHistory> StudentClassHistories { get; set; }
@@ -76,6 +77,7 @@ namespace itexam_v2.Data
             modelBuilder.Configurations.Add(new ExamAttemptAnswerConfiguration());
             modelBuilder.Configurations.Add(new ExamPracticeArtifactConfiguration());
             modelBuilder.Configurations.Add(new StudentWrongQuestionProgressConfiguration());
+            modelBuilder.Configurations.Add(new QuestionIssueReportConfiguration());
 
             modelBuilder.Configurations.Add(new SubjectConfiguration());
             modelBuilder.Configurations.Add(new TeacherClassAssignmentConfiguration());

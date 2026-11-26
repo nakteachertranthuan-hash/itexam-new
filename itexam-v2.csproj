@@ -299,6 +299,10 @@
     <Compile Include="Migrations\202611260930000_AddStudentWrongQuestionProgress.Designer.cs">
       <DependentUpon>202611260930000_AddStudentWrongQuestionProgress.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202611261015000_AddQuestionIssueReports.cs" />
+    <Compile Include="Migrations\202611261015000_AddQuestionIssueReports.Designer.cs">
+      <DependentUpon>202611261015000_AddQuestionIssueReports.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\Configuration.cs" />
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
@@ -338,6 +342,7 @@
     <Compile Include="Services\Dashboard\DashboardService.cs" />
     <Compile Include="Services\Exams\ExamQuestionMatrix.cs" />
     <Compile Include="Services\Exams\ExamWorkflowService.cs" />
+    <Compile Include="Services\Exams\QuestionIssueReportService.cs" />
     <Compile Include="Services\Exams\ExamPracticeRules.cs" />
     <Compile Include="Services\Exams\ExamPracticeService.cs" />
     <Compile Include="Services\Exams\TeacherExamManageService.cs" />
@@ -681,6 +686,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611260930000_AddStudentWrongQuestionProgress.resx">
       <DependentUpon>202611260930000_AddStudentWrongQuestionProgress.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611261015000_AddQuestionIssueReports.resx">
+      <DependentUpon>202611261015000_AddQuestionIssueReports.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

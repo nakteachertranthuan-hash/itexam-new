@@ -215,6 +215,37 @@ namespace itexam_v2.Models.Entities
     }
 
     /// <summary>
+    /// Phản ánh lỗi câu hỏi/đáp án từ học sinh (có thể gửi ngay trong lúc đang thi hoặc sau khi nộp bài) để giáo viên xử lý.
+    /// </summary>
+    public class QuestionIssueReport
+    {
+        public int Id { get; set; }
+
+        public int QuestionId { get; set; }
+        public int? ExamId { get; set; }
+        public int? AttemptId { get; set; }
+        public int SchoolId { get; set; }
+        public int ReporterStudentId { get; set; }
+
+        public QuestionIssueType IssueType { get; set; } = QuestionIssueType.WrongAnswerKey;
+        public string Description { get; set; }
+        public QuestionIssueStatus Status { get; set; } = QuestionIssueStatus.Open;
+        public bool ReportedDuringExam { get; set; }
+
+        public string TeacherNote { get; set; }
+        public int? ResolvedByTeacherId { get; set; }
+
+        public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+        public DateTime? ResolvedAtUtc { get; set; }
+
+        public virtual Question Question { get; set; }
+        public virtual Exam Exam { get; set; }
+        public virtual ExamAttempt Attempt { get; set; }
+        public virtual AppUser ReporterStudent { get; set; }
+        public virtual AppUser ResolvedByTeacher { get; set; }
+    }
+
+    /// <summary>
     /// Tiến độ ôn tập câu làm sai của từng học sinh (độc lập hoàn toàn với điểm kiểm tra chính thức).
     /// </summary>
     public class StudentWrongQuestionProgress

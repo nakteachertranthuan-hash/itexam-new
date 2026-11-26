@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 
 namespace itexam_v2.Models.Exams
@@ -290,6 +291,67 @@ namespace itexam_v2.Models.Exams
         public decimal ProvisionalMaxScore => System.Math.Max(0m, (MaxPossibleScore ?? 0m) - PendingManualMaxScore);
 
         public List<ExamQuestionReviewViewModel> QuestionReviews { get; set; } = new List<ExamQuestionReviewViewModel>();
+    }
+
+    public class SubmitQuestionIssueReportInputModel
+    {
+        [Range(1, int.MaxValue)]
+        public int AttemptId { get; set; }
+
+        [Range(1, int.MaxValue)]
+        public int QuestionId { get; set; }
+
+        public QuestionIssueType IssueType { get; set; } = QuestionIssueType.WrongAnswerKey;
+
+        [AllowHtml]
+        [Required(ErrorMessage = "Vui lòng mô tả ngắn gọn lỗi em phát hiện.")]
+        [StringLength(1000, MinimumLength = 5, ErrorMessage = "Nội dung mô tả phải từ 5 đến 1000 ký tự.")]
+        public string Description { get; set; }
+    }
+
+    public class QuestionIssueReportItemViewModel
+    {
+        public int Id { get; set; }
+        public int QuestionId { get; set; }
+        public QuestionType QuestionType { get; set; }
+        public string QuestionSnippet { get; set; }
+        public int SubjectId { get; set; }
+        public string SubjectName { get; set; }
+        public int? ExamId { get; set; }
+        public string ExamTitle { get; set; }
+        public string ReporterStudentName { get; set; }
+        public string ReporterClassName { get; set; }
+        public QuestionIssueType IssueType { get; set; }
+        public string IssueTypeLabel { get; set; }
+        public string Description { get; set; }
+        public QuestionIssueStatus Status { get; set; }
+        public string StatusLabel { get; set; }
+        public bool ReportedDuringExam { get; set; }
+        public string TeacherNote { get; set; }
+        public string ResolvedByTeacherName { get; set; }
+        public DateTime CreatedAtUtc { get; set; }
+        public DateTime? ResolvedAtUtc { get; set; }
+    }
+
+    public class QuestionIssueReportListViewModel
+    {
+        public int OpenCount { get; set; }
+        public int InReviewCount { get; set; }
+        public int ResolvedCount { get; set; }
+        public int DismissedCount { get; set; }
+        public List<QuestionIssueReportItemViewModel> Items { get; set; } = new List<QuestionIssueReportItemViewModel>();
+    }
+
+    public class UpdateQuestionIssueStatusInputModel
+    {
+        [Range(1, int.MaxValue)]
+        public int ReportId { get; set; }
+
+        public QuestionIssueStatus Status { get; set; }
+
+        [AllowHtml]
+        [StringLength(1000, ErrorMessage = "Ghi chú xử lý không được vượt quá 1000 ký tự.")]
+        public string TeacherNote { get; set; }
     }
 
     // =========================================================================

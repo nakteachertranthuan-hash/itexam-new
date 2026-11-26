@@ -128,6 +128,18 @@
                     <span>3. Quản lý Kỳ kiểm tra (Bật/Tắt &amp; Mã thi)</span>
                 </button>
             </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link fw-bold d-flex align-items-center gap-2"
+                        id="tab-question-issues"
+                        data-bs-toggle="tab"
+                        data-bs-target="#pane-question-issues"
+                        type="button"
+                        role="tab">
+                    <span class="iconify text-danger" data-icon="mdi:alert-circle-outline" data-width="20"></span>
+                    <span>4. Báo lỗi câu hỏi</span>
+                    <span class="badge bg-danger d-none" id="issue-open-count-badge">0</span>
+                </button>
+            </li>
         </ul>
 
         <div class="tab-content">
@@ -466,6 +478,59 @@
                 </div>
             </div>
             <!-- KẾT THÚC TAB 3 -->
+
+            <!-- ================================================================= -->
+            <!-- TAB 4: BÁO LỖI CÂU HỎI TỪ HỌC SINH                                -->
+            <!-- ================================================================= -->
+            <div class="tab-pane fade" id="pane-question-issues" role="tabpanel" aria-labelledby="tab-question-issues">
+                <div class="card border-0 shadow-sm">
+                    <div class="card-header bg-white py-3">
+                        <div class="row g-2 align-items-center">
+                            <div class="col-md-5">
+                                <h6 class="fw-bold mb-0 d-flex align-items-center gap-2">
+                                    <span class="iconify text-danger" data-icon="mdi:alert-decagram-outline" data-width="20"></span>
+                                    <span>Phản ánh lỗi câu hỏi từ học sinh</span>
+                                </h6>
+                                <div class="small text-muted" id="issue-summary-counts">Đang tải...</div>
+                            </div>
+                            <div class="col-md-4">
+                                <select id="issue-status-filter" class="form-select form-select-sm">
+                                    <option value="">-- Tất cả trạng thái --</option>
+                                    <option value="1" selected>Chờ xem xét</option>
+                                    <option value="2">Đang kiểm tra</option>
+                                    <option value="3">Đã chỉnh sửa</option>
+                                    <option value="4">Không lỗi / Từ chối</option>
+                                </select>
+                            </div>
+                            <div class="col-md-3 text-md-end">
+                                <button type="button" class="btn btn-sm btn-outline-primary" id="btn-refresh-issues">
+                                    <span class="iconify me-1" data-icon="mdi:refresh"></span>Làm mới
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="card-body p-0">
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead class="table-light small">
+                                    <tr>
+                                        <th>Câu hỏi / Đề thi</th>
+                                        <th>Phản ánh của học sinh</th>
+                                        <th style="width:140px;">Trạng thái</th>
+                                        <th class="text-end" style="width:190px;">Thao tác</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="question-issues-tbody">
+                                    <tr>
+                                        <td colspan="4" class="text-center text-muted py-4">Đang tải danh sách báo lỗi...</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <!-- KẾT THÚC TAB 4 -->
         </div>
     </div>
 
@@ -2131,13 +2196,158 @@
             });
         });
 
+        function issueStatusBadgeClass(status) {
+            if (status === 1) return 'bg-danger';
+            if (status === 2) return 'bg-warning text-dark';
+            if (status === 3) return 'bg-success';
+            return 'bg-secondary';
+        }
+
+        function loadQuestionIssueReports() {
+            const statusVal = $('#issue-status-filter').val();
+            const params = statusVal ? { status: statusVal } : {};
+            $.getJSON('@Url.Action("GetQuestionIssueReports", "TeacherExam")', params, function (res) {
+                if (!res || !res.IsSuccess || !res.Data) {
+                    $('#question-issues-tbody').html('<tr><td colspan="4" class="text-center text-danger py-4">Không thể tải danh sách báo lỗi.</td></tr>');
+                    return;
+                }
+                const d = res.Data;
+                const openTotal = (d.OpenCount || 0);
+                const $badge = $('#issue-open-count-badge');
+                if (openTotal > 0) {
+                    $badge.text(openTotal).removeClass('d-none');
+                } else {
+                    $badge.addClass('d-none');
+                }
+                $('#issue-summary-counts').text(
+                    'Chờ xem xét: ' + (d.OpenCount || 0) +
+                    ' · Đang kiểm tra: ' + (d.InReviewCount || 0) +
+                    ' · Đã chỉnh sửa: ' + (d.ResolvedCount || 0) +
+                    ' · Không lỗi: ' + (d.DismissedCount || 0)
+                );
+
+                const $tbody = $('#question-issues-tbody').empty();
+                const items = d.Items || [];
+                if (items.length === 0) {
+                    $tbody.append('<tr><td colspan="4" class="text-center text-muted py-4">Không có báo lỗi nào trong bộ lọc này.</td></tr>');
+                    return;
+                }
+
+                items.forEach(function (item) {
+                    const $tr = $('<tr></tr>');
+
+                    const $colQ = $('<td></td>');
+                    const $qHead = $('<div class="d-flex align-items-center gap-1 flex-wrap mb-1"></div>');
+                    $qHead.append($('<span class="badge bg-light text-dark border"></span>').text('Câu #' + item.QuestionId));
+                    if (item.SubjectName) {
+                        $qHead.append($('<span class="badge bg-info text-dark"></span>').text(item.SubjectName));
+                    }
+                    if (item.ReportedDuringExam) {
+                        $qHead.append($('<span class="badge bg-danger"></span>').text('Gửi lúc đang thi'));
+                    }
+                    $colQ.append($qHead);
+                    $colQ.append($('<div class="small fw-medium text-dark"></div>').text(item.QuestionSnippet || '(Không có tóm tắt)'));
+                    $colQ.append($('<div class="small text-muted"></div>').text('Đề: ' + (item.ExamTitle || '')));
+
+                    const $colDesc = $('<td></td>');
+                    $colDesc.append($('<div class="small fw-bold text-danger"></div>').text(item.IssueTypeLabel || ''));
+                    $colDesc.append($('<div class="small text-dark"></div>').text(item.Description || ''));
+                    const reporterLine = (item.ReporterStudentName || '') + (item.ReporterClassName ? ' (' + item.ReporterClassName + ')' : '');
+                    $colDesc.append($('<div class="small text-muted mt-1"></div>').text('HS: ' + reporterLine));
+                    if (item.TeacherNote) {
+                        $colDesc.append($('<div class="small text-primary mt-1"></div>').text('Ghi chú GV: ' + item.TeacherNote));
+                    }
+
+                    const $colStatus = $('<td></td>');
+                    $colStatus.append($('<span class="badge"></span>').addClass(issueStatusBadgeClass(item.Status)).text(item.StatusLabel || ''));
+
+                    const $colAct = $('<td class="text-end"></td>');
+                    const $btnEdit = $('<button type="button" class="btn btn-sm btn-outline-warning me-1"></button>').text('Sửa câu hỏi');
+                    $btnEdit.on('click', function () {
+                        const tabBtn = document.getElementById('tab-question-bank');
+                        if (tabBtn && window.bootstrap && bootstrap.Tab) {
+                            bootstrap.Tab.getOrCreateInstance(tabBtn).show();
+                        }
+                        startEditQuestion(item.QuestionId);
+                    });
+                    const $btnTriage = $('<button type="button" class="btn btn-sm btn-outline-primary"></button>').text('Xử lý');
+                    $btnTriage.on('click', function () {
+                        openIssueTriageModal(item);
+                    });
+                    $colAct.append($btnEdit, $btnTriage);
+
+                    $tr.append($colQ, $colDesc, $colStatus, $colAct);
+                    $tbody.append($tr);
+                });
+            });
+        }
+
+        function openIssueTriageModal(item) {
+            Swal.fire({
+                title: 'Xử lý báo lỗi #' + item.Id + ' (Câu #' + item.QuestionId + ')',
+                html:
+                    '<div class="text-start">' +
+                    '<label class="form-label small fw-bold" for="swal-triage-status">Trạng thái mới</label>' +
+                    '<select id="swal-triage-status" class="form-select form-select-sm mb-2">' +
+                    '<option value="1">Chờ xem xét</option>' +
+                    '<option value="2">Đang kiểm tra</option>' +
+                    '<option value="3">Đã chỉnh sửa</option>' +
+                    '<option value="4">Không lỗi / Từ chối</option>' +
+                    '</select>' +
+                    '<label class="form-label small fw-bold" for="swal-triage-note">Ghi chú của giáo viên (tùy chọn)</label>' +
+                    '<textarea id="swal-triage-note" class="form-control form-control-sm" rows="3" maxlength="1000" placeholder="Ví dụ: Đã sửa lại đáp án đúng thành B cho các lớp sau."></textarea>' +
+                    '</div>',
+                didOpen: function () {
+                    $('#swal-triage-status').val(String(item.Status === 1 ? 3 : item.Status));
+                    $('#swal-triage-note').val(item.TeacherNote || '');
+                },
+                showCancelButton: true,
+                confirmButtonText: 'Lưu trạng thái',
+                cancelButtonText: 'Hủy',
+                preConfirm: function () {
+                    return {
+                        status: parseInt($('#swal-triage-status').val(), 10),
+                        teacherNote: ($('#swal-triage-note').val() || '').trim()
+                    };
+                }
+            }).then(function (dialog) {
+                if (!dialog.isConfirmed || !dialog.value) return;
+                $.ajax({
+                    url: '@Url.Action("UpdateQuestionIssueStatus", "TeacherExam")',
+                    type: 'POST',
+                    dataType: 'json',
+                    data: {
+                        __RequestVerificationToken: getAntiForgeryToken(),
+                        ReportId: item.Id,
+                        Status: dialog.value.status,
+                        TeacherNote: dialog.value.teacherNote
+                    },
+                    success: function (res) {
+                        if (res && res.IsSuccess) {
+                            Swal.fire({ icon: 'success', text: res.Message || 'Đã cập nhật trạng thái.', timer: 1600, showConfirmButton: false });
+                            loadQuestionIssueReports();
+                        } else {
+                            Swal.fire({ icon: 'error', text: (res && res.Message) ? res.Message : 'Không thể cập nhật trạng thái.' });
+                        }
+                    },
+                    error: function () {
+                        Swal.fire({ icon: 'error', text: 'Lỗi kết nối khi cập nhật trạng thái báo lỗi.' });
+                    }
+                });
+            });
+        }
+
         $(function () {
             $('#q-type-selector').on('change', function () {
                 renderDynamicBuilder(parseInt($(this).val(), 10), null, null);
             }).trigger('change');
 
             $('#btn-filter-bank').on('click', loadBankFromServer);
+            $('#issue-status-filter').on('change', loadQuestionIssueReports);
+            $('#btn-refresh-issues').on('click', loadQuestionIssueReports);
+            $('#tab-question-issues').on('shown.bs.tab', loadQuestionIssueReports);
             loadBankFromServer();
+            loadQuestionIssueReports();
         });
     })(jQuery);
     </script>
