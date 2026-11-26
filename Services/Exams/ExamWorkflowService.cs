@@ -494,10 +494,12 @@ namespace itexam_v2.Services.Exams
                 .Where(a => a.Student.Role == UserRole.Student);
             if (currentUser.IsTeacher)
             {
-                var classIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser);
+                var classIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: true);
                 int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
                 query = query.Where(a => a.Exam.SubjectId == subjectId &&
-                    a.Student.ClassId.HasValue && classIds.Contains(a.Student.ClassId.Value));
+                    ((a.ClassId.HasValue && classIds.Contains(a.ClassId.Value)) ||
+                     (!a.ClassId.HasValue && a.Student.ClassId.HasValue && classIds.Contains(a.Student.ClassId.Value)) ||
+                     (!a.ClassId.HasValue && _db.StudentClassHistories.Any(h => h.StudentId == a.StudentId && classIds.Contains(h.ClassId)))));
             }
             return query;
         }

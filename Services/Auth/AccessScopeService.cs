@@ -245,7 +245,7 @@ namespace itexam_v2.Services.Auth
                 .Select(u => new { u.ClassId, u.SchoolId })
                 .FirstOrDefaultAsync();
 
-            if (studentInfo == null || !studentInfo.ClassId.HasValue)
+            if (studentInfo == null)
             {
                 return false;
             }
@@ -255,7 +255,20 @@ namespace itexam_v2.Services.Auth
                 return false;
             }
 
-            return await CanAccessClassAsync(currentUser, studentInfo.ClassId.Value);
+            if (studentInfo.ClassId.HasValue && await CanAccessClassAsync(currentUser, studentInfo.ClassId.Value, includeArchivedClasses: true))
+            {
+                return true;
+            }
+
+            var accessibleClassIds = await GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: true);
+            if (accessibleClassIds.Count == 0)
+            {
+                return false;
+            }
+
+            return await _db.StudentClassHistories
+                .AsNoTracking()
+                .AnyAsync(h => h.StudentId == studentId && accessibleClassIds.Contains(h.ClassId));
         }
 
         public bool CanAccessTeachingMaterial(UserSessionModel currentUser, int? resourceSchoolId, int resourceSubjectId)
