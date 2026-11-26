@@ -332,14 +332,17 @@
                 $stem.off('click.wpblank').on('click.wpblank', '.blank-dropzone', function () {
                     const $dz = $(this);
                     const bKey = String($dz.data('blank'));
+                    const $matchingZones = $stem.find('.blank-dropzone').filter(function () {
+                        return String($(this).data('blank')) === bKey;
+                    });
                     if (selectedWord) {
                         filled[bKey] = selectedWord;
-                        $dz.text(selectedWord).addClass('filled');
+                        $matchingZones.text(selectedWord).addClass('filled');
                         selectedWord = null;
                         $('.word-chip').removeClass('selected-chip');
                     } else if (filled[bKey]) {
                         delete filled[bKey];
-                        $dz.text('[ Chỗ trống ' + bKey + ' ]').removeClass('filled');
+                        $matchingZones.text('[ Chỗ trống ' + bKey + ' ]').removeClass('filled');
                     }
                     answersMap[qId] = JSON.stringify({ filledBlanks: filled });
                 });
