@@ -248,6 +248,12 @@ namespace itexam_v2.Services.Practices
         /// </summary>
         internal static bool IsStaleWorkspaceClose(StudentPractice practice, UserSessionModel user, bool markAsSubmitted, Guid? openedToken)
         {
+            // Bài vẽ đã khóa (giáo viên thu bài, chấm hoặc học sinh đã đóng): không ghi đè thời điểm nộp/đóng đã lưu.
+            if (practice.AppType == WorkspaceAppType.DrawIO && practice.AccessMode == WorkspaceAccessMode.AnyoneViewOnly)
+            {
+                return true;
+            }
+
             if (markAsSubmitted || !openedToken.HasValue || user == null || !user.IsStudent ||
                 practice.AppType != WorkspaceAppType.DrawIO)
             {

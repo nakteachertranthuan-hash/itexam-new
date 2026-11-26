@@ -141,8 +141,12 @@ namespace itexam_v2.Tests
             Assert.That(await PracticeWorkspaceService.ApplyGradeAsync(new NoDriveStorage(), practice, teacher.UserId, 8m, null), Is.True);
             Assert.That(practice.AccessMode, Is.EqualTo(WorkspaceAccessMode.AnyoneViewOnly));
 
-            // Lệnh đóng tự động của trang học sinh đến sau khóa của giáo viên: hoặc bị bỏ qua, hoặc chỉ khóa lại, không mở khóa.
-            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, opened), Is.False);
+            // Mọi lệnh đóng đến sau khóa của giáo viên đều bị bỏ qua: không mở khóa, không ghi đè thời điểm thu bài.
+            DateTime? collectedAt = practice.ClosedOrSubmittedAt;
+            Assert.That(collectedAt, Is.Not.Null);
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, opened), Is.True);
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, true, null), Is.True);
+            Assert.That(practice.ClosedOrSubmittedAt, Is.EqualTo(collectedAt));
             Assert.That(PracticeWorkspaceService.ReopenBlockReason(practice), Is.Not.Null);
             Assert.That(PracticeWorkspaceService.DrawingUploadBlockReason(practice, Owner), Is.Not.Null);
         }
