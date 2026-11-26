@@ -420,6 +420,11 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamPaperViewModel>.Fail("Không tìm thấy đề kiểm tra hoặc bạn không có quyền xem thử đề này.");
             }
 
+            if (!CanTeacherPreviewExam(currentUser, exam.SchoolId, exam.SubjectId, _accessScope))
+            {
+                return model_Result<ExamPaperViewModel>.Fail("Bạn không có quyền xem thử đề kiểm tra thuộc trường hoặc môn học khác.");
+            }
+
             var activeQuestions = exam.ExamQuestions
                 .Where(eq => eq.Question != null && eq.Question.IsActive)
                 .OrderBy(eq => eq.OrderIndex)
@@ -456,6 +461,11 @@ namespace itexam_v2.Services.Exams
             if (exam == null)
             {
                 return model_Result<TeacherPreviewGradeResultViewModel>.Fail("Không tìm thấy đề kiểm tra hoặc bạn không có quyền xem thử đề này.");
+            }
+
+            if (!CanTeacherPreviewExam(currentUser, exam.SchoolId, exam.SubjectId, _accessScope))
+            {
+                return model_Result<TeacherPreviewGradeResultViewModel>.Fail("Bạn không có quyền chấm thử đề kiểm tra thuộc trường hoặc môn học khác.");
             }
 
             var activeQuestions = exam.ExamQuestions
@@ -1074,6 +1084,19 @@ namespace itexam_v2.Services.Exams
             }
 
             return paper;
+        }
+
+        internal static bool CanTeacherPreviewExam(
+            UserSessionModel currentUser,
+            int? examSchoolId,
+            int examSubjectId,
+            IAccessScopeService accessScope)
+        {
+            if (currentUser == null || !currentUser.IsTeacher || accessScope == null)
+                return false;
+
+            return AccessScopeService.CanAccessExamSchool(currentUser, examSchoolId) &&
+                   accessScope.CanAccessTeachingMaterial(currentUser, examSchoolId, examSubjectId);
         }
 
         internal static ExamPaperViewModel BuildPreviewExamPaperViewModel(

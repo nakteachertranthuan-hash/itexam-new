@@ -229,5 +229,25 @@ namespace itexam_v2.Tests
             var answer = new ExamAttemptAnswer();
             Assert.That(answer.IsFlagged, Is.False);
         }
+
+        [Test]
+        public void CanTeacherPreviewExam_EnforcesSameSchoolAndAssignedSubject()
+        {
+            var scope = new AccessScopeService(CreateDummyDbContext());
+            var teacher = new UserSessionModel
+            {
+                UserId = 10,
+                Role = UserRole.Teacher,
+                SchoolId = 1,
+                SubjectId = 5
+            };
+
+            Assert.That(ExamWorkflowService.CanTeacherPreviewExam(teacher, 1, 5, scope), Is.True);
+            Assert.That(ExamWorkflowService.CanTeacherPreviewExam(teacher, 1, 6, scope), Is.False);
+            Assert.That(ExamWorkflowService.CanTeacherPreviewExam(teacher, 2, 5, scope), Is.False);
+            Assert.That(ExamWorkflowService.CanTeacherPreviewExam(
+                new UserSessionModel { UserId = 11, Role = UserRole.Student, SchoolId = 1, SubjectId = 5 },
+                1, 5, scope), Is.False);
+        }
     }
 }
