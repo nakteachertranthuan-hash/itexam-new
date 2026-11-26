@@ -8,10 +8,12 @@ using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
 using itexam_v2.Filters;
+using itexam_v2.Helpers.Email;
 using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Auth;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
+using itexam_v2.Services.Email;
 
 namespace itexam_v2.Controllers
 {
@@ -20,10 +22,14 @@ namespace itexam_v2.Controllers
     /// </summary>
     public class AccountController : Controller
     {
+        private const string PasswordResetSessionKey = "ITExam_VerifiedPasswordResetToken";
+        private const string PasswordResetEmailViewPath = "~/Views/Emails/PasswordResetCode.cshtml";
+
         private readonly ItExamDbContext _db;
         private readonly ISessionHelper _sessionHelper;
         private readonly IAccountOrchestratorService _accountService;
         private readonly IStudentProfileService _profileService;
+        private readonly IPasswordResetService _passwordResetService;
 
         public AccountController()
         {
@@ -33,6 +39,7 @@ namespace itexam_v2.Controllers
             var verificationService = new AuthVerificationService(_db, _sessionHelper);
             _accountService = new AccountOrchestratorService(_db, _sessionHelper, providerFactory, verificationService);
             _profileService = new StudentProfileService(_db, _sessionHelper, verificationService);
+            _passwordResetService = new PasswordResetService(_db, new GoogleWorkspaceEmailService());
         }
 
         [HttpGet]
@@ -398,6 +405,161 @@ namespace itexam_v2.Controllers
         {
             _accountService.SignOut();
             return RedirectToAction("Index", "Home");
+        }
+
+        // =========================================================================
+        // 4. TỰ KHÔI PHỤC MẬT KHẨU QUA EMAIL GOOGLE ĐÃ LIÊN KẾT
+        // =========================================================================
+
+        [HttpGet]
+        [AllowAnonymous]
+        public ActionResult ForgotPassword()
+        {
+            return View(new ForgotPasswordViewModel());
+        }
+
+        [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        public async Task<ActionResult> ForgotPassword(ForgotPasswordViewModel model)
+        {
+            model = model ?? new ForgotPasswordViewModel();
+            if (!ModelState.IsValid)
+            {
+                return View(model);
+            }
+
+            var result = await _passwordResetService.RequestResetCodeAsync(
+                model.Email,
+                emailModel => RazorViewRenderer.RenderViewToString(ControllerContext, PasswordResetEmailViewPath, emailModel));
+
+            if (!result.IsSuccess)
+            {
+                ModelState.AddModelError("", result.Message);
+                return View(model);
+            }
+
+            // Xóa phiên đặt lại mật khẩu cũ (nếu có) khi yêu cầu mã mới
+            if (Session != null)
+            {
+                Session.Remove(PasswordResetSessionKey);
+            }
+
+            TempData["PendingResetEmail"] = result.Data;
+            TempData["ResetNotice"] = result.Message;
+            return RedirectToAction("VerifyResetCode");
+        }
+
+        [HttpGet]
+        [AllowAnonymous]
+        public ActionResult VerifyResetCode()
+        {
+            string pendingEmail = TempData["PendingResetEmail"] as string;
+            return View(new VerifyResetCodeViewModel { Email = pendingEmail });
+        }
+
+        [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        public async Task<ActionResult> VerifyResetCode(VerifyResetCodeViewModel model)
+        {
+            model = model ?? new VerifyResetCodeViewModel();
+            if (!ModelState.IsValid)
+            {
+                return View(model);
+            }
+
+            var result = await _passwordResetService.VerifyResetCodeAsync(model.Email, model.VerificationCode);
+            if (!result.IsSuccess)
+            {
+                ModelState.AddModelError("", result.Message);
+                return View(model);
+            }
+
+            if (Session != null)
+            {
+                Session[PasswordResetSessionKey] = result.Data;
+            }
+
+            return RedirectToAction("ResetPassword");
+        }
+
+        [HttpGet]
+        [AllowAnonymous]
+        public async Task<ActionResult> ResetPassword()
+        {
+            string resetToken = Session != null ? Session[PasswordResetSessionKey] as string : null;
+            var sessionCheck = await _passwordResetService.ValidateResetSessionAsync(resetToken);
+            if (!sessionCheck.IsSuccess)
+            {
+                if (Session != null)
+                {
+                    Session.Remove(PasswordResetSessionKey);
+                }
+                TempData["ResetError"] = sessionCheck.Message;
+                return RedirectToAction("ForgotPassword");
+            }
+
+            return View(new ResetPasswordViewModel
+            {
+                Username = sessionCheck.Data.Username,
+                VerifiedEmail = sessionCheck.Data.VerifiedEmail,
+                FlowBinding = PasswordResetRules.ComputeFlowBinding(resetToken, sessionCheck.Data.UserId)
+            });
+        }
+
+        [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        public async Task<ActionResult> ResetPassword(ResetPasswordViewModel model)
+        {
+            model = model ?? new ResetPasswordViewModel();
+            string resetToken = Session != null ? Session[PasswordResetSessionKey] as string : null;
+            var sessionCheck = await _passwordResetService.ValidateResetSessionAsync(resetToken);
+            if (!sessionCheck.IsSuccess)
+            {
+                if (Session != null)
+                {
+                    Session.Remove(PasswordResetSessionKey);
+                }
+                TempData["ResetError"] = sessionCheck.Message;
+                return RedirectToAction("ForgotPassword");
+            }
+
+            if (!PasswordResetRules.IsFlowBindingValid(resetToken, sessionCheck.Data.UserId, model.FlowBinding))
+            {
+                TempData["ResetError"] = "Phiên đặt lại mật khẩu trên tab này đã thay đổi do xác minh tài khoản khác. Vui lòng thực hiện lại.";
+                return RedirectToAction("ForgotPassword");
+            }
+
+            model.Username = sessionCheck.Data.Username;
+            model.VerifiedEmail = sessionCheck.Data.VerifiedEmail;
+            model.FlowBinding = PasswordResetRules.ComputeFlowBinding(resetToken, sessionCheck.Data.UserId);
+
+            if (!ModelState.IsValid)
+            {
+                return View(model);
+            }
+
+            var result = await _passwordResetService.CompletePasswordResetAsync(
+                resetToken,
+                model.NewPassword,
+                model.ConfirmPassword);
+
+            if (!result.IsSuccess)
+            {
+                ModelState.AddModelError("", result.Message);
+                return View(model);
+            }
+
+            if (Session != null)
+            {
+                Session.Remove(PasswordResetSessionKey);
+            }
+
+            ViewBag.ResetSuccess = true;
+            ViewBag.Message = result.Message;
+            return View(model);
         }
 
         private ActionResult RedirectToDefaultDashboard()

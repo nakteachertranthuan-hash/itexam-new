@@ -25,6 +25,7 @@ namespace itexam_v2.Data
         public DbSet<SchoolClass> Classes { get; set; }
         public DbSet<AppUser> Users { get; set; }
         public DbSet<UserLogin> UserLogins { get; set; }
+        public DbSet<PasswordResetToken> PasswordResetTokens { get; set; }
 
         // 2. Phân hệ Học tập
         public DbSet<Lesson> Lessons { get; set; }
@@ -58,6 +59,7 @@ namespace itexam_v2.Data
             modelBuilder.Configurations.Add(new SchoolClassConfiguration());
             modelBuilder.Configurations.Add(new AppUserConfiguration());
             modelBuilder.Configurations.Add(new UserLoginConfiguration());
+            modelBuilder.Configurations.Add(new PasswordResetTokenConfiguration());
 
             modelBuilder.Configurations.Add(new LessonConfiguration());
             modelBuilder.Configurations.Add(new StudentLessonConfiguration());

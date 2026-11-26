@@ -823,8 +823,10 @@ namespace itexam_v2.Services.Admin
 
                 string deletedAvatarKey = user.AvatarKey;
                 var logins = await _db.UserLogins.Where(l => l.UserId == userId).ToListAsync();
+                var resetTokens = await _db.PasswordResetTokens.Where(t => t.UserId == userId).ToListAsync();
                 var assignments = await _db.TeacherClassAssignments.Where(a => a.TeacherId == userId).ToListAsync();
                 _db.UserLogins.RemoveRange(logins);
+                _db.PasswordResetTokens.RemoveRange(resetTokens);
                 _db.TeacherClassAssignments.RemoveRange(assignments);
                 _db.Users.Remove(user);
                 try
