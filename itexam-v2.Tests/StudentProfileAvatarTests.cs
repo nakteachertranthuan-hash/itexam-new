@@ -176,6 +176,46 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void ValidateAndProcess_PngHeaderDecompressionBomb_IsRejectedBeforeDecode()
+        {
+            // Minimal PNG signature + IHDR claiming 20000x20000 pixels (no pixel payload needed)
+            byte[] bombPng = new byte[]
+            {
+                0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+                0x00, 0x00, 0x00, 0x0D,
+                (byte)'I', (byte)'H', (byte)'D', (byte)'R',
+                0x00, 0x00, 0x4E, 0x20, // width = 20000
+                0x00, 0x00, 0x4E, 0x20, // height = 20000
+                0x08, 0x02, 0x00, 0x00, 0x00
+            };
+
+            var result = AvatarImageProcessor.ValidateAndProcess(bombPng);
+
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Message, Does.Contain("Kích thước ảnh"));
+        }
+
+        [Test]
+        public void ValidateAndProcess_JpegHeaderExceedingPixelCap_IsRejectedBeforeDecode()
+        {
+            // SOI + SOF0 claiming 6000x6000 = 36 MP (> 25 MP cap)
+            byte[] bombJpeg = new byte[]
+            {
+                0xFF, 0xD8,
+                0xFF, 0xC0, 0x00, 0x0B, 0x08,
+                0x17, 0x70, // height = 6000
+                0x17, 0x70, // width = 6000
+                0x01, 0x01, 0x11, 0x00,
+                0xFF, 0xD9
+            };
+
+            var result = AvatarImageProcessor.ValidateAndProcess(bombJpeg);
+
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Message, Does.Contain("Kích thước ảnh"));
+        }
+
+        [Test]
         public void GetInitials_HandlesVietnameseNamesAndFallback()
         {
             Assert.That(AvatarImageProcessor.GetInitials("Nguyễn Minh Anh", "anhnm"), Is.EqualTo("NA"));
