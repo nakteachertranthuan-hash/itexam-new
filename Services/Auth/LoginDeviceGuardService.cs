@@ -341,7 +341,7 @@ namespace itexam_v2.Services.Auth
             EndSession(user);
             foreach (var request in requests.Where(r => r.Status == LoginTransferStatus.Pending || r.Status == LoginTransferStatus.Approved))
             {
-                request.Status = LoginTransferStatus.Denied;
+                request.Status = LoginTransferStatus.SessionEnded;
                 request.DecidedAt = now;
                 request.DecidedByUserId = teacherId;
             }
@@ -399,19 +399,25 @@ namespace itexam_v2.Services.Auth
             var hash = PasswordResetRules.ComputeSha256Hex(token);
             var request = await _db.LoginTransferRequests.AsNoTracking().Include(r => r.User)
                 .SingleOrDefaultAsync(r => r.TokenHash == hash);
-            var now = DateTime.UtcNow;
-            if (request?.Status == LoginTransferStatus.Denied)
-                return new LoginTransferState { Status = LoginTransferStatus.Denied };
+            var state = GetBrowserState(request, DateTime.UtcNow);
+            if (!includeRecoveryOptions || state.Status != LoginTransferStatus.Pending) return state;
+
+            var email = await VerifiedEmailAsync(request.UserId);
+            state.CanSendCode = email != null;
+            state.MaskedEmail = MaskEmail(email);
+            state.CanAskTeacher = (await GetAssignedTeacherIdsAsync(request.User)).Length > 0;
+            return state;
+        }
+
+        internal static LoginTransferState GetBrowserState(LoginTransferRequest request, DateTime now)
+        {
+            if (request?.Status == LoginTransferStatus.Denied || request?.Status == LoginTransferStatus.SessionEnded)
+                return new LoginTransferState { Status = request.Status };
             if (request == null || !IsCurrent(request, request.User, now, request.Status))
                 return new LoginTransferState { Status = LoginTransferStatus.Expired };
-            var email = includeRecoveryOptions && request.Status == LoginTransferStatus.Pending ? await VerifiedEmailAsync(request.UserId) : null;
             return new LoginTransferState
             {
                 Status = request.Status,
-                CanSendCode = email != null,
-                MaskedEmail = MaskEmail(email),
-                CanAskTeacher = includeRecoveryOptions && request.Status == LoginTransferStatus.Pending &&
-                    (await GetAssignedTeacherIdsAsync(request.User)).Length > 0,
                 TeacherHelpRequestedAt = request.TeacherHelpRequestedAt,
                 TeacherHelpDeclined = request.TeacherHelpDeniedAt.HasValue
             };
