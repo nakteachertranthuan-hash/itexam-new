@@ -147,6 +147,7 @@ namespace itexam_v2.Controllers
         /// Học sinh lấy danh sách hoặc tìm kiếm ghi chú cá nhân theo từ khóa (toàn bộ bài học hoặc 1 bài cụ thể).
         /// </summary>
         [HttpGet]
+        [ValidateInput(false)]
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
         public async Task<JsonResult> GetNotes(int? lessonId = null, string q = null)
         {

@@ -93,6 +93,7 @@ namespace itexam_v2.Tests
             MethodInfo getMethod = typeof(LessonController).GetMethod(nameof(LessonController.GetNotes));
             Assert.That(getMethod, Is.Not.Null);
             Assert.That(getMethod.GetCustomAttribute<HttpGetAttribute>(), Is.Not.Null);
+            Assert.That(getMethod.GetCustomAttribute<ValidateInputAttribute>()?.EnableValidation, Is.False);
             Assert.That(getMethod.GetCustomAttribute<CustomAuthAttribute>()?.VerifyWithDatabase, Is.True);
 
             MethodInfo saveMethod = typeof(LessonController).GetMethod(nameof(LessonController.SaveNote));
