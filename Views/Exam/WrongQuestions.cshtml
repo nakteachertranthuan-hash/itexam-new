@@ -220,6 +220,31 @@
             try { return JSON.parse((raw || '').trim()); } catch (e) { return null; }
         }
 
+        function sanitizeHtml(rawHtml) {
+            if (!rawHtml) return '';
+            const doc = new DOMParser().parseFromString(String(rawHtml), 'text/html');
+            const blockedTags = ['script', 'iframe', 'object', 'embed', 'svg', 'math', 'form', 'style', 'link', 'meta', 'base'];
+            blockedTags.forEach(function (tag) {
+                doc.body.querySelectorAll(tag).forEach(function (el) { el.remove(); });
+            });
+            doc.body.querySelectorAll('*').forEach(function (el) {
+                Array.from(el.attributes).forEach(function (attr) {
+                    const name = attr.name.toLowerCase();
+                    const val = (attr.value || '').trim().toLowerCase();
+                    if (name.startsWith('on') || name === 'srcdoc') {
+                        el.removeAttribute(attr.name);
+                        return;
+                    }
+                    if ((name === 'href' || name === 'src' || name === 'xlink:href' || name === 'formaction')
+                        && (val.startsWith('javascript:') || val.startsWith('vbscript:')
+                            || (val.startsWith('data:') && !val.startsWith('data:image/')))) {
+                        el.removeAttribute(attr.name);
+                    }
+                });
+            });
+            return doc.body.innerHTML;
+        }
+
         function renderCard($card) {
             const qId = parseInt($card.data('question-id'), 10);
             const qType = parseInt($card.data('question-type'), 10);
@@ -440,7 +465,7 @@
                             .append($('<strong></strong>').text(res.Message || (d.IsCorrect ? 'Chính xác!' : 'Chưa chính xác.')));
 
                         if (d.ExplanationHtml) {
-                            $fb.append($('<div class="mt-2 pt-2 border-top small"></div>').html(d.ExplanationHtml));
+                            $fb.append($('<div class="mt-2 pt-2 border-top small"></div>').html(sanitizeHtml(d.ExplanationHtml)));
                         }
 
                         $card.find('.btn-reset-practice').removeClass('d-none');
