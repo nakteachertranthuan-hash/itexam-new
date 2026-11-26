@@ -191,6 +191,21 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void ShippedConfig_PointsDriveAtTheSameDeploymentKeyAsEmail()
+        {
+            string path = System.IO.Path.GetFullPath(System.IO.Path.Combine(
+                TestContext.CurrentContext.TestDirectory, "..", "..", "..", "AppSettings.config"));
+            string config = System.IO.File.ReadAllText(path);
+
+            var drive = System.Text.RegularExpressions.Regex.Match(config,
+                "<add\\s+key=\"GoogleDrive:ServiceAccountKeyPath\"\\s+value=\"([^\"]*)\"");
+            Assert.That(drive.Success, Is.True);
+            Assert.That(drive.Groups[1].Value, Is.EqualTo(GoogleWorkspaceEmailService.DeploymentKeyPath));
+            Assert.That(config, Does.Not.Contain("key=\"" + GoogleWorkspaceEmailService.ServiceAccountKeyPathAppSetting + "\""));
+            Assert.That(GoogleWorkspaceEmailService.ResolveKeyPath(null, null), Is.EqualTo(drive.Groups[1].Value));
+        }
+
+        [Test]
         public void GenerateVerificationCode_ProducesSixNumericDigits()
         {
             for (int i = 0; i < 20; i++)

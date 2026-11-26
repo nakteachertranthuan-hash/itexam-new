@@ -1,4 +1,4 @@
-# Khóa Service Account gửi email (OTP)
+# Khóa Service Account (email OTP và Google Drive)
 
 Dịch vụ gửi email (`GoogleWorkspaceEmailService`) tìm khóa theo thứ tự:
 
@@ -22,12 +22,18 @@ Dịch vụ gửi email (`GoogleWorkspaceEmailService`) tìm khóa theo thứ t�
 - Xóa tệp ở đích khi publish: `itexam-v2.wpp.targets` có quy tắc `MsDeploySkipRules` để Web Deploy với "Remove additional files at destination" bỏ qua `App_Data/keys_sa.json`. Quy tắc này **chưa được kiểm chứng bằng một lần Web Deploy thật**; sau lần publish đầu tiên, hãy kiểm tra tệp vẫn còn. Các cách publish khác (FTP, File System) có tùy chọn "xóa toàn bộ tệp trước khi publish" **vẫn xóa** tệp đã tải lên thủ công; không bật tùy chọn đó, hoặc tải lại khóa sau khi publish.
 - Bản sao lưu của hosting có thể chứa tệp khóa; ai truy cập được bản sao lưu đều đọc được khóa.
 
-## Khóa Google Drive (bài thực hành) là điều kiện riêng
+## Google Drive dùng chung tệp keys_sa.json
 
-Khóa email ở trên **không** dùng cho Google Drive. Trên một hosting mới, OTP có thể chạy được nhưng học sinh vẫn **không tạo được tài liệu bài thực hành** nếu chưa có khóa Drive.
+- `AppSettings.config` đặt `GoogleDrive:ServiceAccountKeyPath` = `~/App_Data/keys_sa.json`, cùng tệp mà email dùng khi không cấu hình gì khác. Chỉ cần **một tệp khóa mới** đặt thủ công trên máy chủ.
+- Service account của khóa đó phải **đã có** quyền truy cập thư mục/Shared Drive của bài thực hành và ủy quyền toàn miền `gmail.send` cho địa chỉ người gửi. Mỗi dịch vụ vẫn giữ scope, người được ủy quyền và quy tắc truy cập riêng như trước.
+- Dùng chung một khóa nghĩa là nếu khóa bị lộ thì cả Drive lẫn email cùng bị ảnh hưởng. Với trường học chạy thật, dùng hai service account riêng (mỗi cái chỉ có đúng quyền cần) an toàn hơn; hai tệp khóa của **cùng** một service account không tách được quyền.
+- Vẫn ghi đè được như trước: `GoogleDrive:ServiceAccountKeyPath` cho Drive; biến môi trường hoặc AppSetting `GoogleEmail:ServiceAccountKeyPath` cho email.
+- Không có vị trí dự phòng nào trỏ về `App_Data/SA.json`; không khôi phục khóa cũ từ lịch sử git.
+- Các giới hạn ở trên (danh tính dùng chung, quyền đọc tệp, xóa tệp ở đích khi publish, bản sao lưu) áp dụng cho tệp dùng chung này.
 
-- Drive (`GoogleDriveStorageProvider`) chỉ đọc khóa từ AppSetting `GoogleDrive:ServiceAccountKeyPath` (hiện là `/App_Data/SA.json`, đường dẫn ảo được map vào thư mục website). Không có biến môi trường hay vị trí dự phòng.
-- Cả `App_Data/SA.json` và `App_Data/keys_sa.json` đều bị loại khỏi gói publish, nên quản trị viên phải **tự đặt khóa Drive** tại đúng vị trí đã cấu hình trên máy chủ.
-- Khóa Drive phải là khóa hợp lệ **chưa bị lộ**: không khôi phục khóa cũ từ lịch sử git, và không dùng khóa của tài khoản gửi email để thay thế.
-- Quy tắc bỏ qua của Web Deploy ở trên chỉ áp dụng cho `keys_sa.json`, **không** bảo vệ tệp khóa Drive. Khi publish, không bật "Remove additional files at destination" hay "xóa toàn bộ tệp trước khi publish"; nếu đã bật, phải đặt lại khóa Drive sau khi publish.
-- Các giới hạn về danh tính dùng chung, quyền đọc tệp và bản sao lưu ở trên cũng áp dụng cho khóa Drive.
+## Chuyển từ hosting đang dùng App_Data/SA.json
+
+1. Trước khi publish bản này, tải khóa mới lên `App_Data/keys_sa.json` trên hosting. Nếu chưa có tệp, cả Drive lẫn OTP sẽ lỗi.
+2. Sau khi publish, `AppSettings.config` trỏ Drive tới `keys_sa.json`; tệp `App_Data/SA.json` trên hosting không còn được dùng (trừ khi đã ghi đè lại đường dẫn).
+3. Khởi động lại application pool, rồi kiểm tra tạo tài liệu bài thực hành và gửi OTP.
+4. Khi đã chạy ổn, xóa `App_Data/SA.json` khỏi hosting. Nếu tệp đó chứa khóa cũ đã lộ, thu hồi khóa đó trong Google Cloud.
