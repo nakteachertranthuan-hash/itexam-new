@@ -109,6 +109,7 @@ namespace itexam_v2.Models.Entities
         /// Mã bảo mật phiên dùng để đối chiếu với UserSessionModel khi kiểm tra chéo với DB.
         /// </summary>
         public string SecurityStamp { get; set; } = Guid.NewGuid().ToString("N");
+        public string ActiveSessionStamp { get; set; }
         public DateTime? ActiveSessionLastActivityAt { get; set; }
         public DateTime? LastSeenAt { get; set; }
 

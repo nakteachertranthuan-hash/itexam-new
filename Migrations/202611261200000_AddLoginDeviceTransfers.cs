@@ -7,6 +7,7 @@ namespace itexam_v2.Migrations
         public override void Up()
         {
             AddColumn("dbo.Users", "ActiveSessionLastActivityAt", c => c.DateTime());
+            AddColumn("dbo.Users", "ActiveSessionStamp", c => c.String(maxLength: 64, unicode: false));
             AddColumn("dbo.Users", "LastSeenAt", c => c.DateTime());
             CreateTable(
                 "dbo.LoginTransferRequests",
@@ -49,6 +50,7 @@ namespace itexam_v2.Migrations
             DropTable("dbo.LoginTransferRequests");
             DropColumn("dbo.Users", "LastSeenAt");
             DropColumn("dbo.Users", "ActiveSessionLastActivityAt");
+            DropColumn("dbo.Users", "ActiveSessionStamp");
         }
     }
 }

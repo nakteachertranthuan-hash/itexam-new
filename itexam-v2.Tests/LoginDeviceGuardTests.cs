@@ -61,6 +61,22 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void PasswordResetRevokesTheOldSessionAndDoesNotBlockFreshLogin()
+        {
+            var user = ActiveStudent();
+            user.UserLogins.Add(new UserLogin { Provider = AuthProviderType.Google });
+            var revoked = SessionFor(user);
+            var token = new PasswordResetToken();
+
+            Assert.That(PasswordResetRules.ApplyPasswordReset(user, token, "Strong@123", "Strong@123", Now).IsSuccess, Is.True);
+            Assert.That(user.ActiveSessionLastActivityAt, Is.EqualTo(Now.AddMinutes(-10)));
+            Assert.That(LoginDeviceGuardService.HasValidSession(user, Now, IdleTimeout), Is.False);
+            Assert.That(LoginDeviceGuardService.MatchesSession(user, revoked, Now, IdleTimeout), Is.False);
+            LoginDeviceGuardService.StartSession(user, Now);
+            Assert.That(LoginDeviceGuardService.MatchesSession(user, SessionFor(user), Now, IdleTimeout), Is.True);
+        }
+
+        [Test]
         public void ExplicitLogoutReleasesLockAndOldStampCannotReceiveAlerts()
         {
             var user = ActiveStudent();

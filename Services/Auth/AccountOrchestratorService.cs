@@ -420,6 +420,7 @@ namespace itexam_v2.Services.Auth
 
             user.PasswordHash = PasswordHasherHelper.HashPassword(model.NewPassword);
             user.SecurityStamp = Guid.NewGuid().ToString("N");
+            user.ActiveSessionStamp = user.SecurityStamp;
             user.UpdatedAt = DateTime.Now;
 
             await _db.SaveChangesAsync();
@@ -469,6 +470,7 @@ namespace itexam_v2.Services.Auth
                 return ruleResult;
             }
 
+            user.ActiveSessionStamp = user.SecurityStamp;
             await _db.SaveChangesAsync();
             transaction.Commit();
 

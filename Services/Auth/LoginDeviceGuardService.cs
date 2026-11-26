@@ -74,6 +74,7 @@ namespace itexam_v2.Services.Auth
         internal static bool HasValidSession(AppUser user, DateTime now, TimeSpan timeout)
         {
             return user != null && user.IsActive && !string.IsNullOrEmpty(user.SecurityStamp) &&
+                string.Equals(user.ActiveSessionStamp, user.SecurityStamp, StringComparison.Ordinal) &&
                 user.ActiveSessionLastActivityAt.HasValue && user.ActiveSessionLastActivityAt.Value > now - timeout;
         }
 
@@ -86,6 +87,7 @@ namespace itexam_v2.Services.Auth
         internal static void StartSession(AppUser user, DateTime now)
         {
             user.SecurityStamp = Guid.NewGuid().ToString("N");
+            user.ActiveSessionStamp = user.SecurityStamp;
             user.ActiveSessionLastActivityAt = now;
             user.LastSeenAt = now;
             user.UpdatedAt = DateTime.Now;
@@ -96,7 +98,8 @@ namespace itexam_v2.Services.Auth
             if (string.IsNullOrEmpty(session.SecurityStamp)) return false;
             return await _db.Database.ExecuteSqlCommandAsync(
                 "UPDATE dbo.Users SET ActiveSessionLastActivityAt = CASE WHEN ActiveSessionLastActivityAt < @p0 THEN @p0 ELSE ActiveSessionLastActivityAt END " +
-                "WHERE Id = @p1 AND SecurityStamp = @p2 AND Role = @p3 AND IsActive = 1 AND ActiveSessionLastActivityAt > @p4",
+                "WHERE Id = @p1 AND SecurityStamp = @p2 AND ActiveSessionStamp = SecurityStamp " +
+                "AND Role = @p3 AND IsActive = 1 AND ActiveSessionLastActivityAt > @p4",
                 now, session.UserId, session.SecurityStamp, (int)session.Role, now - IdleTimeout).ConfigureAwait(false) == 1;
         }
 
@@ -347,6 +350,7 @@ namespace itexam_v2.Services.Auth
         internal static void EndSession(AppUser user)
         {
             user.SecurityStamp = Guid.NewGuid().ToString("N");
+            user.ActiveSessionStamp = null;
             user.ActiveSessionLastActivityAt = null;
             user.LastSeenAt = null;
         }
