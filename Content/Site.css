@@ -10,9 +10,18 @@ body {
     min-height: 100vh;
 }
 
+main,
+#login-owner-alerts:not(:empty) {
+    margin-top: 70px;
+}
 main {
     background-color: #f8f9fa;
-    margin-top: 70px;
+}
+#login-owner-alerts:not(:empty) {
+    padding-top: 1rem;
+}
+#login-owner-alerts:not(:empty) ~ main {
+    margin-top: 0;
 }
 main .nav{
     position:unset;

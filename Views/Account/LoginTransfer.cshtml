@@ -4,46 +4,48 @@
 @{
     ViewBag.Title = "Xác nhận chuyển thiết bị";
 }
-<section class="container py-5" id="login-transfer">
-    <h1 class="h3">Xác nhận chuyển thiết bị</h1>
-    <p class="alert alert-warning">@LoginDeviceGuardService.BlockedMessage</p>
-    <form id="transfer-token">@Html.AntiForgeryToken()</form>
-    <div id="transfer-instructions" hidden="@(Model.Status != LoginTransferStatus.Pending)">
-        <p>Nếu đây là bạn, hãy cho phép chuyển thiết bị trên máy cũ và giữ trang này mở.</p>
-        @if (Model.CanSendCode)
-        {
-            <p>Mã xác nhận sẽ được gửi đến email Google đã liên kết: <strong>@Model.MaskedEmail</strong>.</p>
-            <button type="button" class="btn btn-outline-primary mb-3" id="transfer-send-code">Xác minh bằng OTP qua email</button>
-            <form id="transfer-code-form" class="mb-3" hidden>
-                <label for="transfer-code" class="form-label">Mã xác nhận 6 chữ số</label>
-                <div class="d-flex gap-2">
-                    <input class="form-control w-auto" id="transfer-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-                    <button class="btn btn-primary" type="submit">Xác nhận mã</button>
+<main>
+    <section class="container py-5" id="login-transfer">
+        <h1 class="h3">Xác nhận chuyển thiết bị</h1>
+        <p class="alert alert-warning">@LoginDeviceGuardService.BlockedMessage</p>
+        <form id="transfer-token">@Html.AntiForgeryToken()</form>
+        <div id="transfer-instructions" hidden="@(Model.Status != LoginTransferStatus.Pending)">
+            <p>Nếu đây là bạn, hãy cho phép chuyển thiết bị trên máy cũ và giữ trang này mở.</p>
+            @if (Model.CanSendCode)
+            {
+                <p>Mã xác nhận sẽ được gửi đến email Google đã liên kết: <strong>@Model.MaskedEmail</strong>.</p>
+                <button type="button" class="btn btn-outline-primary mb-3" id="transfer-send-code">Xác minh bằng OTP qua email</button>
+                <form id="transfer-code-form" class="mb-3" hidden>
+                    <label for="transfer-code" class="form-label">Mã xác nhận 6 chữ số</label>
+                    <div class="d-flex gap-2">
+                        <input class="form-control w-auto" id="transfer-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+                        <button class="btn btn-primary" type="submit">Xác nhận mã</button>
+                    </div>
+                </form>
+            }
+            else
+            {
+                <p><strong>Xác minh bằng OTP qua email</strong> không khả dụng vì tài khoản chưa liên kết email Google đã xác minh.</p>
+            }
+            @if (Model.CanAskTeacher)
+            {
+                <div>
+                    <button type="button" class="btn btn-outline-secondary" id="transfer-ask-teacher"
+                            disabled="@(Model.TeacherHelpRequestedAt.HasValue || Model.TeacherHelpDeclined)">Nhờ giáo viên hủy phiên cũ</button>
                 </div>
-            </form>
-        }
-        else
-        {
-            <p><strong>Xác minh bằng OTP qua email</strong> không khả dụng vì tài khoản chưa liên kết email Google đã xác minh.</p>
-        }
-        @if (Model.CanAskTeacher)
-        {
-            <div>
-                <button type="button" class="btn btn-outline-secondary" id="transfer-ask-teacher"
-                        disabled="@(Model.TeacherHelpRequestedAt.HasValue || Model.TeacherHelpDeclined)">Nhờ giáo viên hủy phiên cũ</button>
-            </div>
-            <p class="small mt-2">Gặp giáo viên phụ trách để xác minh danh tính. Nếu giáo viên hủy phiên cũ, em cần đăng nhập lại.</p>
-        }
-        else
-        {
-            <p><strong>Nhờ giáo viên hủy phiên cũ</strong> chỉ khả dụng cho học sinh có giáo viên được phân công phụ trách lớp.</p>
-        }
-        <p id="transfer-teacher-status" role="status"
-           data-sent-at="@(Model.TeacherHelpRequestedAt?.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"))"></p>
-    </div>
-    <p id="transfer-status" role="status" class="mt-3"></p>
-    <a href="@Url.Action("Login")">Quay lại trang đăng nhập</a>
-</section>
+                <p class="small mt-2">Gặp giáo viên phụ trách để xác minh danh tính. Nếu giáo viên hủy phiên cũ, em cần đăng nhập lại.</p>
+            }
+            else
+            {
+                <p><strong>Nhờ giáo viên hủy phiên cũ</strong> chỉ khả dụng cho học sinh có giáo viên được phân công phụ trách lớp.</p>
+            }
+            <p id="transfer-teacher-status" role="status"
+               data-sent-at="@(Model.TeacherHelpRequestedAt?.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"))"></p>
+        </div>
+        <p id="transfer-status" role="status" class="mt-3"></p>
+        <a href="@Url.Action("Login")">Quay lại trang đăng nhập</a>
+    </section>
+</main>
 @section scripts {
 <script>
     (function () {

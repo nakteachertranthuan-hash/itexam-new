@@ -328,7 +328,7 @@
         {
             @Html.AntiForgeryToken()
         }
-        <div id="login-owner-alerts" class="container mt-3" aria-live="polite"
+        <div id="login-owner-alerts" class="container" aria-live="polite"
              data-ping="@Url.Action("SessionPing", "LoginAlerts")"
              data-decide="@Url.Action("DecideLoginTransfer", "Account")"
              data-teacher-decide="@Url.Action("DecideStudentLoginHelp", "TeacherDashboard")"
