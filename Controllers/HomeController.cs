@@ -1,7 +1,9 @@
-﻿using System.Net;
-using System.Web.Mvc;
-using itexam_v2.Common.Models;
+﻿using itexam_v2.Common.Models;
+using itexam_v2.Helpers.Email;
 using itexam_v2.Helpers.Session;
+using itexam_v2.Models.Auth;
+using System.Net;
+using System.Web.Mvc;
 
 namespace itexam_v2.Controllers
 {
@@ -21,6 +23,21 @@ namespace itexam_v2.Controllers
             return View();
         }
 
+        [AllowAnonymous]
+        public ActionResult Preview()
+        {
+            // Truyền model mẫu khớp với @model của email view
+            var sampleModel = "123"; // Thay đổi theo model thực tế của bạn
+            //var sampleModel = new PasswordResetEmailViewModel();
+            // Ví dụ view nằm tại ~/Views/Emails/ExamResult.cshtml
+            string html = RazorViewRenderer.RenderViewToString(
+                this.ControllerContext,
+                "~/Views/Emails/LoginTransferCode.cshtml",
+                sampleModel
+            );
+
+            return Content(html, "text/html; charset=utf-8");
+        }
         /// <summary>
         /// Trang thông báo từ chối truy cập (HTTP 403 Forbidden) khi người dùng vào chức năng khác phân quyền.
         /// </summary>

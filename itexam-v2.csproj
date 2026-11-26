@@ -448,7 +448,6 @@
     <Content Include="Scripts\requiredJS\bootstrap.esm.min.js" />
     <Content Include="Scripts\requiredJS\bootstrap.js" />
     <Content Include="Scripts\requiredJS\bootstrap.min.js" />
-    <Content Include="App_Data\SA.json" />
     <Content Include="Scripts\requiredJS\jquery-3.7.1.min.map" />
     <Content Include="Scripts\requiredJS\jquery-3.7.1.slim.min.map" />
     <None Include="Scripts\requiredJS\jquery.validate-vsdoc.js" />
@@ -732,6 +731,7 @@
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
+    <Folder Include="App_Data\" />
     <Folder Include="Views\DashboardControllers\" />
   </ItemGroup>
   <ItemGroup>
