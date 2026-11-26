@@ -382,21 +382,17 @@ namespace itexam_v2.Services.Admin
                             return result;
                         }
 
-                        var lastRowUsed = ws.LastRowUsed();
-                        if (lastRowUsed == null || lastRowUsed.RowNumber() < 2)
-                        {
-                            fatalError = "Tệp Excel chưa có dòng dữ liệu học sinh nào.";
-                            return result;
-                        }
+                        var usedRows = ws.RowsUsed(XLCellsUsedOptions.Contents)
+                            .Where(row => row.RowNumber() >= 2);
 
-                        int lastRow = lastRowUsed.RowNumber();
-                        for (int r = 2; r <= lastRow; r++)
+                        foreach (var xlRow in usedRows)
                         {
-                            string username = ws.Cell(r, 1).GetString().Trim();
-                            string actionText = ws.Cell(r, 4).GetString().Trim();
-                            string targetClassName = ws.Cell(r, 5).GetString().Trim();
-                            string targetYear = ws.Cell(r, 6).GetString().Trim();
-                            string note = ws.Cell(r, 7).GetString().Trim();
+                            int r = xlRow.RowNumber();
+                            string username = xlRow.Cell(1).GetString().Trim();
+                            string actionText = xlRow.Cell(4).GetString().Trim();
+                            string targetClassName = xlRow.Cell(5).GetString().Trim();
+                            string targetYear = xlRow.Cell(6).GetString().Trim();
+                            string note = xlRow.Cell(7).GetString().Trim();
 
                             if (string.IsNullOrWhiteSpace(username) &&
                                 string.IsNullOrWhiteSpace(actionText) &&
