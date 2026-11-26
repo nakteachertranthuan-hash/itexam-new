@@ -377,6 +377,28 @@ namespace itexam_v2.Tests
             Assert.That(res.Message, Does.Contain(QuestionWordImport.MaxQuestions.ToString()));
         }
 
+        [Test]
+        public void TrueFalseTrailingMarkerPreservesDomainsAndIpAddresses()
+        {
+            byte[] doc = BuildDocx(body =>
+            {
+                AddPara(body, "{Q3} Đánh giá các nhận định về mạng máy tính:");
+                AddPara(body, "www.google.com là công cụ tìm kiếm [Đ]");
+                AddPara(body, "192.168.1.1 là địa chỉ IP [Đ]");
+                AddPara(body, "a) HTML là ngôn ngữ đánh dấu siêu văn bản [Đ]");
+                AddPara(body, "1. CPU là thiết bị ngoại vi [S]");
+            });
+
+            var res = QuestionWordImport.Parse(new MemoryStream(doc), QuestionDifficulty.Medium, QuestionScoringRule.AllOrNothing);
+            Assert.That(res.IsSuccess, Is.True);
+            Assert.That(res.Data[0].IsValid, Is.True);
+            var opts = JsonConvert.DeserializeObject<TrueFalseOptionsPayload>(res.Data[0].OptionsJson);
+            Assert.That(opts.Statements[0].Content, Is.EqualTo("www.google.com là công cụ tìm kiếm"));
+            Assert.That(opts.Statements[1].Content, Is.EqualTo("192.168.1.1 là địa chỉ IP"));
+            Assert.That(opts.Statements[2].Content, Is.EqualTo("HTML là ngôn ngữ đánh dấu siêu văn bản"));
+            Assert.That(opts.Statements[3].Content, Is.EqualTo("CPU là thiết bị ngoại vi"));
+        }
+
         private static byte[] BuildDocx(Action<Body> build)
         {
             using (var ms = new MemoryStream())

@@ -97,11 +97,11 @@ namespace itexam_v2.Services.Questions
             RegexOptions.Compiled);
 
         private static readonly Regex TrueFalseLeadingPattern = new Regex(
-            @"^(?:[A-Za-z0-9]+[.)]\s*)?\[(Đ|đ|S|s)\]\s*(.*)$",
+            @"^(?:(?:[A-Za-z]|\d{1,2})[.)]\s+)?\[(Đ|đ|S|s)\]\s*(.*)$",
             RegexOptions.Compiled | RegexOptions.Singleline);
 
         private static readonly Regex TrueFalseTrailingPattern = new Regex(
-            @"^(?:[A-Za-z0-9]+[.)]\s*)?(.*?)\s*\[(Đ|đ|S|s)\]$",
+            @"^(?:(?:[A-Za-z]|\d{1,2})[.)]\s+)?(.*?)\s*\[(Đ|đ|S|s)\]$",
             RegexOptions.Compiled | RegexOptions.Singleline);
 
         private static readonly Regex BlankPlaceholderPattern = new Regex(
