@@ -16,6 +16,7 @@ using itexam_v2.Filters;
 using itexam_v2.Helpers.Security;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services;
+using itexam_v2.Services.Admin;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
 using NUnit.Framework;
@@ -476,6 +477,28 @@ namespace itexam_v2.Tests
 
             Assert.That(res.IsSuccess, Is.False);
             Assert.That(student.AvatarKey, Is.EqualTo(oldKey));
+            Assert.That(fakeR2.DeletedKeys, Is.Empty);
+        }
+
+        [Test]
+        public async Task CleanupDeletedUserAvatarAsync_DeletesAvatarKeyFromR2()
+        {
+            var fakeR2 = new FakeR2StorageService();
+            string avatarKey = "avatars/students/7/profile.jpg";
+
+            await AdminManageService.CleanupDeletedUserAvatarAsync(avatarKey, fakeR2);
+
+            Assert.That(fakeR2.DeletedKeys, Is.EqualTo(new[] { avatarKey }));
+        }
+
+        [Test]
+        public async Task CleanupDeletedUserAvatarAsync_NoAvatarKey_DoesNothing()
+        {
+            var fakeR2 = new FakeR2StorageService();
+
+            await AdminManageService.CleanupDeletedUserAvatarAsync(null, fakeR2);
+            await AdminManageService.CleanupDeletedUserAvatarAsync("   ", fakeR2);
+
             Assert.That(fakeR2.DeletedKeys, Is.Empty);
         }
 

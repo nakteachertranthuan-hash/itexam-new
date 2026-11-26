@@ -821,6 +821,7 @@ namespace itexam_v2.Services.Admin
                 if (protectedFailure != null)
                     return protectedFailure;
 
+                string deletedAvatarKey = user.AvatarKey;
                 var logins = await _db.UserLogins.Where(l => l.UserId == userId).ToListAsync();
                 var assignments = await _db.TeacherClassAssignments.Where(a => a.TeacherId == userId).ToListAsync();
                 _db.UserLogins.RemoveRange(logins);
@@ -830,12 +831,31 @@ namespace itexam_v2.Services.Admin
                 {
                     await _db.SaveChangesAsync();
                     transaction.Commit();
-                    return model_Result<bool>.Success(true, $"Đã xóa vĩnh viễn tài khoản {user.Username}.");
                 }
                 catch (DbUpdateException)
                 {
                     return model_Result<bool>.Fail("Không thể xóa tài khoản. Vui lòng tải lại danh sách và thử lại.");
                 }
+
+                await CleanupDeletedUserAvatarAsync(deletedAvatarKey, R2UploadService.Instance);
+                return model_Result<bool>.Success(true, $"Đã xóa vĩnh viễn tài khoản {user.Username}.");
+            }
+        }
+
+        public static async Task CleanupDeletedUserAvatarAsync(string avatarKey, IR2StorageService r2Storage)
+        {
+            if (string.IsNullOrWhiteSpace(avatarKey) || r2Storage == null)
+            {
+                return;
+            }
+
+            try
+            {
+                await r2Storage.DeleteFilesAsync(new List<string> { avatarKey });
+            }
+            catch
+            {
+                // Best-effort cleanup after DB commit so storage hiccups never roll back account deletion.
             }
         }
 
