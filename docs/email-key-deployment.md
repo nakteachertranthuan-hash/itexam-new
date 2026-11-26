@@ -7,12 +7,12 @@ Dịch vụ gửi email (`GoogleWorkspaceEmailService`) tìm khóa theo thứ t�
 3. AppSetting `GoogleEmail:ServiceAccountKeyPath`.
 4. Nếu không cấu hình gì ở trên: `~/App_Data/keys_sa.json`.
 
-`App_Data/SA.json` luôn bị từ chối: khóa cũ của tệp này đã nằm trong lịch sử git.
+`App_Data/SA.json` luôn bị từ chối: tệp này được commit ở `0520ba4` và xóa khỏi repo ở `0adfc49`, nhưng khóa cũ vẫn nằm trong lịch sử git, nên khóa đó phải luôn ở trạng thái thu hồi.
 
 ## Đặt khóa mới tại App_Data/keys_sa.json
 
 - Chỉ dùng **khóa mới** (không dùng lại khóa đã lộ).
-- Tệp này bị `.gitignore` bỏ qua và bị `itexam-v2.wpp.targets` loại khỏi gói publish, kể cả khi tệp có trên máy build. Vì vậy phải **tải tệp lên máy chủ thủ công** (File Manager của hosting hoặc FTP) vào `App_Data/keys_sa.json`.
+- `.gitignore` chỉ chặn việc **vô tình thêm mới** tệp này vào git; nó không gỡ được tệp đã được track hay xóa khỏi lịch sử. `itexam-v2.wpp.targets` loại tệp khỏi gói publish, kể cả khi tệp có trên máy build. Vì vậy phải **tải tệp lên máy chủ thủ công** (File Manager của hosting hoặc FTP) vào `App_Data/keys_sa.json`.
 - Trước khi dùng khóa thật, thử bằng một tệp giả (không chứa khóa) để xác nhận vị trí và quyền.
 
 ## Giới hạn cần biết
