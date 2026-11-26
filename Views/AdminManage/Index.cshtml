@@ -934,6 +934,19 @@
         excelFile: null
     };
 
+    function getSelectedSchoolId() {
+        return $('#global-school-selector').val() || '';
+    }
+
+    function escapeHtml(value) {
+        return String(value == null ? '' : value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
     function populateRolloverSourceClasses() {
         const schoolId = getSelectedSchoolId();
         $.get('@Url.Action("GetClasses", "AdminManage")', { schoolId: schoolId, schoolYear: '' }, function (res) {
@@ -967,6 +980,10 @@
 
     $('#btn-tab-rollover').on('shown.bs.tab', function () {
         populateRolloverSourceClasses();
+    });
+
+    $('#rollover-source-class, #rollover-target-year, #rollover-excel-file').on('change input', function () {
+        resetRolloverPreview();
     });
 
     $('#btn-rollover-load-roster').on('click', function () {
