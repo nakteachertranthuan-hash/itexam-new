@@ -250,7 +250,9 @@ namespace itexam_v2.Controllers
 
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _examWorkflowService.GradeExamPreviewAsync(input, currentUser);
-            return Json(result);
+            var json = Json(result);
+            json.MaxJsonLength = int.MaxValue;
+            return json;
         }
 
         protected override void Dispose(bool disposing)
