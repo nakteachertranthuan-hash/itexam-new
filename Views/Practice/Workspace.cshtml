@@ -426,8 +426,13 @@
         }
 
         // Bài draw.io: lưu ảnh sơ đồ mới nhất trước khi khóa bài, không khóa nếu chưa lưu được.
-        function finishWorkspace(markSubmitted) {
+        function finishWorkspace(markSubmitted, timeExpired) {
             if (drawing && markSubmitted && drawing.isEmpty()) {
+                if (timeExpired) {
+                    // Hết giờ khi chưa vẽ gì: khóa như "Tạm khóa", không nộp bài trống.
+                    closePracticeWorkspace(false);
+                    return;
+                }
                 Swal.fire({ icon: 'info', text: 'Em chưa vẽ gì nên chưa thể nộp bài. Hãy vẽ sơ đồ rồi bấm Lưu sơ đồ.', confirmButtonText: 'Đóng' });
                 return;
             }
@@ -508,7 +513,7 @@
                     remainingSeconds = 0;
                     renderTime();
                     clearInterval(timerId);
-                    finishWorkspace(true);
+                    finishWorkspace(true, true);
                 } else {
                     renderTime();
                 }
