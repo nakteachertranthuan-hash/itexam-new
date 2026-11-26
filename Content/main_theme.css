@@ -107,7 +107,7 @@ button { cursor: pointer; border: none; font-family: inherit; }
 .section-desc {
   font-size: 1.05rem;
   color: var(--brown);
-  max-width: 560px;
+/*  max-width: 560px;*/
   line-height: 1.8;
 }
 
