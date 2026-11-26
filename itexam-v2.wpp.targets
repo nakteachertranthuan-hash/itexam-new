@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Khóa Service Account không bao giờ được đóng gói khi publish, kể cả khi tệp có trên máy build.
-     keys_sa.json được đặt thủ công trên máy chủ; Web Deploy không xóa tệp đó ở đích (xem docs/email-key-deployment.md). -->
+     keys_sa.json được đặt thủ công trên máy chủ; MsDeploySkipRules nhằm để Web Deploy không xóa tệp đó ở đích (chưa kiểm chứng, xem docs/email-key-deployment.md). -->
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
     <ExcludeFromPackageFiles Include="App_Data\SA.json;App_Data\keys_sa.json">
