@@ -1,0 +1,98 @@
+﻿@using itexam_v2.Services.Questions
+<div class="modal fade" id="importQuestionsWordModal" tabindex="-1" aria-labelledby="importQuestionsWordModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header bg-primary text-white">
+                <h5 class="modal-title fw-bold d-flex align-items-center gap-2" id="importQuestionsWordModalTitle">
+                    <span class="iconify" data-icon="mdi:file-word-box-outline" data-width="22"></span>
+                    <span>Nhập câu hỏi từ tệp Word (.docx)</span>
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-info py-2 small mb-3">
+                    <div class="fw-bold mb-1">Quy ước đọc từng dòng trong tệp Word (.docx, tối đa @QuestionWordImport.MaxQuestions câu / @(QuestionWordImport.MaxFileBytes / 1024 / 1024) MB):</div>
+                    <ul class="mb-0 ps-3">
+                        <li><code>{Q1}</code> (1 lựa chọn) &amp; <code>{Q2}</code> (nhiều lựa chọn): dòng tiếp theo là phương án; dòng <strong>in đậm</strong> hoặc <mark>highlight vàng</mark> là đáp án đúng.</li>
+                        <li><code>{Q3}</code> (Đúng/Sai): mỗi dòng nhận định ghi rõ <code>[Đ]</code> hoặc <code>[S]</code> (tối thiểu 4 nhận định).</li>
+                        <li><code>{Q4}</code> (Điền từ kéo thả): câu dẫn có <code>{{1}}</code>, <code>{{2}}</code>; các dòng sau ghi <code>1 = bàn phím</code>, <code>2 = chuột</code> và <code>Nhiễu=màn hình | loa | máy chiếu</code>.</li>
+                        <li><code>{Q5}</code> (Ghép nối): mỗi dòng ghi <code>Vế trái | Vế phải</code> (vế trái trống để thêm nhiễu cột phải).</li>
+                        <li><code>{Q8}</code> (Sắp xếp thứ tự): liệt kê 3–8 bước theo đúng thứ tự. <em>(<code>{Q6}</code>, <code>{Q7}</code> chưa hỗ trợ nhập từ Word)</em>.</li>
+                        <li>Tùy chọn: ghi đè mức độ ngay trên thẻ như <code>{Q1:NB}</code>, <code>{Q1:TH}</code>, <code>{Q1:VD}</code>, <code>{Q1:VDC}</code>; thêm giải thích bằng dòng <code>{G} ...</code>.</li>
+                    </ul>
+                </div>
+
+                <div class="row g-2 align-items-end mb-3">
+                    <div class="col-md-5">
+                        <label for="import-q-file" class="form-label small fw-bold mb-1">Bước 1: Chọn tệp Word (.docx)</label>
+                        <input type="file" id="import-q-file" class="form-control form-control-sm" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+                    </div>
+                    <div class="col-md-3">
+                        <label for="import-q-difficulty" class="form-label small fw-bold mb-1">Mức độ mặc định</label>
+                        <select id="import-q-difficulty" class="form-select form-select-sm">
+                            <option value="1">Nhận biết</option>
+                            <option value="2" selected>Thông hiểu</option>
+                            <option value="3">Vận dụng</option>
+                            <option value="4">Vận dụng cao</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label for="import-q-scoring" class="form-label small fw-bold mb-1">Cách tính điểm mặc định</label>
+                        <select id="import-q-scoring" class="form-select form-select-sm">
+                            <option value="1" selected>Đúng hết mới có điểm</option>
+                            <option value="2">Chia đều từng ý</option>
+                            <option value="3">Lũy tiến (10-25-50-100%)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-3">
+                    <div class="d-flex flex-wrap gap-2">
+                        <a id="btn-import-q-template" class="btn btn-sm btn-outline-secondary"
+                           href="@Url.Action("DownloadImportQuestionsTemplate", "TeacherExam")">Tải tệp Word mẫu (.docx)</a>
+                        <button type="button" id="btn-import-q-preview" class="btn btn-sm btn-primary"
+                                data-url="@Url.Action("PreviewImportQuestions", "TeacherExam")">Đọc file &amp; Kiểm tra</button>
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-2 align-items-center" id="import-q-save-controls">
+                        <label for="import-q-grade" class="form-label small fw-bold mb-0 text-danger">Bước 2: Chọn Khối lớp *</label>
+                        <select id="import-q-grade" class="form-select form-select-sm" style="width: 165px;" disabled>
+                            <option value="">-- Chọn khối lớp --</option>
+                            <option value="6">Khối 6</option>
+                            <option value="7">Khối 7</option>
+                            <option value="8">Khối 8</option>
+                            <option value="9">Khối 9</option>
+                        </select>
+                        <button type="button" id="btn-import-q-execute" class="btn btn-sm btn-success fw-bold" disabled
+                                data-url="@Url.Action("ExecuteImportQuestions", "TeacherExam")">Lưu vào Ngân hàng</button>
+                    </div>
+                </div>
+
+                <div id="import-q-summary" class="small mb-2"></div>
+
+                <div class="table-responsive">
+                    <table class="table table-sm table-bordered align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th style="width: 55px;">Câu</th>
+                                <th style="width: 60px;">Dòng</th>
+                                <th style="width: 75px;">Thẻ</th>
+                                <th style="width: 145px;">Loại câu hỏi</th>
+                                <th style="width: 100px;">Mức độ</th>
+                                <th>Nội dung câu dẫn</th>
+                                <th style="width: 190px;">Đáp án nhận diện</th>
+                                <th style="width: 240px;">Trạng thái / Lỗi</th>
+                            </tr>
+                        </thead>
+                        <tbody id="import-q-rows">
+                            <tr><td colspan="8" class="text-center text-muted py-3">Chọn tệp Word (.docx) rồi bấm &quot;Đọc file &amp; Kiểm tra&quot;. Sau khi xem trước, chọn Khối lớp để lưu.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer bg-light">
+                <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Đóng</button>
+            </div>
+        </div>
+    </div>
+</div>
