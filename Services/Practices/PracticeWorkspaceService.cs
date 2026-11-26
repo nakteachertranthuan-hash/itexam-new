@@ -166,6 +166,26 @@ namespace itexam_v2.Services.Practices
             }
         }
 
+        private Task<bool> CanAccessPracticeRecordAsync(UserSessionModel currentUser, StudentPractice practice)
+        {
+            if (currentUser == null || practice == null)
+            {
+                return Task.FromResult(false);
+            }
+
+            if (currentUser.IsStudent)
+            {
+                return Task.FromResult(practice.StudentId == currentUser.UserId);
+            }
+
+            if (practice.ClassId.HasValue)
+            {
+                return _accessScope.CanAccessClassAsync(currentUser, practice.ClassId.Value, includeArchivedClasses: true);
+            }
+
+            return _accessScope.CanAccessStudentAsync(currentUser, practice.StudentId);
+        }
+
         private IQueryable<StudentPractice> GetAccessiblePracticeQuery(UserSessionModel currentUser)
         {
             return currentUser.IsStudent
@@ -214,7 +234,7 @@ namespace itexam_v2.Services.Practices
                     return model_Result<bool>.Fail("Không tìm thấy bài thực hành.");
                 }
 
-                if (!await _accessScope.CanAccessStudentAsync(currentUser, practice.StudentId))
+                if (!await CanAccessPracticeRecordAsync(currentUser, practice))
                 {
                     return model_Result<bool>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
                 }
@@ -261,7 +281,7 @@ namespace itexam_v2.Services.Practices
                 return model_Result<StudentPractice>.Fail("Không tìm thấy bài thực hành.");
             }
 
-            if (!await _accessScope.CanAccessStudentAsync(currentUser, practice.StudentId))
+            if (!await CanAccessPracticeRecordAsync(currentUser, practice))
             {
                 return model_Result<StudentPractice>.Fail("Bạn không có quyền xem bài thực hành này.");
             }
@@ -340,7 +360,7 @@ namespace itexam_v2.Services.Practices
                 return model_Result<object>.Fail("Không tìm thấy bài thực hành của học sinh.");
             }
 
-            if (!await _accessScope.CanAccessStudentAsync(currentUser, practice.StudentId))
+            if (!await CanAccessPracticeRecordAsync(currentUser, practice))
             {
                 return model_Result<object>.Fail("Bạn không có quyền chấm điểm bài thực hành của học sinh lớp khác.");
             }

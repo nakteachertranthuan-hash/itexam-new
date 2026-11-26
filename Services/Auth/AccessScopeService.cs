@@ -255,9 +255,9 @@ namespace itexam_v2.Services.Auth
                 return false;
             }
 
-            if (studentInfo.ClassId.HasValue && await CanAccessClassAsync(currentUser, studentInfo.ClassId.Value, includeArchivedClasses: true))
+            if (studentInfo.ClassId.HasValue)
             {
-                return true;
+                return await CanAccessClassAsync(currentUser, studentInfo.ClassId.Value, includeArchivedClasses: true);
             }
 
             var accessibleClassIds = await GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: true);
