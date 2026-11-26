@@ -153,7 +153,12 @@ namespace itexam_v2.Controllers
         {
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _noteService.GetNotesAsync(currentUser, lessonId, q);
-            return Json(result, JsonRequestBehavior.AllowGet);
+            return new JsonResult
+            {
+                Data = result,
+                JsonRequestBehavior = JsonRequestBehavior.AllowGet,
+                MaxJsonLength = int.MaxValue
+            };
         }
 
         /// <summary>
