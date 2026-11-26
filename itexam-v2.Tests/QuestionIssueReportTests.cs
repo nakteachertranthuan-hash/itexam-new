@@ -93,6 +93,12 @@ namespace itexam_v2.Tests
             Assert.That(report.ResolvedByTeacherId, Is.EqualTo(42));
             Assert.That(report.ResolvedAtUtc, Is.EqualTo(t1));
 
+            // Editing only the note on an already-closed report preserves original resolver and timestamp.
+            QuestionIssueReportService.ApplyStatusTransition(report, QuestionIssueStatus.Resolved, "Bổ sung ghi chú", 99, t2);
+            Assert.That(report.TeacherNote, Is.EqualTo("Bổ sung ghi chú"));
+            Assert.That(report.ResolvedByTeacherId, Is.EqualTo(42));
+            Assert.That(report.ResolvedAtUtc, Is.EqualTo(t1));
+
             QuestionIssueReportService.ApplyStatusTransition(report, QuestionIssueStatus.InReview, "Kiểm tra lại", 42, t2);
             Assert.That(report.Status, Is.EqualTo(QuestionIssueStatus.InReview));
             Assert.That(report.ResolvedAtUtc, Is.Null);

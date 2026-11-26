@@ -260,7 +260,10 @@ namespace itexam_v2.Services.Exams
             ApplyStatusTransition(report, input.Status, teacherNote, currentUser.UserId, DateTime.UtcNow);
             await _db.SaveChangesAsync();
 
-            var item = MapReportItem(report, currentUser.FullName);
+            string fallbackResolverName = report.ResolvedByTeacherId == currentUser.UserId
+                ? currentUser.FullName
+                : null;
+            var item = MapReportItem(report, fallbackResolverName);
             return model_Result<QuestionIssueReportItemViewModel>.Success(item, "Đã cập nhật trạng thái xử lý báo lỗi.");
         }
 
@@ -293,12 +296,25 @@ namespace itexam_v2.Services.Exams
         {
             if (report == null) throw new ArgumentNullException(nameof(report));
 
+            bool isTerminal = newStatus == QuestionIssueStatus.Resolved || newStatus == QuestionIssueStatus.Dismissed;
+            bool isNoteOnlyEditOnClosed = isTerminal && report.Status == newStatus && report.ResolvedAtUtc.HasValue;
+
             report.Status = newStatus;
             report.TeacherNote = teacherNote;
-            report.ResolvedByTeacherId = teacherUserId;
-            report.ResolvedAtUtc = (newStatus == QuestionIssueStatus.Resolved || newStatus == QuestionIssueStatus.Dismissed)
-                ? (DateTime?)nowUtc
-                : null;
+
+            if (isTerminal)
+            {
+                if (!isNoteOnlyEditOnClosed)
+                {
+                    report.ResolvedByTeacherId = teacherUserId;
+                    report.ResolvedAtUtc = nowUtc;
+                }
+            }
+            else
+            {
+                report.ResolvedByTeacherId = teacherUserId;
+                report.ResolvedAtUtc = null;
+            }
         }
 
         internal static QuestionIssueReportListViewModel BuildReportListViewModel(
