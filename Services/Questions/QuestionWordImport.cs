@@ -98,7 +98,7 @@ namespace itexam_v2.Services.Questions
             RegexOptions.Compiled);
 
         private static readonly Regex TrueFalseLeadingPattern = new Regex(
-            @"^(?:(?:[A-Za-z]|\d{1,2})[.)]\s+)?\[(Đ|đ|S|s)\]\s*(.*)$",
+            @"^(?:(?:[A-Za-z]|\d{1,2})[.)]\s*)?\[(Đ|đ|S|s)\]\s*(.*)$",
             RegexOptions.Compiled | RegexOptions.Singleline);
 
         private static readonly Regex TrueFalseTrailingPattern = new Regex(

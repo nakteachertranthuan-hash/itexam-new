@@ -385,8 +385,8 @@ namespace itexam_v2.Tests
                 AddPara(body, "{Q3} Đánh giá các nhận định về mạng máy tính:");
                 AddPara(body, "www.google.com là công cụ tìm kiếm [Đ]");
                 AddPara(body, "192.168.1.1 là địa chỉ IP [Đ]");
-                AddPara(body, "a) HTML là ngôn ngữ đánh dấu siêu văn bản [Đ]");
-                AddPara(body, "1. CPU là thiết bị ngoại vi [S]");
+                AddPara(body, "a)[Đ] HTML là ngôn ngữ đánh dấu siêu văn bản");
+                AddPara(body, "1.[S] CPU là thiết bị ngoại vi");
             });
 
             var res = QuestionWordImport.Parse(new MemoryStream(doc), QuestionDifficulty.Medium, QuestionScoringRule.AllOrNothing);
