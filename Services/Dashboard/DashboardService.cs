@@ -737,17 +737,13 @@ namespace itexam_v2.Services.Dashboard
             }
 
             bool filterByYear = !string.IsNullOrWhiteSpace(schoolYear);
-            var classIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: filterByYear);
+            var classIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: true);
             var classesQuery = _db.Classes.AsNoTracking()
                 .Where(c => classIds.Contains(c.Id) && c.Grade == exam.Grade);
             if (filterByYear)
             {
                 string sy = schoolYear.Trim();
                 classesQuery = classesQuery.Where(c => c.SchoolYear == sy);
-            }
-            else
-            {
-                classesQuery = classesQuery.Where(c => c.IsActive);
             }
 
             var classes = await classesQuery

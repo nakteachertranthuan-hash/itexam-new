@@ -525,6 +525,7 @@
             const selectedYear = ($('#dashboard-school-year-filter').val() || '').trim();
             ['#exam-filter-class', '#practice-filter-class'].forEach(function (selector) {
                 const $sel = $(selector);
+                const selectedVal = $sel.val();
                 let currentHidden = false;
                 $sel.find('option').each(function () {
                     const val = $(this).val();
@@ -532,7 +533,7 @@
                     const rowYear = ($(this).attr('data-school-year') || '').trim();
                     const visible = !selectedYear || rowYear === selectedYear;
                     $(this).prop('hidden', !visible).prop('disabled', !visible);
-                    if (!visible && $sel.val() === val) currentHidden = true;
+                    if (!visible && selectedVal === val) currentHidden = true;
                 });
                 if (currentHidden) {
                     $sel.val('').trigger('change');
