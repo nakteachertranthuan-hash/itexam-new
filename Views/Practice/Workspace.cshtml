@@ -160,7 +160,7 @@
                 @if (isDrawIo)
                 {
                 <div class="alert alert-warning p-2 small mb-0">
-                    <strong>Lưu ý:</strong> Vẽ sơ đồ trong khung draw.io rồi bấm <strong>Lưu sơ đồ</strong> để lưu ảnh lên hệ thống. Khi bấm <strong>Nộp bài</strong>, hệ thống tự lưu lần cuối rồi khóa bài để giáo viên chấm.
+                    <strong>Lưu ý:</strong> Vẽ sơ đồ trong khung draw.io rồi bấm <strong>Lưu sơ đồ</strong> để lưu ảnh lên hệ thống. Khi bấm <strong>Nộp bài</strong>, hệ thống tự lưu lần cuối rồi khóa bài để giáo viên chấm. Hãy vẽ toàn bộ sơ đồ trên <strong>một trang</strong>: giáo viên xem ảnh của trang đang mở khi lưu.
                 </div>
                 }
                 else
@@ -264,7 +264,7 @@
                     setTimeout(function () {
                         if (state.pending) { state.pending = null; reject(new Error('timeout')); }
                     }, 20000);
-                    post({ action: 'export', format: 'xmlpng', spinKey: 'saving' });
+                    post({ action: 'export', format: 'xmlpng', currentPage: true, spinKey: 'saving' });
                 }).then(function (dataUrl) {
                     const form = new FormData();
                     form.append('__RequestVerificationToken', getAntiForgeryToken());
