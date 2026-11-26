@@ -2,17 +2,17 @@
     'use strict';
 
     /**
-     * Class tái sử dụng để kiểm tra mật khẩu mạnh — tự sinh HTML & CSS, không cần viết thêm markup/style.
+     * Class tái sử dụng để kiểm tra mật khẩu mạnh & tự động gắn nút ẩn/hiện mật khẩu
+     * cho toàn bộ input[type="password"] — tự sinh HTML & CSS, không cần viết thêm markup/style.
      *
      * Cách dùng nhanh (1 dòng):
-     *   new PasswordStrengthValidator();            // tự động gắn vào tất cả input có class ".password"
+     *   new PasswordStrengthValidator();            // tự động gắn validator vào ".password" và nút ẩn/hiện cho mọi input[type="password"]
      *   new PasswordStrengthValidator('.password'); // hoặc truyền selector tùy ý
      *
-     * Tùy chọn nâng cao (nếu cần):
+     * Tùy chọn nâng cao:
+     *   - enablePasswordToggle: true (mặc định) — tự động gắn nút đổi password <-> text cho toàn bộ input[type="password"].
      *   - Ô xác nhận mật khẩu trong cùng <form> được tự nhận diện qua class ".password-confirm",
      *     thuộc tính data-confirm="#id" trên ô mật khẩu, hoặc name chứa "Confirm".
-     *   - Nút submit trong cùng <form> được tự động khóa cho đến khi mật khẩu hợp lệ.
-     *   - Hỗ trợ truyền object cấu hình: new PasswordStrengthValidator({ passwordInput: '#...', ... }).
      */
     const DEFAULT_RULES = {
         minLength: 8,
@@ -32,6 +32,20 @@
         strong: '#16a34a'
     };
 
+    const ICON_EYE_OPEN =
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>' +
+        '<circle cx="12" cy="12" r="3"></circle>' +
+        '</svg>';
+
+    const ICON_EYE_OFF =
+        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path>' +
+        '<path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>' +
+        '<path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path>' +
+        '<line x1="1" y1="1" x2="23" y2="23"></line>' +
+        '</svg>';
+
     function injectStylesOnce() {
         if (typeof document === 'undefined' || !document.head) return;
         if (document.getElementById('pw-strength-validator-styles')) return;
@@ -39,6 +53,12 @@
         style.id = 'pw-strength-validator-styles';
         style.textContent =
             '.pwsv-wrap{width:100%;}' +
+            '.pwsv-input-wrap{position:relative;display:block;width:100%;}' +
+            '.input-group > .pwsv-input-wrap{flex:1 1 auto;width:1%;min-width:0;}' +
+            '.pwsv-has-toggle{padding-right:2.5rem !important;}' +
+            '.pwsv-toggle-btn{position:absolute;top:50%;right:8px;transform:translateY(-50%);border:0;background:transparent;padding:4px;margin:0;line-height:1;color:#64748b;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;border-radius:4px;z-index:5;transition:color 0.15s ease,background-color 0.15s ease;}' +
+            '.pwsv-toggle-btn:hover{color:#0f172a;background-color:rgba(148,163,184,0.16);}' +
+            '.pwsv-toggle-btn:focus-visible{outline:2px solid #3b82f6;outline-offset:1px;}' +
             '.pwsv-box{margin-top:8px;margin-bottom:12px;padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;font-size:0.84rem;color:#334155;text-align:left;box-sizing:border-box;}' +
             '.pwsv-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-weight:600;gap:8px;}' +
             '.pwsv-level{font-size:0.78rem;padding:1px 8px;border-radius:999px;background:#e2e8f0;color:#475569;white-space:nowrap;}' +
@@ -63,6 +83,58 @@
         if (!target) return null;
         if (typeof target === 'string') return document.querySelector(target);
         return target;
+    }
+
+    /**
+     * Tự động bọc input[type="password"] và gắn nút chuyển đổi password <-> text.
+     */
+    function attachToggleButtonToInput(input) {
+        if (!input || input._pwsvToggleAttached || !input.parentNode) return null;
+
+        const wrapper = document.createElement('div');
+        wrapper.className = 'pwsv-input-wrap';
+
+        input.parentNode.insertBefore(wrapper, input);
+        wrapper.appendChild(input);
+        input.classList.add('pwsv-has-toggle');
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pwsv-toggle-btn';
+        btn.setAttribute('aria-label', 'Hiện mật khẩu');
+        btn.setAttribute('aria-pressed', 'false');
+        btn.title = 'Hiện mật khẩu';
+        btn.innerHTML = ICON_EYE_OPEN;
+
+        const handleToggle = function () {
+            const isCurrentlyPassword = input.type === 'password';
+            input.type = isCurrentlyPassword ? 'text' : 'password';
+            btn.innerHTML = isCurrentlyPassword ? ICON_EYE_OFF : ICON_EYE_OPEN;
+            const nextLabel = isCurrentlyPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu';
+            btn.setAttribute('aria-label', nextLabel);
+            btn.setAttribute('aria-pressed', isCurrentlyPassword ? 'true' : 'false');
+            btn.title = nextLabel;
+            input.focus();
+        };
+
+        btn.addEventListener('click', handleToggle);
+        wrapper.appendChild(btn);
+
+        const cleanup = function () {
+            btn.removeEventListener('click', handleToggle);
+            input.type = 'password';
+            input.classList.remove('pwsv-has-toggle');
+            if (wrapper.parentNode) {
+                wrapper.parentNode.insertBefore(input, wrapper);
+                wrapper.parentNode.removeChild(wrapper);
+            }
+            delete input._pwsvToggleAttached;
+            delete input._pwsvToggleDestroy;
+        };
+
+        input._pwsvToggleAttached = true;
+        input._pwsvToggleDestroy = cleanup;
+        return cleanup;
     }
 
     function autoFindConfirmInput(passwordInput) {
@@ -96,8 +168,12 @@
         const wrapper = document.createElement('div');
         wrapper.className = 'pwsv-wrap';
 
-        const parent = passwordInput.parentElement;
         let anchor = passwordInput;
+        if (anchor.parentElement && anchor.parentElement.classList.contains('pwsv-input-wrap')) {
+            anchor = anchor.parentElement;
+        }
+
+        const parent = anchor.parentElement;
         if (parent && typeof global.getComputedStyle === 'function') {
             const style = global.getComputedStyle(parent);
             if (style && style.display && style.display.indexOf('flex') !== -1 && style.flexDirection !== 'column') {
@@ -388,6 +464,7 @@
     class PasswordStrengthValidator {
         constructor(selectorOrOptions, extraOptions) {
             this.instances = [];
+            this._toggleCleanups = [];
             this._selector = '.password';
             this._options = {};
 
@@ -416,10 +493,22 @@
             }
         }
 
+        _attachPasswordToggles() {
+            if (this._options.enablePasswordToggle === false) return;
+            const passwordInputs = document.querySelectorAll('input[type="password"]');
+            for (let i = 0; i < passwordInputs.length; i++) {
+                const cleanup = attachToggleButtonToInput(passwordInputs[i]);
+                if (cleanup) {
+                    this._toggleCleanups.push(cleanup);
+                }
+            }
+        }
+
         _attachAll() {
             if (typeof document === 'undefined') return;
             injectStylesOnce();
 
+            // 1. Gắn bộ kiểm tra độ mạnh mật khẩu trước (để autoFindConfirmInput tìm đúng input[type="password"])
             let targets = [];
             if (this._singleElement) {
                 targets = [this._singleElement];
@@ -440,6 +529,9 @@
                 }
                 this.instances.push(new PasswordFieldController(el, this._options));
             }
+
+            // 2. Tự động gắn nút ẩn/hiện mật khẩu cho TOÀN BỘ input[type="password"] trên trang
+            this._attachPasswordToggles();
         }
 
         validate() {
@@ -456,6 +548,11 @@
                 this.instances[i].destroy();
             }
             this.instances = [];
+
+            for (let i = 0; i < this._toggleCleanups.length; i++) {
+                this._toggleCleanups[i]();
+            }
+            this._toggleCleanups = [];
         }
     }
 

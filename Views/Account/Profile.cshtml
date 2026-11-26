@@ -129,7 +129,7 @@
                         </div>
 
                         <p class="text-muted mt-3 mb-0" style="font-size: 0.78rem;">
-                            Hỗ trợ ảnh JPG hoặc PNG tối đa 2 MB. Ảnh được thu gọn, xóa dữ liệu vị trí (EXIF) và lưu riêng tư trên Cloudflare R2.
+                            Hỗ trợ ảnh JPG hoặc PNG tối đa 2 MB.
                         </p>
                     </div>
                 </div>
@@ -142,7 +142,7 @@
                     <div class="card-body p-4">
                         <div class="d-flex justify-content-between align-items-center mb-3">
                             <h5 class="fw-bold mb-0">Thông tin tài khoản</h5>
-                            <span class="badge bg-light text-secondary border">Chỉ xem</span>
+                            <span class="badge bg-info text-light border"><span class="iconify" data-icon="carbon:view-filled"></span> Chỉ xem</span>
                         </div>
 
                         <div class="row g-3">
@@ -173,7 +173,7 @@
                         </div>
 
                         <div class="text-muted small mt-3">
-                            Thông tin cá nhân và trường/lớp do nhà trường quản lý. Nếu có sai sót, em hãy báo giáo viên hoặc quản trị viên trường để cập nhật.
+                            Thông tin cá nhân và trường/lớp do nhà trường quản lý. Nếu có sai sót, em hãy báo giáo viên để cập nhật.
                         </div>
                     </div>
                 </div>
@@ -197,11 +197,11 @@
                                     </div>
                                     <div class="col-md-6">
                                         <label for="cp-new-password" class="form-label small fw-semibold">Mật khẩu mới</label>
-                                        <input type="password" id="cp-new-password" name="NewPassword" class="form-control" minlength="6" maxlength="100" required />
+                                        <input type="password" id="cp-new-password" name="NewPassword" class="form-control  password" minlength="6" maxlength="100" required />
                                     </div>
                                     <div class="col-md-6">
                                         <label for="cp-confirm-password" class="form-label small fw-semibold">Xác nhận mật khẩu mới</label>
-                                        <input type="password" id="cp-confirm-password" name="ConfirmPassword" class="form-control" minlength="6" maxlength="100" required />
+                                        <input type="password" id="cp-confirm-password" name="ConfirmPassword" class="form-control password-confirm" minlength="6" maxlength="100" required />
                                     </div>
                                 </div>
                                 <div class="mt-3">
@@ -215,7 +215,7 @@
                         {
                             <h5 class="fw-bold mb-1">Thiết lập mật khẩu ITExam</h5>
                             <p class="text-muted small mb-3">
-                                Tài khoản của em được tạo qua Google nên chưa có mật khẩu ITExam. Em có thể đặt mật khẩu nội bộ (tối thiểu 6 ký tự) mà không cần nhập mật khẩu Google.
+                                Tài khoản của em được tạo qua Google nên chưa có mật khẩu ITExam. Em có thể đặt mật khẩu nội bộ (tối thiểu 8 ký tự) mà không cần nhập mật khẩu Google.
                             </p>
 
                             <form id="set-password-form" method="post" action="@Url.Action("SetLocalPassword", "Account")" autocomplete="off">
@@ -297,6 +297,7 @@
     {
         <script src="https://accounts.google.com/gsi/client" async defer></script>
     }
+    <script src="~/Scripts/password-strength.js"></script>
     <script>
         (function () {
             var MAX_BYTES = 2 * 1024 * 1024;
@@ -313,6 +314,8 @@
             var previewNote = document.getElementById('avatar-preview-note');
             var profileImg = document.getElementById('profile-avatar-img');
             var profileInitials = document.getElementById('profile-avatar-initials');
+
+            new PasswordStrengthValidator();
 
             function getAntiForgeryToken() {
                 var tokenInput = document.querySelector('#profile-antiforgery-form input[name="__RequestVerificationToken"]');
