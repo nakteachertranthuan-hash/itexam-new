@@ -138,6 +138,8 @@ namespace itexam_v2.Services.Exams
                 .Include(r => r.Question)
                 .Include(r => r.Question.Subject)
                 .Include(r => r.Exam)
+                .Include(r => r.Attempt)
+                .Include(r => r.Attempt.SchoolClass)
                 .Include(r => r.ReporterStudent)
                 .Include(r => r.ReporterStudent.SchoolClass)
                 .Include(r => r.ResolvedByTeacher);
@@ -187,6 +189,8 @@ namespace itexam_v2.Services.Exams
                 .Include(r => r.Question)
                 .Include(r => r.Question.Subject)
                 .Include(r => r.Exam)
+                .Include(r => r.Attempt)
+                .Include(r => r.Attempt.SchoolClass)
                 .Include(r => r.ReporterStudent)
                 .Include(r => r.ReporterStudent.SchoolClass)
                 .Include(r => r.ResolvedByTeacher)
@@ -277,6 +281,16 @@ namespace itexam_v2.Services.Exams
             QuestionIssueReport r,
             string fallbackResolverName)
         {
+            string reporterClassName = string.Empty;
+            if (r.Attempt?.SchoolClass != null && r.Attempt.SchoolClass.SchoolId == r.SchoolId)
+            {
+                reporterClassName = r.Attempt.SchoolClass.ClassName ?? string.Empty;
+            }
+            else if (r.ReporterStudent?.SchoolClass != null && r.ReporterStudent.SchoolClass.SchoolId == r.SchoolId)
+            {
+                reporterClassName = r.ReporterStudent.SchoolClass.ClassName ?? string.Empty;
+            }
+
             return new QuestionIssueReportItemViewModel
             {
                 Id = r.Id,
@@ -288,7 +302,7 @@ namespace itexam_v2.Services.Exams
                 ExamId = r.ExamId,
                 ExamTitle = r.Exam?.Title ?? "(Không rõ đề)",
                 ReporterStudentName = r.ReporterStudent?.FullName ?? "(Học sinh)",
-                ReporterClassName = r.ReporterStudent?.SchoolClass?.ClassName ?? string.Empty,
+                ReporterClassName = reporterClassName,
                 IssueType = r.IssueType,
                 IssueTypeLabel = GetIssueTypeLabel(r.IssueType),
                 Description = r.Description,

@@ -176,6 +176,29 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void MapReportItem_DoesNotExposeTransferredStudentNewSchoolClass()
+        {
+            var reportWithSnapshot = new QuestionIssueReport
+            {
+                Id = 1,
+                SchoolId = 1,
+                QuestionId = 10,
+                Attempt = new ExamAttempt { SchoolClass = new SchoolClass { SchoolId = 1, ClassName = "10A1" } },
+                ReporterStudent = new AppUser { FullName = "HS A", SchoolClass = new SchoolClass { SchoolId = 2, ClassName = "10B9-OtherSchool" } }
+            };
+            Assert.That(QuestionIssueReportService.MapReportItem(reportWithSnapshot, null).ReporterClassName, Is.EqualTo("10A1"));
+
+            var reportWithoutSnapshot = new QuestionIssueReport
+            {
+                Id = 2,
+                SchoolId = 1,
+                QuestionId = 10,
+                ReporterStudent = new AppUser { FullName = "HS A", SchoolClass = new SchoolClass { SchoolId = 2, ClassName = "10B9-OtherSchool" } }
+            };
+            Assert.That(QuestionIssueReportService.MapReportItem(reportWithoutSnapshot, null).ReporterClassName, Is.EqualTo(string.Empty));
+        }
+
+        [Test]
         public void Controllers_QuestionIssueActions_HaveExpectedSecurityAttributes()
         {
             MethodInfo reportMethod = typeof(ExamController).GetMethod(nameof(ExamController.ReportQuestionIssue));
