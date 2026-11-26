@@ -824,6 +824,7 @@ namespace itexam_v2.Services.Admin
                 string deletedAvatarKey = user.AvatarKey;
                 var logins = await _db.UserLogins.Where(l => l.UserId == userId).ToListAsync();
                 var resetTokens = await _db.PasswordResetTokens.Where(t => t.UserId == userId).ToListAsync();
+                var wrongProgress = await _db.StudentWrongQuestionProgresses.Where(w => w.StudentId == userId).ToListAsync();
                 var assignments = await _db.TeacherClassAssignments.Where(a => a.TeacherId == userId).ToListAsync();
                 var reportedIssues = await _db.QuestionIssueReports.Where(r => r.ReporterStudentId == userId).ToListAsync();
                 var resolvedIssues = await _db.QuestionIssueReports.Where(r => r.ResolvedByTeacherId == userId).ToListAsync();
@@ -833,6 +834,7 @@ namespace itexam_v2.Services.Admin
                 }
                 _db.UserLogins.RemoveRange(logins);
                 _db.PasswordResetTokens.RemoveRange(resetTokens);
+                _db.StudentWrongQuestionProgresses.RemoveRange(wrongProgress);
                 _db.TeacherClassAssignments.RemoveRange(assignments);
                 _db.QuestionIssueReports.RemoveRange(reportedIssues);
                 _db.Users.Remove(user);
