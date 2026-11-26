@@ -427,7 +427,7 @@ namespace itexam_v2.Services.Lessons
 
             cleaned = System.Text.RegularExpressions.Regex.Replace(
                 cleaned,
-                @"(href|src|xlink:href|formaction)\s*=\s*([""']?)\s*(?:javascript|vbscript|data)\s*:",
+                @"(href|src|xlink:href|formaction)\s*=\s*([""']?)\s*(?:javascript|vbscript|data:(?!image/(?:png|jpe?g|gif|webp);base64,))[^""'\s>]*",
                 "$1=$2#",
                 System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
