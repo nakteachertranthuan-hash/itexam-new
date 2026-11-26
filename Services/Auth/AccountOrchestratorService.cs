@@ -323,38 +323,40 @@ namespace itexam_v2.Services.Auth
 
             AuthIdentityResult googleIdentity = verifyResult.Data;
             int currentUserId = sessionCheck.Data.UserId;
-            using var transaction = _db.Database.BeginTransaction();
-            if (await _deviceGuard.LockCurrentUserAsync(sessionCheck.Data) == null)
-                return model_Result<bool>.Fail("Phiên đăng nhập không còn hiệu lực.");
-
-            // Kiểm tra xem tài khoản Google này đã gắn với một User khác chưa
-            var existingGoogleLink = await _db.UserLogins
-                .AsNoTracking()
-                .FirstOrDefaultAsync(l => l.Provider == AuthProviderType.Google && l.ProviderKey == googleIdentity.ProviderKey);
-
-            if (existingGoogleLink != null)
+            using (var transaction = _db.Database.BeginTransaction())
             {
-                if (existingGoogleLink.UserId == currentUserId)
+                if (await _deviceGuard.LockCurrentUserAsync(sessionCheck.Data) == null)
+                    return model_Result<bool>.Fail("Phiên đăng nhập không còn hiệu lực.");
+
+                // Kiểm tra xem tài khoản Google này đã gắn với một User khác chưa
+                var existingGoogleLink = await _db.UserLogins
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(l => l.Provider == AuthProviderType.Google && l.ProviderKey == googleIdentity.ProviderKey);
+
+                if (existingGoogleLink != null)
                 {
-                    return model_Result<bool>.Success(true, "Tài khoản Google này đã được liên kết với tài khoản của bạn.");
+                    if (existingGoogleLink.UserId == currentUserId)
+                    {
+                        return model_Result<bool>.Success(true, "Tài khoản Google này đã được liên kết với tài khoản của bạn.");
+                    }
+                    return model_Result<bool>.Fail("Tài khoản Google này đã được liên kết với một tài khoản khác trong hệ thống.");
                 }
-                return model_Result<bool>.Fail("Tài khoản Google này đã được liên kết với một tài khoản khác trong hệ thống.");
+
+                var newLogin = new UserLogin
+                {
+                    UserId = currentUserId,
+                    Provider = AuthProviderType.Google,
+                    ProviderKey = googleIdentity.ProviderKey,
+                    ProviderEmail = googleIdentity.Email,
+                    LinkedAt = DateTime.Now
+                };
+
+                _db.UserLogins.Add(newLogin);
+                await _db.SaveChangesAsync();
+                transaction.Commit();
+
+                return model_Result<bool>.Success(true, "Liên kết tài khoản Google thành công! Từ nay bạn có thể dùng cả 2 cách để đăng nhập.");
             }
-
-            var newLogin = new UserLogin
-            {
-                UserId = currentUserId,
-                Provider = AuthProviderType.Google,
-                ProviderKey = googleIdentity.ProviderKey,
-                ProviderEmail = googleIdentity.Email,
-                LinkedAt = DateTime.Now
-            };
-
-            _db.UserLogins.Add(newLogin);
-            await _db.SaveChangesAsync();
-            transaction.Commit();
-
-            return model_Result<bool>.Success(true, "Liên kết tài khoản Google thành công! Từ nay bạn có thể dùng cả 2 cách để đăng nhập.");
         }
 
         // =====================================================================
@@ -406,32 +408,34 @@ namespace itexam_v2.Services.Auth
                 return model_Result<bool>.SessionFail(sessionCheck.VerifyStatus, sessionCheck.Message);
             }
 
-            using var transaction = _db.Database.BeginTransaction();
-            var user = await _deviceGuard.LockCurrentUserAsync(sessionCheck.Data);
-            if (user == null)
+            using (var transaction = _db.Database.BeginTransaction())
             {
-                return model_Result<bool>.Fail("Phiên đăng nhập không còn hiệu lực.");
+                var user = await _deviceGuard.LockCurrentUserAsync(sessionCheck.Data);
+                if (user == null)
+                {
+                    return model_Result<bool>.Fail("Phiên đăng nhập không còn hiệu lực.");
+                }
+
+                if (!string.IsNullOrWhiteSpace(user.PasswordHash))
+                {
+                    return model_Result<bool>.Fail("Tài khoản đã có mật khẩu ITExam. Vui lòng dùng mục Đổi mật khẩu.");
+                }
+
+                user.PasswordHash = PasswordHasherHelper.HashPassword(model.NewPassword);
+                user.SecurityStamp = Guid.NewGuid().ToString("N");
+                user.ActiveSessionStamp = user.SecurityStamp;
+                user.UpdatedAt = DateTime.Now;
+
+                await _db.SaveChangesAsync();
+                transaction.Commit();
+
+                // Cập nhật lại SecurityStamp mới vào Session hiện tại để không làm văng người dùng
+                var updatedSession = sessionCheck.Data;
+                updatedSession.SecurityStamp = user.SecurityStamp;
+                _sessionHelper.SetSession(updatedSession);
+
+                return model_Result<bool>.Success(true, "Thiết lập mật khẩu thành công! Bạn có thể đăng nhập bằng Tên đăng nhập/Email và mật khẩu này.");
             }
-
-            if (!string.IsNullOrWhiteSpace(user.PasswordHash))
-            {
-                return model_Result<bool>.Fail("Tài khoản đã có mật khẩu ITExam. Vui lòng dùng mục Đổi mật khẩu.");
-            }
-
-            user.PasswordHash = PasswordHasherHelper.HashPassword(model.NewPassword);
-            user.SecurityStamp = Guid.NewGuid().ToString("N");
-            user.ActiveSessionStamp = user.SecurityStamp;
-            user.UpdatedAt = DateTime.Now;
-
-            await _db.SaveChangesAsync();
-            transaction.Commit();
-
-            // Cập nhật lại SecurityStamp mới vào Session hiện tại để không làm văng người dùng
-            var updatedSession = sessionCheck.Data;
-            updatedSession.SecurityStamp = user.SecurityStamp;
-            _sessionHelper.SetSession(updatedSession);
-
-            return model_Result<bool>.Success(true, "Thiết lập mật khẩu thành công! Bạn có thể đăng nhập bằng Tên đăng nhập/Email và mật khẩu này.");
         }
 
         public async Task<model_Result<bool>> ChangeLocalPasswordAsync(ChangePasswordViewModel model)
@@ -457,28 +461,30 @@ namespace itexam_v2.Services.Auth
                 return model_Result<bool>.SessionFail(sessionCheck.VerifyStatus, sessionCheck.Message);
             }
 
-            using var transaction = _db.Database.BeginTransaction();
-            var user = await _deviceGuard.LockCurrentUserAsync(sessionCheck.Data);
-            if (user == null)
+            using (var transaction = _db.Database.BeginTransaction())
             {
-                return model_Result<bool>.Fail("Phiên đăng nhập không còn hiệu lực.");
+                var user = await _deviceGuard.LockCurrentUserAsync(sessionCheck.Data);
+                if (user == null)
+                {
+                    return model_Result<bool>.Fail("Phiên đăng nhập không còn hiệu lực.");
+                }
+
+                var ruleResult = StudentProfileRules.ApplyLocalPasswordChange(user, model.CurrentPassword, model.NewPassword, model.ConfirmPassword);
+                if (!ruleResult.IsSuccess)
+                {
+                    return ruleResult;
+                }
+
+                user.ActiveSessionStamp = user.SecurityStamp;
+                await _db.SaveChangesAsync();
+                transaction.Commit();
+
+                var updatedSession = sessionCheck.Data;
+                updatedSession.SecurityStamp = user.SecurityStamp;
+                _sessionHelper.SetSession(updatedSession);
+
+                return model_Result<bool>.Success(true, "Đổi mật khẩu thành công.");
             }
-
-            var ruleResult = StudentProfileRules.ApplyLocalPasswordChange(user, model.CurrentPassword, model.NewPassword, model.ConfirmPassword);
-            if (!ruleResult.IsSuccess)
-            {
-                return ruleResult;
-            }
-
-            user.ActiveSessionStamp = user.SecurityStamp;
-            await _db.SaveChangesAsync();
-            transaction.Commit();
-
-            var updatedSession = sessionCheck.Data;
-            updatedSession.SecurityStamp = user.SecurityStamp;
-            _sessionHelper.SetSession(updatedSession);
-
-            return model_Result<bool>.Success(true, "Đổi mật khẩu thành công.");
         }
 
         // =====================================================================
@@ -502,27 +508,29 @@ namespace itexam_v2.Services.Auth
                 return model_Result<UserSessionModel>.Fail("Trường học hoặc Lớp học đã chọn không tồn tại.");
             }
 
-            using var transaction = _db.Database.BeginTransaction();
-            var user = await _deviceGuard.LockCurrentUserAsync(sessionCheck.Data);
-            if (user == null)
+            using (var transaction = _db.Database.BeginTransaction())
             {
-                return model_Result<UserSessionModel>.Fail("Không tìm thấy tài khoản.");
+                var user = await _deviceGuard.LockCurrentUserAsync(sessionCheck.Data);
+                if (user == null)
+                {
+                    return model_Result<UserSessionModel>.Fail("Không tìm thấy tài khoản.");
+                }
+
+                user.FullName = model.FullName.Trim();
+                user.SchoolId = targetClass.SchoolId;
+                user.ClassId = targetClass.Id;
+                user.UpdatedAt = DateTime.Now;
+
+                await _db.SaveChangesAsync();
+                transaction.Commit();
+
+                user.School = targetClass.School;
+                user.SchoolClass = targetClass;
+
+                var updatedSession = BuildAndStoreSession(user, sessionCheck.Data.AuthProvider,
+                    sessionCheck.Data.VerifiedGoogleSubject, sessionCheck.Data.VerifiedGoogleEmail);
+                return model_Result<UserSessionModel>.Success(updatedSession, "Hoàn tất thông tin Trường và Lớp học thành công.");
             }
-
-            user.FullName = model.FullName.Trim();
-            user.SchoolId = targetClass.SchoolId;
-            user.ClassId = targetClass.Id;
-            user.UpdatedAt = DateTime.Now;
-
-            await _db.SaveChangesAsync();
-            transaction.Commit();
-
-            user.School = targetClass.School;
-            user.SchoolClass = targetClass;
-
-            var updatedSession = BuildAndStoreSession(user, sessionCheck.Data.AuthProvider,
-                sessionCheck.Data.VerifiedGoogleSubject, sessionCheck.Data.VerifiedGoogleEmail);
-            return model_Result<UserSessionModel>.Success(updatedSession, "Hoàn tất thông tin Trường và Lớp học thành công.");
         }
 
         public async Task SignOutAsync()
