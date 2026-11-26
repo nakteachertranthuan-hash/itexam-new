@@ -183,8 +183,8 @@ namespace itexam_v2.Services.Questions
                 {
                     if (current != null) blocks.Add(current);
                     questionIndex++;
-                    if (questionIndex > MaxQuestions)
-                        return model_Result<List<QuestionWordImportItem>>.Fail("Mỗi tệp chỉ được nhập tối đa " + MaxQuestions + " câu hỏi.");
+                    if (questionIndex > MaxQuestions || items.Count + questionIndex > MaxQuestions)
+                        return model_Result<List<QuestionWordImportItem>>.Fail("Mỗi tệp chỉ được nhập tối đa " + MaxQuestions + " mục/câu hỏi.");
 
                     current = new QuestionBlock
                     {
@@ -199,6 +199,10 @@ namespace itexam_v2.Services.Questions
 
                 if (current == null)
                 {
+                    if (items.Count >= MaxQuestions)
+                        return model_Result<List<QuestionWordImportItem>>.Fail(
+                            "Tệp Word có quá nhiều dòng nội dung trước thẻ câu hỏi đầu tiên (tối đa " + MaxQuestions + " mục xem trước). Vui lòng đặt thẻ {Q1}–{Q5} hoặc {Q8} ngay đầu mỗi câu hỏi.");
+
                     items.Add(new QuestionWordImportItem
                     {
                         QuestionIndex = 0,

@@ -361,6 +361,22 @@ namespace itexam_v2.Tests
             Assert.That(method.GetCustomAttributes(typeof(ValidateAntiForgeryTokenAttribute), false).Length, Is.EqualTo(1));
         }
 
+        [Test]
+        public void RejectsExcessiveOrphanLinesBeforeFirstQuestionTag()
+        {
+            byte[] doc = BuildDocx(body =>
+            {
+                for (int i = 0; i < QuestionWordImport.MaxQuestions + 5; i++)
+                {
+                    AddPara(body, "Dòng nội dung tự do số " + i);
+                }
+            });
+
+            var res = QuestionWordImport.Parse(new MemoryStream(doc), QuestionDifficulty.Medium, QuestionScoringRule.AllOrNothing);
+            Assert.That(res.IsSuccess, Is.False);
+            Assert.That(res.Message, Does.Contain(QuestionWordImport.MaxQuestions.ToString()));
+        }
+
         private static byte[] BuildDocx(Action<Body> build)
         {
             using (var ms = new MemoryStream())
