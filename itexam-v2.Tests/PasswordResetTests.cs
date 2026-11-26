@@ -286,6 +286,16 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void FlowBinding_RejectsStaleTabForDifferentAccountOrToken()
+        {
+            string tab1Binding = PasswordResetRules.ComputeFlowBinding("token-account-1", 101);
+            Assert.That(PasswordResetRules.IsFlowBindingValid("token-account-1", 101, tab1Binding), Is.True);
+            Assert.That(PasswordResetRules.IsFlowBindingValid("token-account-2", 202, tab1Binding), Is.False);
+            Assert.That(PasswordResetRules.IsFlowBindingValid("token-account-1", 202, tab1Binding), Is.False);
+            Assert.That(PasswordResetRules.IsFlowBindingValid("token-account-1", 101, null), Is.False);
+        }
+
+        [Test]
         public void ApplyPasswordReset_UpdatesPasswordHashRotatesSecurityStampAndConsumesToken()
         {
             var now = new DateTime(2026, 11, 26, 12, 5, 0, DateTimeKind.Utc);

@@ -503,7 +503,8 @@ namespace itexam_v2.Controllers
             return View(new ResetPasswordViewModel
             {
                 Username = sessionCheck.Data.Username,
-                VerifiedEmail = sessionCheck.Data.VerifiedEmail
+                VerifiedEmail = sessionCheck.Data.VerifiedEmail,
+                FlowBinding = PasswordResetRules.ComputeFlowBinding(resetToken, sessionCheck.Data.UserId)
             });
         }
 
@@ -525,8 +526,15 @@ namespace itexam_v2.Controllers
                 return RedirectToAction("ForgotPassword");
             }
 
+            if (!PasswordResetRules.IsFlowBindingValid(resetToken, sessionCheck.Data.UserId, model.FlowBinding))
+            {
+                TempData["ResetError"] = "Phiên đặt lại mật khẩu trên tab này đã thay đổi do xác minh tài khoản khác. Vui lòng thực hiện lại.";
+                return RedirectToAction("ForgotPassword");
+            }
+
             model.Username = sessionCheck.Data.Username;
             model.VerifiedEmail = sessionCheck.Data.VerifiedEmail;
+            model.FlowBinding = PasswordResetRules.ComputeFlowBinding(resetToken, sessionCheck.Data.UserId);
 
             if (!ModelState.IsValid)
             {

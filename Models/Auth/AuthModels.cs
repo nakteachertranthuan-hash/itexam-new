@@ -206,6 +206,7 @@ namespace itexam_v2.Models.Auth
     {
         public string Username { get; set; }
         public string VerifiedEmail { get; set; }
+        public string FlowBinding { get; set; }
 
         [System.Web.Mvc.AllowHtml]
         [Required(ErrorMessage = "Vui lòng nhập mật khẩu mới.")]

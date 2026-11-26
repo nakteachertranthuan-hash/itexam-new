@@ -86,6 +86,20 @@ namespace itexam_v2.Services.Auth
             return GoogleWorkspaceEmailService.ToBase64Url(bytes);
         }
 
+        public static string ComputeFlowBinding(string resetSessionToken, int userId)
+        {
+            return ComputeSha256Hex((resetSessionToken ?? string.Empty) + "|" + userId);
+        }
+
+        public static bool IsFlowBindingValid(string resetSessionToken, int userId, string submittedBinding)
+        {
+            if (string.IsNullOrWhiteSpace(resetSessionToken) || string.IsNullOrWhiteSpace(submittedBinding))
+            {
+                return false;
+            }
+            return FixedTimeEquals(ComputeFlowBinding(resetSessionToken, userId), submittedBinding.Trim());
+        }
+
         public static string ComputeSha256Hex(string input)
         {
             using (var sha = SHA256.Create())
