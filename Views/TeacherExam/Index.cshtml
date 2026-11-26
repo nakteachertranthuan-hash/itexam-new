@@ -839,6 +839,7 @@
 
                 // Tách các từ gây nhiễu (các từ nằm trong wordBank nhưng không nằm trong filledBlanks)
                 let distractorsText = '';
+                let usePipeSeparator = false;
                 if (prefillOptions && Array.isArray(prefillOptions.wordBank)) {
                     const correctWordsLower = new Set(
                         Object.values(filledBlanks).map(function (w) { return String(w).trim().toLowerCase(); })
@@ -846,13 +847,17 @@
                     const distractors = prefillOptions.wordBank.filter(function (w) {
                         return !correctWordsLower.has(String(w).trim().toLowerCase());
                     });
-                    distractorsText = distractors.join(', ');
+                    usePipeSeparator = distractors.some(function (w) { return String(w).indexOf(',') !== -1; });
+                    distractorsText = distractors.join(usePipeSeparator ? ' | ' : ', ');
                 }
 
                 const $distWrap = $('<div class="mt-2"></div>');
-                $distWrap.append('<label class="small fw-bold">Các từ gây nhiễu thêm vào ngân hàng kéo thả (cách nhau bằng dấu phẩy):</label>');
-                const $distInput = $('<input type="text" id="fib-distractors" class="form-control form-control-sm" placeholder="Ví dụ: Microsoft, Apple, Paint" />')
+                $distWrap.append('<label class="small fw-bold">Các từ gây nhiễu thêm vào ngân hàng kéo thả (cách nhau bằng dấu <code>|</code> hoặc dấu phẩy):</label>');
+                const $distInput = $('<input type="text" id="fib-distractors" class="form-control form-control-sm" placeholder="Ví dụ: Microsoft | Apple | Paint" />')
                     .val(distractorsText);
+                if (usePipeSeparator) {
+                    $distInput.attr('data-sep', '|');
+                }
                 $distWrap.append($distInput);
                 $box.append($distWrap);
             }
@@ -1056,9 +1061,11 @@
                     }
                 });
 
-                const distractorsRaw = ($('#fib-distractors').val() || '').trim();
+                const $fibDistInput = $('#fib-distractors');
+                const distractorsRaw = ($fibDistInput.val() || '').trim();
                 if (distractorsRaw) {
-                    distractorsRaw.split(',').forEach(function (w) {
+                    const sep = (distractorsRaw.indexOf('|') !== -1 || $fibDistInput.attr('data-sep') === '|') ? '|' : ',';
+                    distractorsRaw.split(sep).forEach(function (w) {
                         if (w.trim()) wordBank.push(w.trim());
                     });
                 }
