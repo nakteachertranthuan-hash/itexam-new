@@ -266,7 +266,7 @@
                 const $tbody = $table.find('tbody');
                 (optionsData.statements || []).forEach(function (st) {
                     const $tr = $('<tr></tr>');
-                    $tr.append($('<td></td>').text(st.text));
+                    $tr.append($('<td></td>').text(st.content || st.text || ''));
                     const $rTrue = $('<input type="radio" class="form-check-input">').attr({ name: 'wp_tf_' + qId + '_' + st.id, value: 'true' });
                     const $rFalse = $('<input type="radio" class="form-check-input">').attr({ name: 'wp_tf_' + qId + '_' + st.id, value: 'false' });
                     const onChange = function () {
@@ -288,9 +288,8 @@
                 } else {
                     $stem.html($stem.data('original-html'));
                 }
-                const html = $stem.html().replace(/\[blank_(\d+)\]/g, function (_, num) {
-                    const key = 'blank_' + num;
-                    return '<span class="blank-dropzone" data-qid="' + qId + '" data-blank="' + key + '">[ Chỗ trống ' + num + ' ]</span>';
+                const html = $stem.html().replace(/\{\{(\d+)\}\}/g, function (_, num) {
+                    return '<span class="blank-dropzone" data-qid="' + qId + '" data-blank="' + num + '">[ Chỗ trống ' + num + ' ]</span>';
                 });
                 $stem.html(html);
 
@@ -307,7 +306,7 @@
                 });
                 $stem.off('click.wpblank').on('click.wpblank', '.blank-dropzone', function () {
                     const $dz = $(this);
-                    const bKey = $dz.data('blank');
+                    const bKey = String($dz.data('blank'));
                     if (selectedWord) {
                         filled[bKey] = selectedWord;
                         $dz.text(selectedWord).addClass('filled');
@@ -315,21 +314,21 @@
                         $('.word-chip').removeClass('selected-chip');
                     } else if (filled[bKey]) {
                         delete filled[bKey];
-                        $dz.text('[ Chỗ trống ]').removeClass('filled');
+                        $dz.text('[ Chỗ trống ' + bKey + ' ]').removeClass('filled');
                     }
                     answersMap[qId] = JSON.stringify({ filledBlanks: filled });
                 });
                 $container.append($bank);
             } else if (qType === QuestionType.Matching) {
                 const pairs = {};
-                const rightItems = optionsData.rightItems || [];
-                (optionsData.leftItems || []).forEach(function (left) {
+                const rightItems = optionsData.rightColumn || [];
+                (optionsData.leftColumn || []).forEach(function (left) {
                     const $row = $('<div class="row g-2 align-items-center mb-2"></div>');
-                    $row.append($('<div class="col-md-6 fw-medium"></div>').text(left.text));
+                    $row.append($('<div class="col-md-6 fw-medium"></div>').text(left.content || left.text || ''));
                     const $sel = $('<select class="form-select form-select-sm"></select>');
                     $sel.append('<option value="">-- Chọn mục tương ứng --</option>');
                     rightItems.forEach(function (right) {
-                        $sel.append($('<option></option>').val(right.id).text(right.text));
+                        $sel.append($('<option></option>').val(right.id).text(right.content || right.text || ''));
                     });
                     $sel.on('change', function () {
                         const v = $(this).val();
@@ -350,7 +349,7 @@
                     $list.empty();
                     items.forEach(function (item, idx) {
                         const $li = $('<li class="list-group-item d-flex justify-content-between align-items-center gap-2"></li>');
-                        $li.append($('<span></span>').text((idx + 1) + '. ' + item.text));
+                        $li.append($('<span></span>').text((idx + 1) + '. ' + (item.content || item.text || '')));
                         const $btns = $('<div class="btn-group btn-group-sm"></div>');
                         const $up = $('<button type="button" class="btn btn-outline-secondary">↑</button>').prop('disabled', idx === 0);
                         const $down = $('<button type="button" class="btn btn-outline-secondary">↓</button>').prop('disabled', idx === items.length - 1);
