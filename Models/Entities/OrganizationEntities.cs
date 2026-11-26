@@ -115,6 +115,11 @@ namespace itexam_v2.Models.Entities
         /// </summary>
         public string ActivationCodeHash { get; set; }
 
+        /// <summary>
+        /// Object key ảnh đại diện trên Cloudflare R2 (chỉ lưu mã tệp, không lưu URL trực tiếp).
+        /// </summary>
+        public string AvatarKey { get; set; }
+
         public bool IsActive { get; set; } = true;
         public DateTime CreatedAt { get; set; } = DateTime.Now;
         public DateTime? UpdatedAt { get; set; }

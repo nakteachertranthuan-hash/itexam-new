@@ -23,6 +23,7 @@ namespace itexam_v2.Services.Auth
         Task<model_Result<UserSessionModel>> SignInOrProvisionGoogleAsync(string googleIdToken);
         Task<model_Result<bool>> LinkGoogleToCurrentAccountAsync(string googleIdToken);
         Task<model_Result<bool>> SetLocalPasswordAsync(SetLocalPasswordViewModel model);
+        Task<model_Result<bool>> ChangeLocalPasswordAsync(ChangePasswordViewModel model);
         Task<model_Result<UserSessionModel>> CompleteStudentProfileAsync(CompleteProfileViewModel model);
         Task<model_Result<bool>> ActivateImportedAccountAsync(ActivateAccountViewModel model);
         void SignOut();
@@ -382,6 +383,16 @@ namespace itexam_v2.Services.Auth
 
         public async Task<model_Result<bool>> SetLocalPasswordAsync(SetLocalPasswordViewModel model)
         {
+            if (model == null || string.IsNullOrWhiteSpace(model.NewPassword) || model.NewPassword.Length < 6)
+            {
+                return model_Result<bool>.Fail("Mật khẩu mới phải có ít nhất 6 ký tự.");
+            }
+
+            if (!string.Equals(model.NewPassword, model.ConfirmPassword, StringComparison.Ordinal))
+            {
+                return model_Result<bool>.Fail("Mật khẩu xác nhận không khớp.");
+            }
+
             var sessionCheck = await _verificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: false);
             if (!sessionCheck.IsSuccess)
             {
@@ -392,6 +403,11 @@ namespace itexam_v2.Services.Auth
             if (user == null)
             {
                 return model_Result<bool>.Fail("Không tìm thấy thông tin người dùng.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(user.PasswordHash))
+            {
+                return model_Result<bool>.Fail("Tài khoản đã có mật khẩu ITExam. Vui lòng dùng mục Đổi mật khẩu.");
             }
 
             user.PasswordHash = PasswordHasherHelper.HashPassword(model.NewPassword);
@@ -406,6 +422,50 @@ namespace itexam_v2.Services.Auth
             _sessionHelper.SetSession(updatedSession);
 
             return model_Result<bool>.Success(true, "Thiết lập mật khẩu thành công! Bạn có thể đăng nhập bằng Tên đăng nhập/Email và mật khẩu này.");
+        }
+
+        public async Task<model_Result<bool>> ChangeLocalPasswordAsync(ChangePasswordViewModel model)
+        {
+            if (model == null || string.IsNullOrWhiteSpace(model.CurrentPassword))
+            {
+                return model_Result<bool>.Fail("Vui lòng nhập mật khẩu hiện tại.");
+            }
+
+            if (string.IsNullOrWhiteSpace(model.NewPassword) || model.NewPassword.Length < 6)
+            {
+                return model_Result<bool>.Fail("Mật khẩu mới phải có ít nhất 6 ký tự.");
+            }
+
+            if (!string.Equals(model.NewPassword, model.ConfirmPassword, StringComparison.Ordinal))
+            {
+                return model_Result<bool>.Fail("Mật khẩu xác nhận không khớp.");
+            }
+
+            var sessionCheck = await _verificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: false);
+            if (!sessionCheck.IsSuccess)
+            {
+                return model_Result<bool>.SessionFail(sessionCheck.VerifyStatus, sessionCheck.Message);
+            }
+
+            var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == sessionCheck.Data.UserId);
+            if (user == null)
+            {
+                return model_Result<bool>.Fail("Không tìm thấy thông tin người dùng.");
+            }
+
+            var ruleResult = StudentProfileRules.ApplyLocalPasswordChange(user, model.CurrentPassword, model.NewPassword, model.ConfirmPassword);
+            if (!ruleResult.IsSuccess)
+            {
+                return ruleResult;
+            }
+
+            await _db.SaveChangesAsync();
+
+            var updatedSession = sessionCheck.Data;
+            updatedSession.SecurityStamp = user.SecurityStamp;
+            _sessionHelper.SetSession(updatedSession);
+
+            return model_Result<bool>.Success(true, "Đổi mật khẩu thành công.");
         }
 
         // =====================================================================
@@ -483,6 +543,7 @@ namespace itexam_v2.Services.Auth
                 VerifiedGoogleSubject = verifiedGoogleSubject,
                 VerifiedGoogleEmail = verifiedGoogleEmail,
                 SecurityStamp = user.SecurityStamp,
+                AvatarKey = user.AvatarKey,
                 IsProfileCompleted = profileCompleted,
                 LastVerifiedAt = DateTime.Now
             };

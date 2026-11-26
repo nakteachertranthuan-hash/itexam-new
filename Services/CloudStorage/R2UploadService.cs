@@ -12,11 +12,18 @@ using itexam_v2.Helpers;
 
 namespace itexam_v2.Services
 {
+    public interface IR2StorageService
+    {
+        Task<string> UploadBytesAsync(byte[] content, string contentType, string extension, string parentFolder = "avatars", string fileLabel = "avatar");
+        Task<R2UploadService.FileDownloadResult> DownloadFileFromR2WithMetadata(string fileName);
+        Task DeleteFilesAsync(List<string> keys);
+    }
+
     /// <summary>
     /// Service quản lý tương tác với Cloudflare R2.
     /// Thiết kế Singleton đảm bảo chỉ có 1 bộ credentials và config được khởi tạo.
     /// </summary>
-    public class R2UploadService
+    public class R2UploadService : IR2StorageService
     {
         // Singleton pattern với Lazy để đảm bảo thread-safe
         private static readonly Lazy<R2UploadService> _instance =
@@ -114,7 +121,12 @@ namespace itexam_v2.Services
                 {
                     using (var newStream = new MemoryStream())
                     {
+                        if (file.InputStream.CanSeek)
+                        {
+                            file.InputStream.Position = 0;
+                        }
                         file.InputStream.CopyTo(newStream);
+                        newStream.Position = 0;
                         var uploadRequest = new PutObjectRequest
                         {
                             BucketName = _bucketName,
@@ -123,7 +135,7 @@ namespace itexam_v2.Services
                             ContentType = file.ContentType,
                             DisablePayloadSigning = true
                         };
-                        string metaFileName = userName;
+                        string metaFileName = SanitizeAsciiMetadata(userName);
                         uploadRequest.Metadata["original-filename"] = Path.GetFileName(metaFileName + Path.GetExtension(file.FileName));
                         uploadRequest.Metadata["upload-date"] = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss");
 
@@ -151,6 +163,79 @@ namespace itexam_v2.Services
         }
 
         /// <summary>
+        /// Upload mảng byte đã được xác thực và xử lý lên Cloudflare R2, trả về object key.
+        /// </summary>
+        public async Task<string> UploadBytesAsync(
+            byte[] content,
+            string contentType,
+            string extension,
+            string parentFolder = "avatars",
+            string fileLabel = "avatar")
+        {
+            if (content == null || content.Length == 0)
+            {
+                throw new ArgumentException("Nội dung tệp không được để trống.", nameof(content));
+            }
+
+            string cleanFolder = (parentFolder ?? "avatars").Trim().Trim('/');
+            string cleanExtension = string.IsNullOrWhiteSpace(extension) ? ".jpg" : extension.Trim().ToLowerInvariant();
+            if (!cleanExtension.StartsWith("."))
+            {
+                cleanExtension = "." + cleanExtension;
+            }
+
+            string objectKey = $"{cleanFolder}/{Guid.NewGuid():N}{cleanExtension}";
+            string safeLabel = SanitizeAsciiMetadata(fileLabel);
+
+            var credentials = new BasicAWSCredentials(_accessKey, _secretKey);
+            using (var client = new AmazonS3Client(credentials, GetS3Config()))
+            using (var stream = new MemoryStream(content, writable: false))
+            {
+                var uploadRequest = new PutObjectRequest
+                {
+                    BucketName = _bucketName,
+                    Key = objectKey,
+                    InputStream = stream,
+                    ContentType = string.IsNullOrWhiteSpace(contentType) ? "application/octet-stream" : contentType,
+                    DisablePayloadSigning = true
+                };
+                uploadRequest.Metadata["original-filename"] = safeLabel + cleanExtension;
+                uploadRequest.Metadata["upload-date"] = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss");
+
+                PutObjectResponse response = await client.PutObjectAsync(uploadRequest);
+                if (response.HttpStatusCode == System.Net.HttpStatusCode.OK)
+                {
+                    return objectKey;
+                }
+
+                throw new Exception($"Upload thất bại: {response.HttpStatusCode}");
+            }
+        }
+
+        private static string SanitizeAsciiMetadata(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return "file";
+            }
+
+            var chars = new char[value.Length];
+            int length = 0;
+            foreach (char ch in value)
+            {
+                if ((ch >= 'a' && ch <= 'z') ||
+                    (ch >= 'A' && ch <= 'Z') ||
+                    (ch >= '0' && ch <= '9') ||
+                    ch == '-' || ch == '_')
+                {
+                    chars[length++] = ch;
+                }
+            }
+
+            return length > 0 ? new string(chars, 0, length) : "file";
+        }
+
+        /// <summary>
         /// Xóa hàng loạt file giúp tiết kiệm lượt Class A (Miễn phí 1 triệu lượt/tháng).
         /// </summary>
         public async Task DeleteFilesAsync(List<string> keys)
@@ -165,7 +250,12 @@ namespace itexam_v2.Services
                     BucketName = _bucketName,
                     Objects = new List<KeyVersion>()
                 };
-                foreach (var k in keys) request.Objects.Add(new KeyVersion { Key = k });
+                foreach (var k in keys)
+                {
+                    request.Objects.Add(new KeyVersion { Key = k });
+                    MemoryCache.Default.Remove($"SignedUrl_{k}");
+                    MemoryCache.Default.Remove($"AvatarBytes_{k}");
+                }
                 await client.DeleteObjectsAsync(request);
             }
         }

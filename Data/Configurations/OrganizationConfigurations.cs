@@ -51,6 +51,7 @@ namespace itexam_v2.Data.Configurations
             Property(x => x.Email).IsRequired().HasMaxLength(150);
             Property(x => x.SecurityStamp).IsRequired().HasMaxLength(64).IsUnicode(false);
             Property(x => x.ActivationCodeHash).HasMaxLength(200).IsUnicode(false);
+            Property(x => x.AvatarKey).IsOptional().HasMaxLength(255).IsUnicode(false);
 
             HasIndex(x => x.Username).IsUnique();
             HasIndex(x => x.Email).IsUnique();

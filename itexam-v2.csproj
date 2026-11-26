@@ -283,6 +283,10 @@
     <Compile Include="Migrations\202611260230000_AddLessonLearningPathAndQuiz.Designer.cs">
       <DependentUpon>202611260230000_AddLessonLearningPathAndQuiz.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202611260430000_AddUserAvatarKey.cs" />
+    <Compile Include="Migrations\202611260430000_AddUserAvatarKey.Designer.cs">
+      <DependentUpon>202611260430000_AddUserAvatarKey.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\Configuration.cs" />
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
@@ -310,6 +314,8 @@
     <Compile Include="Services\Auth\AccountOrchestratorService.cs" />
     <Compile Include="Services\Auth\AuthProviders.cs" />
     <Compile Include="Services\Auth\AuthVerificationService.cs" />
+    <Compile Include="Services\Auth\StudentProfileService.cs" />
+    <Compile Include="Services\CloudStorage\AvatarImageProcessor.cs" />
     <Compile Include="Services\CloudStorage\GoogleDriveStorageProvider.cs" />
     <Compile Include="Services\CloudStorage\ICloudStorageProvider.cs" />
     <Compile Include="Services\CloudStorage\R2UploadService.cs" />
@@ -558,6 +564,7 @@
     <Content Include="Views\Account\Activate.cshtml" />
     <Content Include="Views\Account\Login.cshtml" />
     <Content Include="Views\Account\CompleteProfile.cshtml" />
+    <Content Include="Views\Account\Profile.cshtml" />
     <Content Include="Views\Exam\TakeExam.cshtml" />
     <Content Include="Views\Practice\Index.cshtml" />
     <Content Include="Views\Practice\Workspace.cshtml" />
@@ -639,6 +646,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611260230000_AddLessonLearningPathAndQuiz.resx">
       <DependentUpon>202611260230000_AddLessonLearningPathAndQuiz.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611260430000_AddUserAvatarKey.resx">
+      <DependentUpon>202611260430000_AddUserAvatarKey.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

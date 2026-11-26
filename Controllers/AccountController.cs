@@ -1,6 +1,8 @@
 ﻿using System.Data.Entity;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Web;
 using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -9,6 +11,7 @@ using itexam_v2.Filters;
 using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Auth;
 using itexam_v2.Services.Auth;
+using itexam_v2.Services.CloudStorage;
 
 namespace itexam_v2.Controllers
 {
@@ -20,6 +23,7 @@ namespace itexam_v2.Controllers
         private readonly ItExamDbContext _db;
         private readonly ISessionHelper _sessionHelper;
         private readonly IAccountOrchestratorService _accountService;
+        private readonly IStudentProfileService _profileService;
 
         public AccountController()
         {
@@ -28,6 +32,7 @@ namespace itexam_v2.Controllers
             var providerFactory = new AuthProviderFactory();
             var verificationService = new AuthVerificationService(_db, _sessionHelper);
             _accountService = new AccountOrchestratorService(_db, _sessionHelper, providerFactory, verificationService);
+            _profileService = new StudentProfileService(_db, _sessionHelper, verificationService);
         }
 
         [HttpGet]
@@ -273,6 +278,120 @@ namespace itexam_v2.Controllers
 
             return Json(model_Result<object>.Success(classes), JsonRequestBehavior.AllowGet);
         }
+        /// <summary>
+        /// Trang Hồ sơ cá nhân của Học sinh (chỉ học sinh truy cập).
+        /// </summary>
+        [HttpGet]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        public new async Task<ActionResult> Profile()
+        {
+            var result = await _profileService.GetProfileAsync();
+            if (!result.IsSuccess)
+            {
+                return RedirectToAction("Login", "Account");
+            }
+
+            return View(result.Data);
+        }
+
+        /// <summary>
+        /// Trả ảnh đại diện riêng tư của chính học sinh đang đăng nhập (kiểm tra quyền chủ sở hữu mỗi lần xem, không lộ URL R2).
+        /// </summary>
+        [HttpGet]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true, RequireCompletedProfile = false)]
+        public async Task<ActionResult> MyAvatar(string v = null)
+        {
+            Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            Response.Cache.SetNoStore();
+            Response.AppendHeader("X-Content-Type-Options", "nosniff");
+
+            var result = await _profileService.GetMyAvatarAsync(v);
+            if (!result.IsSuccess || result.Data == null)
+            {
+                return HttpNotFound();
+            }
+
+            return File(result.Data.Content, result.Data.ContentType);
+        }
+
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> UploadAvatar(HttpPostedFileBase avatar)
+        {
+            if (avatar == null || avatar.ContentLength <= 0 || avatar.ContentLength > AvatarImageProcessor.MaxAvatarBytes)
+            {
+                return Json(model_Result<object>.Fail("Vui lòng chọn tệp ảnh JPG hoặc PNG (tối đa 2 MB)."));
+            }
+
+            byte[] content;
+            using (var buffer = new MemoryStream())
+            {
+                await avatar.InputStream.CopyToAsync(buffer);
+                content = buffer.ToArray();
+            }
+
+            var result = await _profileService.UploadAvatarAsync(content);
+            if (!result.IsSuccess)
+            {
+                return Json(model_Result<object>.Fail(result.Message));
+            }
+
+            string avatarUrl = Url.Action("MyAvatar", "Account", new { v = result.Data });
+            return Json(model_Result<object>.Success(new
+            {
+                avatarUrl,
+                avatarVersion = result.Data
+            }, result.Message));
+        }
+
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> RemoveAvatar()
+        {
+            var result = await _profileService.RemoveAvatarAsync();
+            return Json(result);
+        }
+
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ChangePassword(ChangePasswordViewModel model)
+        {
+            if (!ModelState.IsValid)
+            {
+                string firstError = ModelState.Values
+                    .SelectMany(v => v.Errors)
+                    .Select(e => e.ErrorMessage)
+                    .FirstOrDefault(m => !string.IsNullOrWhiteSpace(m))
+                    ?? "Thông tin mật khẩu chưa hợp lệ.";
+                return Json(model_Result<bool>.Fail(firstError));
+            }
+
+            var result = await _accountService.ChangeLocalPasswordAsync(model);
+            return Json(result);
+        }
+
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> SetLocalPassword(SetLocalPasswordViewModel model)
+        {
+            if (!ModelState.IsValid)
+            {
+                string firstError = ModelState.Values
+                    .SelectMany(v => v.Errors)
+                    .Select(e => e.ErrorMessage)
+                    .FirstOrDefault(m => !string.IsNullOrWhiteSpace(m))
+                    ?? "Thông tin mật khẩu chưa hợp lệ.";
+                return Json(model_Result<bool>.Fail(firstError));
+            }
+
+            var result = await _accountService.SetLocalPasswordAsync(model);
+            return Json(result);
+        }
+
         [HttpPost]
         [CustomAuth(UserRole.Admin, UserRole.Teacher, UserRole.Student, RequireCompletedProfile = false)]
         public ActionResult Logout()
