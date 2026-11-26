@@ -188,7 +188,8 @@
                                 Nhập mật khẩu ITExam hiện tại và mật khẩu mới (tối thiểu 6 ký tự). Không sử dụng mật khẩu tài khoản Google.
                             </p>
 
-                            <form id="change-password-form" autocomplete="off">
+                            <form id="change-password-form" method="post" action="@Url.Action("ChangePassword", "Account")" autocomplete="off">
+                                @Html.AntiForgeryToken()
                                 <div class="row g-3">
                                     <div class="col-12">
                                         <label for="cp-current-password" class="form-label small fw-semibold">Mật khẩu hiện tại</label>
@@ -217,7 +218,8 @@
                                 Tài khoản của em được tạo qua Google nên chưa có mật khẩu ITExam. Em có thể đặt mật khẩu nội bộ (tối thiểu 6 ký tự) mà không cần nhập mật khẩu Google.
                             </p>
 
-                            <form id="set-password-form" autocomplete="off">
+                            <form id="set-password-form" method="post" action="@Url.Action("SetLocalPassword", "Account")" autocomplete="off">
+                                @Html.AntiForgeryToken()
                                 <div class="row g-3">
                                     <div class="col-md-6">
                                         <label for="sp-new-password" class="form-label small fw-semibold">Mật khẩu ITExam mới</label>
@@ -479,7 +481,9 @@
                     e.preventDefault();
                     var btn = document.getElementById('btn-change-password');
                     var body = new URLSearchParams(new FormData(changeForm));
-                    body.append('__RequestVerificationToken', getAntiForgeryToken());
+                    if (!body.has('__RequestVerificationToken')) {
+                        body.append('__RequestVerificationToken', getAntiForgeryToken());
+                    }
 
                     btn.disabled = true;
                     fetch('@Url.Action("ChangePassword", "Account")', {
@@ -509,7 +513,9 @@
                     e.preventDefault();
                     var btn = document.getElementById('btn-set-password');
                     var body = new URLSearchParams(new FormData(setForm));
-                    body.append('__RequestVerificationToken', getAntiForgeryToken());
+                    if (!body.has('__RequestVerificationToken')) {
+                        body.append('__RequestVerificationToken', getAntiForgeryToken());
+                    }
 
                     btn.disabled = true;
                     fetch('@Url.Action("SetLocalPassword", "Account")', {
