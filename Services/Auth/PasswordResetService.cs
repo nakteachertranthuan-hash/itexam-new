@@ -520,22 +520,75 @@ namespace itexam_v2.Services.Auth
                 return model_Result<bool>.Fail(eval.Message);
             }
 
+            string expectedSecurityStamp = token.User != null ? token.User.SecurityStamp : null;
             var apply = PasswordResetRules.ApplyPasswordReset(token.User, token, newPassword, confirmPassword, utcNow);
             if (!apply.IsSuccess)
             {
                 return apply;
             }
 
-            // Thu hồi toàn bộ token khôi phục khác còn tồn đọng của người dùng này
-            var otherTokens = await _db.PasswordResetTokens
-                .Where(t => t.UserId == token.UserId && t.Id != token.Id && !t.IsRevoked)
-                .ToListAsync();
-            foreach (var other in otherTokens)
+            // Thực hiện ghi nguyên tử trong giao dịch: xác nhận token chưa bị thu hồi/dùng và SecurityStamp chưa thay đổi
+            // để hai phiên đặt lại song song không thể cùng thành công và ghi đè mật khẩu của nhau.
+            using (var transaction = _db.Database.BeginTransaction())
             {
-                other.IsRevoked = true;
+                int claimedTokens = await _db.Database.ExecuteSqlCommandAsync(
+                    @"UPDATE dbo.PasswordResetTokens
+                      SET UsedAtUtc = @p0, IsRevoked = 1
+                      WHERE Id = @p1
+                        AND IsRevoked = 0
+                        AND UsedAtUtc IS NULL
+                        AND VerifiedAtUtc IS NOT NULL
+                        AND ResetSessionExpiresAtUtc >= @p0",
+                    utcNow,
+                    token.Id);
+
+                if (claimedTokens != 1)
+                {
+                    transaction.Rollback();
+                    return model_Result<bool>.Fail("Phiên đặt lại mật khẩu đã được sử dụng hoặc không còn hiệu lực. Vui lòng thực hiện lại.");
+                }
+
+                int updatedUsers;
+                if (expectedSecurityStamp == null)
+                {
+                    updatedUsers = await _db.Database.ExecuteSqlCommandAsync(
+                        @"UPDATE dbo.Users
+                          SET PasswordHash = @p0, SecurityStamp = @p1, UpdatedAt = @p2
+                          WHERE Id = @p3 AND IsActive = 1 AND SecurityStamp IS NULL",
+                        token.User.PasswordHash,
+                        token.User.SecurityStamp,
+                        token.User.UpdatedAt ?? DateTime.Now,
+                        token.UserId);
+                }
+                else
+                {
+                    updatedUsers = await _db.Database.ExecuteSqlCommandAsync(
+                        @"UPDATE dbo.Users
+                          SET PasswordHash = @p0, SecurityStamp = @p1, UpdatedAt = @p2
+                          WHERE Id = @p3 AND IsActive = 1 AND SecurityStamp = @p4",
+                        token.User.PasswordHash,
+                        token.User.SecurityStamp,
+                        token.User.UpdatedAt ?? DateTime.Now,
+                        token.UserId,
+                        expectedSecurityStamp);
+                }
+
+                if (updatedUsers != 1)
+                {
+                    transaction.Rollback();
+                    return model_Result<bool>.Fail("Tài khoản vừa được cập nhật mật khẩu ở phiên khác. Vui lòng thử đăng nhập hoặc yêu cầu mã mới.");
+                }
+
+                await _db.Database.ExecuteSqlCommandAsync(
+                    @"UPDATE dbo.PasswordResetTokens
+                      SET IsRevoked = 1
+                      WHERE UserId = @p0 AND Id <> @p1 AND IsRevoked = 0",
+                    token.UserId,
+                    token.Id);
+
+                transaction.Commit();
             }
 
-            await _db.SaveChangesAsync();
             return model_Result<bool>.Success(true, "Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới ngay bây giờ.");
         }
     }
