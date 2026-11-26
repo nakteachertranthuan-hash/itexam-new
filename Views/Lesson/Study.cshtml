@@ -64,7 +64,15 @@
                 <span>Lộ trình bài học</span>
             </a>
 
-            <div id="lesson-status-badge">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                @if (Model.IsStudentView)
+                {
+                    <a href="#lesson-notes" class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1">
+                        <span class="iconify" data-icon="mdi:note-edit-outline" data-width="16"></span>
+                        <span>Ghi chú (<span id="top-notes-count">0</span>)</span>
+                    </a>
+                }
+                <div id="lesson-status-badge">
                 @if (isCompleted)
                 {
                     <span class="badge bg-success px-3 py-2 d-inline-flex align-items-center gap-1">
@@ -79,6 +87,7 @@
                         <span>Đang học bài này</span>
                     </span>
                 }
+                </div>
             </div>
         </div>
 
@@ -265,6 +274,50 @@
                                 Bạn đang xem trước bài kiểm tra với tư cách Giáo viên. Học sinh sẽ làm và nộp bài trực tiếp tại đây.
                             </div>
                         }
+                    </div>
+                </div>
+            </div>
+        }
+
+        @if (Model.IsStudentView)
+        {
+            <div class="card border-0 shadow-sm mb-4" id="lesson-notes">
+                <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="iconify text-primary" data-icon="mdi:notebook-edit-outline" data-width="22"></span>
+                        <h5 class="mb-0 fw-bold">Ghi chú cá nhân của em</h5>
+                        <span class="badge bg-primary bg-opacity-10 text-primary" id="lesson-notes-badge">0 ghi chú</span>
+                    </div>
+                    <div class="input-group input-group-sm" style="max-width: 280px;">
+                        <input type="text" id="lesson-notes-search" class="form-control" placeholder="Tìm ghi chú trong bài này..." />
+                        <button type="button" id="btn-lesson-notes-search" class="btn btn-outline-secondary">
+                            <span class="iconify" data-icon="mdi:magnify" data-width="16"></span>
+                        </button>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="p-3 bg-light rounded-3 border mb-3" id="lesson-note-editor">
+                        <input type="hidden" id="note-edit-id" value="" />
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="small fw-bold text-secondary" id="note-form-heading">THÊM GHI CHÚ NGẮN MỚI</span>
+                            <button type="button" id="btn-note-cancel-edit" class="btn btn-sm btn-link text-muted p-0 d-none">Hủy chỉnh sửa</button>
+                        </div>
+                        <div class="mb-2">
+                            <input type="text" id="note-title-input" class="form-control form-control-sm" maxlength="200" placeholder="Tiêu đề ngắn (VD: Cú pháp vòng lặp for, Lưu ý hàm SUM...)" />
+                        </div>
+                        <div class="mb-2">
+                            <textarea id="note-content-input" class="form-control form-control-sm" rows="3" maxlength="2000" placeholder="Ghi lại ý chính, công thức, ví dụ hoặc điều cần nhớ..."></textarea>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                            <span class="small text-muted">Ghi chú chỉ hiển thị với riêng em và có thể tìm lại từ trang Lộ trình bài học.</span>
+                            <button type="button" id="btn-note-save" class="btn btn-sm btn-primary fw-semibold px-3">
+                                <span class="iconify me-1" data-icon="mdi:content-save-outline" data-width="16"></span>Lưu ghi chú
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="lesson-notes-list" class="d-flex flex-column gap-2">
+                        <div class="text-muted small text-center py-2">Đang tải ghi chú...</div>
                     </div>
                 </div>
             </div>
@@ -466,6 +519,172 @@
             $('#lesson-quiz-result').addClass('d-none').empty();
             $(this).addClass('d-none');
         });
+
+        @if (Model.IsStudentView)
+        {
+            <text>
+        let cachedLessonNotes = [];
+
+        function escapeNoteHtml(str) {
+            return $('<div>').text(str == null ? '' : String(str)).html();
+        }
+
+        function formatNoteTime(raw) {
+            if (!raw) return '';
+            const m = /\/Date\((\d+)\)\//.exec(String(raw));
+            const dt = m ? new Date(parseInt(m[1], 10)) : new Date(raw);
+            if (isNaN(dt.getTime())) return '';
+            return dt.toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        }
+
+        function resetNoteForm() {
+            $('#note-edit-id').val('');
+            $('#note-title-input').val('');
+            $('#note-content-input').val('');
+            $('#note-form-heading').text('THÊM GHI CHÚ NGẮN MỚI');
+            $('#btn-note-cancel-edit').addClass('d-none');
+            $('#btn-note-save').html('<span class="iconify me-1" data-icon="mdi:content-save-outline" data-width="16"></span>Lưu ghi chú');
+        }
+
+        function loadLessonNotes() {
+            const q = ($('#lesson-notes-search').val() || '').trim();
+            $.ajax({
+                url: '@Url.Action("GetNotes", "Lesson")',
+                type: 'GET',
+                dataType: 'json',
+                data: { lessonId: lessonId, q: q },
+                success: function (res) {
+                    const $list = $('#lesson-notes-list');
+                    if (!res || !res.IsSuccess || !res.Data) {
+                        $list.html('<div class="text-danger small text-center py-2">Không tải được danh sách ghi chú.</div>');
+                        return;
+                    }
+                    const data = res.Data;
+                    cachedLessonNotes = data.Items || [];
+                    const total = data.TotalCount || 0;
+                    $('#top-notes-count').text(total);
+                    $('#lesson-notes-badge').text(total + ' ghi chú');
+
+                    if (cachedLessonNotes.length === 0) {
+                        const emptyMsg = q
+                            ? 'Không tìm thấy ghi chú nào khớp với từ khóa "' + escapeNoteHtml(q) + '".'
+                            : 'Em chưa có ghi chú nào cho bài học này. Hãy thêm ghi chú đầu tiên ở trên!';
+                        $list.html('<div class="text-muted small text-center py-3">' + emptyMsg + '</div>');
+                        return;
+                    }
+
+                    let html = '';
+                    cachedLessonNotes.forEach(function (n) {
+                        html += '<div class="p-3 border rounded-3 bg-white note-card-item" data-note-id="' + n.Id + '">' +
+                            '<div class="d-flex justify-content-between align-items-start gap-2 mb-1">' +
+                                '<div class="fw-bold text-dark">' + escapeNoteHtml(n.Title) + '</div>' +
+                                '<div class="d-flex align-items-center gap-1 flex-shrink-0">' +
+                                    '<button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 btn-note-edit" data-id="' + n.Id + '">Sửa</button>' +
+                                    '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 btn-note-delete" data-id="' + n.Id + '">Xóa</button>' +
+                                '</div>' +
+                            '</div>' +
+                            '<div class="small text-secondary mb-2" style="white-space: pre-wrap;">' + escapeNoteHtml(n.Content) + '</div>' +
+                            '<div class="small text-muted" style="font-size: 0.78rem;">Cập nhật: ' + escapeNoteHtml(formatNoteTime(n.UpdatedAtUtc)) + '</div>' +
+                        '</div>';
+                    });
+                    $list.html(html);
+                },
+                error: function () {
+                    $('#lesson-notes-list').html('<div class="text-danger small text-center py-2">Lỗi kết nối khi tải ghi chú.</div>');
+                }
+            });
+        }
+
+        $('#btn-note-save').on('click', function () {
+            const idVal = $('#note-edit-id').val();
+            const title = ($('#note-title-input').val() || '').trim();
+            const content = ($('#note-content-input').val() || '').trim();
+            if (!title || !content) {
+                Swal.fire({ icon: 'warning', text: 'Vui lòng nhập đầy đủ tiêu đề và nội dung ghi chú.' });
+                return;
+            }
+            const $btn = $(this);
+            $btn.prop('disabled', true);
+            $.ajax({
+                url: '@Url.Action("SaveNote", "Lesson")',
+                type: 'POST',
+                dataType: 'json',
+                data: {
+                    __RequestVerificationToken: getAntiForgeryToken(),
+                    Id: idVal ? parseInt(idVal, 10) : null,
+                    LessonId: lessonId,
+                    Title: title,
+                    Content: content
+                },
+                success: function (res) {
+                    $btn.prop('disabled', false);
+                    if (res && res.IsSuccess) {
+                        resetNoteForm();
+                        loadLessonNotes();
+                    } else {
+                        Swal.fire({ icon: 'warning', text: (res && res.Message) || 'Không thể lưu ghi chú.' });
+                    }
+                },
+                error: function () {
+                    $btn.prop('disabled', false);
+                    Swal.fire({ icon: 'error', text: 'Lỗi kết nối máy chủ khi lưu ghi chú.' });
+                }
+            });
+        });
+
+        $('#btn-note-cancel-edit').on('click', resetNoteForm);
+        $('#btn-lesson-notes-search').on('click', loadLessonNotes);
+        $('#lesson-notes-search').on('keydown', function (e) {
+            if (e.key === 'Enter') { e.preventDefault(); loadLessonNotes(); }
+        });
+
+        $(document).on('click', '.btn-note-edit', function () {
+            const id = parseInt($(this).data('id'), 10);
+            const item = cachedLessonNotes.find(x => x.Id === id);
+            if (!item) return;
+            $('#note-edit-id').val(item.Id);
+            $('#note-title-input').val(item.Title);
+            $('#note-content-input').val(item.Content);
+            $('#note-form-heading').text('CHỈNH SỬA GHI CHÚ');
+            $('#btn-note-cancel-edit').removeClass('d-none');
+            $('#btn-note-save').html('<span class="iconify me-1" data-icon="mdi:content-save-edit-outline" data-width="16"></span>Cập nhật ghi chú');
+            document.getElementById('lesson-note-editor').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+
+        $(document).on('click', '.btn-note-delete', function () {
+            const id = parseInt($(this).data('id'), 10);
+            Swal.fire({
+                icon: 'question',
+                title: 'Xóa ghi chú này?',
+                text: 'Ghi chú đã xóa không thể khôi phục.',
+                showCancelButton: true,
+                confirmButtonText: 'Xóa',
+                cancelButtonText: 'Hủy'
+            }).then(function (r) {
+                if (!r.isConfirmed) return;
+                $.ajax({
+                    url: '@Url.Action("DeleteNote", "Lesson")',
+                    type: 'POST',
+                    dataType: 'json',
+                    data: { __RequestVerificationToken: getAntiForgeryToken(), id: id },
+                    success: function (res) {
+                        if (res && res.IsSuccess) {
+                            if (parseInt($('#note-edit-id').val(), 10) === id) resetNoteForm();
+                            loadLessonNotes();
+                        } else {
+                            Swal.fire({ icon: 'warning', text: (res && res.Message) || 'Không thể xóa ghi chú.' });
+                        }
+                    },
+                    error: function () {
+                        Swal.fire({ icon: 'error', text: 'Lỗi kết nối máy chủ khi xóa ghi chú.' });
+                    }
+                });
+            });
+        });
+
+        loadLessonNotes();
+            </text>
+        }
     })(jQuery);
     </script>
 }

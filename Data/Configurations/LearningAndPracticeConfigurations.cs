@@ -87,6 +87,33 @@ namespace itexam_v2.Data.Configurations
         }
     }
 
+    public class StudentLessonNoteConfiguration : EntityTypeConfiguration<StudentLessonNote>
+    {
+        public StudentLessonNoteConfiguration()
+        {
+            ToTable("StudentLessonNotes");
+            HasKey(x => x.Id);
+
+            Property(x => x.Title).IsRequired().HasMaxLength(200);
+            Property(x => x.Content).IsRequired().HasMaxLength(2000);
+            Property(x => x.CreatedAtUtc).HasColumnType("datetime2");
+            Property(x => x.UpdatedAtUtc).HasColumnType("datetime2");
+
+            HasIndex(x => new { x.StudentId, x.LessonId, x.UpdatedAtUtc });
+            HasIndex(x => new { x.StudentId, x.UpdatedAtUtc });
+
+            HasRequired(x => x.Lesson)
+                .WithMany(l => l.StudentNotes)
+                .HasForeignKey(x => x.LessonId)
+                .WillCascadeOnDelete(true);
+
+            HasRequired(x => x.Student)
+                .WithMany()
+                .HasForeignKey(x => x.StudentId)
+                .WillCascadeOnDelete(false);
+        }
+    }
+
     public class PracticeTopicConfiguration : EntityTypeConfiguration<PracticeTopic>
     {
         public PracticeTopicConfiguration()

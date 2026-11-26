@@ -23,6 +23,7 @@ namespace itexam_v2.Controllers
         private readonly ItExamDbContext _db;
         private readonly ISessionHelper _sessionHelper;
         private readonly ILessonService _lessonService;
+        private readonly IStudentLessonNoteService _noteService;
 
         public LessonController()
         {
@@ -30,6 +31,7 @@ namespace itexam_v2.Controllers
             _sessionHelper = new SessionHelper();
             var authVerifyService = new AuthVerificationService(_db, _sessionHelper);
             _lessonService = new LessonService(_db, authVerifyService);
+            _noteService = new StudentLessonNoteService(_db);
         }
 
         /// <summary>
@@ -138,6 +140,49 @@ namespace itexam_v2.Controllers
             }
 
             var result = await _lessonService.SaveLessonByTeacherAsync(model);
+            return Json(result);
+        }
+
+        /// <summary>
+        /// Học sinh lấy danh sách hoặc tìm kiếm ghi chú cá nhân theo từ khóa (toàn bộ bài học hoặc 1 bài cụ thể).
+        /// </summary>
+        [HttpGet]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        public async Task<JsonResult> GetNotes(int? lessonId = null, string q = null)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _noteService.GetNotesAsync(currentUser, lessonId, q);
+            return Json(result, JsonRequestBehavior.AllowGet);
+        }
+
+        /// <summary>
+        /// Học sinh tạo mới hoặc chỉnh sửa một ghi chú ngắn trong bài học.
+        /// </summary>
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> SaveNote(SaveStudentLessonNoteInputModel input)
+        {
+            if (!ModelState.IsValid)
+            {
+                return Json(model_Result<StudentLessonNoteItemViewModel>.Fail("Vui lòng nhập đầy đủ tiêu đề và nội dung ghi chú."));
+            }
+
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _noteService.SaveNoteAsync(input, currentUser);
+            return Json(result);
+        }
+
+        /// <summary>
+        /// Học sinh xóa một ghi chú cá nhân của mình.
+        /// </summary>
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> DeleteNote(int id)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _noteService.DeleteNoteAsync(id, currentUser);
             return Json(result);
         }
 
