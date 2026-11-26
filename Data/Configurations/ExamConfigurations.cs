@@ -184,4 +184,46 @@ namespace itexam_v2.Data.Configurations
                 .WillCascadeOnDelete(false);
         }
     }
+
+    public class QuestionIssueReportConfiguration : EntityTypeConfiguration<QuestionIssueReport>
+    {
+        public QuestionIssueReportConfiguration()
+        {
+            ToTable("QuestionIssueReports");
+            HasKey(x => x.Id);
+
+            Property(x => x.Description).IsRequired().HasMaxLength(1000);
+            Property(x => x.TeacherNote).HasMaxLength(1000);
+            Property(x => x.CreatedAtUtc).HasColumnType("datetime2");
+            Property(x => x.ResolvedAtUtc).HasColumnType("datetime2");
+
+            HasIndex(x => new { x.SchoolId, x.Status, x.CreatedAtUtc });
+            HasIndex(x => new { x.ReporterStudentId, x.QuestionId, x.Status });
+
+            HasRequired(x => x.Question)
+                .WithMany()
+                .HasForeignKey(x => x.QuestionId)
+                .WillCascadeOnDelete(false);
+
+            HasOptional(x => x.Exam)
+                .WithMany()
+                .HasForeignKey(x => x.ExamId)
+                .WillCascadeOnDelete(false);
+
+            HasOptional(x => x.Attempt)
+                .WithMany()
+                .HasForeignKey(x => x.AttemptId)
+                .WillCascadeOnDelete(false);
+
+            HasRequired(x => x.ReporterStudent)
+                .WithMany()
+                .HasForeignKey(x => x.ReporterStudentId)
+                .WillCascadeOnDelete(false);
+
+            HasOptional(x => x.ResolvedByTeacher)
+                .WithMany()
+                .HasForeignKey(x => x.ResolvedByTeacherId)
+                .WillCascadeOnDelete(false);
+        }
+    }
 }
