@@ -202,7 +202,8 @@
             const frame = document.getElementById('cloud-editor-iframe');
             const uploadUrl = '@Url.Action("UploadDrawing", "Practice")';
             const imageUrl = '@Url.Action("DrawingImage", "Practice", new { id = Model.Id })';
-            const state = { hasSaved: @(hasDrawing ? "true" : "false"), dirty: false, pending: null };
+            const state = { hasSaved: @(hasDrawing ? "true" : "false"), revision: 0, savedRevision: 0, pending: null };
+            function isDirty() { return state.revision !== state.savedRevision; }
 
             function setStatus(text, cls) {
                 $('#drawing-save-status').attr('class', 'small d-none d-xl-inline ' + (cls || 'text-muted')).text(text);
@@ -237,7 +238,7 @@
                             setStatus('Chưa tải lại được sơ đồ đã lưu. Ảnh cũ vẫn còn trên hệ thống.', 'text-danger');
                         });
                 } else if (msg.event === 'autosave') {
-                    state.dirty = true;
+                    state.revision++;
                     setStatus('Có thay đổi chưa lưu.', 'text-warning');
                 } else if (msg.event === 'export' && state.pending) {
                     const pending = state.pending;
@@ -248,6 +249,7 @@
 
             function save() {
                 if (state.pending) return Promise.reject(new Error('busy'));
+                const exportedRevision = state.revision;
                 setStatus('Đang lưu sơ đồ...', 'text-primary');
                 return new Promise(function (resolve, reject) {
                     state.pending = { resolve: resolve, reject: reject };
@@ -266,8 +268,9 @@
                     }).then(function (res) {
                         if (!res || !res.IsSuccess) throw new Error((res && res.Message) || 'Chưa lưu được sơ đồ.');
                         state.hasSaved = true;
-                        state.dirty = false;
-                        setStatus('Đã lưu sơ đồ lúc ' + new Date().toLocaleTimeString('vi-VN'), 'text-success');
+                        state.savedRevision = Math.max(state.savedRevision, exportedRevision);
+                        setStatus(isDirty() ? 'Có thay đổi chưa lưu.' : 'Đã lưu sơ đồ lúc ' + new Date().toLocaleTimeString('vi-VN'),
+                            isDirty() ? 'text-warning' : 'text-success');
                     }, function () {
                         throw new Error('Mất kết nối, chưa lưu được sơ đồ.');
                     });
@@ -284,8 +287,12 @@
                 save().catch(function () { }).then(function () { $btn.prop('disabled', false); });
             });
 
+            setInterval(function () {
+                if (isDirty() && !state.pending && !isSessionClosedExplicitly) save().catch(function () { });
+            }, 60000);
+
             window.addEventListener('beforeunload', function (e) {
-                if (state.dirty && !isSessionClosedExplicitly) {
+                if (isDirty() && !isSessionClosedExplicitly) {
                     e.preventDefault();
                     e.returnValue = '';
                 }
@@ -293,7 +300,7 @@
 
             return {
                 save: save,
-                needsSave: function (markSubmitted) { return state.dirty || (markSubmitted && !state.hasSaved); },
+                needsSave: function (markSubmitted) { return isDirty() || (markSubmitted && !state.hasSaved); },
                 detach: function () { $(frame).remove(); }
             };
         }
@@ -400,7 +407,7 @@
             $('#btn-save-close, #btn-submit-practice').prop('disabled', true);
             drawing.save().then(function () {
                 $('#btn-save-close, #btn-submit-practice').prop('disabled', false);
-                closePracticeWorkspace(markSubmitted);
+                finishWorkspace(markSubmitted);
             }, function (err) {
                 $('#btn-save-close, #btn-submit-practice').prop('disabled', false);
                 Swal.fire({ icon: 'warning', text: err.message, confirmButtonText: 'Đóng' });
