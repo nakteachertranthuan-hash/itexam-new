@@ -202,7 +202,7 @@
             const frame = document.getElementById('cloud-editor-iframe');
             const uploadUrl = '@Url.Action("UploadDrawing", "Practice")';
             const imageUrl = '@Url.Action("DrawingImage", "Practice", new { id = Model.Id })';
-            const state = { hasSaved: @(hasDrawing ? "true" : "false"), revision: 0, savedRevision: 0, pending: null };
+            const state = { hasSaved: @(hasDrawing ? "true" : "false"), revision: 0, savedRevision: 0, pending: null, inFlight: null };
             function isDirty() { return state.revision !== state.savedRevision; }
 
             function setStatus(text, cls) {
@@ -248,7 +248,15 @@
             });
 
             function save() {
-                if (state.pending) return Promise.reject(new Error('busy'));
+                if (state.inFlight) return state.inFlight.catch(function () { }).then(save);
+                state.inFlight = exportAndUpload().then(function () { state.inFlight = null; }, function (err) {
+                    state.inFlight = null;
+                    throw err;
+                });
+                return state.inFlight;
+            }
+
+            function exportAndUpload() {
                 const exportedRevision = state.revision;
                 setStatus('Đang lưu sơ đồ...', 'text-primary');
                 return new Promise(function (resolve, reject) {
@@ -288,7 +296,7 @@
             });
 
             setInterval(function () {
-                if (isDirty() && !state.pending && !isSessionClosedExplicitly) save().catch(function () { });
+                if (isDirty() && !state.inFlight && !isSessionClosedExplicitly) save().catch(function () { });
             }, 60000);
 
             window.addEventListener('beforeunload', function (e) {
