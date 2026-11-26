@@ -399,6 +399,27 @@ namespace itexam_v2.Tests
             Assert.That(opts.Statements[3].Content, Is.EqualTo("CPU là thiết bị ngoại vi"));
         }
 
+        [Test]
+        public void EmbeddedImageInQuestionReportsErrorInsteadOfDroppingSilently()
+        {
+            byte[] doc = BuildDocx(body =>
+            {
+                var p = new Paragraph(
+                    new Run(new Text("{Q1} Quan sát hình minh họa sau đây:")),
+                    new Run(new Drawing()));
+                body.Append(p);
+                AddPara(body, "A. Đáp án A", bold: true);
+                AddPara(body, "B. Đáp án B");
+                AddPara(body, "C. Đáp án C");
+                AddPara(body, "D. Đáp án D");
+            });
+
+            var res = QuestionWordImport.Parse(new MemoryStream(doc), QuestionDifficulty.Medium, QuestionScoringRule.AllOrNothing);
+            Assert.That(res.IsSuccess, Is.True);
+            Assert.That(res.Data[0].IsValid, Is.False);
+            Assert.That(string.Join(" ", res.Data[0].Errors), Does.Contain("hình ảnh"));
+        }
+
         private static byte[] BuildDocx(Action<Body> build)
         {
             using (var ms = new MemoryStream())

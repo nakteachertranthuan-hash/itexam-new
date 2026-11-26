@@ -30,6 +30,7 @@ namespace itexam_v2.Services.Questions
         public int LineNumber { get; set; }
         public string RawText { get; set; }
         public string TrimmedText { get; set; }
+        public bool HasUnsupportedMedia { get; set; }
         public List<WordRunSegment> Segments { get; set; } = new List<WordRunSegment>();
     }
 
@@ -264,10 +265,22 @@ namespace itexam_v2.Services.Questions
                 }
             }
 
+            if (block.HeaderLine.HasUnsupportedMedia)
+            {
+                item.Errors.Add("Dòng " + block.HeaderLine.LineNumber + ": câu hỏi có hình ảnh/đối tượng nhúng chưa hỗ trợ nhập từ Word. Vui lòng tạo hoặc chỉnh sửa câu này trên biểu mẫu web.");
+            }
+
             var bodyLines = new List<WordParagraphLine>();
             var explanationLines = new List<string>();
             foreach (var line in block.BodyLines)
             {
+                if (line.HasUnsupportedMedia)
+                {
+                    item.Errors.Add("Dòng " + line.LineNumber + ": có hình ảnh/đối tượng nhúng chưa hỗ trợ nhập từ Word. Vui lòng tạo hoặc chỉnh sửa câu này trên biểu mẫu web.");
+                    if (string.IsNullOrWhiteSpace(line.TrimmedText))
+                        continue;
+                }
+
                 var expMatch = ExplanationPattern.Match(line.TrimmedText);
                 if (expMatch.Success)
                 {
@@ -816,13 +829,17 @@ namespace itexam_v2.Services.Questions
 
                     string rawText = rawBuilder.ToString();
                     string trimmed = rawText.Trim();
-                    if (string.IsNullOrWhiteSpace(trimmed)) continue;
+                    bool hasUnsupportedMedia = para.Descendants<Drawing>().Any()
+                        || para.Descendants<Picture>().Any()
+                        || para.Descendants<EmbeddedObject>().Any();
+                    if (string.IsNullOrWhiteSpace(trimmed) && !hasUnsupportedMedia) continue;
 
                     result.Add(new WordParagraphLine
                     {
                         LineNumber = lineNumber,
                         RawText = rawText,
                         TrimmedText = trimmed,
+                        HasUnsupportedMedia = hasUnsupportedMedia,
                         Segments = segments
                     });
                 }
