@@ -749,15 +749,23 @@
             // LOẠI 3: ĐÚNG / SAI CHÙM 4 NHẬN ĐỊNH
             // -----------------------------------------------------------------
             else if (qType === QuestionType.TrueFalseCluster) {
-                $box.append('<div class="small fw-bold mb-2">Nhập 4 nhận định và gán nhãn Đúng / Sai tương ứng:</div>');
-                const keys = ['a', 'b', 'c', 'd'];
                 const stmtLookup = {};
+                const prefillKeys = [];
                 if (prefillOptions && Array.isArray(prefillOptions.statements)) {
                     prefillOptions.statements.forEach(function (s) {
-                        stmtLookup[String(s.id).toLowerCase()] = s.content;
+                        const sid = String(s.id).toLowerCase();
+                        stmtLookup[sid] = s.content;
+                        prefillKeys.push(sid);
                     });
                 }
-                const ansLookup = (prefillAnswerKey && prefillAnswerKey.answers) ? prefillAnswerKey.answers : {};
+                const keys = prefillKeys.length >= 4 ? prefillKeys : ['a', 'b', 'c', 'd'];
+                $box.append('<div class="small fw-bold mb-2">Nhập ' + keys.length + ' nhận định và gán nhãn Đúng / Sai tương ứng:</div>');
+                const ansLookup = {};
+                if (prefillAnswerKey && prefillAnswerKey.answers) {
+                    Object.keys(prefillAnswerKey.answers).forEach(function (ak) {
+                        ansLookup[String(ak).toLowerCase()] = prefillAnswerKey.answers[ak];
+                    });
+                }
 
                 keys.forEach(function (k) {
                     const hasSavedAns = Object.prototype.hasOwnProperty.call(ansLookup, k);
