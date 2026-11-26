@@ -174,6 +174,23 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void GoogleWorkspaceEmailService_FallsBackToDeploymentKeyOnlyWhenNothingIsConfigured()
+        {
+            Assert.That(GoogleWorkspaceEmailService.ResolveKeyPath(null, " "), Is.EqualTo("~/App_Data/keys_sa.json"));
+            Assert.That(GoogleWorkspaceEmailService.ResolveKeyPath("C:\\secrets\\env.json", "~/App_Data/keys_sa.json"),
+                Is.EqualTo("C:\\secrets\\env.json"));
+            Assert.That(GoogleWorkspaceEmailService.ResolveKeyPath(null, "D:\\secrets\\setting.json"),
+                Is.EqualTo("D:\\secrets\\setting.json"));
+            Assert.That(GoogleWorkspaceEmailService.ResolveKeyPath(null, "~/App_Data/keys_sa.json"),
+                Is.EqualTo("~/App_Data/keys_sa.json"));
+
+            var legacyEnv = Assert.Catch(() => GoogleWorkspaceEmailService.ResolveKeyPath("~/App_Data/SA.json", null));
+            Assert.That(legacyEnv.GetType().Name, Is.EqualTo("ConfigurationErrorsException"));
+            var legacySetting = Assert.Catch(() => GoogleWorkspaceEmailService.ResolveKeyPath(null, "\\App_Data\\SA.json"));
+            Assert.That(legacySetting.GetType().Name, Is.EqualTo("ConfigurationErrorsException"));
+        }
+
+        [Test]
         public void GenerateVerificationCode_ProducesSixNumericDigits()
         {
             for (int i = 0; i < 20; i++)
