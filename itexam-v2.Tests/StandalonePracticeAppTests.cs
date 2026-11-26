@@ -130,6 +130,20 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void SubmittingAPausedDrawingFromAnotherTabIsApplied()
+        {
+            var practice = new StudentPractice { AppType = WorkspaceAppType.DrawIO, StudentId = Owner.UserId };
+            PracticeWorkspaceService.OpenDrawing(practice, 45);
+            practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly; // Tạm khóa ở tab khác, vẫn InProgress
+
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, true, null), Is.False);
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, practice.WorkspaceOpenId), Is.True);
+
+            practice.Status = PracticeStatus.Submitted; // giáo viên đã thu bài
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, true, null), Is.True);
+        }
+
+        [Test]
         public async Task ATeacherLockIsNeverSkippedOrUndoneByStudentCloses()
         {
             var practice = new StudentPractice { AppType = WorkspaceAppType.DrawIO, StudentId = Owner.UserId, CloudFileId = string.Empty };

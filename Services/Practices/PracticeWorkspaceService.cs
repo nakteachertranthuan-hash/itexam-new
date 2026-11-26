@@ -249,7 +249,9 @@ namespace itexam_v2.Services.Practices
         internal static bool IsStaleWorkspaceClose(StudentPractice practice, UserSessionModel user, bool markAsSubmitted, Guid? openedToken)
         {
             // Bài vẽ đã khóa (giáo viên thu bài, chấm hoặc học sinh đã đóng): không ghi đè thời điểm nộp/đóng đã lưu.
-            if (practice.AppType == WorkspaceAppType.DrawIO && practice.AccessMode == WorkspaceAccessMode.AnyoneViewOnly)
+            // Riêng bài học sinh mới tạm khóa (vẫn InProgress) thì lệnh Nộp bài vẫn được áp dụng.
+            if (practice.AppType == WorkspaceAppType.DrawIO && practice.AccessMode == WorkspaceAccessMode.AnyoneViewOnly &&
+                !(markAsSubmitted && practice.Status == PracticeStatus.InProgress))
             {
                 return true;
             }
