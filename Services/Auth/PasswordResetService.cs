@@ -342,11 +342,11 @@ namespace itexam_v2.Services.Auth
                     string.Format("Mã xác minh vừa được gửi. Vui lòng đợi {0} giây trước khi yêu cầu gửi lại.", waitSeconds));
             }
 
-            // Thu hồi các mã cũ chưa sử dụng của người dùng
-            var activeTokens = await _db.PasswordResetTokens
-                .Where(t => t.UserId == user.Id && !t.IsRevoked && t.UsedAtUtc == null)
+            // Chỉ thu hồi các mã OTP cũ chưa xác minh; không hủy phiên đặt lại mật khẩu mà chủ tài khoản đã xác minh
+            var activeUnverifiedTokens = await _db.PasswordResetTokens
+                .Where(t => t.UserId == user.Id && !t.IsRevoked && t.UsedAtUtc == null && t.VerifiedAtUtc == null)
                 .ToListAsync();
-            foreach (var oldToken in activeTokens)
+            foreach (var oldToken in activeUnverifiedTokens)
             {
                 oldToken.IsRevoked = true;
             }
