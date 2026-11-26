@@ -41,6 +41,8 @@ namespace itexam_v2.Services.Auth
         public const int ResetSessionExpiryMinutes = 15;
         public const int ResendCooldownSeconds = 60;
         public const int MaxFailedAttempts = 5;
+        public const string GenericResetRequestedMessage =
+            "Nếu email này trùng khớp với tài khoản đã liên kết Google trên hệ thống, mã xác minh 6 chữ số đã được gửi tới hộp thư của bạn (kể cả mục Spam).";
 
         public static string NormalizeEmail(string email)
         {
@@ -324,8 +326,8 @@ namespace itexam_v2.Services.Auth
             var user = PasswordResetRules.FindEligibleGoogleVerifiedUser(candidateUsers, normalizedEmail, out verifiedEmail);
             if (user == null || string.IsNullOrWhiteSpace(verifiedEmail))
             {
-                return model_Result<string>.Fail(
-                    "Không tìm thấy tài khoản đã liên kết Google trùng khớp với email này. Chỉ các tài khoản đã xác minh kết nối Google mới có thể tự lấy lại mật khẩu.");
+                // Không gửi email cho địa chỉ chưa xác minh Google và trả về thông báo trung tính để tránh lộ danh sách tài khoản
+                return model_Result<string>.Success(normalizedEmail, PasswordResetRules.GenericResetRequestedMessage);
             }
 
             DateTime utcNow = DateTime.UtcNow;
@@ -338,8 +340,8 @@ namespace itexam_v2.Services.Auth
             int waitSeconds;
             if (latestToken != null && PasswordResetRules.IsWithinResendCooldown(latestToken.CreatedAtUtc, utcNow, out waitSeconds))
             {
-                return model_Result<string>.Fail(
-                    string.Format("Mã xác minh vừa được gửi. Vui lòng đợi {0} giây trước khi yêu cầu gửi lại.", waitSeconds));
+                // Không gửi lại trong thời gian chờ và trả về thông báo trung tính để không lộ trạng thái liên kết tài khoản
+                return model_Result<string>.Success(verifiedEmail, PasswordResetRules.GenericResetRequestedMessage);
             }
 
             // Chỉ thu hồi các mã OTP cũ chưa xác minh; không hủy phiên đặt lại mật khẩu mà chủ tài khoản đã xác minh
@@ -394,7 +396,7 @@ namespace itexam_v2.Services.Auth
 
             return model_Result<string>.Success(
                 verifiedEmail,
-                "Mã xác minh 6 chữ số đã được gửi tới email Google của bạn. Vui lòng kiểm tra hộp thư (kể cả mục Spam).");
+                PasswordResetRules.GenericResetRequestedMessage);
         }
 
         public async Task<model_Result<string>> VerifyResetCodeAsync(string email, string verificationCode)
