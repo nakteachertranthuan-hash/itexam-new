@@ -92,7 +92,7 @@
         <!-- KHU VỰC 2 TAB VỚI 2 BUTTON CHUYỂN ĐỔI                             -->
         <!-- ================================================================= -->
         <div class="card border-0 shadow-sm">
-            <div class="card-header bg-white py-3">
+            <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <div class="d-flex flex-wrap gap-2" role="tablist">
                     <button type="button"
                             class="dashboard-tab-btn active d-inline-flex align-items-center gap-2"
@@ -110,6 +110,21 @@
                         <span>Bài thực hành Google Docs / Sheets</span>
                     </button>
                 </div>
+
+                @if (Model != null && Model.AvailableSchoolYears != null && Model.AvailableSchoolYears.Count > 0)
+                {
+                    <div class="d-flex align-items-center gap-2">
+                        <label for="dashboard-school-year-filter" class="small fw-bold text-secondary mb-0">Năm học:</label>
+                        <select id="dashboard-school-year-filter" class="form-select form-select-sm" style="width: 150px;">
+                            <option value="">Tất cả năm học</option>
+                            @for (int i = 0; i < Model.AvailableSchoolYears.Count; i++)
+                            {
+                                var sy = Model.AvailableSchoolYears[i];
+                                <option value="@sy" @(i == 0 ? "selected" : "")>@sy</option>
+                            }
+                        </select>
+                    </div>
+                }
             </div>
 
             <div class="card-body p-4">
@@ -133,14 +148,18 @@
                                             string schoolSuffix = string.IsNullOrWhiteSpace(cls.SchoolName)
                                                 ? string.Empty
                                                 : " - " + cls.SchoolName;
+                                            string yearTag = string.IsNullOrWhiteSpace(cls.SchoolYear) ? string.Empty : " - " + cls.SchoolYear;
+                                            string archivedTag = cls.IsActive ? string.Empty : " [Năm cũ]";
                                             string optionText = string.Format(
-                                                "Lớp {0} (Khối {1} - {2} HS){3}",
+                                                "Lớp {0} (Khối {1} - {2} HS{3}){4}{5}",
                                                 cls.ClassName,
                                                 gradeNumber,
                                                 cls.StudentCount,
-                                                schoolSuffix);
+                                                yearTag,
+                                                schoolSuffix,
+                                                archivedTag);
 
-                                            <option value="@cls.Id" data-grade="@gradeNumber">@optionText</option>
+                                            <option value="@cls.Id" data-grade="@gradeNumber" data-school-year="@(cls.SchoolYear ?? string.Empty)">@optionText</option>
                                         }
                                     }
                                 </select>
@@ -246,14 +265,18 @@
                                             string schoolSuffix = string.IsNullOrWhiteSpace(cls.SchoolName)
                                                 ? string.Empty
                                                 : " - " + cls.SchoolName;
+                                            string yearTag = string.IsNullOrWhiteSpace(cls.SchoolYear) ? string.Empty : " - " + cls.SchoolYear;
+                                            string archivedTag = cls.IsActive ? string.Empty : " [Năm cũ]";
                                             string optionText = string.Format(
-                                                "Lớp {0} (Khối {1} - {2} HS){3}",
+                                                "Lớp {0} (Khối {1} - {2} HS{3}){4}{5}",
                                                 cls.ClassName,
                                                 gradeNumber,
                                                 cls.StudentCount,
-                                                schoolSuffix);
+                                                yearTag,
+                                                schoolSuffix,
+                                                archivedTag);
 
-                                            <option value="@cls.Id" data-grade="@gradeNumber">@optionText</option>
+                                            <option value="@cls.Id" data-grade="@gradeNumber" data-school-year="@(cls.SchoolYear ?? string.Empty)">@optionText</option>
                                         }
                                     }
                                 </select>
@@ -498,9 +521,35 @@
         }
         $('#exam-filter-class, #exam-filter-exam').on('change', refreshExamActions);
 
+        function filterDashboardClassesByYear() {
+            const selectedYear = ($('#dashboard-school-year-filter').val() || '').trim();
+            ['#exam-filter-class', '#practice-filter-class'].forEach(function (selector) {
+                const $sel = $(selector);
+                let currentHidden = false;
+                $sel.find('option').each(function () {
+                    const val = $(this).val();
+                    if (!val) return;
+                    const rowYear = ($(this).attr('data-school-year') || '').trim();
+                    const visible = !selectedYear || rowYear === selectedYear;
+                    $(this).prop('hidden', !visible).prop('disabled', !visible);
+                    if (!visible && $sel.val() === val) currentHidden = true;
+                });
+                if (currentHidden) {
+                    $sel.val('').trigger('change');
+                }
+            });
+        }
+        $('#dashboard-school-year-filter').on('change', filterDashboardClassesByYear);
+        filterDashboardClassesByYear();
+
         $('#btn-export-exam-results').on('click', function () {
             const examId = $('#exam-filter-exam').val();
-            if (examId) window.location.href = exportExamResultsUrl + '?examId=' + encodeURIComponent(examId);
+            const schoolYear = ($('#dashboard-school-year-filter').val() || '').trim();
+            if (examId) {
+                let url = exportExamResultsUrl + '?examId=' + encodeURIComponent(examId);
+                if (schoolYear) url += '&schoolYear=' + encodeURIComponent(schoolYear);
+                window.location.href = url;
+            }
         });
 
         $('#btn-reissue-class-codes').on('click', function () {

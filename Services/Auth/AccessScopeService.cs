@@ -19,12 +19,12 @@ namespace itexam_v2.Services.Auth
         /// Trả về danh sách ClassId được phân công (IsActive = true) nếu là Giáo viên.
         /// Trả về danh sách rỗng nếu không có quyền hoặc chưa được phân công lớp nào.
         /// </summary>
-        Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser);
+        Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser, bool includeArchivedClasses = false);
 
         /// <summary>
         /// Kiểm tra người dùng có quyền xem/chấm bài/khóa tệp của một lớp cụ thể hay không.
         /// </summary>
-        Task<bool> CanAccessClassAsync(UserSessionModel currentUser, int classId);
+        Task<bool> CanAccessClassAsync(UserSessionModel currentUser, int classId, bool includeArchivedClasses = false);
 
         /// <summary>
         /// Kiểm tra người dùng có quyền xem/chấm bài của một học sinh cụ thể hay không (chống IDOR).
@@ -157,7 +157,7 @@ namespace itexam_v2.Services.Auth
                 .Where(p => p.Topic.SubjectId == teacherSubjectId);
         }
 
-        public async Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser)
+        public async Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser, bool includeArchivedClasses = false)
         {
             if (currentUser == null)
             {
@@ -176,7 +176,7 @@ namespace itexam_v2.Services.Auth
                 .Where(a => a.TeacherId == currentUser.UserId
                             && a.IsActive
                             && a.SubjectId == subjectId
-                            && a.SchoolClass.IsActive);
+                            && (includeArchivedClasses || a.SchoolClass.IsActive));
 
             if (currentUser.SchoolId.HasValue)
             {
@@ -190,7 +190,7 @@ namespace itexam_v2.Services.Auth
                 .ToListAsync();
         }
 
-        public async Task<bool> CanAccessClassAsync(UserSessionModel currentUser, int classId)
+        public async Task<bool> CanAccessClassAsync(UserSessionModel currentUser, int classId, bool includeArchivedClasses = false)
         {
             if (currentUser == null || classId <= 0)
             {
@@ -210,7 +210,7 @@ namespace itexam_v2.Services.Auth
                             && a.ClassId == classId
                             && a.SubjectId == subjectId
                             && a.IsActive
-                            && a.SchoolClass.IsActive);
+                            && (includeArchivedClasses || a.SchoolClass.IsActive));
 
             if (currentUser.SchoolId.HasValue)
             {

@@ -309,4 +309,46 @@ namespace itexam_v2.Common.Enums
         [Display(Name = "Cấp quyền sửa theo Email cụ thể")]
         SpecificUser = 3
     }
+
+    /// <summary>
+    /// Trạng thái lịch sử học sinh thuộc một lớp trong năm học.
+    /// </summary>
+    public enum StudentClassHistoryStatus : int
+    {
+        [Display(Name = "Đang học")]
+        Active = 1,
+
+        [Display(Name = "Đã lên lớp")]
+        Promoted = 2,
+
+        [Display(Name = "Ở lại lớp")]
+        Retained = 3,
+
+        [Display(Name = "Đã tốt nghiệp")]
+        Graduated = 4,
+
+        [Display(Name = "Đã chuyển lớp")]
+        Transferred = 5
+    }
+
+    /// <summary>
+    /// Hành động xử lý từng học sinh trong quy trình kết thúc năm học / chuyển lớp.
+    /// </summary>
+    public enum ClassRolloverAction : int
+    {
+        [Display(Name = "Giữ nguyên")]
+        Keep = 0,
+
+        [Display(Name = "Lên lớp")]
+        Promote = 1,
+
+        [Display(Name = "Ở lại lớp")]
+        Retain = 2,
+
+        [Display(Name = "Tốt nghiệp (Khóa tài khoản)")]
+        Graduate = 3,
+
+        [Display(Name = "Chuyển lớp khác")]
+        Transfer = 4
+    }
 }

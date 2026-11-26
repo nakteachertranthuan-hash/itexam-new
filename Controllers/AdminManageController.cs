@@ -20,6 +20,7 @@ namespace itexam_v2.Controllers
         private readonly IAdminManageService _adminService;
         private readonly IAdminUserImportService _importService;
         private readonly IActivationReissueService _reissueService;
+        private readonly ISchoolYearRolloverService _rolloverService;
 
         public AdminManageController()
         {
@@ -28,6 +29,7 @@ namespace itexam_v2.Controllers
             _adminService = new AdminManageService(_db);
             _importService = new AdminUserImportService(_db);
             _reissueService = new ActivationReissueService(_db);
+            _rolloverService = new SchoolYearRolloverService(_db);
         }
 
         [HttpGet]
@@ -223,5 +225,74 @@ namespace itexam_v2.Controllers
             result.MaxJsonLength = int.MaxValue;
             return result;
         }
-}
+
+        // --- 6. KẾT THÚC NĂM HỌC & CHUYỂN LỚP ---
+        [HttpGet]
+        public async Task<JsonResult> GetRolloverClassRoster(int sourceClassId, string targetSchoolYear)
+        {
+            var result = await _rolloverService.GetClassRosterForRolloverAsync(
+                sourceClassId, targetSchoolYear, _sessionHelper.GetCurrentSession());
+            return Json(result, JsonRequestBehavior.AllowGet);
+        }
+
+        [HttpGet]
+        public async Task<ActionResult> DownloadRolloverTemplate(int? schoolId, int? sourceClassId, string targetSchoolYear)
+        {
+            var result = await _rolloverService.BuildTemplateAsync(
+                schoolId, sourceClassId, targetSchoolYear, _sessionHelper.GetCurrentSession());
+            if (!result.IsSuccess)
+            {
+                Response.StatusCode = 400;
+                return Content(result.Message, "text/plain");
+            }
+
+            return File(result.Data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Mau_chuyen_lop.xlsx");
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> PreviewClassRollover(RolloverBatchRequest request)
+        {
+            var result = Json(await _rolloverService.PreviewBatchAsync(request, _sessionHelper.GetCurrentSession()));
+            result.MaxJsonLength = int.MaxValue;
+            return result;
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ExecuteClassRollover(RolloverBatchRequest request)
+        {
+            var result = Json(await _rolloverService.ExecuteBatchAsync(request, _sessionHelper.GetCurrentSession()));
+            result.MaxJsonLength = int.MaxValue;
+            return result;
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> PreviewClassRolloverExcel(HttpPostedFileBase file, int? schoolId, int? sourceClassId, string targetSchoolYear)
+        {
+            var result = Json(await _rolloverService.PreviewExcelAsync(
+                schoolId, sourceClassId, targetSchoolYear, file?.InputStream, _sessionHelper.GetCurrentSession()));
+            result.MaxJsonLength = int.MaxValue;
+            return result;
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ExecuteClassRolloverExcel(HttpPostedFileBase file, int? schoolId, int? sourceClassId, string targetSchoolYear, bool closeSourceClassIfEmpty = false)
+        {
+            var result = Json(await _rolloverService.ExecuteExcelAsync(
+                schoolId, sourceClassId, targetSchoolYear, closeSourceClassIfEmpty, file?.InputStream, _sessionHelper.GetCurrentSession()));
+            result.MaxJsonLength = int.MaxValue;
+            return result;
+        }
+
+        [HttpGet]
+        public async Task<JsonResult> GetStudentClassHistories(int? schoolId, int? classId, string schoolYear, int? studentId)
+        {
+            var result = await _rolloverService.GetClassHistoriesAsync(
+                schoolId, classId, schoolYear, studentId, _sessionHelper.GetCurrentSession());
+            return Json(result, JsonRequestBehavior.AllowGet);
+        }
+    }
 }

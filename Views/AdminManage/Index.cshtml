@@ -79,6 +79,11 @@
                     4. Thông tin Trường
                 </button>
             </li>
+            <li class="nav-item">
+                <button class="nav-link fw-semibold" id="btn-tab-rollover" data-bs-toggle="tab" data-bs-target="#tab-rollover" type="button">
+                    5. Kết thúc năm học &amp; Chuyển lớp
+                </button>
+            </li>
         </ul>
 
         <div class="tab-content">
@@ -241,6 +246,9 @@
                     </div>
                 </div>
             </div>
+
+            <!-- TAB 5: KẾT THÚC NĂM HỌC & CHUYỂN LỚP -->
+            @Html.Partial("_SchoolYearRolloverTab")
         </div>
     </div>
 
@@ -914,6 +922,388 @@
         loadTeachersForAssign();
         loadClasses();
     };
+
+    // =====================================================================
+    // TAB 5: KẾT THÚC NĂM HỌC & CHUYỂN LỚP
+    // =====================================================================
+    let rolloverState = {
+        mode: null, // 'list' | 'excel'
+        sourceClassId: null,
+        targetClasses: [],
+        lastPreviewValid: false,
+        excelFile: null
+    };
+
+    function populateRolloverSourceClasses() {
+        const schoolId = getSelectedSchoolId();
+        $.get('@Url.Action("GetClasses", "AdminManage")', { schoolId: schoolId, schoolYear: '' }, function (res) {
+            const $sel = $('#rollover-source-class');
+            const prev = $sel.val();
+            $sel.empty().append('<option value="">-- Chọn lớp nguồn --</option>');
+            if (!res || !res.IsSuccess || !res.Data) return;
+            res.Data.forEach(function (c) {
+                const statusTag = c.IsActive ? '' : ' [Đã đóng]';
+                const label = c.ClassName + ' (Khối ' + c.Grade + ' - ' + c.SchoolYear + ' - ' + c.StudentCount + ' HS)' + statusTag;
+                $sel.append($('<option/>').val(c.Id).text(label).attr('data-year', c.SchoolYear));
+            });
+            if (prev) $sel.val(prev);
+        });
+    }
+
+    function buildTargetClassOptionsHtml(selectedId, targetClasses) {
+        let html = '<option value="">-- Không chọn --</option>';
+        (targetClasses || []).forEach(function (c) {
+            const sel = String(c.Id) === String(selectedId || '') ? ' selected' : '';
+            html += '<option value="' + c.Id + '"' + sel + '>' + escapeHtml(c.ClassName + ' (Khối ' + c.Grade + ' - ' + c.SchoolYear + ')') + '</option>';
+        });
+        return html;
+    }
+
+    function resetRolloverPreview() {
+        rolloverState.lastPreviewValid = false;
+        $('#rollover-preview-section').addClass('d-none');
+        $('#btn-rollover-execute').prop('disabled', true);
+    }
+
+    $('#btn-tab-rollover').on('shown.bs.tab', function () {
+        populateRolloverSourceClasses();
+    });
+
+    $('#btn-rollover-load-roster').on('click', function () {
+        const sourceClassId = Number($('#rollover-source-class').val());
+        if (!sourceClassId) {
+            Swal.fire({ icon: 'warning', text: 'Vui lòng chọn lớp nguồn trước.' });
+            return;
+        }
+        const targetSchoolYear = ($('#rollover-target-year').val() || '').trim();
+        resetRolloverPreview();
+
+        $.get('@Url.Action("GetRolloverClassRoster", "AdminManage")', {
+            sourceClassId: sourceClassId,
+            targetSchoolYear: targetSchoolYear
+        }, function (res) {
+            if (!res || !res.IsSuccess || !res.Data) {
+                Swal.fire({ icon: 'error', text: (res && res.Message) || 'Không tải được danh sách học sinh.' });
+                return;
+            }
+            const data = res.Data;
+            rolloverState.sourceClassId = sourceClassId;
+            rolloverState.targetClasses = data.TargetClasses || [];
+            if (!targetSchoolYear && data.SuggestedTargetSchoolYear) {
+                $('#rollover-target-year').val(data.SuggestedTargetSchoolYear);
+            }
+
+            const $bulkTarget = $('#rollover-bulk-target-class');
+            $bulkTarget.html(buildTargetClassOptionsHtml('', rolloverState.targetClasses)).prop('disabled', false);
+
+            $('#rollover-roster-summary').text(
+                'Lớp ' + data.SourceClass.ClassName + ' (' + data.SourceClass.SchoolYear + '): ' + data.Students.length + ' học sinh'
+            );
+
+            const $tbody = $('#tbody-rollover-roster').empty();
+            if (!data.Students.length) {
+                $tbody.append('<tr><td colspan="6" class="text-center text-muted py-3">Lớp nguồn hiện không có học sinh nào.</td></tr>');
+            } else {
+                data.Students.forEach(function (st, idx) {
+                    const isGrad = st.SuggestedAction === 3;
+                    const $tr = $('<tr/>').attr('data-student-id', st.StudentId).attr('data-username', st.Username);
+                    $tr.append('<td>' + (idx + 1) + '</td>');
+                    $tr.append('<td class="fw-semibold">' + escapeHtml(st.FullName) + '</td>');
+                    $tr.append('<td class="text-muted small">' + escapeHtml(st.Username) + '</td>');
+                    $tr.append(
+                        '<td><select class="form-select form-select-sm rollover-row-action">' +
+                        '<option value="1"' + (st.SuggestedAction === 1 ? ' selected' : '') + '>Lên lớp</option>' +
+                        '<option value="2"' + (st.SuggestedAction === 2 ? ' selected' : '') + '>Ở lại lớp</option>' +
+                        '<option value="3"' + (st.SuggestedAction === 3 ? ' selected' : '') + '>Tốt nghiệp (Khóa TK)</option>' +
+                        '<option value="4"' + (st.SuggestedAction === 4 ? ' selected' : '') + '>Chuyển lớp khác</option>' +
+                        '<option value="0"' + (st.SuggestedAction === 0 ? ' selected' : '') + '>Giữ nguyên</option>' +
+                        '</select></td>'
+                    );
+                    $tr.append(
+                        '<td><select class="form-select form-select-sm rollover-row-target"' + (isGrad ? ' disabled' : '') + '>' +
+                        buildTargetClassOptionsHtml(isGrad ? '' : st.SuggestedTargetClassId, rolloverState.targetClasses) +
+                        '</select></td>'
+                    );
+                    $tr.append('<td><input type="text" class="form-control form-control-sm rollover-row-note" placeholder="Ghi chú..." /></td>');
+                    $tbody.append($tr);
+                });
+            }
+            $('#rollover-roster-section').removeClass('d-none');
+        });
+    });
+
+    $('#rollover-bulk-target-class').on('change', function () {
+        const val = $(this).val();
+        $('#tbody-rollover-roster tr').each(function () {
+            const actionVal = Number($(this).find('.rollover-row-action').val());
+            if (actionVal === 1 || actionVal === 2 || actionVal === 4) {
+                $(this).find('.rollover-row-target').val(val);
+            }
+        });
+        resetRolloverPreview();
+    });
+
+    $(document).on('change', '.rollover-row-action', function () {
+        const $tr = $(this).closest('tr');
+        const actionVal = Number($(this).val());
+        const $target = $tr.find('.rollover-row-target');
+        if (actionVal === 0 || actionVal === 3) {
+            $target.val('').prop('disabled', true);
+        } else {
+            $target.prop('disabled', false);
+        }
+        resetRolloverPreview();
+    });
+
+    $(document).on('change', '.rollover-row-target, .rollover-row-note', resetRolloverPreview);
+
+    function collectRolloverListPayload() {
+        const items = [];
+        $('#tbody-rollover-roster tr[data-student-id]').each(function (idx) {
+            const $tr = $(this);
+            const actionVal = Number($tr.find('.rollover-row-action').val());
+            const targetVal = $tr.find('.rollover-row-target').val();
+            items.push({
+                RowNumber: idx + 1,
+                StudentId: Number($tr.attr('data-student-id')),
+                Username: $tr.attr('data-username'),
+                Action: actionVal,
+                TargetClassId: targetVal ? Number(targetVal) : null,
+                Note: ($tr.find('.rollover-row-note').val() || '').trim()
+            });
+        });
+        return {
+            SchoolId: getSelectedSchoolId(),
+            SourceClassId: Number($('#rollover-source-class').val()) || null,
+            TargetSchoolYear: ($('#rollover-target-year').val() || '').trim(),
+            CloseSourceClassIfEmpty: $('#rollover-close-source').is(':checked'),
+            Items: items
+        };
+    }
+
+    function renderRolloverPreview(data) {
+        const $badges = $('#rollover-preview-badges').empty();
+        $badges.append('<span class="badge bg-secondary">Tổng: ' + data.TotalRows + '</span>');
+        $badges.append('<span class="badge bg-success">Hợp lệ: ' + data.ValidRows + '</span>');
+        if (data.PromoteCount > 0) $badges.append('<span class="badge bg-primary">Lên lớp: ' + data.PromoteCount + '</span>');
+        if (data.RetainCount > 0) $badges.append('<span class="badge bg-info text-dark">Ở lại lớp: ' + data.RetainCount + '</span>');
+        if (data.GraduateCount > 0) $badges.append('<span class="badge bg-warning text-dark">Tốt nghiệp (Khóa TK): ' + data.GraduateCount + '</span>');
+        if (data.TransferCount > 0) $badges.append('<span class="badge bg-dark">Chuyển lớp: ' + data.TransferCount + '</span>');
+        if (data.SkipRows > 0) $badges.append('<span class="badge bg-light text-dark border">Giữ nguyên: ' + data.SkipRows + '</span>');
+        if (data.ErrorRows > 0) $badges.append('<span class="badge bg-danger">Lỗi: ' + data.ErrorRows + '</span>');
+
+        const $alert = $('#rollover-preview-alert');
+        if (data.ErrorRows > 0) {
+            $alert.removeClass('d-none alert-success alert-warning').addClass('alert-danger')
+                .text('Còn ' + data.ErrorRows + ' dòng lỗi. Vui lòng sửa hết lỗi trước khi xác nhận chuyển lớp.');
+        } else if (data.ValidRows === 0) {
+            $alert.removeClass('d-none alert-success alert-danger').addClass('alert-warning')
+                .text('Không có học sinh nào thay đổi lớp.');
+        } else {
+            $alert.removeClass('d-none alert-danger alert-warning').addClass('alert-success')
+                .text('Dữ liệu hợp lệ! Kiểm tra lại danh sách bên dưới rồi bấm "Xác nhận chuyển lớp".');
+        }
+
+        const $tbody = $('#tbody-rollover-preview').empty();
+        (data.Rows || []).forEach(function (r) {
+            const cls = r.Status === 'error' ? 'table-danger'
+                : (r.Status === 'skip' ? 'table-light' : (r.WillLockAccount ? 'table-warning' : 'table-success'));
+            const badge = r.Status === 'error'
+                ? '<span class="badge bg-danger">Lỗi</span>'
+                : (r.Status === 'skip' ? '<span class="badge bg-secondary">Giữ nguyên</span>'
+                    : (r.Status === 'applied' ? '<span class="badge bg-primary">Đã áp dụng</span>' : '<span class="badge bg-success">Hợp lệ</span>'));
+            const targetText = r.WillLockAccount
+                ? '<span class="text-danger fw-semibold">Khóa tài khoản (Tốt nghiệp)</span>'
+                : (r.TargetClassName ? escapeHtml(r.TargetClassName + ' (' + (r.TargetSchoolYear || '') + ')') : '-');
+
+            $tbody.append(
+                '<tr class="' + cls + '">' +
+                '<td>' + r.RowNumber + '</td>' +
+                '<td><strong>' + escapeHtml(r.FullName || '') + '</strong> <span class="text-muted small">(' + escapeHtml(r.Username || '') + ')</span></td>' +
+                '<td>' + escapeHtml((r.SourceClassName || '-') + (r.SourceSchoolYear ? ' (' + r.SourceSchoolYear + ')' : '')) + '</td>' +
+                '<td>' + escapeHtml(r.ActionLabel || '') + '</td>' +
+                '<td>' + targetText + '</td>' +
+                '<td>' + badge + ' <span class="small ms-1">' + escapeHtml(r.Message || '') + '</span></td>' +
+                '</tr>'
+            );
+        });
+
+        rolloverState.lastPreviewValid = (data.ErrorRows === 0 && data.ValidRows > 0);
+        $('#btn-rollover-execute').prop('disabled', !rolloverState.lastPreviewValid);
+        $('#rollover-preview-section').removeClass('d-none');
+    }
+
+    function buildRolloverFormBody(payload) {
+        const body = {
+            __RequestVerificationToken: getToken(),
+            SchoolId: payload.SchoolId,
+            SourceClassId: payload.SourceClassId,
+            TargetSchoolYear: payload.TargetSchoolYear,
+            CloseSourceClassIfEmpty: payload.CloseSourceClassIfEmpty
+        };
+        (payload.Items || []).forEach(function (item, idx) {
+            body['Items[' + idx + '].RowNumber'] = item.RowNumber;
+            body['Items[' + idx + '].StudentId'] = item.StudentId;
+            body['Items[' + idx + '].Username'] = item.Username;
+            body['Items[' + idx + '].Action'] = item.Action;
+            if (item.TargetClassId !== null && item.TargetClassId !== undefined && item.TargetClassId !== '') {
+                body['Items[' + idx + '].TargetClassId'] = item.TargetClassId;
+            }
+            if (item.Note) {
+                body['Items[' + idx + '].Note'] = item.Note;
+            }
+        });
+        return body;
+    }
+
+    $('#btn-rollover-preview-list').on('click', function () {
+        const payload = collectRolloverListPayload();
+        if (!payload.Items.length) {
+            Swal.fire({ icon: 'warning', text: 'Chưa có học sinh nào trong danh sách.' });
+            return;
+        }
+        rolloverState.mode = 'list';
+        $.post('@Url.Action("PreviewClassRollover", "AdminManage")', buildRolloverFormBody(payload), function (res) {
+            if (!res || !res.IsSuccess) {
+                Swal.fire({ icon: 'error', text: (res && res.Message) || 'Xem trước thất bại.' });
+                return;
+            }
+            renderRolloverPreview(res.Data);
+        }).fail(function () {
+            Swal.fire({ icon: 'error', text: 'Lỗi kết nối khi xem trước chuyển lớp.' });
+        });
+    });
+
+    $('#btn-rollover-download-tpl').on('click', function () {
+        const schoolId = getSelectedSchoolId() || '';
+        const sourceClassId = $('#rollover-source-class').val() || '';
+        const targetSchoolYear = ($('#rollover-target-year').val() || '').trim();
+        const url = '@Url.Action("DownloadRolloverTemplate", "AdminManage")' +
+            '?schoolId=' + encodeURIComponent(schoolId) +
+            '&sourceClassId=' + encodeURIComponent(sourceClassId) +
+            '&targetSchoolYear=' + encodeURIComponent(targetSchoolYear);
+        window.location.href = url;
+    });
+
+    $('#rollover-excel-file').on('change', function () {
+        rolloverState.excelFile = this.files && this.files[0] ? this.files[0] : null;
+        resetRolloverPreview();
+    });
+
+    $('#btn-rollover-preview-excel').on('click', function () {
+        const file = rolloverState.excelFile;
+        if (!file) {
+            Swal.fire({ icon: 'warning', text: 'Vui lòng chọn tệp Excel (.xlsx) trước.' });
+            return;
+        }
+        rolloverState.mode = 'excel';
+        const fd = new FormData();
+        fd.append('__RequestVerificationToken', getToken());
+        fd.append('file', file);
+        fd.append('schoolId', getSelectedSchoolId() || '');
+        fd.append('sourceClassId', $('#rollover-source-class').val() || '');
+        fd.append('targetSchoolYear', ($('#rollover-target-year').val() || '').trim());
+
+        $.ajax({
+            url: '@Url.Action("PreviewClassRolloverExcel", "AdminManage")',
+            type: 'POST',
+            data: fd,
+            processData: false,
+            contentType: false,
+            success: function (res) {
+                if (!res || !res.IsSuccess) {
+                    Swal.fire({ icon: 'error', text: (res && res.Message) || 'Không đọc được file Excel.' });
+                    return;
+                }
+                renderRolloverPreview(res.Data);
+            },
+            error: function () {
+                Swal.fire({ icon: 'error', text: 'Lỗi kết nối khi xem trước file Excel.' });
+            }
+        });
+    });
+
+    $('#btn-rollover-execute').on('click', function () {
+        if (!rolloverState.lastPreviewValid) return;
+
+        Swal.fire({
+            icon: 'warning',
+            title: 'Xác nhận chuyển lớp / kết thúc năm học?',
+            text: 'Lịch sử lớp cũ sẽ được lưu lại; học sinh tốt nghiệp sẽ bị khóa đăng nhập.',
+            showCancelButton: true,
+            confirmButtonText: 'Xác nhận thực hiện',
+            cancelButtonText: 'Hủy'
+        }).then(function (confirmRes) {
+            if (!confirmRes.isConfirmed) return;
+
+            const onDone = function (res) {
+                if (!res || !res.IsSuccess) {
+                    Swal.fire({ icon: 'error', text: (res && res.Message) || 'Thực hiện chuyển lớp thất bại.' });
+                    return;
+                }
+                renderRolloverPreview(res.Data);
+                $('#btn-rollover-execute').prop('disabled', true);
+                rolloverState.lastPreviewValid = false;
+                Swal.fire({ icon: 'success', text: res.Message || 'Đã chuyển lớp thành công!' });
+                loadClasses();
+                loadUsers();
+                populateRolloverSourceClasses();
+            };
+
+            if (rolloverState.mode === 'excel') {
+                const fd = new FormData();
+                fd.append('__RequestVerificationToken', getToken());
+                fd.append('file', rolloverState.excelFile);
+                fd.append('schoolId', getSelectedSchoolId() || '');
+                fd.append('sourceClassId', $('#rollover-source-class').val() || '');
+                fd.append('targetSchoolYear', ($('#rollover-target-year').val() || '').trim());
+                fd.append('closeSourceClassIfEmpty', $('#rollover-close-source').is(':checked'));
+                $.ajax({
+                    url: '@Url.Action("ExecuteClassRolloverExcel", "AdminManage")',
+                    type: 'POST',
+                    data: fd,
+                    processData: false,
+                    contentType: false,
+                    success: onDone
+                });
+            } else {
+                const payload = collectRolloverListPayload();
+                $.post('@Url.Action("ExecuteClassRollover", "AdminManage")', buildRolloverFormBody(payload), onDone);
+            }
+        });
+    });
+
+    function loadRolloverHistory() {
+        const schoolId = getSelectedSchoolId();
+        const schoolYear = ($('#rollover-history-year').val() || '').trim();
+        $('#rollover-history-card').removeClass('d-none');
+        $.get('@Url.Action("GetStudentClassHistories", "AdminManage")', {
+            schoolId: schoolId,
+            schoolYear: schoolYear
+        }, function (res) {
+            const $tbody = $('#tbody-rollover-history').empty();
+            if (!res || !res.IsSuccess || !res.Data || !res.Data.length) {
+                $tbody.append('<tr><td colspan="8" class="text-center text-muted py-3">Chưa có bản ghi lịch sử nào.</td></tr>');
+                return;
+            }
+            res.Data.forEach(function (h) {
+                $tbody.append(
+                    '<tr>' +
+                    '<td class="fw-semibold">' + escapeHtml(h.FullName) + '</td>' +
+                    '<td class="small text-muted">' + escapeHtml(h.Username) + '</td>' +
+                    '<td>' + escapeHtml(h.ClassName) + '</td>' +
+                    '<td class="text-center">Khối ' + h.Grade + '</td>' +
+                    '<td class="text-center">' + escapeHtml(h.SchoolYear) + '</td>' +
+                    '<td class="text-center"><span class="badge bg-info text-dark">' + escapeHtml(h.StatusLabel) + '</span></td>' +
+                    '<td class="text-center small">' + escapeHtml(h.EffectiveFromText) + ' → ' + escapeHtml(h.EffectiveToText) + '</td>' +
+                    '<td class="small">' + escapeHtml(h.Note || '') + '</td>' +
+                    '</tr>'
+                );
+            });
+        });
+    }
+
+    $('#btn-rollover-load-history, #btn-rollover-reload-history').on('click', loadRolloverHistory);
 
     // Khởi chạy ban đầu
     $('#btn-reload-classes').on('click', loadClasses);

@@ -234,6 +234,7 @@ namespace itexam_v2.Services.Exams
                     {
                         ExamId = exam.Id,
                         StudentId = student.UserId,
+                        ClassId = student.ClassId,
                         AttemptNumber = completedAttemptsCount + 1,
                         StartTime = now,
                         ExpiresAt = now.AddMinutes(exam.DurationMinutes > 0 ? exam.DurationMinutes : 45),

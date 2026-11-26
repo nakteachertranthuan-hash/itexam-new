@@ -26,7 +26,7 @@ namespace itexam_v2.Services.Dashboard
             int classId,
             int examId,
             UserSessionModel currentUser);
-        Task<model_Result<ExamResultsExportFile>> ExportExamResultsAsync(int examId, UserSessionModel currentUser);
+        Task<model_Result<ExamResultsExportFile>> ExportExamResultsAsync(int examId, UserSessionModel currentUser, string schoolYear = null);
         Task<model_Result<List<TeacherPracticeFilterItem>>> FilterStudentPracticesAsync(
             int? classId,
             int? topicId,
@@ -311,25 +311,61 @@ namespace itexam_v2.Services.Dashboard
                 })
                 .ToListAsync();
 
-            var classQuery = _db.Classes.AsNoTracking().Where(c => c.IsActive);
-            if (accessibleClassIds != null)
+            var allAssignedClassIds = currentUser.IsTeacher
+                ? await _accessScope.GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: true)
+                : accessibleClassIds;
+
+            IQueryable<SchoolClass> classQuery = _db.Classes.AsNoTracking();
+            if (allAssignedClassIds != null)
             {
-                classQuery = classQuery.Where(c => accessibleClassIds.Contains(c.Id));
+                classQuery = classQuery.Where(c => allAssignedClassIds.Contains(c.Id));
+            }
+            else if (adminSchoolId.HasValue)
+            {
+                classQuery = classQuery.Where(c => c.SchoolId == adminSchoolId.Value);
             }
 
-            vm.Classes = await classQuery
-                .OrderBy(c => c.Grade)
+            var rawClasses = await classQuery
+                .OrderByDescending(c => c.SchoolYear)
+                .ThenBy(c => c.Grade)
                 .ThenBy(c => c.ClassName)
+                .Select(c => new
+                {
+                    c.Id,
+                    c.ClassName,
+                    c.Grade,
+                    c.SchoolYear,
+                    c.IsActive,
+                    SchoolName = c.School != null ? c.School.SchoolName : string.Empty,
+                    ActiveCount = _db.Users.Count(u => u.ClassId == c.Id && u.Role == UserRole.Student && u.IsActive &&
+                        (!adminSchoolId.HasValue || u.SchoolId == adminSchoolId)),
+                    HistoryCount = _db.StudentClassHistories
+                        .Where(h => h.ClassId == c.Id && (!adminSchoolId.HasValue || h.SchoolId == adminSchoolId))
+                        .Select(h => h.StudentId)
+                        .Distinct()
+                        .Count()
+                })
+                .ToListAsync();
+
+            vm.Classes = rawClasses
                 .Select(c => new DashboardClassOption
                 {
                     Id = c.Id,
                     ClassName = c.ClassName,
                     Grade = c.Grade,
-                    SchoolName = c.School != null ? c.School.SchoolName : string.Empty,
-                    StudentCount = _db.Users.Count(u => u.ClassId == c.Id && u.Role == UserRole.Student && u.IsActive &&
-                        (!adminSchoolId.HasValue || u.SchoolId == adminSchoolId))
+                    SchoolYear = c.SchoolYear,
+                    IsActive = c.IsActive,
+                    SchoolName = c.SchoolName,
+                    StudentCount = c.ActiveCount > 0 ? c.ActiveCount : c.HistoryCount
                 })
-                .ToListAsync();
+                .ToList();
+
+            vm.AvailableSchoolYears = vm.Classes
+                .Where(c => !string.IsNullOrWhiteSpace(c.SchoolYear))
+                .Select(c => c.SchoolYear.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(y => y)
+                .ToList();
 
             vm.Exams = await examQuery
                 .OrderBy(e => e.Grade)
@@ -560,7 +596,7 @@ namespace itexam_v2.Services.Dashboard
                 return model_Result<List<ClassExamStudentStatusItem>>.Fail("Vui lòng chọn đầy đủ Lớp học và Đề kiểm tra.");
             }
 
-            if (!await _accessScope.CanAccessClassAsync(currentUser, classId))
+            if (!await _accessScope.CanAccessClassAsync(currentUser, classId, includeArchivedClasses: true))
             {
                 return model_Result<List<ClassExamStudentStatusItem>>.Fail("Bạn không được phân công phụ trách lớp học này.");
             }
@@ -578,7 +614,7 @@ namespace itexam_v2.Services.Dashboard
 
             var targetClass = await _db.Classes
                 .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == classId && c.IsActive);
+                .FirstOrDefaultAsync(c => c.Id == classId);
 
             if (targetClass == null)
             {
@@ -587,18 +623,7 @@ namespace itexam_v2.Services.Dashboard
 
             bool systemAdmin = AccessScopeService.IsSystemAdmin(currentUser);
             int? schoolId = currentUser.SchoolId;
-            var studentsInClass = await _db.Users
-                .AsNoTracking()
-                .Where(u => u.Role == UserRole.Student && u.ClassId == classId && u.IsActive &&
-                    (systemAdmin || u.SchoolId == schoolId))
-                .OrderBy(u => u.FullName)
-                .Select(u => new
-                {
-                    u.Id,
-                    u.FullName,
-                    u.Username
-                })
-                .ToListAsync();
+            var studentsInClass = await GetClassRosterStudentsAsync(classId, schoolId, systemAdmin);
 
             if (studentsInClass.Count == 0)
             {
@@ -612,7 +637,9 @@ namespace itexam_v2.Services.Dashboard
 
             var attempts = await _db.ExamAttempts
                 .AsNoTracking()
-                .Where(a => a.ExamId == examId && studentIds.Contains(a.StudentId))
+                .Where(a => a.ExamId == examId &&
+                            studentIds.Contains(a.StudentId) &&
+                            (a.ClassId == classId || !a.ClassId.HasValue))
                 .Select(a => new
                 {
                     a.Id,
@@ -693,7 +720,7 @@ namespace itexam_v2.Services.Dashboard
             return model_Result<List<ClassExamStudentStatusItem>>.Success(rosterResult);
         }
 
-        public async Task<model_Result<ExamResultsExportFile>> ExportExamResultsAsync(int examId, UserSessionModel currentUser)
+        public async Task<model_Result<ExamResultsExportFile>> ExportExamResultsAsync(int examId, UserSessionModel currentUser, string schoolYear = null)
         {
             if (currentUser == null || !currentUser.IsTeacher)
             {
@@ -709,9 +736,21 @@ namespace itexam_v2.Services.Dashboard
                 return model_Result<ExamResultsExportFile>.Fail("Bạn không có quyền xuất kết quả của đề kiểm tra này.");
             }
 
-            var classIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser);
-            var classes = await _db.Classes.AsNoTracking()
-                .Where(c => classIds.Contains(c.Id) && c.IsActive && c.Grade == exam.Grade)
+            bool filterByYear = !string.IsNullOrWhiteSpace(schoolYear);
+            var classIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: filterByYear);
+            var classesQuery = _db.Classes.AsNoTracking()
+                .Where(c => classIds.Contains(c.Id) && c.Grade == exam.Grade);
+            if (filterByYear)
+            {
+                string sy = schoolYear.Trim();
+                classesQuery = classesQuery.Where(c => c.SchoolYear == sy);
+            }
+            else
+            {
+                classesQuery = classesQuery.Where(c => c.IsActive);
+            }
+
+            var classes = await classesQuery
                 .OrderBy(c => c.ClassName)
                 .Select(c => new { c.Id, c.ClassName })
                 .ToListAsync();
@@ -774,14 +813,14 @@ namespace itexam_v2.Services.Dashboard
             int targetClassId = classId.Value;
             int targetTopicId = topicId.Value;
 
-            if (!await _accessScope.CanAccessClassAsync(currentUser, targetClassId))
+            if (!await _accessScope.CanAccessClassAsync(currentUser, targetClassId, includeArchivedClasses: true))
             {
                 return model_Result<List<TeacherPracticeFilterItem>>.Fail("Bạn không được phân công phụ trách lớp học này.");
             }
 
             var targetClass = await _db.Classes
                 .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == targetClassId && c.IsActive);
+                .FirstOrDefaultAsync(c => c.Id == targetClassId);
 
             if (targetClass == null)
             {
@@ -798,18 +837,8 @@ namespace itexam_v2.Services.Dashboard
             }
 
             int? schoolId = currentUser.SchoolId;
-            var studentsInClass = await _db.Users
-                .AsNoTracking()
-                .Where(u => u.Role == UserRole.Student && u.ClassId == targetClassId && u.IsActive &&
-                    (!schoolId.HasValue || u.SchoolId == schoolId))
-                .OrderBy(u => u.FullName)
-                .Select(u => new
-                {
-                    u.Id,
-                    u.FullName,
-                    u.Username
-                })
-                .ToListAsync();
+            bool systemAdmin = AccessScopeService.IsSystemAdmin(currentUser);
+            var studentsInClass = await GetClassRosterStudentsAsync(targetClassId, schoolId, systemAdmin);
 
             if (studentsInClass.Count == 0)
             {
@@ -820,7 +849,9 @@ namespace itexam_v2.Services.Dashboard
 
             var practices = await GetStaffPractices(currentUser)
                 .AsNoTracking()
-                .Where(p => p.TopicId == targetTopicId && studentIds.Contains(p.StudentId))
+                .Where(p => p.TopicId == targetTopicId &&
+                            studentIds.Contains(p.StudentId) &&
+                            (p.ClassId == targetClassId || !p.ClassId.HasValue))
                 .Select(p => new
                 {
                     p.Id,
@@ -889,6 +920,57 @@ namespace itexam_v2.Services.Dashboard
             }
 
             return model_Result<List<TeacherPracticeFilterItem>>.Success(rosterResult);
+        }
+
+        private class RosterStudentRow
+        {
+            public int Id { get; set; }
+            public string FullName { get; set; }
+            public string Username { get; set; }
+        }
+
+        /// <summary>
+        /// Lấy danh sách học sinh của một lớp phục vụ báo cáo:
+        /// kết hợp học sinh đang học hiện tại và học sinh từng thuộc lớp này trong StudentClassHistories
+        /// (kể cả học sinh đã lên lớp hoặc khối 9 đã tốt nghiệp bị khóa tài khoản).
+        /// </summary>
+        private async Task<List<RosterStudentRow>> GetClassRosterStudentsAsync(int classId, int? schoolId, bool systemAdmin)
+        {
+            var currentStudents = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Role == UserRole.Student && u.ClassId == classId && u.IsActive &&
+                            (systemAdmin || !schoolId.HasValue || u.SchoolId == schoolId))
+                .Select(u => new RosterStudentRow
+                {
+                    Id = u.Id,
+                    FullName = u.FullName,
+                    Username = u.Username
+                })
+                .ToListAsync();
+
+            var historicalStudents = await _db.StudentClassHistories
+                .AsNoTracking()
+                .Where(h => h.ClassId == classId &&
+                            (systemAdmin || !schoolId.HasValue || h.SchoolId == schoolId))
+                .Select(h => new RosterStudentRow
+                {
+                    Id = h.StudentId,
+                    FullName = h.Student.FullName,
+                    Username = h.Student.Username
+                })
+                .ToListAsync();
+
+            var merged = new Dictionary<int, RosterStudentRow>();
+            foreach (var s in currentStudents) merged[s.Id] = s;
+            foreach (var s in historicalStudents)
+            {
+                if (!merged.ContainsKey(s.Id)) merged[s.Id] = s;
+            }
+
+            return merged.Values
+                .OrderBy(s => s.FullName)
+                .ThenBy(s => s.Username)
+                .ToList();
         }
     }
 }

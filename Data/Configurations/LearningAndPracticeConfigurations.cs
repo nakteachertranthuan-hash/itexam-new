@@ -100,6 +100,7 @@ namespace itexam_v2.Data.Configurations
 
             HasIndex(x => x.CloudFileId);
             HasIndex(x => new { x.StudentId, x.Status });
+            HasIndex(x => x.ClassId);
 
             HasOptional(x => x.Topic)
                 .WithMany(t => t.StudentPractices)
@@ -109,6 +110,11 @@ namespace itexam_v2.Data.Configurations
             HasRequired(x => x.Student)
                 .WithMany()
                 .HasForeignKey(x => x.StudentId)
+                .WillCascadeOnDelete(false);
+
+            HasOptional(x => x.SchoolClass)
+                .WithMany()
+                .HasForeignKey(x => x.ClassId)
                 .WillCascadeOnDelete(false);
             Property(x => x.Score).IsOptional().HasPrecision(4, 2);
             Property(x => x.TeacherFeedback).IsOptional().HasMaxLength(1000);

@@ -102,11 +102,11 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        public async Task<ActionResult> ExportExamResults(int examId)
+        public async Task<ActionResult> ExportExamResults(int examId, string schoolYear = null)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
             await _examService.FinalizeExpiredAttemptsForExamAsync(examId, currentUser);
-            var result = await _dashboardService.ExportExamResultsAsync(examId, currentUser);
+            var result = await _dashboardService.ExportExamResultsAsync(examId, currentUser, schoolYear);
             if (!result.IsSuccess)
             {
                 Response.StatusCode = 403;

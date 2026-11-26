@@ -170,4 +170,41 @@ namespace itexam_v2.Data.Configurations
                 .WillCascadeOnDelete(false);
         }
     }
+
+    public class StudentClassHistoryConfiguration : EntityTypeConfiguration<StudentClassHistory>
+    {
+        public StudentClassHistoryConfiguration()
+        {
+            ToTable("StudentClassHistories");
+            HasKey(x => x.Id);
+
+            Property(x => x.SchoolYear).IsRequired().HasMaxLength(20);
+            Property(x => x.RolloverBatchId).HasMaxLength(64).IsUnicode(false);
+            Property(x => x.Note).HasMaxLength(500);
+
+            HasIndex(x => new { x.ClassId, x.SchoolYear });
+            HasIndex(x => new { x.StudentId, x.EffectiveFrom });
+            HasIndex(x => new { x.SchoolId, x.SchoolYear });
+
+            HasRequired(x => x.Student)
+                .WithMany(u => u.ClassHistories)
+                .HasForeignKey(x => x.StudentId)
+                .WillCascadeOnDelete(false);
+
+            HasRequired(x => x.SchoolClass)
+                .WithMany(c => c.ClassHistories)
+                .HasForeignKey(x => x.ClassId)
+                .WillCascadeOnDelete(false);
+
+            HasRequired(x => x.School)
+                .WithMany()
+                .HasForeignKey(x => x.SchoolId)
+                .WillCascadeOnDelete(false);
+
+            HasOptional(x => x.CreatedByUser)
+                .WithMany()
+                .HasForeignKey(x => x.CreatedByUserId)
+                .WillCascadeOnDelete(false);
+        }
+    }
 }

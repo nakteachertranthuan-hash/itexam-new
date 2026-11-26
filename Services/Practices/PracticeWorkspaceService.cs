@@ -133,6 +133,7 @@ namespace itexam_v2.Services.Practices
                     TopicId = topic.Id,
                     Topic = null,
                     StudentId = currentUser.UserId,
+                    ClassId = currentUser.ClassId,
                     PracticeTitle = cloudFileName,
                     AppType = topic.AppType,
                     CloudFileId = cloudMeta.CloudFileId,
