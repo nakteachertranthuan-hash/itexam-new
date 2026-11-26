@@ -75,7 +75,6 @@ namespace itexam_v2.Services.Lessons
             int studentId = currentUser.UserId;
 
             var rows = await LessonScope.ForStudent(_db.Lessons.AsNoTracking(), currentUser)
-                .Include(l => l.PracticeTopic)
                 .GroupJoin(
                     _db.StudentLessons.AsNoTracking().Where(sl => sl.StudentId == studentId),
                     lesson => lesson.Id,
@@ -83,6 +82,7 @@ namespace itexam_v2.Services.Lessons
                     (lesson, progressGroup) => new
                     {
                         Lesson = lesson,
+                        PracticeTopic = lesson.PracticeTopic,
                         Progress = progressGroup.FirstOrDefault()
                     })
                 .OrderBy(x => x.Lesson.OrderIndex)
@@ -116,9 +116,16 @@ namespace itexam_v2.Services.Lessons
             foreach (var r in rows)
             {
                 var l = r.Lesson;
+                var pt = r.PracticeTopic;
                 var theoryStatus = r.Progress != null ? r.Progress.Status : LearningStatus.NotStarted;
                 var quizQuestions = LessonLearningPath.ParseQuizJson(l.QuizQuestionsJson);
-                bool hasPractice = l.PracticeTopicId.HasValue && l.PracticeTopic != null && l.PracticeTopic.IsPublished;
+                bool hasPractice = l.PracticeTopicId.HasValue
+                    && pt != null
+                    && pt.IsPublished
+                    && pt.Grade == l.Grade
+                    && pt.SchoolId.HasValue
+                    && currentUser.SchoolId.HasValue
+                    && pt.SchoolId.Value == currentUser.SchoolId.Value;
 
                 StudentPractice sp = null;
                 if (hasPractice)
@@ -153,8 +160,8 @@ namespace itexam_v2.Services.Lessons
                     LastAccessedAt = r.Progress != null ? (DateTime?)r.Progress.LastAccessedAt : null,
                     CompletedAt = r.Progress != null ? r.Progress.CompletedAt : null,
                     PracticeTopicId = hasPractice ? l.PracticeTopicId : null,
-                    PracticeTopicTitle = hasPractice ? l.PracticeTopic.Title : null,
-                    PracticeAppType = hasPractice ? (WorkspaceAppType?)l.PracticeTopic.AppType : null,
+                    PracticeTopicTitle = hasPractice ? pt.Title : null,
+                    PracticeAppType = hasPractice ? (WorkspaceAppType?)pt.AppType : null,
                     StudentPracticeStatus = sp != null ? (PracticeStatus?)sp.Status : null,
                     StudentPracticeScore = sp?.Score,
                     QuizQuestionCount = quizQuestions.Count,
@@ -243,8 +250,15 @@ namespace itexam_v2.Services.Lessons
 
             var quizQuestions = LessonLearningPath.ParseQuizJson(lesson.QuizQuestionsJson);
             decimal passScore = lesson.QuizPassScore > 0m ? lesson.QuizPassScore : LessonLearningPath.DefaultPassScore;
-            bool hasPractice = lesson.PracticeTopicId.HasValue && lesson.PracticeTopic != null && lesson.PracticeTopic.IsPublished;
+            bool hasPractice = lesson.PracticeTopicId.HasValue
+                && lesson.PracticeTopic != null
+                && lesson.PracticeTopic.IsPublished
+                && lesson.PracticeTopic.Grade == lesson.Grade
+                && lesson.PracticeTopic.SchoolId.HasValue
+                && (!currentUser.SchoolId.HasValue || lesson.PracticeTopic.SchoolId.Value == currentUser.SchoolId.Value);
 
+            int? studentPracticeId = null;
+            bool studentPracticeIsLocked = false;
             PracticeStatus? studentPracticeStatus = null;
             decimal? studentPracticeScore = null;
             int quizAttemptsCount = 0;
@@ -264,8 +278,11 @@ namespace itexam_v2.Services.Lessons
                         .FirstOrDefaultAsync();
                     if (sp != null)
                     {
+                        studentPracticeId = sp.Id;
                         studentPracticeStatus = sp.Status;
                         studentPracticeScore = sp.Score;
+                        studentPracticeIsLocked = sp.Status == PracticeStatus.Graded
+                            || (sp.Status == PracticeStatus.Submitted && sp.AccessMode == WorkspaceAccessMode.AnyoneViewOnly);
                     }
                 }
 
@@ -310,8 +327,10 @@ namespace itexam_v2.Services.Lessons
                 NextLessonId = nextId,
                 PracticeTopicId = hasPractice ? lesson.PracticeTopicId : null,
                 PracticeTopicTitle = hasPractice ? lesson.PracticeTopic.Title : null,
-                PracticeInstructionsHtml = hasPractice ? lesson.PracticeTopic.InstructionsHtml : null,
+                PracticeInstructionsHtml = hasPractice ? LessonLearningPath.SanitizePracticeHtml(lesson.PracticeTopic.InstructionsHtml) : null,
                 PracticeAppType = hasPractice ? (WorkspaceAppType?)lesson.PracticeTopic.AppType : null,
+                StudentPracticeId = studentPracticeId,
+                StudentPracticeIsLocked = studentPracticeIsLocked,
                 StudentPracticeStatus = studentPracticeStatus,
                 StudentPracticeScore = studentPracticeScore,
                 QuizPassScore = passScore,
@@ -474,7 +493,9 @@ namespace itexam_v2.Services.Lessons
                 var topic = await _db.PracticeTopics.AsNoTracking()
                     .FirstOrDefaultAsync(p => p.Id == practiceTopicId.Value
                         && p.IsPublished
-                        && (!p.SchoolId.HasValue || p.SchoolId == currentUser.SchoolId));
+                        && p.SchoolId.HasValue
+                        && currentUser.SchoolId.HasValue
+                        && p.SchoolId.Value == currentUser.SchoolId.Value);
                 if (topic == null)
                 {
                     return model_Result<int>.Fail("Bài thực hành được chọn không tồn tại hoặc không thuộc trường của bạn.");
@@ -509,6 +530,11 @@ namespace itexam_v2.Services.Lessons
                     return model_Result<int>.Fail("Không tìm thấy bài học cần chỉnh sửa.");
                 }
 
+                bool quizChanged = !string.Equals(
+                    entity.QuizQuestionsJson ?? string.Empty,
+                    normalizedQuizJson ?? string.Empty,
+                    StringComparison.Ordinal);
+
                 entity.Grade = model.Grade;
                 entity.Title = model.Title.Trim();
                 entity.Summary = model.Summary?.Trim();
@@ -519,6 +545,17 @@ namespace itexam_v2.Services.Lessons
                 entity.QuizQuestionsJson = normalizedQuizJson;
                 entity.QuizPassScore = passScore;
                 entity.UpdatedAt = DateTime.Now;
+
+                if (quizChanged)
+                {
+                    var staleAttempts = await _db.StudentLessonQuizAttempts
+                        .Where(a => a.LessonId == entity.Id)
+                        .ToListAsync();
+                    if (staleAttempts.Count > 0)
+                    {
+                        _db.StudentLessonQuizAttempts.RemoveRange(staleAttempts);
+                    }
+                }
             }
             else
             {

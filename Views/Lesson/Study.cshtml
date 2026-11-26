@@ -175,11 +175,22 @@
                                 <strong>Chưa bắt đầu</strong>
                             }
                         </div>
-                        <a href="@Url.Action("Workspace", "Practice", new { topicId = Model.PracticeTopicId.Value })"
-                           class="btn btn-success fw-semibold d-inline-flex align-items-center gap-1">
-                            <span>Mở bài tập thực hành</span>
-                            <span class="iconify" data-icon="mdi:open-in-new" data-width="18"></span>
-                        </a>
+                        @if (Model.StudentPracticeId.HasValue && Model.StudentPracticeIsLocked)
+                        {
+                            <a href="@Url.Action("Review", "Practice", new { id = Model.StudentPracticeId.Value, returnUrl = Url.Action("Study", "Lesson", new { id = Model.LessonId }) })"
+                               class="btn btn-outline-success fw-semibold d-inline-flex align-items-center gap-1">
+                                <span>Xem lại bài thực hành</span>
+                                <span class="iconify" data-icon="mdi:eye-outline" data-width="18"></span>
+                            </a>
+                        }
+                        else
+                        {
+                            <a href="@Url.Action("Workspace", "Practice", new { topicId = Model.PracticeTopicId.Value })"
+                               class="btn btn-success fw-semibold d-inline-flex align-items-center gap-1">
+                                <span>Mở bài tập thực hành</span>
+                                <span class="iconify" data-icon="mdi:open-in-new" data-width="18"></span>
+                            </a>
+                        }
                     </div>
                 </div>
             </div>
