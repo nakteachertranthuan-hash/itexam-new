@@ -327,6 +327,10 @@
     <Compile Include="Migrations\202611261200000_AddLoginDeviceTransfers.Designer.cs">
       <DependentUpon>202611261200000_AddLoginDeviceTransfers.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202611270010000_AddStudentPracticeImages.cs" />
+    <Compile Include="Migrations\202611270010000_AddStudentPracticeImages.Designer.cs">
+      <DependentUpon>202611270010000_AddStudentPracticeImages.cs</DependentUpon>
+    </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -728,6 +732,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611261200000_AddLoginDeviceTransfers.resx">
       <DependentUpon>202611261200000_AddLoginDeviceTransfers.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611270010000_AddStudentPracticeImages.resx">
+      <DependentUpon>202611270010000_AddStudentPracticeImages.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

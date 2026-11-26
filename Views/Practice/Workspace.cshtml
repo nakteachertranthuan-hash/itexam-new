@@ -5,6 +5,8 @@
     int remainingSecs = Model.EditExpiresAt.HasValue
         ? (int)Math.Max(0, (Model.EditExpiresAt.Value - DateTime.Now).TotalSeconds)
         : 2700;
+    bool isDrawIo = Model.AppType == WorkspaceAppType.DrawIO;
+    bool hasDrawing = ViewBag.HasDrawing == true;
 }
 
 <style>
@@ -97,6 +99,20 @@
                     <span class="d-none d-lg-inline">Mở rộng không gian</span>
                 </button>
 
+                @if (isDrawIo)
+                {
+                    <span id="drawing-save-status" class="small text-muted d-none d-xl-inline" role="status">
+                        @(hasDrawing ? "Đã có sơ đồ đã lưu." : "Chưa lưu sơ đồ.")
+                    </span>
+                    <button type="button"
+                            id="btn-save-drawing"
+                            class="btn btn-sm btn-outline-success d-flex align-items-center gap-1 fw-semibold">
+                        <span class="iconify" data-icon="bi:cloud-arrow-up"></span>
+                        <span>Lưu sơ đồ</span>
+                    </button>
+                }
+                else
+                {
                 <!-- Nút mở tab mới -->
                 <a href="@Model.FileUrl"
                    target="_blank"
@@ -106,6 +122,7 @@
                     <span class="iconify" data-icon="bi:window-plus"></span>
                     <span class="d-none d-lg-inline">Tab mới</span>
                 </a>
+                }
 
                 <button type="button"
                         id="btn-save-close"
@@ -140,14 +157,24 @@
                         <p class="text-muted">Thực hiện bài thực hành theo hướng dẫn của giáo viên trên lớp.</p>
                     }
                 </div>
+                @if (isDrawIo)
+                {
+                <div class="alert alert-warning p-2 small mb-0">
+                    <strong>Lưu ý:</strong> Vẽ sơ đồ trong khung draw.io rồi bấm <strong>Lưu sơ đồ</strong> để lưu ảnh lên hệ thống. Khi bấm <strong>Nộp bài</strong>, hệ thống tự lưu lần cuối rồi khóa bài để giáo viên chấm.
+                </div>
+                }
+                else
+                {
                 <div class="alert alert-warning p-2 small mb-0">
                     <strong>Lưu ý:</strong> Hãy đăng nhập Google bằng tài khoản đã liên kết với ITExam. Nếu không mở được trình soạn thảo tại đây, hãy chọn <strong>Tab mới</strong>. Khi làm xong, hãy bấm <strong>Nộp bài</strong> để khóa quyền sửa.
                 </div>
+                }
             </aside>
 
             <div class="workspace-iframe-container">
                 <iframe id="cloud-editor-iframe"
-                        class="workspace-iframe"
+                        class="workspace-iframe@(isDrawIo ? " drawio-frame" : "")"
+                        title="@(isDrawIo ? "Khung vẽ sơ đồ draw.io" : "Khung soạn thảo bài thực hành")"
                         src="@Model.FileUrl"
                         allow="clipboard-read; clipboard-write">
                 </iframe>
@@ -165,6 +192,111 @@
         let remainingSeconds = @remainingSecs;
         let isSessionClosedExplicitly = false;
         let isWorkspaceExpanded = false;
+        const isDrawIo = @(isDrawIo ? "true" : "false");
+        const drawing = isDrawIo ? createDrawingSession() : null;
+
+        // draw.io nhúng (embed.diagrams.net): sơ đồ được xuất dạng PNG có kèm dữ liệu sơ đồ (xmlpng)
+        // để học sinh mở lại và vẽ tiếp; chỉ ảnh đã lưu lên hệ thống mới được giáo viên chấm.
+        function createDrawingSession() {
+            const origin = 'https://embed.diagrams.net';
+            const frame = document.getElementById('cloud-editor-iframe');
+            const uploadUrl = '@Url.Action("UploadDrawing", "Practice")';
+            const imageUrl = '@Url.Action("DrawingImage", "Practice", new { id = Model.Id })';
+            const state = { hasSaved: @(hasDrawing ? "true" : "false"), dirty: false, pending: null };
+
+            function setStatus(text, cls) {
+                $('#drawing-save-status').attr('class', 'small d-none d-xl-inline ' + (cls || 'text-muted')).text(text);
+            }
+            function post(message) {
+                if (frame && frame.contentWindow) frame.contentWindow.postMessage(JSON.stringify(message), origin);
+            }
+            function loadEmpty() { post({ action: 'load', xml: '', autosave: 1 }); }
+            function dataUrlToBlob(dataUrl) {
+                const parts = dataUrl.split(',');
+                const bytes = atob(parts[1] || '');
+                const buffer = new Uint8Array(bytes.length);
+                for (let i = 0; i < bytes.length; i++) buffer[i] = bytes.charCodeAt(i);
+                return new Blob([buffer], { type: 'image/png' });
+            }
+
+            window.addEventListener('message', function (evt) {
+                if (evt.origin !== origin || !frame || evt.source !== frame.contentWindow) return;
+                let msg;
+                try { msg = JSON.parse(evt.data); } catch (e) { return; }
+                if (msg.event === 'init') {
+                    if (!state.hasSaved) { loadEmpty(); return; }
+                    fetch(imageUrl + '?v=' + Date.now(), { credentials: 'same-origin', cache: 'no-store' })
+                        .then(function (res) { if (!res.ok) throw new Error('load'); return res.blob(); })
+                        .then(function (blob) {
+                            const reader = new FileReader();
+                            reader.onload = function () { post({ action: 'load', xmlpng: reader.result, autosave: 1 }); };
+                            reader.readAsDataURL(blob);
+                        })
+                        .catch(function () {
+                            loadEmpty();
+                            setStatus('Chưa tải lại được sơ đồ đã lưu. Ảnh cũ vẫn còn trên hệ thống.', 'text-danger');
+                        });
+                } else if (msg.event === 'autosave') {
+                    state.dirty = true;
+                    setStatus('Có thay đổi chưa lưu.', 'text-warning');
+                } else if (msg.event === 'export' && state.pending) {
+                    const pending = state.pending;
+                    state.pending = null;
+                    if (msg.data) pending.resolve(msg.data); else pending.reject();
+                }
+            });
+
+            function save() {
+                if (state.pending) return Promise.reject(new Error('busy'));
+                setStatus('Đang lưu sơ đồ...', 'text-primary');
+                return new Promise(function (resolve, reject) {
+                    state.pending = { resolve: resolve, reject: reject };
+                    setTimeout(function () {
+                        if (state.pending) { state.pending = null; reject(new Error('timeout')); }
+                    }, 20000);
+                    post({ action: 'export', format: 'xmlpng', spinKey: 'saving' });
+                }).then(function (dataUrl) {
+                    const form = new FormData();
+                    form.append('__RequestVerificationToken', getAntiForgeryToken());
+                    form.append('practiceId', String(practiceId));
+                    form.append('image', dataUrlToBlob(dataUrl), 'so-do.png');
+                    return $.ajax({
+                        url: uploadUrl, type: 'POST', data: form,
+                        processData: false, contentType: false, dataType: 'json', timeout: 30000
+                    }).then(function (res) {
+                        if (!res || !res.IsSuccess) throw new Error((res && res.Message) || 'Chưa lưu được sơ đồ.');
+                        state.hasSaved = true;
+                        state.dirty = false;
+                        setStatus('Đã lưu sơ đồ lúc ' + new Date().toLocaleTimeString('vi-VN'), 'text-success');
+                    }, function () {
+                        throw new Error('Mất kết nối, chưa lưu được sơ đồ.');
+                    });
+                }).catch(function (err) {
+                    const text = err && err.message && err.message !== 'timeout' && err.message !== 'busy'
+                        ? err.message : 'Chưa lưu được sơ đồ. Vui lòng thử lại.';
+                    setStatus(text, 'text-danger');
+                    throw new Error(text);
+                });
+            }
+
+            $('#btn-save-drawing').on('click', function () {
+                const $btn = $(this).prop('disabled', true);
+                save().catch(function () { }).then(function () { $btn.prop('disabled', false); });
+            });
+
+            window.addEventListener('beforeunload', function (e) {
+                if (state.dirty && !isSessionClosedExplicitly) {
+                    e.preventDefault();
+                    e.returnValue = '';
+                }
+            });
+
+            return {
+                save: save,
+                needsSave: function (markSubmitted) { return state.dirty || (markSubmitted && !state.hasSaved); },
+                detach: function () { $(frame).remove(); }
+            };
+        }
 
         function getAntiForgeryToken() {
             return $('#workspace-antiforgery-form input[name="__RequestVerificationToken"]').val();
@@ -234,6 +366,7 @@
                 },
                 success: function (res) {
                     if (res && res.IsSuccess) {
+                        if (drawing) drawing.detach();
                         window.location.href = indexUrl;
                     } else {
                         isSessionClosedExplicitly = false;
@@ -257,8 +390,25 @@
             });
         }
 
+        // Bài draw.io: lưu ảnh sơ đồ mới nhất trước khi khóa bài, không khóa nếu chưa lưu được.
+        function finishWorkspace(markSubmitted) {
+            if (!drawing || !drawing.needsSave(markSubmitted)) {
+                closePracticeWorkspace(markSubmitted);
+                return;
+            }
+
+            $('#btn-save-close, #btn-submit-practice').prop('disabled', true);
+            drawing.save().then(function () {
+                $('#btn-save-close, #btn-submit-practice').prop('disabled', false);
+                closePracticeWorkspace(markSubmitted);
+            }, function (err) {
+                $('#btn-save-close, #btn-submit-practice').prop('disabled', false);
+                Swal.fire({ icon: 'warning', text: err.message, confirmButtonText: 'Đóng' });
+            });
+        }
+
         $('#btn-save-close').on('click', function () {
-            closePracticeWorkspace(false);
+            finishWorkspace(false);
         });
 
         $('#btn-submit-practice').on('click', function () {
@@ -271,7 +421,7 @@
                 cancelButtonText: 'Hủy'
             }).then(function (result) {
                 if (result.isConfirmed) {
-                    closePracticeWorkspace(true);
+                    finishWorkspace(true);
                 }
             });
         });
@@ -295,7 +445,7 @@
                     remainingSeconds = 0;
                     renderTime();
                     clearInterval(timerId);
-                    closePracticeWorkspace(true);
+                    finishWorkspace(true);
                 } else {
                     renderTime();
                 }

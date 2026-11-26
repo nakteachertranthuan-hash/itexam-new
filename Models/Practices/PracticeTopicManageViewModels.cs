@@ -5,7 +5,7 @@ using itexam_v2.Common.Enums;
 namespace itexam_v2.Models.Practices
 {
     /// <summary>
-    /// ViewModel tạo mới hoặc cập nhật Chủ đề thực hành (Google Docs / Google Sheets).
+    /// ViewModel tạo mới hoặc cập nhật Chủ đề thực hành (Google Docs, Sheets, Slides hoặc draw.io).
     /// </summary>
     public class PracticeTopicUpsertViewModel
     {
@@ -16,7 +16,7 @@ namespace itexam_v2.Models.Practices
         [Required(ErrorMessage = "Vui lòng chọn Khối lớp.")]
         public GradeLevel Grade { get; set; }
 
-        [Required(ErrorMessage = "Vui lòng chọn ứng dụng thực hành (Google Docs hoặc Google Sheets).")]
+        [Required(ErrorMessage = "Vui lòng chọn ứng dụng thực hành (Google Docs, Sheets, Slides hoặc draw.io).")]
         public WorkspaceAppType AppType { get; set; }
 
         [Required(ErrorMessage = "Vui lòng nhập tên bài thực hành.")]
@@ -54,5 +54,44 @@ namespace itexam_v2.Models.Practices
         public int DefaultDurationMinutes { get; set; }
         public int SubmissionCount { get; set; }
         public string CreatedAtText { get; set; }
+    }
+
+    /// <summary>
+    /// Nhãn, biểu tượng và màu hiển thị của từng ứng dụng thực hành.
+    /// </summary>
+    public static class PracticeAppDisplay
+    {
+        public static string Name(WorkspaceAppType appType)
+        {
+            switch (appType)
+            {
+                case WorkspaceAppType.GoogleSheets: return "Google Sheets";
+                case WorkspaceAppType.GoogleSlides: return "Google Slides";
+                case WorkspaceAppType.DrawIO: return "draw.io";
+                default: return "Google Docs";
+            }
+        }
+
+        public static string Icon(WorkspaceAppType appType)
+        {
+            switch (appType)
+            {
+                case WorkspaceAppType.GoogleSheets: return "mdi:file-table-box-outline";
+                case WorkspaceAppType.GoogleSlides: return "mdi:file-presentation-box";
+                case WorkspaceAppType.DrawIO: return "mdi:sitemap-outline";
+                default: return "mdi:file-document-edit-outline";
+            }
+        }
+
+        public static string BadgeClass(WorkspaceAppType appType)
+        {
+            switch (appType)
+            {
+                case WorkspaceAppType.GoogleSheets: return "bg-success";
+                case WorkspaceAppType.GoogleSlides: return "bg-warning text-dark";
+                case WorkspaceAppType.DrawIO: return "bg-info text-dark";
+                default: return "bg-primary";
+            }
+        }
     }
 }

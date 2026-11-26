@@ -97,4 +97,17 @@ namespace itexam_v2.Models.Entities
         // Navigation property tới tài khoản Giáo viên đã chấm
         public virtual AppUser GradedByUser { get; set; }
     }
+
+    /// <summary>
+    /// Ảnh PNG sơ đồ draw.io học sinh nộp cho bài thực hành; tách bảng riêng để danh sách bài làm không tải dữ liệu ảnh.
+    /// </summary>
+    public class StudentPracticeImage
+    {
+        public int PracticeId { get; set; }
+        public byte[] Content { get; set; }
+        public string ContentType { get; set; }
+        public DateTime UploadedAt { get; set; } = DateTime.Now;
+
+        public virtual StudentPractice Practice { get; set; }
+    }
 }

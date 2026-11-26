@@ -434,10 +434,13 @@ namespace itexam_v2.Services.Dashboard
             }
 
             int lockedCount = 0;
-            var privatePractices = openPractices.Where(p => p.UsesPrivateStorage).ToList();
+            var privatePractices = openPractices.Where(p => p.UsesPrivateStorage || p.AppType == WorkspaceAppType.DrawIO).ToList();
             foreach (var practice in privatePractices)
             {
-                await _cloudProvider.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
+                if (practice.AppType != WorkspaceAppType.DrawIO)
+                {
+                    await _cloudProvider.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
+                }
 
                 practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
                 practice.EditExpiresAt = null;
@@ -549,11 +552,14 @@ namespace itexam_v2.Services.Dashboard
             var openPractices = await query.ToListAsync();
 
             int lockedCount = 0;
-            foreach (var item in openPractices.Where(p => p.UsesPrivateStorage))
+            foreach (var item in openPractices.Where(p => p.UsesPrivateStorage || p.AppType == WorkspaceAppType.DrawIO))
             {
                 try
                 {
-                    await _cloudProvider.SetPracticeFileEditableAsync(item.CloudFileId, item.PermissionId, editable: false);
+                    if (item.AppType != WorkspaceAppType.DrawIO)
+                    {
+                        await _cloudProvider.SetPracticeFileEditableAsync(item.CloudFileId, item.PermissionId, editable: false);
+                    }
 
                     item.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
                     item.EditExpiresAt = null;

@@ -5,6 +5,7 @@ using itexam_v2.Models.Entities;
 using itexam_v2.Models.Practices;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
+using itexam_v2.Services.Exams;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -18,6 +19,9 @@ namespace itexam_v2.Services.Practices
 {
     public interface IPracticeWorkspaceService
     {
+        Task<model_Result<bool>> UploadDrawingAsync(int practiceId, byte[] content, UserSessionModel currentUser);
+        Task<model_Result<StudentPracticeImage>> GetDrawingAsync(int practiceId, UserSessionModel currentUser);
+        Task<bool> HasDrawingAsync(int practiceId);
         Task<model_Result<StudentPractice>> StartOrResumePracticeAsync(int topicId, UserSessionModel currentUser);
         Task<model_Result<bool>> CloseAndDowngradePracticeAsync(int practiceId, UserSessionModel currentUser, bool markAsSubmitted = true);
         Task<model_Result<StudentPractice>> GetPracticeForReviewAsync(int practiceId, UserSessionModel currentUser);
@@ -80,6 +84,16 @@ namespace itexam_v2.Services.Practices
 
                 int durationMins = topic.DefaultDurationMinutes > 0 ? topic.DefaultDurationMinutes : 45;
 
+                if (topic.AppType == WorkspaceAppType.DrawIO)
+                {
+                    return await StartOrResumeDrawingAsync(topic, existingPractice, currentUser, durationMins);
+                }
+
+                if (existingPractice != null && existingPractice.AppType == WorkspaceAppType.DrawIO)
+                {
+                    return model_Result<StudentPractice>.Fail("Bài làm cũ là sơ đồ draw.io. Em vẫn có thể xem lại bài làm.");
+                }
+
                 if (existingPractice != null && !existingPractice.UsesPrivateStorage)
                 {
                     return model_Result<StudentPractice>.Fail("Tệp cũ chưa được chuyển sang chế độ riêng tư. Em vẫn có thể xem lại bài làm.");
@@ -95,17 +109,10 @@ namespace itexam_v2.Services.Practices
 
                 if (existingPractice != null)
                 {
-                    if (existingPractice.Status == PracticeStatus.Graded)
+                    string lockReason = ReopenBlockReason(existingPractice);
+                    if (lockReason != null)
                     {
-                        return model_Result<StudentPractice>.Fail(
-                            "Bài thực hành này đã được Giáo viên chấm điểm và khóa chỉnh sửa. Vui lòng xem lại bài ở chế độ Chỉ xem.");
-                    }
-
-                    if (existingPractice.Status == PracticeStatus.Submitted
-                        && existingPractice.AccessMode == WorkspaceAccessMode.AnyoneViewOnly)
-                    {
-                        return model_Result<StudentPractice>.Fail(
-                            "Bài thực hành đã nộp và khóa quyền chỉnh sửa. Bạn chỉ có thể xem lại bài làm.");
+                        return model_Result<StudentPractice>.Fail(lockReason);
                     }
 
                     await _cloudProvider.SetPracticeFileEditableAsync(existingPractice.CloudFileId,
@@ -164,6 +171,171 @@ namespace itexam_v2.Services.Practices
             {
                 semaphore.Release();
             }
+        }
+
+        private async Task<model_Result<StudentPractice>> StartOrResumeDrawingAsync(PracticeTopic topic,
+            StudentPractice existingPractice, UserSessionModel currentUser, int durationMins)
+        {
+            if (existingPractice != null && existingPractice.AppType != WorkspaceAppType.DrawIO)
+            {
+                return model_Result<StudentPractice>.Fail("Bài làm cũ là tệp Google. Em vẫn có thể xem lại bài làm.");
+            }
+
+            if (existingPractice != null)
+            {
+                string lockReason = ReopenBlockReason(existingPractice);
+                if (lockReason != null)
+                {
+                    return model_Result<StudentPractice>.Fail(lockReason);
+                }
+
+                existingPractice.AccessMode = WorkspaceAccessMode.AnyoneCanEdit;
+                existingPractice.EditExpiresAt = DateTime.Now.AddMinutes(durationMins);
+                existingPractice.Status = PracticeStatus.InProgress;
+                existingPractice.Topic = null;
+                await _db.SaveChangesAsync();
+
+                _db.Entry(existingPractice).State = EntityState.Detached;
+                existingPractice.Topic = topic;
+                return model_Result<StudentPractice>.Success(existingPractice, "Đã mở lại bài vẽ sơ đồ.");
+            }
+
+            string safeClassName = !string.IsNullOrWhiteSpace(currentUser.ClassName) ? currentUser.ClassName : $"K{(int)topic.Grade}";
+            var newPractice = NewDrawingPractice(topic, currentUser, $"[{safeClassName}]_{currentUser.FullName}_{topic.Title}", durationMins);
+            _db.StudentPractices.Add(newPractice);
+            await _db.SaveChangesAsync();
+
+            _db.Entry(newPractice).State = EntityState.Detached;
+            newPractice.Topic = topic;
+            return model_Result<StudentPractice>.Success(newPractice, "Khởi tạo bài vẽ sơ đồ thành công.");
+        }
+
+        /// <summary>
+        /// Bài draw.io không có tệp Google Drive: sơ đồ được nộp dưới dạng ảnh PNG lưu trong StudentPracticeImages.
+        /// </summary>
+        internal static StudentPractice NewDrawingPractice(PracticeTopic topic, UserSessionModel student, string title, int durationMins)
+        {
+            return new StudentPractice
+            {
+                TopicId = topic.Id,
+                StudentId = student.UserId,
+                ClassId = student.ClassId,
+                PracticeTitle = title,
+                AppType = WorkspaceAppType.DrawIO,
+                CloudFileId = string.Empty,
+                FileUrl = ExamPracticeRules.DrawIoEmbedUrl,
+                EmbedUrl = ExamPracticeRules.DrawIoEmbedUrl,
+                AccessMode = WorkspaceAccessMode.AnyoneCanEdit,
+                EditExpiresAt = DateTime.Now.AddMinutes(durationMins),
+                Status = PracticeStatus.InProgress,
+                CreatedAt = DateTime.Now
+            };
+        }
+
+        internal static string ReopenBlockReason(StudentPractice practice)
+        {
+            if (practice.Status == PracticeStatus.Graded)
+            {
+                return "Bài thực hành này đã được Giáo viên chấm điểm và khóa chỉnh sửa. Vui lòng xem lại bài ở chế độ Chỉ xem.";
+            }
+
+            if (practice.Status == PracticeStatus.Submitted && practice.AccessMode == WorkspaceAccessMode.AnyoneViewOnly)
+            {
+                return "Bài thực hành đã nộp và khóa quyền chỉnh sửa. Bạn chỉ có thể xem lại bài làm.";
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Học sinh chỉ nộp ảnh cho bài draw.io của chính mình khi bài còn đang mở (chưa nộp/khóa, chưa chấm).
+        /// </summary>
+        internal static string DrawingUploadBlockReason(StudentPractice practice, UserSessionModel student)
+        {
+            if (practice == null || student == null || !student.IsStudent || practice.StudentId != student.UserId)
+            {
+                return "Không tìm thấy bài thực hành.";
+            }
+
+            if (practice.AppType != WorkspaceAppType.DrawIO)
+            {
+                return "Bài này làm trực tiếp trên tệp Google, không cần nộp ảnh.";
+            }
+
+            if (practice.ClassId.HasValue && student.ClassId.HasValue && practice.ClassId != student.ClassId)
+            {
+                return "Bài thực hành này thuộc lớp cũ. Em chỉ có thể xem lại bài làm.";
+            }
+
+            if (practice.Status != PracticeStatus.InProgress || practice.AccessMode != WorkspaceAccessMode.AnyoneCanEdit)
+            {
+                return "Bài thực hành đã nộp hoặc đã khóa. Hãy mở lại bài trước khi nộp ảnh mới.";
+            }
+
+            return null;
+        }
+
+        public async Task<model_Result<bool>> UploadDrawingAsync(int practiceId, byte[] content, UserSessionModel currentUser)
+        {
+            if (!ExamPracticeRules.IsPng(content))
+            {
+                return model_Result<bool>.Fail("Vui lòng chọn ảnh PNG xuất từ draw.io (tối đa 5 MB).");
+            }
+
+            if (currentUser == null || !currentUser.IsStudent || !currentUser.Grade.HasValue)
+            {
+                return model_Result<bool>.Fail("Chỉ học sinh mới nộp được ảnh sơ đồ.");
+            }
+
+            var practice = await AccessScopeService.PracticesOwnedByStudent(_db.StudentPractices, currentUser.UserId)
+                .FirstOrDefaultAsync(p => p.Id == practiceId);
+            string blocked = DrawingUploadBlockReason(practice, currentUser);
+            if (blocked != null)
+            {
+                return model_Result<bool>.Fail(blocked);
+            }
+
+            var topic = practice.TopicId.HasValue
+                ? await AccessScopeService.PracticeTopicsInSchool(_db.PracticeTopics.AsNoTracking(), currentUser.SchoolId)
+                    .FirstOrDefaultAsync(t => t.Id == practice.TopicId.Value && t.IsPublished)
+                : null;
+            if (topic == null || !_accessScope.CanStudentAccessMaterial(currentUser, topic.SchoolId, topic.Grade, currentUser.Grade.Value))
+            {
+                return model_Result<bool>.Fail("Bài thực hành này không thuộc Khối hoặc Trường học của bạn.");
+            }
+
+            DateTime now = DateTime.Now;
+            var image = await _db.StudentPracticeImages.FirstOrDefaultAsync(i => i.PracticeId == practice.Id);
+            if (image == null)
+            {
+                image = new StudentPracticeImage { PracticeId = practice.Id };
+                _db.StudentPracticeImages.Add(image);
+            }
+
+            image.Content = content;
+            image.ContentType = "image/png";
+            image.UploadedAt = now;
+            await _db.SaveChangesAsync();
+            return model_Result<bool>.Success(true, "Đã lưu ảnh sơ đồ.");
+        }
+
+        public async Task<model_Result<StudentPracticeImage>> GetDrawingAsync(int practiceId, UserSessionModel currentUser)
+        {
+            var review = await GetPracticeForReviewAsync(practiceId, currentUser);
+            if (!review.IsSuccess || review.Data.AppType != WorkspaceAppType.DrawIO)
+            {
+                return model_Result<StudentPracticeImage>.Fail("Không tìm thấy ảnh sơ đồ.");
+            }
+
+            var image = await _db.StudentPracticeImages.AsNoTracking().FirstOrDefaultAsync(i => i.PracticeId == practiceId);
+            return image == null
+                ? model_Result<StudentPracticeImage>.Fail("Học sinh chưa nộp ảnh sơ đồ.")
+                : model_Result<StudentPracticeImage>.Success(image);
+        }
+
+        public Task<bool> HasDrawingAsync(int practiceId)
+        {
+            return _db.StudentPracticeImages.AnyAsync(i => i.PracticeId == practiceId);
         }
 
         private Task<bool> CanAccessPracticeRecordAsync(UserSessionModel currentUser, StudentPractice practice, bool includeArchivedClasses)
@@ -239,12 +411,22 @@ namespace itexam_v2.Services.Practices
                     return model_Result<bool>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
                 }
 
-                if (!practice.UsesPrivateStorage)
+                if (practice.AppType == WorkspaceAppType.DrawIO)
                 {
-                    return model_Result<bool>.Fail("Tệp cũ chưa được chuyển sang chế độ riêng tư. Hãy liên hệ quản trị viên.");
+                    if (markAsSubmitted && practice.Status == PracticeStatus.InProgress && !await HasDrawingAsync(practice.Id))
+                    {
+                        return model_Result<bool>.Fail("Em chưa lưu ảnh sơ đồ nào. Hãy bấm \"Lưu sơ đồ\" trước khi nộp bài.");
+                    }
                 }
+                else
+                {
+                    if (!practice.UsesPrivateStorage)
+                    {
+                        return model_Result<bool>.Fail("Tệp cũ chưa được chuyển sang chế độ riêng tư. Hãy liên hệ quản trị viên.");
+                    }
 
-                await _cloudProvider.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
+                    await _cloudProvider.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
+                }
 
                 practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
                 practice.EditExpiresAt = null;
@@ -295,11 +477,16 @@ namespace itexam_v2.Services.Practices
             if (!result.IsSuccess) return model_Result<Stream>.Fail(result.Message);
 
             var practice = result.Data;
+            if (practice.AppType == WorkspaceAppType.DrawIO || string.IsNullOrWhiteSpace(practice.CloudFileId))
+            {
+                return model_Result<Stream>.Fail("Bài draw.io không có tệp Google để xuất PDF.");
+            }
+
             return model_Result<Stream>.Success(await _cloudProvider.ExportPracticePdfAsync(practice.CloudFileId,
                 practice.UsesPrivateStorage));
         }
 
-        private static CloudNativeDocType MapWorkspaceAppToDocType(WorkspaceAppType appType)
+        internal static CloudNativeDocType MapWorkspaceAppToDocType(WorkspaceAppType appType)
         {
             switch (appType)
             {
@@ -307,8 +494,10 @@ namespace itexam_v2.Services.Practices
                     return CloudNativeDocType.Document;
                 case WorkspaceAppType.GoogleSheets:
                     return CloudNativeDocType.Spreadsheet;
+                case WorkspaceAppType.GoogleSlides:
+                    return CloudNativeDocType.Presentation;
                 default:
-                    return CloudNativeDocType.Document;
+                    throw new InvalidOperationException("Ứng dụng thực hành này không tạo tệp Google Drive.");
             }
         }
 
@@ -398,6 +587,16 @@ namespace itexam_v2.Services.Practices
                 }
             }
 
+            if (practice.AppType == WorkspaceAppType.DrawIO && practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit)
+            {
+                practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
+                practice.EditExpiresAt = null;
+                if (!practice.ClosedOrSubmittedAt.HasValue)
+                {
+                    practice.ClosedOrSubmittedAt = DateTime.Now;
+                }
+            }
+
             practice.Score = score;
             practice.TeacherFeedback = feedback;
             practice.GradedAt = DateTime.Now;
@@ -459,7 +658,7 @@ namespace itexam_v2.Services.Practices
                 Id = t.Id,
                 Grade = t.Grade,
                 AppType = t.AppType,
-                AppTypeName = t.AppType == WorkspaceAppType.GoogleDocs ? "Google Docs" : "Google Sheets",
+                AppTypeName = PracticeAppDisplay.Name(t.AppType),
                 Title = t.Title,
                 DefaultDurationMinutes = t.DefaultDurationMinutes,
                 SubmissionCount = t.SubmissionCount,
@@ -526,6 +725,11 @@ namespace itexam_v2.Services.Practices
             if (string.IsNullOrWhiteSpace(model.InstructionsHtml))
             {
                 return model_Result<int>.Fail("Vui lòng nhập nội dung hướng dẫn thực hành.");
+            }
+
+            if (!Enum.IsDefined(typeof(WorkspaceAppType), model.AppType))
+            {
+                return model_Result<int>.Fail("Vui lòng chọn ứng dụng thực hành hợp lệ.");
             }
 
             string cleanTitle = model.Title.Trim();
