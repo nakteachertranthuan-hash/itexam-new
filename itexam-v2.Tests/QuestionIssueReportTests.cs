@@ -216,6 +216,16 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void IssueInputModels_AllowAngleBracketsInPlainTextFields()
+        {
+            var descProp = typeof(SubmitQuestionIssueReportInputModel).GetProperty(nameof(SubmitQuestionIssueReportInputModel.Description));
+            var noteProp = typeof(UpdateQuestionIssueStatusInputModel).GetProperty(nameof(UpdateQuestionIssueStatusInputModel.TeacherNote));
+
+            Assert.That(descProp?.GetCustomAttribute<AllowHtmlAttribute>(), Is.Not.Null);
+            Assert.That(noteProp?.GetCustomAttribute<AllowHtmlAttribute>(), Is.Not.Null);
+        }
+
+        [Test]
         public void Controllers_QuestionIssueActions_HaveExpectedSecurityAttributes()
         {
             MethodInfo reportMethod = typeof(ExamController).GetMethod(nameof(ExamController.ReportQuestionIssue));

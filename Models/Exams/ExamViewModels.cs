@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 
 namespace itexam_v2.Models.Exams
@@ -302,6 +303,7 @@ namespace itexam_v2.Models.Exams
 
         public QuestionIssueType IssueType { get; set; } = QuestionIssueType.WrongAnswerKey;
 
+        [AllowHtml]
         [Required(ErrorMessage = "Vui lòng mô tả ngắn gọn lỗi em phát hiện.")]
         [StringLength(1000, MinimumLength = 5, ErrorMessage = "Nội dung mô tả phải từ 5 đến 1000 ký tự.")]
         public string Description { get; set; }
@@ -347,6 +349,7 @@ namespace itexam_v2.Models.Exams
 
         public QuestionIssueStatus Status { get; set; }
 
+        [AllowHtml]
         [StringLength(1000, ErrorMessage = "Ghi chú xử lý không được vượt quá 1000 ký tự.")]
         public string TeacherNote { get; set; }
     }
