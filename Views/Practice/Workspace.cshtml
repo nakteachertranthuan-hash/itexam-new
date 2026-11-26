@@ -210,7 +210,8 @@
             const frame = document.getElementById('cloud-editor-iframe');
             const uploadUrl = '@Url.Action("UploadDrawing", "Practice")';
             const imageUrl = '@Url.Action("DrawingImage", "Practice", new { id = Model.Id })';
-            const state = { hasSaved: @(hasDrawing ? "true" : "false"), revision: 0, savedRevision: 0, pending: null, inFlight: null };
+            const state = { hasSaved: @(hasDrawing ? "true" : "false"), revision: 0, savedRevision: 0, pending: null, inFlight: null, loadFailed: false };
+            const loadFailedMessage = 'Chưa tải lại được sơ đồ đã lưu nên chưa thể lưu đè. Ảnh cũ vẫn còn trên hệ thống; hãy tải lại trang.';
             function isDirty() { return state.revision !== state.savedRevision; }
 
             function setStatus(text, cls) {
@@ -242,8 +243,10 @@
                             reader.readAsDataURL(blob);
                         })
                         .catch(function () {
+                            // Không cho lưu đè: khung trống lúc này sẽ thay mất sơ đồ đã lưu nếu tự động lưu.
+                            state.loadFailed = true;
                             loadEmpty();
-                            setStatus('Chưa tải lại được sơ đồ đã lưu. Ảnh cũ vẫn còn trên hệ thống.', 'text-danger');
+                            setStatus(loadFailedMessage, 'text-danger');
                         });
                 } else if (msg.event === 'autosave') {
                     state.revision++;
@@ -265,6 +268,7 @@
             }
 
             function exportAndUpload() {
+                if (state.loadFailed) return Promise.reject(new Error(loadFailedMessage));
                 const exportedRevision = state.revision;
                 setStatus('Đang lưu sơ đồ...', 'text-primary');
                 return new Promise(function (resolve, reject) {
