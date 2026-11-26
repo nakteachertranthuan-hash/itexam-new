@@ -67,6 +67,7 @@
     <Compile Include="TeacherPreviewAndFlagTests.cs" />
     <Compile Include="WrongQuestionPracticeTests.cs" />
     <Compile Include="QuestionIssueReportTests.cs" />
+    <Compile Include="StudentLessonNoteTests.cs" />
     <Compile Include="Program.cs" />
     <None Include="packages.config" />
   </ItemGroup>

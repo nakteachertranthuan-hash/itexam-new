@@ -54,6 +54,7 @@ namespace itexam_v2.Models.Entities
         public decimal QuizPassScore { get; set; } = 6.5m;
 
         public virtual ICollection<StudentLessonQuizAttempt> QuizAttempts { get; set; } = new HashSet<StudentLessonQuizAttempt>();
+        public virtual ICollection<StudentLessonNote> StudentNotes { get; set; } = new HashSet<StudentLessonNote>();
     }
 
     /// <summary>
@@ -92,5 +93,24 @@ namespace itexam_v2.Models.Entities
         // Navigation properties
         public virtual Lesson Lesson { get; set; }
         public virtual AppUser Student { get; set; }
+    }
+
+    /// <summary>
+    /// Ghi chú cá nhân của học sinh gắn với một bài học (hỗ trợ nhiều ghi chú ngắn có tiêu đề/nội dung để tìm kiếm theo từ khóa).
+    /// </summary>
+    public class StudentLessonNote
+    {
+        public int Id { get; set; }
+        public int StudentId { get; set; }
+        public int LessonId { get; set; }
+
+        public string Title { get; set; }
+        public string Content { get; set; }
+
+        public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
+        public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
+
+        public virtual AppUser Student { get; set; }
+        public virtual Lesson Lesson { get; set; }
     }
 }
