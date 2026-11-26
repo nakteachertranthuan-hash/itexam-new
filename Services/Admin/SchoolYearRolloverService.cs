@@ -480,7 +480,16 @@ namespace itexam_v2.Services.Admin
                     {
                         if (!students.TryGetValue(row.StudentId.Value, out var student))
                         {
-                            continue;
+                            tx.Rollback();
+                            return model_Result<RolloverPreviewResultViewModel>.Fail(
+                                $"Học sinh '{row.Username}' không còn tồn tại trong trường. Vui lòng xem trước lại.");
+                        }
+
+                        if (student.ClassId != row.SourceClassId)
+                        {
+                            tx.Rollback();
+                            return model_Result<RolloverPreviewResultViewModel>.Fail(
+                                $"Học sinh '{student.FullName}' ({student.Username}) vừa được chuyển lớp bởi một thao tác khác. Vui lòng xem trước lại trước khi xác nhận.");
                         }
 
                         int? oldClassId = student.ClassId;
@@ -638,6 +647,8 @@ namespace itexam_v2.Services.Admin
                 {
                     h.Id,
                     h.StudentId,
+                    h.SchoolId,
+                    StudentSchoolId = h.Student.SchoolId,
                     Username = h.Student.Username,
                     FullName = h.Student.FullName,
                     h.ClassId,
@@ -651,21 +662,26 @@ namespace itexam_v2.Services.Admin
                 })
                 .ToListAsync();
 
-            var result = rows.Select(h => new StudentClassHistoryItemViewModel
+            bool isSystemAdmin = AccessScopeService.IsSystemAdmin(currentUser);
+            var result = rows.Select(h =>
             {
-                Id = h.Id,
-                StudentId = h.StudentId,
-                Username = h.Username,
-                FullName = h.FullName,
-                ClassId = h.ClassId,
-                ClassName = h.ClassName,
-                Grade = h.Grade,
-                SchoolYear = h.SchoolYear,
-                Status = h.Status,
-                StatusLabel = SchoolYearRollover.GetHistoryStatusLabel(h.Status),
-                EffectiveFromText = h.EffectiveFrom.ToString("dd/MM/yyyy"),
-                EffectiveToText = h.EffectiveTo.HasValue ? h.EffectiveTo.Value.ToString("dd/MM/yyyy") : "Hiện tại",
-                Note = h.Note
+                bool sameSchool = isSystemAdmin || h.StudentSchoolId == h.SchoolId;
+                return new StudentClassHistoryItemViewModel
+                {
+                    Id = h.Id,
+                    StudentId = h.StudentId,
+                    Username = sameSchool ? h.Username : $"[Đã chuyển trường #{h.StudentId}]",
+                    FullName = sameSchool ? h.FullName : $"Học sinh đã chuyển trường (#{h.StudentId})",
+                    ClassId = h.ClassId,
+                    ClassName = h.ClassName,
+                    Grade = h.Grade,
+                    SchoolYear = h.SchoolYear,
+                    Status = h.Status,
+                    StatusLabel = SchoolYearRollover.GetHistoryStatusLabel(h.Status),
+                    EffectiveFromText = h.EffectiveFrom.ToString("dd/MM/yyyy"),
+                    EffectiveToText = h.EffectiveTo.HasValue ? h.EffectiveTo.Value.ToString("dd/MM/yyyy") : "Hiện tại",
+                    Note = h.Note
+                };
             }).ToList();
 
             return model_Result<List<StudentClassHistoryItemViewModel>>.Success(result);
