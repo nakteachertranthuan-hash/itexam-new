@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 
 namespace itexam_v2.Models.Exams
@@ -61,6 +62,7 @@ namespace itexam_v2.Models.Exams
         /// </summary>
         public string SavedStudentAnswerJson { get; set; }
         public string SavedAnswerVersion { get; set; }
+        public bool IsFlagged { get; set; }
     }
 
     /// <summary>
@@ -71,6 +73,8 @@ namespace itexam_v2.Models.Exams
         public int AttemptId { get; set; }
         public int StudentId { get; set; }
         public bool IsFinalized { get; set; }
+        public bool IsPreviewMode { get; set; }
+        public bool PreviewIsPublished { get; set; }
         public int ExamId { get; set; }
         public string ExamTitle { get; set; }
         public int AttemptNumber { get; set; }
@@ -101,6 +105,58 @@ namespace itexam_v2.Models.Exams
         /// Chuỗi JSON biểu diễn câu trả lời của học sinh theo đúng định dạng từng loại câu hỏi.
         /// </summary>
         public string StudentAnswerJson { get; set; }
+    }
+
+    /// <summary>
+    /// Dữ liệu gửi lên khi học sinh gắn/bỏ cờ "Cần xem lại" cho một câu hỏi trong lúc đang thi.
+    /// </summary>
+    public class ToggleFlagQuestionInputModel
+    {
+        [Range(1, int.MaxValue)]
+        public int AttemptId { get; set; }
+
+        [Range(1, int.MaxValue)]
+        public int QuestionId { get; set; }
+
+        public bool IsFlagged { get; set; }
+    }
+
+    /// <summary>
+    /// Dữ liệu chấm thử trong bộ nhớ cho giáo viên ở chế độ Xem thử đề (không ghi DB).
+    /// </summary>
+    public class TeacherPreviewGradeInputModel
+    {
+        [Range(1, int.MaxValue)]
+        public int ExamId { get; set; }
+
+        public List<TeacherPreviewAnswerItem> Answers { get; set; } = new List<TeacherPreviewAnswerItem>();
+    }
+
+    public class TeacherPreviewAnswerItem
+    {
+        public int QuestionId { get; set; }
+        public string StudentAnswerJson { get; set; }
+    }
+
+    public class TeacherPreviewQuestionGradeViewModel
+    {
+        public int QuestionId { get; set; }
+        public bool IsCorrect { get; set; }
+        public bool RequiresManualGrading { get; set; }
+        public decimal EarnedScore { get; set; }
+        public decimal MaxScore { get; set; }
+        public string ExplanationHtml { get; set; }
+    }
+
+    public class TeacherPreviewGradeResultViewModel
+    {
+        public int ExamId { get; set; }
+        public decimal TotalScore { get; set; }
+        public decimal MaxPossibleScore { get; set; }
+        public int CorrectCount { get; set; }
+        public int TotalQuestions { get; set; }
+        public int ManualGradingCount { get; set; }
+        public List<TeacherPreviewQuestionGradeViewModel> Details { get; set; } = new List<TeacherPreviewQuestionGradeViewModel>();
     }
 
     /// <summary>
@@ -235,5 +291,122 @@ namespace itexam_v2.Models.Exams
         public decimal ProvisionalMaxScore => System.Math.Max(0m, (MaxPossibleScore ?? 0m) - PendingManualMaxScore);
 
         public List<ExamQuestionReviewViewModel> QuestionReviews { get; set; } = new List<ExamQuestionReviewViewModel>();
+    }
+
+    public class SubmitQuestionIssueReportInputModel
+    {
+        [Range(1, int.MaxValue)]
+        public int AttemptId { get; set; }
+
+        [Range(1, int.MaxValue)]
+        public int QuestionId { get; set; }
+
+        public QuestionIssueType IssueType { get; set; } = QuestionIssueType.WrongAnswerKey;
+
+        [AllowHtml]
+        [Required(ErrorMessage = "Vui lòng mô tả ngắn gọn lỗi em phát hiện.")]
+        [StringLength(1000, MinimumLength = 5, ErrorMessage = "Nội dung mô tả phải từ 5 đến 1000 ký tự.")]
+        public string Description { get; set; }
+    }
+
+    public class QuestionIssueReportItemViewModel
+    {
+        public int Id { get; set; }
+        public int QuestionId { get; set; }
+        public QuestionType QuestionType { get; set; }
+        public string QuestionSnippet { get; set; }
+        public int SubjectId { get; set; }
+        public string SubjectName { get; set; }
+        public int? ExamId { get; set; }
+        public string ExamTitle { get; set; }
+        public string ReporterStudentName { get; set; }
+        public string ReporterClassName { get; set; }
+        public QuestionIssueType IssueType { get; set; }
+        public string IssueTypeLabel { get; set; }
+        public string Description { get; set; }
+        public QuestionIssueStatus Status { get; set; }
+        public string StatusLabel { get; set; }
+        public bool ReportedDuringExam { get; set; }
+        public string TeacherNote { get; set; }
+        public string ResolvedByTeacherName { get; set; }
+        public DateTime CreatedAtUtc { get; set; }
+        public DateTime? ResolvedAtUtc { get; set; }
+    }
+
+    public class QuestionIssueReportListViewModel
+    {
+        public int OpenCount { get; set; }
+        public int InReviewCount { get; set; }
+        public int ResolvedCount { get; set; }
+        public int DismissedCount { get; set; }
+        public List<QuestionIssueReportItemViewModel> Items { get; set; } = new List<QuestionIssueReportItemViewModel>();
+    }
+
+    public class UpdateQuestionIssueStatusInputModel
+    {
+        [Range(1, int.MaxValue)]
+        public int ReportId { get; set; }
+
+        public QuestionIssueStatus Status { get; set; }
+
+        [AllowHtml]
+        [StringLength(1000, ErrorMessage = "Ghi chú xử lý không được vượt quá 1000 ký tự.")]
+        public string TeacherNote { get; set; }
+    }
+
+    // =========================================================================
+    // ÔN TẬP CÂU LÀM SAI CỦA HỌC SINH (ĐỘC LẬP VỚI ĐIỂM CHÍNH THỨC)
+    // =========================================================================
+
+    public class WrongQuestionExamFilterItem
+    {
+        public int ExamId { get; set; }
+        public string ExamTitle { get; set; }
+        public int WrongCount { get; set; }
+    }
+
+    public class WrongQuestionPracticeItemViewModel
+    {
+        public int QuestionId { get; set; }
+        public QuestionType QuestionType { get; set; }
+        public string ContentHtml { get; set; }
+        public string ClientOptionsJson { get; set; }
+        public int LatestExamId { get; set; }
+        public string LatestExamTitle { get; set; }
+        public int WrongTimesInExams { get; set; }
+        public DateTime LastWrongAt { get; set; }
+        public int PracticeAttempts { get; set; }
+        public int CorrectPracticeCount { get; set; }
+        public bool IsMastered { get; set; }
+    }
+
+    public class WrongQuestionPracticePageViewModel
+    {
+        public int? SelectedExamId { get; set; }
+        public bool IncludeMastered { get; set; }
+        public int TotalWrongQuestions { get; set; }
+        public int NeedReviewCount { get; set; }
+        public int MasteredCount { get; set; }
+        public List<WrongQuestionExamFilterItem> ExamFilters { get; set; } = new List<WrongQuestionExamFilterItem>();
+        public List<WrongQuestionPracticeItemViewModel> Items { get; set; } = new List<WrongQuestionPracticeItemViewModel>();
+    }
+
+    public class WrongQuestionPracticeCheckInputModel
+    {
+        [Range(1, int.MaxValue)]
+        public int QuestionId { get; set; }
+
+        [Required(ErrorMessage = "Vui lòng chọn câu trả lời trước khi kiểm tra.")]
+        public string StudentAnswerJson { get; set; }
+    }
+
+    public class WrongQuestionPracticeCheckResultViewModel
+    {
+        public int QuestionId { get; set; }
+        public bool IsCorrect { get; set; }
+        public bool IsMastered { get; set; }
+        public int PracticeAttempts { get; set; }
+        public int CorrectPracticeCount { get; set; }
+        public string ExplanationHtml { get; set; }
     }
 }

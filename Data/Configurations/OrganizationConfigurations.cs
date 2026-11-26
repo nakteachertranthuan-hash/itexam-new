@@ -50,6 +50,7 @@ namespace itexam_v2.Data.Configurations
             Property(x => x.FullName).IsRequired().HasMaxLength(150);
             Property(x => x.Email).IsRequired().HasMaxLength(150);
             Property(x => x.SecurityStamp).IsRequired().HasMaxLength(64).IsUnicode(false);
+            Property(x => x.ActiveSessionStamp).HasMaxLength(64).IsUnicode(false);
             Property(x => x.ActivationCodeHash).HasMaxLength(200).IsUnicode(false);
             Property(x => x.AvatarKey).IsOptional().HasMaxLength(255).IsUnicode(false);
 
@@ -90,6 +91,26 @@ namespace itexam_v2.Data.Configurations
                 .WithMany(u => u.UserLogins)
                 .HasForeignKey(x => x.UserId)
                 .WillCascadeOnDelete(true);
+        }
+    }
+
+    public class LoginTransferRequestConfiguration : EntityTypeConfiguration<LoginTransferRequest>
+    {
+        public LoginTransferRequestConfiguration()
+        {
+            ToTable("LoginTransferRequests");
+            HasKey(x => x.Id);
+            Property(x => x.TokenHash).IsRequired().HasMaxLength(64).IsUnicode(false);
+            Property(x => x.ExpectedStamp).IsRequired().HasMaxLength(64).IsUnicode(false);
+            Property(x => x.GoogleSubject).HasMaxLength(128).IsUnicode(false);
+            Property(x => x.GoogleEmail).HasMaxLength(150);
+            Property(x => x.IpAddress).HasMaxLength(64);
+            Property(x => x.UserAgent).HasMaxLength(512);
+            Property(x => x.CodeHash).HasMaxLength(64).IsUnicode(false);
+            Property(x => x.CodeEmail).HasMaxLength(150);
+            HasIndex(x => x.TokenHash).IsUnique();
+            HasIndex(x => new { x.UserId, x.Status, x.ExpiresAt });
+            HasRequired(x => x.User).WithMany().HasForeignKey(x => x.UserId).WillCascadeOnDelete(true);
         }
     }
 

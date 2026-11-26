@@ -184,6 +184,21 @@
     <Reference Include="System.Xml" />
     <Reference Include="WindowsBase" />
     <Reference Include="System.Configuration" />
+    <Reference Include="Microsoft.AspNet.SignalR.Core">
+      <HintPath>packages\Microsoft.AspNet.SignalR.Core.2.4.3\lib\net45\Microsoft.AspNet.SignalR.Core.dll</HintPath>
+    </Reference>
+    <Reference Include="Microsoft.Owin">
+      <HintPath>packages\Microsoft.Owin.4.2.3\lib\net45\Microsoft.Owin.dll</HintPath>
+    </Reference>
+    <Reference Include="Microsoft.Owin.Host.SystemWeb">
+      <HintPath>packages\Microsoft.Owin.Host.SystemWeb.4.2.3\lib\net45\Microsoft.Owin.Host.SystemWeb.dll</HintPath>
+    </Reference>
+    <Reference Include="Microsoft.Owin.Security">
+      <HintPath>packages\Microsoft.Owin.Security.4.2.3\lib\net45\Microsoft.Owin.Security.dll</HintPath>
+    </Reference>
+    <Reference Include="Owin">
+      <HintPath>packages\Owin.1.0\lib\net40\Owin.dll</HintPath>
+    </Reference>
     <Reference Include="System.Web.Services" />
     <Reference Include="System.EnterpriseServices" />
     <Reference Include="Microsoft.Web.Infrastructure, Version=2.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35, processorArchitecture=MSIL">
@@ -291,7 +306,27 @@
     <Compile Include="Migrations\202611260520000_AddPasswordResetTokens.Designer.cs">
       <DependentUpon>202611260520000_AddPasswordResetTokens.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202611260830000_AddExamAttemptAnswerIsFlagged.cs" />
+    <Compile Include="Migrations\202611260830000_AddExamAttemptAnswerIsFlagged.Designer.cs">
+      <DependentUpon>202611260830000_AddExamAttemptAnswerIsFlagged.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Migrations\202611260930000_AddStudentWrongQuestionProgress.cs" />
+    <Compile Include="Migrations\202611260930000_AddStudentWrongQuestionProgress.Designer.cs">
+      <DependentUpon>202611260930000_AddStudentWrongQuestionProgress.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Migrations\202611261015000_AddQuestionIssueReports.cs" />
+    <Compile Include="Migrations\202611261015000_AddQuestionIssueReports.Designer.cs">
+      <DependentUpon>202611261015000_AddQuestionIssueReports.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Migrations\202611261130000_AddStudentLessonNotes.cs" />
+    <Compile Include="Migrations\202611261130000_AddStudentLessonNotes.Designer.cs">
+      <DependentUpon>202611261130000_AddStudentLessonNotes.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\Configuration.cs" />
+    <Compile Include="Migrations\202611261200000_AddLoginDeviceTransfers.cs" />
+    <Compile Include="Migrations\202611261200000_AddLoginDeviceTransfers.Designer.cs">
+      <DependentUpon>202611261200000_AddLoginDeviceTransfers.cs</DependentUpon>
+    </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -316,6 +351,11 @@
     <Compile Include="Services\Dashboard\ExamResultsExport.cs" />
     <Compile Include="Services\Auth\AccessScopeService.cs" />
     <Compile Include="Services\Auth\AccountOrchestratorService.cs" />
+    <Compile Include="Services\Auth\LoginDeviceGuardService.cs" />
+    <Compile Include="Services\Auth\LoginAlertTransport.cs" />
+    <Compile Include="Startup.cs" />
+    <Compile Include="Controllers\LoginAlertsController.cs" />
+    <Compile Include="Models\Entities\LoginTransferRequest.cs" />
     <Compile Include="Services\Auth\AuthProviders.cs" />
     <Compile Include="Services\Auth\AuthVerificationService.cs" />
     <Compile Include="Services\Auth\StudentProfileService.cs" />
@@ -330,11 +370,14 @@
     <Compile Include="Services\Dashboard\DashboardService.cs" />
     <Compile Include="Services\Exams\ExamQuestionMatrix.cs" />
     <Compile Include="Services\Exams\ExamWorkflowService.cs" />
+    <Compile Include="Services\Exams\QuestionIssueReportService.cs" />
     <Compile Include="Services\Exams\ExamPracticeRules.cs" />
     <Compile Include="Services\Exams\ExamPracticeService.cs" />
     <Compile Include="Services\Exams\TeacherExamManageService.cs" />
+    <Compile Include="Services\Exams\WrongQuestionPracticeService.cs" />
     <Compile Include="Services\Lessons\LessonLearningPath.cs" />
     <Compile Include="Services\Lessons\LessonService.cs" />
+    <Compile Include="Services\Lessons\StudentLessonNoteService.cs" />
     <Compile Include="Services\Practices\PracticeWorkspaceService.cs" />
     <Compile Include="Services\Questions\IQuestionStrategy.cs" />
     <Compile Include="Services\Questions\QuestionStrategyBase.cs" />
@@ -578,7 +621,13 @@
     <Content Include="Views\Account\VerifyResetCode.cshtml" />
     <Content Include="Views\Account\ResetPassword.cshtml" />
     <Content Include="Views\Emails\PasswordResetCode.cshtml" />
+    <Content Include="Views\Emails\LoginTransferCode.cshtml" />
+    <Content Include="Views\Account\LoginTransfer.cshtml" />
+    <Content Include="Scripts\login-owner-alerts.js" />
+    <Content Include="Scripts\requiredJS\jquery.signalR-2.4.3.min.js" />
+    <Content Include="Scripts\requiredJS\jquery.signalR-LICENSE.txt" />
     <Content Include="Views\Exam\TakeExam.cshtml" />
+    <Content Include="Views\Exam\WrongQuestions.cshtml" />
     <Content Include="Views\Practice\Index.cshtml" />
     <Content Include="Views\Practice\Workspace.cshtml" />
     <Content Include="Views\Practice\Review.cshtml" />
@@ -665,6 +714,21 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611260520000_AddPasswordResetTokens.resx">
       <DependentUpon>202611260520000_AddPasswordResetTokens.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611260830000_AddExamAttemptAnswerIsFlagged.resx">
+      <DependentUpon>202611260830000_AddExamAttemptAnswerIsFlagged.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611260930000_AddStudentWrongQuestionProgress.resx">
+      <DependentUpon>202611260930000_AddStudentWrongQuestionProgress.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611261015000_AddQuestionIssueReports.resx">
+      <DependentUpon>202611261015000_AddQuestionIssueReports.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611261130000_AddStudentLessonNotes.resx">
+      <DependentUpon>202611261130000_AddStudentLessonNotes.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611261200000_AddLoginDeviceTransfers.resx">
+      <DependentUpon>202611261200000_AddLoginDeviceTransfers.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

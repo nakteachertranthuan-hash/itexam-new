@@ -134,4 +134,45 @@ namespace itexam_v2.Models.Lessons
         public string Title { get; set; }
         public WorkspaceAppType AppType { get; set; }
     }
+
+    /// <summary>
+    /// Một thẻ ghi chú ngắn có tiêu đề và nội dung của học sinh gắn với một bài học.
+    /// </summary>
+    public class StudentLessonNoteItemViewModel
+    {
+        public int Id { get; set; }
+        public int LessonId { get; set; }
+        public int LessonOrderIndex { get; set; }
+        public string LessonTitle { get; set; }
+        public string Title { get; set; }
+        public string Content { get; set; }
+        public DateTime CreatedAtUtc { get; set; }
+        public DateTime UpdatedAtUtc { get; set; }
+    }
+
+    public class StudentLessonNoteListViewModel
+    {
+        public string Query { get; set; }
+        public int? LessonId { get; set; }
+        public int TotalCount { get; set; }
+        public List<StudentLessonNoteItemViewModel> Items { get; set; } = new List<StudentLessonNoteItemViewModel>();
+    }
+
+    public class SaveStudentLessonNoteInputModel
+    {
+        public int? Id { get; set; }
+
+        [Range(1, int.MaxValue)]
+        public int LessonId { get; set; }
+
+        [AllowHtml]
+        [Required(ErrorMessage = "Vui lòng nhập tiêu đề ngắn cho ghi chú.")]
+        [StringLength(200, MinimumLength = 1, ErrorMessage = "Tiêu đề ghi chú không vượt quá 200 ký tự.")]
+        public string Title { get; set; }
+
+        [AllowHtml]
+        [Required(ErrorMessage = "Vui lòng nhập nội dung ghi chú.")]
+        [StringLength(2000, MinimumLength = 1, ErrorMessage = "Nội dung ghi chú không vượt quá 2000 ký tự.")]
+        public string Content { get; set; }
+    }
 }

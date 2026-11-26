@@ -26,11 +26,13 @@ namespace itexam_v2.Data
         public DbSet<AppUser> Users { get; set; }
         public DbSet<UserLogin> UserLogins { get; set; }
         public DbSet<PasswordResetToken> PasswordResetTokens { get; set; }
+        public DbSet<LoginTransferRequest> LoginTransferRequests { get; set; }
 
         // 2. Phân hệ Học tập
         public DbSet<Lesson> Lessons { get; set; }
         public DbSet<StudentLesson> StudentLessons { get; set; }
         public DbSet<StudentLessonQuizAttempt> StudentLessonQuizAttempts { get; set; }
+        public DbSet<StudentLessonNote> StudentLessonNotes { get; set; }
 
         // 3. Phân hệ Thực hành Cloud
         public DbSet<PracticeTopic> PracticeTopics { get; set; }
@@ -44,6 +46,8 @@ namespace itexam_v2.Data
         public DbSet<ExamAttempt> ExamAttempts { get; set; }
         public DbSet<ExamAttemptAnswer> ExamAttemptAnswers { get; set; }
         public DbSet<ExamPracticeArtifact> ExamPracticeArtifacts { get; set; }
+        public DbSet<StudentWrongQuestionProgress> StudentWrongQuestionProgresses { get; set; }
+        public DbSet<QuestionIssueReport> QuestionIssueReports { get; set; }
         public DbSet<Subject> Subjects { get; set; }
         public DbSet<TeacherClassAssignment> TeacherClassAssignments { get; set; }
         public DbSet<StudentClassHistory> StudentClassHistories { get; set; }
@@ -60,10 +64,12 @@ namespace itexam_v2.Data
             modelBuilder.Configurations.Add(new AppUserConfiguration());
             modelBuilder.Configurations.Add(new UserLoginConfiguration());
             modelBuilder.Configurations.Add(new PasswordResetTokenConfiguration());
+            modelBuilder.Configurations.Add(new LoginTransferRequestConfiguration());
 
             modelBuilder.Configurations.Add(new LessonConfiguration());
             modelBuilder.Configurations.Add(new StudentLessonConfiguration());
             modelBuilder.Configurations.Add(new StudentLessonQuizAttemptConfiguration());
+            modelBuilder.Configurations.Add(new StudentLessonNoteConfiguration());
             modelBuilder.Configurations.Add(new PracticeTopicConfiguration());
             modelBuilder.Configurations.Add(new StudentPracticeConfiguration());
 
@@ -74,6 +80,8 @@ namespace itexam_v2.Data
             modelBuilder.Configurations.Add(new ExamAttemptConfiguration());
             modelBuilder.Configurations.Add(new ExamAttemptAnswerConfiguration());
             modelBuilder.Configurations.Add(new ExamPracticeArtifactConfiguration());
+            modelBuilder.Configurations.Add(new StudentWrongQuestionProgressConfiguration());
+            modelBuilder.Configurations.Add(new QuestionIssueReportConfiguration());
 
             modelBuilder.Configurations.Add(new SubjectConfiguration());
             modelBuilder.Configurations.Add(new TeacherClassAssignmentConfiguration());

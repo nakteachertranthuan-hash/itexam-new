@@ -24,12 +24,16 @@ namespace itexam_v2.Controllers
     {
         private const string PasswordResetSessionKey = "ITExam_VerifiedPasswordResetToken";
         private const string PasswordResetEmailViewPath = "~/Views/Emails/PasswordResetCode.cshtml";
+        private const string TransferTokenKey = "ITExam_LoginTransferToken";
+        private const string TransferReturnUrlKey = "ITExam_LoginTransferReturnUrl";
 
         private readonly ItExamDbContext _db;
         private readonly ISessionHelper _sessionHelper;
         private readonly IAccountOrchestratorService _accountService;
         private readonly IStudentProfileService _profileService;
         private readonly IPasswordResetService _passwordResetService;
+        private readonly LoginDeviceGuardService _deviceGuard;
+        private readonly IEmailSenderService _emailSender;
 
         public AccountController()
         {
@@ -39,14 +43,17 @@ namespace itexam_v2.Controllers
             var verificationService = new AuthVerificationService(_db, _sessionHelper);
             _accountService = new AccountOrchestratorService(_db, _sessionHelper, providerFactory, verificationService);
             _profileService = new StudentProfileService(_db, _sessionHelper, verificationService);
-            _passwordResetService = new PasswordResetService(_db, new GoogleWorkspaceEmailService());
+            _emailSender = new GoogleWorkspaceEmailService();
+            _passwordResetService = new PasswordResetService(_db, _emailSender);
+            _deviceGuard = new LoginDeviceGuardService(_db);
         }
 
         [HttpGet]
         [AllowAnonymous]
         public async Task<ActionResult> Login(string returnUrl)
         {
-            if (_sessionHelper.GetCurrentSession() != null)
+            if (_sessionHelper.GetCurrentSession() != null &&
+                (await new AuthVerificationService(_db, _sessionHelper).VerifyActiveSessionAsync(requireCompletedProfile: false)).IsSuccess)
             {
                 return RedirectToDefaultDashboard();
             }
@@ -72,9 +79,12 @@ namespace itexam_v2.Controllers
                 return View(model);
             }
 
-            var result = await _accountService.SignInLocalAsync(model);
+            var attempt = GetDeviceAttempt();
+            var result = await _accountService.SignInLocalAsync(model, attempt);
             if (!result.IsSuccess)
             {
+                if (attempt.Token != null)
+                    return Redirect(await BeginTransferAsync(attempt, model.ReturnUrl));
                 ModelState.AddModelError(string.Empty, result.Message);
                 await PopulateSchoolsForViewAsync();
                 return View(model);
@@ -83,6 +93,7 @@ namespace itexam_v2.Controllers
             // Cấp Cookie sau khi Service báo đăng nhập thành công
             // ==============================================================
             _sessionHelper.SetAuthCookie(result.Data.Username);
+            ClearTransfer();
 
             if (result.Data.IsStudent && !result.Data.IsProfileCompleted)
             {
@@ -163,6 +174,7 @@ namespace itexam_v2.Controllers
             // Tự động cấp Cookie sau khi đăng ký thành công
             // ==================================================
             _sessionHelper.SetAuthCookie(result.Data.Username);
+            ClearTransfer();
 
             return RedirectToDefaultDashboard();
         }
@@ -187,9 +199,12 @@ namespace itexam_v2.Controllers
         [ValidateAntiForgeryToken]
         public async Task<JsonResult> GoogleLogin(string idToken, string returnUrl)
         {
-            var result = await _accountService.SignInOrProvisionGoogleAsync(idToken);
+            var attempt = GetDeviceAttempt();
+            var result = await _accountService.SignInOrProvisionGoogleAsync(idToken, attempt);
             if (!result.IsSuccess)
             {
+                if (attempt.Token != null)
+                    return Json(model_Result<object>.Success(new { redirectUrl = await BeginTransferAsync(attempt, returnUrl) }, result.Message));
                 return Json(model_Result<object>.Fail(result.Message));
             }
 
@@ -197,6 +212,7 @@ namespace itexam_v2.Controllers
             // Cấp Cookie cho user đăng nhập bằng Google
             // ==============================================================
             _sessionHelper.SetAuthCookie(result.Data.Username);
+            ClearTransfer();
 
             string redirectUrl = (result.Data.IsStudent && !result.Data.IsProfileCompleted)
                 ? Url.Action("CompleteProfile", "Account")
@@ -205,6 +221,116 @@ namespace itexam_v2.Controllers
                     : GetDashboardUrlByRole(result.Data.Role));
 
             return Json(model_Result<object>.Success(new { redirectUrl }, result.Message));
+        }
+
+        [HttpGet]
+        [AllowAnonymous]
+        [OutputCache(NoStore = true, Duration = 0, VaryByParam = "None")]
+        public async Task<ActionResult> LoginTransfer()
+        {
+            if (TransferToken == null) return RedirectToAction("Login");
+            return View(await _deviceGuard.GetStateAsync(TransferToken));
+        }
+
+        [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> LoginTransferStatus()
+        {
+            var state = await _deviceGuard.GetStateAsync(TransferToken, includeRecoveryOptions: false);
+            return Json(new { status = state.Status.ToString(), teacherHelpDeclined = state.TeacherHelpDeclined });
+        }
+
+        [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> SendLoginTransferCode()
+        {
+            return Json(await _deviceGuard.SendCodeAsync(TransferToken, _emailSender,
+                code => RazorViewRenderer.RenderViewToString(ControllerContext, "~/Views/Emails/LoginTransferCode.cshtml", code)));
+        }
+
+        [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> VerifyLoginTransferCode(string code)
+        {
+            return await FinishTransferAsync(code ?? string.Empty);
+        }
+
+        [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> RequestLoginTransferHelp()
+        {
+            var result = await _deviceGuard.RequestTeacherHelpAsync(TransferToken);
+            return Json(new
+            {
+                result.IsSuccess,
+                result.Message,
+                sentAt = result.IsSuccess ? result.Data.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'") : null
+            });
+        }
+
+        [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
+        public Task<JsonResult> CompleteLoginTransfer() => FinishTransferAsync();
+
+        private async Task<JsonResult> FinishTransferAsync(string code = null)
+        {
+            var result = await _accountService.CompleteTransferAsync(TransferToken, code);
+            if (!result.IsSuccess) return Json(model_Result<object>.Fail(result.Message));
+
+            string returnUrl = Session?[TransferReturnUrlKey] as string;
+            ClearTransfer();
+            _sessionHelper.SetAuthCookie(result.Data.Username);
+            string redirectUrl = await GetTransferDestinationAsync(result.Data, returnUrl);
+            return Json(model_Result<object>.Success(new { redirectUrl }));
+        }
+
+        private async Task<string> GetTransferDestinationAsync(UserSessionModel user, string returnUrl)
+        {
+            if (user.IsStudent)
+            {
+                if (!user.IsProfileCompleted) return Url.Action("CompleteProfile");
+                var now = System.DateTime.Now;
+                var scopedExams = AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), user);
+                int examId = await _db.ExamAttempts.AsNoTracking().Where(a => a.StudentId == user.UserId &&
+                        a.Status == ExamAttemptStatus.Doing && a.ExpiresAt > now &&
+                        scopedExams.Any(e => e.Id == a.ExamId && e.IsPublished && e.Grade == user.Grade))
+                    .OrderBy(a => a.ExpiresAt).ThenBy(a => a.Id).Select(a => a.ExamId).FirstOrDefaultAsync();
+                if (examId != 0) return Url.Action("TakeExam", "Exam", new { id = examId, resumeOnly = true });
+            }
+            return Url.IsLocalUrl(returnUrl) ? returnUrl : GetDashboardUrlByRole(user.Role);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> DecideLoginTransfer(int id, bool approve)
+        {
+            return Json(await _deviceGuard.DecideAsync(id, _sessionHelper.GetCurrentSession(), approve));
+        }
+
+        private string TransferToken => Session?[TransferTokenKey] as string;
+
+        private LoginDeviceAttempt GetDeviceAttempt()
+        {
+            return new LoginDeviceAttempt { IpAddress = Request.UserHostAddress, UserAgent = Request.UserAgent };
+        }
+
+        private async Task<string> BeginTransferAsync(LoginDeviceAttempt attempt, string returnUrl)
+        {
+            Session[TransferTokenKey] = attempt.Token;
+            Session[TransferReturnUrlKey] = Url.IsLocalUrl(returnUrl) ? returnUrl : null;
+            await new SignalRLoginAlertNotifier(_db).NotifyAsync(attempt.AlertRecipients);
+            return Url.Action("LoginTransfer");
+        }
+
+        private void ClearTransfer()
+        {
+            Session?.Remove(TransferTokenKey);
+            Session?.Remove(TransferReturnUrlKey);
         }
 
         /// <summary>
@@ -401,9 +527,10 @@ namespace itexam_v2.Controllers
 
         [HttpPost]
         [CustomAuth(UserRole.Admin, UserRole.Teacher, UserRole.Student, RequireCompletedProfile = false)]
-        public ActionResult Logout()
+        [ValidateAntiForgeryToken]
+        public async Task<ActionResult> Logout()
         {
-            _accountService.SignOut();
+            await _accountService.SignOutAsync();
             return RedirectToAction("Index", "Home");
         }
 

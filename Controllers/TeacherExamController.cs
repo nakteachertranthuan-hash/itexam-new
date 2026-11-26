@@ -24,7 +24,9 @@ namespace itexam_v2.Controllers
         private readonly ItExamDbContext _db;
         private readonly ISessionHelper _sessionHelper;
         private readonly ITeacherExamManageService _teacherExamService;
+        private readonly IExamWorkflowService _examWorkflowService;
         private readonly IQuestionWordImportService _wordImportService;
+        private readonly IQuestionIssueReportService _issueReportService;
 
         public TeacherExamController()
         {
@@ -32,9 +34,13 @@ namespace itexam_v2.Controllers
             _sessionHelper = new SessionHelper();
             var authVerifyService = new AuthVerificationService(_db, _sessionHelper);
             var strategyFactory = new QuestionStrategyFactory();
+            var practiceService = new ExamPracticeService(_db, authVerifyService, new GoogleDriveStorageProvider());
             _teacherExamService = new TeacherExamManageService(_db, authVerifyService, strategyFactory,
-                practiceService: new ExamPracticeService(_db, authVerifyService, new GoogleDriveStorageProvider()));
+                practiceService: practiceService);
+            _examWorkflowService = new ExamWorkflowService(_db, authVerifyService, strategyFactory,
+                practiceService: practiceService);
             _wordImportService = new QuestionWordImportService(_db, authVerifyService, strategyFactory);
+            _issueReportService = new QuestionIssueReportService(_db);
         }
 
         [HttpGet]
@@ -217,6 +223,62 @@ namespace itexam_v2.Controllers
             var json = Json(res);
             json.MaxJsonLength = int.MaxValue;
             return json;
+        }
+
+        [HttpGet]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public async Task<ActionResult> PreviewExam(int id)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _examWorkflowService.BuildExamPreviewForTeacherAsync(id, currentUser);
+            if (!result.IsSuccess || result.Data == null)
+            {
+                TempData["ErrorMessage"] = result.Message;
+                return RedirectToAction("Index");
+            }
+
+            return View("~/Views/Exam/TakeExam.cshtml", result.Data);
+        }
+
+        [HttpPost]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> GradePreview(itexam_v2.Models.Exams.TeacherPreviewGradeInputModel input)
+        {
+            if (!ModelState.IsValid)
+            {
+                return Json(model_Result<itexam_v2.Models.Exams.TeacherPreviewGradeResultViewModel>.Fail("Dữ liệu chấm thử không hợp lệ."));
+            }
+
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _examWorkflowService.GradeExamPreviewAsync(input, currentUser);
+            var json = Json(result);
+            json.MaxJsonLength = int.MaxValue;
+            return json;
+        }
+
+        [HttpGet]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public async Task<JsonResult> GetQuestionIssueReports(QuestionIssueStatus? status = null)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _issueReportService.GetReportsForTeacherAsync(currentUser, status);
+            return Json(result, JsonRequestBehavior.AllowGet);
+        }
+
+        [HttpPost]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> UpdateQuestionIssueStatus(itexam_v2.Models.Exams.UpdateQuestionIssueStatusInputModel input)
+        {
+            if (!ModelState.IsValid)
+            {
+                return Json(model_Result<itexam_v2.Models.Exams.QuestionIssueReportItemViewModel>.Fail("Dữ liệu cập nhật trạng thái báo lỗi không hợp lệ."));
+            }
+
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _issueReportService.UpdateReportStatusAsync(input, currentUser);
+            return Json(result);
         }
 
         protected override void Dispose(bool disposing)

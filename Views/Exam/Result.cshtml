@@ -12,6 +12,8 @@
 
     int partialCount = Model.QuestionReviews.Count(q => !q.IsPendingManualGrade && !q.IsCorrect && q.EarnedScore > 0);
     int wrongCount = Model.QuestionReviews.Count(q => !q.IsPendingManualGrade && !q.IsCorrect && q.EarnedScore == 0);
+    int practiceableWrongCount = Model.QuestionReviews.Count(q =>
+        !q.IsPendingManualGrade && !q.IsCorrect && q.QuestionType != QuestionType.CloudPractice);
 
     // Kiểm tra vai trò người đang xem để hiển thị đúng nút điều hướng
     var currentUser = new SessionHelper().GetCurrentSession();
@@ -177,9 +179,21 @@
                                 <span class="fw-bold text-primary">Câu @item.DisplayOrder</span>
                                 <span class="badge @badgeColor">@statusLabel</span>
                             </div>
-                            <span class="fw-bold">
-                                Điểm: <span class="text-primary">@item.EarnedScore.ToString("0.##")</span> / @(item.MaxScore?.ToString("0.##") ?? "—")
-                            </span>
+                            <div class="d-flex align-items-center gap-2">
+                                @if (isStudent && !Model.ReceiptOnly)
+                                {
+                                    <button type="button"
+                                            class="btn btn-sm btn-outline-danger btn-report-issue"
+                                            data-question-id="@item.QuestionId"
+                                            data-question-order="@item.DisplayOrder"
+                                            title="Báo lỗi câu hỏi hoặc đáp án cho giáo viên">
+                                        <span class="iconify me-1" data-icon="mdi:alert-circle-outline"></span>Báo lỗi
+                                    </button>
+                                }
+                                <span class="fw-bold">
+                                    Điểm: <span class="text-primary">@item.EarnedScore.ToString("0.##")</span> / @(item.MaxScore?.ToString("0.##") ?? "—")
+                                </span>
+                            </div>
                         </div>
 
                         <div class="card-body">
@@ -332,6 +346,14 @@
                         <div class="d-grid gap-2">
                             @if (isStudent)
                             {
+                                if (!Model.ReceiptOnly && practiceableWrongCount > 0)
+                                {
+                                    <a href="@Url.Action("WrongQuestions", "Exam", new { examId = Model.ExamId })"
+                                       class="btn btn-warning text-dark fw-semibold d-flex align-items-center justify-content-center gap-1">
+                                        <span class="iconify" data-icon="mdi:book-refresh-outline" data-width="18"></span>
+                                        <span>Ôn lại câu làm sai</span>
+                                    </a>
+                                }
                                 <a href="@Url.Action("TakeExam", "Exam", new { id = Model.ExamId })"
                                    class="btn btn-primary d-flex align-items-center justify-content-center gap-1">
                                     <span class="iconify" data-icon="mdi:replay" data-width="18"></span>
@@ -358,6 +380,10 @@
                 </div>
             </div>
         </div>
+        }
+        @if (isStudent && !Model.ReceiptOnly)
+        {
+            <form id="issue-report-antiforgery" hidden>@Html.AntiForgeryToken()</form>
         }
     </div>
 </main>
@@ -688,6 +714,66 @@
                     el.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }
             };
+
+            $(document).on('click', '.btn-report-issue', function () {
+                const qId = parseInt($(this).data('question-id'), 10);
+                const qOrder = $(this).data('question-order') || '';
+                const token = $('#issue-report-antiforgery input[name="__RequestVerificationToken"]').val();
+                if (isNaN(qId) || !token) return;
+
+                Swal.fire({
+                    title: 'Báo lỗi Câu ' + qOrder,
+                    html:
+                        '<div class="text-start">' +
+                        '<label class="form-label small fw-bold" for="swal-issue-type">Loại lỗi</label>' +
+                        '<select id="swal-issue-type" class="form-select form-select-sm mb-2">' +
+                        '<option value="1">Đáp án chưa chính xác</option>' +
+                        '<option value="2">Lỗi chính tả / Đề chưa rõ</option>' +
+                        '<option value="3">Lỗi hình ảnh / Định dạng</option>' +
+                        '<option value="4">Lỗi khác</option>' +
+                        '</select>' +
+                        '<label class="form-label small fw-bold" for="swal-issue-desc">Mô tả ngắn gọn (5–1000 ký tự)</label>' +
+                        '<textarea id="swal-issue-desc" class="form-control form-control-sm" rows="3" maxlength="1000" placeholder="Ví dụ: Đáp án chuẩn chưa khớp với lời giải..."></textarea>' +
+                        '</div>',
+                    showCancelButton: true,
+                    confirmButtonText: 'Gửi báo lỗi',
+                    cancelButtonText: 'Hủy',
+                    focusConfirm: false,
+                    preConfirm: function () {
+                        const issueType = parseInt($('#swal-issue-type').val(), 10) || 1;
+                        const desc = ($('#swal-issue-desc').val() || '').trim();
+                        if (desc.length < 5) {
+                            Swal.showValidationMessage('Vui lòng mô tả lỗi tối thiểu 5 ký tự.');
+                            return false;
+                        }
+                        return { issueType: issueType, description: desc };
+                    }
+                }).then(function (dialog) {
+                    if (!dialog.isConfirmed || !dialog.value) return;
+                    $.ajax({
+                        url: '@Url.Action("ReportQuestionIssue", "Exam")',
+                        type: 'POST',
+                        dataType: 'json',
+                        data: {
+                            __RequestVerificationToken: token,
+                            AttemptId: @Model.AttemptId,
+                            QuestionId: qId,
+                            IssueType: dialog.value.issueType,
+                            Description: dialog.value.description
+                        },
+                        success: function (res) {
+                            if (res && res.IsSuccess) {
+                                Swal.fire({ icon: 'success', text: res.Message || 'Đã gửi báo lỗi cho giáo viên.', timer: 2200, showConfirmButton: false });
+                            } else {
+                                Swal.fire({ icon: 'warning', text: (res && res.Message) ? res.Message : 'Không thể gửi báo lỗi.' });
+                            }
+                        },
+                        error: function () {
+                            Swal.fire({ icon: 'error', text: 'Lỗi kết nối khi gửi báo lỗi câu hỏi.' });
+                        }
+                    });
+                });
+            });
 
             $(function () {
                 renderAllReviewCards();
