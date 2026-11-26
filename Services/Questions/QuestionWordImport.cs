@@ -596,8 +596,8 @@ namespace itexam_v2.Services.Questions
             var leftCol = new List<MatchingNodeItem>();
             var rightCol = new List<MatchingNodeItem>();
             var pairs = new Dictionary<string, string>();
-            var seenLeft = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var seenRight = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenLeft = new HashSet<string>(StringComparer.Ordinal);
+            var seenRight = new HashSet<string>(StringComparer.Ordinal);
             int leftIdx = 0;
             int rightIdx = 0;
 

@@ -435,6 +435,17 @@ namespace itexam_v2.Tests
             Assert.That(res.IsSuccess, Is.True);
             Assert.That(res.Data[0].IsValid, Is.False);
             Assert.That(string.Join(" ", res.Data[0].Errors), Does.Contain("trùng"));
+
+            byte[] caseDistinctDoc = BuildDocx(body =>
+            {
+                AddPara(body, "{Q5} Ghép đơn vị dữ liệu với ký hiệu:");
+                AddPara(body, "bit | b");
+                AddPara(body, "byte | B");
+            });
+
+            var caseRes = QuestionWordImport.Parse(new MemoryStream(caseDistinctDoc), QuestionDifficulty.Medium, QuestionScoringRule.AllOrNothing);
+            Assert.That(caseRes.IsSuccess, Is.True);
+            Assert.That(caseRes.Data[0].IsValid, Is.True);
         }
 
         private static byte[] BuildDocx(Action<Body> build)
