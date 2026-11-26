@@ -74,6 +74,20 @@ namespace itexam_v2.Common.Models
         public string SecurityStamp { get; set; }
 
         /// <summary>
+        /// Object key ảnh đại diện trên Cloudflare R2 (chỉ lưu mã tệp).
+        /// </summary>
+        public string AvatarKey { get; set; }
+
+        public bool HasAvatar => !string.IsNullOrWhiteSpace(AvatarKey);
+
+        /// <summary>
+        /// Mã phiên bản ngắn gắn vào query string ảnh đại diện để trình duyệt tải lại ảnh mới ngay sau khi đổi.
+        /// </summary>
+        public string AvatarVersion => string.IsNullOrWhiteSpace(AvatarKey)
+            ? string.Empty
+            : ((uint)AvatarKey.GetHashCode()).ToString("x");
+
+        /// <summary>
         /// Đánh dấu tài khoản đã có đủ thông tin Trường/Lớp hay chưa (đặc biệt khi mới tạo qua Google).
         /// </summary>
         public bool IsProfileCompleted { get; set; }

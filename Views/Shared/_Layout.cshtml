@@ -1,6 +1,7 @@
 ﻿@using itexam_v2.Common.Enums
 @using itexam_v2.Common.Models
 @using itexam_v2.Helpers.Session
+@using itexam_v2.Services.CloudStorage
 @{
     ISessionHelper sessionHelper = new SessionHelper();
     UserSessionModel currentUser = sessionHelper.GetCurrentSession();
@@ -79,6 +80,50 @@
             font-weight: 600;
         }
 
+        a.nav-user-pill-link {
+            text-decoration: none;
+            transition: background-color 0.18s ease, box-shadow 0.18s ease;
+        }
+
+            a.nav-user-pill-link:hover,
+            a.nav-user-pill-link.active-profile-pill {
+                background-color: rgba(3, 164, 237, 0.2);
+                color: #0f172a;
+                box-shadow: 0 0 0 2px rgba(3, 164, 237, 0.28);
+            }
+
+        .nav-avatar-img {
+            width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            object-fit: cover;
+            border: 1px solid rgba(3, 164, 237, 0.35);
+            flex-shrink: 0;
+        }
+
+        .nav-avatar-initials {
+            width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(135deg, #03a4ed, #2563eb);
+            color: #ffffff;
+            font-size: 0.72rem;
+            font-weight: 800;
+            letter-spacing: 0.3px;
+            flex-shrink: 0;
+        }
+
+        .nav-profile-tag {
+            font-size: 0.72rem;
+            color: #0369a1;
+            font-weight: 700;
+            padding-left: 4px;
+            border-left: 1px solid rgba(3, 164, 237, 0.3);
+        }
+
         .nav-logout-btn {
             border: none;
             cursor: pointer;
@@ -148,8 +193,23 @@
                         </a>
                     </li>
                     <li>
-                        <span class="nav-user-pill" title="@currentUser.SchoolName">
-                            <span class="iconify text-primary" data-icon="bi:mortarboard-fill"></span>
+                        @{
+                            string studentInitials = AvatarImageProcessor.GetInitials(currentUser.FullName, currentUser.Username);
+                            bool isProfileActive = currentController == "account" && currentAction == "profile";
+                        }
+                        <a href="@Url.Action("Profile", "Account")"
+                           id="nav-student-profile-link"
+                           class="nav-user-pill nav-user-pill-link @(isProfileActive ? "active-profile-pill" : "")"
+                           title="Hồ sơ của em — @currentUser.SchoolName">
+                            <img id="nav-student-avatar-img"
+                                 class="nav-avatar-img"
+                                 src="@(currentUser.HasAvatar ? Url.Action("MyAvatar", "Account", new { v = currentUser.AvatarVersion }) : "")"
+                                 alt="Ảnh đại diện"
+                                 style="@(currentUser.HasAvatar ? "" : "display:none;")"
+                                 onerror="this.style.display='none';document.getElementById('nav-student-avatar-initials').style.display='inline-flex';" />
+                            <span id="nav-student-avatar-initials"
+                                  class="nav-avatar-initials"
+                                  style="@(currentUser.HasAvatar ? "display:none;" : "")">@studentInitials</span>
                             <span>@currentUser.FullName</span>
                             @if (!string.IsNullOrWhiteSpace(currentUser.ClassName))
                             {
@@ -159,7 +219,8 @@
                             {
                                 <span class="badge bg-primary rounded-pill">Khối @((int)currentUser.Grade.Value)</span>
                             }
-                        </span>
+                            <span class="nav-profile-tag">Hồ sơ của em</span>
+                        </a>
                     </li>
                     <li>
                         <a href="javascript:void(0);"

@@ -133,4 +133,44 @@ namespace itexam_v2.Models.Auth
         [DataType(DataType.Password)]
         public string ConfirmPassword { get; set; }
     }
+
+    public class ChangePasswordViewModel
+    {
+        [Required(ErrorMessage = "Vui lòng nhập mật khẩu hiện tại.")]
+        [DataType(DataType.Password)]
+        public string CurrentPassword { get; set; }
+
+        [Required(ErrorMessage = "Vui lòng nhập mật khẩu mới.")]
+        [StringLength(100, MinimumLength = 6, ErrorMessage = "Mật khẩu mới phải có ít nhất 6 ký tự.")]
+        [DataType(DataType.Password)]
+        public string NewPassword { get; set; }
+
+        [Compare("NewPassword", ErrorMessage = "Mật khẩu xác nhận không khớp.")]
+        [DataType(DataType.Password)]
+        public string ConfirmPassword { get; set; }
+    }
+
+    public class StudentProfileViewModel
+    {
+        public string FullName { get; set; }
+        public string Username { get; set; }
+        public string Email { get; set; }
+        public string SchoolName { get; set; }
+        public string ClassName { get; set; }
+        public GradeLevel? Grade { get; set; }
+
+        public bool HasLocalPassword { get; set; }
+        public bool IsGoogleLinked { get; set; }
+        public string LinkedGoogleEmail { get; set; }
+
+        public bool HasAvatar { get; set; }
+        public string AvatarVersion { get; set; }
+        public string AvatarInitials { get; set; }
+    }
+
+    public sealed class AvatarFileResult
+    {
+        public byte[] Content { get; set; }
+        public string ContentType { get; set; }
+    }
 }

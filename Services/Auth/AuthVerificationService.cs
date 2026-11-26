@@ -90,6 +90,7 @@ namespace itexam_v2.Services.Auth
             currentSession.ClassName = dbUser.SchoolClass?.ClassName;
             currentSession.Grade = dbUser.SchoolClass?.Grade;
             currentSession.SubjectId = dbUser.SubjectId;
+            currentSession.AvatarKey = dbUser.AvatarKey;
             currentSession.IsProfileCompleted = (dbUser.Role != UserRole.Student) ||
                                                 (dbUser.SchoolId.HasValue && dbUser.ClassId.HasValue && dbUser.SchoolClass != null);
             currentSession.LastVerifiedAt = DateTime.Now;

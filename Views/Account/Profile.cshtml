@@ -1,0 +1,562 @@
+﻿@model itexam_v2.Models.Auth.StudentProfileViewModel
+@using System.Configuration
+@{
+    ViewBag.Title = "Hồ sơ của em";
+    string googleClientId = ConfigurationManager.AppSettings["GoogleAuth:ClientId"];
+    string avatarUrl = Model.HasAvatar
+        ? Url.Action("MyAvatar", "Account", new { v = Model.AvatarVersion })
+        : string.Empty;
+}
+
+<style>
+    .profile-avatar-frame {
+        width: 116px;
+        height: 116px;
+        border-radius: 50%;
+        overflow: hidden;
+        border: 3px solid rgba(3, 164, 237, 0.35);
+        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(135deg, #03a4ed, #2563eb);
+        color: #ffffff;
+        font-size: 2.2rem;
+        font-weight: 800;
+        letter-spacing: 1px;
+        flex-shrink: 0;
+    }
+
+        .profile-avatar-frame img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+    .profile-readonly-label {
+        font-size: 0.8rem;
+        color: #64748b;
+        font-weight: 600;
+        margin-bottom: 2px;
+    }
+
+    .profile-readonly-value {
+        font-size: 0.98rem;
+        font-weight: 600;
+        color: #0f172a;
+        background-color: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 9px 12px;
+    }
+</style>
+
+<main>
+    <div class="container py-4" style="max-width: 980px;">
+        @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "profile-antiforgery-form", style = "display:none;" }))
+        {
+            @Html.AntiForgeryToken()
+        }
+
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+            <div>
+                <h3 class="fw-bold mb-1">Hồ sơ của em</h3>
+                <p class="text-muted small mb-0">
+                    Xem thông tin tài khoản học sinh, thay ảnh đại diện riêng tư và quản lý mật khẩu đăng nhập ITExam.
+                </p>
+            </div>
+            <a href="@Url.Action("Index", "StudentPortal")" class="btn btn-outline-secondary btn-sm">
+                <span class="iconify me-1" data-icon="bi:arrow-left"></span>Quay lại Tổng quan
+            </a>
+        </div>
+
+        <div class="row g-4">
+            <!-- Cột trái: Ảnh đại diện -->
+            <div class="col-lg-4">
+                <div class="card border-0 shadow-sm h-100">
+                    <div class="card-body p-4 text-center d-flex flex-column align-items-center">
+                        <h5 class="fw-bold mb-3 w-100 text-start">Ảnh đại diện</h5>
+
+                        <div class="profile-avatar-frame mb-3">
+                            <img id="profile-avatar-img"
+                                 src="@avatarUrl"
+                                 alt="Ảnh đại diện của @Model.FullName"
+                                 style="@(Model.HasAvatar ? "" : "display:none;")"
+                                 onerror="this.style.display='none';document.getElementById('profile-avatar-initials').style.display='inline';" />
+                            <span id="profile-avatar-initials"
+                                  style="@(Model.HasAvatar ? "display:none;" : "")">@Model.AvatarInitials</span>
+                        </div>
+
+                        <div class="fw-bold fs-6 mb-1">@Model.FullName</div>
+                        <div class="text-muted small mb-3">
+                            @if (!string.IsNullOrWhiteSpace(Model.ClassName))
+                            {
+                                <span>Lớp @Model.ClassName</span>
+                            }
+                            @if (Model.Grade.HasValue)
+                            {
+                                <span> · Khối @((int)Model.Grade.Value)</span>
+                            }
+                        </div>
+
+                        <input type="file"
+                               id="avatar-file-input"
+                               accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+                               class="d-none" />
+
+                        <div class="d-grid gap-2 w-100">
+                            <button type="button" id="btn-choose-avatar" class="btn btn-outline-primary btn-sm fw-semibold">
+                                <span class="iconify me-1" data-icon="bi:image"></span>Chọn ảnh mới (JPG/PNG)
+                            </button>
+
+                            <button type="button" id="btn-save-avatar" class="btn btn-primary btn-sm fw-semibold d-none">
+                                <span class="iconify me-1" data-icon="bi:cloud-arrow-up"></span>Lưu ảnh đại diện
+                            </button>
+
+                            <button type="button" id="btn-cancel-avatar" class="btn btn-light btn-sm border d-none">
+                                Hủy chọn ảnh
+                            </button>
+
+                            <button type="button"
+                                    id="btn-remove-avatar"
+                                    class="btn btn-outline-danger btn-sm @(Model.HasAvatar ? "" : "d-none")">
+                                <span class="iconify me-1" data-icon="bi:trash"></span>Gỡ ảnh về chữ cái đầu
+                            </button>
+                        </div>
+
+                        <div id="avatar-preview-note" class="text-primary small mt-2 d-none">
+                            Đang xem trước ảnh mới. Nhấn <strong>Lưu ảnh đại diện</strong> để áp dụng.
+                        </div>
+
+                        <p class="text-muted mt-3 mb-0" style="font-size: 0.78rem;">
+                            Hỗ trợ ảnh JPG hoặc PNG tối đa 2 MB. Ảnh được thu gọn, xóa dữ liệu vị trí (EXIF) và lưu riêng tư trên Cloudflare R2.
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Cột phải: Thông tin chỉ đọc + Bảo mật mật khẩu & Google -->
+            <div class="col-lg-8 d-flex flex-column gap-4">
+                <!-- Thông tin tài khoản (chỉ đọc) -->
+                <div class="card border-0 shadow-sm">
+                    <div class="card-body p-4">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h5 class="fw-bold mb-0">Thông tin tài khoản</h5>
+                            <span class="badge bg-light text-secondary border">Chỉ xem</span>
+                        </div>
+
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <div class="profile-readonly-label">Họ và tên</div>
+                                <div class="profile-readonly-value">@Model.FullName</div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="profile-readonly-label">Tên đăng nhập</div>
+                                <div class="profile-readonly-value">@Model.Username</div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="profile-readonly-label">Email</div>
+                                <div class="profile-readonly-value">@Model.Email</div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="profile-readonly-label">Trường học</div>
+                                <div class="profile-readonly-value">@(string.IsNullOrWhiteSpace(Model.SchoolName) ? "Chưa cập nhật" : Model.SchoolName)</div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="profile-readonly-label">Lớp học</div>
+                                <div class="profile-readonly-value">@(string.IsNullOrWhiteSpace(Model.ClassName) ? "Chưa cập nhật" : Model.ClassName)</div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="profile-readonly-label">Khối</div>
+                                <div class="profile-readonly-value">@(Model.Grade.HasValue ? ("Khối " + (int)Model.Grade.Value) : "Chưa cập nhật")</div>
+                            </div>
+                        </div>
+
+                        <div class="text-muted small mt-3">
+                            Thông tin cá nhân và trường/lớp do nhà trường quản lý. Nếu có sai sót, em hãy báo giáo viên hoặc quản trị viên trường để cập nhật.
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Đổi / Thiết lập mật khẩu ITExam -->
+                <div class="card border-0 shadow-sm">
+                    <div class="card-body p-4">
+                        @if (Model.HasLocalPassword)
+                        {
+                            <h5 class="fw-bold mb-1">Đổi mật khẩu ITExam</h5>
+                            <p class="text-muted small mb-3">
+                                Nhập mật khẩu ITExam hiện tại và mật khẩu mới (tối thiểu 6 ký tự). Không sử dụng mật khẩu tài khoản Google.
+                            </p>
+
+                            <form id="change-password-form" autocomplete="off">
+                                <div class="row g-3">
+                                    <div class="col-12">
+                                        <label for="cp-current-password" class="form-label small fw-semibold">Mật khẩu hiện tại</label>
+                                        <input type="password" id="cp-current-password" name="CurrentPassword" class="form-control" required />
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label for="cp-new-password" class="form-label small fw-semibold">Mật khẩu mới</label>
+                                        <input type="password" id="cp-new-password" name="NewPassword" class="form-control" minlength="6" maxlength="100" required />
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label for="cp-confirm-password" class="form-label small fw-semibold">Xác nhận mật khẩu mới</label>
+                                        <input type="password" id="cp-confirm-password" name="ConfirmPassword" class="form-control" minlength="6" maxlength="100" required />
+                                    </div>
+                                </div>
+                                <div class="mt-3">
+                                    <button type="submit" id="btn-change-password" class="btn btn-primary btn-sm fw-semibold px-3">
+                                        Cập nhật mật khẩu
+                                    </button>
+                                </div>
+                            </form>
+                        }
+                        else
+                        {
+                            <h5 class="fw-bold mb-1">Thiết lập mật khẩu ITExam</h5>
+                            <p class="text-muted small mb-3">
+                                Tài khoản của em được tạo qua Google nên chưa có mật khẩu ITExam. Em có thể đặt mật khẩu nội bộ (tối thiểu 6 ký tự) mà không cần nhập mật khẩu Google.
+                            </p>
+
+                            <form id="set-password-form" autocomplete="off">
+                                <div class="row g-3">
+                                    <div class="col-md-6">
+                                        <label for="sp-new-password" class="form-label small fw-semibold">Mật khẩu ITExam mới</label>
+                                        <input type="password" id="sp-new-password" name="NewPassword" class="form-control" minlength="6" maxlength="100" required />
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label for="sp-confirm-password" class="form-label small fw-semibold">Xác nhận mật khẩu mới</label>
+                                        <input type="password" id="sp-confirm-password" name="ConfirmPassword" class="form-control" minlength="6" maxlength="100" required />
+                                    </div>
+                                </div>
+                                <div class="mt-3">
+                                    <button type="submit" id="btn-set-password" class="btn btn-primary btn-sm fw-semibold px-3">
+                                        Lưu mật khẩu ITExam
+                                    </button>
+                                </div>
+                            </form>
+                        }
+                    </div>
+                </div>
+
+                <!-- Liên kết tài khoản Google -->
+                <div class="card border-0 shadow-sm">
+                    <div class="card-body p-4 d-flex justify-content-between align-items-center flex-wrap gap-3">
+                        <div>
+                            <h5 class="fw-bold mb-1">Đăng nhập bằng Google</h5>
+                            @if (Model.IsGoogleLinked)
+                            {
+                                <p class="text-muted small mb-0">
+                                    Tài khoản đã liên kết với Google@(string.IsNullOrWhiteSpace(Model.LinkedGoogleEmail) ? "" : " (" + Model.LinkedGoogleEmail + ")").
+                                </p>
+                            }
+                            else
+                            {
+                                <p class="text-muted small mb-0">
+                                    Liên kết tài khoản Google để đăng nhập nhanh bằng 1 chạm.
+                                </p>
+                            }
+                        </div>
+
+                        <div>
+                            @if (Model.IsGoogleLinked)
+                            {
+                                <span class="badge bg-success d-inline-flex align-items-center gap-1 px-3 py-2">
+                                    <span class="iconify" data-icon="mdi:google" data-width="16"></span>
+                                    <span>Đã liên kết Google</span>
+                                </span>
+                            }
+                            else
+                            {
+                                <div id="g_id_onload"
+                                     data-client_id="@googleClientId"
+                                     data-context="use"
+                                     data-ux_mode="popup"
+                                     data-callback="onProfileLinkGoogleCallback"
+                                     data-auto_prompt="false">
+                                </div>
+                                <div class="g_id_signin"
+                                     data-type="standard"
+                                     data-shape="rectangular"
+                                     data-theme="outline"
+                                     data-text="continue_with"
+                                     data-size="medium">
+                                </div>
+                            }
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</main>
+
+@section scripts {
+    @if (!Model.IsGoogleLinked)
+    {
+        <script src="https://accounts.google.com/gsi/client" async defer></script>
+    }
+    <script>
+        (function () {
+            var MAX_BYTES = 2 * 1024 * 1024;
+            var ALLOWED_TYPES = ['image/jpeg', 'image/png'];
+            var selectedFile = null;
+            var savedAvatarUrl = '@Html.Raw(HttpUtility.JavaScriptStringEncode(avatarUrl))';
+            var hasSavedAvatar = @(Model.HasAvatar ? "true" : "false");
+
+            var fileInput = document.getElementById('avatar-file-input');
+            var btnChoose = document.getElementById('btn-choose-avatar');
+            var btnSave = document.getElementById('btn-save-avatar');
+            var btnCancel = document.getElementById('btn-cancel-avatar');
+            var btnRemove = document.getElementById('btn-remove-avatar');
+            var previewNote = document.getElementById('avatar-preview-note');
+            var profileImg = document.getElementById('profile-avatar-img');
+            var profileInitials = document.getElementById('profile-avatar-initials');
+
+            function getAntiForgeryToken() {
+                var tokenInput = document.querySelector('#profile-antiforgery-form input[name="__RequestVerificationToken"]');
+                return tokenInput ? tokenInput.value : '';
+            }
+
+            function renderAvatarState(imgSrc, showImage) {
+                if (showImage && imgSrc) {
+                    profileImg.src = imgSrc;
+                    profileImg.style.display = '';
+                    profileInitials.style.display = 'none';
+                } else {
+                    profileImg.removeAttribute('src');
+                    profileImg.style.display = 'none';
+                    profileInitials.style.display = '';
+                }
+            }
+
+            function syncNavbarAvatar(imgSrc, showImage) {
+                var navImg = document.getElementById('nav-student-avatar-img');
+                var navInitials = document.getElementById('nav-student-avatar-initials');
+                if (!navImg || !navInitials) return;
+                if (showImage && imgSrc) {
+                    navImg.src = imgSrc;
+                    navImg.style.display = '';
+                    navInitials.style.display = 'none';
+                } else {
+                    navImg.removeAttribute('src');
+                    navImg.style.display = 'none';
+                    navInitials.style.display = 'inline-flex';
+                }
+            }
+
+            function resetSelection() {
+                selectedFile = null;
+                fileInput.value = '';
+                btnSave.classList.add('d-none');
+                btnCancel.classList.add('d-none');
+                previewNote.classList.add('d-none');
+                renderAvatarState(savedAvatarUrl, hasSavedAvatar);
+            }
+
+            btnChoose.addEventListener('click', function () {
+                fileInput.click();
+            });
+
+            fileInput.addEventListener('change', function () {
+                var file = fileInput.files && fileInput.files[0];
+                if (!file) {
+                    return;
+                }
+
+                var lowerName = (file.name || '').toLowerCase();
+                var validExt = lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg') || lowerName.endsWith('.png');
+                if (!validExt || (file.type && ALLOWED_TYPES.indexOf(file.type) === -1)) {
+                    Swal.fire('Định dạng chưa hỗ trợ', 'Chỉ chấp nhận tệp ảnh JPG hoặc PNG.', 'warning');
+                    fileInput.value = '';
+                    return;
+                }
+
+                if (file.size > MAX_BYTES) {
+                    Swal.fire('Ảnh quá lớn', 'Ảnh đại diện không được vượt quá 2 MB.', 'warning');
+                    fileInput.value = '';
+                    return;
+                }
+
+                selectedFile = file;
+                var reader = new FileReader();
+                reader.onload = function (e) {
+                    renderAvatarState(e.target.result, true);
+                    btnSave.classList.remove('d-none');
+                    btnCancel.classList.remove('d-none');
+                    previewNote.classList.remove('d-none');
+                };
+                reader.readAsDataURL(file);
+            });
+
+            btnCancel.addEventListener('click', resetSelection);
+
+            btnSave.addEventListener('click', function () {
+                if (!selectedFile) return;
+
+                var formData = new FormData();
+                formData.append('__RequestVerificationToken', getAntiForgeryToken());
+                formData.append('avatar', selectedFile);
+
+                btnSave.disabled = true;
+                btnCancel.disabled = true;
+                btnChoose.disabled = true;
+
+                fetch('@Url.Action("UploadAvatar", "Account")', {
+                    method: 'POST',
+                    body: formData
+                })
+                .then(function (r) { return r.json(); })
+                .then(function (res) {
+                    if (res && res.IsSuccess && res.Data && res.Data.avatarUrl) {
+                        savedAvatarUrl = res.Data.avatarUrl;
+                        hasSavedAvatar = true;
+                        selectedFile = null;
+                        fileInput.value = '';
+                        btnSave.classList.add('d-none');
+                        btnCancel.classList.add('d-none');
+                        previewNote.classList.add('d-none');
+                        btnRemove.classList.remove('d-none');
+                        renderAvatarState(savedAvatarUrl, true);
+                        syncNavbarAvatar(savedAvatarUrl, true);
+                        Swal.fire('Thành công', res.Message || 'Đã cập nhật ảnh đại diện.', 'success');
+                    } else {
+                        resetSelection();
+                        Swal.fire('Chưa lưu được ảnh', (res && res.Message) || 'Ảnh đại diện cũ vẫn được giữ nguyên.', 'error');
+                    }
+                })
+                .catch(function () {
+                    resetSelection();
+                    Swal.fire('Lỗi kết nối', 'Không thể tải ảnh lúc này. Ảnh đại diện cũ vẫn được giữ nguyên.', 'error');
+                })
+                .finally(function () {
+                    btnSave.disabled = false;
+                    btnCancel.disabled = false;
+                    btnChoose.disabled = false;
+                });
+            });
+
+            btnRemove.addEventListener('click', function () {
+                Swal.fire({
+                    title: 'Gỡ ảnh đại diện?',
+                    text: 'Tài khoản sẽ quay về hiển thị chữ cái đầu.',
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonText: 'Gỡ ảnh',
+                    cancelButtonText: 'Hủy'
+                }).then(function (choice) {
+                    if (!choice.isConfirmed) return;
+
+                    var body = new URLSearchParams();
+                    body.append('__RequestVerificationToken', getAntiForgeryToken());
+
+                    fetch('@Url.Action("RemoveAvatar", "Account")', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+                        body: body.toString()
+                    })
+                    .then(function (r) { return r.json(); })
+                    .then(function (res) {
+                        if (res && res.IsSuccess) {
+                            savedAvatarUrl = '';
+                            hasSavedAvatar = false;
+                            resetSelection();
+                            btnRemove.classList.add('d-none');
+                            syncNavbarAvatar('', false);
+                            Swal.fire('Đã gỡ ảnh', res.Message || 'Đã chuyển về chữ cái đầu.', 'success');
+                        } else {
+                            Swal.fire('Không thành công', (res && res.Message) || 'Không thể gỡ ảnh đại diện.', 'error');
+                        }
+                    })
+                    .catch(function () {
+                        Swal.fire('Lỗi kết nối', 'Không thể kết nối máy chủ.', 'error');
+                    });
+                });
+            });
+
+            var changeForm = document.getElementById('change-password-form');
+            if (changeForm) {
+                changeForm.addEventListener('submit', function (e) {
+                    e.preventDefault();
+                    var btn = document.getElementById('btn-change-password');
+                    var body = new URLSearchParams(new FormData(changeForm));
+                    body.append('__RequestVerificationToken', getAntiForgeryToken());
+
+                    btn.disabled = true;
+                    fetch('@Url.Action("ChangePassword", "Account")', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+                        body: body.toString()
+                    })
+                    .then(function (r) { return r.json(); })
+                    .then(function (res) {
+                        if (res && res.IsSuccess) {
+                            changeForm.reset();
+                            Swal.fire('Thành công', res.Message || 'Đổi mật khẩu thành công.', 'success');
+                        } else {
+                            Swal.fire('Không thành công', (res && res.Message) || 'Không thể đổi mật khẩu.', 'error');
+                        }
+                    })
+                    .catch(function () {
+                        Swal.fire('Lỗi kết nối', 'Không thể kết nối máy chủ.', 'error');
+                    })
+                    .finally(function () { btn.disabled = false; });
+                });
+            }
+
+            var setForm = document.getElementById('set-password-form');
+            if (setForm) {
+                setForm.addEventListener('submit', function (e) {
+                    e.preventDefault();
+                    var btn = document.getElementById('btn-set-password');
+                    var body = new URLSearchParams(new FormData(setForm));
+                    body.append('__RequestVerificationToken', getAntiForgeryToken());
+
+                    btn.disabled = true;
+                    fetch('@Url.Action("SetLocalPassword", "Account")', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+                        body: body.toString()
+                    })
+                    .then(function (r) { return r.json(); })
+                    .then(function (res) {
+                        if (res && res.IsSuccess) {
+                            Swal.fire('Thành công', res.Message || 'Đã thiết lập mật khẩu ITExam.', 'success')
+                                .then(function () { window.location.reload(); });
+                        } else {
+                            Swal.fire('Không thành công', (res && res.Message) || 'Không thể thiết lập mật khẩu.', 'error');
+                        }
+                    })
+                    .catch(function () {
+                        Swal.fire('Lỗi kết nối', 'Không thể kết nối máy chủ.', 'error');
+                    })
+                    .finally(function () { btn.disabled = false; });
+                });
+            }
+
+            window.onProfileLinkGoogleCallback = function (response) {
+                if (!response || !response.credential) return;
+                var body = new URLSearchParams();
+                body.append('__RequestVerificationToken', getAntiForgeryToken());
+                body.append('idToken', response.credential);
+
+                fetch('@Url.Action("LinkGoogleAccount", "Account")', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+                    body: body.toString()
+                })
+                .then(function (r) { return r.json(); })
+                .then(function (res) {
+                    if (res && res.IsSuccess) {
+                        Swal.fire('Thành công', res.Message || 'Đã liên kết tài khoản Google.', 'success')
+                            .then(function () { window.location.reload(); });
+                    } else {
+                        Swal.fire('Không thành công', (res && res.Message) || 'Không thể liên kết Google.', 'error');
+                    }
+                })
+                .catch(function () {
+                    Swal.fire('Lỗi kết nối', 'Không thể kết nối máy chủ.', 'error');
+                });
+            };
+        })();
+    </script>
+}
