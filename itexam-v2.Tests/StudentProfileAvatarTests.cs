@@ -487,20 +487,29 @@ namespace itexam_v2.Tests
             var fakeR2 = new FakeR2StorageService();
             string avatarKey = "avatars/students/7/profile.jpg";
 
-            await AdminManageService.CleanupDeletedUserAvatarAsync(avatarKey, fakeR2);
+            await AdminManageService.CleanupDeletedUserAvatarAsync(avatarKey, () => fakeR2);
 
             Assert.That(fakeR2.DeletedKeys, Is.EqualTo(new[] { avatarKey }));
         }
 
         [Test]
-        public async Task CleanupDeletedUserAvatarAsync_NoAvatarKey_DoesNothing()
+        public async Task CleanupDeletedUserAvatarAsync_NoAvatarKey_DoesNotResolveR2Factory()
         {
-            var fakeR2 = new FakeR2StorageService();
+            bool factoryCalled = false;
 
-            await AdminManageService.CleanupDeletedUserAvatarAsync(null, fakeR2);
-            await AdminManageService.CleanupDeletedUserAvatarAsync("   ", fakeR2);
+            await AdminManageService.CleanupDeletedUserAvatarAsync(null, () => { factoryCalled = true; return null; });
+            await AdminManageService.CleanupDeletedUserAvatarAsync("   ", () => { factoryCalled = true; return null; });
 
-            Assert.That(fakeR2.DeletedKeys, Is.Empty);
+            Assert.That(factoryCalled, Is.False);
+        }
+
+        [Test]
+        public void CleanupDeletedUserAvatarAsync_R2FactoryThrows_SwallowsException()
+        {
+            Assert.DoesNotThrowAsync(async () =>
+                await AdminManageService.CleanupDeletedUserAvatarAsync(
+                    "avatars/students/7/profile.jpg",
+                    () => throw new InvalidOperationException("Missing R2 credentials")));
         }
 
         #endregion

@@ -837,25 +837,32 @@ namespace itexam_v2.Services.Admin
                     return model_Result<bool>.Fail("Không thể xóa tài khoản. Vui lòng tải lại danh sách và thử lại.");
                 }
 
-                await CleanupDeletedUserAvatarAsync(deletedAvatarKey, R2UploadService.Instance);
+                if (!string.IsNullOrWhiteSpace(deletedAvatarKey))
+                {
+                    await CleanupDeletedUserAvatarAsync(deletedAvatarKey, () => R2UploadService.Instance);
+                }
                 return model_Result<bool>.Success(true, $"Đã xóa vĩnh viễn tài khoản {user.Username}.");
             }
         }
 
-        public static async Task CleanupDeletedUserAvatarAsync(string avatarKey, IR2StorageService r2Storage)
+        public static async Task CleanupDeletedUserAvatarAsync(string avatarKey, Func<IR2StorageService> r2StorageFactory)
         {
-            if (string.IsNullOrWhiteSpace(avatarKey) || r2Storage == null)
+            if (string.IsNullOrWhiteSpace(avatarKey) || r2StorageFactory == null)
             {
                 return;
             }
 
             try
             {
-                await r2Storage.DeleteFilesAsync(new List<string> { avatarKey });
+                IR2StorageService r2Storage = r2StorageFactory();
+                if (r2Storage != null)
+                {
+                    await r2Storage.DeleteFilesAsync(new List<string> { avatarKey });
+                }
             }
             catch
             {
-                // Best-effort cleanup after DB commit so storage hiccups never roll back account deletion.
+                // Best-effort cleanup after DB commit so missing R2 config or storage hiccups never fail account deletion.
             }
         }
 
