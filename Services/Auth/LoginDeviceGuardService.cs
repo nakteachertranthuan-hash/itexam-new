@@ -454,9 +454,10 @@ namespace itexam_v2.Services.Auth
                 var now = DateTime.UtcNow;
                 if (!IsCurrent(request, user, now, LoginTransferStatus.Pending)) return model_Result<bool>.Fail(ClosedMessage);
                 destination = await VerifiedEmailAsync(user.Id);
-                if (destination == null || request.CodeFailedAttempts >= PasswordResetRules.MaxFailedAttempts)
+                var recent = await RecentCodeRequests(_db.LoginTransferRequests, user.Id, now).ToListAsync();
+                if (destination == null || recent.Sum(r => r.CodeFailedAttempts) >= PasswordResetRules.MaxFailedAttempts)
                     return model_Result<bool>.Fail(CodeUnavailable);
-                if (PasswordResetRules.IsWithinResendCooldown(request.CodeSentAt, now, out int wait))
+                if (PasswordResetRules.IsWithinResendCooldown(recent.Select(r => r.CodeSentAt).Max(), now, out int wait))
                     return model_Result<bool>.Fail($"Vui lòng chờ {wait} giây trước khi yêu cầu mã mới.");
                 do
                 {
@@ -483,7 +484,6 @@ namespace itexam_v2.Services.Auth
                     {
                         request.CodeHash = null;
                         request.CodeEmail = null;
-                        request.CodeSentAt = null;
                     }
                     return Task.FromResult(model_Result<bool>.Success(true));
                 });
@@ -497,22 +497,31 @@ namespace itexam_v2.Services.Auth
             if (!IsCurrent(request, user, now, LoginTransferStatus.Pending)) return model_Result<bool>.Fail(ClosedMessage);
             if (request.CodeEmail == null || request.CodeEmail != await VerifiedEmailAsync(user.Id))
                 return model_Result<bool>.Fail(CodeUnavailable);
-            return EvaluateCode(request, user, token, code, now);
+            var recent = await RecentCodeRequests(_db.LoginTransferRequests, user.Id, now).ToListAsync();
+            return EvaluateCode(request, user, token, code, now, recent.Sum(r => r.CodeFailedAttempts));
+        }
+
+        internal static IQueryable<LoginTransferRequest> RecentCodeRequests(IQueryable<LoginTransferRequest> requests,
+            int userId, DateTime now)
+        {
+            var cutoff = now.AddMinutes(-PasswordResetRules.CodeExpiryMinutes);
+            return requests.Where(r => r.UserId == userId && r.CodeSentAt > cutoff);
         }
 
         internal static string HashCode(string token, string code) => PasswordResetRules.ComputeSha256Hex(token + "|" + code);
 
-        internal static model_Result<bool> EvaluateCode(LoginTransferRequest request, AppUser user, string token, string input, DateTime now)
+        internal static model_Result<bool> EvaluateCode(LoginTransferRequest request, AppUser user, string token, string input,
+            DateTime now, int recentFailures)
         {
             if (!IsCurrent(request, user, now, LoginTransferStatus.Pending) || request.CodeHash == null ||
                 !request.CodeSentAt.HasValue || request.CodeSentAt.Value.AddMinutes(PasswordResetRules.CodeExpiryMinutes) <= now ||
-                request.CodeFailedAttempts >= PasswordResetRules.MaxFailedAttempts)
+                recentFailures >= PasswordResetRules.MaxFailedAttempts)
                 return model_Result<bool>.Fail(CodeUnavailable);
             var code = PasswordResetRules.NormalizeCode(input);
             if (!PasswordResetRules.FixedTimeEquals(request.CodeHash, HashCode(token, code)))
             {
                 request.CodeFailedAttempts++;
-                return model_Result<bool>.Fail(request.CodeFailedAttempts >= PasswordResetRules.MaxFailedAttempts
+                return model_Result<bool>.Fail(recentFailures + 1 >= PasswordResetRules.MaxFailedAttempts
                     ? "Bạn đã nhập sai mã quá số lần quy định."
                     : "Mã xác nhận không đúng.");
             }

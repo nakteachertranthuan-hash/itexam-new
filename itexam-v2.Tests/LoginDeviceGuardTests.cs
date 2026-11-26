@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -119,9 +120,9 @@ namespace itexam_v2.Tests
             SetCode(first, "browser-a", "052471");
             SetCode(second, "browser-b", "047690");
 
-            Assert.That(LoginDeviceGuardService.EvaluateCode(second, user, "browser-b", "052471", Now).IsSuccess, Is.False);
-            Assert.That(LoginDeviceGuardService.EvaluateCode(first, user, "browser-b", "052471", Now).IsSuccess, Is.False);
-            Assert.That(LoginDeviceGuardService.EvaluateCode(first, user, "browser-a", "052471", Now).IsSuccess, Is.True);
+            Assert.That(LoginDeviceGuardService.EvaluateCode(second, user, "browser-b", "052471", Now, 0).IsSuccess, Is.False);
+            Assert.That(LoginDeviceGuardService.EvaluateCode(first, user, "browser-b", "052471", Now, 1).IsSuccess, Is.False);
+            Assert.That(LoginDeviceGuardService.EvaluateCode(first, user, "browser-a", "052471", Now, 2).IsSuccess, Is.True);
             Assert.That(LoginDeviceGuardService.TryConsume(second, user, Now), Is.False);
             Assert.That(LoginDeviceGuardService.TryConsume(first, user, Now), Is.True);
             Assert.That(LoginDeviceGuardService.RecordPresence(user, owner, Now, IdleTimeout), Is.False);
@@ -132,15 +133,35 @@ namespace itexam_v2.Tests
         {
             var user = ActiveStudent();
             var waiting = NewRequest(user);
-            Assert.That(LoginDeviceGuardService.EvaluateCode(waiting, user, "browser", "123456", Now).IsSuccess, Is.False);
+            Assert.That(LoginDeviceGuardService.EvaluateCode(waiting, user, "browser", "123456", Now, 0).IsSuccess, Is.False);
             SetCode(waiting, "browser", "123456");
             waiting.CodeSentAt = Now.AddMinutes(-10);
-            Assert.That(LoginDeviceGuardService.EvaluateCode(waiting, user, "browser", "123456", Now).IsSuccess, Is.False);
+            Assert.That(LoginDeviceGuardService.EvaluateCode(waiting, user, "browser", "123456", Now, 0).IsSuccess, Is.False);
             SetCode(waiting, "browser", "123456");
             for (var i = 0; i < PasswordResetRules.MaxFailedAttempts; i++)
-                Assert.That(LoginDeviceGuardService.EvaluateCode(waiting, user, "browser", "111111", Now).IsSuccess, Is.False);
-            Assert.That(LoginDeviceGuardService.EvaluateCode(waiting, user, "browser", "123456", Now).IsSuccess, Is.False);
+                Assert.That(LoginDeviceGuardService.EvaluateCode(waiting, user, "browser", "111111", Now, waiting.CodeFailedAttempts).IsSuccess, Is.False);
+            Assert.That(LoginDeviceGuardService.EvaluateCode(waiting, user, "browser", "123456", Now, waiting.CodeFailedAttempts).IsSuccess, Is.False);
             Assert.That(waiting.Status, Is.EqualTo(LoginTransferStatus.Pending));
+        }
+
+        [Test]
+        public void SupersededRequestsCountTowardTheSameUsersOtpCooldownAndAttemptBudget()
+        {
+            var user = ActiveStudent();
+            var old = NewRequest(user);
+            old.CodeSentAt = Now.AddSeconds(-30);
+            old.CodeFailedAttempts = PasswordResetRules.MaxFailedAttempts;
+            LoginDeviceGuardService.Supersede(old, Now);
+            var next = NewRequest(user);
+            var other = new LoginTransferRequest { UserId = user.Id + 1, CodeSentAt = Now, CodeFailedAttempts = 5 };
+            var requests = new[] { old, next, other }.AsQueryable();
+            var recent = LoginDeviceGuardService.RecentCodeRequests(requests, user.Id, Now).ToList();
+            Assert.That(recent, Is.EqualTo(new[] { old }));
+            Assert.That(PasswordResetRules.IsWithinResendCooldown(recent.Select(r => r.CodeSentAt).Max(), Now, out _), Is.True);
+            SetCode(next, "next", "123456");
+            Assert.That(LoginDeviceGuardService.EvaluateCode(next, user, "next", "123456", Now,
+                recent.Sum(r => r.CodeFailedAttempts)).IsSuccess, Is.False);
+            Assert.That(LoginDeviceGuardService.RecentCodeRequests(requests, user.Id, Now.AddMinutes(10)), Is.Empty);
         }
 
         [TestCase(UserRole.Admin, 5, true, UserRole.Student, false)]
