@@ -409,3 +409,65 @@ form#register {
         align-items: center !important;
         justify-content: center !important;
     }
+
+/* =========================================================
+   TÔ MÀU TAB ĐANG CHỌN & GHIM 📌 GÓC TRÊN PHẢI (.nav-tabs)
+   ========================================================= */
+
+.nav-tabs {
+    border-bottom: 2px solid var(--honey-glow);
+}
+
+    .nav-tabs .nav-link {
+        position: relative;
+        overflow: visible; /* Để icon ghim 📌 không bị cắt khi nhô nhẹ lên viền trên */
+        color: var(--brown);
+        border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+        transition: all 0.25s var(--ease-out);
+    }
+
+        .nav-tabs .nav-link:hover:not(.active) {
+            color: var(--amber);
+            background-color: var(--cream-alt);
+            border-color: transparent;
+        }
+
+        /* Tô màu cho tab đang được chọn */
+        .nav-tabs .nav-link.active {
+            color: var(--amber) !important;
+            background: linear-gradient(180deg, var(--honey-glow) 0%, var(--white) 100%) !important;
+            border-color: var(--honey) var(--honey) var(--white) !important;
+            border-width: 2px 2px 2px 2px;
+        }
+
+            /* Đính kèm 📌 ở góc trên bên phải của tab đang chọn */
+            .nav-tabs .nav-link.active::after {
+                content: "📌";
+                position: absolute;
+                top: -9px;
+                right: -9px;
+                font-size: 1.1rem;
+                line-height: 1;
+                pointer-events: none;
+                transform: rotate(0deg) !important;
+                filter: drop-shadow(rgba(15, 23, 42, 0.2) 0px 2px 4px);
+                animation: pinDrop 0.3s var(--bounce) forwards;
+            }
+/* Hiệu ứng ghim nhẹ khi chuyển tab */
+@keyframes pinDrop {
+    0% {
+        opacity: 0;
+        transform: translateY(-8px) scale(0.6) rotate(0deg);
+    }
+
+    100% {
+        opacity: 1;
+        transform: translateY(0) scale(1) rotate(15deg);
+    }
+}
+
+/*```[cite: 1, 3]
+
+**Tùy chỉnh nhanh vị trí ghim:**
+* Nếu muốn 📌 nằm **gọn bên trong** khung tab (ngay sát phía trên chữ "hỏi"), bạn đổi `top: -12px;` thành `top: 2px;` và giảm `font-size: 0.9rem;`[cite: 9].
+* Nếu muốn áp dụng cho **mọi thanh `.nav-tabs`** trong toàn bộ trang thay vì chỉ thanh này, bạn có thể thay `#teacherExamTabs` bằng `.nav-tabs`.*/
