@@ -166,7 +166,7 @@ namespace itexam_v2.Services.Practices
             }
         }
 
-        private Task<bool> CanAccessPracticeRecordAsync(UserSessionModel currentUser, StudentPractice practice)
+        private Task<bool> CanAccessPracticeRecordAsync(UserSessionModel currentUser, StudentPractice practice, bool includeArchivedClasses)
         {
             if (currentUser == null || practice == null)
             {
@@ -180,10 +180,10 @@ namespace itexam_v2.Services.Practices
 
             if (practice.ClassId.HasValue)
             {
-                return _accessScope.CanAccessClassAsync(currentUser, practice.ClassId.Value, includeArchivedClasses: true);
+                return _accessScope.CanAccessClassAsync(currentUser, practice.ClassId.Value, includeArchivedClasses);
             }
 
-            return _accessScope.CanAccessStudentAsync(currentUser, practice.StudentId);
+            return _accessScope.CanAccessStudentAsync(currentUser, practice.StudentId, includeArchivedClasses);
         }
 
         private IQueryable<StudentPractice> GetAccessiblePracticeQuery(UserSessionModel currentUser)
@@ -234,7 +234,7 @@ namespace itexam_v2.Services.Practices
                     return model_Result<bool>.Fail("Không tìm thấy bài thực hành.");
                 }
 
-                if (!await CanAccessPracticeRecordAsync(currentUser, practice))
+                if (!await CanAccessPracticeRecordAsync(currentUser, practice, includeArchivedClasses: false))
                 {
                     return model_Result<bool>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
                 }
@@ -281,7 +281,7 @@ namespace itexam_v2.Services.Practices
                 return model_Result<StudentPractice>.Fail("Không tìm thấy bài thực hành.");
             }
 
-            if (!await CanAccessPracticeRecordAsync(currentUser, practice))
+            if (!await CanAccessPracticeRecordAsync(currentUser, practice, includeArchivedClasses: true))
             {
                 return model_Result<StudentPractice>.Fail("Bạn không có quyền xem bài thực hành này.");
             }
@@ -360,7 +360,7 @@ namespace itexam_v2.Services.Practices
                 return model_Result<object>.Fail("Không tìm thấy bài thực hành của học sinh.");
             }
 
-            if (!await CanAccessPracticeRecordAsync(currentUser, practice))
+            if (!await CanAccessPracticeRecordAsync(currentUser, practice, includeArchivedClasses: false))
             {
                 return model_Result<object>.Fail("Bạn không có quyền chấm điểm bài thực hành của học sinh lớp khác.");
             }

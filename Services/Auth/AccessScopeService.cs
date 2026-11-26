@@ -29,7 +29,7 @@ namespace itexam_v2.Services.Auth
         /// <summary>
         /// Kiểm tra người dùng có quyền xem/chấm bài của một học sinh cụ thể hay không (chống IDOR).
         /// </summary>
-        Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId);
+        Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId, bool includeArchivedClasses = false);
 
         /// <summary>
         /// Kiểm tra Giáo viên/Admin có quyền xem & dùng chung học liệu (Bài giảng, Thực hành, Câu hỏi, Đề thi) hay không.
@@ -221,7 +221,7 @@ namespace itexam_v2.Services.Auth
             return await query.AnyAsync();
         }
 
-        public async Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId)
+        public async Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId, bool includeArchivedClasses = false)
         {
             if (currentUser == null || studentId <= 0)
             {
@@ -257,7 +257,12 @@ namespace itexam_v2.Services.Auth
 
             if (studentInfo.ClassId.HasValue)
             {
-                return await CanAccessClassAsync(currentUser, studentInfo.ClassId.Value, includeArchivedClasses: true);
+                return await CanAccessClassAsync(currentUser, studentInfo.ClassId.Value, includeArchivedClasses);
+            }
+
+            if (!includeArchivedClasses)
+            {
+                return false;
             }
 
             var accessibleClassIds = await GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: true);
