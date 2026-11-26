@@ -133,8 +133,21 @@ namespace itexam_v2.Services.Exams
                 return model_Result<QuestionIssueReportListViewModel>.Fail("Tài khoản chưa được gắn với trường học.");
             }
 
-            IQueryable<QuestionIssueReport> query = _db.QuestionIssueReports
-                .AsNoTracking()
+            IQueryable<QuestionIssueReport> scopedQuery = ApplyTeacherScopeQuery(
+                _db.QuestionIssueReports.AsNoTracking(),
+                currentUser,
+                _accessScope);
+
+            var statusCounts = await scopedQuery
+                .GroupBy(r => r.Status)
+                .Select(g => new { Status = g.Key, Count = g.Count() })
+                .ToListAsync();
+
+            IQueryable<QuestionIssueReport> filteredQuery = statusFilter.HasValue
+                ? scopedQuery.Where(r => r.Status == statusFilter.Value)
+                : scopedQuery;
+
+            var pageReports = await filteredQuery
                 .Include(r => r.Question)
                 .Include(r => r.Question.Subject)
                 .Include(r => r.Exam)
@@ -142,25 +155,63 @@ namespace itexam_v2.Services.Exams
                 .Include(r => r.Attempt.SchoolClass)
                 .Include(r => r.ReporterStudent)
                 .Include(r => r.ReporterStudent.SchoolClass)
-                .Include(r => r.ResolvedByTeacher);
-
-            if (!isSystemAdmin)
-            {
-                int schoolId = currentUser.SchoolId.Value;
-                query = query.Where(r => r.SchoolId == schoolId);
-            }
-
-            var allReports = await query
-                .OrderByDescending(r => r.CreatedAtUtc)
+                .Include(r => r.ResolvedByTeacher)
+                .OrderByDescending(r => r.Status == QuestionIssueStatus.Open)
+                .ThenByDescending(r => r.Status == QuestionIssueStatus.InReview)
+                .ThenByDescending(r => r.ReportedDuringExam && r.Status == QuestionIssueStatus.Open)
+                .ThenByDescending(r => r.CreatedAtUtc)
                 .Take(300)
                 .ToListAsync();
 
-            var scopedReports = allReports
-                .Where(r => CanTeacherManageReport(currentUser, r.SchoolId, r.Question != null ? r.Question.SubjectId : 0, _accessScope))
-                .ToList();
-
-            var result = BuildReportListViewModel(scopedReports, statusFilter);
+            var countMap = statusCounts.ToDictionary(x => x.Status, x => x.Count);
+            var result = new QuestionIssueReportListViewModel
+            {
+                OpenCount = countMap.TryGetValue(QuestionIssueStatus.Open, out int openCount) ? openCount : 0,
+                InReviewCount = countMap.TryGetValue(QuestionIssueStatus.InReview, out int inReviewCount) ? inReviewCount : 0,
+                ResolvedCount = countMap.TryGetValue(QuestionIssueStatus.Resolved, out int resolvedCount) ? resolvedCount : 0,
+                DismissedCount = countMap.TryGetValue(QuestionIssueStatus.Dismissed, out int dismissedCount) ? dismissedCount : 0,
+                Items = pageReports.Select(r => MapReportItem(r, null)).ToList()
+            };
             return model_Result<QuestionIssueReportListViewModel>.Success(result);
+        }
+
+        internal static IQueryable<QuestionIssueReport> ApplyTeacherScopeQuery(
+            IQueryable<QuestionIssueReport> query,
+            UserSessionModel currentUser,
+            IAccessScopeService accessScope)
+        {
+            if (currentUser == null)
+            {
+                return query.Where(r => false);
+            }
+
+            if (AccessScopeService.IsSystemAdmin(currentUser))
+            {
+                return query;
+            }
+
+            if (!currentUser.SchoolId.HasValue)
+            {
+                return query.Where(r => false);
+            }
+
+            int schoolId = currentUser.SchoolId.Value;
+            query = query.Where(r => r.SchoolId == schoolId);
+
+            if (currentUser.IsAdmin)
+            {
+                return query;
+            }
+
+            if (!currentUser.IsTeacher || accessScope == null)
+            {
+                return query.Where(r => false);
+            }
+
+            int subjectId = accessScope.GetEffectiveTeacherSubjectId(currentUser);
+            return subjectId > 0
+                ? query.Where(r => r.Question != null && r.Question.SubjectId == subjectId)
+                : query.Where(r => false);
         }
 
         public async Task<model_Result<QuestionIssueReportItemViewModel>> UpdateReportStatusAsync(

@@ -176,6 +176,23 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void ApplyTeacherScopeQuery_FiltersSchoolAndSubjectBeforePagination()
+        {
+            var scope = new FakeAccessScope(allowedSchoolId: 1, allowedSubjectId: 10);
+            var teacher = new UserSessionModel { UserId = 2, Role = UserRole.Teacher, SchoolId = 1 };
+
+            var data = new List<QuestionIssueReport>
+            {
+                new QuestionIssueReport { Id = 1, SchoolId = 1, Status = QuestionIssueStatus.Open, Question = new Question { SubjectId = 10 } },
+                new QuestionIssueReport { Id = 2, SchoolId = 1, Status = QuestionIssueStatus.Resolved, Question = new Question { SubjectId = 99 } },
+                new QuestionIssueReport { Id = 3, SchoolId = 2, Status = QuestionIssueStatus.Open, Question = new Question { SubjectId = 10 } }
+            }.AsQueryable();
+
+            var scoped = QuestionIssueReportService.ApplyTeacherScopeQuery(data, teacher, scope).ToList();
+            Assert.That(scoped.Select(r => r.Id).ToList(), Is.EqualTo(new[] { 1 }));
+        }
+
+        [Test]
         public void MapReportItem_DoesNotExposeTransferredStudentNewSchoolClass()
         {
             var reportWithSnapshot = new QuestionIssueReport
