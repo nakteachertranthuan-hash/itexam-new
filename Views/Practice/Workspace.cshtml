@@ -162,6 +162,14 @@
                 <div class="alert alert-warning p-2 small mb-0">
                     <strong>Lưu ý:</strong> Vẽ sơ đồ trong khung draw.io rồi bấm <strong>Lưu sơ đồ</strong> để lưu ảnh lên hệ thống. Khi bấm <strong>Nộp bài</strong>, hệ thống tự lưu lần cuối rồi khóa bài để giáo viên chấm. Hãy vẽ toàn bộ sơ đồ trên <strong>một trang</strong>: giáo viên xem ảnh của trang đang mở khi lưu.
                 </div>
+                <div class="mt-3">
+                    <div class="small fw-bold mb-1">Ảnh giáo viên sẽ chấm</div>
+                    <img id="drawing-preview"
+                         class="img-fluid border rounded bg-white@(hasDrawing ? "" : " d-none")"
+                         alt="Ảnh sơ đồ đã lưu, giáo viên sẽ chấm ảnh này"
+                         src="@(hasDrawing ? Url.Action("DrawingImage", "Practice", new { id = Model.Id }) : "")" />
+                    <div id="drawing-preview-empty" class="small text-muted@(hasDrawing ? " d-none" : "")">Chưa lưu sơ đồ nào.</div>
+                </div>
                 }
                 else
                 {
@@ -277,6 +285,8 @@
                         if (!res || !res.IsSuccess) throw new Error((res && res.Message) || 'Chưa lưu được sơ đồ.');
                         state.hasSaved = true;
                         state.savedRevision = Math.max(state.savedRevision, exportedRevision);
+                        $('#drawing-preview').attr('src', imageUrl + '?v=' + Date.now()).removeClass('d-none');
+                        $('#drawing-preview-empty').addClass('d-none');
                         setStatus(isDirty() ? 'Có thay đổi chưa lưu.' : 'Đã lưu sơ đồ lúc ' + new Date().toLocaleTimeString('vi-VN'),
                             isDirty() ? 'text-warning' : 'text-success');
                     }, function () {
@@ -308,6 +318,7 @@
 
             return {
                 save: save,
+                previewUrl: function () { return imageUrl + '?v=' + Date.now(); },
                 needsSave: function (markSubmitted) { return isDirty() || (markSubmitted && !state.hasSaved); },
                 detach: function () { $(frame).remove(); }
             };
@@ -426,18 +437,36 @@
             finishWorkspace(false);
         });
 
-        $('#btn-submit-practice').on('click', function () {
-            Swal.fire({
-                icon: 'warning',
+        function confirmSubmit(content) {
+            return Swal.fire($.extend({
                 title: 'Xác nhận nộp bài',
-                text: 'Bạn muốn hoàn thành bài thực hành và khóa quyền chỉnh sửa tệp?',
                 showCancelButton: true,
                 confirmButtonText: 'Nộp bài',
                 cancelButtonText: 'Hủy'
-            }).then(function (result) {
+            }, content || { icon: 'warning', text: 'Bạn muốn hoàn thành bài thực hành và khóa quyền chỉnh sửa tệp?' })).then(function (result) {
                 if (result.isConfirmed) {
                     finishWorkspace(true);
                 }
+            });
+        }
+
+        $('#btn-submit-practice').on('click', function () {
+            if (!drawing) {
+                confirmSubmit();
+                return;
+            }
+
+            // Lưu trước để học sinh thấy đúng ảnh (trang đang mở) mà giáo viên sẽ chấm rồi mới xác nhận nộp.
+            const $buttons = $('#btn-save-close, #btn-submit-practice').prop('disabled', true);
+            (drawing.needsSave(true) ? drawing.save() : Promise.resolve()).then(function () {
+                $buttons.prop('disabled', false);
+                const $box = $('<div></div>');
+                $box.append($('<p class="mb-2"></p>').text('Giáo viên sẽ chấm đúng ảnh dưới đây (trang đang mở khi lưu). Nộp bài sẽ khóa bài làm.'));
+                $box.append($('<img class="img-fluid border rounded" />').attr({ src: drawing.previewUrl(), alt: 'Ảnh sơ đồ sẽ nộp' }));
+                confirmSubmit({ html: $box[0], width: 720 });
+            }, function (err) {
+                $buttons.prop('disabled', false);
+                Swal.fire({ icon: 'warning', text: err.message, confirmButtonText: 'Đóng' });
             });
         });
 
