@@ -12,6 +12,8 @@
 
     int partialCount = Model.QuestionReviews.Count(q => !q.IsPendingManualGrade && !q.IsCorrect && q.EarnedScore > 0);
     int wrongCount = Model.QuestionReviews.Count(q => !q.IsPendingManualGrade && !q.IsCorrect && q.EarnedScore == 0);
+    int practiceableWrongCount = Model.QuestionReviews.Count(q =>
+        !q.IsPendingManualGrade && !q.IsCorrect && q.QuestionType != QuestionType.CloudPractice);
 
     // Kiểm tra vai trò người đang xem để hiển thị đúng nút điều hướng
     var currentUser = new SessionHelper().GetCurrentSession();
@@ -332,6 +334,14 @@
                         <div class="d-grid gap-2">
                             @if (isStudent)
                             {
+                                if (!Model.ReceiptOnly && practiceableWrongCount > 0)
+                                {
+                                    <a href="@Url.Action("WrongQuestions", "Exam", new { examId = Model.ExamId })"
+                                       class="btn btn-warning text-dark fw-semibold d-flex align-items-center justify-content-center gap-1">
+                                        <span class="iconify" data-icon="mdi:book-refresh-outline" data-width="18"></span>
+                                        <span>Ôn lại câu làm sai</span>
+                                    </a>
+                                }
                                 <a href="@Url.Action("TakeExam", "Exam", new { id = Model.ExamId })"
                                    class="btn btn-primary d-flex align-items-center justify-content-center gap-1">
                                     <span class="iconify" data-icon="mdi:replay" data-width="18"></span>

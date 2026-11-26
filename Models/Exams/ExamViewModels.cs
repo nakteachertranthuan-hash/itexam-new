@@ -291,4 +291,60 @@ namespace itexam_v2.Models.Exams
 
         public List<ExamQuestionReviewViewModel> QuestionReviews { get; set; } = new List<ExamQuestionReviewViewModel>();
     }
+
+    // =========================================================================
+    // ÔN TẬP CÂU LÀM SAI CỦA HỌC SINH (ĐỘC LẬP VỚI ĐIỂM CHÍNH THỨC)
+    // =========================================================================
+
+    public class WrongQuestionExamFilterItem
+    {
+        public int ExamId { get; set; }
+        public string ExamTitle { get; set; }
+        public int WrongCount { get; set; }
+    }
+
+    public class WrongQuestionPracticeItemViewModel
+    {
+        public int QuestionId { get; set; }
+        public QuestionType QuestionType { get; set; }
+        public string ContentHtml { get; set; }
+        public string ClientOptionsJson { get; set; }
+        public int LatestExamId { get; set; }
+        public string LatestExamTitle { get; set; }
+        public int WrongTimesInExams { get; set; }
+        public DateTime LastWrongAt { get; set; }
+        public int PracticeAttempts { get; set; }
+        public int CorrectPracticeCount { get; set; }
+        public bool IsMastered { get; set; }
+    }
+
+    public class WrongQuestionPracticePageViewModel
+    {
+        public int? SelectedExamId { get; set; }
+        public bool IncludeMastered { get; set; }
+        public int TotalWrongQuestions { get; set; }
+        public int NeedReviewCount { get; set; }
+        public int MasteredCount { get; set; }
+        public List<WrongQuestionExamFilterItem> ExamFilters { get; set; } = new List<WrongQuestionExamFilterItem>();
+        public List<WrongQuestionPracticeItemViewModel> Items { get; set; } = new List<WrongQuestionPracticeItemViewModel>();
+    }
+
+    public class WrongQuestionPracticeCheckInputModel
+    {
+        [Range(1, int.MaxValue)]
+        public int QuestionId { get; set; }
+
+        [Required(ErrorMessage = "Vui lòng chọn câu trả lời trước khi kiểm tra.")]
+        public string StudentAnswerJson { get; set; }
+    }
+
+    public class WrongQuestionPracticeCheckResultViewModel
+    {
+        public int QuestionId { get; set; }
+        public bool IsCorrect { get; set; }
+        public bool IsMastered { get; set; }
+        public int PracticeAttempts { get; set; }
+        public int CorrectPracticeCount { get; set; }
+        public string ExplanationHtml { get; set; }
+    }
 }
