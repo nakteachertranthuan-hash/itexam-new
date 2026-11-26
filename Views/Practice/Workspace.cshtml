@@ -247,7 +247,11 @@
                             state.loadFailed = true;
                             const $notice = $('<div class="alert alert-danger m-3"></div>').text(loadFailedMessage);
                             $notice.append(' ', $('<button type="button" class="btn btn-sm btn-danger ms-2">Tải lại trang</button>')
-                                .on('click', function () { window.location.reload(); }));
+                                .on('click', function () {
+                                    // Trang mới tự mở lại quyền sửa; bỏ lệnh khóa của pagehide để nó không đến sau và khóa lại bài.
+                                    isSessionClosedExplicitly = true;
+                                    window.location.reload();
+                                }));
                             $(frame).replaceWith($notice);
                             setStatus(loadFailedMessage, 'text-danger');
                         });
