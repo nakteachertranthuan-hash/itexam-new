@@ -331,6 +331,10 @@
     <Compile Include="Migrations\202611270010000_AddStudentPracticeImages.Designer.cs">
       <DependentUpon>202611270010000_AddStudentPracticeImages.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202611270020000_AddStudentPracticeWorkspaceOpenId.cs" />
+    <Compile Include="Migrations\202611270020000_AddStudentPracticeWorkspaceOpenId.Designer.cs">
+      <DependentUpon>202611270020000_AddStudentPracticeWorkspaceOpenId.cs</DependentUpon>
+    </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -735,6 +739,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611270010000_AddStudentPracticeImages.resx">
       <DependentUpon>202611270010000_AddStudentPracticeImages.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611270020000_AddStudentPracticeWorkspaceOpenId.resx">
+      <DependentUpon>202611270020000_AddStudentPracticeWorkspaceOpenId.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
