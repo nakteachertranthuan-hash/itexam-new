@@ -1919,14 +1919,21 @@
         // NHẬP CÂU HỎI TỪ TỆP WORD (.docx)
         // =====================================================================
         var wordImportValidCount = 0;
+        var wordImportPreviewSeq = 0;
+        var wordImportPreviewedFile = null;
 
         function syncWordImportSaveState() {
             var hasGrade = !!$('#import-q-grade').val();
-            $('#btn-import-q-execute').prop('disabled', !(wordImportValidCount > 0 && hasGrade));
+            var fileInput = document.getElementById('import-q-file');
+            var currentFile = (fileInput && fileInput.files && fileInput.files.length) ? fileInput.files[0] : null;
+            var sameFile = !!wordImportPreviewedFile && currentFile === wordImportPreviewedFile;
+            $('#btn-import-q-execute').prop('disabled', !(wordImportValidCount > 0 && hasGrade && sameFile));
         }
 
         function resetWordImportPreview() {
+            wordImportPreviewSeq++;
             wordImportValidCount = 0;
+            wordImportPreviewedFile = null;
             $('#import-q-grade').val('').prop('disabled', true);
             $('#btn-import-q-execute').prop('disabled', true);
             $('#import-q-summary').empty();
@@ -1972,9 +1979,16 @@
                 return;
             }
 
+            var selectedFile = fileInput.files[0];
+            var reqSeq = ++wordImportPreviewSeq;
+            wordImportValidCount = 0;
+            wordImportPreviewedFile = null;
+            $('#import-q-grade').val('').prop('disabled', true);
+            $('#btn-import-q-execute').prop('disabled', true);
+
             var fd = new FormData();
             fd.append('__RequestVerificationToken', getAntiForgeryToken());
-            fd.append('file', fileInput.files[0]);
+            fd.append('file', selectedFile);
             fd.append('difficulty', $('#import-q-difficulty').val());
             fd.append('scoringRule', $('#import-q-scoring').val());
 
@@ -1988,6 +2002,7 @@
                 processData: false,
                 contentType: false
             }).done(function (res) {
+                if (reqSeq !== wordImportPreviewSeq) return;
                 if (!res || !res.IsSuccess) {
                     resetWordImportPreview();
                     $('#import-q-summary').html($('<span class="text-danger fw-semibold"></span>').text((res && res.Message) || 'Không đọc được tệp Word.'));
@@ -1995,6 +2010,7 @@
                 }
                 var d = res.Data || {};
                 wordImportValidCount = d.ValidQuestions || 0;
+                wordImportPreviewedFile = selectedFile;
                 renderWordImportRows(d);
                 $('#import-q-summary').empty().append(
                     $('<span class="fw-semibold"></span>')
@@ -2008,18 +2024,23 @@
                 }
                 syncWordImportSaveState();
             }).fail(function () {
+                if (reqSeq !== wordImportPreviewSeq) return;
                 resetWordImportPreview();
                 $('#import-q-summary').html('<span class="text-danger fw-semibold">Lỗi kết nối khi kiểm tra tệp Word.</span>');
             }).always(function () {
-                $btn.prop('disabled', false);
+                if (reqSeq === wordImportPreviewSeq) {
+                    $btn.prop('disabled', false);
+                }
             });
         });
 
         $('#btn-import-q-execute').on('click', function () {
             var fileInput = document.getElementById('import-q-file');
             var gradeVal = $('#import-q-grade').val();
-            if (!fileInput || !fileInput.files || !fileInput.files.length) {
-                $('#import-q-summary').html('<span class="text-danger fw-semibold">Vui lòng chọn tệp Word (.docx).</span>');
+            var currentFile = (fileInput && fileInput.files && fileInput.files.length) ? fileInput.files[0] : null;
+            if (!currentFile || !wordImportPreviewedFile || currentFile !== wordImportPreviewedFile) {
+                $('#import-q-summary').html('<span class="text-danger fw-semibold">Tệp Word đã thay đổi. Vui lòng bấm "Đọc file & Kiểm tra" lại trước khi lưu.</span>');
+                syncWordImportSaveState();
                 return;
             }
             if (!gradeVal) {
@@ -2029,7 +2050,7 @@
 
             var fd = new FormData();
             fd.append('__RequestVerificationToken', getAntiForgeryToken());
-            fd.append('file', fileInput.files[0]);
+            fd.append('file', wordImportPreviewedFile);
             fd.append('grade', gradeVal);
             fd.append('difficulty', $('#import-q-difficulty').val());
             fd.append('scoringRule', $('#import-q-scoring').val());
