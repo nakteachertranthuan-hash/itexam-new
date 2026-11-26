@@ -332,6 +332,14 @@
                         <div class="d-grid gap-2">
                             @if (isStudent)
                             {
+                                if (!Model.ReceiptOnly && (wrongCount + partialCount) > 0)
+                                {
+                                    <a href="@Url.Action("WrongQuestions", "Exam", new { examId = Model.ExamId })"
+                                       class="btn btn-warning text-dark fw-semibold d-flex align-items-center justify-content-center gap-1">
+                                        <span class="iconify" data-icon="mdi:book-refresh-outline" data-width="18"></span>
+                                        <span>Ôn lại câu làm sai</span>
+                                    </a>
+                                }
                                 <a href="@Url.Action("TakeExam", "Exam", new { id = Model.ExamId })"
                                    class="btn btn-primary d-flex align-items-center justify-content-center gap-1">
                                     <span class="iconify" data-icon="mdi:replay" data-width="18"></span>

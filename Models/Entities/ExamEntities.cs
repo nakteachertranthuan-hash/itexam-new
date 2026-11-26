@@ -213,4 +213,25 @@ namespace itexam_v2.Models.Entities
         public virtual ExamAttempt Attempt { get; set; }
         public virtual Question Question { get; set; }
     }
+
+    /// <summary>
+    /// Tiến độ ôn tập câu làm sai của từng học sinh (độc lập hoàn toàn với điểm kiểm tra chính thức).
+    /// </summary>
+    public class StudentWrongQuestionProgress
+    {
+        public int Id { get; set; }
+
+        public int StudentId { get; set; }
+        public int QuestionId { get; set; }
+
+        public int PracticeAttempts { get; set; }
+        public int CorrectPracticeCount { get; set; }
+        public bool IsMastered { get; set; }
+
+        public DateTime LastWrongAtUtc { get; set; } = DateTime.UtcNow;
+        public DateTime? LastPracticedAtUtc { get; set; }
+
+        public virtual AppUser Student { get; set; }
+        public virtual Question Question { get; set; }
+    }
 }

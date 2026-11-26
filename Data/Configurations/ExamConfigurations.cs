@@ -184,4 +184,29 @@ namespace itexam_v2.Data.Configurations
                 .WillCascadeOnDelete(false);
         }
     }
+
+    public class StudentWrongQuestionProgressConfiguration : EntityTypeConfiguration<StudentWrongQuestionProgress>
+    {
+        public StudentWrongQuestionProgressConfiguration()
+        {
+            ToTable("StudentWrongQuestionProgresses");
+            HasKey(x => x.Id);
+
+            Property(x => x.LastWrongAtUtc).HasColumnType("datetime2");
+            Property(x => x.LastPracticedAtUtc).HasColumnType("datetime2");
+
+            HasIndex(x => new { x.StudentId, x.QuestionId }).IsUnique();
+            HasIndex(x => new { x.StudentId, x.IsMastered });
+
+            HasRequired(x => x.Student)
+                .WithMany()
+                .HasForeignKey(x => x.StudentId)
+                .WillCascadeOnDelete(false);
+
+            HasRequired(x => x.Question)
+                .WithMany()
+                .HasForeignKey(x => x.QuestionId)
+                .WillCascadeOnDelete(false);
+        }
+    }
 }

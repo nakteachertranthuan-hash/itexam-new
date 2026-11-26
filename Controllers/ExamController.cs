@@ -25,6 +25,7 @@ namespace itexam_v2.Controllers
         private readonly ISessionHelper _sessionHelper;
         private readonly IExamWorkflowService _examService;
         private readonly IExamPracticeService _practiceService;
+        private readonly IWrongQuestionPracticeService _wrongQuestionService;
 
         public ExamController()
         {
@@ -35,6 +36,7 @@ namespace itexam_v2.Controllers
             _practiceService = new ExamPracticeService(_db, authVerifyService, new GoogleDriveStorageProvider());
             _examService = new ExamWorkflowService(_db, authVerifyService, questionStrategyFactory,
                 practiceService: _practiceService);
+            _wrongQuestionService = new WrongQuestionPracticeService(_db, questionStrategyFactory);
         }
 
         /// <summary>
@@ -118,6 +120,44 @@ namespace itexam_v2.Controllers
 
             var result = await _examService.ToggleFlagQuestionAsync(input);
             return Json(result);
+        }
+
+        /// <summary>
+        /// Khu vực ôn tập các câu làm sai từ các bài kiểm tra đã nộp của học sinh (không ảnh hưởng điểm chính thức).
+        /// </summary>
+        [HttpGet]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        public async Task<ActionResult> WrongQuestions(int? examId = null, bool includeMastered = false)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _wrongQuestionService.GetWrongQuestionsAsync(currentUser, examId, includeMastered);
+            if (!result.IsSuccess || result.Data == null)
+            {
+                TempData["ErrorMessage"] = result.Message;
+                return RedirectToAction("Index");
+            }
+
+            return View(result.Data);
+        }
+
+        /// <summary>
+        /// API kiểm tra đáp án trong chế độ ôn tập câu làm sai (AJAX, độc lập hoàn toàn với ExamAttempt).
+        /// </summary>
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> CheckWrongQuestionPractice(WrongQuestionPracticeCheckInputModel input)
+        {
+            if (!ModelState.IsValid)
+            {
+                return Json(model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail("Dữ liệu câu trả lời ôn tập không hợp lệ."));
+            }
+
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _wrongQuestionService.CheckPracticeAnswerAsync(input, currentUser);
+            var json = Json(result);
+            json.MaxJsonLength = int.MaxValue;
+            return json;
         }
 
         /// <summary>

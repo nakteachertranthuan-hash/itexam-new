@@ -295,6 +295,10 @@
     <Compile Include="Migrations\202611260830000_AddExamAttemptAnswerIsFlagged.Designer.cs">
       <DependentUpon>202611260830000_AddExamAttemptAnswerIsFlagged.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202611260930000_AddStudentWrongQuestionProgress.cs" />
+    <Compile Include="Migrations\202611260930000_AddStudentWrongQuestionProgress.Designer.cs">
+      <DependentUpon>202611260930000_AddStudentWrongQuestionProgress.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\Configuration.cs" />
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
@@ -337,6 +341,7 @@
     <Compile Include="Services\Exams\ExamPracticeRules.cs" />
     <Compile Include="Services\Exams\ExamPracticeService.cs" />
     <Compile Include="Services\Exams\TeacherExamManageService.cs" />
+    <Compile Include="Services\Exams\WrongQuestionPracticeService.cs" />
     <Compile Include="Services\Lessons\LessonLearningPath.cs" />
     <Compile Include="Services\Lessons\LessonService.cs" />
     <Compile Include="Services\Practices\PracticeWorkspaceService.cs" />
@@ -583,6 +588,7 @@
     <Content Include="Views\Account\ResetPassword.cshtml" />
     <Content Include="Views\Emails\PasswordResetCode.cshtml" />
     <Content Include="Views\Exam\TakeExam.cshtml" />
+    <Content Include="Views\Exam\WrongQuestions.cshtml" />
     <Content Include="Views\Practice\Index.cshtml" />
     <Content Include="Views\Practice\Workspace.cshtml" />
     <Content Include="Views\Practice\Review.cshtml" />
@@ -672,6 +678,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611260830000_AddExamAttemptAnswerIsFlagged.resx">
       <DependentUpon>202611260830000_AddExamAttemptAnswerIsFlagged.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611260930000_AddStudentWrongQuestionProgress.resx">
+      <DependentUpon>202611260930000_AddStudentWrongQuestionProgress.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
