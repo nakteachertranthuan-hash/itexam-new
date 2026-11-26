@@ -331,7 +331,7 @@ namespace itexam_v2.Services.Auth
             DateTime utcNow = DateTime.UtcNow;
 
             var latestToken = await _db.PasswordResetTokens
-                .Where(t => t.UserId == user.Id && !t.IsRevoked && t.UsedAtUtc == null)
+                .Where(t => t.UserId == user.Id)
                 .OrderByDescending(t => t.CreatedAtUtc)
                 .FirstOrDefaultAsync();
 
@@ -386,8 +386,8 @@ namespace itexam_v2.Services.Auth
             }
             catch
             {
-                // Nếu gửi email thất bại, thu hồi mã vừa tạo để người dùng không bị kẹt thời gian chờ gửi lại
-                newToken.IsRevoked = true;
+                // Nếu gửi email thất bại, xóa mã vừa tạo để người dùng không bị kẹt thời gian chờ gửi lại
+                _db.PasswordResetTokens.Remove(newToken);
                 await _db.SaveChangesAsync();
                 return model_Result<string>.Fail("Không thể gửi email mã xác minh lúc này. Vui lòng thử lại sau hoặc liên hệ quản trị viên.");
             }
