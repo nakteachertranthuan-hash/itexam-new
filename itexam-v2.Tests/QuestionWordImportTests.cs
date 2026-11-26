@@ -420,6 +420,23 @@ namespace itexam_v2.Tests
             Assert.That(string.Join(" ", res.Data[0].Errors), Does.Contain("hình ảnh"));
         }
 
+        [Test]
+        public void MatchingRejectsDuplicateRightOrLeftChoiceText()
+        {
+            byte[] doc = BuildDocx(body =>
+            {
+                AddPara(body, "{Q5} Ghép thiết bị với nhóm tương ứng:");
+                AddPara(body, "CPU | Phần cứng");
+                AddPara(body, "RAM | Phần cứng");
+                AddPara(body, "Word | Phần mềm");
+            });
+
+            var res = QuestionWordImport.Parse(new MemoryStream(doc), QuestionDifficulty.Medium, QuestionScoringRule.AllOrNothing);
+            Assert.That(res.IsSuccess, Is.True);
+            Assert.That(res.Data[0].IsValid, Is.False);
+            Assert.That(string.Join(" ", res.Data[0].Errors), Does.Contain("trùng"));
+        }
+
         private static byte[] BuildDocx(Action<Body> build)
         {
             using (var ms = new MemoryStream())

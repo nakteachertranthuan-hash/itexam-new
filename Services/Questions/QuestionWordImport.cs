@@ -596,6 +596,8 @@ namespace itexam_v2.Services.Questions
             var leftCol = new List<MatchingNodeItem>();
             var rightCol = new List<MatchingNodeItem>();
             var pairs = new Dictionary<string, string>();
+            var seenLeft = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenRight = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int leftIdx = 0;
             int rightIdx = 0;
 
@@ -614,6 +616,18 @@ namespace itexam_v2.Services.Questions
                 if (string.IsNullOrWhiteSpace(right))
                 {
                     item.Errors.Add("Dòng " + line.LineNumber + ": thiếu nội dung vế phải sau dấu '|'.");
+                    continue;
+                }
+
+                if (!seenRight.Add(right))
+                {
+                    item.Errors.Add("Dòng " + line.LineNumber + ": nội dung vế phải '" + right + "' bị trùng với dòng trước (gây nhầm lẫn khi chấm điểm ghép nối).");
+                    continue;
+                }
+
+                if (!string.IsNullOrWhiteSpace(left) && !seenLeft.Add(left))
+                {
+                    item.Errors.Add("Dòng " + line.LineNumber + ": nội dung vế trái '" + left + "' bị trùng với dòng trước.");
                     continue;
                 }
 
