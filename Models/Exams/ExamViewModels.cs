@@ -61,6 +61,7 @@ namespace itexam_v2.Models.Exams
         /// </summary>
         public string SavedStudentAnswerJson { get; set; }
         public string SavedAnswerVersion { get; set; }
+        public bool IsFlagged { get; set; }
     }
 
     /// <summary>
@@ -71,6 +72,8 @@ namespace itexam_v2.Models.Exams
         public int AttemptId { get; set; }
         public int StudentId { get; set; }
         public bool IsFinalized { get; set; }
+        public bool IsPreviewMode { get; set; }
+        public bool PreviewIsPublished { get; set; }
         public int ExamId { get; set; }
         public string ExamTitle { get; set; }
         public int AttemptNumber { get; set; }
@@ -101,6 +104,58 @@ namespace itexam_v2.Models.Exams
         /// Chuỗi JSON biểu diễn câu trả lời của học sinh theo đúng định dạng từng loại câu hỏi.
         /// </summary>
         public string StudentAnswerJson { get; set; }
+    }
+
+    /// <summary>
+    /// Dữ liệu gửi lên khi học sinh gắn/bỏ cờ "Cần xem lại" cho một câu hỏi trong lúc đang thi.
+    /// </summary>
+    public class ToggleFlagQuestionInputModel
+    {
+        [Range(1, int.MaxValue)]
+        public int AttemptId { get; set; }
+
+        [Range(1, int.MaxValue)]
+        public int QuestionId { get; set; }
+
+        public bool IsFlagged { get; set; }
+    }
+
+    /// <summary>
+    /// Dữ liệu chấm thử trong bộ nhớ cho giáo viên ở chế độ Xem thử đề (không ghi DB).
+    /// </summary>
+    public class TeacherPreviewGradeInputModel
+    {
+        [Range(1, int.MaxValue)]
+        public int ExamId { get; set; }
+
+        public List<TeacherPreviewAnswerItem> Answers { get; set; } = new List<TeacherPreviewAnswerItem>();
+    }
+
+    public class TeacherPreviewAnswerItem
+    {
+        public int QuestionId { get; set; }
+        public string StudentAnswerJson { get; set; }
+    }
+
+    public class TeacherPreviewQuestionGradeViewModel
+    {
+        public int QuestionId { get; set; }
+        public bool IsCorrect { get; set; }
+        public bool RequiresManualGrading { get; set; }
+        public decimal EarnedScore { get; set; }
+        public decimal MaxScore { get; set; }
+        public string ExplanationHtml { get; set; }
+    }
+
+    public class TeacherPreviewGradeResultViewModel
+    {
+        public int ExamId { get; set; }
+        public decimal TotalScore { get; set; }
+        public decimal MaxPossibleScore { get; set; }
+        public int CorrectCount { get; set; }
+        public int TotalQuestions { get; set; }
+        public int ManualGradingCount { get; set; }
+        public List<TeacherPreviewQuestionGradeViewModel> Details { get; set; } = new List<TeacherPreviewQuestionGradeViewModel>();
     }
 
     /// <summary>

@@ -104,6 +104,23 @@ namespace itexam_v2.Controllers
         }
 
         /// <summary>
+        /// API đánh dấu / bỏ đánh dấu câu cần xem lại trong lúc làm bài kiểm tra (AJAX).
+        /// </summary>
+        [HttpPost]
+        [CustomAuth(UserRole.Student)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ToggleFlagQuestion(ToggleFlagQuestionInputModel input)
+        {
+            if (!ModelState.IsValid)
+            {
+                return Json(model_Result<bool>.Fail("Dữ liệu đánh dấu câu hỏi không hợp lệ."));
+            }
+
+            var result = await _examService.ToggleFlagQuestionAsync(input);
+            return Json(result);
+        }
+
+        /// <summary>
         /// API nộp bài kiểm tra và chấm điểm tự động (AJAX).
         /// </summary>
         [HttpPost]

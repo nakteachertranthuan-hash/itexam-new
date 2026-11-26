@@ -291,6 +291,10 @@
     <Compile Include="Migrations\202611260520000_AddPasswordResetTokens.Designer.cs">
       <DependentUpon>202611260520000_AddPasswordResetTokens.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202611260830000_AddExamAttemptAnswerIsFlagged.cs" />
+    <Compile Include="Migrations\202611260830000_AddExamAttemptAnswerIsFlagged.Designer.cs">
+      <DependentUpon>202611260830000_AddExamAttemptAnswerIsFlagged.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\Configuration.cs" />
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
@@ -665,6 +669,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611260520000_AddPasswordResetTokens.resx">
       <DependentUpon>202611260520000_AddPasswordResetTokens.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611260830000_AddExamAttemptAnswerIsFlagged.resx">
+      <DependentUpon>202611260830000_AddExamAttemptAnswerIsFlagged.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
