@@ -539,6 +539,7 @@
                 formData.append('__RequestVerificationToken', getAntiForgeryToken());
                 formData.append('practiceId', String(practiceId));
                 formData.append('markAsSubmitted', 'false');
+                if (isDrawIo) formData.append('openedToken', '@(Model.EditExpiresAt?.Ticks.ToString() ?? "")');
                 navigator.sendBeacon(closeEndpoint, formData);
             }
         });

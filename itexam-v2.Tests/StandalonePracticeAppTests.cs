@@ -108,6 +108,28 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void OnlyAStaleStudentPagehideCloseOfADrawingIsIgnored()
+        {
+            var opened = new DateTime(2026, 11, 27, 0, 30, 0, 0);
+            var practice = new StudentPractice { AppType = WorkspaceAppType.DrawIO, EditExpiresAt = opened };
+            long sameOpen = opened.AddMilliseconds(-3).Ticks;
+            long olderOpen = opened.AddSeconds(-20).Ticks;
+            var teacher = new UserSessionModel { Role = UserRole.Teacher, UserId = 30, SchoolId = 1 };
+
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, olderOpen), Is.True);
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, sameOpen), Is.False);
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, false, null), Is.False);
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, Owner, true, olderOpen), Is.False);
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(practice, teacher, false, olderOpen), Is.False);
+
+            var docs = new StudentPractice { AppType = WorkspaceAppType.GoogleDocs, EditExpiresAt = opened };
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(docs, Owner, false, olderOpen), Is.False);
+
+            var locked = new StudentPractice { AppType = WorkspaceAppType.DrawIO, EditExpiresAt = null };
+            Assert.That(PracticeWorkspaceService.IsStaleWorkspaceClose(locked, Owner, false, olderOpen), Is.True);
+        }
+
+        [Test]
         public async Task GradingADrawingLocksItWithoutAnyDriveCall()
         {
             var practice = new StudentPractice

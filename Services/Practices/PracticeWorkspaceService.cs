@@ -23,7 +23,8 @@ namespace itexam_v2.Services.Practices
         Task<model_Result<StudentPracticeImage>> GetDrawingAsync(int practiceId, UserSessionModel currentUser);
         Task<bool> HasDrawingAsync(int practiceId);
         Task<model_Result<StudentPractice>> StartOrResumePracticeAsync(int topicId, UserSessionModel currentUser);
-        Task<model_Result<bool>> CloseAndDowngradePracticeAsync(int practiceId, UserSessionModel currentUser, bool markAsSubmitted = true);
+        Task<model_Result<bool>> CloseAndDowngradePracticeAsync(int practiceId, UserSessionModel currentUser, bool markAsSubmitted = true,
+            long? openedToken = null);
         Task<model_Result<StudentPractice>> GetPracticeForReviewAsync(int practiceId, UserSessionModel currentUser);
         Task<model_Result<Stream>> ExportPracticePdfAsync(int practiceId, UserSessionModel currentUser);
         Task<model_Result<object>> GradePracticeAsync(int practiceId, string scoreRaw, string teacherFeedback, UserSessionModel currentUser);
@@ -232,6 +233,31 @@ namespace itexam_v2.Services.Practices
             };
         }
 
+        /// <summary>
+        /// Mã của lần mở bài: EditExpiresAt do StartOrResume đặt mỗi lần mở.
+        /// </summary>
+        internal static long? WorkspaceOpenToken(StudentPractice practice)
+        {
+            return practice.EditExpiresAt?.Ticks;
+        }
+
+        /// <summary>
+        /// Lệnh đóng tự động (pagehide) của một trang draw.io cũ đến sau khi học sinh đã mở lại bài (ví dụ bấm F5)
+        /// thì bỏ qua để không khóa lần mở mới. Nộp bài, đóng chủ động và khóa của giáo viên không gửi mã nên luôn được áp dụng.
+        /// </summary>
+        internal static bool IsStaleWorkspaceClose(StudentPractice practice, UserSessionModel user, bool markAsSubmitted, long? openedToken)
+        {
+            if (markAsSubmitted || !openedToken.HasValue || user == null || !user.IsStudent ||
+                practice.AppType != WorkspaceAppType.DrawIO)
+            {
+                return false;
+            }
+
+            long? current = WorkspaceOpenToken(practice);
+            // SQL datetime làm tròn tới ~3 ms; hai lần mở bài khác nhau luôn cách nhau lâu hơn 1 giây.
+            return !current.HasValue || Math.Abs(current.Value - openedToken.Value) > TimeSpan.TicksPerSecond;
+        }
+
         internal static string ReopenBlockReason(StudentPractice practice)
         {
             if (practice.Status == PracticeStatus.Graded)
@@ -396,7 +422,8 @@ namespace itexam_v2.Services.Practices
                 _accessScope.GetEffectiveTeacherSubjectId(currentUser));
         }
 
-        public async Task<model_Result<bool>> CloseAndDowngradePracticeAsync(int practiceId, UserSessionModel currentUser, bool markAsSubmitted = true)
+        public async Task<model_Result<bool>> CloseAndDowngradePracticeAsync(int practiceId, UserSessionModel currentUser, bool markAsSubmitted = true,
+            long? openedToken = null)
         {
             if (currentUser == null)
             {
@@ -418,6 +445,11 @@ namespace itexam_v2.Services.Practices
 
                 if (practice.AppType == WorkspaceAppType.DrawIO)
                 {
+                    if (IsStaleWorkspaceClose(practice, currentUser, markAsSubmitted, openedToken))
+                    {
+                        return model_Result<bool>.Success(false, "Bài vẽ đã được mở lại ở trang mới nên không khóa lại.");
+                    }
+
                     if (markAsSubmitted && practice.Status == PracticeStatus.InProgress && !await HasDrawingAsync(practice.Id))
                     {
                         return model_Result<bool>.Fail("Em chưa lưu ảnh sơ đồ nào. Hãy bấm \"Lưu sơ đồ\" trước khi nộp bài.");
