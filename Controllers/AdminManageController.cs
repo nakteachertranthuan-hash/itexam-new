@@ -19,6 +19,7 @@ namespace itexam_v2.Controllers
         private readonly ISessionHelper _sessionHelper;
         private readonly IAdminManageService _adminService;
         private readonly IAdminUserImportService _importService;
+        private readonly IActivationReissueService _reissueService;
 
         public AdminManageController()
         {
@@ -26,6 +27,7 @@ namespace itexam_v2.Controllers
             _sessionHelper = new SessionHelper();
             _adminService = new AdminManageService(_db);
             _importService = new AdminUserImportService(_db);
+            _reissueService = new ActivationReissueService(_db);
         }
 
         [HttpGet]
@@ -212,5 +214,14 @@ namespace itexam_v2.Controllers
             result.MaxJsonLength = int.MaxValue;
             return result;
         }
-    }
+    
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ReissueActivationCodes(int[] userIds)
+        {
+            var result = Json(await _reissueService.ReissueAsync(userIds, _sessionHelper.GetCurrentSession()));
+            result.MaxJsonLength = int.MaxValue;
+            return result;
+        }
+}
 }

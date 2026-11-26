@@ -547,7 +547,8 @@ namespace itexam_v2.Services.Admin
                     ClassName = u.SchoolClass != null ? u.SchoolClass.ClassName : "",
                     u.SubjectId,
                     SubjectName = u.Subject != null ? u.Subject.SubjectName : "",
-                    u.IsActive
+                    u.IsActive,
+                    IsPendingActivation = u.ActivationCodeHash != null
                 })
                 .ToListAsync();
 
@@ -565,7 +566,8 @@ namespace itexam_v2.Services.Admin
                 ClassName = u.ClassName,
                 SubjectId = u.SubjectId,
                 SubjectName = u.SubjectName,
-                IsActive = u.IsActive
+                IsActive = u.IsActive,
+                IsPendingActivation = u.IsPendingActivation
             }).ToList();
 
             return model_Result<List<AdminUserItemViewModel>>.Success(items);

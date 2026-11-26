@@ -1,6 +1,7 @@
 using System;
 using System.Security.Cryptography;
 using System.Text;
+using itexam_v2.Common.Enums;
 using itexam_v2.Models.Entities;
 
 namespace itexam_v2.Helpers.Security
@@ -20,6 +21,15 @@ namespace itexam_v2.Helpers.Security
         public static bool RequiresActivation(AppUser user)
         {
             return user != null && !string.IsNullOrEmpty(user.ActivationCodeHash);
+        }
+
+        /// <summary>
+        /// Chỉ thay mã chưa dùng của tài khoản HS/GV đang chờ kích hoạt; tài khoản đã kích hoạt không bị đụng tới.
+        /// </summary>
+        public static bool CanReissue(AppUser user)
+        {
+            return RequiresActivation(user) && user.IsActive &&
+                (user.Role == UserRole.Student || user.Role == UserRole.Teacher);
         }
 
         public static string GenerateCode()

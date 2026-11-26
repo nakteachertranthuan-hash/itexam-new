@@ -26,6 +26,7 @@ namespace itexam_v2.Services.Dashboard
             int classId,
             int examId,
             UserSessionModel currentUser);
+        Task<model_Result<ExamResultsExportFile>> ExportExamResultsAsync(int examId, UserSessionModel currentUser);
         Task<model_Result<List<TeacherPracticeFilterItem>>> FilterStudentPracticesAsync(
             int? classId,
             int? topicId,
@@ -690,6 +691,66 @@ namespace itexam_v2.Services.Dashboard
             }
 
             return model_Result<List<ClassExamStudentStatusItem>>.Success(rosterResult);
+        }
+
+        public async Task<model_Result<ExamResultsExportFile>> ExportExamResultsAsync(int examId, UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsTeacher)
+            {
+                return model_Result<ExamResultsExportFile>.Fail("Chỉ giáo viên phụ trách mới xuất được kết quả kiểm tra.");
+            }
+
+            var exam = await AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), currentUser)
+                .Where(e => e.Id == examId)
+                .Select(e => new { e.Title, e.Grade, e.SchoolId, e.SubjectId })
+                .FirstOrDefaultAsync();
+            if (exam == null || !_accessScope.CanAccessTeachingMaterial(currentUser, exam.SchoolId, exam.SubjectId))
+            {
+                return model_Result<ExamResultsExportFile>.Fail("Bạn không có quyền xuất kết quả của đề kiểm tra này.");
+            }
+
+            var classIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser);
+            var classes = await _db.Classes.AsNoTracking()
+                .Where(c => classIds.Contains(c.Id) && c.IsActive && c.Grade == exam.Grade)
+                .OrderBy(c => c.ClassName)
+                .Select(c => new { c.Id, c.ClassName })
+                .ToListAsync();
+
+            var sheets = new List<ExamResultExportSheet>();
+            foreach (var cls in classes)
+            {
+                var roster = await GetClassExamRosterStatusAsync(cls.Id, examId, currentUser);
+                if (!roster.IsSuccess || roster.Data == null) continue;
+
+                var attemptIds = roster.Data.Where(i => i.AttemptId.HasValue).Select(i => i.AttemptId.Value).ToList();
+                var answers = attemptIds.Count == 0
+                    ? new Dictionary<int, List<ExamAnswerScore>>()
+                    : (await _db.ExamAttemptAnswers.AsNoTracking()
+                        .Where(a => attemptIds.Contains(a.AttemptId))
+                        .Select(a => new { a.AttemptId, a.EarnedScore, a.RequiresManualGrading, a.ManualGradedAt, a.TeacherFeedback })
+                        .ToListAsync())
+                        .GroupBy(a => a.AttemptId)
+                        .ToDictionary(g => g.Key, g => g.Select(a => new ExamAnswerScore
+                        {
+                            EarnedScore = a.EarnedScore,
+                            RequiresManualGrading = a.RequiresManualGrading,
+                            IsGraded = a.ManualGradedAt.HasValue,
+                            TeacherFeedback = a.TeacherFeedback
+                        }).ToList());
+
+                sheets.Add(new ExamResultExportSheet
+                {
+                    ClassName = cls.ClassName,
+                    Rows = roster.Data.Select(i => ExamResultsWorkbook.ToRow(i,
+                        i.AttemptId.HasValue && answers.TryGetValue(i.AttemptId.Value, out var list) ? list : null)).ToList()
+                });
+            }
+
+            return model_Result<ExamResultsExportFile>.Success(new ExamResultsExportFile
+            {
+                Content = ExamResultsWorkbook.Build(exam.Title, sheets),
+                FileName = ExamResultsWorkbook.FileName(exam.Title, DateTime.Now)
+            });
         }
 
         // =====================================================================

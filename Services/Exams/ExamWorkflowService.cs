@@ -26,6 +26,7 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<ExamPracticeArtifactFile>> GetPracticeArtifactAsync(int attemptId, int questionId, UserSessionModel currentUser);
         Task<model_Result<decimal>> GradePracticeAnswerAsync(PracticeGradeInputModel input, UserSessionModel currentUser);
         Task<int> FinalizeExpiredAttemptsAsync(UserSessionModel currentUser);
+        Task<int> FinalizeExpiredAttemptsForExamAsync(int examId, UserSessionModel currentUser);
     }
 
     public class ExamWorkflowService : IExamWorkflowService
@@ -569,16 +570,30 @@ namespace itexam_v2.Services.Exams
         /// Chốt các lượt thi đã hết giờ mà học sinh đóng trình duyệt (chưa ai nộp), trong phạm vi giáo viên/quản trị được xem.
         /// Giờ nộp ghi nhận là giờ hết hạn, rồi thu bài thực hành theo mốc đó.
         /// </summary>
-        public async Task<int> FinalizeExpiredAttemptsAsync(UserSessionModel currentUser)
+        public Task<int> FinalizeExpiredAttemptsAsync(UserSessionModel currentUser)
+        {
+            return FinalizeExpiredAttemptsCoreAsync(currentUser, null, 50);
+        }
+
+        /// <summary>
+        /// Chốt mọi lượt hết giờ của một đề (không giới hạn 50 lượt) trước khi xuất bảng điểm.
+        /// </summary>
+        public Task<int> FinalizeExpiredAttemptsForExamAsync(int examId, UserSessionModel currentUser)
+        {
+            return FinalizeExpiredAttemptsCoreAsync(currentUser, examId, int.MaxValue);
+        }
+
+        private async Task<int> FinalizeExpiredAttemptsCoreAsync(UserSessionModel currentUser, int? examId, int limit)
         {
             if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
                 return 0;
             DateTime graceEnded = DateTime.Now.AddSeconds(-NetworkGracePeriodSeconds);
             var scoped = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking()
-                .Where(a => a.Status == ExamAttemptStatus.Doing && a.ExpiresAt < graceEnded), currentUser);
+                .Where(a => a.Status == ExamAttemptStatus.Doing && a.ExpiresAt < graceEnded &&
+                    (!examId.HasValue || a.ExamId == examId.Value)), currentUser);
             if (scoped == null)
                 return 0;
-            var ids = await scoped.OrderBy(a => a.ExpiresAt).Select(a => a.Id).Take(50).ToListAsync();
+            var ids = await scoped.OrderBy(a => a.ExpiresAt).Select(a => a.Id).Take(limit).ToListAsync();
             int finalized = 0;
             foreach (int id in ids)
             {

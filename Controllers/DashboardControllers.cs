@@ -4,6 +4,7 @@ using itexam_v2.Common.Enums;
 using itexam_v2.Data;
 using itexam_v2.Filters;
 using itexam_v2.Helpers.Session;
+using itexam_v2.Services.Admin;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Dashboard;
@@ -64,6 +65,7 @@ namespace itexam_v2.Controllers
         private readonly ISessionHelper _sessionHelper;
         private readonly IDashboardService _dashboardService;
         private readonly IExamWorkflowService _examService;
+        private readonly IActivationReissueService _reissueService;
 
         public TeacherDashboardController()
         {
@@ -74,6 +76,7 @@ namespace itexam_v2.Controllers
             _dashboardService = new DashboardService(_db, authVerify, cloudProvider);
             _examService = new ExamWorkflowService(_db, authVerify, new QuestionStrategyFactory(),
                 practiceService: new ExamPracticeService(_db, authVerify, cloudProvider));
+            _reissueService = new ActivationReissueService(_db);
         }
 
         [HttpGet]
@@ -96,6 +99,36 @@ namespace itexam_v2.Controllers
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _dashboardService.LockOpenPracticesByClassAndTopicAsync(classId, topicId, currentUser);
             return Json(result);
+        }
+
+        [HttpGet]
+        public async Task<ActionResult> ExportExamResults(int examId)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            await _examService.FinalizeExpiredAttemptsForExamAsync(examId, currentUser);
+            var result = await _dashboardService.ExportExamResultsAsync(examId, currentUser);
+            if (!result.IsSuccess)
+            {
+                Response.StatusCode = 403;
+                return Content(result.Message, "text/plain", System.Text.Encoding.UTF8);
+            }
+            return File(result.Data.Content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", result.Data.FileName);
+        }
+
+        [HttpGet]
+        public async Task<JsonResult> PendingActivationStudents(int classId)
+        {
+            var result = await _reissueService.ListPendingStudentsAsync(classId, _sessionHelper.GetCurrentSession());
+            return Json(result, JsonRequestBehavior.AllowGet);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ReissueActivationCodes(int[] userIds)
+        {
+            var result = Json(await _reissueService.ReissueAsync(userIds, _sessionHelper.GetCurrentSession()));
+            result.MaxJsonLength = int.MaxValue;
+            return result;
         }
 
         /// <summary>
