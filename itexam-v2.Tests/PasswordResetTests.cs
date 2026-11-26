@@ -389,6 +389,7 @@ namespace itexam_v2.Tests
 
             Assert.That(typeof(ResetPasswordViewModel).GetProperty("NewPassword").GetCustomAttribute<AllowHtmlAttribute>(), Is.Not.Null);
             Assert.That(typeof(ResetPasswordViewModel).GetProperty("ConfirmPassword").GetCustomAttribute<AllowHtmlAttribute>(), Is.Not.Null);
+            Assert.That(typeof(LoginViewModel).GetProperty("Password").GetCustomAttribute<AllowHtmlAttribute>(), Is.Not.Null);
         }
     }
 }

@@ -42,6 +42,7 @@ namespace itexam_v2.Models.Auth
         [StringLength(150)]
         public string UsernameOrEmail { get; set; }
 
+        [System.Web.Mvc.AllowHtml]
         [Required(ErrorMessage = "Vui lòng nhập mật khẩu.")]
         [DataType(DataType.Password)]
         public string Password { get; set; }
@@ -67,11 +68,13 @@ namespace itexam_v2.Models.Auth
         [StringLength(150)]
         public string Email { get; set; }
 
+        [System.Web.Mvc.AllowHtml]
         [Required(ErrorMessage = "Vui lòng nhập mật khẩu.")]
         [StringLength(100, MinimumLength = 6, ErrorMessage = "Mật khẩu phải có từ 6 ký tự trở lên.")]
         [DataType(DataType.Password)]
         public string Password { get; set; }
 
+        [System.Web.Mvc.AllowHtml]
         [Compare("Password", ErrorMessage = "Mật khẩu xác nhận không khớp.")]
         [DataType(DataType.Password)]
         public string ConfirmPassword { get; set; }
