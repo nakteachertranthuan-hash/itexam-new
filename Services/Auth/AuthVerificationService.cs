@@ -31,7 +31,41 @@ namespace itexam_v2.Services.Auth
             bool forceDbCheck = true,
             bool requireCompletedProfile = true)
         {
-            var currentSession = _sessionHelper.GetCurrentSession();
+            var session = _sessionHelper.GetCurrentSession();
+            bool reloadProfile = ShouldReloadProfile(session, forceDbCheck);
+            var result = await VerifyCoreAsync(session, reloadProfile, requireCompletedProfile);
+            ApplyResult(session, reloadProfile, result);
+            return result;
+        }
+
+        internal model_Result<UserSessionModel> VerifyActiveSession(bool forceDbCheck, bool requireCompletedProfile)
+        {
+            var session = _sessionHelper.GetCurrentSession();
+            bool reloadProfile = ShouldReloadProfile(session, forceDbCheck);
+            var result = VerifyCoreAsync(session, reloadProfile, requireCompletedProfile).GetAwaiter().GetResult();
+            ApplyResult(session, reloadProfile, result);
+            return result;
+        }
+
+        private static bool ShouldReloadProfile(UserSessionModel session, bool forceDbCheck) =>
+            forceDbCheck || session == null || (DateTime.Now - session.LastVerifiedAt).TotalMinutes >= 2;
+
+        private void ApplyResult(UserSessionModel session, bool reloadProfile, model_Result<UserSessionModel> result)
+        {
+            if (session == null) return;
+            if (!result.IsSuccess && result.VerifyStatus != SessionVerifyStatus.ProfileIncomplete)
+            {
+                _sessionHelper.ClearSession();
+            }
+            else if (reloadProfile)
+            {
+                _sessionHelper.SetSession(session);
+            }
+        }
+
+        private async Task<model_Result<UserSessionModel>> VerifyCoreAsync(
+            UserSessionModel currentSession, bool reloadProfile, bool requireCompletedProfile)
+        {
             if (currentSession == null || currentSession.UserId <= 0)
             {
                 return model_Result<UserSessionModel>.SessionFail(
@@ -39,8 +73,10 @@ namespace itexam_v2.Services.Auth
                     "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
             }
 
-            if (!forceDbCheck && (DateTime.Now - currentSession.LastVerifiedAt).TotalMinutes < 2)
+            if (!reloadProfile)
             {
+                if (!await new LoginDeviceGuardService(_db).TouchAsync(currentSession, DateTime.UtcNow).ConfigureAwait(false))
+                    return ExpireSession();
                 if (requireCompletedProfile && currentSession.IsStudent && !currentSession.IsProfileCompleted)
                 {
                     return model_Result<UserSessionModel>.SessionFail(
@@ -59,7 +95,6 @@ namespace itexam_v2.Services.Auth
 
             if (dbUser == null || !dbUser.IsActive)
             {
-                _sessionHelper.ClearSession();
                 return model_Result<UserSessionModel>.SessionFail(
                     SessionVerifyStatus.AccountLocked,
                     "Tài khoản của bạn đã bị khóa hoặc không còn tồn tại trong hệ thống.");
@@ -67,7 +102,6 @@ namespace itexam_v2.Services.Auth
 
             if (!string.Equals(dbUser.SecurityStamp, currentSession.SecurityStamp, StringComparison.Ordinal))
             {
-                _sessionHelper.ClearSession();
                 return model_Result<UserSessionModel>.SessionFail(
                     SessionVerifyStatus.SecurityStampMismatch,
                     "Phiên làm việc không còn hiệu lực do tài khoản vừa đăng nhập ở thiết bị khác hoặc thay đổi thông tin bảo mật.");
@@ -75,11 +109,13 @@ namespace itexam_v2.Services.Auth
 
             if (dbUser.Role != currentSession.Role)
             {
-                _sessionHelper.ClearSession();
                 return model_Result<UserSessionModel>.SessionFail(
                     SessionVerifyStatus.RoleOrGradeChanged,
                     "Quyền hạn tài khoản của bạn vừa thay đổi. Vui lòng đăng nhập lại.");
             }
+
+            if (!await new LoginDeviceGuardService(_db).TouchAsync(currentSession, DateTime.UtcNow).ConfigureAwait(false))
+                return ExpireSession();
 
             // Đồng bộ lại thông tin Trường/Lớp/Khối/Môn học mới nhất từ Database vào Session
             currentSession.FullName = dbUser.FullName;
@@ -95,8 +131,6 @@ namespace itexam_v2.Services.Auth
                                                 (dbUser.SchoolId.HasValue && dbUser.ClassId.HasValue && dbUser.SchoolClass != null);
             currentSession.LastVerifiedAt = DateTime.Now;
 
-            _sessionHelper.SetSession(currentSession);
-
             if (requireCompletedProfile && currentSession.IsStudent && !currentSession.IsProfileCompleted)
             {
                 return model_Result<UserSessionModel>.SessionFail(
@@ -105,6 +139,12 @@ namespace itexam_v2.Services.Auth
             }
 
             return model_Result<UserSessionModel>.Success(currentSession);
+        }
+
+        private static model_Result<UserSessionModel> ExpireSession()
+        {
+            return model_Result<UserSessionModel>.SessionFail(SessionVerifyStatus.SessionExpired,
+                "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
         }
     }
 }
