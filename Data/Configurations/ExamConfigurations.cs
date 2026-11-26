@@ -110,6 +110,7 @@ namespace itexam_v2.Data.Configurations
             Property(x => x.TotalScore).HasPrecision(5, 2);
 
             HasIndex(x => new { x.ExamId, x.StudentId });
+            HasIndex(x => x.ClassId);
 
             HasRequired(x => x.Exam)
                 .WithMany(e => e.ExamAttempts)
@@ -119,6 +120,11 @@ namespace itexam_v2.Data.Configurations
             HasRequired(x => x.Student)
                 .WithMany()
                 .HasForeignKey(x => x.StudentId)
+                .WillCascadeOnDelete(false);
+
+            HasOptional(x => x.SchoolClass)
+                .WithMany()
+                .HasForeignKey(x => x.ClassId)
                 .WillCascadeOnDelete(false);
         }
     }

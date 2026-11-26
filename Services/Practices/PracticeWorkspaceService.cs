@@ -71,8 +71,10 @@ namespace itexam_v2.Services.Practices
                     return model_Result<StudentPractice>.Fail("Bài thực hành này không thuộc Khối hoặc Trường học của bạn.");
                 }
 
+                int? currentClassId = currentUser.ClassId;
                 var existingPractice = await _db.StudentPractices
-                    .Where(p => p.TopicId == topic.Id && p.StudentId == currentUser.UserId)
+                    .Where(p => p.TopicId == topic.Id && p.StudentId == currentUser.UserId
+                        && (!currentClassId.HasValue || p.ClassId == currentClassId || !p.ClassId.HasValue))
                     .OrderByDescending(p => p.Id)
                     .FirstOrDefaultAsync();
 
@@ -133,6 +135,7 @@ namespace itexam_v2.Services.Practices
                     TopicId = topic.Id,
                     Topic = null,
                     StudentId = currentUser.UserId,
+                    ClassId = currentUser.ClassId,
                     PracticeTitle = cloudFileName,
                     AppType = topic.AppType,
                     CloudFileId = cloudMeta.CloudFileId,
@@ -161,6 +164,26 @@ namespace itexam_v2.Services.Practices
             {
                 semaphore.Release();
             }
+        }
+
+        private Task<bool> CanAccessPracticeRecordAsync(UserSessionModel currentUser, StudentPractice practice, bool includeArchivedClasses)
+        {
+            if (currentUser == null || practice == null)
+            {
+                return Task.FromResult(false);
+            }
+
+            if (currentUser.IsStudent)
+            {
+                return Task.FromResult(practice.StudentId == currentUser.UserId);
+            }
+
+            if (practice.ClassId.HasValue)
+            {
+                return _accessScope.CanAccessClassAsync(currentUser, practice.ClassId.Value, includeArchivedClasses);
+            }
+
+            return _accessScope.CanAccessStudentAsync(currentUser, practice.StudentId, includeArchivedClasses);
         }
 
         private IQueryable<StudentPractice> GetAccessiblePracticeQuery(UserSessionModel currentUser)
@@ -211,7 +234,7 @@ namespace itexam_v2.Services.Practices
                     return model_Result<bool>.Fail("Không tìm thấy bài thực hành.");
                 }
 
-                if (!await _accessScope.CanAccessStudentAsync(currentUser, practice.StudentId))
+                if (!await CanAccessPracticeRecordAsync(currentUser, practice, includeArchivedClasses: false))
                 {
                     return model_Result<bool>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
                 }
@@ -258,7 +281,7 @@ namespace itexam_v2.Services.Practices
                 return model_Result<StudentPractice>.Fail("Không tìm thấy bài thực hành.");
             }
 
-            if (!await _accessScope.CanAccessStudentAsync(currentUser, practice.StudentId))
+            if (!await CanAccessPracticeRecordAsync(currentUser, practice, includeArchivedClasses: true))
             {
                 return model_Result<StudentPractice>.Fail("Bạn không có quyền xem bài thực hành này.");
             }
@@ -337,7 +360,7 @@ namespace itexam_v2.Services.Practices
                 return model_Result<object>.Fail("Không tìm thấy bài thực hành của học sinh.");
             }
 
-            if (!await _accessScope.CanAccessStudentAsync(currentUser, practice.StudentId))
+            if (!await CanAccessPracticeRecordAsync(currentUser, practice, includeArchivedClasses: false))
             {
                 return model_Result<object>.Fail("Bạn không có quyền chấm điểm bài thực hành của học sinh lớp khác.");
             }

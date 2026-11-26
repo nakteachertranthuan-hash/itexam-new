@@ -58,6 +58,7 @@
     <Compile Include="AdminUserImportTests.cs" />
     <Compile Include="ActivationReissueTests.cs" />
     <Compile Include="QuestionWordImportTests.cs" />
+    <Compile Include="SchoolYearRolloverTests.cs" />
     <Compile Include="SchoolAdminScopeTests.cs" />
     <Compile Include="Program.cs" />
     <None Include="packages.config" />
