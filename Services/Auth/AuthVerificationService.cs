@@ -56,11 +56,13 @@ namespace itexam_v2.Services.Auth
             if (!result.IsSuccess && result.VerifyStatus != SessionVerifyStatus.ProfileIncomplete)
             {
                 _sessionHelper.ClearSession();
+                return;
             }
-            else if (reloadProfile)
+            if (reloadProfile)
             {
                 _sessionHelper.SetSession(session);
             }
+            _sessionHelper.RenewAuthCookie(session.Username, LoginDeviceGuardService.IdleTimeout);
         }
 
         private async Task<model_Result<UserSessionModel>> VerifyCoreAsync(

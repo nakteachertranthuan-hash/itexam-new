@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Web.Security;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
+using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.Auth;
 using NUnit.Framework;
@@ -261,6 +263,21 @@ namespace itexam_v2.Tests
             Assert.That(targets, Is.EqualTo(new[] { LoginAlertTicket.AuthorizedGroup(user, SessionFor(user), user.Username, Now) }));
             Assert.That(targets, Does.Not.Contain(oldGroup));
             Assert.That(user.ActiveSessionLastActivityAt, Is.EqualTo(Now));
+        }
+
+        [Test]
+        public void VerifiedActivityRenewsFormsCookieBeforeItCanExpireAheadOfTheServerSession()
+        {
+            var now = Now.ToLocalTime();
+            var healthy = new FormsAuthenticationTicket(1, "student", now, now.AddMinutes(30), false, "");
+            var expiring = new FormsAuthenticationTicket(1, "student", now.AddMinutes(-11), now.AddMinutes(19), false, "");
+            var expired = new FormsAuthenticationTicket(1, "student", now.AddMinutes(-31), now.AddMinutes(-1), false, "");
+
+            Assert.That(SessionHelper.NeedsAuthCookieRenewal(healthy, "student", now, IdleTimeout), Is.False);
+            Assert.That(SessionHelper.NeedsAuthCookieRenewal(expiring, "student", now, IdleTimeout), Is.True);
+            Assert.That(SessionHelper.NeedsAuthCookieRenewal(expired, "student", now, IdleTimeout), Is.True);
+            Assert.That(SessionHelper.NeedsAuthCookieRenewal(null, "student", now, IdleTimeout), Is.True);
+            Assert.That(SessionHelper.NeedsAuthCookieRenewal(healthy, "other-student", now, IdleTimeout), Is.True);
         }
 
         [Test]
