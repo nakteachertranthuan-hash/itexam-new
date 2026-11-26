@@ -287,36 +287,41 @@ namespace itexam_v2.Services.Practices
                 return model_Result<bool>.Fail("Chỉ học sinh mới nộp được ảnh sơ đồ.");
             }
 
-            var practice = await AccessScopeService.PracticesOwnedByStudent(_db.StudentPractices, currentUser.UserId)
-                .FirstOrDefaultAsync(p => p.Id == practiceId);
-            string blocked = DrawingUploadBlockReason(practice, currentUser);
-            if (blocked != null)
+            // Serializable: chấm điểm/thu bài chạy song song phải chờ lần ghi ảnh này, không thể khóa bài giữa lúc kiểm tra và ghi.
+            using (var transaction = _db.Database.BeginTransaction(System.Data.IsolationLevel.Serializable))
             {
-                return model_Result<bool>.Fail(blocked);
-            }
+                var practice = await AccessScopeService.PracticesOwnedByStudent(_db.StudentPractices, currentUser.UserId)
+                    .FirstOrDefaultAsync(p => p.Id == practiceId);
+                string blocked = DrawingUploadBlockReason(practice, currentUser);
+                if (blocked != null)
+                {
+                    return model_Result<bool>.Fail(blocked);
+                }
 
-            var topic = practice.TopicId.HasValue
-                ? await AccessScopeService.PracticeTopicsInSchool(_db.PracticeTopics.AsNoTracking(), currentUser.SchoolId)
-                    .FirstOrDefaultAsync(t => t.Id == practice.TopicId.Value && t.IsPublished)
-                : null;
-            if (topic == null || !_accessScope.CanStudentAccessMaterial(currentUser, topic.SchoolId, topic.Grade, currentUser.Grade.Value))
-            {
-                return model_Result<bool>.Fail("Bài thực hành này không thuộc Khối hoặc Trường học của bạn.");
-            }
+                var topic = practice.TopicId.HasValue
+                    ? await AccessScopeService.PracticeTopicsInSchool(_db.PracticeTopics.AsNoTracking(), currentUser.SchoolId)
+                        .FirstOrDefaultAsync(t => t.Id == practice.TopicId.Value && t.IsPublished)
+                    : null;
+                if (topic == null || !_accessScope.CanStudentAccessMaterial(currentUser, topic.SchoolId, topic.Grade, currentUser.Grade.Value))
+                {
+                    return model_Result<bool>.Fail("Bài thực hành này không thuộc Khối hoặc Trường học của bạn.");
+                }
 
-            DateTime now = DateTime.Now;
-            var image = await _db.StudentPracticeImages.FirstOrDefaultAsync(i => i.PracticeId == practice.Id);
-            if (image == null)
-            {
-                image = new StudentPracticeImage { PracticeId = practice.Id };
-                _db.StudentPracticeImages.Add(image);
-            }
+                DateTime now = DateTime.Now;
+                var image = await _db.StudentPracticeImages.FirstOrDefaultAsync(i => i.PracticeId == practice.Id);
+                if (image == null)
+                {
+                    image = new StudentPracticeImage { PracticeId = practice.Id };
+                    _db.StudentPracticeImages.Add(image);
+                }
 
-            image.Content = content;
-            image.ContentType = "image/png";
-            image.UploadedAt = now;
-            await _db.SaveChangesAsync();
-            return model_Result<bool>.Success(true, "Đã lưu ảnh sơ đồ.");
+                image.Content = content;
+                image.ContentType = "image/png";
+                image.UploadedAt = now;
+                await _db.SaveChangesAsync();
+                transaction.Commit();
+                return model_Result<bool>.Success(true, "Đã lưu ảnh sơ đồ.");
+            }
         }
 
         public async Task<model_Result<StudentPracticeImage>> GetDrawingAsync(int practiceId, UserSessionModel currentUser)
