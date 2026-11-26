@@ -366,7 +366,7 @@ namespace itexam_v2.Tests
         {
             byte[] doc = BuildDocx(body =>
             {
-                for (int i = 0; i < QuestionWordImport.MaxQuestions + 5; i++)
+                for (int i = 0; i < QuestionWordImport.MaxPreTagOrphanLines + 5; i++)
                 {
                     AddPara(body, "Dòng nội dung tự do số " + i);
                 }
@@ -374,7 +374,24 @@ namespace itexam_v2.Tests
 
             var res = QuestionWordImport.Parse(new MemoryStream(doc), QuestionDifficulty.Medium, QuestionScoringRule.AllOrNothing);
             Assert.That(res.IsSuccess, Is.False);
-            Assert.That(res.Message, Does.Contain(QuestionWordImport.MaxQuestions.ToString()));
+            Assert.That(res.Message, Does.Contain(QuestionWordImport.MaxPreTagOrphanLines.ToString()));
+
+            byte[] titlePlusMaxQuestions = BuildDocx(body =>
+            {
+                AddPara(body, "ĐỀ KIỂM TRA TIN HỌC 8");
+                for (int i = 1; i <= QuestionWordImport.MaxQuestions; i++)
+                {
+                    AddPara(body, "{Q1} Câu hỏi số " + i + "?");
+                    AddPara(body, "A. Đúng", bold: true);
+                    AddPara(body, "B. Sai 1");
+                    AddPara(body, "C. Sai 2");
+                    AddPara(body, "D. Sai 3");
+                }
+            });
+
+            var capRes = QuestionWordImport.Parse(new MemoryStream(titlePlusMaxQuestions), QuestionDifficulty.Medium, QuestionScoringRule.AllOrNothing);
+            Assert.That(capRes.IsSuccess, Is.True);
+            Assert.That(capRes.Data.Count(x => x.QuestionIndex > 0 && x.IsValid), Is.EqualTo(QuestionWordImport.MaxQuestions));
         }
 
         [Test]

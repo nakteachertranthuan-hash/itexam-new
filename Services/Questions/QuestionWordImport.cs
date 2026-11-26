@@ -82,6 +82,7 @@ namespace itexam_v2.Services.Questions
     public static class QuestionWordImport
     {
         public const int MaxQuestions = 200;
+        public const int MaxPreTagOrphanLines = 50;
         public const int MaxFileBytes = 5 * 1024 * 1024;
         public const long MaxUncompressedBytes = 25L * 1024 * 1024;
 
@@ -184,8 +185,8 @@ namespace itexam_v2.Services.Questions
                 {
                     if (current != null) blocks.Add(current);
                     questionIndex++;
-                    if (questionIndex > MaxQuestions || items.Count + questionIndex > MaxQuestions)
-                        return model_Result<List<QuestionWordImportItem>>.Fail("Mỗi tệp chỉ được nhập tối đa " + MaxQuestions + " mục/câu hỏi.");
+                    if (questionIndex > MaxQuestions)
+                        return model_Result<List<QuestionWordImportItem>>.Fail("Mỗi tệp chỉ được nhập tối đa " + MaxQuestions + " câu hỏi.");
 
                     current = new QuestionBlock
                     {
@@ -200,9 +201,9 @@ namespace itexam_v2.Services.Questions
 
                 if (current == null)
                 {
-                    if (items.Count >= MaxQuestions)
+                    if (items.Count >= MaxPreTagOrphanLines)
                         return model_Result<List<QuestionWordImportItem>>.Fail(
-                            "Tệp Word có quá nhiều dòng nội dung trước thẻ câu hỏi đầu tiên (tối đa " + MaxQuestions + " mục xem trước). Vui lòng đặt thẻ {Q1}–{Q5} hoặc {Q8} ngay đầu mỗi câu hỏi.");
+                            "Tệp Word có quá nhiều dòng nội dung trước thẻ câu hỏi đầu tiên (tối đa " + MaxPreTagOrphanLines + " dòng). Vui lòng đặt thẻ {Q1}–{Q5} hoặc {Q8} ngay đầu mỗi câu hỏi.");
 
                     items.Add(new QuestionWordImportItem
                     {
