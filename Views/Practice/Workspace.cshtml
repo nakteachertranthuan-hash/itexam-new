@@ -101,7 +101,7 @@
 
                 @if (isDrawIo)
                 {
-                    <span id="drawing-save-status" class="small text-muted d-none d-xl-inline" role="status">
+                    <span id="drawing-save-status" class="small text-muted d-none d-xl-inline-block text-truncate align-middle" style="max-width: 320px;" role="status">
                         @(hasDrawing ? "Đã có sơ đồ đã lưu." : "Chưa lưu sơ đồ.")
                     </span>
                     <button type="button"
@@ -215,8 +215,11 @@
             const loadFailedMessage = 'Chưa tải lại được sơ đồ đã lưu nên chưa thể lưu đè. Ảnh cũ vẫn còn trên hệ thống; hãy tải lại trang.';
             function isDirty() { return state.revision !== state.savedRevision; }
 
-            function setStatus(text, cls) {
-                $('#drawing-save-status').attr('class', 'small d-none d-xl-inline ' + (cls || 'text-muted')).text(text);
+            function setStatus(text, cls, detail) {
+                $('#drawing-save-status')
+                    .attr('class', 'small d-none d-xl-inline-block text-truncate align-middle ' + (cls || 'text-muted'))
+                    .attr('title', detail || text)
+                    .text(text);
             }
             function post(message) {
                 if (frame && frame.contentWindow) frame.contentWindow.postMessage(JSON.stringify(message), origin);
@@ -311,14 +314,16 @@
                 }).catch(function (err) {
                     const text = err && err.message && err.message !== 'timeout' && err.message !== 'busy'
                         ? err.message : 'Chưa lưu được sơ đồ. Vui lòng thử lại.';
-                    setStatus(text, 'text-danger');
+                    setStatus('Chưa lưu được sơ đồ.', 'text-danger', text);
                     throw new Error(text);
                 });
             }
 
             $('#btn-save-drawing').on('click', function () {
                 const $btn = $(this).prop('disabled', true);
-                save().catch(function () { }).then(function () { $btn.prop('disabled', false); });
+                save().catch(function (err) {
+                    Swal.fire({ icon: 'warning', text: err.message, confirmButtonText: 'Đóng' });
+                }).then(function () { $btn.prop('disabled', false); });
             });
 
             setInterval(function () {
