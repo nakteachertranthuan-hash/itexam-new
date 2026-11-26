@@ -9,6 +9,7 @@ using itexam_v2.Data;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Lessons;
 using itexam_v2.Services.Auth;
+using Newtonsoft.Json;
 
 namespace itexam_v2.Services.Lessons
 {
@@ -46,6 +47,7 @@ namespace itexam_v2.Services.Lessons
         Task<model_Result<List<LessonCatalogItemViewModel>>> GetLessonsForStudentAsync(UserSessionModel currentUser);
         Task<model_Result<LessonDetailViewModel>> GetLessonDetailAndTrackAsync(int lessonId, UserSessionModel currentUser);
         Task<model_Result<bool>> MarkLessonCompletedAsync(int lessonId);
+        Task<model_Result<LessonQuizGradeResult>> SubmitLessonQuizAsync(LessonQuizSubmitRequest request);
         Task<model_Result<int>> SaveLessonByTeacherAsync(LessonUpsertViewModel model);
     }
 
@@ -72,8 +74,8 @@ namespace itexam_v2.Services.Lessons
 
             int studentId = currentUser.UserId;
 
-            // Sử dụng GroupJoin để EF6 dịch sang câu lệnh LEFT JOIN trực tiếp trên SQL Server
-            var query = LessonScope.ForStudent(_db.Lessons.AsNoTracking(), currentUser)
+            var rows = await LessonScope.ForStudent(_db.Lessons.AsNoTracking(), currentUser)
+                .Include(l => l.PracticeTopic)
                 .GroupJoin(
                     _db.StudentLessons.AsNoTracking().Where(sl => sl.StudentId == studentId),
                     lesson => lesson.Id,
@@ -85,19 +87,88 @@ namespace itexam_v2.Services.Lessons
                     })
                 .OrderBy(x => x.Lesson.OrderIndex)
                 .ThenBy(x => x.Lesson.Id)
-                .Select(x => new LessonCatalogItemViewModel
-                {
-                    LessonId = x.Lesson.Id,
-                    Grade = x.Lesson.Grade,
-                    OrderIndex = x.Lesson.OrderIndex,
-                    Title = x.Lesson.Title,
-                    Summary = x.Lesson.Summary,
-                    Status = x.Progress != null ? x.Progress.Status : LearningStatus.NotStarted,
-                    LastAccessedAt = x.Progress != null ? (DateTime?)x.Progress.LastAccessedAt : null,
-                    CompletedAt = x.Progress != null ? x.Progress.CompletedAt : null
-                });
+                .ToListAsync();
 
-            var resultList = await query.ToListAsync();
+            var lessonIds = rows.Select(r => r.Lesson.Id).ToList();
+            var practiceTopicIds = rows
+                .Where(r => r.Lesson.PracticeTopicId.HasValue)
+                .Select(r => r.Lesson.PracticeTopicId.Value)
+                .Distinct()
+                .ToList();
+
+            var practicesByTopic = practiceTopicIds.Count > 0
+                ? (await _db.StudentPractices.AsNoTracking()
+                    .Where(sp => sp.StudentId == studentId && sp.TopicId.HasValue && practiceTopicIds.Contains(sp.TopicId.Value))
+                    .ToListAsync())
+                    .GroupBy(sp => sp.TopicId.Value)
+                    .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.CreatedAt).First())
+                : new Dictionary<int, StudentPractice>();
+
+            var quizAttemptsByLesson = lessonIds.Count > 0
+                ? (await _db.StudentLessonQuizAttempts.AsNoTracking()
+                    .Where(qa => qa.StudentId == studentId && lessonIds.Contains(qa.LessonId))
+                    .ToListAsync())
+                    .GroupBy(qa => qa.LessonId)
+                    .ToDictionary(g => g.Key, g => g.ToList())
+                : new Dictionary<int, List<StudentLessonQuizAttempt>>();
+
+            var resultList = new List<LessonCatalogItemViewModel>(rows.Count);
+            foreach (var r in rows)
+            {
+                var l = r.Lesson;
+                var theoryStatus = r.Progress != null ? r.Progress.Status : LearningStatus.NotStarted;
+                var quizQuestions = LessonLearningPath.ParseQuizJson(l.QuizQuestionsJson);
+                bool hasPractice = l.PracticeTopicId.HasValue && l.PracticeTopic != null && l.PracticeTopic.IsPublished;
+
+                StudentPractice sp = null;
+                if (hasPractice)
+                {
+                    practicesByTopic.TryGetValue(l.PracticeTopicId.Value, out sp);
+                }
+
+                quizAttemptsByLesson.TryGetValue(l.Id, out var attempts);
+                int attemptsCount = attempts?.Count ?? 0;
+                decimal? bestScore = attemptsCount > 0 ? (decimal?)attempts.Max(a => a.Score) : null;
+                decimal passScore = l.QuizPassScore > 0m ? l.QuizPassScore : LessonLearningPath.DefaultPassScore;
+                bool quizPassed = attemptsCount > 0 && bestScore.HasValue && bestScore.Value >= passScore;
+
+                var eval = LessonLearningPath.EvaluateLessonProgress(
+                    theoryStatus,
+                    hasPractice,
+                    sp != null ? (PracticeStatus?)sp.Status : null,
+                    sp?.Score,
+                    quizQuestions.Count > 0,
+                    attemptsCount,
+                    bestScore,
+                    passScore);
+
+                resultList.Add(new LessonCatalogItemViewModel
+                {
+                    LessonId = l.Id,
+                    Grade = l.Grade,
+                    OrderIndex = l.OrderIndex,
+                    Title = l.Title,
+                    Summary = l.Summary,
+                    Status = theoryStatus,
+                    LastAccessedAt = r.Progress != null ? (DateTime?)r.Progress.LastAccessedAt : null,
+                    CompletedAt = r.Progress != null ? r.Progress.CompletedAt : null,
+                    PracticeTopicId = hasPractice ? l.PracticeTopicId : null,
+                    PracticeTopicTitle = hasPractice ? l.PracticeTopic.Title : null,
+                    PracticeAppType = hasPractice ? (WorkspaceAppType?)l.PracticeTopic.AppType : null,
+                    StudentPracticeStatus = sp != null ? (PracticeStatus?)sp.Status : null,
+                    StudentPracticeScore = sp?.Score,
+                    QuizQuestionCount = quizQuestions.Count,
+                    QuizPassScore = passScore,
+                    QuizAttemptsCount = attemptsCount,
+                    BestQuizScore = bestScore,
+                    QuizPassed = quizPassed,
+                    NeedsReview = eval.NeedsReview,
+                    ReviewReason = eval.ReviewReason,
+                    RecommendedStep = eval.RecommendedStep,
+                    NextStepLabel = eval.NextStepLabel
+                });
+            }
+
             return model_Result<List<LessonCatalogItemViewModel>>.Success(resultList);
         }
 
@@ -114,7 +185,9 @@ namespace itexam_v2.Services.Lessons
             var lessons = currentUser.IsStudent
                 ? LessonScope.ForStudent(_db.Lessons.AsNoTracking(), currentUser)
                 : LessonScope.ForUser(_db.Lessons.AsNoTracking(), currentUser);
-            var lesson = await lessons.FirstOrDefaultAsync(l => l.Id == lessonId);
+            var lesson = await lessons
+                .Include(l => l.PracticeTopic)
+                .FirstOrDefaultAsync(l => l.Id == lessonId);
 
             if (lesson == null)
             {
@@ -168,6 +241,61 @@ namespace itexam_v2.Services.Lessons
             int? prevId = currentIndex > 0 ? (int?)siblingIds[currentIndex - 1] : null;
             int? nextId = (currentIndex >= 0 && currentIndex < siblingIds.Count - 1) ? (int?)siblingIds[currentIndex + 1] : null;
 
+            var quizQuestions = LessonLearningPath.ParseQuizJson(lesson.QuizQuestionsJson);
+            decimal passScore = lesson.QuizPassScore > 0m ? lesson.QuizPassScore : LessonLearningPath.DefaultPassScore;
+            bool hasPractice = lesson.PracticeTopicId.HasValue && lesson.PracticeTopic != null && lesson.PracticeTopic.IsPublished;
+
+            PracticeStatus? studentPracticeStatus = null;
+            decimal? studentPracticeScore = null;
+            int quizAttemptsCount = 0;
+            decimal? bestQuizScore = null;
+            decimal? latestQuizScore = null;
+            bool quizPassed = false;
+            bool needsReview = false;
+            string reviewReason = null;
+
+            if (currentUser.IsStudent)
+            {
+                if (hasPractice)
+                {
+                    var sp = await _db.StudentPractices.AsNoTracking()
+                        .Where(p => p.StudentId == currentUser.UserId && p.TopicId == lesson.PracticeTopicId.Value)
+                        .OrderByDescending(p => p.CreatedAt)
+                        .FirstOrDefaultAsync();
+                    if (sp != null)
+                    {
+                        studentPracticeStatus = sp.Status;
+                        studentPracticeScore = sp.Score;
+                    }
+                }
+
+                var attempts = await _db.StudentLessonQuizAttempts.AsNoTracking()
+                    .Where(a => a.LessonId == lesson.Id && a.StudentId == currentUser.UserId)
+                    .OrderByDescending(a => a.SubmittedAt)
+                    .ToListAsync();
+
+                quizAttemptsCount = attempts.Count;
+                if (quizAttemptsCount > 0)
+                {
+                    bestQuizScore = attempts.Max(a => a.Score);
+                    latestQuizScore = attempts[0].Score;
+                    quizPassed = bestQuizScore.Value >= passScore;
+                }
+
+                var eval = LessonLearningPath.EvaluateLessonProgress(
+                    currentStatus,
+                    hasPractice,
+                    studentPracticeStatus,
+                    studentPracticeScore,
+                    quizQuestions.Count > 0,
+                    quizAttemptsCount,
+                    bestQuizScore,
+                    passScore);
+
+                needsReview = eval.NeedsReview;
+                reviewReason = eval.ReviewReason;
+            }
+
             var detailVm = new LessonDetailViewModel
             {
                 LessonId = lesson.Id,
@@ -179,7 +307,22 @@ namespace itexam_v2.Services.Lessons
                 Status = currentStatus,
                 CompletedAt = completedAt,
                 PreviousLessonId = prevId,
-                NextLessonId = nextId
+                NextLessonId = nextId,
+                PracticeTopicId = hasPractice ? lesson.PracticeTopicId : null,
+                PracticeTopicTitle = hasPractice ? lesson.PracticeTopic.Title : null,
+                PracticeInstructionsHtml = hasPractice ? lesson.PracticeTopic.InstructionsHtml : null,
+                PracticeAppType = hasPractice ? (WorkspaceAppType?)lesson.PracticeTopic.AppType : null,
+                StudentPracticeStatus = studentPracticeStatus,
+                StudentPracticeScore = studentPracticeScore,
+                QuizPassScore = passScore,
+                QuizQuestions = LessonLearningPath.ToStudentQuestions(quizQuestions),
+                QuizAttemptsCount = quizAttemptsCount,
+                BestQuizScore = bestQuizScore,
+                LatestQuizScore = latestQuizScore,
+                QuizPassed = quizPassed,
+                NeedsReview = needsReview,
+                ReviewReason = reviewReason,
+                IsStudentView = currentUser.IsStudent
             };
 
             return model_Result<LessonDetailViewModel>.Success(detailVm);
@@ -239,6 +382,68 @@ namespace itexam_v2.Services.Lessons
         }
 
         // =====================================================================
+        // 3B. HỌC SINH NỘP BÀI KIỂM TRA CUỐI BÀI HỌC ({Q1} / {Q2})
+        // =====================================================================
+        public async Task<model_Result<LessonQuizGradeResult>> SubmitLessonQuizAsync(LessonQuizSubmitRequest request)
+        {
+            if (request == null || request.LessonId <= 0)
+            {
+                return model_Result<LessonQuizGradeResult>.Fail("Dữ liệu nộp bài kiểm tra không hợp lệ.");
+            }
+
+            var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: true);
+            if (!verifySession.IsSuccess)
+            {
+                return model_Result<LessonQuizGradeResult>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
+            }
+
+            UserSessionModel student = verifySession.Data;
+            if (!student.IsStudent)
+            {
+                return model_Result<LessonQuizGradeResult>.Fail("Chỉ tài khoản Học sinh mới được nộp bài kiểm tra cuối bài.");
+            }
+
+            var lesson = await LessonScope.ForStudent(_db.Lessons.AsNoTracking(), student)
+                .FirstOrDefaultAsync(l => l.Id == request.LessonId);
+
+            if (lesson == null)
+            {
+                return model_Result<LessonQuizGradeResult>.Fail("Bài học không tồn tại hoặc không thuộc khối lớp của bạn.");
+            }
+
+            var questions = LessonLearningPath.ParseQuizJson(lesson.QuizQuestionsJson);
+            if (questions.Count == 0)
+            {
+                return model_Result<LessonQuizGradeResult>.Fail("Bài học này chưa có câu hỏi kiểm tra.");
+            }
+
+            decimal passScore = lesson.QuizPassScore > 0m ? lesson.QuizPassScore : LessonLearningPath.DefaultPassScore;
+            var graded = LessonLearningPath.GradeQuiz(questions, request.Answers, passScore);
+
+            int previousAttempts = await _db.StudentLessonQuizAttempts
+                .CountAsync(a => a.LessonId == lesson.Id && a.StudentId == student.UserId);
+
+            var attempt = new StudentLessonQuizAttempt
+            {
+                LessonId = lesson.Id,
+                StudentId = student.UserId,
+                AttemptNumber = previousAttempts + 1,
+                AnswersJson = JsonConvert.SerializeObject(request.Answers ?? new List<LessonQuizAnswerInput>()),
+                CorrectCount = graded.CorrectCount,
+                TotalQuestions = graded.TotalQuestions,
+                Score = graded.Score,
+                IsPassed = graded.IsPassed,
+                SubmittedAt = DateTime.Now
+            };
+            _db.StudentLessonQuizAttempts.Add(attempt);
+            await _db.SaveChangesAsync();
+
+            graded.AttemptId = attempt.Id;
+            graded.AttemptNumber = attempt.AttemptNumber;
+            return model_Result<LessonQuizGradeResult>.Success(graded, graded.RecommendationMessage);
+        }
+
+        // =====================================================================
         // 4. GIÁO VIÊN / ADMIN THÊM MỚI HOẶC CẬP NHẬT BÀI HỌC HTML
         // =====================================================================
         public async Task<model_Result<int>> SaveLessonByTeacherAsync(LessonUpsertViewModel model)
@@ -260,6 +465,40 @@ namespace itexam_v2.Services.Lessons
                 return model_Result<int>.Fail("Bạn không có quyền biên soạn bài học.");
             }
 
+            // Kiểm tra bài thực hành gắn kèm (nếu có)
+            int? practiceTopicId = model.PracticeTopicId.HasValue && model.PracticeTopicId.Value > 0
+                ? model.PracticeTopicId
+                : null;
+            if (practiceTopicId.HasValue)
+            {
+                var topic = await _db.PracticeTopics.AsNoTracking()
+                    .FirstOrDefaultAsync(p => p.Id == practiceTopicId.Value
+                        && p.IsPublished
+                        && (!p.SchoolId.HasValue || p.SchoolId == currentUser.SchoolId));
+                if (topic == null)
+                {
+                    return model_Result<int>.Fail("Bài thực hành được chọn không tồn tại hoặc không thuộc trường của bạn.");
+                }
+                if (topic.Grade != model.Grade)
+                {
+                    return model_Result<int>.Fail($"Bài thực hành '{topic.Title}' thuộc Khối {(int)topic.Grade}, không khớp Khối {(int)model.Grade} của bài học.");
+                }
+            }
+
+            // Kiểm tra và chuẩn hóa câu hỏi kiểm tra nội tuyến ({Q1} / {Q2})
+            if (!LessonLearningPath.ValidateAndNormalizeQuiz(
+                model.QuizQuestionsJson,
+                out string normalizedQuizJson,
+                out _,
+                out string quizError))
+            {
+                return model_Result<int>.Fail(quizError);
+            }
+
+            decimal passScore = model.QuizPassScore >= 1m && model.QuizPassScore <= 10m
+                ? Math.Round(model.QuizPassScore, 2)
+                : LessonLearningPath.DefaultPassScore;
+
             Lesson entity;
             if (model.Id.HasValue && model.Id.Value > 0)
             {
@@ -276,6 +515,9 @@ namespace itexam_v2.Services.Lessons
                 entity.ContentHtml = model.ContentHtml;
                 entity.OrderIndex = model.OrderIndex;
                 entity.IsPublished = model.IsPublished;
+                entity.PracticeTopicId = practiceTopicId;
+                entity.QuizQuestionsJson = normalizedQuizJson;
+                entity.QuizPassScore = passScore;
                 entity.UpdatedAt = DateTime.Now;
             }
             else
@@ -288,6 +530,9 @@ namespace itexam_v2.Services.Lessons
                     ContentHtml = model.ContentHtml,
                     OrderIndex = model.OrderIndex,
                     IsPublished = model.IsPublished,
+                    PracticeTopicId = practiceTopicId,
+                    QuizQuestionsJson = normalizedQuizJson,
+                    QuizPassScore = passScore,
                     SchoolId = currentUser.SchoolId,
                     CreatedByUserId = currentUser.UserId,
                     CreatedAt = DateTime.Now

@@ -1,0 +1,183 @@
+using System.Collections.Generic;
+using System.Reflection;
+using System.Web.Mvc;
+using itexam_v2.Common.Enums;
+using itexam_v2.Controllers;
+using itexam_v2.Models.Entities;
+using itexam_v2.Services.Lessons;
+using NUnit.Framework;
+
+namespace itexam_v2.Tests
+{
+    [TestFixture]
+    public class LessonLearningPathTests
+    {
+        [Test]
+        public void ValidateAndNormalizeQuiz_AcceptsValidQ1AndQ2AndNormalizesIds()
+        {
+            var questions = new List<LessonQuizQuestion>
+            {
+                new LessonQuizQuestion
+                {
+                    QuestionType = QuestionType.SingleChoice,
+                    Content = "Thiết bị nào dùng để nhập dữ liệu?",
+                    Options = new List<LessonQuizOption>
+                    {
+                        new LessonQuizOption { Id = "1", Text = "Bàn phím" },
+                        new LessonQuizOption { Id = "2", Text = "Màn hình" },
+                        new LessonQuizOption { Id = "3", Text = "Loa" }
+                    },
+                    CorrectOptionIds = new List<string> { "1" },
+                    Explanation = "Bàn phím là thiết bị vào."
+                },
+                new LessonQuizQuestion
+                {
+                    QuestionType = QuestionType.MultipleChoice,
+                    Content = "Chọn các thiết bị ra:",
+                    Options = new List<LessonQuizOption>
+                    {
+                        new LessonQuizOption { Id = "x", Text = "Màn hình" },
+                        new LessonQuizOption { Id = "y", Text = "Máy in" },
+                        new LessonQuizOption { Id = "z", Text = "Chuột" }
+                    },
+                    CorrectOptionIds = new List<string> { "x", "y" }
+                }
+            };
+
+            bool ok = LessonLearningPath.ValidateAndNormalizeQuiz(questions, out var normalized, out string err);
+
+            Assert.That(ok, Is.True, err);
+            Assert.That(normalized.Count, Is.EqualTo(2));
+            Assert.That(normalized[0].Id, Is.EqualTo("q1"));
+            Assert.That(normalized[0].CorrectOptionIds, Is.EqualTo(new[] { "A" }));
+            Assert.That(normalized[1].Id, Is.EqualTo("q2"));
+            Assert.That(normalized[1].CorrectOptionIds, Is.EqualTo(new[] { "A", "B" }));
+        }
+
+        [Test]
+        public void ValidateAndNormalizeQuiz_RejectsNonQ1Q2OrInvalidAnswerCounts()
+        {
+            // Non-Q1/Q2 question type
+            var unsupported = new List<LessonQuizQuestion>
+            {
+                new LessonQuizQuestion
+                {
+                    QuestionType = QuestionType.TrueFalseCluster,
+                    Content = "Câu đúng sai",
+                    Options = new List<LessonQuizOption>
+                    {
+                        new LessonQuizOption { Id = "A", Text = "Đúng" },
+                        new LessonQuizOption { Id = "B", Text = "Sai" }
+                    },
+                    CorrectOptionIds = new List<string> { "A" }
+                }
+            };
+            Assert.That(LessonLearningPath.ValidateAndNormalizeQuiz(unsupported, out _, out string err1), Is.False);
+            Assert.That(err1, Does.Contain("{Q1}"));
+
+            // Q2 with only 1 correct answer
+            var badQ2 = new List<LessonQuizQuestion>
+            {
+                new LessonQuizQuestion
+                {
+                    QuestionType = QuestionType.MultipleChoice,
+                    Content = "Câu nhiều lựa chọn",
+                    Options = new List<LessonQuizOption>
+                    {
+                        new LessonQuizOption { Id = "A", Text = "1" },
+                        new LessonQuizOption { Id = "B", Text = "2" }
+                    },
+                    CorrectOptionIds = new List<string> { "A" }
+                }
+            };
+            Assert.That(LessonLearningPath.ValidateAndNormalizeQuiz(badQ2, out _, out string err2), Is.False);
+            Assert.That(err2, Does.Contain("{Q2}"));
+        }
+
+        [Test]
+        public void GradeQuiz_ScoresQ1AndQ2AndFlagsWeakContentBelowPassScore()
+        {
+            var questions = new List<LessonQuizQuestion>
+            {
+                new LessonQuizQuestion
+                {
+                    Id = "q1",
+                    QuestionType = QuestionType.SingleChoice,
+                    Content = "Câu 1",
+                    Options = new List<LessonQuizOption>
+                    {
+                        new LessonQuizOption { Id = "A", Text = "Đúng" },
+                        new LessonQuizOption { Id = "B", Text = "Sai" }
+                    },
+                    CorrectOptionIds = new List<string> { "A" }
+                },
+                new LessonQuizQuestion
+                {
+                    Id = "q2",
+                    QuestionType = QuestionType.MultipleChoice,
+                    Content = "Câu 2",
+                    Options = new List<LessonQuizOption>
+                    {
+                        new LessonQuizOption { Id = "A", Text = "1" },
+                        new LessonQuizOption { Id = "B", Text = "2" },
+                        new LessonQuizOption { Id = "C", Text = "3" }
+                    },
+                    CorrectOptionIds = new List<string> { "A", "B" }
+                }
+            };
+
+            // Only Q1 correct -> 5.0/10 < 6.5 -> NeedsReview
+            var weakResult = LessonLearningPath.GradeQuiz(questions, new List<LessonQuizAnswerInput>
+            {
+                new LessonQuizAnswerInput { QuestionId = "q1", SelectedOptionIds = new List<string> { "A" } },
+                new LessonQuizAnswerInput { QuestionId = "q2", SelectedOptionIds = new List<string> { "A" } }
+            }, 6.5m);
+
+            Assert.That(weakResult.CorrectCount, Is.EqualTo(1));
+            Assert.That(weakResult.Score, Is.EqualTo(5m));
+            Assert.That(weakResult.IsPassed, Is.False);
+            Assert.That(weakResult.NeedsReview, Is.True);
+
+            // Both correct -> 10.0/10 -> Passed
+            var passResult = LessonLearningPath.GradeQuiz(questions, new List<LessonQuizAnswerInput>
+            {
+                new LessonQuizAnswerInput { QuestionId = "q1", SelectedOptionIds = new List<string> { "A" } },
+                new LessonQuizAnswerInput { QuestionId = "q2", SelectedOptionIds = new List<string> { "B", "A" } }
+            }, 6.5m);
+
+            Assert.That(passResult.CorrectCount, Is.EqualTo(2));
+            Assert.That(passResult.Score, Is.EqualTo(10m));
+            Assert.That(passResult.IsPassed, Is.True);
+        }
+
+        [Test]
+        public void EvaluateLessonProgress_SuggestsReviewForWeakQuizOrWeakPracticeAndOrdersNextSteps()
+        {
+            var weakQuiz = LessonLearningPath.EvaluateLessonProgress(
+                LearningStatus.Completed, true, PracticeStatus.Submitted, null, true, 1, 5.0m, 6.5m);
+            Assert.That(weakQuiz.NeedsReview, Is.True);
+            Assert.That(weakQuiz.RecommendedStep, Is.EqualTo("theory"));
+
+            var nextPractice = LessonLearningPath.EvaluateLessonProgress(
+                LearningStatus.Completed, true, null, null, true, 0, null, 6.5m);
+            Assert.That(nextPractice.NeedsReview, Is.False);
+            Assert.That(nextPractice.RecommendedStep, Is.EqualTo("practice"));
+
+            var nextQuiz = LessonLearningPath.EvaluateLessonProgress(
+                LearningStatus.Completed, true, PracticeStatus.Submitted, 8.5m, true, 0, null, 6.5m);
+            Assert.That(nextQuiz.NeedsReview, Is.False);
+            Assert.That(nextQuiz.RecommendedStep, Is.EqualTo("quiz"));
+        }
+
+        [Test]
+        public void LessonController_SubmitLessonQuizRequiresPostAndAntiForgery()
+        {
+            var method = typeof(LessonController).GetMethod(nameof(LessonController.SubmitLessonQuiz));
+            Assert.That(method, Is.Not.Null);
+            Assert.That(method.GetCustomAttribute<HttpPostAttribute>(), Is.Not.Null);
+            Assert.That(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>(), Is.Not.Null);
+            Assert.That(typeof(Lesson).GetProperty(nameof(Lesson.PracticeTopicId)), Is.Not.Null);
+            Assert.That(typeof(Lesson).GetProperty(nameof(Lesson.QuizQuestionsJson)), Is.Not.Null);
+        }
+    }
+}

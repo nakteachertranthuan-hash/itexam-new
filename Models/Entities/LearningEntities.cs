@@ -36,6 +36,44 @@ namespace itexam_v2.Models.Entities
         // Bổ sung vào phần Navigation properties của cả 4 lớp:
         public virtual School School { get; set; }
         public virtual Subject Subject { get; set; }
+
+        /// <summary>
+        /// Bài thực hành gắn kèm sau phần lý thuyết (tùy chọn).
+        /// </summary>
+        public int? PracticeTopicId { get; set; }
+        public virtual PracticeTopic PracticeTopic { get; set; }
+
+        /// <summary>
+        /// Danh sách câu hỏi kiểm tra cuối bài (JSON, hỗ trợ {Q1} 1 lựa chọn và {Q2} nhiều lựa chọn).
+        /// </summary>
+        public string QuizQuestionsJson { get; set; }
+
+        /// <summary>
+        /// Ngưỡng điểm đạt (thang 10) của bài kiểm tra cuối bài; dưới ngưỡng hệ thống gợi ý ôn lại.
+        /// </summary>
+        public decimal QuizPassScore { get; set; } = 6.5m;
+
+        public virtual ICollection<StudentLessonQuizAttempt> QuizAttempts { get; set; } = new HashSet<StudentLessonQuizAttempt>();
+    }
+
+    /// <summary>
+    /// Kết quả một lượt làm bài kiểm tra cuối bài học (Q1/Q2) của học sinh.
+    /// </summary>
+    public class StudentLessonQuizAttempt
+    {
+        public int Id { get; set; }
+        public int LessonId { get; set; }
+        public int StudentId { get; set; }
+        public int AttemptNumber { get; set; } = 1;
+        public string AnswersJson { get; set; }
+        public int CorrectCount { get; set; }
+        public int TotalQuestions { get; set; }
+        public decimal Score { get; set; }
+        public bool IsPassed { get; set; }
+        public DateTime SubmittedAt { get; set; } = DateTime.Now;
+
+        public virtual Lesson Lesson { get; set; }
+        public virtual AppUser Student { get; set; }
     }
 
     /// <summary>
