@@ -26,6 +26,10 @@ namespace itexam_v2.Migrations
 
         public override void Down()
         {
+            // Ảnh draw.io phiên bản 2 chỉ có trên Drive; không cho gỡ cột khi còn bài trỏ tới tệp Drive, tránh mất dấu bài làm.
+            Sql(@"IF EXISTS (SELECT 1 FROM dbo.StudentPractices WHERE DrawingFileId IS NOT NULL)
+    OR EXISTS (SELECT 1 FROM dbo.ExamPracticeArtifacts WHERE DrawingFileId IS NOT NULL)
+    RAISERROR('Còn bài draw.io lưu trên Google Drive (lưu trữ phiên bản 2). Hãy đặt GoogleDrive:PracticeStorageVersion = 1 thay vì gỡ bản cập nhật này.', 16, 1);");
             DropColumn("dbo.ExamPracticeArtifacts", "DrawingFileId");
             DropColumn("dbo.ExamPracticeArtifacts", "StorageVersion");
             DropColumn("dbo.StudentPractices", "DrawingFileId");
