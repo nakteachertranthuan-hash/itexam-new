@@ -744,7 +744,43 @@ namespace itexam_v2.Services.Dashboard
                 }
             }
 
+            await AttachPdfLinksAsync(rosterResult);
             return model_Result<List<ClassExamStudentStatusItem>>.Success(rosterResult);
+        }
+
+        private async Task AttachPdfLinksAsync(List<ClassExamStudentStatusItem> roster)
+        {
+            var attemptIds = roster.Where(r => r.AttemptId.HasValue).Select(r => r.AttemptId.Value).ToList();
+            if (attemptIds.Count == 0)
+                return;
+
+            var pdfArtifacts = await _db.ExamPracticeArtifacts.AsNoTracking()
+                .Where(f => attemptIds.Contains(f.AttemptId) && f.AppType != WorkspaceAppType.DrawIO &&
+                    f.SchoolId == f.Attempt.Exam.SchoolId && f.StudentId == f.Attempt.StudentId)
+                .Select(f => new
+                {
+                    f.AttemptId,
+                    f.QuestionId,
+                    Available = f.Content != null && f.CapturedAt != null && f.CaptureError == null
+                })
+                .ToListAsync();
+            if (pdfArtifacts.Count == 0)
+                return;
+
+            var pdfAttemptIds = pdfArtifacts.Select(f => f.AttemptId).Distinct().ToList();
+            var answers = await _db.ExamAttemptAnswers.AsNoTracking()
+                .Where(a => pdfAttemptIds.Contains(a.AttemptId))
+                .Select(a => new { a.AttemptId, a.Id, a.QuestionId })
+                .ToListAsync();
+
+            var links = ExamPdfLinks.Build(
+                answers.Select(a => (a.AttemptId, a.Id, a.QuestionId)),
+                pdfArtifacts.Select(f => (f.AttemptId, f.QuestionId, f.Available)));
+            foreach (var item in roster)
+            {
+                if (item.AttemptId.HasValue && links.TryGetValue(item.AttemptId.Value, out var attemptLinks))
+                    item.PdfLinks = attemptLinks;
+            }
         }
 
         public async Task<model_Result<ExamResultsExportFile>> ExportExamResultsAsync(int examId, UserSessionModel currentUser, string schoolYear = null)
