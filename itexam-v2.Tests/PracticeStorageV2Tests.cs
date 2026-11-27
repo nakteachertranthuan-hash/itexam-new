@@ -54,43 +54,43 @@ namespace itexam_v2.Tests
         [Test]
         public void PracticePath_IsSchoolCodeThenTitleThenClass_KeyedByIds()
         {
-            var path = PracticeFolderPaths.ForPractice(7, "THPT-A", 42, "Vẽ sơ đồ tư duy", 15, "10A1", GradeLevel.Grade10);
+            var path = PracticeFolderPaths.ForPractice(7, "THPT-A", "2026-2027", 42, "Vẽ sơ đồ tư duy", 15, "10A1", GradeLevel.Grade10);
 
-            Assert.That(path.Select(p => p.Name), Is.EqualTo(new[] { "THPT-A", "Vẽ sơ đồ tư duy", "10A1" }));
-            Assert.That(path.Select(p => p.Key), Is.EqualTo(new[] { "s7", "s7/p42", "s7/p42/c15" }));
+            Assert.That(path.Select(p => p.Name), Is.EqualTo(new[] { "THPT-A", "2026-2027", "Vẽ sơ đồ tư duy", "10A1" }));
+            Assert.That(path.Select(p => p.Key), Is.EqualTo(new[] { "s7", "s7/y2026-2027", "s7/y2026-2027/p42", "s7/y2026-2027/p42/c15" }));
         }
 
         [Test]
         public void ExamPath_UsesExamKeySeparateFromPracticeKey()
         {
-            var exam = PracticeFolderPaths.ForExam(7, "THPT-A", 42, "Kiểm tra giữa kỳ", 15, "10A1", GradeLevel.Grade10);
-            var practice = PracticeFolderPaths.ForPractice(7, "THPT-A", 42, "Kiểm tra giữa kỳ", 15, "10A1", GradeLevel.Grade10);
+            var exam = PracticeFolderPaths.ForExam(7, "THPT-A", "2026-2027", 42, "Kiểm tra giữa kỳ", 15, "10A1", GradeLevel.Grade10);
+            var practice = PracticeFolderPaths.ForPractice(7, "THPT-A", "2026-2027", 42, "Kiểm tra giữa kỳ", 15, "10A1", GradeLevel.Grade10);
 
-            Assert.That(exam.Select(p => p.Key), Is.EqualTo(new[] { "s7", "s7/e42", "s7/e42/c15" }));
-            Assert.That(exam[1].Key, Is.Not.EqualTo(practice[1].Key));
+            Assert.That(exam.Select(p => p.Key), Is.EqualTo(new[] { "s7", "s7/y2026-2027", "s7/y2026-2027/e42", "s7/y2026-2027/e42/c15" }));
+            Assert.That(exam[2].Key, Is.Not.EqualTo(practice[2].Key));
         }
 
         [Test]
         public void FolderKeys_IgnoreNames_SoRenamesAndDuplicateTitlesDoNotMix()
         {
-            var before = PracticeFolderPaths.ForPractice(7, "OLD", 42, "Bài cũ", 15, "10A1", GradeLevel.Grade10);
-            var renamed = PracticeFolderPaths.ForPractice(7, "NEW", 42, "Bài mới", 15, "10A2", GradeLevel.Grade10);
-            var sameTitleOtherTopic = PracticeFolderPaths.ForPractice(7, "OLD", 43, "Bài cũ", 15, "10A1", GradeLevel.Grade10);
-            var otherSchool = PracticeFolderPaths.ForPractice(8, "OLD", 42, "Bài cũ", 15, "10A1", GradeLevel.Grade10);
+            var before = PracticeFolderPaths.ForPractice(7, "OLD", "2026-2027", 42, "Bài cũ", 15, "10A1", GradeLevel.Grade10);
+            var renamed = PracticeFolderPaths.ForPractice(7, "NEW", "2026-2027", 42, "Bài mới", 15, "10A2", GradeLevel.Grade10);
+            var sameTitleOtherTopic = PracticeFolderPaths.ForPractice(7, "OLD", "2026-2027", 43, "Bài cũ", 15, "10A1", GradeLevel.Grade10);
+            var otherSchool = PracticeFolderPaths.ForPractice(8, "OLD", "2026-2027", 42, "Bài cũ", 15, "10A1", GradeLevel.Grade10);
 
             Assert.That(renamed.Select(p => p.Key), Is.EqualTo(before.Select(p => p.Key)));
-            Assert.That(sameTitleOtherTopic[1].Key, Is.Not.EqualTo(before[1].Key));
+            Assert.That(sameTitleOtherTopic[2].Key, Is.Not.EqualTo(before[2].Key));
             Assert.That(otherSchool[0].Key, Is.Not.EqualTo(before[0].Key));
-            Assert.That(otherSchool[2].Key, Is.Not.EqualTo(before[2].Key));
+            Assert.That(otherSchool[3].Key, Is.Not.EqualTo(before[3].Key));
         }
 
         [Test]
         public void FolderPath_FallsBackWhenNamesAreMissing()
         {
-            var path = PracticeFolderPaths.ForPractice(7, "  ", 42, null, null, "", GradeLevel.Grade11);
+            var path = PracticeFolderPaths.ForPractice(7, "  ", "2026-2027", 42, null, null, "", GradeLevel.Grade11);
 
-            Assert.That(path.Select(p => p.Name), Is.EqualTo(new[] { "Truong-7", "p42", "K11" }));
-            Assert.That(path[2].Key, Is.EqualTo("s7/p42/g11"));
+            Assert.That(path.Select(p => p.Name), Is.EqualTo(new[] { "Truong-7", "2026-2027", "p42", "K11" }));
+            Assert.That(path[3].Key, Is.EqualTo("s7/y2026-2027/p42/g11"));
             Assert.That(PracticeFolderPaths.Clean(new string('a', 300), "x").Length, Is.EqualTo(120));
             Assert.That(PracticeFolderPaths.Clean(" Lớp\t10A1\n ", "x"), Is.EqualTo("Lớp 10A1"));
         }
@@ -102,12 +102,12 @@ namespace itexam_v2.Tests
             var store = new FakeFolderStore();
             var resolver = new PracticeFolderResolver(store, storage);
 
-            string leaf = await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10));
+            string leaf = await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", "2026-2027", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10));
 
             Assert.That(storage.Folders.Select(f => f.Parent + ">" + f.Name),
-                Is.EqualTo(new[] { "(root)>THPT-A", "folder-1>Bài 1", "folder-2>10A1" }));
-            Assert.That(leaf, Is.EqualTo("folder-3"));
-            Assert.That(store.Rows["s7/p42/c15"], Is.EqualTo("folder-3"));
+                Is.EqualTo(new[] { "(root)>THPT-A", "folder-1>2026-2027", "folder-2>Bài 1", "folder-3>10A1" }));
+            Assert.That(leaf, Is.EqualTo("folder-4"));
+            Assert.That(store.Rows["s7/y2026-2027/p42/c15"], Is.EqualTo("folder-4"));
         }
 
         [Test]
@@ -116,15 +116,15 @@ namespace itexam_v2.Tests
             var storage = new FakeDrive();
             var store = new FakeFolderStore();
             var resolver = new PracticeFolderResolver(store, storage);
-            await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10));
+            await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", "2026-2027", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10));
 
-            string again = await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", 42, "Bài 1 (đổi tên)", 15, "10A1", GradeLevel.Grade10));
-            string otherClass = await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", 42, "Bài 1", 16, "10A2", GradeLevel.Grade10));
+            string again = await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", "2026-2027", 42, "Bài 1 (đổi tên)", 15, "10A1", GradeLevel.Grade10));
+            string otherClass = await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", "2026-2027", 42, "Bài 1", 16, "10A2", GradeLevel.Grade10));
 
-            Assert.That(again, Is.EqualTo("folder-3"));
-            Assert.That(storage.Folders.Count, Is.EqualTo(4));
-            Assert.That(storage.Folders.Last().Parent, Is.EqualTo("folder-2"));
-            Assert.That(otherClass, Is.EqualTo("folder-4"));
+            Assert.That(again, Is.EqualTo("folder-4"));
+            Assert.That(storage.Folders.Count, Is.EqualTo(5));
+            Assert.That(storage.Folders.Last().Parent, Is.EqualTo("folder-3"));
+            Assert.That(otherClass, Is.EqualTo("folder-5"));
         }
 
         [Test]
@@ -138,7 +138,7 @@ namespace itexam_v2.Tests
             };
             var resolver = new PracticeFolderResolver(store, storage);
 
-            await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10));
+            await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", "2026-2027", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10));
 
             Assert.That(storage.Deleted, Is.EqualTo(new[] { "folder-1" }));
             Assert.That(store.Rows["s7"], Is.EqualTo("winner-school"));
@@ -153,7 +153,7 @@ namespace itexam_v2.Tests
             var resolver = new PracticeFolderResolver(store, storage);
 
             Assert.ThrowsAsync<GoogleApiException>(() =>
-                resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "A", 42, "B", 15, "C", GradeLevel.Grade10)));
+                resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "A", "2026-2027", 42, "B", 15, "C", GradeLevel.Grade10)));
             Assert.That(store.Rows, Is.Empty);
         }
 
@@ -163,8 +163,8 @@ namespace itexam_v2.Tests
             var storage = new FakeDrive();
             Func<Task<string>> folder = () => Task.FromResult("class-folder");
 
-            string first = await PracticeDrawingFiles.SaveRevisionAsync(storage, folder, "bai.png", new byte[] { 1 });
-            string second = await PracticeDrawingFiles.SaveRevisionAsync(storage, folder, "bai.png", new byte[] { 2 });
+            string first = await PracticeDrawingFiles.SaveRevisionAsync(storage, null, folder, "bai.png", new byte[] { 1 });
+            string second = await PracticeDrawingFiles.SaveRevisionAsync(storage, first, folder, "bai.png", new byte[] { 2 });
 
             Assert.That(second, Is.Not.EqualTo(first));
             Assert.That(storage.Images[first].Content, Is.EqualTo(new byte[] { 1 }));
@@ -178,7 +178,7 @@ namespace itexam_v2.Tests
             var storage = new FakeDrive { FailImages = true };
 
             Assert.ThrowsAsync<GoogleApiException>(() =>
-                PracticeDrawingFiles.SaveRevisionAsync(storage, () => Task.FromResult("f"), "bai.png", new byte[] { 1 }));
+                PracticeDrawingFiles.SaveRevisionAsync(storage, null, () => Task.FromResult("f"), "bai.png", new byte[] { 1 }));
         }
 
         [Test]
@@ -288,6 +288,70 @@ namespace itexam_v2.Tests
             };
         }
 
+        [Test]
+        public void SchoolYear_ComesFromTheClass_ElseFromTheRecordDate_NotToday()
+        {
+            Assert.That(PracticeFolderPaths.SchoolYearOf(" 2025-2026 ", new DateTime(2026, 9, 1)), Is.EqualTo("2025-2026"));
+            Assert.That(PracticeFolderPaths.SchoolYearOf(null, new DateTime(2026, 7, 31)), Is.EqualTo("2025-2026"));
+            Assert.That(PracticeFolderPaths.SchoolYearOf("", new DateTime(2026, 8, 1)), Is.EqualTo("2026-2027"));
+        }
+
+        [Test]
+        public void SchoolYear_SeparatesFolders_BelowTheSchool()
+        {
+            var older = PracticeFolderPaths.ForPractice(7, "THPT-A", "2025-2026", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10);
+            var newer = PracticeFolderPaths.ForPractice(7, "THPT-A", "2026-2027", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10);
+            var noYear = PracticeFolderPaths.ForPractice(7, "THPT-A", " ", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10);
+
+            Assert.That(newer[0].Key, Is.EqualTo(older[0].Key));
+            Assert.That(newer.Skip(1).Select(p => p.Key), Has.None.AnyOf(older.Skip(1).Select(p => p.Key).ToArray()));
+            Assert.That(noYear[1].Name, Is.EqualTo("Chua-ro-nam-hoc"));
+        }
+
+        [Test]
+        public async Task Resolver_PracticeAndExam_ShareSchoolAndYear_AndANewYearGetsItsOwnFolder()
+        {
+            var storage = new FakeDrive();
+            var store = new FakeFolderStore();
+            var resolver = new PracticeFolderResolver(store, storage);
+
+            await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", "2026-2027", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10));
+            await resolver.ResolveAsync(PracticeFolderPaths.ForExam(7, "THPT-A", "2026-2027", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10));
+            await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", "2027-2028", 42, "Bài 1", 30, "11A1", GradeLevel.Grade11));
+
+            Assert.That(storage.Folders.Select(f => f.Parent + ">" + f.Name), Is.EqualTo(new[]
+            {
+                "(root)>THPT-A", "folder-1>2026-2027", "folder-2>Bài 1", "folder-3>10A1",
+                "folder-2>Bài 1", "folder-5>10A1",
+                "folder-1>2027-2028", "folder-7>Bài 1", "folder-8>11A1"
+            }));
+        }
+
+        [Test]
+        public async Task Drawing_ReplacementSave_StaysInTheAcceptedDrawingsFolder()
+        {
+            var storage = new FakeDrive();
+            storage.Images["png-old"] = ("folder-before-year-level", new byte[] { 1 });
+            bool resolved = false;
+
+            string next = await PracticeDrawingFiles.SaveRevisionAsync(storage, "png-old",
+                () => { resolved = true; return Task.FromResult("folder-new-year"); }, "bai.png", new byte[] { 2 });
+
+            Assert.That(resolved, Is.False);
+            Assert.That(storage.Images[next].Parent, Is.EqualTo("folder-before-year-level"));
+        }
+
+        [Test]
+        public async Task Drawing_FirstSave_UsesTheResolvedFolder()
+        {
+            var storage = new FakeDrive();
+
+            string first = await PracticeDrawingFiles.SaveRevisionAsync(storage, null,
+                () => Task.FromResult("folder-new-year"), "bai.png", new byte[] { 1 });
+
+            Assert.That(storage.Images[first].Parent, Is.EqualTo("folder-new-year"));
+        }
+
         private sealed class FakeFolderStore : IPracticeFolderStore
         {
             public readonly Dictionary<string, string> Rows = new Dictionary<string, string>();
@@ -338,6 +402,9 @@ namespace itexam_v2.Tests
             }
 
             public Task<byte[]> DownloadPrivateImageAsync(string fileId) => Task.FromResult(Images[fileId].Content);
+
+            public Task<string> GetPrivateItemParentAsync(string fileId)
+                => Task.FromResult(Images.TryGetValue(fileId, out var image) ? image.Parent : null);
 
             public Task DeletePrivateItemAsync(string fileId)
             {

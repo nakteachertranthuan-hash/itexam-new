@@ -62,13 +62,17 @@ namespace itexam_v2.Services.Practices
             _storageVersion = storageVersion ?? (() => PracticeStorageSettings.CurrentVersion);
         }
 
-        private async Task<string> PracticeFolderAsync(PracticeTopic topic, int? classId, UserSessionModel student)
+        private async Task<string> PracticeFolderAsync(PracticeTopic topic, int? classId, UserSessionModel student, DateTime recordCreatedAt)
         {
             string schoolCode = student.SchoolId.HasValue
                 ? await _db.Schools.AsNoTracking().Where(sc => sc.Id == student.SchoolId.Value).Select(sc => sc.SchoolCode).FirstOrDefaultAsync()
                 : null;
-            return await _folders.ResolveAsync(PracticeFolderPaths.ForPractice(student.SchoolId, schoolCode, topic.Id, topic.Title,
-                classId, student.ClassName, student.Grade ?? topic.Grade));
+            string classSchoolYear = classId.HasValue
+                ? await _db.Classes.AsNoTracking().Where(c => c.Id == classId.Value).Select(c => c.SchoolYear).FirstOrDefaultAsync()
+                : null;
+            string schoolYear = PracticeFolderPaths.SchoolYearOf(classSchoolYear, recordCreatedAt);
+            return await _folders.ResolveAsync(PracticeFolderPaths.ForPractice(student.SchoolId, schoolCode, schoolYear, topic.Id,
+                topic.Title, classId, student.ClassName, student.Grade ?? topic.Grade));
         }
 
         public async Task<model_Result<StudentPractice>> StartOrResumePracticeAsync(int topicId, UserSessionModel currentUser)
@@ -158,7 +162,7 @@ namespace itexam_v2.Services.Practices
 
                 int storageVersion = _storageVersion();
                 string folderId = storageVersion == PracticeStorageVersions.V2
-                    ? await PracticeFolderAsync(topic, currentUser.ClassId, currentUser)
+                    ? await PracticeFolderAsync(topic, currentUser.ClassId, currentUser, DateTime.Now)
                     : null;
                 var (cloudMeta, permissionId) = await _cloudProvider.CreatePracticeFileAsync(topic.TemplateFileId,
                     cloudFileName, MapWorkspaceAppToDocType(topic.AppType), studentEmail, folderId);
@@ -377,8 +381,8 @@ namespace itexam_v2.Services.Practices
                     string createdFileId = null;
                     try
                     {
-                        createdFileId = await PracticeDrawingFiles.SaveRevisionAsync(_cloudProvider,
-                            () => PracticeFolderAsync(topic, practice.ClassId, currentUser), practice.PracticeTitle + ".png", content);
+                        createdFileId = await PracticeDrawingFiles.SaveRevisionAsync(_cloudProvider, previousFileId,
+                            () => PracticeFolderAsync(topic, practice.ClassId, currentUser, practice.CreatedAt), practice.PracticeTitle + ".png", content);
                         practice.DrawingFileId = createdFileId;
                         await _db.SaveChangesAsync();
                         transaction.Commit();

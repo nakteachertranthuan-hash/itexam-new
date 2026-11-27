@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Data.Entity;
 using System.IO;
 using System.Linq;
@@ -56,11 +56,13 @@ namespace itexam_v2.Services.Exams
             string schoolCode = await _db.Schools.AsNoTracking().Where(sc => sc.Id == context.SchoolId)
                 .Select(sc => sc.SchoolCode).FirstOrDefaultAsync();
             int? classId = context.ClassId ?? student.ClassId;
-            string className = classId.HasValue
-                ? await _db.Classes.AsNoTracking().Where(c => c.Id == classId.Value).Select(c => c.ClassName).FirstOrDefaultAsync()
+            var schoolClass = classId.HasValue
+                ? await _db.Classes.AsNoTracking().Where(c => c.Id == classId.Value)
+                    .Select(c => new { c.ClassName, c.SchoolYear }).FirstOrDefaultAsync()
                 : null;
-            return await _folders.ResolveAsync(PracticeFolderPaths.ForExam(context.SchoolId, schoolCode, context.ExamId, context.ExamTitle,
-                classId, className ?? student.ClassName, student.Grade));
+            string schoolYear = PracticeFolderPaths.SchoolYearOf(schoolClass?.SchoolYear, context.AttemptStartedAt);
+            return await _folders.ResolveAsync(PracticeFolderPaths.ForExam(context.SchoolId, schoolCode, schoolYear,
+                context.ExamId, context.ExamTitle, classId, schoolClass?.ClassName ?? student.ClassName, student.Grade));
         }
 
         public async Task<model_Result<ExamPracticeWorkspaceViewModel>> OpenWorkspaceAsync(int attemptId, int questionId)
@@ -164,7 +166,7 @@ namespace itexam_v2.Services.Exams
                 {
                     try
                     {
-                        createdFileId = await PracticeDrawingFiles.SaveRevisionAsync(_storage,
+                        createdFileId = await PracticeDrawingFiles.SaveRevisionAsync(_storage, previousFileId,
                             () => ExamFolderAsync(context, student), $"[Thi #{attemptId}]_{student.FullName}_Cau{questionId}.png", content);
                         artifact.DrawingFileId = createdFileId;
                     }
@@ -257,6 +259,7 @@ namespace itexam_v2.Services.Exams
             public int ExamId { get; set; }
             public string ExamTitle { get; set; }
             public int? ClassId { get; set; }
+            public DateTime AttemptStartedAt { get; set; }
             public ExamAttemptAnswer Answer { get; set; }
             public Models.QuestionPayloads.CloudPracticeOptionsPayload Options { get; set; }
         }
@@ -288,6 +291,7 @@ namespace itexam_v2.Services.Exams
                 ExamId = attempt.ExamId,
                 ExamTitle = attempt.Exam.Title,
                 ClassId = attempt.ClassId,
+                AttemptStartedAt = attempt.StartTime,
                 Answer = answer,
                 Options = options
             };

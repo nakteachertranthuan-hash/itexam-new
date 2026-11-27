@@ -209,6 +209,7 @@ namespace itexam_v2.Tests
                 => throw new AssertionException("Drive must not be called.");
             public Task<byte[]> DownloadPrivateImageAsync(string fileId) => throw new AssertionException("Drive must not be called.");
             public Task DeletePrivateItemAsync(string fileId) => throw new AssertionException("Drive must not be called.");
+            public Task<string> GetPrivateItemParentAsync(string fileId) => throw new AssertionException("Drive must not be called.");
             public Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable, string studentEmail = null)
                 => throw new AssertionException("Drive must not be called.");
             public Task<System.IO.Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage)
