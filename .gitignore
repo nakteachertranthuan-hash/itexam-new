@@ -363,3 +363,4 @@ MigrationBackup/
 FodyWeavers.xsd
 /App_Data/SA.json
 /App_Data/keys_sa.json
+/AppSettings.config

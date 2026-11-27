@@ -52,7 +52,7 @@ namespace itexam_v2.Services.Email
                 _sharedHttpClient,
                 ct => ((ITokenAccess)_gmailCredential.Value).GetAccessTokenForRequestAsync(null, ct),
                 ConfigurationManager.AppSettings["GoogleSenderEmail"],
-                ConfigurationManager.AppSettings["GoogleAppName"])
+                ConfigurationManager.AppSettings["GoogleSenderDisplayName"])
         {
         }
 
