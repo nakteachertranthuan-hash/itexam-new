@@ -243,7 +243,21 @@
                                             }
                                             else if (!isTeacher)
                                             {
-                                                <div class="alert alert-light border small mb-0">Bài làm thực hành trên Google Drive đã được khóa quyền sửa và xác minh nộp đúng giờ.</div>
+                                                if (isStudent && !string.IsNullOrWhiteSpace(artifact.OriginalViewUrl))
+                                                {
+                                                    <div class="border rounded bg-light p-3 mb-0 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                                        <div class="small text-secondary">
+                                                            Bài làm thực hành trên Google Drive đã được khóa quyền sửa và xác minh nộp đúng giờ.
+                                                        </div>
+                                                        <a href="@artifact.OriginalViewUrl" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary fw-semibold">
+                                                            Xem bài làm gốc (Chỉ xem)
+                                                        </a>
+                                                    </div>
+                                                }
+                                                else
+                                                {
+                                                    <div class="alert alert-light border small mb-0">Bài làm thực hành trên Google Drive đã được khóa quyền sửa và xác minh nộp đúng giờ.</div>
+                                                }
                                             }
                                         }
                                     }
