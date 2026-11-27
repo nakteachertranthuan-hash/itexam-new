@@ -1,8 +1,9 @@
 ﻿@model List<itexam_v2.Models.Practices.PracticeTopicListItemViewModel>
+@using itexam_v2.Models.Practices
 @using itexam_v2.Common.Enums
 @using System.Web.Mvc
 @{
-    ViewBag.Title = "Quản lý Bài thực hành Google Docs & Sheets - ITExam";
+    ViewBag.Title = "Quản lý Bài thực hành Docs, Sheets, Slides & draw.io - ITExam";
 }
 
 <style>
@@ -30,7 +31,7 @@
                     <span>Quản lý &amp; Biên soạn Bài thực hành Cloud</span>
                 </h3>
                 <p class="text-muted mb-0">
-                    Tạo mới, chỉnh sửa hướng dẫn thực hành Google Docs &amp; Google Sheets theo từng Khối lớp chương trình GDPT 2018.
+                    Tạo mới, chỉnh sửa hướng dẫn thực hành Google Docs, Sheets, Slides và draw.io (vẽ sơ đồ) theo từng Khối lớp chương trình GDPT 2018.
                 </p>
             </div>
 
@@ -84,6 +85,8 @@
                                 <select id="topic-app-type" class="form-select form-select-sm fw-semibold">
                                     <option value="@((int)WorkspaceAppType.GoogleDocs)">Google Docs (Soạn thảo)</option>
                                     <option value="@((int)WorkspaceAppType.GoogleSheets)">Google Sheets (Bảng tính)</option>
+                                    <option value="@((int)WorkspaceAppType.GoogleSlides)">Google Slides (Trình chiếu)</option>
+                                    <option value="@((int)WorkspaceAppType.DrawIO)">draw.io (Vẽ sơ đồ, nộp ảnh PNG)</option>
                                 </select>
                             </div>
 
@@ -148,6 +151,8 @@
                                     <option value="">-- Tất cả Ứng dụng --</option>
                                     <option value="@((int)WorkspaceAppType.GoogleDocs)">Google Docs</option>
                                     <option value="@((int)WorkspaceAppType.GoogleSheets)">Google Sheets</option>
+                                    <option value="@((int)WorkspaceAppType.GoogleSlides)">Google Slides</option>
+                                    <option value="@((int)WorkspaceAppType.DrawIO)">draw.io</option>
                                 </select>
                             </div>
                             <div class="col-md-3">
@@ -175,13 +180,12 @@
                         {
                             foreach (var item in Model)
                             {
-                                bool isDocs = item.AppType == WorkspaceAppType.GoogleDocs;
                                 <div class="p-3 border rounded mb-2 bg-white d-flex justify-content-between align-items-start gap-3 topic-list-card"
                                      data-topic-id="@item.Id">
                                     <div class="flex-grow-1">
                                         <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
                                             <span class="badge bg-secondary">#@item.Id - Khối @((int)item.Grade)</span>
-                                            <span class="badge @(isDocs ? "bg-primary" : "bg-success")">@item.AppTypeName</span>
+                                            <span class="badge @PracticeAppDisplay.BadgeClass(item.AppType)">@item.AppTypeName</span>
                                             <span class="text-muted small">• @item.DefaultDurationMinutes phút</span>
                                             <span class="text-muted small">• @item.SubmissionCount học sinh đã mở bài</span>
                                         </div>
@@ -252,7 +256,8 @@
 
     <script>
     (function ($) {
-        const AppTypeDocs = @((int)WorkspaceAppType.GoogleDocs);
+        const AppBadgeClasses = { 1: 'bg-primary', 2: 'bg-success', 3: 'bg-warning text-dark', 4: 'bg-info text-dark' };
+        const AppNames = { 1: 'Google Docs', 2: 'Google Sheets', 3: 'Google Slides', 4: 'draw.io' };
         let currentPreviewTopic = null;
 
         function getAntiForgeryToken() {
@@ -302,7 +307,6 @@
             }
 
             items.forEach(function (item) {
-                const isDocs = (item.AppType === AppTypeDocs);
                 const $card = $('<div class="p-3 border rounded mb-2 bg-white d-flex justify-content-between align-items-start gap-3 topic-list-card"></div>');
                 if (currentEditingId && currentEditingId === String(item.Id)) {
                     $card.addClass('border-warning bg-warning bg-opacity-10');
@@ -311,7 +315,7 @@
                 const $info = $('<div class="flex-grow-1"></div>');
                 const $meta = $('<div class="d-flex flex-wrap align-items-center gap-2 mb-1"></div>');
                 $meta.append($('<span class="badge bg-secondary"></span>').text('#' + item.Id + ' - Khối ' + item.Grade));
-                $meta.append($('<span class="badge"></span>').addClass(isDocs ? 'bg-primary' : 'bg-success').text(item.AppTypeName));
+                $meta.append($('<span class="badge"></span>').addClass(AppBadgeClasses[item.AppType] || 'bg-secondary').text(item.AppTypeName));
                 $meta.append($('<span class="text-muted small"></span>').text('• ' + item.DefaultDurationMinutes + ' phút'));
                 $meta.append($('<span class="text-muted small"></span>').text('• ' + item.SubmissionCount + ' học sinh đã mở bài'));
 
@@ -400,12 +404,11 @@
 
                 const t = res.Data;
                 currentPreviewTopic = t;
-                const isDocs = (t.AppType === AppTypeDocs);
 
                 $('#preview-topic-modal-title').text('#' + t.Id + ' - ' + t.Title);
                 const $badges = $('#preview-topic-badges').empty();
                 $badges.append($('<span class="badge bg-secondary"></span>').text('Khối ' + t.Grade));
-                $badges.append($('<span class="badge"></span>').addClass(isDocs ? 'bg-primary' : 'bg-success').text(isDocs ? 'Google Docs' : 'Google Sheets'));
+                $badges.append($('<span class="badge"></span>').addClass(AppBadgeClasses[t.AppType] || 'bg-secondary').text(AppNames[t.AppType] || ''));
                 $badges.append($('<span class="badge bg-light text-dark border"></span>').text('Thời lượng: ' + t.DefaultDurationMinutes + ' phút'));
 
                 $('#preview-topic-instructions').html(t.InstructionsHtml || '<em class="text-muted">Chưa có nội dung hướng dẫn.</em>');

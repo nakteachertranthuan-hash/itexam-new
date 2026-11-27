@@ -1,6 +1,7 @@
 ﻿@model IEnumerable<itexam_v2.Models.Entities.PracticeTopic>
 @using itexam_v2.Common.Enums
 @using itexam_v2.Models.Entities
+@using itexam_v2.Models.Practices
 @{
     ViewBag.Title = "Thực hành Ứng dụng Đám mây - ITExam";
     var myPractices = ViewBag.MyPractices as List<StudentPractice> ?? new List<StudentPractice>();
@@ -16,10 +17,10 @@
             <div>
                 <h3 class="fw-bold mb-1 d-flex align-items-center gap-2">
                     <span class="iconify text-primary" data-icon="mdi:google-drive" data-width="28"></span>
-                    <span>Không gian Thực hành Google Docs &amp; Sheets</span>
+                    <span>Không gian Thực hành (Docs, Sheets, Slides, draw.io)</span>
                 </h3>
                 <p class="text-muted mb-0">
-                    Đăng nhập ITExam bằng tài khoản Google đã liên kết để mở và chỉnh sửa bài thực hành riêng tư. Hệ thống khóa quyền sửa khi bạn đóng bài.
+                    Bài Google Docs, Sheets, Slides cần đăng nhập ITExam bằng tài khoản Google đã liên kết; bài draw.io vẽ ngay trên trang và lưu ảnh sơ đồ. Hệ thống khóa quyền sửa khi bạn đóng bài.
                 </p>
             </div>
         </div>
@@ -52,10 +53,10 @@
                     StudentPractice existing = null;
                     practiceByTopic.TryGetValue(topic.Id, out existing);
 
-                    bool isDocs = topic.AppType == WorkspaceAppType.GoogleDocs;
-                    string badgeClass = isDocs ? "bg-primary" : "bg-success";
-                    string appIcon = isDocs ? "mdi:file-document-edit-outline" : "mdi:file-table-box-outline";
-                    string appName = isDocs ? "Google Docs" : "Google Sheets";
+                    string badgeClass = PracticeAppDisplay.BadgeClass(topic.AppType);
+                    string appIcon = PracticeAppDisplay.Icon(topic.AppType);
+                    string appName = PracticeAppDisplay.Name(topic.AppType);
+                    string loadingText = topic.AppType == WorkspaceAppType.DrawIO ? "Đang mở draw.io..." : "Đang kết nối Google Drive...";
 
                     <div class="col-md-6 col-lg-4">
                         <div class="card h-100 border-0 shadow-sm">
@@ -77,91 +78,90 @@
                                     @Html.Raw(topic.InstructionsHtml)
                                 </div>
 
-                                @if (existing != null)
+                                @* --- 1. KHỐI HIỂN THỊ ĐIỂM SỐ & LỜI NHẬN XÉT CỦA GIÁO VIÊN (NẾU ĐÃ CHẤM) --- *@
+                                @if (existing != null && (existing.Status == PracticeStatus.Graded || existing.Score.HasValue || !string.IsNullOrWhiteSpace(existing.TeacherFeedback)))
                                 {
-                                    @* --- 1. KHỐI HIỂN THỊ ĐIỂM SỐ & LỜI NHẬN XÉT CỦA GIÁO VIÊN (NẾU ĐÃ CHẤM) --- *@
-                                    if (existing != null && (existing.Status == PracticeStatus.Graded || existing.Score.HasValue || !string.IsNullOrWhiteSpace(existing.TeacherFeedback)))
-                                    {
-                                        <div class="p-3 rounded-3 bg-primary bg-opacity-10 border border-primary border-opacity-25 mb-3">
-                                            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-1">
-                                                <span class="small fw-bold text-primary d-inline-flex align-items-center gap-1">
-                                                    <span class="iconify" data-icon="mdi:comment-check-outline" data-width="18"></span>
-                                                    <span>Đánh giá của Giáo viên</span>
+                                    <div class="p-3 rounded-3 bg-primary bg-opacity-10 border border-primary border-opacity-25 mb-3">
+                                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-1">
+                                            <span class="small fw-bold text-primary d-inline-flex align-items-center gap-1">
+                                                <span class="iconify" data-icon="mdi:comment-check-outline" data-width="18"></span>
+                                                <span>Đánh giá của Giáo viên</span>
+                                            </span>
+
+                                            @if (existing.Score.HasValue)
+                                            {
+                                                <span class="badge bg-primary fs-6 px-3 py-1">
+                                                    Điểm: @existing.Score.Value.ToString("0.##") / 10
                                                 </span>
-
-                                                @if (existing.Score.HasValue)
-                                                {
-                                                    <span class="badge bg-primary fs-6 px-3 py-1">
-                                                        Điểm: @existing.Score.Value.ToString("0.##") / 10
-                                                    </span>
-                                                }
-                                            </div>
-
-                                            @if (!string.IsNullOrWhiteSpace(existing.TeacherFeedback))
-                                            {
-                                                <div class="small text-dark mt-1" style="white-space: pre-line;">@existing.TeacherFeedback</div>
-                                            }
-                                            else
-                                            {
-                                                <div class="small text-muted fst-italic mt-1">Giáo viên đã xác nhận hoàn thành bài thực hành.</div>
                                             }
                                         </div>
-                                    }
 
-                                    @* --- 2. CỤM NÚT THAO TÁC DUY NHẤT (KHÓA LÀM TIẾP KHI ĐÃ CHẤM HOẶC ĐÃ KHÓA TỆP) --- *@
-                                    <div class="d-flex flex-wrap gap-2 mt-auto">
-                                        @if (existing == null)
+                                        @if (!string.IsNullOrWhiteSpace(existing.TeacherFeedback))
                                         {
-                                            @* Chưa bắt đầu làm bài *@
-                                            <a href="@Url.Action("Workspace", "Practice", new { topicId = topic.Id })"
-                                               class="btn btn-primary w-100 fw-semibold d-flex align-items-center justify-content-center gap-1 btn-enter-workspace">
-                                                <span class="iconify" data-icon="mdi:play-circle-outline" data-width="18"></span>
-                                                <span class="btn-workspace-text">Bắt đầu thực hành</span>
-                                            </a>
-                                        }
-                                        else if (existing.Status == PracticeStatus.Graded)
-                                        {
-                                            @* ĐÃ CHẤM ĐIỂM: Khóa nút làm tiếp, chỉ cho phép Xem bài & Nhận xét *@
-                                            <button type="button"
-                                                    class="btn btn-secondary flex-fill d-inline-flex align-items-center justify-content-center gap-1"
-                                                    disabled
-                                                    title="Bài thực hành đã được Giáo viên chấm điểm nên không thể chỉnh sửa tiếp">
-                                                <span class="iconify" data-icon="mdi:lock-check-outline" data-width="18"></span>
-                                                <span>Đã chấm &amp; Khóa bài</span>
-                                            </button>
-
-                                            <a href="@Url.Action("Review", "Practice", new { id = existing.Id, returnUrl = Request.RawUrl })"
-                                               class="btn btn-outline-primary flex-fill fw-semibold d-inline-flex align-items-center justify-content-center gap-1">
-                                                <span class="iconify" data-icon="mdi:eye-outline" data-width="18"></span>
-                                                <span>Xem bài &amp; Nhận xét</span>
-                                            </a>
-                                        }
-                                        else if (existing.Status == PracticeStatus.Submitted && existing.AccessMode == WorkspaceAccessMode.AnyoneViewOnly)
-                                        {
-                                            @* ĐÃ NỘP / BỊ THU BÀI: Khóa nút làm tiếp, chỉ cho Xem bài *@
-                                            <a href="@Url.Action("Review", "Practice", new { id = existing.Id, returnUrl = Request.RawUrl })"
-                                               class="btn btn-outline-success w-100 fw-semibold d-inline-flex align-items-center justify-content-center gap-1">
-                                                <span class="iconify" data-icon="mdi:eye-check-outline" data-width="18"></span>
-                                                <span>Xem bài đã nộp (View-Only)</span>
-                                            </a>
+                                            <div class="small text-dark mt-1" style="white-space: pre-line;">@existing.TeacherFeedback</div>
                                         }
                                         else
                                         {
-                                            @* ĐANG LÀM DỞ: Cho phép mở tiếp bài làm và xem nhanh *@
-                                            <a href="@Url.Action("Workspace", "Practice", new { topicId = topic.Id })"
-                                               class="btn btn-warning text-dark flex-grow-1 fw-semibold d-flex align-items-center justify-content-center gap-1 btn-enter-workspace">
-                                                <span class="iconify" data-icon="mdi:pencil-outline" data-width="18"></span>
-                                                <span class="btn-workspace-text">Mở tiếp bài làm</span>
-                                            </a>
-
-                                            <a href="@Url.Action("Review", "Practice", new { id = existing.Id, returnUrl = Request.RawUrl })"
-                                               class="btn btn-outline-secondary d-flex align-items-center justify-content-center"
-                                               title="Xem ở chế độ Chỉ đọc">
-                                                <span class="iconify" data-icon="mdi:eye-outline" data-width="18"></span>
-                                            </a>
+                                            <div class="small text-muted fst-italic mt-1">Giáo viên đã xác nhận hoàn thành bài thực hành.</div>
                                         }
                                     </div>
                                 }
+
+                                @* --- 2. CỤM NÚT THAO TÁC DUY NHẤT (KHÓA LÀM TIẾP KHI ĐÃ CHẤM HOẶC ĐÃ KHÓA TỆP) --- *@
+                                <div class="d-flex flex-wrap gap-2 mt-auto">
+                                    @if (existing == null)
+                                    {
+                                        @* Chưa bắt đầu làm bài *@
+                                        <a href="@Url.Action("Workspace", "Practice", new { topicId = topic.Id })"
+                                           class="btn btn-primary w-100 fw-semibold d-flex align-items-center justify-content-center gap-1 btn-enter-workspace"
+                                           data-loading-text="@loadingText">
+                                            <span class="iconify" data-icon="mdi:play-circle-outline" data-width="18"></span>
+                                            <span class="btn-workspace-text">Bắt đầu thực hành</span>
+                                        </a>
+                                    }
+                                    else if (existing.Status == PracticeStatus.Graded)
+                                    {
+                                        @* ĐÃ CHẤM ĐIỂM: Khóa nút làm tiếp, chỉ cho phép Xem bài & Nhận xét *@
+                                        <button type="button"
+                                                class="btn btn-secondary flex-fill d-inline-flex align-items-center justify-content-center gap-1"
+                                                disabled
+                                                title="Bài thực hành đã được Giáo viên chấm điểm nên không thể chỉnh sửa tiếp">
+                                            <span class="iconify" data-icon="mdi:lock-check-outline" data-width="18"></span>
+                                            <span>Đã chấm &amp; Khóa bài</span>
+                                        </button>
+
+                                        <a href="@Url.Action("Review", "Practice", new { id = existing.Id, returnUrl = Request.RawUrl })"
+                                           class="btn btn-outline-primary flex-fill fw-semibold d-inline-flex align-items-center justify-content-center gap-1">
+                                            <span class="iconify" data-icon="mdi:eye-outline" data-width="18"></span>
+                                            <span>Xem bài &amp; Nhận xét</span>
+                                        </a>
+                                    }
+                                    else if (existing.Status == PracticeStatus.Submitted && existing.AccessMode == WorkspaceAccessMode.AnyoneViewOnly)
+                                    {
+                                        @* ĐÃ NỘP / BỊ THU BÀI: Khóa nút làm tiếp, chỉ cho Xem bài *@
+                                        <a href="@Url.Action("Review", "Practice", new { id = existing.Id, returnUrl = Request.RawUrl })"
+                                           class="btn btn-outline-success w-100 fw-semibold d-inline-flex align-items-center justify-content-center gap-1">
+                                            <span class="iconify" data-icon="mdi:eye-check-outline" data-width="18"></span>
+                                            <span>Xem bài đã nộp (View-Only)</span>
+                                        </a>
+                                    }
+                                    else
+                                    {
+                                        @* ĐANG LÀM DỞ: Cho phép mở tiếp bài làm và xem nhanh *@
+                                        <a href="@Url.Action("Workspace", "Practice", new { topicId = topic.Id })"
+                                           class="btn btn-warning text-dark flex-grow-1 fw-semibold d-flex align-items-center justify-content-center gap-1 btn-enter-workspace"
+                                           data-loading-text="@loadingText">
+                                            <span class="iconify" data-icon="mdi:pencil-outline" data-width="18"></span>
+                                            <span class="btn-workspace-text">Mở tiếp bài làm</span>
+                                        </a>
+
+                                        <a href="@Url.Action("Review", "Practice", new { id = existing.Id, returnUrl = Request.RawUrl })"
+                                           class="btn btn-outline-secondary d-flex align-items-center justify-content-center"
+                                           title="Xem ở chế độ Chỉ đọc">
+                                            <span class="iconify" data-icon="mdi:eye-outline" data-width="18"></span>
+                                        </a>
+                                    }
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -207,7 +207,7 @@
 
                 const textSpan = this.querySelector(".btn-workspace-text");
                 if (textSpan) {
-                    textSpan.textContent = "Đang kết nối Google Drive...";
+                    textSpan.textContent = this.dataset.loadingText || "Đang kết nối Google Drive...";
                 }
             });
         });

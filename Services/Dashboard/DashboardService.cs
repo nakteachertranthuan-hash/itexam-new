@@ -434,10 +434,14 @@ namespace itexam_v2.Services.Dashboard
             }
 
             int lockedCount = 0;
-            var privatePractices = openPractices.Where(p => p.UsesPrivateStorage).ToList();
+            var savedDrawingIds = await SavedDrawingIdsAsync(openPractices);
+            var privatePractices = openPractices.Where(p => p.UsesPrivateStorage || savedDrawingIds.Contains(p.Id)).ToList();
             foreach (var practice in privatePractices)
             {
-                await _cloudProvider.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
+                if (practice.AppType != WorkspaceAppType.DrawIO)
+                {
+                    await _cloudProvider.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
+                }
 
                 practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
                 practice.EditExpiresAt = null;
@@ -453,8 +457,10 @@ namespace itexam_v2.Services.Dashboard
 
             await _db.SaveChangesAsync();
 
-            int skipped = openPractices.Count - privatePractices.Count;
-            var skippedMessage = skipped == 0 ? "" : $" Bỏ qua {skipped} tệp cũ chưa chuyển sang chế độ riêng tư.";
+            int unsavedDrawings = openPractices.Count(p => p.AppType == WorkspaceAppType.DrawIO && !savedDrawingIds.Contains(p.Id));
+            int skipped = openPractices.Count - privatePractices.Count - unsavedDrawings;
+            var skippedMessage = (skipped == 0 ? "" : $" Bỏ qua {skipped} tệp cũ chưa chuyển sang chế độ riêng tư.") +
+                (unsavedDrawings == 0 ? "" : $" Chưa thu {unsavedDrawings} bài draw.io vì học sinh chưa lưu sơ đồ nào.");
             return model_Result<int>.Success(
                 lockedCount,
                 $"Đã thu bài và khóa quyền sửa của {lockedCount} tệp thực hành thuộc lớp {targetClass.ClassName}.{skippedMessage}");
@@ -521,6 +527,23 @@ namespace itexam_v2.Services.Dashboard
                 _accessScope.GetEffectiveTeacherSubjectId(currentUser));
         }
 
+        /// <summary>
+        /// Bài draw.io chỉ được thu khi đã có ảnh sơ đồ; bài chưa lưu lần nào vẫn để học sinh vẽ tiếp và lưu.
+        /// </summary>
+        private async Task<HashSet<int>> SavedDrawingIdsAsync(IEnumerable<StudentPractice> practices)
+        {
+            var drawingIds = practices.Where(p => p.AppType == WorkspaceAppType.DrawIO).Select(p => p.Id).ToList();
+            if (drawingIds.Count == 0)
+            {
+                return new HashSet<int>();
+            }
+
+            return new HashSet<int>(await _db.StudentPracticeImages
+                .Where(i => drawingIds.Contains(i.PracticeId))
+                .Select(i => i.PracticeId)
+                .ToListAsync());
+        }
+
         // =====================================================================
         // 4. THU HỒI QUYỀN SỬA CÁC BÀI THỰC HÀNH QUÁ HẠN HOẶC CUỐI TIẾT HỌC
         // =====================================================================
@@ -549,11 +572,15 @@ namespace itexam_v2.Services.Dashboard
             var openPractices = await query.ToListAsync();
 
             int lockedCount = 0;
-            foreach (var item in openPractices.Where(p => p.UsesPrivateStorage))
+            var savedDrawingIds = await SavedDrawingIdsAsync(openPractices);
+            foreach (var item in openPractices.Where(p => p.UsesPrivateStorage || savedDrawingIds.Contains(p.Id)))
             {
                 try
                 {
-                    await _cloudProvider.SetPracticeFileEditableAsync(item.CloudFileId, item.PermissionId, editable: false);
+                    if (item.AppType != WorkspaceAppType.DrawIO)
+                    {
+                        await _cloudProvider.SetPracticeFileEditableAsync(item.CloudFileId, item.PermissionId, editable: false);
+                    }
 
                     item.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
                     item.EditExpiresAt = null;
