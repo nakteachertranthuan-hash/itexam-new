@@ -78,21 +78,7 @@ namespace itexam_v2.Services.Practices
             }
 
             var teacher = teacherCheck.Data;
-            var classIds = await _accessScope.GetAccessibleClassIdsAsync(teacher.Session, includeArchivedClasses: true);
-            int subjectId = teacher.SubjectId;
-
-            var attempt = await _db.ExamAttempts.AsNoTracking()
-                .Include(a => a.Exam)
-                .Include(a => a.Student)
-                .Where(a => a.Id == attemptId &&
-                    (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted) &&
-                    a.Exam.SchoolId == teacher.SchoolId &&
-                    a.Exam.SubjectId == subjectId &&
-                    ((a.ClassId.HasValue && classIds.Contains(a.ClassId.Value)) ||
-                     (!a.ClassId.HasValue && a.Student.ClassId.HasValue && classIds.Contains(a.Student.ClassId.Value)) ||
-                     (!a.ClassId.HasValue && _db.StudentClassHistories.Any(h => h.StudentId == a.StudentId && classIds.Contains(h.ClassId)))))
-                .FirstOrDefaultAsync();
-
+            var attempt = await FindAuthorizedExamAttemptAsync(attemptId, teacher);
             if (attempt == null)
             {
                 return model_Result<PracticeGradingAccessResult>.Fail(
@@ -137,9 +123,10 @@ namespace itexam_v2.Services.Practices
             DateTime nowUtc = _utcNow();
             DateTime expiresAtUtc = nowUtc.Add(PracticeStorageSettings.GradingGrantLifetime);
 
+            PracticeGradingGrant savedGrant = null;
             if (!string.IsNullOrWhiteSpace(drivePermissionId))
             {
-                await UpsertGrantAsync(new PracticeGradingGrant
+                savedGrant = await UpsertGrantAsync(new PracticeGradingGrant
                 {
                     TeacherUserId = teacher.UserId,
                     TeacherGoogleEmail = teacher.GoogleEmail,
@@ -154,6 +141,22 @@ namespace itexam_v2.Services.Practices
                     GrantedAtUtc = nowUtc,
                     ExpiresAtUtc = expiresAtUtc
                 });
+            }
+
+            var postCheck = await VerifyActiveTeacherGoogleAsync(currentUser);
+            if (!postCheck.IsSuccess || await FindAuthorizedExamAttemptAsync(attemptId, postCheck.Data) == null)
+            {
+                if (savedGrant != null)
+                {
+                    await ExecuteRevocationAsync(new List<PracticeGradingGrant> { savedGrant }, "authorization_changed_in_flight");
+                }
+                else if (!string.IsNullOrWhiteSpace(drivePermissionId))
+                {
+                    try { await _storage.RevokePracticeViewerAsync(artifact.CloudFileId, drivePermissionId); } catch { }
+                }
+
+                return model_Result<PracticeGradingAccessResult>.Fail(
+                    "Phân quyền hoặc phạm vi lớp/trường đã thay đổi nên quyền xem tệp đã được thu hồi.");
             }
 
             return model_Result<PracticeGradingAccessResult>.Success(new PracticeGradingAccessResult
@@ -176,42 +179,13 @@ namespace itexam_v2.Services.Practices
             }
 
             var teacher = teacherCheck.Data;
-            var practice = await _db.StudentPractices.AsNoTracking()
-                .Include(p => p.Topic)
-                .Include(p => p.Student)
-                .FirstOrDefaultAsync(p => p.Id == practiceId);
-
-            if (practice == null || practice.Topic == null)
+            var practiceLookup = await FindAuthorizedStudentPracticeAsync(practiceId, teacher);
+            if (!practiceLookup.IsSuccess)
             {
-                return model_Result<PracticeGradingAccessResult>.Fail("Không tìm thấy bài thực hành.");
+                return model_Result<PracticeGradingAccessResult>.Fail(practiceLookup.Message);
             }
 
-            if (practice.AppType == WorkspaceAppType.DrawIO || !practice.UsesPrivateStorage ||
-                string.IsNullOrWhiteSpace(practice.CloudFileId))
-            {
-                return model_Result<PracticeGradingAccessResult>.Fail(
-                    "Bài thực hành này không dùng tệp Google Drive riêng tư.");
-            }
-
-            if (!IsSubmittedAndLockedPractice(practice))
-            {
-                return model_Result<PracticeGradingAccessResult>.Fail(NotLockedOrNotSubmittedMessage);
-            }
-
-            if (practice.Student == null || practice.Student.SchoolId != teacher.SchoolId ||
-                practice.Topic.SubjectId != teacher.SubjectId)
-            {
-                return model_Result<PracticeGradingAccessResult>.Fail(
-                    "Bạn không có quyền xem hoặc chấm bài thực hành ngoài trường hoặc môn phụ trách.");
-            }
-
-            bool canAccessClass = await CanTeacherAccessPracticeClassAsync(teacher.Session, practice);
-            if (!canAccessClass)
-            {
-                return model_Result<PracticeGradingAccessResult>.Fail(
-                    "Bạn không phụ trách lớp của học sinh này.");
-            }
-
+            var practice = practiceLookup.Data;
             string drivePermissionId;
             try
             {
@@ -229,9 +203,10 @@ namespace itexam_v2.Services.Practices
             DateTime nowUtc = _utcNow();
             DateTime expiresAtUtc = nowUtc.Add(PracticeStorageSettings.GradingGrantLifetime);
 
+            PracticeGradingGrant savedGrant = null;
             if (!string.IsNullOrWhiteSpace(drivePermissionId))
             {
-                await UpsertGrantAsync(new PracticeGradingGrant
+                savedGrant = await UpsertGrantAsync(new PracticeGradingGrant
                 {
                     TeacherUserId = teacher.UserId,
                     TeacherGoogleEmail = teacher.GoogleEmail,
@@ -245,6 +220,22 @@ namespace itexam_v2.Services.Practices
                     GrantedAtUtc = nowUtc,
                     ExpiresAtUtc = expiresAtUtc
                 });
+            }
+
+            var postCheck = await VerifyActiveTeacherGoogleAsync(currentUser);
+            if (!postCheck.IsSuccess || !(await FindAuthorizedStudentPracticeAsync(practiceId, postCheck.Data)).IsSuccess)
+            {
+                if (savedGrant != null)
+                {
+                    await ExecuteRevocationAsync(new List<PracticeGradingGrant> { savedGrant }, "authorization_changed_in_flight");
+                }
+                else if (!string.IsNullOrWhiteSpace(drivePermissionId))
+                {
+                    try { await _storage.RevokePracticeViewerAsync(practice.CloudFileId, drivePermissionId); } catch { }
+                }
+
+                return model_Result<PracticeGradingAccessResult>.Fail(
+                    "Phân quyền hoặc phạm vi lớp/trường đã thay đổi nên quyền xem tệp đã được thu hồi.");
             }
 
             return model_Result<PracticeGradingAccessResult>.Success(new PracticeGradingAccessResult
@@ -421,7 +412,67 @@ namespace itexam_v2.Services.Practices
             await _db.SaveChangesAsync();
         }
 
-        private async Task UpsertGrantAsync(PracticeGradingGrant candidate)
+        private async Task<ExamAttempt> FindAuthorizedExamAttemptAsync(int attemptId, VerifiedTeacherContext teacher)
+        {
+            var classIds = await _accessScope.GetAccessibleClassIdsAsync(teacher.Session, includeArchivedClasses: true);
+            int subjectId = teacher.SubjectId;
+
+            return await AccessScopeService.ExamAttemptsInSchool(_db.ExamAttempts.AsNoTracking(), teacher.SchoolId)
+                .Include(a => a.Exam)
+                .Include(a => a.Student)
+                .Where(a => a.Id == attemptId &&
+                    a.Student.Role == UserRole.Student &&
+                    (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted) &&
+                    a.Exam.SubjectId == subjectId &&
+                    ((a.ClassId.HasValue && classIds.Contains(a.ClassId.Value)) ||
+                     (!a.ClassId.HasValue && a.Student.ClassId.HasValue && classIds.Contains(a.Student.ClassId.Value)) ||
+                     (!a.ClassId.HasValue && _db.StudentClassHistories.Any(h => h.StudentId == a.StudentId && classIds.Contains(h.ClassId)))))
+                .FirstOrDefaultAsync();
+        }
+
+        private async Task<model_Result<StudentPractice>> FindAuthorizedStudentPracticeAsync(int practiceId, VerifiedTeacherContext teacher)
+        {
+            var practice = await _db.StudentPractices.AsNoTracking()
+                .Include(p => p.Topic)
+                .Include(p => p.Student)
+                .FirstOrDefaultAsync(p => p.Id == practiceId);
+
+            if (practice == null || practice.Topic == null)
+            {
+                return model_Result<StudentPractice>.Fail("Không tìm thấy bài thực hành.");
+            }
+
+            if (practice.AppType == WorkspaceAppType.DrawIO || !practice.UsesPrivateStorage ||
+                string.IsNullOrWhiteSpace(practice.CloudFileId))
+            {
+                return model_Result<StudentPractice>.Fail(
+                    "Bài thực hành này không dùng tệp Google Drive riêng tư.");
+            }
+
+            if (!IsSubmittedAndLockedPractice(practice))
+            {
+                return model_Result<StudentPractice>.Fail(NotLockedOrNotSubmittedMessage);
+            }
+
+            if (practice.Student == null || practice.Student.Role != UserRole.Student ||
+                practice.Student.SchoolId != teacher.SchoolId ||
+                practice.Topic.SubjectId != teacher.SubjectId)
+            {
+                return model_Result<StudentPractice>.Fail(
+                    "Bạn không có quyền xem hoặc chấm bài thực hành ngoài trường hoặc môn phụ trách.");
+            }
+
+            bool canAccessClass = await CanTeacherAccessPracticeClassAsync(teacher.Session, practice);
+            if (!canAccessClass)
+            {
+                return model_Result<StudentPractice>.Fail(
+                    "Bạn không phụ trách lớp của học sinh này.");
+            }
+
+            return model_Result<StudentPractice>.Success(practice);
+        }
+
+        private async Task<PracticeGradingGrant> UpsertGrantAsync(PracticeGradingGrant candidate)
         {
             var existing = await _db.PracticeGradingGrants
                 .FirstOrDefaultAsync(g =>
@@ -437,13 +488,13 @@ namespace itexam_v2.Services.Practices
                 existing.ExpiresAtUtc = candidate.ExpiresAtUtc;
                 existing.RevocationRequestedAtUtc = null;
                 existing.RevocationReason = null;
-            }
-            else
-            {
-                _db.PracticeGradingGrants.Add(candidate);
+                await _db.SaveChangesAsync();
+                return existing;
             }
 
+            _db.PracticeGradingGrants.Add(candidate);
             await _db.SaveChangesAsync();
+            return candidate;
         }
 
         private async Task<bool> CanTeacherAccessPracticeClassAsync(UserSessionModel teacherSession, StudentPractice practice)
