@@ -412,6 +412,7 @@
     <script>
     (function ($) {
         const examResultDetailBaseUrl = '@Url.Action("Result", "Exam")';
+        const examPdfBaseUrl = '@Url.Action("PracticeArtifact", "Exam")';
         const practiceReviewBaseUrl = '@Url.Action("Review", "Practice")';
         const currentDashboardUrl = '@Url.Action("Index", "TeacherDashboard")';
         let currentExamScoreSort = 'none';
@@ -812,6 +813,23 @@
                         .attr('href', detailHref)
                         .attr('target', '_blank')
                         .text('Chi tiết');
+                    (item.PdfLinks || []).forEach(function (link) {
+                        const pdfLabel = item.PdfLinks.length === 1 ? 'PDF' : 'PDF câu ' + link.DisplayOrder;
+                        if (!link.Available) {
+                            $tdAction.append($('<span class="badge bg-light text-secondary border me-1"></span>')
+                                .attr('title', 'Câu ' + link.DisplayOrder + ': chưa có bản chụp PDF đúng giờ, xem lý do trong Chi tiết')
+                                .text('Chưa có ' + pdfLabel));
+                            return;
+                        }
+                        const pdfHref = examPdfBaseUrl + '?attemptId=' + encodeURIComponent(item.AttemptId) +
+                            '&questionId=' + encodeURIComponent(link.QuestionId);
+                        $tdAction.append($('<a class="btn btn-sm btn-outline-danger rounded-pill px-3 me-1"></a>')
+                            .attr('href', pdfHref)
+                            .attr('target', '_blank')
+                            .attr('rel', 'noopener')
+                            .attr('title', 'Bản chụp PDF bài làm câu ' + link.DisplayOrder)
+                            .text('Xem ' + pdfLabel));
+                    });
                     $tdAction.append($btnDetail);
                 } else {
                     $tdAction.append('<span class="text-muted small">-</span>');

@@ -173,6 +173,18 @@ namespace itexam_v2.Models.Dashboard
         public decimal? TotalScore { get; set; }
         public bool IsCurrentlyRetaking { get; set; }
         public string SubmitTimeText { get; set; }
+
+        /// <summary>
+        /// Các câu thực hành Docs/Sheets/Slides của lượt đã nộp, theo thứ tự câu trong bài làm; Available khi đã có bản chụp PDF đúng giờ.
+        /// </summary>
+        public List<ExamPdfLinkItem> PdfLinks { get; set; } = new List<ExamPdfLinkItem>();
+    }
+
+    public class ExamPdfLinkItem
+    {
+        public int QuestionId { get; set; }
+        public int DisplayOrder { get; set; }
+        public bool Available { get; set; }
     }
 
     /// <summary>

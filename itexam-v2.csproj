@@ -356,6 +356,7 @@
     <Compile Include="Services\Admin\ActivationReissueService.cs" />
     <Compile Include="Services\Admin\SchoolYearRollover.cs" />
     <Compile Include="Services\Admin\SchoolYearRolloverService.cs" />
+    <Compile Include="Services\Dashboard\ExamPdfLinks.cs" />
     <Compile Include="Services\Dashboard\ExamResultsExport.cs" />
     <Compile Include="Services\Auth\AccessScopeService.cs" />
     <Compile Include="Services\Auth\AccountOrchestratorService.cs" />
