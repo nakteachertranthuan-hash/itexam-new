@@ -15,15 +15,44 @@ namespace itexam_v2.Services.CloudStorage
     public static class PracticeStorageSettings
     {
         public const string VersionSetting = "GoogleDrive:PracticeStorageVersion";
+        public const string AutoCapturePdfSetting = "GoogleDrive:AutoCapturePracticePdf";
+        public const string GradingGrantMinutesSetting = "GoogleDrive:PracticeGradingGrantMinutes";
+        public const int DefaultGradingGrantMinutes = 120;
 
         /// <summary>
         /// Phiên bản lưu trữ cho bài làm mới; mặc định 1 (cách cũ). Bài làm đã tạo giữ phiên bản đã chốt.
         /// </summary>
         public static int CurrentVersion => Parse(ConfigurationManager.AppSettings[VersionSetting]);
 
+        /// <summary>
+        /// Tắt chụp PDF tự động theo mặc định (chấm trực tiếp trên tệp gốc đã khóa); giữ nguyên mã chụp PDF để bật lại khi cần.
+        /// </summary>
+        public static bool AutoCapturePracticePdf => ParseBool(ConfigurationManager.AppSettings[AutoCapturePdfSetting]);
+
+        /// <summary>
+        /// Thời hạn quyền chỉ xem tệp gốc cấp tạm cho giáo viên khi chấm bài (mặc định 120 phút).
+        /// </summary>
+        public static TimeSpan GradingGrantLifetime =>
+            TimeSpan.FromMinutes(ParseGradingGrantMinutes(ConfigurationManager.AppSettings[GradingGrantMinutesSetting]));
+
         internal static int Parse(string raw)
         {
             return (raw ?? string.Empty).Trim() == "2" ? PracticeStorageVersions.V2 : PracticeStorageVersions.V1;
+        }
+
+        internal static bool ParseBool(string raw)
+        {
+            return string.Equals((raw ?? string.Empty).Trim(), "true", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static int ParseGradingGrantMinutes(string raw)
+        {
+            if (int.TryParse((raw ?? string.Empty).Trim(), out int minutes) && minutes >= 5 && minutes <= 480)
+            {
+                return minutes;
+            }
+
+            return DefaultGradingGrantMinutes;
         }
     }
 

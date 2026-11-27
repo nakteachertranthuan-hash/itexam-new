@@ -215,4 +215,26 @@ namespace itexam_v2.Data.Configurations
                 .WillCascadeOnDelete(true);
         }
     }
+
+    public class PracticeGradingGrantConfiguration : EntityTypeConfiguration<PracticeGradingGrant>
+    {
+        public PracticeGradingGrantConfiguration()
+        {
+            ToTable("PracticeGradingGrants");
+            HasKey(x => x.Id);
+
+            Property(x => x.TeacherGoogleEmail).IsRequired().HasMaxLength(256);
+            Property(x => x.CloudFileId).IsRequired().HasMaxLength(200).IsUnicode(false);
+            Property(x => x.DrivePermissionId).IsRequired().HasMaxLength(200).IsUnicode(false);
+            Property(x => x.GrantedAtUtc).HasColumnType("datetime2");
+            Property(x => x.ExpiresAtUtc).HasColumnType("datetime2");
+            Property(x => x.RevocationRequestedAtUtc).HasColumnType("datetime2");
+            Property(x => x.RevokedAtUtc).HasColumnType("datetime2");
+            Property(x => x.RevocationReason).HasMaxLength(200);
+
+            HasIndex(x => new { x.TeacherUserId, x.RevokedAtUtc });
+            HasIndex(x => new { x.StudentId, x.RevokedAtUtc });
+            HasIndex(x => new { x.CloudFileId, x.TeacherUserId, x.RevokedAtUtc });
+        }
+    }
 }

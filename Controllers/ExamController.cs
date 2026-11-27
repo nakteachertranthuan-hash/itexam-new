@@ -11,6 +11,7 @@ using itexam_v2.Models.Exams;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Exams;
+using itexam_v2.Services.Practices;
 using itexam_v2.Services.Questions;
 
 namespace itexam_v2.Controllers
@@ -25,6 +26,7 @@ namespace itexam_v2.Controllers
         private readonly ISessionHelper _sessionHelper;
         private readonly IExamWorkflowService _examService;
         private readonly IExamPracticeService _practiceService;
+        private readonly IPracticeGradingGrantService _gradingGrantService;
         private readonly IQuestionIssueReportService _issueReportService;
         private readonly IWrongQuestionPracticeService _wrongQuestionService;
 
@@ -34,7 +36,9 @@ namespace itexam_v2.Controllers
             _sessionHelper = new SessionHelper();
             var authVerifyService = new AuthVerificationService(_db, _sessionHelper);
             var questionStrategyFactory = new QuestionStrategyFactory();
-            _practiceService = new ExamPracticeService(_db, authVerifyService, new GoogleDriveStorageProvider());
+            var storage = new GoogleDriveStorageProvider();
+            _practiceService = new ExamPracticeService(_db, authVerifyService, storage);
+            _gradingGrantService = new PracticeGradingGrantService(_db, storage);
             _examService = new ExamWorkflowService(_db, authVerifyService, questionStrategyFactory,
                 practiceService: _practiceService);
             _issueReportService = new QuestionIssueReportService(_db);
@@ -244,6 +248,26 @@ namespace itexam_v2.Controllers
                 return HttpNotFound();
             string contentType = result.Data.ContentType == "image/png" ? "image/png" : "application/pdf";
             return File(result.Data.Content, contentType);
+        }
+
+        /// <summary>
+        /// Cấp quyền chỉ xem tạm thời trên tệp Google Drive gốc đã khóa cho đúng giáo viên phụ trách để chấm bài.
+        /// </summary>
+        [HttpGet]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public async Task<ActionResult> OpenOriginalPractice(int attemptId, int questionId)
+        {
+            Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            Response.Cache.SetNoStore();
+            var result = await _gradingGrantService.GrantExamArtifactAccessAsync(
+                attemptId, questionId, _sessionHelper.GetCurrentSession());
+            if (!result.IsSuccess)
+            {
+                TempData["ErrorMessage"] = result.Message;
+                return RedirectToAction("Result", new { id = attemptId });
+            }
+
+            return Redirect(result.Data.ViewUrl);
         }
 
         /// <summary>

@@ -339,6 +339,10 @@
     <Compile Include="Migrations\202611280010000_AddPracticeStorageV2.Designer.cs">
       <DependentUpon>202611280010000_AddPracticeStorageV2.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202611280020000_AddPracticeGradingGrants.cs" />
+    <Compile Include="Migrations\202611280020000_AddPracticeGradingGrants.Designer.cs">
+      <DependentUpon>202611280020000_AddPracticeGradingGrants.cs</DependentUpon>
+    </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -393,6 +397,7 @@
     <Compile Include="Services\Lessons\LessonLearningPath.cs" />
     <Compile Include="Services\Lessons\LessonService.cs" />
     <Compile Include="Services\Lessons\StudentLessonNoteService.cs" />
+    <Compile Include="Services\Practices\PracticeGradingGrantService.cs" />
     <Compile Include="Services\Practices\PracticeWorkspaceService.cs" />
     <Compile Include="Services\Questions\IQuestionStrategy.cs" />
     <Compile Include="Services\Questions\QuestionStrategyBase.cs" />
@@ -752,6 +757,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611280010000_AddPracticeStorageV2.resx">
       <DependentUpon>202611280010000_AddPracticeStorageV2.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611280020000_AddPracticeGradingGrants.resx">
+      <DependentUpon>202611280020000_AddPracticeGradingGrants.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

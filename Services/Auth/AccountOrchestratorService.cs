@@ -9,6 +9,7 @@ using itexam_v2.Helpers.Security;
 using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Auth;
 using itexam_v2.Models.Entities;
+using itexam_v2.Services.Practices;
 
 namespace itexam_v2.Services.Auth
 {
@@ -37,18 +38,21 @@ namespace itexam_v2.Services.Auth
         private readonly IAuthProviderFactory _authProviderFactory;
         private readonly IAuthVerificationService _verificationService;
         private readonly LoginDeviceGuardService _deviceGuard;
+        private readonly IPracticeGradingGrantService _gradingGrants;
 
         public AccountOrchestratorService(
             ItExamDbContext db,
             ISessionHelper sessionHelper,
             IAuthProviderFactory authProviderFactory,
-            IAuthVerificationService verificationService)
+            IAuthVerificationService verificationService,
+            IPracticeGradingGrantService gradingGrants = null)
         {
             _db = db ?? throw new ArgumentNullException(nameof(db));
             _sessionHelper = sessionHelper ?? throw new ArgumentNullException(nameof(sessionHelper));
             _authProviderFactory = authProviderFactory ?? throw new ArgumentNullException(nameof(authProviderFactory));
             _verificationService = verificationService ?? throw new ArgumentNullException(nameof(verificationService));
             _deviceGuard = new LoginDeviceGuardService(_db);
+            _gradingGrants = gradingGrants ?? new PracticeGradingGrantService(_db);
         }
 
         // =====================================================================
@@ -535,7 +539,12 @@ namespace itexam_v2.Services.Auth
 
         public async Task SignOutAsync()
         {
-            await _deviceGuard.EndAsync(_sessionHelper.GetCurrentSession());
+            var currentSession = _sessionHelper.GetCurrentSession();
+            if (currentSession != null && currentSession.IsTeacher)
+            {
+                await _gradingGrants.RevokeForTeacherAsync(currentSession.UserId, "teacher_signout");
+            }
+            await _deviceGuard.EndAsync(currentSession);
             _sessionHelper.ClearSession();
         }
 

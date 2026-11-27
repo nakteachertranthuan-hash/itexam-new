@@ -217,16 +217,21 @@ namespace itexam_v2.Models.Exams
         public int QuestionId { get; set; }
         public WorkspaceAppType AppType { get; set; }
         public bool HasDriveFile { get; set; }
+        public bool HasPrivateDriveFile { get; set; }
         public bool HasContent { get; set; }
         public string ContentType { get; set; }
         public DateTime? CapturedAt { get; set; }
         public string CaptureError { get; set; }
 
+        public bool HasPdfSnapshot => AppType != WorkspaceAppType.DrawIO && HasContent;
+
         /// <summary>
-        /// Bản bài làm chứng minh được là đúng giờ: ảnh PNG chỉ nhận trong giờ thi; bản Drive phải thu xong và không bị sửa sau giờ nộp.
+        /// Bản bài làm chứng minh được là đúng giờ: ảnh PNG chỉ nhận trong giờ thi; tệp Drive phải khóa quyền sửa và xác minh không sửa sau giờ nộp (tệp gốc riêng tư hoặc bản PDF lịch sử).
         /// </summary>
-        public bool IsVerifiedOnTime => HasContent && string.IsNullOrWhiteSpace(CaptureError) &&
-            (AppType == WorkspaceAppType.DrawIO || CapturedAt.HasValue);
+        public bool IsVerifiedOnTime => string.IsNullOrWhiteSpace(CaptureError) &&
+            (AppType == WorkspaceAppType.DrawIO
+                ? HasContent
+                : HasDriveFile && CapturedAt.HasValue && (HasPrivateDriveFile || HasContent));
 
         /// <summary>
         /// Học sinh đã làm trên Drive nhưng chưa có bản đúng giờ đã xác minh: không được chấm, điểm giữ chờ xử lý sự cố.

@@ -175,7 +175,7 @@ namespace itexam_v2.Models.Dashboard
         public string SubmitTimeText { get; set; }
 
         /// <summary>
-        /// Các câu thực hành Docs/Sheets/Slides của lượt đã nộp, theo thứ tự câu trong bài làm; Available khi đã có bản chụp PDF đúng giờ.
+        /// Các câu thực hành Docs/Sheets/Slides của lượt đã nộp, theo thứ tự câu trong bài làm; Available khi tệp gốc đã khóa đúng giờ hoặc có bản chụp PDF lịch sử.
         /// </summary>
         public List<ExamPdfLinkItem> PdfLinks { get; set; } = new List<ExamPdfLinkItem>();
     }
@@ -185,6 +185,8 @@ namespace itexam_v2.Models.Dashboard
         public int QuestionId { get; set; }
         public int DisplayOrder { get; set; }
         public bool Available { get; set; }
+        public bool HasOriginalDrive { get; set; }
+        public bool HasPdfSnapshot { get; set; }
     }
 
     /// <summary>

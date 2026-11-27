@@ -771,7 +771,10 @@ namespace itexam_v2.Services.Dashboard
                 {
                     f.AttemptId,
                     f.QuestionId,
-                    Available = f.Content != null && f.CapturedAt != null && f.CaptureError == null
+                    HasPdfSnapshot = f.Content != null && f.CapturedAt != null && f.CaptureError == null,
+                    HasOriginalDrive = f.CloudFileId != null && f.PermissionId != null &&
+                        f.PermissionId.StartsWith(StudentPractice.PrivatePermissionPrefix) &&
+                        f.CapturedAt != null && f.CaptureError == null
                 })
                 .ToListAsync();
             if (pdfArtifacts.Count == 0)
@@ -785,7 +788,7 @@ namespace itexam_v2.Services.Dashboard
 
             var links = ExamPdfLinks.Build(
                 answers.Select(a => (a.AttemptId, a.Id, a.QuestionId)),
-                pdfArtifacts.Select(f => (f.AttemptId, f.QuestionId, f.Available)));
+                pdfArtifacts.Select(f => (f.AttemptId, f.QuestionId, f.HasOriginalDrive || f.HasPdfSnapshot, f.HasOriginalDrive, f.HasPdfSnapshot)));
             foreach (var item in roster)
             {
                 if (item.AttemptId.HasValue && links.TryGetValue(item.AttemptId.Value, out var attemptLinks))

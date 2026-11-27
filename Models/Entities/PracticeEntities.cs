@@ -144,4 +144,29 @@ namespace itexam_v2.Models.Entities
 
         public virtual StudentPractice Practice { get; set; }
     }
+
+    /// <summary>
+    /// Quyền xem tạm thời (reader) cấp cho đúng giáo viên chấm bài trên tệp Google Drive gốc đã khóa của học sinh.
+    /// Theo dõi để thu hồi ngay khi giáo viên hết thẩm quyền (đổi phân công, chuyển trường, khóa tài khoản, đăng xuất hoặc hết hạn).
+    /// </summary>
+    public class PracticeGradingGrant
+    {
+        public int Id { get; set; }
+        public int TeacherUserId { get; set; }
+        public string TeacherGoogleEmail { get; set; }
+        public string CloudFileId { get; set; }
+        public string DrivePermissionId { get; set; }
+        public int? ExamAttemptId { get; set; }
+        public int? ExamQuestionId { get; set; }
+        public int? StudentPracticeId { get; set; }
+        public int SchoolId { get; set; }
+        public int StudentId { get; set; }
+        public int? ClassId { get; set; }
+        public int SubjectId { get; set; }
+        public DateTime GrantedAtUtc { get; set; } = DateTime.UtcNow;
+        public DateTime ExpiresAtUtc { get; set; }
+        public DateTime? RevocationRequestedAtUtc { get; set; }
+        public DateTime? RevokedAtUtc { get; set; }
+        public string RevocationReason { get; set; }
+    }
 }

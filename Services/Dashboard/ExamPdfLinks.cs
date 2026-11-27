@@ -13,9 +13,25 @@ namespace itexam_v2.Services.Dashboard
             IEnumerable<(int AttemptId, int AnswerId, int QuestionId)> answers,
             IEnumerable<(int AttemptId, int QuestionId, bool Available)> practiceArtifacts)
         {
+            return Build(
+                answers,
+                practiceArtifacts.Select(a => (a.AttemptId, a.QuestionId, a.Available, HasOriginalDrive: false, HasPdfSnapshot: a.Available)));
+        }
+
+        public static Dictionary<int, List<ExamPdfLinkItem>> Build(
+            IEnumerable<(int AttemptId, int AnswerId, int QuestionId)> answers,
+            IEnumerable<(int AttemptId, int QuestionId, bool Available, bool HasOriginalDrive, bool HasPdfSnapshot)> practiceArtifacts)
+        {
             var pdfByAttempt = practiceArtifacts
                 .GroupBy(a => a.AttemptId)
-                .ToDictionary(g => g.Key, g => g.GroupBy(a => a.QuestionId).ToDictionary(q => q.Key, q => q.Any(a => a.Available)));
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.GroupBy(a => a.QuestionId).ToDictionary(
+                        q => q.Key,
+                        q => (
+                            Available: q.Any(a => a.Available),
+                            HasOriginalDrive: q.Any(a => a.HasOriginalDrive),
+                            HasPdfSnapshot: q.Any(a => a.HasPdfSnapshot))));
 
             var result = new Dictionary<int, List<ExamPdfLinkItem>>();
             foreach (var attempt in answers.GroupBy(a => a.AttemptId))
@@ -30,7 +46,9 @@ namespace itexam_v2.Services.Dashboard
                     {
                         QuestionId = l.QuestionId,
                         DisplayOrder = l.DisplayOrder,
-                        Available = pdfQuestions[l.QuestionId]
+                        Available = pdfQuestions[l.QuestionId].Available,
+                        HasOriginalDrive = pdfQuestions[l.QuestionId].HasOriginalDrive,
+                        HasPdfSnapshot = pdfQuestions[l.QuestionId].HasPdfSnapshot
                     })
                     .ToList();
                 if (links.Count > 0)
