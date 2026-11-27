@@ -158,20 +158,18 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public async Task Drawing_FirstSaveCreatesInFolder_LaterSavesOverwriteTheSameFile()
+        public async Task Drawing_EverySaveWritesANewFileInTheFolder_LeavingTheAcceptedOneUntouched()
         {
             var storage = new FakeDrive();
-            int resolved = 0;
-            Func<Task<string>> folder = () => { resolved++; return Task.FromResult("class-folder"); };
+            Func<Task<string>> folder = () => Task.FromResult("class-folder");
 
-            string id = await PracticeDrawingFiles.SaveAsync(storage, null, folder, "bai.png", new byte[] { 1 });
-            string again = await PracticeDrawingFiles.SaveAsync(storage, id, folder, "bai.png", new byte[] { 2 });
+            string first = await PracticeDrawingFiles.SaveRevisionAsync(storage, folder, "bai.png", new byte[] { 1 });
+            string second = await PracticeDrawingFiles.SaveRevisionAsync(storage, folder, "bai.png", new byte[] { 2 });
 
-            Assert.That(again, Is.EqualTo(id));
-            Assert.That(resolved, Is.EqualTo(1));
-            Assert.That(storage.Images[id].Parent, Is.EqualTo("class-folder"));
-            Assert.That(storage.Images[id].Content, Is.EqualTo(new byte[] { 2 }));
-            Assert.That(storage.Images.Count, Is.EqualTo(1));
+            Assert.That(second, Is.Not.EqualTo(first));
+            Assert.That(storage.Images[first].Content, Is.EqualTo(new byte[] { 1 }));
+            Assert.That(storage.Images[second].Parent, Is.EqualTo("class-folder"));
+            Assert.That(storage.Images[second].Content, Is.EqualTo(new byte[] { 2 }));
         }
 
         [Test]
@@ -180,7 +178,18 @@ namespace itexam_v2.Tests
             var storage = new FakeDrive { FailImages = true };
 
             Assert.ThrowsAsync<GoogleApiException>(() =>
-                PracticeDrawingFiles.SaveAsync(storage, "existing", () => Task.FromResult("f"), "bai.png", new byte[] { 1 }));
+                PracticeDrawingFiles.SaveRevisionAsync(storage, () => Task.FromResult("f"), "bai.png", new byte[] { 1 }));
+        }
+
+        [Test]
+        public async Task Drawing_DeleteQuietly_IgnoresMissingIdsAndDriveErrors()
+        {
+            var storage = new FakeDrive { FailDeletes = true };
+
+            await PracticeDrawingFiles.DeleteQuietlyAsync(storage, null);
+            await PracticeDrawingFiles.DeleteQuietlyAsync(storage, "png-1");
+
+            Assert.That(storage.Deleted, Is.Empty);
         }
 
         [Test]
@@ -306,6 +315,7 @@ namespace itexam_v2.Tests
             public readonly List<string> Deleted = new List<string>();
             public bool FailFolders { get; set; }
             public bool FailImages { get; set; }
+            public bool FailDeletes { get; set; }
 
             public Task<string> CreatePracticeFolderAsync(string parentFolderId, string name)
             {
@@ -331,6 +341,7 @@ namespace itexam_v2.Tests
 
             public Task DeletePrivateItemAsync(string fileId)
             {
+                if (FailDeletes) throw Api(HttpStatusCode.InternalServerError);
                 Deleted.Add(fileId);
                 return Task.CompletedTask;
             }

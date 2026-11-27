@@ -158,18 +158,15 @@ namespace itexam_v2.Services.Exams
                     _db.ExamPracticeArtifacts.Add(artifact);
                 }
 
+                string previousFileId = artifact.DrawingFileId;
                 string createdFileId = null;
                 if (artifact.StorageVersion == PracticeStorageVersions.V2)
                 {
                     try
                     {
-                        string fileId = await PracticeDrawingFiles.SaveAsync(_storage, artifact.DrawingFileId,
+                        createdFileId = await PracticeDrawingFiles.SaveRevisionAsync(_storage,
                             () => ExamFolderAsync(context, student), $"[Thi #{attemptId}]_{student.FullName}_Cau{questionId}.png", content);
-                        if (string.IsNullOrWhiteSpace(artifact.DrawingFileId))
-                        {
-                            createdFileId = fileId;
-                            artifact.DrawingFileId = fileId;
-                        }
+                        artifact.DrawingFileId = createdFileId;
                     }
                     catch (Exception)
                     {
@@ -194,9 +191,11 @@ namespace itexam_v2.Services.Exams
                 }
                 catch (Exception) when (createdFileId != null)
                 {
-                    try { await _storage.DeletePrivateItemAsync(createdFileId); } catch { }
+                    await PracticeDrawingFiles.DeleteQuietlyAsync(_storage, createdFileId);
                     throw;
                 }
+                if (createdFileId != null)
+                    await PracticeDrawingFiles.DeleteQuietlyAsync(_storage, previousFileId);
                 return model_Result<ExamPracticeWorkspaceViewModel>.Success(
                     Workspace(questionId, WorkspaceAppType.DrawIO, ExamPracticeRules.DrawIoEmbedUrl, now), "Đã nộp ảnh sơ đồ.");
             }

@@ -373,28 +373,22 @@ namespace itexam_v2.Services.Practices
 
                 if (practice.StorageVersion == PracticeStorageVersions.V2)
                 {
+                    string previousFileId = practice.DrawingFileId;
                     string createdFileId = null;
                     try
                     {
-                        string fileId = await PracticeDrawingFiles.SaveAsync(_cloudProvider, practice.DrawingFileId,
+                        createdFileId = await PracticeDrawingFiles.SaveRevisionAsync(_cloudProvider,
                             () => PracticeFolderAsync(topic, practice.ClassId, currentUser), practice.PracticeTitle + ".png", content);
-                        if (string.IsNullOrWhiteSpace(practice.DrawingFileId))
-                        {
-                            createdFileId = fileId;
-                            practice.DrawingFileId = fileId;
-                        }
-
+                        practice.DrawingFileId = createdFileId;
                         await _db.SaveChangesAsync();
                         transaction.Commit();
                     }
                     catch (Exception)
                     {
-                        if (createdFileId != null)
-                        {
-                            try { await _cloudProvider.DeletePrivateItemAsync(createdFileId); } catch { }
-                        }
+                        await PracticeDrawingFiles.DeleteQuietlyAsync(_cloudProvider, createdFileId);
                         return model_Result<bool>.Fail("Chưa lưu được sơ đồ lên Google Drive. Hãy bấm \"Lưu sơ đồ\" để thử lại.");
                     }
+                    await PracticeDrawingFiles.DeleteQuietlyAsync(_cloudProvider, previousFileId);
                     return model_Result<bool>.Success(true, "Đã lưu ảnh sơ đồ.");
                 }
 

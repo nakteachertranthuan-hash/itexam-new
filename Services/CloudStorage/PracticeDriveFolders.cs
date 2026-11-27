@@ -80,20 +80,22 @@ namespace itexam_v2.Services.CloudStorage
     }
 
     /// <summary>
-    /// Ảnh draw.io phiên bản 2: lần lưu đầu tạo tệp trong thư mục bài/lớp, các lần sau ghi đè đúng tệp đó.
+    /// Ảnh draw.io phiên bản 2: mỗi lần lưu ghi một tệp mới; bên gọi chỉ trỏ sang tệp mới khi CSDL đã ghi xong rồi mới xóa tệp cũ,
+    /// nên lần lưu bị lỗi không bao giờ thay ảnh đã được chấp nhận.
     /// </summary>
     public static class PracticeDrawingFiles
     {
-        public static async Task<string> SaveAsync(IPracticeFileStorage storage, string existingFileId, Func<Task<string>> resolveFolder,
+        public static async Task<string> SaveRevisionAsync(IPracticeFileStorage storage, Func<Task<string>> resolveFolder,
             string fileName, byte[] content)
         {
-            if (!string.IsNullOrWhiteSpace(existingFileId))
-            {
-                await storage.SavePrivateImageAsync(existingFileId, null, null, content);
-                return existingFileId;
-            }
             string folderId = await resolveFolder();
             return await storage.SavePrivateImageAsync(null, folderId, fileName, content);
+        }
+
+        public static async Task DeleteQuietlyAsync(IPracticeFileStorage storage, string fileId)
+        {
+            if (string.IsNullOrWhiteSpace(fileId)) return;
+            try { await storage.DeletePrivateItemAsync(fileId); } catch { }
         }
     }
 
