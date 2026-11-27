@@ -4,8 +4,10 @@ using System.Configuration;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
 using System.Linq;
+using System.Net;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using Google;
 using itexam_v2.Common.Enums;
 using itexam_v2.Data;
 using itexam_v2.Models.Entities;
@@ -69,32 +71,48 @@ namespace itexam_v2.Services.CloudStorage
     }
 
     /// <summary>
-    /// Đường dẫn root/[mã trường]/[tên bài thực hành hoặc bài thi]/[lớp]; khóa mỗi cấp dùng mã số nên trùng tên hay đổi tên không làm lẫn thư mục.
+    /// Đường dẫn root/[mã trường]/[năm học]/[tên bài thực hành hoặc bài thi]/[lớp]; khóa mỗi cấp dùng mã số nên trùng tên hay đổi tên không làm lẫn thư mục.
     /// </summary>
     public static class PracticeFolderPaths
     {
-        public static List<PracticeFolderSegment> ForPractice(int? schoolId, string schoolCode, int topicId, string topicTitle,
-            int? classId, string className, GradeLevel grade)
+        public static List<PracticeFolderSegment> ForPractice(int? schoolId, string schoolCode, string schoolYear, int topicId,
+            string topicTitle, int? classId, string className, GradeLevel grade)
         {
-            return Build(schoolId, schoolCode, "p" + topicId, topicTitle, classId, className, grade);
+            return Build(schoolId, schoolCode, schoolYear, "p" + topicId, topicTitle, classId, className, grade);
         }
 
-        public static List<PracticeFolderSegment> ForExam(int? schoolId, string schoolCode, int examId, string examTitle,
-            int? classId, string className, GradeLevel? grade)
+        public static List<PracticeFolderSegment> ForExam(int? schoolId, string schoolCode, string schoolYear, int examId,
+            string examTitle, int? classId, string className, GradeLevel? grade)
         {
-            return Build(schoolId, schoolCode, "e" + examId, examTitle, classId, className, grade);
+            return Build(schoolId, schoolCode, schoolYear, "e" + examId, examTitle, classId, className, grade);
         }
 
-        private static List<PracticeFolderSegment> Build(int? schoolId, string schoolCode, string assignmentKey, string title,
-            int? classId, string className, GradeLevel? grade)
+        /// <summary>
+        /// Năm học của bài làm: lấy theo lớp; bài không có lớp thì tính theo ngày tạo bài (từ tháng 8 là năm học mới),
+        /// nên sang năm học mới bài cũ vẫn ở năm học cũ.
+        /// </summary>
+        public static string SchoolYearOf(string classSchoolYear, DateTime recordCreatedAt)
         {
+            if (!string.IsNullOrWhiteSpace(classSchoolYear)) return classSchoolYear.Trim();
+            int year = recordCreatedAt.Month >= 8 ? recordCreatedAt.Year : recordCreatedAt.Year - 1;
+            return year + "-" + (year + 1);
+        }
+
+        private static List<PracticeFolderSegment> Build(int? schoolId, string schoolCode, string schoolYear, string assignmentKey,
+            string title, int? classId, string className, GradeLevel? grade)
+        {
+            string yearName = Clean(schoolYear, "Chua-ro-nam-hoc");
+            var yearMatch = Regex.Match(yearName, @"\A(\d{4})\s*[-/–]\s*(\d{4})\z");
+            if (yearMatch.Success) yearName = yearMatch.Groups[1].Value + "-" + yearMatch.Groups[2].Value;
             string school = "s" + (schoolId ?? 0);
-            string assignment = school + "/" + assignmentKey;
+            string year = school + "/y" + Regex.Replace(yearName, @"\s+", string.Empty);
+            string assignment = year + "/" + assignmentKey;
             string classKey = classId.HasValue ? "c" + classId.Value : "g" + (grade.HasValue ? (int)grade.Value : 0);
             string classFallback = grade.HasValue ? "K" + (int)grade.Value : "Chua-xep-lop";
             return new List<PracticeFolderSegment>
             {
                 new PracticeFolderSegment(school, Clean(schoolCode, schoolId.HasValue ? "Truong-" + schoolId.Value : "Chung")),
+                new PracticeFolderSegment(year, yearName),
                 new PracticeFolderSegment(assignment, Clean(title, assignmentKey)),
                 new PracticeFolderSegment(assignment + "/" + classKey, Clean(className, classFallback))
             };
@@ -114,10 +132,20 @@ namespace itexam_v2.Services.CloudStorage
     /// </summary>
     public static class PracticeDrawingFiles
     {
-        public static async Task<string> SaveRevisionAsync(IPracticeFileStorage storage, Func<Task<string>> resolveFolder,
-            string fileName, byte[] content)
+        /// <summary>
+        /// Bản lưu mới nằm cùng thư mục với ảnh đã nhận trước đó, để đổi cấu trúc thư mục hay sang năm học mới không làm ảnh của bài đang làm bị dời chỗ.
+        /// </summary>
+        public static async Task<string> SaveRevisionAsync(IPracticeFileStorage storage, string previousFileId,
+            Func<Task<string>> resolveFolder, string fileName, byte[] content)
         {
-            string folderId = await resolveFolder();
+            string folderId = null;
+            if (!string.IsNullOrWhiteSpace(previousFileId))
+            {
+                try { folderId = await storage.GetPrivateItemParentAsync(previousFileId); }
+                catch (GoogleApiException ex) when (ex.HttpStatusCode == HttpStatusCode.NotFound) { }
+                catch (InvalidOperationException) { }
+            }
+            if (folderId == null) folderId = await resolveFolder();
             return await storage.SavePrivateImageAsync(null, folderId, fileName, content);
         }
 

@@ -82,6 +82,7 @@ namespace itexam_v2.Services.CloudStorage
         Task<string> SavePrivateImageAsync(string existingFileId, string parentFolderId, string fileName, byte[] content);
         Task<byte[]> DownloadPrivateImageAsync(string fileId);
         Task DeletePrivateItemAsync(string fileId);
+        Task<string> GetPrivateItemParentAsync(string fileId);
         Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable, string studentEmail = null);
         Task<string> GrantPracticeViewerAsync(string cloudFileId, string studentPermissionId, string teacherEmail, System.DateTime? cutoffLocal = null);
         Task RevokePracticeViewerAsync(string cloudFileId, string drivePermissionId);

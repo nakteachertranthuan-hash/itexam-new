@@ -522,6 +522,16 @@ namespace itexam_v2.Services.CloudStorage
             await DriveRetry.RunAsync(() => drive.Files.Delete(fileId).ExecuteAsync());
         }
 
+        public async Task<string> GetPrivateItemParentAsync(string fileId)
+        {
+            var drive = _getPracticeDrive();
+            await EnsurePrivateItemAsync(drive, fileId);
+            var get = drive.Files.Get(fileId);
+            get.Fields = "parents";
+            var file = await DriveRetry.RunAsync(() => get.ExecuteAsync());
+            return file.Parents?.FirstOrDefault();
+        }
+
         private static async Task EnsurePrivateItemAsync(DriveService drive, string fileId)
         {
             if (string.IsNullOrWhiteSpace(fileId) || !Regex.IsMatch(fileId, @"\A[A-Za-z0-9_-]+\z"))
