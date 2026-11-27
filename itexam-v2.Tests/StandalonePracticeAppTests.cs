@@ -212,7 +212,7 @@ namespace itexam_v2.Tests
             public Task<string> GetPrivateItemParentAsync(string fileId) => throw new AssertionException("Drive must not be called.");
             public Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable, string studentEmail = null)
                 => throw new AssertionException("Drive must not be called.");
-            public Task<string> GrantPracticeViewerAsync(string cloudFileId, string studentPermissionId, string teacherEmail, DateTime? cutoffLocal = null)
+            public Task<string> GrantPracticeViewerAsync(string cloudFileId, string studentPermissionId, string teacherEmail, DateTime? cutoffLocal = null, DateTime? expiresAtUtc = null)
                 => throw new AssertionException("Drive must not be called.");
             public Task RevokePracticeViewerAsync(string cloudFileId, string drivePermissionId)
                 => throw new AssertionException("Drive must not be called.");

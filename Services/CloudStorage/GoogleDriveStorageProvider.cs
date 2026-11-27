@@ -627,7 +627,7 @@ namespace itexam_v2.Services.CloudStorage
         }
 
         public async Task<string> GrantPracticeViewerAsync(string cloudFileId, string studentPermissionId,
-            string teacherEmail, DateTime? cutoffLocal = null)
+            string teacherEmail, DateTime? cutoffLocal = null, DateTime? expiresAtUtc = null)
         {
             if (string.IsNullOrWhiteSpace(cloudFileId) ||
                 string.IsNullOrEmpty(studentPermissionId) ||
@@ -690,6 +690,10 @@ namespace itexam_v2.Services.CloudStorage
                 return string.Empty;
             }
 
+            DateTimeOffset? expirationOffset = expiresAtUtc.HasValue
+                ? new DateTimeOffset(DateTime.SpecifyKind(expiresAtUtc.Value, DateTimeKind.Utc))
+                : (DateTimeOffset?)null;
+
             var existingTeacherGrant = grants.FirstOrDefault(p =>
                 p.Id != studentId &&
                 p.Type == "user" &&
@@ -697,6 +701,17 @@ namespace itexam_v2.Services.CloudStorage
                 string.Equals(p.EmailAddress, trimmedTeacherEmail, StringComparison.OrdinalIgnoreCase));
             if (existingTeacherGrant != null && !string.IsNullOrWhiteSpace(existingTeacherGrant.Id))
             {
+                if (expirationOffset.HasValue)
+                {
+                    var update = drive.Permissions.Update(new Permission
+                    {
+                        Role = "reader",
+                        ExpirationTimeDateTimeOffset = expirationOffset
+                    }, cloudFileId, existingTeacherGrant.Id);
+                    update.Fields = "id";
+                    await update.ExecuteAsync();
+                }
+
                 return existingTeacherGrant.Id;
             }
 
@@ -704,7 +719,8 @@ namespace itexam_v2.Services.CloudStorage
             {
                 Type = "user",
                 Role = "reader",
-                EmailAddress = trimmedTeacherEmail
+                EmailAddress = trimmedTeacherEmail,
+                ExpirationTimeDateTimeOffset = expirationOffset
             }, cloudFileId);
             create.SendNotificationEmail = false;
             create.Fields = "id";

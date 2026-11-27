@@ -105,6 +105,8 @@ namespace itexam_v2.Services.Practices
                 return model_Result<PracticeGradingAccessResult>.Fail(ExamPracticeRules.NoVerifiedCopyMessage);
             }
 
+            DateTime nowUtc = _utcNow();
+            DateTime expiresAtUtc = nowUtc.Add(PracticeStorageSettings.GradingGrantLifetime);
             DateTime cutoff = ExamPracticeRules.SubmissionCutoff(attempt.SubmitTime, attempt.ExpiresAt);
             string drivePermissionId;
             try
@@ -113,15 +115,13 @@ namespace itexam_v2.Services.Practices
                     artifact.CloudFileId,
                     artifact.PermissionId,
                     teacher.GoogleEmail,
-                    cutoff);
+                    cutoff,
+                    expiresAtUtc);
             }
             catch (Exception ex)
             {
                 return model_Result<PracticeGradingAccessResult>.Fail(ex.Message);
             }
-
-            DateTime nowUtc = _utcNow();
-            DateTime expiresAtUtc = nowUtc.Add(PracticeStorageSettings.GradingGrantLifetime);
 
             PracticeGradingGrant savedGrant = null;
             if (!string.IsNullOrWhiteSpace(drivePermissionId))
@@ -186,6 +186,8 @@ namespace itexam_v2.Services.Practices
             }
 
             var practice = practiceLookup.Data;
+            DateTime nowUtc = _utcNow();
+            DateTime expiresAtUtc = nowUtc.Add(PracticeStorageSettings.GradingGrantLifetime);
             string drivePermissionId;
             try
             {
@@ -193,15 +195,13 @@ namespace itexam_v2.Services.Practices
                     practice.CloudFileId,
                     practice.PermissionId,
                     teacher.GoogleEmail,
-                    cutoffLocal: null);
+                    cutoffLocal: null,
+                    expiresAtUtc: expiresAtUtc);
             }
             catch (Exception ex)
             {
                 return model_Result<PracticeGradingAccessResult>.Fail(ex.Message);
             }
-
-            DateTime nowUtc = _utcNow();
-            DateTime expiresAtUtc = nowUtc.Add(PracticeStorageSettings.GradingGrantLifetime);
 
             PracticeGradingGrant savedGrant = null;
             if (!string.IsNullOrWhiteSpace(drivePermissionId))
