@@ -329,6 +329,7 @@ namespace itexam_v2.Tests
         {
             const string teacherEmail = "teacher@school.edu.vn";
             DateTime cutoff = DateTime.Now;
+            DateTime expiresAtUtc = DateTime.UtcNow.AddHours(2);
             var cases = new[]
             {
                 (WorkspaceAppType.GoogleDocs, "https://docs.google.com/document/d/workspace/view"),
@@ -348,13 +349,14 @@ namespace itexam_v2.Tests
                         Assert.That(body, Does.Contain(@"""type"":""user"""));
                         Assert.That(body, Does.Contain(@"""role"":""reader"""));
                         Assert.That(body, Does.Contain(teacherEmail));
+                        Assert.That(body, Does.Contain(@"""expirationTime"":"));
                         Assert.That(body, Does.Not.Contain("writer"));
                     });
 
                 using (var drive = NewDrive(http))
                 {
                     var provider = new GoogleDriveStorageProvider(() => drive);
-                    string permId = await provider.GrantPracticeViewerAsync("workspace", "u:student", teacherEmail, cutoff);
+                    string permId = await provider.GrantPracticeViewerAsync("workspace", "u:student", teacherEmail, cutoff, expiresAtUtc);
                     Assert.That(permId, Is.EqualTo("teacher-perm"));
                     http.AssertDone();
                 }
@@ -530,11 +532,58 @@ namespace itexam_v2.Tests
             var summary = ExamWorkflowService.ArtifactSummary.Compile()(historical);
             Assert.That(summary.HasDriveFile, Is.True);
             Assert.That(summary.HasPrivateDriveFile, Is.False);
+            Assert.That(summary.OriginalViewUrl, Is.Null);
             Assert.That(summary.HasPdfSnapshot, Is.True);
             Assert.That(summary.IsVerifiedOnTime, Is.True);
             Assert.That(summary.BlocksGrading, Is.False);
             Assert.That(PracticeStorageSettings.ParseBool(null), Is.False);
             Assert.That(PracticeStorageSettings.ParseBool("true"), Is.True);
+            Assert.That(PracticeStorageSettings.ParseGradingGrantMinutes(null), Is.EqualTo(120));
+            Assert.That(PracticeStorageSettings.ParseGradingGrantMinutes("2"), Is.EqualTo(120));
+            Assert.That(PracticeStorageSettings.ParseGradingGrantMinutes("999"), Is.EqualTo(120));
+            Assert.That(PracticeStorageSettings.ParseGradingGrantMinutes("45"), Is.EqualTo(45));
+        }
+
+        [Test]
+        public void PracticeGradingGrantGuardsRequireSubmittedLockedPrivateArtifactAndTeacherRole()
+        {
+            Assert.That(PracticeGradingGrantService.IsPrivatePermission("u:student"), Is.True);
+            Assert.That(PracticeGradingGrantService.IsPrivatePermission("u:"), Is.False);
+            Assert.That(PracticeGradingGrantService.IsPrivatePermission("legacy"), Is.False);
+            Assert.That(PracticeGradingGrantService.IsPrivatePermission(null), Is.False);
+
+            Assert.That(PracticeGradingGrantService.IsSubmittedAndLockedPractice(new StudentPractice
+            {
+                Status = PracticeStatus.Submitted,
+                AccessMode = WorkspaceAccessMode.AnyoneViewOnly,
+                ClosedOrSubmittedAt = DateTime.Now
+            }), Is.True);
+            Assert.That(PracticeGradingGrantService.IsSubmittedAndLockedPractice(new StudentPractice
+            {
+                Status = PracticeStatus.InProgress,
+                AccessMode = WorkspaceAccessMode.AnyoneViewOnly,
+                ClosedOrSubmittedAt = DateTime.Now
+            }), Is.False);
+            Assert.That(PracticeGradingGrantService.IsSubmittedAndLockedPractice(new StudentPractice
+            {
+                Status = PracticeStatus.Submitted,
+                AccessMode = WorkspaceAccessMode.AnyoneCanEdit,
+                ClosedOrSubmittedAt = DateTime.Now
+            }), Is.False);
+            Assert.That(PracticeGradingGrantService.IsSubmittedAndLockedPractice(new StudentPractice
+            {
+                Status = PracticeStatus.Submitted,
+                AccessMode = WorkspaceAccessMode.AnyoneViewOnly,
+                ClosedOrSubmittedAt = null
+            }), Is.False);
+
+            Assert.Throws<NotSupportedException>(() =>
+                PracticeGradingGrantService.BuildViewOnlyUrl(WorkspaceAppType.DrawIO, "file-1"));
+
+            Assert.That(ExamWorkflowService.CanGradePractice(new itexam_v2.Common.Models.UserSessionModel { Role = UserRole.Teacher, SchoolId = 1 }), Is.True);
+            Assert.That(ExamWorkflowService.CanGradePractice(new itexam_v2.Common.Models.UserSessionModel { Role = UserRole.Teacher, SchoolId = null }), Is.False);
+            Assert.That(ExamWorkflowService.CanGradePractice(new itexam_v2.Common.Models.UserSessionModel { Role = UserRole.Admin, SchoolId = 1 }), Is.False);
+            Assert.That(ExamWorkflowService.CanGradePractice(new itexam_v2.Common.Models.UserSessionModel { Role = UserRole.Student, SchoolId = 1 }), Is.False);
         }
 
         private static string PrivateModifiedFile(string id, DateTime local)
