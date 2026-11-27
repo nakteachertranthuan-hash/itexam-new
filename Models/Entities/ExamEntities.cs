@@ -207,6 +207,12 @@ namespace itexam_v2.Models.Entities
         public DateTime? CapturedAt { get; set; }
         public string CaptureError { get; set; }
 
+        /// <summary>
+        /// Phiên bản lưu trữ chốt lúc tạo bài làm; phiên bản 2 lưu ảnh draw.io trên Drive (DrawingFileId) thay vì Content.
+        /// </summary>
+        public int StorageVersion { get; set; } = PracticeStorageVersions.V1;
+        public string DrawingFileId { get; set; }
+
         public DateTime CreatedAt { get; set; } = DateTime.Now;
         public DateTime UpdatedAt { get; set; } = DateTime.Now;
 

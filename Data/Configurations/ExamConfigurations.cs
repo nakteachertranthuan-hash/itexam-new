@@ -169,6 +169,7 @@ namespace itexam_v2.Data.Configurations
             Property(x => x.Content).IsMaxLength();
             Property(x => x.ContentType).HasMaxLength(100);
             Property(x => x.CaptureError).HasMaxLength(500);
+            Property(x => x.DrawingFileId).HasMaxLength(128).IsUnicode(false);
 
             HasIndex(x => new { x.AttemptId, x.QuestionId }).IsUnique();
             HasIndex(x => new { x.SchoolId, x.StudentId });

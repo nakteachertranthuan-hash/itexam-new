@@ -845,6 +845,7 @@
                     form.append('questionId', qId);
                     form.append('image', file);
                     $upload.prop('disabled', true);
+                    $status.attr('class', 'small mt-2 text-primary').text('Đang lưu ảnh, chưa nộp xong. Vui lòng chờ...');
                     $.ajax({
                         url: '@Url.Action("UploadPracticeImage", "Exam")', type: 'POST', data: form,
                         processData: false, contentType: false, dataType: 'json', timeout: 30000

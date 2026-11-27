@@ -99,3 +99,19 @@ as links.
    reapply only approved named grants. Retain originals and audit records.
    Never restore an `anyone` grant, re-enable the old app's public-share write
    paths, or reconnect the app to an unremediated public original as a rollback.
+
+## Storage version 2 (optional)
+
+`GoogleDrive:PracticeStorageVersion` in `AppSettings.config` selects how **new** practice and exam work is stored. It is absent or `1` by default, which keeps the original behaviour. Each record stores the version it was created with (`StorageVersion`), so switching the setting back to `1` leaves v2 work readable and gradable; v1 records are never moved.
+
+```xml
+<add key="GoogleDrive:PracticeStorageVersion" value="2" />
+```
+
+With version 2:
+
+- Docs/Sheets/Slides files are created in the private storage owner's My Drive under `root/[school code]/[practice or exam title]/[class]/[existing file name]`. Missing folders are created on first use and recorded in `PracticeDriveFolders`, keyed by school, topic or exam, and class IDs, so renamed titles reuse the same folder and identical titles never share one.
+- draw.io drafts and submissions are private PNG files (owner-only, never shared with students) in the same folder. SQL keeps only the file ID (`DrawingFileId`), not the image bytes. The server reports a save as successful only after Drive has accepted the full upload; quota and server errors are retried with backoff, and a failed save is shown as not saved.
+- Exam PDF snapshots of Docs/Sheets/Slides are still captured into SQL as in version 1.
+
+Apply migration `202611280010000_AddPracticeStorageV2` before enabling version 2. The storage owner's delegated Drive access is the same as for version 1.

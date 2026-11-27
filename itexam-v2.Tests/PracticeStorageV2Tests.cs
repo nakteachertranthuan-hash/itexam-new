@@ -1,0 +1,357 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Threading.Tasks;
+using Google;
+using Google.Apis.Requests;
+using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
+using itexam_v2.Models.Cloud;
+using itexam_v2.Models.Entities;
+using itexam_v2.Services.CloudStorage;
+using itexam_v2.Services.Exams;
+using itexam_v2.Services.Practices;
+using NUnit.Framework;
+
+namespace itexam_v2.Tests
+{
+    [TestFixture]
+    public class PracticeStorageV2Tests
+    {
+        [TestCase(null, 1)]
+        [TestCase("", 1)]
+        [TestCase("1", 1)]
+        [TestCase("3", 1)]
+        [TestCase("v2", 1)]
+        [TestCase("2", 2)]
+        [TestCase(" 2 ", 2)]
+        public void StorageVersion_DefaultsToV1UnlessExactlyTwo(string raw, int expected)
+        {
+            Assert.That(PracticeStorageSettings.Parse(raw), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void NewRecords_DefaultToV1()
+        {
+            Assert.That(new StudentPractice().StorageVersion, Is.EqualTo(PracticeStorageVersions.V1));
+            Assert.That(new ExamPracticeArtifact().StorageVersion, Is.EqualTo(PracticeStorageVersions.V1));
+        }
+
+        [Test]
+        public void NewDrawingPractice_PinsRequestedVersion()
+        {
+            var topic = new PracticeTopic { Id = 5, Title = "Sơ đồ", Grade = GradeLevel.Grade10, AppType = WorkspaceAppType.DrawIO };
+            var student = new UserSessionModel { UserId = 9, ClassId = 3 };
+
+            Assert.That(PracticeWorkspaceService.NewDrawingPractice(topic, student, "t", 45).StorageVersion, Is.EqualTo(1));
+            var v2 = PracticeWorkspaceService.NewDrawingPractice(topic, student, "t", 45, PracticeStorageVersions.V2);
+            Assert.That(v2.StorageVersion, Is.EqualTo(2));
+            Assert.That(v2.DrawingFileId, Is.Null);
+            Assert.That(v2.CloudFileId, Is.Empty);
+        }
+
+        [Test]
+        public void PracticePath_IsSchoolCodeThenTitleThenClass_KeyedByIds()
+        {
+            var path = PracticeFolderPaths.ForPractice(7, "THPT-A", 42, "Vẽ sơ đồ tư duy", 15, "10A1", GradeLevel.Grade10);
+
+            Assert.That(path.Select(p => p.Name), Is.EqualTo(new[] { "THPT-A", "Vẽ sơ đồ tư duy", "10A1" }));
+            Assert.That(path.Select(p => p.Key), Is.EqualTo(new[] { "s7", "s7/p42", "s7/p42/c15" }));
+        }
+
+        [Test]
+        public void ExamPath_UsesExamKeySeparateFromPracticeKey()
+        {
+            var exam = PracticeFolderPaths.ForExam(7, "THPT-A", 42, "Kiểm tra giữa kỳ", 15, "10A1", GradeLevel.Grade10);
+            var practice = PracticeFolderPaths.ForPractice(7, "THPT-A", 42, "Kiểm tra giữa kỳ", 15, "10A1", GradeLevel.Grade10);
+
+            Assert.That(exam.Select(p => p.Key), Is.EqualTo(new[] { "s7", "s7/e42", "s7/e42/c15" }));
+            Assert.That(exam[1].Key, Is.Not.EqualTo(practice[1].Key));
+        }
+
+        [Test]
+        public void FolderKeys_IgnoreNames_SoRenamesAndDuplicateTitlesDoNotMix()
+        {
+            var before = PracticeFolderPaths.ForPractice(7, "OLD", 42, "Bài cũ", 15, "10A1", GradeLevel.Grade10);
+            var renamed = PracticeFolderPaths.ForPractice(7, "NEW", 42, "Bài mới", 15, "10A2", GradeLevel.Grade10);
+            var sameTitleOtherTopic = PracticeFolderPaths.ForPractice(7, "OLD", 43, "Bài cũ", 15, "10A1", GradeLevel.Grade10);
+            var otherSchool = PracticeFolderPaths.ForPractice(8, "OLD", 42, "Bài cũ", 15, "10A1", GradeLevel.Grade10);
+
+            Assert.That(renamed.Select(p => p.Key), Is.EqualTo(before.Select(p => p.Key)));
+            Assert.That(sameTitleOtherTopic[1].Key, Is.Not.EqualTo(before[1].Key));
+            Assert.That(otherSchool[0].Key, Is.Not.EqualTo(before[0].Key));
+            Assert.That(otherSchool[2].Key, Is.Not.EqualTo(before[2].Key));
+        }
+
+        [Test]
+        public void FolderPath_FallsBackWhenNamesAreMissing()
+        {
+            var path = PracticeFolderPaths.ForPractice(7, "  ", 42, null, null, "", GradeLevel.Grade11);
+
+            Assert.That(path.Select(p => p.Name), Is.EqualTo(new[] { "Truong-7", "p42", "K11" }));
+            Assert.That(path[2].Key, Is.EqualTo("s7/p42/g11"));
+            Assert.That(PracticeFolderPaths.Clean(new string('a', 300), "x").Length, Is.EqualTo(120));
+            Assert.That(PracticeFolderPaths.Clean(" Lớp\t10A1\n ", "x"), Is.EqualTo("Lớp 10A1"));
+        }
+
+        [Test]
+        public async Task Resolver_CreatesMissingLevelsUnderTheirParents()
+        {
+            var storage = new FakeDrive();
+            var store = new FakeFolderStore();
+            var resolver = new PracticeFolderResolver(store, storage);
+
+            string leaf = await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10));
+
+            Assert.That(storage.Folders.Select(f => f.Parent + ">" + f.Name),
+                Is.EqualTo(new[] { "(root)>THPT-A", "folder-1>Bài 1", "folder-2>10A1" }));
+            Assert.That(leaf, Is.EqualTo("folder-3"));
+            Assert.That(store.Rows["s7/p42/c15"], Is.EqualTo("folder-3"));
+        }
+
+        [Test]
+        public async Task Resolver_ReusesExistingFolders_AndOnlyCreatesTheNewClass()
+        {
+            var storage = new FakeDrive();
+            var store = new FakeFolderStore();
+            var resolver = new PracticeFolderResolver(store, storage);
+            await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10));
+
+            string again = await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", 42, "Bài 1 (đổi tên)", 15, "10A1", GradeLevel.Grade10));
+            string otherClass = await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", 42, "Bài 1", 16, "10A2", GradeLevel.Grade10));
+
+            Assert.That(again, Is.EqualTo("folder-3"));
+            Assert.That(storage.Folders.Count, Is.EqualTo(4));
+            Assert.That(storage.Folders.Last().Parent, Is.EqualTo("folder-2"));
+            Assert.That(otherClass, Is.EqualTo("folder-4"));
+        }
+
+        [Test]
+        public async Task Resolver_LosingAConcurrentInsert_DeletesItsFolderAndUsesTheWinner()
+        {
+            var storage = new FakeDrive();
+            var store = new FakeFolderStore();
+            store.OnTryAdd = key =>
+            {
+                if (key == "s7") store.Rows["s7"] = "winner-school";
+            };
+            var resolver = new PracticeFolderResolver(store, storage);
+
+            await resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "THPT-A", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10));
+
+            Assert.That(storage.Deleted, Is.EqualTo(new[] { "folder-1" }));
+            Assert.That(store.Rows["s7"], Is.EqualTo("winner-school"));
+            Assert.That(storage.Folders[1].Parent, Is.EqualTo("winner-school"));
+        }
+
+        [Test]
+        public void Resolver_DriveFailure_RecordsNoFolder()
+        {
+            var storage = new FakeDrive { FailFolders = true };
+            var store = new FakeFolderStore();
+            var resolver = new PracticeFolderResolver(store, storage);
+
+            Assert.ThrowsAsync<GoogleApiException>(() =>
+                resolver.ResolveAsync(PracticeFolderPaths.ForPractice(7, "A", 42, "B", 15, "C", GradeLevel.Grade10)));
+            Assert.That(store.Rows, Is.Empty);
+        }
+
+        [Test]
+        public async Task Drawing_EverySaveWritesANewFileInTheFolder_LeavingTheAcceptedOneUntouched()
+        {
+            var storage = new FakeDrive();
+            Func<Task<string>> folder = () => Task.FromResult("class-folder");
+
+            string first = await PracticeDrawingFiles.SaveRevisionAsync(storage, folder, "bai.png", new byte[] { 1 });
+            string second = await PracticeDrawingFiles.SaveRevisionAsync(storage, folder, "bai.png", new byte[] { 2 });
+
+            Assert.That(second, Is.Not.EqualTo(first));
+            Assert.That(storage.Images[first].Content, Is.EqualTo(new byte[] { 1 }));
+            Assert.That(storage.Images[second].Parent, Is.EqualTo("class-folder"));
+            Assert.That(storage.Images[second].Content, Is.EqualTo(new byte[] { 2 }));
+        }
+
+        [Test]
+        public void Drawing_FailedWrite_PropagatesSoNoSuccessIsReported()
+        {
+            var storage = new FakeDrive { FailImages = true };
+
+            Assert.ThrowsAsync<GoogleApiException>(() =>
+                PracticeDrawingFiles.SaveRevisionAsync(storage, () => Task.FromResult("f"), "bai.png", new byte[] { 1 }));
+        }
+
+        [Test]
+        public async Task Drawing_DeleteQuietly_IgnoresMissingIdsAndDriveErrors()
+        {
+            var storage = new FakeDrive { FailDeletes = true };
+
+            await PracticeDrawingFiles.DeleteQuietlyAsync(storage, null);
+            await PracticeDrawingFiles.DeleteQuietlyAsync(storage, "png-1");
+
+            Assert.That(storage.Deleted, Is.Empty);
+        }
+
+        [Test]
+        public void Retry_ClassifiesQuotaAndServerErrorsAsTransient()
+        {
+            Assert.That(DriveRetry.IsTransient(Api((HttpStatusCode)429)), Is.True);
+            Assert.That(DriveRetry.IsTransient(Api(HttpStatusCode.ServiceUnavailable)), Is.True);
+            Assert.That(DriveRetry.IsTransient(Api(HttpStatusCode.Forbidden, "userRateLimitExceeded")), Is.True);
+            Assert.That(DriveRetry.IsTransient(Api(HttpStatusCode.Forbidden, "rateLimitExceeded")), Is.True);
+            Assert.That(DriveRetry.IsTransient(Api(HttpStatusCode.Forbidden, "insufficientFilePermissions")), Is.False);
+            Assert.That(DriveRetry.IsTransient(Api(HttpStatusCode.NotFound)), Is.False);
+            Assert.That(DriveRetry.IsTransient(new InvalidOperationException()), Is.False);
+        }
+
+        [Test]
+        public async Task Retry_RetriesQuotaErrorsThenSucceeds()
+        {
+            var delays = new List<TimeSpan>();
+            var original = DriveRetry.Delay;
+            DriveRetry.Delay = d => { delays.Add(d); return Task.CompletedTask; };
+            try
+            {
+                int calls = 0;
+                string result = await DriveRetry.RunAsync(() =>
+                {
+                    calls++;
+                    if (calls < 3) throw Api(HttpStatusCode.Forbidden, "userRateLimitExceeded");
+                    return Task.FromResult("ok");
+                });
+
+                Assert.That(result, Is.EqualTo("ok"));
+                Assert.That(calls, Is.EqualTo(3));
+                Assert.That(delays.Count, Is.EqualTo(2));
+                Assert.That(delays[1], Is.GreaterThan(delays[0]));
+            }
+            finally
+            {
+                DriveRetry.Delay = original;
+            }
+        }
+
+        [Test]
+        public void Retry_GivesUpAfterMaxAttempts_AndNeverRetriesPermanentErrors()
+        {
+            var original = DriveRetry.Delay;
+            DriveRetry.Delay = d => Task.CompletedTask;
+            try
+            {
+                int quotaCalls = 0;
+                Assert.ThrowsAsync<GoogleApiException>(() => DriveRetry.RunAsync<string>(() =>
+                {
+                    quotaCalls++;
+                    throw Api((HttpStatusCode)429);
+                }));
+                Assert.That(quotaCalls, Is.EqualTo(DriveRetry.MaxAttempts));
+
+                int deniedCalls = 0;
+                Assert.ThrowsAsync<GoogleApiException>(() => DriveRetry.RunAsync<string>(() =>
+                {
+                    deniedCalls++;
+                    throw Api(HttpStatusCode.Forbidden, "insufficientFilePermissions");
+                }));
+                Assert.That(deniedCalls, Is.EqualTo(1));
+            }
+            finally
+            {
+                DriveRetry.Delay = original;
+            }
+        }
+
+        [Test]
+        public void ExamSummary_V2DrawingOnDrive_CountsAsSubmittedWithoutSqlBytes()
+        {
+            var summarize = ExamWorkflowService.ArtifactSummary.Compile();
+            var v2 = summarize(new ExamPracticeArtifact
+            {
+                AppType = WorkspaceAppType.DrawIO,
+                StorageVersion = PracticeStorageVersions.V2,
+                DrawingFileId = "drive-png",
+                CapturedAt = DateTime.Now
+            });
+            var v1 = summarize(new ExamPracticeArtifact { AppType = WorkspaceAppType.DrawIO, Content = new byte[] { 1 } });
+            var empty = summarize(new ExamPracticeArtifact { AppType = WorkspaceAppType.DrawIO });
+
+            Assert.That(v2.HasContent && v2.IsVerifiedOnTime, Is.True);
+            Assert.That(v1.HasContent && v1.IsVerifiedOnTime, Is.True);
+            Assert.That(empty.HasContent, Is.False);
+        }
+
+        private static GoogleApiException Api(HttpStatusCode status, string reason = null)
+        {
+            return new GoogleApiException("drive", "synthetic")
+            {
+                HttpStatusCode = status,
+                Error = reason == null ? null : new RequestError { Errors = new List<SingleError> { new SingleError { Reason = reason } } }
+            };
+        }
+
+        private sealed class FakeFolderStore : IPracticeFolderStore
+        {
+            public readonly Dictionary<string, string> Rows = new Dictionary<string, string>();
+            public Action<string> OnTryAdd { get; set; }
+
+            public Task<string> FindAsync(string key)
+            {
+                Rows.TryGetValue(key, out string id);
+                return Task.FromResult(id);
+            }
+
+            public Task<bool> TryAddAsync(string key, string folderId)
+            {
+                OnTryAdd?.Invoke(key);
+                if (Rows.ContainsKey(key)) return Task.FromResult(false);
+                Rows[key] = folderId;
+                return Task.FromResult(true);
+            }
+        }
+
+        private sealed class FakeDrive : IPracticeFileStorage
+        {
+            public readonly List<(string Parent, string Name)> Folders = new List<(string, string)>();
+            public readonly Dictionary<string, (string Parent, byte[] Content)> Images = new Dictionary<string, (string, byte[])>();
+            public readonly List<string> Deleted = new List<string>();
+            public bool FailFolders { get; set; }
+            public bool FailImages { get; set; }
+            public bool FailDeletes { get; set; }
+
+            public Task<string> CreatePracticeFolderAsync(string parentFolderId, string name)
+            {
+                if (FailFolders) throw Api(HttpStatusCode.InternalServerError);
+                Folders.Add((parentFolderId ?? "(root)", name));
+                return Task.FromResult("folder-" + Folders.Count);
+            }
+
+            public Task<string> SavePrivateImageAsync(string existingFileId, string parentFolderId, string fileName, byte[] content)
+            {
+                if (FailImages) throw Api(HttpStatusCode.Forbidden, "userRateLimitExceeded");
+                if (existingFileId != null)
+                {
+                    Images[existingFileId] = (Images[existingFileId].Parent, content);
+                    return Task.FromResult(existingFileId);
+                }
+                string id = "png-" + (Images.Count + 1);
+                Images[id] = (parentFolderId, content);
+                return Task.FromResult(id);
+            }
+
+            public Task<byte[]> DownloadPrivateImageAsync(string fileId) => Task.FromResult(Images[fileId].Content);
+
+            public Task DeletePrivateItemAsync(string fileId)
+            {
+                if (FailDeletes) throw Api(HttpStatusCode.InternalServerError);
+                Deleted.Add(fileId);
+                return Task.CompletedTask;
+            }
+
+            public Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(string templateFileId, string fileName,
+                CloudNativeDocType docType, string studentEmail, string parentFolderId = null) => throw new NotSupportedException();
+            public Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable, string studentEmail = null)
+                => throw new NotSupportedException();
+            public Task<System.IO.Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage) => throw new NotSupportedException();
+            public Task<DateTime?> GetPracticeFileModifiedUtcAsync(string cloudFileId) => throw new NotSupportedException();
+        }
+    }
+}

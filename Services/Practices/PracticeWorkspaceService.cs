@@ -49,12 +49,26 @@ namespace itexam_v2.Services.Practices
         private readonly ItExamDbContext _db;
         private readonly IPracticeFileStorage _cloudProvider;
         private readonly IAccessScopeService _accessScope;
+        private readonly PracticeFolderResolver _folders;
+        private readonly Func<int> _storageVersion;
 
-        public PracticeWorkspaceService(ItExamDbContext db, IPracticeFileStorage cloudProvider, IAccessScopeService accessScope = null)
+        public PracticeWorkspaceService(ItExamDbContext db, IPracticeFileStorage cloudProvider, IAccessScopeService accessScope = null,
+            IPracticeFolderStore folderStore = null, Func<int> storageVersion = null)
         {
             _db = db ?? throw new ArgumentNullException(nameof(db));
             _cloudProvider = cloudProvider ?? throw new ArgumentNullException(nameof(cloudProvider));
             _accessScope = accessScope ?? new AccessScopeService(_db);
+            _folders = new PracticeFolderResolver(folderStore ?? new SqlPracticeFolderStore(), _cloudProvider);
+            _storageVersion = storageVersion ?? (() => PracticeStorageSettings.CurrentVersion);
+        }
+
+        private async Task<string> PracticeFolderAsync(PracticeTopic topic, int? classId, UserSessionModel student)
+        {
+            string schoolCode = student.SchoolId.HasValue
+                ? await _db.Schools.AsNoTracking().Where(sc => sc.Id == student.SchoolId.Value).Select(sc => sc.SchoolCode).FirstOrDefaultAsync()
+                : null;
+            return await _folders.ResolveAsync(PracticeFolderPaths.ForPractice(student.SchoolId, schoolCode, topic.Id, topic.Title,
+                classId, student.ClassName, student.Grade ?? topic.Grade));
         }
 
         public async Task<model_Result<StudentPractice>> StartOrResumePracticeAsync(int topicId, UserSessionModel currentUser)
@@ -142,8 +156,12 @@ namespace itexam_v2.Services.Practices
                 string safeClassName = !string.IsNullOrWhiteSpace(currentUser.ClassName) ? currentUser.ClassName : $"K{(int)topic.Grade}";
                 string cloudFileName = $"[{safeClassName}]_{currentUser.FullName}_{topic.Title}";
 
+                int storageVersion = _storageVersion();
+                string folderId = storageVersion == PracticeStorageVersions.V2
+                    ? await PracticeFolderAsync(topic, currentUser.ClassId, currentUser)
+                    : null;
                 var (cloudMeta, permissionId) = await _cloudProvider.CreatePracticeFileAsync(topic.TemplateFileId,
-                    cloudFileName, MapWorkspaceAppToDocType(topic.AppType), studentEmail);
+                    cloudFileName, MapWorkspaceAppToDocType(topic.AppType), studentEmail, folderId);
 
                 var newPractice = new StudentPractice
                 {
@@ -158,6 +176,7 @@ namespace itexam_v2.Services.Practices
                     EmbedUrl = cloudMeta.EmbedPreviewUrl ?? cloudMeta.WebViewLink,
                     AccessMode = WorkspaceAccessMode.AnyoneCanEdit,
                     PermissionId = permissionId,
+                    StorageVersion = storageVersion,
                     EditExpiresAt = DateTime.Now.AddMinutes(durationMins),
                     Status = PracticeStatus.InProgress,
                     CreatedAt = DateTime.Now
@@ -207,7 +226,8 @@ namespace itexam_v2.Services.Practices
             }
 
             string safeClassName = !string.IsNullOrWhiteSpace(currentUser.ClassName) ? currentUser.ClassName : $"K{(int)topic.Grade}";
-            var newPractice = NewDrawingPractice(topic, currentUser, $"[{safeClassName}]_{currentUser.FullName}_{topic.Title}", durationMins);
+            var newPractice = NewDrawingPractice(topic, currentUser, $"[{safeClassName}]_{currentUser.FullName}_{topic.Title}", durationMins,
+                _storageVersion());
             _db.StudentPractices.Add(newPractice);
             await _db.SaveChangesAsync();
 
@@ -219,7 +239,8 @@ namespace itexam_v2.Services.Practices
         /// <summary>
         /// Bài draw.io không có tệp Google Drive: sơ đồ được nộp dưới dạng ảnh PNG lưu trong StudentPracticeImages.
         /// </summary>
-        internal static StudentPractice NewDrawingPractice(PracticeTopic topic, UserSessionModel student, string title, int durationMins)
+        internal static StudentPractice NewDrawingPractice(PracticeTopic topic, UserSessionModel student, string title, int durationMins,
+            int storageVersion = PracticeStorageVersions.V1)
         {
             var practice = new StudentPractice
             {
@@ -231,6 +252,7 @@ namespace itexam_v2.Services.Practices
                 CloudFileId = string.Empty,
                 FileUrl = ExamPracticeRules.DrawIoEmbedUrl,
                 EmbedUrl = ExamPracticeRules.DrawIoEmbedUrl,
+                StorageVersion = storageVersion,
                 CreatedAt = DateTime.Now
             };
             OpenDrawing(practice, durationMins);
@@ -349,6 +371,27 @@ namespace itexam_v2.Services.Practices
                     return model_Result<bool>.Fail("Bài thực hành này không thuộc Khối hoặc Trường học của bạn.");
                 }
 
+                if (practice.StorageVersion == PracticeStorageVersions.V2)
+                {
+                    string previousFileId = practice.DrawingFileId;
+                    string createdFileId = null;
+                    try
+                    {
+                        createdFileId = await PracticeDrawingFiles.SaveRevisionAsync(_cloudProvider,
+                            () => PracticeFolderAsync(topic, practice.ClassId, currentUser), practice.PracticeTitle + ".png", content);
+                        practice.DrawingFileId = createdFileId;
+                        await _db.SaveChangesAsync();
+                        transaction.Commit();
+                    }
+                    catch (Exception)
+                    {
+                        await PracticeDrawingFiles.DeleteQuietlyAsync(_cloudProvider, createdFileId);
+                        return model_Result<bool>.Fail("Chưa lưu được sơ đồ lên Google Drive. Hãy bấm \"Lưu sơ đồ\" để thử lại.");
+                    }
+                    await PracticeDrawingFiles.DeleteQuietlyAsync(_cloudProvider, previousFileId);
+                    return model_Result<bool>.Success(true, "Đã lưu ảnh sơ đồ.");
+                }
+
                 DateTime now = DateTime.Now;
                 var image = await _db.StudentPracticeImages.FirstOrDefaultAsync(i => i.PracticeId == practice.Id);
                 if (image == null)
@@ -374,15 +417,34 @@ namespace itexam_v2.Services.Practices
                 return model_Result<StudentPracticeImage>.Fail("Không tìm thấy ảnh sơ đồ.");
             }
 
+            if (!string.IsNullOrWhiteSpace(review.Data.DrawingFileId))
+            {
+                try
+                {
+                    var bytes = await _cloudProvider.DownloadPrivateImageAsync(review.Data.DrawingFileId);
+                    return model_Result<StudentPracticeImage>.Success(new StudentPracticeImage
+                    {
+                        PracticeId = practiceId,
+                        Content = bytes,
+                        ContentType = "image/png"
+                    });
+                }
+                catch (Exception)
+                {
+                    return model_Result<StudentPracticeImage>.Fail("Không tải được ảnh sơ đồ từ Google Drive.");
+                }
+            }
+
             var image = await _db.StudentPracticeImages.AsNoTracking().FirstOrDefaultAsync(i => i.PracticeId == practiceId);
             return image == null
                 ? model_Result<StudentPracticeImage>.Fail("Học sinh chưa nộp ảnh sơ đồ.")
                 : model_Result<StudentPracticeImage>.Success(image);
         }
 
-        public Task<bool> HasDrawingAsync(int practiceId)
+        public async Task<bool> HasDrawingAsync(int practiceId)
         {
-            return _db.StudentPracticeImages.AnyAsync(i => i.PracticeId == practiceId);
+            return await _db.StudentPractices.AnyAsync(p => p.Id == practiceId && p.DrawingFileId != null) ||
+                await _db.StudentPracticeImages.AnyAsync(i => i.PracticeId == practiceId);
         }
 
         private Task<bool> CanAccessPracticeRecordAsync(UserSessionModel currentUser, StudentPractice practice, bool includeArchivedClasses)

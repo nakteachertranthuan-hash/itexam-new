@@ -21,6 +21,7 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<ExamPracticeWorkspaceViewModel>> OpenWorkspaceAsync(int attemptId, int questionId);
         Task<model_Result<ExamPracticeWorkspaceViewModel>> UploadDrawingAsync(int attemptId, int questionId, byte[] content);
         Task CaptureAttemptArtifactsAsync(int attemptId);
+        Task<byte[]> DownloadDrawingAsync(string drawingFileId);
     }
 
     /// <summary>
@@ -32,12 +33,34 @@ namespace itexam_v2.Services.Exams
         private readonly ItExamDbContext _db;
         private readonly IAuthVerificationService _authVerificationService;
         private readonly IPracticeFileStorage _storage;
+        private readonly PracticeFolderResolver _folders;
+        private readonly Func<int> _storageVersion;
 
-        public ExamPracticeService(ItExamDbContext db, IAuthVerificationService authVerificationService, IPracticeFileStorage storage)
+        public ExamPracticeService(ItExamDbContext db, IAuthVerificationService authVerificationService, IPracticeFileStorage storage,
+            IPracticeFolderStore folderStore = null, Func<int> storageVersion = null)
         {
             _db = db ?? throw new ArgumentNullException(nameof(db));
             _authVerificationService = authVerificationService ?? throw new ArgumentNullException(nameof(authVerificationService));
             _storage = storage ?? throw new ArgumentNullException(nameof(storage));
+            _folders = new PracticeFolderResolver(folderStore ?? new SqlPracticeFolderStore(), _storage);
+            _storageVersion = storageVersion ?? (() => PracticeStorageSettings.CurrentVersion);
+        }
+
+        public Task<byte[]> DownloadDrawingAsync(string drawingFileId)
+        {
+            return _storage.DownloadPrivateImageAsync(drawingFileId);
+        }
+
+        private async Task<string> ExamFolderAsync(OpenPracticeContext context, UserSessionModel student)
+        {
+            string schoolCode = await _db.Schools.AsNoTracking().Where(sc => sc.Id == context.SchoolId)
+                .Select(sc => sc.SchoolCode).FirstOrDefaultAsync();
+            int? classId = context.ClassId ?? student.ClassId;
+            string className = classId.HasValue
+                ? await _db.Classes.AsNoTracking().Where(c => c.Id == classId.Value).Select(c => c.ClassName).FirstOrDefaultAsync()
+                : null;
+            return await _folders.ResolveAsync(PracticeFolderPaths.ForExam(context.SchoolId, schoolCode, context.ExamId, context.ExamTitle,
+                classId, className ?? student.ClassName, student.Grade));
         }
 
         public async Task<model_Result<ExamPracticeWorkspaceViewModel>> OpenWorkspaceAsync(int attemptId, int questionId)
@@ -71,8 +94,10 @@ namespace itexam_v2.Services.Exams
                     return model_Result<ExamPracticeWorkspaceViewModel>.Fail("Hãy đăng nhập ITExam bằng tài khoản Google đã liên kết để mở bài thực hành.");
 
                 string fileName = $"[Thi #{attemptId}]_{student.FullName}_Cau{questionId}";
+                int storageVersion = _storageVersion();
+                string folderId = storageVersion == PracticeStorageVersions.V2 ? await ExamFolderAsync(context, student) : null;
                 var (file, permissionId) = await _storage.CreatePracticeFileAsync(context.Options.TemplateFileId?.Trim(), fileName,
-                    ExamPracticeRules.DocTypeFor(context.Options.AppType), studentEmail);
+                    ExamPracticeRules.DocTypeFor(context.Options.AppType), studentEmail, folderId);
                 string editUrl = file.EmbedEditUrl ?? file.WebViewLink;
                 DateTime now = DateTime.Now;
                 _db.ExamPracticeArtifacts.Add(new ExamPracticeArtifact
@@ -85,6 +110,7 @@ namespace itexam_v2.Services.Exams
                     CloudFileId = file.CloudFileId,
                     PermissionId = permissionId,
                     EditUrl = editUrl,
+                    StorageVersion = storageVersion,
                     CreatedAt = now,
                     UpdatedAt = now
                 });
@@ -126,18 +152,50 @@ namespace itexam_v2.Services.Exams
                         SchoolId = context.SchoolId,
                         StudentId = student.UserId,
                         AppType = WorkspaceAppType.DrawIO,
+                        StorageVersion = _storageVersion(),
                         CreatedAt = now
                     };
                     _db.ExamPracticeArtifacts.Add(artifact);
                 }
-                artifact.Content = content;
+
+                string previousFileId = artifact.DrawingFileId;
+                string createdFileId = null;
+                if (artifact.StorageVersion == PracticeStorageVersions.V2)
+                {
+                    try
+                    {
+                        createdFileId = await PracticeDrawingFiles.SaveRevisionAsync(_storage,
+                            () => ExamFolderAsync(context, student), $"[Thi #{attemptId}]_{student.FullName}_Cau{questionId}.png", content);
+                        artifact.DrawingFileId = createdFileId;
+                    }
+                    catch (Exception)
+                    {
+                        return model_Result<ExamPracticeWorkspaceViewModel>.Fail(
+                            "Chưa lưu được sơ đồ lên Google Drive. Hãy bấm lưu lại để thử lần nữa.");
+                    }
+                    artifact.Content = null;
+                }
+                else
+                {
+                    artifact.Content = content;
+                }
                 artifact.ContentType = "image/png";
                 artifact.CapturedAt = now;
                 artifact.CaptureError = null;
                 artifact.UpdatedAt = now;
                 MarkAnswer(context.Answer, "uploaded", now);
-                await _db.SaveChangesAsync();
-                transaction.Commit();
+                try
+                {
+                    await _db.SaveChangesAsync();
+                    transaction.Commit();
+                }
+                catch (Exception) when (createdFileId != null)
+                {
+                    await PracticeDrawingFiles.DeleteQuietlyAsync(_storage, createdFileId);
+                    throw;
+                }
+                if (createdFileId != null)
+                    await PracticeDrawingFiles.DeleteQuietlyAsync(_storage, previousFileId);
                 return model_Result<ExamPracticeWorkspaceViewModel>.Success(
                     Workspace(questionId, WorkspaceAppType.DrawIO, ExamPracticeRules.DrawIoEmbedUrl, now), "Đã nộp ảnh sơ đồ.");
             }
@@ -196,6 +254,9 @@ namespace itexam_v2.Services.Exams
         {
             public string Error { get; set; }
             public int SchoolId { get; set; }
+            public int ExamId { get; set; }
+            public string ExamTitle { get; set; }
+            public int? ClassId { get; set; }
             public ExamAttemptAnswer Answer { get; set; }
             public Models.QuestionPayloads.CloudPracticeOptionsPayload Options { get; set; }
         }
@@ -221,7 +282,15 @@ namespace itexam_v2.Services.Exams
                 !CloudPracticeQuestionHelper.TryReadOptions(answer.Question.OptionsJson, out var options))
                 return new OpenPracticeContext { Error = "Câu hỏi thực hành không thuộc đề kiểm tra này." };
 
-            return new OpenPracticeContext { SchoolId = attempt.Exam.SchoolId.Value, Answer = answer, Options = options };
+            return new OpenPracticeContext
+            {
+                SchoolId = attempt.Exam.SchoolId.Value,
+                ExamId = attempt.ExamId,
+                ExamTitle = attempt.Exam.Title,
+                ClassId = attempt.ClassId,
+                Answer = answer,
+                Options = options
+            };
         }
 
         private static void MarkAnswer(ExamAttemptAnswer answer, string state, DateTime now)
