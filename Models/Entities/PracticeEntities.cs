@@ -73,7 +73,7 @@ namespace itexam_v2.Models.Entities
         public string PermissionId { get; set; }
 
         internal const string PrivatePermissionPrefix = "u:";
-        internal bool UsesPrivateStorage => PermissionId != null &&
+        public bool UsesPrivateStorage => PermissionId != null &&
             PermissionId.StartsWith(PrivatePermissionPrefix, StringComparison.Ordinal) &&
             PermissionId.Length > PrivatePermissionPrefix.Length;
 
