@@ -185,4 +185,20 @@ namespace itexam_v2.Data.Configurations
                 .WillCascadeOnDelete(false);
         }
     }
+
+    public class StudentPracticeImageConfiguration : EntityTypeConfiguration<StudentPracticeImage>
+    {
+        public StudentPracticeImageConfiguration()
+        {
+            ToTable("StudentPracticeImages");
+            HasKey(x => x.PracticeId);
+
+            Property(x => x.Content).IsRequired().IsMaxLength();
+            Property(x => x.ContentType).IsRequired().HasMaxLength(100);
+
+            HasRequired(x => x.Practice)
+                .WithOptional()
+                .WillCascadeOnDelete(true);
+        }
+    }
 }

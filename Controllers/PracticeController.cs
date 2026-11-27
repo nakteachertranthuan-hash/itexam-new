@@ -6,7 +6,9 @@ using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Practices;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
+using itexam_v2.Services.Exams;
 using itexam_v2.Services.Practices;
+using System;
 using System.Data.Entity;
 using System.IO;
 using System.Linq;
@@ -88,16 +90,54 @@ namespace itexam_v2.Controllers
                 return RedirectToAction("Index");
             }
 
+            ViewBag.HasDrawing = result.Data.AppType == WorkspaceAppType.DrawIO && await _practiceService.HasDrawingAsync(result.Data.Id);
             return View(result.Data);
+        }
+
+        /// <summary>
+        /// Nhận ảnh PNG (có kèm dữ liệu sơ đồ) học sinh xuất từ draw.io cho bài thực hành vẽ sơ đồ.
+        /// </summary>
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> UploadDrawing(int practiceId, HttpPostedFileBase image)
+        {
+            if (image == null || image.ContentLength <= 0 || image.ContentLength > ExamPracticeRules.MaxImageBytes)
+            {
+                return Json(model_Result<bool>.Fail("Vui lòng chọn ảnh PNG xuất từ draw.io (tối đa 5 MB)."));
+            }
+
+            byte[] content;
+            using (var buffer = new MemoryStream())
+            {
+                await image.InputStream.CopyToAsync(buffer);
+                content = buffer.ToArray();
+            }
+
+            return Json(await _practiceService.UploadDrawingAsync(practiceId, content, _sessionHelper.GetCurrentSession()));
+        }
+
+        /// <summary>
+        /// Ảnh sơ đồ draw.io đã nộp, chỉ học sinh sở hữu hoặc giáo viên phụ trách lớp mới xem được.
+        /// </summary>
+        [HttpGet]
+        [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
+        public async Task<ActionResult> DrawingImage(int id)
+        {
+            Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            Response.Cache.SetNoStore();
+            Response.AppendHeader("X-Content-Type-Options", "nosniff");
+            var result = await _practiceService.GetDrawingAsync(id, _sessionHelper.GetCurrentSession());
+            return result.IsSuccess ? (ActionResult)File(result.Data.Content, "image/png") : HttpNotFound();
         }
 
         [HttpPost]
         [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> CloseSession(int practiceId, bool markAsSubmitted = true)
+        public async Task<JsonResult> CloseSession(int practiceId, bool markAsSubmitted = true, Guid? openedToken = null)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
-            var result = await _practiceService.CloseAndDowngradePracticeAsync(practiceId, currentUser, markAsSubmitted);
+            var result = await _practiceService.CloseAndDowngradePracticeAsync(practiceId, currentUser, markAsSubmitted, openedToken);
             return Json(result);
         }
 
@@ -115,6 +155,7 @@ namespace itexam_v2.Controllers
                 return Redirect(safeBackUrl);
             }
 
+            ViewBag.HasDrawing = result.Data.AppType == WorkspaceAppType.DrawIO && await _practiceService.HasDrawingAsync(result.Data.Id);
             ViewBag.BackUrl = safeBackUrl;
             ViewBag.BackButtonText = (currentUser != null && (currentUser.IsTeacher || currentUser.IsAdmin))
                 ? "Quay lại Bàn làm việc GV"
