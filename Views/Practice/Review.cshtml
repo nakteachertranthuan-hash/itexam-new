@@ -24,6 +24,13 @@
 
 <main>
     <div class="container-fluid py-3 px-lg-4">
+        @if (TempData["ErrorMessage"] != null)
+        {
+            <div class="alert alert-danger alert-dismissible fade show" role="alert">
+                <strong>Không thể mở tệp bài làm:</strong> @TempData["ErrorMessage"]
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Đóng"></button>
+            </div>
+        }
         @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "review-antiforgery-form", style = "display:none;" }))
         {
             @Html.AntiForgeryToken()
@@ -107,13 +114,43 @@
                 }
                 else
                 {
-                    <div class="card border-0 shadow-sm overflow-hidden" style="height: calc(100vh - 165px);">
-                        <iframe src="@Url.Action("ReviewFile", "Practice", new { id = Model.Id })"
-                                title="Bản xem trước bài thực hành"
-                                style="width: 100%; height: 100%; border: 0;"
-                                allowfullscreen>
-                        </iframe>
-                    </div>
+                    bool canTeacherOpenOriginal = currentUser != null && currentUser.IsTeacher &&
+                        Model.UsesPrivateStorage &&
+                        (Model.Status == PracticeStatus.Submitted || Model.Status == PracticeStatus.Graded) &&
+                        Model.AccessMode == WorkspaceAccessMode.AnyoneViewOnly;
+                    if (canTeacherOpenOriginal)
+                    {
+                        <div class="card border-0 shadow-sm p-4">
+                            <h6 class="fw-bold mb-2">Chấm trực tiếp trên tệp Google Drive gốc đã khóa</h6>
+                            <p class="text-secondary small mb-3">
+                                Hệ thống cấp quyền <strong>Chỉ xem</strong> tạm thời cho tài khoản Google đã xác minh của giáo viên trên đúng tệp bài làm này, giữ nguyên đầy đủ hiệu ứng Slides và định dạng Docs/Sheets. Quyền sẽ tự thu hồi khi hết hạn, khi đăng xuất hoặc thay đổi phân công.
+                            </p>
+                            <div class="d-flex flex-wrap gap-2">
+                                <a href="@Url.Action("OpenOriginalFile", "Practice", new { id = Model.Id })"
+                                   target="_blank"
+                                   rel="noopener"
+                                   class="btn btn-primary fw-semibold">
+                                    Mở tệp gốc (Chỉ xem)
+                                </a>
+                                <a href="@Url.Action("ReviewFile", "Practice", new { id = Model.Id })"
+                                   target="_blank"
+                                   rel="noopener"
+                                   class="btn btn-outline-secondary">
+                                    Xem bản PDF (dự phòng)
+                                </a>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="card border-0 shadow-sm overflow-hidden" style="height: calc(100vh - 165px);">
+                            <iframe src="@Url.Action("ReviewFile", "Practice", new { id = Model.Id })"
+                                    title="Bản xem trước bài thực hành"
+                                    style="width: 100%; height: 100%; border: 0;"
+                                    allowfullscreen>
+                            </iframe>
+                        </div>
+                    }
                 }
             </div>
 

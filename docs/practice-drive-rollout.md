@@ -3,10 +3,14 @@
 New Docs and Sheets live in the private My Drive root of a dedicated Google
 Workspace account. ITExam grants writer access only to the student's verified
 linked Google account. The writer cannot change sharing; on pause, submission,
-grading, or class lock, ITExam changes that same grant to reader. Staff do not
-receive persistent Drive grants: the school-, subject- and class-authorized
-ITExam review page streams a PDF from Drive. Students can review their own
-submissions there as well. To edit, sign in to ITExam with the linked Google
+grading, or class lock, ITExam changes that same grant to reader. Staff do not receive persistent Drive grants: for Docs, Sheets and Slides, the
+school-, subject- and class-authorized teacher with a verified linked Google
+account receives a scoped, temporary view-only (`reader`) grant on a single
+submitted, confirmed-locked, on-time artifact, which is revoked on expiry,
+sign-out, deactivation, deletion, transfer or reassignment. Automatic PDF
+capture is disabled by default (`GoogleDrive:AutoCapturePracticePdf = false`),
+while its implementation and access to historical PDF snapshots are retained.
+Students can review their own submissions in ITExam as well. To edit, sign in to ITExam with the linked Google
 account, then open a new Google tab if the embedded editor is blocked. With
 multiple linked accounts, new files use the current Google sign-in. To resume
 an existing file, use the account it was shared with; contact an operator if

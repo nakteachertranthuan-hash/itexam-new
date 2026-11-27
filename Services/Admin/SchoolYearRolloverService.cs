@@ -10,6 +10,7 @@ using itexam_v2.Data;
 using itexam_v2.Models.Admin;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.Auth;
+using itexam_v2.Services.Practices;
 
 namespace itexam_v2.Services.Admin
 {
@@ -60,10 +61,12 @@ namespace itexam_v2.Services.Admin
     public class SchoolYearRolloverService : ISchoolYearRolloverService
     {
         private readonly ItExamDbContext _db;
+        private readonly IPracticeGradingGrantService _gradingGrants;
 
-        public SchoolYearRolloverService(ItExamDbContext db)
+        public SchoolYearRolloverService(ItExamDbContext db, IPracticeGradingGrantService gradingGrants = null)
         {
             _db = db;
+            _gradingGrants = gradingGrants ?? new PracticeGradingGrantService(_db);
         }
 
         private async Task<(School school, string error)> ResolveTargetSchoolAsync(
@@ -598,6 +601,10 @@ namespace itexam_v2.Services.Admin
                     }
 
                     tx.Commit();
+
+                    await _gradingGrants.RevokeForStudentsAsync(
+                        validRows.Where(r => r.StudentId.HasValue).Select(r => r.StudentId.Value),
+                        "school_year_rollover");
 
                     preview.BatchId = batchId;
                     preview.AppliedRows = validRows.Count;

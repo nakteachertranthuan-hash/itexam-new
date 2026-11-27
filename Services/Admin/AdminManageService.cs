@@ -13,6 +13,7 @@ using itexam_v2.Data;
 using itexam_v2.Helpers.Security;
 using itexam_v2.Models.Admin;
 using itexam_v2.Models.Entities;
+using itexam_v2.Services.Practices;
 
 namespace itexam_v2.Services.Admin
 {
@@ -46,10 +47,12 @@ namespace itexam_v2.Services.Admin
     public class AdminManageService : IAdminManageService
     {
         private readonly ItExamDbContext _db;
+        private readonly IPracticeGradingGrantService _gradingGrants;
 
-        public AdminManageService(ItExamDbContext db)
+        public AdminManageService(ItExamDbContext db, IPracticeGradingGrantService gradingGrants = null)
         {
             _db = db ?? throw new ArgumentNullException(nameof(db));
+            _gradingGrants = gradingGrants ?? new PracticeGradingGrantService(_db);
         }
 
         /// <summary>
@@ -254,6 +257,11 @@ namespace itexam_v2.Services.Admin
             school.IsActive = !school.IsActive;
             await _db.SaveChangesAsync();
 
+            if (!school.IsActive)
+            {
+                await _gradingGrants.RevokeForSchoolAsync(schoolId, "school_deactivated");
+            }
+
             string msg = school.IsActive
                 ? $"Đã mở hoạt động trường {school.SchoolName}."
                 : $"Đã tạm khóa trường {school.SchoolName}.";
@@ -438,6 +446,11 @@ namespace itexam_v2.Services.Admin
             cls.IsActive = IsActiveAfterToggle(cls.IsActive, lockOnly);
             await _db.SaveChangesAsync();
 
+            if (!cls.IsActive)
+            {
+                await _gradingGrants.RevokeForClassAsync(classId, "class_deactivated");
+            }
+
             string msg = cls.IsActive
                 ? $"Đã mở lại lớp {cls.ClassName}."
                 : $"Đã khóa lớp {cls.ClassName}.";
@@ -467,12 +480,14 @@ namespace itexam_v2.Services.Admin
                 {
                     await _db.SaveChangesAsync();
                     transaction.Commit();
-                    return model_Result<bool>.Success(true, $"Đã xóa vĩnh viễn lớp {cls.ClassName}.");
                 }
                 catch (DbUpdateException)
                 {
                     return model_Result<bool>.Fail("Không thể xóa lớp. Vui lòng tải lại danh sách và thử lại.");
                 }
+
+                await _gradingGrants.RevokeForClassAsync(classId, "class_deleted");
+                return model_Result<bool>.Success(true, $"Đã xóa vĩnh viễn lớp {cls.ClassName}.");
             }
         }
 
@@ -639,9 +654,14 @@ namespace itexam_v2.Services.Admin
                     return model_Result<int>.Fail(editEmailError);
                 }
 
+                UserRole previousRole = user.Role;
+                int? previousSchoolId = user.SchoolId;
+                int? previousSubjectId = user.SubjectId;
                 bool roleChanged = user.Role != model.Role;
                 int? previousClassId = user.ClassId;
                 bool classChanged = user.ClassId != validClassId;
+                bool schoolChanged = previousSchoolId != targetSchoolId;
+                bool subjectChanged = previousSubjectId != validSubjectId;
                 user.Username = username;
                 user.FullName = fullName;
                 if (email != null) user.Email = email;
@@ -657,7 +677,7 @@ namespace itexam_v2.Services.Admin
                     user.ActivationCodeHash = null;
                     user.SecurityStamp = Guid.NewGuid().ToString("N");
                 }
-                else if (roleChanged || classChanged)
+                else if (roleChanged || classChanged || schoolChanged || subjectChanged)
                 {
                     user.SecurityStamp = Guid.NewGuid().ToString("N");
                 }
@@ -672,6 +692,19 @@ namespace itexam_v2.Services.Admin
                 }
 
                 await _db.SaveChangesAsync();
+
+                if ((previousRole == UserRole.Teacher || user.Role == UserRole.Teacher) &&
+                    (roleChanged || schoolChanged || subjectChanged))
+                {
+                    await _gradingGrants.RevokeForTeacherAsync(user.Id, "teacher_scope_changed");
+                }
+
+                if ((previousRole == UserRole.Student || user.Role == UserRole.Student) &&
+                    (roleChanged || schoolChanged || classChanged))
+                {
+                    await _gradingGrants.RevokeForStudentAsync(user.Id, "student_scope_changed");
+                }
+
                 return model_Result<int>.Success(user.Id, "Cập nhật tài khoản thành công!");
             }
 
@@ -791,6 +824,18 @@ namespace itexam_v2.Services.Admin
             user.UpdatedAt = DateTime.Now;
             await _db.SaveChangesAsync();
 
+            if (!user.IsActive)
+            {
+                if (user.Role == UserRole.Teacher)
+                {
+                    await _gradingGrants.RevokeForTeacherAsync(user.Id, "teacher_deactivated");
+                }
+                else if (user.Role == UserRole.Student)
+                {
+                    await _gradingGrants.RevokeForStudentAsync(user.Id, "student_deactivated");
+                }
+            }
+
             string msg = user.IsActive
                 ? $"Đã mở khóa tài khoản {user.Username}."
                 : $"Đã khóa tài khoản {user.Username}.";
@@ -854,6 +899,16 @@ namespace itexam_v2.Services.Admin
                 {
                     await CleanupDeletedUserAvatarAsync(deletedAvatarKey, () => R2UploadService.Instance);
                 }
+
+                if (user.Role == UserRole.Teacher)
+                {
+                    await _gradingGrants.RevokeForTeacherAsync(user.Id, "teacher_deleted");
+                }
+                else if (user.Role == UserRole.Student)
+                {
+                    await _gradingGrants.RevokeForStudentAsync(user.Id, "student_deleted");
+                }
+
                 return model_Result<bool>.Success(true, $"Đã xóa vĩnh viễn tài khoản {user.Username}.");
             }
         }
@@ -1055,6 +1110,7 @@ namespace itexam_v2.Services.Admin
             }
 
             await _db.SaveChangesAsync();
+            await _gradingGrants.RevokeForTeacherAsync(model.TeacherId, "teacher_reassigned");
             return model_Result<int>.Success(validClassIds.Count, $"Đã lưu phân công {validClassIds.Count} lớp cho giáo viên {teacher.FullName}.");
         }
 

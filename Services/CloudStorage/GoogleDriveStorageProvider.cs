@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Configuration;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -19,6 +20,7 @@ using Google.Apis.Upload;
 using itexam_v2.Common.Enums;
 using itexam_v2.Models.Cloud;
 using itexam_v2.Models.Entities;
+using itexam_v2.Services.Exams;
 using Newtonsoft.Json;
 
 namespace itexam_v2.Services.CloudStorage
@@ -591,14 +593,21 @@ namespace itexam_v2.Services.CloudStorage
 
             var id = permissionId.Substring(StudentPractice.PrivatePermissionPrefix.Length);
             var permissions = await ListPracticePermissionsAsync(drive, cloudFileId);
+            var owners = permissions.Where(p => p.Role == "owner").ToList();
             var grants = permissions.Where(p => p.Role != "owner").ToList();
-            if (permissions.Count != 2 || !IsOwnerOnly(permissions.Where(p => p.Role == "owner").ToList()) ||
-                grants.Count != 1 || grants[0].Id != id || grants[0].Type != "user")
+            var studentGrant = grants.FirstOrDefault(p => p.Id == id && p.Type == "user");
+            bool otherGrantsAreTeacherReadersOnly = grants
+                .Where(p => p.Id != id)
+                .All(p => p.Type == "user" && string.Equals(p.Role, "reader", StringComparison.OrdinalIgnoreCase));
+            bool validGrants = editable
+                ? permissions.Count == 2 && grants.Count == 1 && studentGrant != null
+                : studentGrant != null && otherGrantsAreTeacherReadersOnly;
+            if (!IsOwnerOnly(owners) || !validGrants)
             {
                 throw new InvalidOperationException("Quyền truy cập tệp thực hành không khớp với tài khoản Google của học sinh.");
             }
 
-            if (editable && !string.Equals(grants[0].EmailAddress, studentEmail, StringComparison.OrdinalIgnoreCase))
+            if (editable && !string.Equals(studentGrant.EmailAddress, studentEmail, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidOperationException("Hãy đăng nhập ITExam bằng tài khoản Google đã dùng để tạo bài thực hành này.");
             }
@@ -615,6 +624,131 @@ namespace itexam_v2.Services.CloudStorage
 
             await drive.Permissions.Update(new Permission { Role = editable ? "writer" : "reader" },
                 cloudFileId, id).ExecuteAsync();
+        }
+
+        public async Task<string> GrantPracticeViewerAsync(string cloudFileId, string studentPermissionId,
+            string teacherEmail, DateTime? cutoffLocal = null, DateTime? expiresAtUtc = null)
+        {
+            if (string.IsNullOrWhiteSpace(cloudFileId) ||
+                string.IsNullOrEmpty(studentPermissionId) ||
+                !studentPermissionId.StartsWith(StudentPractice.PrivatePermissionPrefix, StringComparison.Ordinal) ||
+                studentPermissionId.Length <= StudentPractice.PrivatePermissionPrefix.Length)
+            {
+                throw new InvalidOperationException("Tệp thực hành chưa được chuyển sang chế độ riêng tư.");
+            }
+
+            var trimmedTeacherEmail = (teacherEmail ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(trimmedTeacherEmail))
+            {
+                throw new InvalidOperationException("Giáo viên chưa xác minh tài khoản Google để xem bài làm.");
+            }
+
+            var drive = _getPracticeDrive();
+            var get = drive.Files.Get(cloudFileId);
+            get.Fields = "id,ownedByMe,writersCanShare,driveId,modifiedTime";
+            var file = await get.ExecuteAsync();
+            if (!IsPrivatePracticeFile(file))
+            {
+                throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp thực hành.");
+            }
+
+            if (cutoffLocal.HasValue)
+            {
+                string lateEdit = ExamPracticeRules.LateEditError(
+                    file.ModifiedTimeDateTimeOffset?.UtcDateTime, cutoffLocal.Value);
+                if (!string.IsNullOrWhiteSpace(lateEdit))
+                {
+                    throw new InvalidOperationException(lateEdit);
+                }
+            }
+
+            var studentId = studentPermissionId.Substring(StudentPractice.PrivatePermissionPrefix.Length);
+            var permissions = await ListPracticePermissionsAsync(drive, cloudFileId);
+            var owners = permissions.Where(p => p.Role == "owner").ToList();
+            var grants = permissions.Where(p => p.Role != "owner").ToList();
+            var studentGrant = grants.FirstOrDefault(p => p.Id == studentId && p.Type == "user");
+            if (!IsOwnerOnly(owners) || studentGrant == null)
+            {
+                throw new InvalidOperationException("Quyền truy cập tệp thực hành không khớp với tài khoản Google của học sinh.");
+            }
+
+            if (!string.Equals(studentGrant.Role, "reader", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Tệp thực hành chưa được khóa quyền chỉnh sửa của học sinh.");
+            }
+
+            bool allOtherGrantsAreUserReaders = grants
+                .Where(p => p.Id != studentId)
+                .All(p => p.Type == "user" && string.Equals(p.Role, "reader", StringComparison.OrdinalIgnoreCase));
+            if (!allOtherGrantsAreUserReaders)
+            {
+                throw new InvalidOperationException("Tệp thực hành có quyền chia sẻ không hợp lệ ngoài phạm vi chấm bài.");
+            }
+
+            if (string.Equals(studentGrant.EmailAddress, trimmedTeacherEmail, StringComparison.OrdinalIgnoreCase))
+            {
+                return string.Empty;
+            }
+
+            DateTimeOffset? expirationOffset = expiresAtUtc.HasValue
+                ? new DateTimeOffset(DateTime.SpecifyKind(expiresAtUtc.Value, DateTimeKind.Utc))
+                : (DateTimeOffset?)null;
+
+            var existingTeacherGrant = grants.FirstOrDefault(p =>
+                p.Id != studentId &&
+                p.Type == "user" &&
+                string.Equals(p.Role, "reader", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(p.EmailAddress, trimmedTeacherEmail, StringComparison.OrdinalIgnoreCase));
+            if (existingTeacherGrant != null && !string.IsNullOrWhiteSpace(existingTeacherGrant.Id))
+            {
+                if (expirationOffset.HasValue)
+                {
+                    var update = drive.Permissions.Update(new Permission
+                    {
+                        Role = "reader",
+                        ExpirationTimeDateTimeOffset = expirationOffset
+                    }, cloudFileId, existingTeacherGrant.Id);
+                    update.Fields = "id";
+                    await update.ExecuteAsync();
+                }
+
+                return existingTeacherGrant.Id;
+            }
+
+            var create = drive.Permissions.Create(new Permission
+            {
+                Type = "user",
+                Role = "reader",
+                EmailAddress = trimmedTeacherEmail,
+                ExpirationTimeDateTimeOffset = expirationOffset
+            }, cloudFileId);
+            create.SendNotificationEmail = false;
+            create.Fields = "id";
+            var created = await create.ExecuteAsync();
+            if (created == null || string.IsNullOrWhiteSpace(created.Id))
+            {
+                throw new InvalidOperationException("Không thể cấp quyền chỉ xem tệp Google Drive cho giáo viên.");
+            }
+
+            return created.Id;
+        }
+
+        public async Task RevokePracticeViewerAsync(string cloudFileId, string drivePermissionId)
+        {
+            if (string.IsNullOrWhiteSpace(cloudFileId) || string.IsNullOrWhiteSpace(drivePermissionId))
+            {
+                return;
+            }
+
+            var drive = _getPracticeDrive();
+            try
+            {
+                await drive.Permissions.Delete(cloudFileId, drivePermissionId).ExecuteAsync();
+            }
+            catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == HttpStatusCode.NotFound)
+            {
+                // Quyền hoặc tệp đã bị gỡ trên Google Drive trước đó.
+            }
         }
 
         public async Task<CloudFileMetadata> UpdateFileContentAsync(

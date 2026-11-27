@@ -222,12 +222,13 @@ namespace itexam_v2.Services.Exams
                 .ToListAsync();
             foreach (var artifact in pending)
             {
-                await CaptureArtifactAsync(_storage, artifact, cutoff);
+                await CaptureArtifactAsync(_storage, artifact, cutoff, PracticeStorageSettings.AutoCapturePracticePdf);
                 await _db.SaveChangesAsync();
             }
         }
 
-        internal static async Task CaptureArtifactAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact, DateTime cutoff)
+        internal static async Task CaptureArtifactAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact, DateTime cutoff,
+            bool capturePdfSnapshot = false)
         {
             try
             {
@@ -235,13 +236,16 @@ namespace itexam_v2.Services.Exams
                 // Đọc thời điểm sửa cuối sau khi đã khóa quyền sửa, nên mọi lần sửa muộn (kể cả trước một lần thu lại) đều bị phát hiện.
                 string lateEdit = ExamPracticeRules.LateEditError(
                     await storage.GetPracticeFileModifiedUtcAsync(artifact.CloudFileId), cutoff);
-                using (var pdf = await storage.ExportPracticePdfAsync(artifact.CloudFileId, usesPrivateStorage: true))
-                using (var buffer = new MemoryStream())
+                if (capturePdfSnapshot)
                 {
-                    await pdf.CopyToAsync(buffer);
-                    artifact.Content = buffer.ToArray();
+                    using (var pdf = await storage.ExportPracticePdfAsync(artifact.CloudFileId, usesPrivateStorage: true))
+                    using (var buffer = new MemoryStream())
+                    {
+                        await pdf.CopyToAsync(buffer);
+                        artifact.Content = buffer.ToArray();
+                    }
+                    artifact.ContentType = "application/pdf";
                 }
-                artifact.ContentType = "application/pdf";
                 artifact.CapturedAt = DateTime.Now;
                 artifact.CaptureError = lateEdit;
             }

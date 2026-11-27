@@ -25,6 +25,7 @@ namespace itexam_v2.Controllers
         private readonly ISessionHelper _sessionHelper;
         private readonly IAuthVerificationService _authVerificationService;
         private readonly IPracticeWorkspaceService _practiceService;
+        private readonly IPracticeGradingGrantService _gradingGrantService;
 
         public PracticeController()
         {
@@ -33,6 +34,7 @@ namespace itexam_v2.Controllers
             _authVerificationService = new AuthVerificationService(_db, _sessionHelper);
             var cloudProvider = new GoogleDriveStorageProvider();
             _practiceService = new PracticeWorkspaceService(_db, cloudProvider);
+            _gradingGrantService = new PracticeGradingGrantService(_db, cloudProvider);
         }
 
         [HttpGet]
@@ -180,6 +182,25 @@ namespace itexam_v2.Controllers
             {
                 return new HttpStatusCodeResult(502, "Unable to preview this practice file.");
             }
+        }
+
+        /// <summary>
+        /// Cấp quyền chỉ xem tạm thời trên tệp Google Drive gốc đã khóa cho đúng giáo viên phụ trách để chấm bài thực hành.
+        /// </summary>
+        [HttpGet]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public async Task<ActionResult> OpenOriginalFile(int id)
+        {
+            Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            Response.Cache.SetNoStore();
+            var result = await _gradingGrantService.GrantStudentPracticeAccessAsync(id, _sessionHelper.GetCurrentSession());
+            if (!result.IsSuccess)
+            {
+                TempData["ErrorMessage"] = result.Message;
+                return RedirectToAction("Review", new { id });
+            }
+
+            return Redirect(result.Data.ViewUrl);
         }
 
         private string ResolveSafeBackUrl(UserSessionModel currentUser, string returnUrl)

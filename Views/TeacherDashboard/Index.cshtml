@@ -412,6 +412,7 @@
     <script>
     (function ($) {
         const examResultDetailBaseUrl = '@Url.Action("Result", "Exam")';
+        const examOriginalPracticeBaseUrl = '@Url.Action("OpenOriginalPractice", "Exam")';
         const examPdfBaseUrl = '@Url.Action("PracticeArtifact", "Exam")';
         const practiceReviewBaseUrl = '@Url.Action("Review", "Practice")';
         const currentDashboardUrl = '@Url.Action("Index", "TeacherDashboard")';
@@ -814,21 +815,34 @@
                         .attr('target', '_blank')
                         .text('Chi tiết');
                     (item.PdfLinks || []).forEach(function (link) {
+                        const fileLabel = item.PdfLinks.length === 1 ? 'tệp gốc' : 'câu ' + link.DisplayOrder;
                         const pdfLabel = item.PdfLinks.length === 1 ? 'PDF' : 'PDF câu ' + link.DisplayOrder;
                         if (!link.Available) {
                             $tdAction.append($('<span class="badge bg-light text-secondary border me-1"></span>')
-                                .attr('title', 'Câu ' + link.DisplayOrder + ': chưa có bản chụp PDF đúng giờ, xem lý do trong Chi tiết')
-                                .text('Chưa có ' + pdfLabel));
+                                .attr('title', 'Câu ' + link.DisplayOrder + ': chưa xác minh khóa đúng giờ, xem lý do trong Chi tiết')
+                                .text('Chưa xác minh ' + fileLabel));
                             return;
                         }
-                        const pdfHref = examPdfBaseUrl + '?attemptId=' + encodeURIComponent(item.AttemptId) +
-                            '&questionId=' + encodeURIComponent(link.QuestionId);
-                        $tdAction.append($('<a class="btn btn-sm btn-outline-danger rounded-pill px-3 me-1"></a>')
-                            .attr('href', pdfHref)
-                            .attr('target', '_blank')
-                            .attr('rel', 'noopener')
-                            .attr('title', 'Bản chụp PDF bài làm câu ' + link.DisplayOrder)
-                            .text('Xem ' + pdfLabel));
+                        if (link.HasOriginalDrive) {
+                            const origHref = examOriginalPracticeBaseUrl + '?attemptId=' + encodeURIComponent(item.AttemptId) +
+                                '&questionId=' + encodeURIComponent(link.QuestionId);
+                            $tdAction.append($('<a class="btn btn-sm btn-outline-primary rounded-pill px-3 me-1"></a>')
+                                .attr('href', origHref)
+                                .attr('target', '_blank')
+                                .attr('rel', 'noopener')
+                                .attr('title', 'Mở tệp Google gốc đã khóa (Chỉ xem) cho câu ' + link.DisplayOrder)
+                                .text('Mở ' + fileLabel));
+                        }
+                        if (link.HasPdfSnapshot) {
+                            const pdfHref = examPdfBaseUrl + '?attemptId=' + encodeURIComponent(item.AttemptId) +
+                                '&questionId=' + encodeURIComponent(link.QuestionId);
+                            $tdAction.append($('<a class="btn btn-sm btn-outline-danger rounded-pill px-3 me-1"></a>')
+                                .attr('href', pdfHref)
+                                .attr('target', '_blank')
+                                .attr('rel', 'noopener')
+                                .attr('title', 'Bản chụp PDF lịch sử bài làm câu ' + link.DisplayOrder)
+                                .text('Xem ' + pdfLabel));
+                        }
                     });
                     $tdAction.append($btnDetail);
                 } else {

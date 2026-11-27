@@ -51,5 +51,29 @@ namespace itexam_v2.Tests
 
             Assert.That(links, Is.Empty);
         }
+
+        [Test]
+        public void Build_DistinguishesOriginalDriveAndHistoricalPdfSnapshots()
+        {
+            var answers = new[] { (9, 1, 201), (9, 2, 202), (9, 3, 203), (9, 4, 204) };
+            var artifacts = new[]
+            {
+                (9, 201, true, true, false),   // New locked private Drive file without PDF
+                (9, 202, true, false, true),   // Historical PDF snapshot without private Drive file
+                (9, 203, true, true, true),    // Both private Drive file and PDF snapshot
+                (9, 204, false, false, false)  // Unverified/pending
+            };
+
+            var links = ExamPdfLinks.Build(answers, artifacts)[9];
+
+            Assert.That(links.Select(l => (l.QuestionId, l.DisplayOrder, l.Available, l.HasOriginalDrive, l.HasPdfSnapshot)),
+                Is.EqualTo(new[]
+                {
+                    (201, 1, true, true, false),
+                    (202, 2, true, false, true),
+                    (203, 3, true, true, true),
+                    (204, 4, false, false, false)
+                }));
+        }
     }
 }

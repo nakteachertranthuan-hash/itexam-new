@@ -236,7 +236,31 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public async Task ExamCaptureLocksTheStudentBeforeReadingAndExportingTheFile()
+        public async Task ExamCaptureLocksAndVerifiesWithoutExportingPdfByDefault()
+        {
+            DateTime cutoff = DateTime.Now;
+            var http = new FakeDriveHandler();
+            ExpectRoleUpdate(http, "reader");
+            http.Expect("GET", "/files/workspace", ModifiedFile(cutoff.AddMinutes(-1)), query: "fields=id%2CmodifiedTime");
+            var artifact = ExamArtifact();
+
+            using (var drive = NewDrive(http))
+                await ExamPracticeService.CaptureArtifactAsync(new GoogleDriveStorageProvider(() => drive), artifact, cutoff);
+
+            http.AssertDone();
+            Assert.That(artifact.CaptureError, Is.Null);
+            Assert.That(artifact.CapturedAt, Is.Not.Null);
+            Assert.That(artifact.Content, Is.Null);
+            var summary = ExamWorkflowService.ArtifactSummary.Compile()(artifact);
+            Assert.That(summary.HasPrivateDriveFile, Is.True);
+            Assert.That(summary.HasPdfSnapshot, Is.False);
+            Assert.That(summary.IsVerifiedOnTime, Is.True);
+            Assert.That(summary.BlocksGrading, Is.False);
+            Assert.That(ExamPracticeRules.ValidatePracticeGrade(PracticeAnswer(), summary, 2m), Is.Null);
+        }
+
+        [Test]
+        public async Task ExamCaptureRetainsPdfExportWhenExplicitlyEnabled()
         {
             DateTime cutoff = DateTime.Now;
             var http = new FakeDriveHandler();
@@ -246,13 +270,15 @@ namespace itexam_v2.Tests
             var artifact = ExamArtifact();
 
             using (var drive = NewDrive(http))
-                await ExamPracticeService.CaptureArtifactAsync(new GoogleDriveStorageProvider(() => drive), artifact, cutoff);
+                await ExamPracticeService.CaptureArtifactAsync(new GoogleDriveStorageProvider(() => drive), artifact, cutoff,
+                    capturePdfSnapshot: true);
 
             http.AssertDone();
             Assert.That(artifact.CaptureError, Is.Null);
             Assert.That(artifact.CapturedAt, Is.Not.Null);
             Assert.That(System.Text.Encoding.ASCII.GetString(artifact.Content), Is.EqualTo("%PDF-exam"));
             var summary = ExamWorkflowService.ArtifactSummary.Compile()(artifact);
+            Assert.That(summary.HasPdfSnapshot, Is.True);
             Assert.That(summary.BlocksGrading, Is.False);
             Assert.That(ExamPracticeRules.ValidatePracticeGrade(PracticeAnswer(), summary, 2m), Is.Null);
         }
@@ -286,7 +312,6 @@ namespace itexam_v2.Tests
             var http = new FakeDriveHandler();
             ExpectRoleUpdate(http, "reader");
             http.Expect("GET", "/files/workspace", ModifiedFile(cutoff.AddMinutes(5)), query: "fields=id%2CmodifiedTime");
-            http.Expect("GET", "/files/workspace/export", "%PDF-late", query: "mimeType=application%2Fpdf");
             var artifact = ExamArtifact();
 
             using (var drive = NewDrive(http))
@@ -297,6 +322,274 @@ namespace itexam_v2.Tests
             var summary = ExamWorkflowService.ArtifactSummary.Compile()(artifact);
             Assert.That(ExamPracticeRules.ValidatePracticeGrade(PracticeAnswer(), summary, 0m),
                 Is.EqualTo(ExamPracticeRules.NoVerifiedCopyMessage));
+        }
+
+        [Test]
+        public async Task GrantPracticeViewerGrantsReaderOnlyForLockedOnTimeDocsSheetsAndSlides()
+        {
+            const string teacherEmail = "teacher@school.edu.vn";
+            DateTime cutoff = DateTime.Now;
+            DateTime expiresAtUtc = DateTime.UtcNow.AddHours(2);
+            var cases = new[]
+            {
+                (WorkspaceAppType.GoogleDocs, "https://docs.google.com/document/d/workspace/view"),
+                (WorkspaceAppType.GoogleSheets, "https://docs.google.com/spreadsheets/d/workspace/view"),
+                (WorkspaceAppType.GoogleSlides, "https://docs.google.com/presentation/d/workspace/view")
+            };
+
+            foreach (var (appType, expectedUrl) in cases)
+            {
+                var http = new FakeDriveHandler();
+                http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", cutoff.AddMinutes(-1)));
+                http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student.Replace("writer", "reader")));
+                http.Expect("POST", "/files/workspace/permissions", @"{""id"":""teacher-perm""}",
+                    query: "sendNotificationEmail=false&fields=id",
+                    verifyBody: body =>
+                    {
+                        Assert.That(body, Does.Contain(@"""type"":""user"""));
+                        Assert.That(body, Does.Contain(@"""role"":""reader"""));
+                        Assert.That(body, Does.Contain(teacherEmail));
+                        Assert.That(body, Does.Contain(@"""expirationTime"":"));
+                        Assert.That(body, Does.Not.Contain("writer"));
+                    });
+
+                using (var drive = NewDrive(http))
+                {
+                    var provider = new GoogleDriveStorageProvider(() => drive);
+                    string permId = await provider.GrantPracticeViewerAsync("workspace", "u:student", teacherEmail, cutoff, expiresAtUtc);
+                    Assert.That(permId, Is.EqualTo("teacher-perm"));
+                    http.AssertDone();
+                }
+
+                Assert.That(PracticeGradingGrantService.BuildViewOnlyUrl(appType, "workspace"), Is.EqualTo(expectedUrl));
+            }
+        }
+
+        [Test]
+        public void GrantPracticeViewerRefusesUnlockedStudentFile()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", DateTime.Now.AddMinutes(-1)));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student));
+
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                var ex = Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    provider.GrantPracticeViewerAsync("workspace", "u:student", "teacher@school.edu.vn", DateTime.Now));
+                Assert.That(ex.Message, Does.Contain("chưa được khóa"));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public void GrantPracticeViewerRefusesLateModifiedFile()
+        {
+            DateTime cutoff = DateTime.Now.AddMinutes(-10);
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", cutoff.AddMinutes(5)));
+
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                var ex = Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    provider.GrantPracticeViewerAsync("workspace", "u:student", "teacher@school.edu.vn", cutoff));
+                Assert.That(ex.Message, Does.StartWith("Tệp bị sửa lúc"));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public void GrantPracticeViewerRefusesPubliclySharedOrUnownedFile()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", DateTime.Now.AddMinutes(-1)));
+            http.Expect("GET", "/files/workspace/permissions",
+                Permissions(Owner, Student.Replace("writer", "reader"), @"{""id"":""pub"",""type"":""anyone"",""role"":""reader""}"));
+
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    provider.GrantPracticeViewerAsync("workspace", "u:student", "teacher@school.edu.vn", DateTime.Now));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public async Task GrantPracticeViewerReusesExistingTeacherReaderPermission()
+        {
+            const string teacherEmail = "teacher@school.edu.vn";
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", DateTime.Now.AddMinutes(-1)));
+            http.Expect("GET", "/files/workspace/permissions",
+                Permissions(Owner, Student.Replace("writer", "reader"),
+                    @"{""id"":""existing-teacher"",""type"":""user"",""role"":""reader"",""emailAddress"":""" + teacherEmail + @"""}"));
+
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                string permId = await provider.GrantPracticeViewerAsync("workspace", "u:student", teacherEmail, DateTime.Now);
+                Assert.That(permId, Is.EqualTo("existing-teacher"));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public async Task RevokePracticeViewerDeletesPermissionAndIgnoresNotFound()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("DELETE", "/files/workspace/permissions/teacher-perm", "");
+            http.Expect("DELETE", "/files/workspace/permissions/gone-perm", @"{""error"":{""code"":404,""message"":""Not Found""}}",
+                status: HttpStatusCode.NotFound);
+
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                await provider.RevokePracticeViewerAsync("workspace", "teacher-perm");
+                await provider.RevokePracticeViewerAsync("workspace", "gone-perm");
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public async Task RevokeGrantsKeepsPendingOnFailureAndCompletesOnRetry()
+        {
+            var grant = new PracticeGradingGrant
+            {
+                TeacherUserId = 10,
+                TeacherGoogleEmail = "teacher@school.edu.vn",
+                CloudFileId = "workspace",
+                DrivePermissionId = "teacher-perm",
+                GrantedAtUtc = DateTime.UtcNow.AddMinutes(-5),
+                ExpiresAtUtc = DateTime.UtcNow.AddMinutes(55)
+            };
+            var list = new List<PracticeGradingGrant> { grant };
+
+            var failHttp = new FakeDriveHandler();
+            failHttp.Expect("DELETE", "/files/workspace/permissions/teacher-perm",
+                @"{""error"":{""code"":403,""message"":""Forbidden""}}",
+                status: HttpStatusCode.Forbidden);
+            using (var drive = NewDrive(failHttp))
+            {
+                int revoked = await PracticeGradingGrantService.RevokeGrantsAsync(
+                    new GoogleDriveStorageProvider(() => drive), list, "teacher_reassigned", DateTime.UtcNow);
+                Assert.That(revoked, Is.EqualTo(0));
+                Assert.That(grant.RevocationRequestedAtUtc, Is.Not.Null);
+                Assert.That(grant.RevokedAtUtc, Is.Null);
+                Assert.That(grant.RevocationReason, Is.EqualTo("teacher_reassigned"));
+                failHttp.AssertDone();
+            }
+
+            var retryHttp = new FakeDriveHandler();
+            retryHttp.Expect("DELETE", "/files/workspace/permissions/teacher-perm", "");
+            using (var drive = NewDrive(retryHttp))
+            {
+                int revoked = await PracticeGradingGrantService.RevokeGrantsAsync(
+                    new GoogleDriveStorageProvider(() => drive), list, "expired", DateTime.UtcNow);
+                Assert.That(revoked, Is.EqualTo(1));
+                Assert.That(grant.RevokedAtUtc, Is.Not.Null);
+                Assert.That(grant.RevocationReason, Is.EqualTo("teacher_reassigned"));
+                retryHttp.AssertDone();
+            }
+        }
+
+        [Test]
+        public void ReopenStudentFileRefusesWhenTeacherReaderGrantExists()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", PrivateFile("workspace"));
+            http.Expect("GET", "/files/workspace/permissions",
+                Permissions(Owner, Student.Replace("writer", "reader"),
+                    @"{""id"":""teacher-perm"",""type"":""user"",""role"":""reader"",""emailAddress"":""teacher@school.edu.vn""}"));
+
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    provider.SetPracticeFileEditableAsync("workspace", "u:student", true, StudentEmail));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public void HistoricalPdfSnapshotRemainsVerifiedWithoutPrivateDrivePermission()
+        {
+            var historical = new ExamPracticeArtifact
+            {
+                AttemptId = 5,
+                QuestionId = 9,
+                SchoolId = 1,
+                StudentId = 3,
+                AppType = WorkspaceAppType.GoogleSlides,
+                CloudFileId = "legacy-file",
+                PermissionId = null,
+                Content = new byte[] { 1, 2, 3 },
+                ContentType = "application/pdf",
+                CapturedAt = DateTime.Now
+            };
+
+            var summary = ExamWorkflowService.ArtifactSummary.Compile()(historical);
+            Assert.That(summary.HasDriveFile, Is.True);
+            Assert.That(summary.HasPrivateDriveFile, Is.False);
+            Assert.That(summary.OriginalViewUrl, Is.Null);
+            Assert.That(summary.HasPdfSnapshot, Is.True);
+            Assert.That(summary.IsVerifiedOnTime, Is.True);
+            Assert.That(summary.BlocksGrading, Is.False);
+            Assert.That(PracticeStorageSettings.ParseBool(null), Is.False);
+            Assert.That(PracticeStorageSettings.ParseBool("true"), Is.True);
+            Assert.That(PracticeStorageSettings.ParseGradingGrantMinutes(null), Is.EqualTo(120));
+            Assert.That(PracticeStorageSettings.ParseGradingGrantMinutes("2"), Is.EqualTo(120));
+            Assert.That(PracticeStorageSettings.ParseGradingGrantMinutes("999"), Is.EqualTo(120));
+            Assert.That(PracticeStorageSettings.ParseGradingGrantMinutes("45"), Is.EqualTo(45));
+        }
+
+        [Test]
+        public void PracticeGradingGrantGuardsRequireSubmittedLockedPrivateArtifactAndTeacherRole()
+        {
+            Assert.That(PracticeGradingGrantService.IsPrivatePermission("u:student"), Is.True);
+            Assert.That(PracticeGradingGrantService.IsPrivatePermission("u:"), Is.False);
+            Assert.That(PracticeGradingGrantService.IsPrivatePermission("legacy"), Is.False);
+            Assert.That(PracticeGradingGrantService.IsPrivatePermission(null), Is.False);
+
+            Assert.That(PracticeGradingGrantService.IsSubmittedAndLockedPractice(new StudentPractice
+            {
+                Status = PracticeStatus.Submitted,
+                AccessMode = WorkspaceAccessMode.AnyoneViewOnly,
+                ClosedOrSubmittedAt = DateTime.Now
+            }), Is.True);
+            Assert.That(PracticeGradingGrantService.IsSubmittedAndLockedPractice(new StudentPractice
+            {
+                Status = PracticeStatus.InProgress,
+                AccessMode = WorkspaceAccessMode.AnyoneViewOnly,
+                ClosedOrSubmittedAt = DateTime.Now
+            }), Is.False);
+            Assert.That(PracticeGradingGrantService.IsSubmittedAndLockedPractice(new StudentPractice
+            {
+                Status = PracticeStatus.Submitted,
+                AccessMode = WorkspaceAccessMode.AnyoneCanEdit,
+                ClosedOrSubmittedAt = DateTime.Now
+            }), Is.False);
+            Assert.That(PracticeGradingGrantService.IsSubmittedAndLockedPractice(new StudentPractice
+            {
+                Status = PracticeStatus.Submitted,
+                AccessMode = WorkspaceAccessMode.AnyoneViewOnly,
+                ClosedOrSubmittedAt = null
+            }), Is.False);
+
+            Assert.Throws<NotSupportedException>(() =>
+                PracticeGradingGrantService.BuildViewOnlyUrl(WorkspaceAppType.DrawIO, "file-1"));
+
+            Assert.That(ExamWorkflowService.CanGradePractice(new itexam_v2.Common.Models.UserSessionModel { Role = UserRole.Teacher, SchoolId = 1 }), Is.True);
+            Assert.That(ExamWorkflowService.CanGradePractice(new itexam_v2.Common.Models.UserSessionModel { Role = UserRole.Teacher, SchoolId = null }), Is.False);
+            Assert.That(ExamWorkflowService.CanGradePractice(new itexam_v2.Common.Models.UserSessionModel { Role = UserRole.Admin, SchoolId = 1 }), Is.False);
+            Assert.That(ExamWorkflowService.CanGradePractice(new itexam_v2.Common.Models.UserSessionModel { Role = UserRole.Student, SchoolId = 1 }), Is.False);
+        }
+
+        private static string PrivateModifiedFile(string id, DateTime local)
+        {
+            return @"{""id"":""" + id + @""",""mimeType"":""application/vnd.google-apps.document"",""ownedByMe"":true,""writersCanShare"":false,""modifiedTime"":""" +
+                   local.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture) + @"""}";
         }
 
         private static ExamPracticeArtifact ExamArtifact()
@@ -358,7 +651,8 @@ namespace itexam_v2.Tests
             private readonly Queue<Func<HttpRequestMessage, Task<HttpResponseMessage>>> _requests =
                 new Queue<Func<HttpRequestMessage, Task<HttpResponseMessage>>>();
 
-            internal void Expect(string method, string path, string response, string query = null, Action<string> verifyBody = null)
+            internal void Expect(string method, string path, string response, string query = null, Action<string> verifyBody = null,
+                HttpStatusCode status = HttpStatusCode.OK)
             {
                 _requests.Enqueue(async request =>
                 {
@@ -382,7 +676,7 @@ namespace itexam_v2.Tests
                     }
                     return response == null
                         ? new HttpResponseMessage(HttpStatusCode.NoContent) { Content = new StringContent("") }
-                        : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(response) };
+                        : new HttpResponseMessage(status) { Content = new StringContent(response) };
                 });
             }
 

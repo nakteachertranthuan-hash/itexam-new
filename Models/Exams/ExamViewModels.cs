@@ -216,17 +216,43 @@ namespace itexam_v2.Models.Exams
     {
         public int QuestionId { get; set; }
         public WorkspaceAppType AppType { get; set; }
+        public string CloudFileId { get; set; }
         public bool HasDriveFile { get; set; }
+        public bool HasPrivateDriveFile { get; set; }
         public bool HasContent { get; set; }
         public string ContentType { get; set; }
         public DateTime? CapturedAt { get; set; }
         public string CaptureError { get; set; }
 
+        public bool HasPdfSnapshot => AppType != WorkspaceAppType.DrawIO && HasContent;
+
+        public string OriginalViewUrl
+        {
+            get
+            {
+                if (!HasPrivateDriveFile || string.IsNullOrWhiteSpace(CloudFileId))
+                    return null;
+                switch (AppType)
+                {
+                    case WorkspaceAppType.GoogleDocs:
+                        return "https://docs.google.com/document/d/" + Uri.EscapeDataString(CloudFileId.Trim()) + "/view";
+                    case WorkspaceAppType.GoogleSheets:
+                        return "https://docs.google.com/spreadsheets/d/" + Uri.EscapeDataString(CloudFileId.Trim()) + "/view";
+                    case WorkspaceAppType.GoogleSlides:
+                        return "https://docs.google.com/presentation/d/" + Uri.EscapeDataString(CloudFileId.Trim()) + "/view";
+                    default:
+                        return null;
+                }
+            }
+        }
+
         /// <summary>
-        /// Bản bài làm chứng minh được là đúng giờ: ảnh PNG chỉ nhận trong giờ thi; bản Drive phải thu xong và không bị sửa sau giờ nộp.
+        /// Bản bài làm chứng minh được là đúng giờ: ảnh PNG chỉ nhận trong giờ thi; tệp Drive phải khóa quyền sửa và xác minh không sửa sau giờ nộp (tệp gốc riêng tư hoặc bản PDF lịch sử).
         /// </summary>
-        public bool IsVerifiedOnTime => HasContent && string.IsNullOrWhiteSpace(CaptureError) &&
-            (AppType == WorkspaceAppType.DrawIO || CapturedAt.HasValue);
+        public bool IsVerifiedOnTime => string.IsNullOrWhiteSpace(CaptureError) &&
+            (AppType == WorkspaceAppType.DrawIO
+                ? HasContent
+                : HasDriveFile && CapturedAt.HasValue && (HasPrivateDriveFile || HasContent));
 
         /// <summary>
         /// Học sinh đã làm trên Drive nhưng chưa có bản đúng giờ đã xác minh: không được chấm, điểm giữ chờ xử lý sự cố.

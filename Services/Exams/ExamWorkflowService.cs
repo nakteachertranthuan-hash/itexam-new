@@ -871,7 +871,10 @@ namespace itexam_v2.Services.Exams
             {
                 QuestionId = a.QuestionId,
                 AppType = a.AppType,
+                CloudFileId = a.CloudFileId,
                 HasDriveFile = a.CloudFileId != null,
+                HasPrivateDriveFile = a.CloudFileId != null && a.PermissionId != null &&
+                    a.PermissionId.StartsWith(StudentPractice.PrivatePermissionPrefix),
                 HasContent = a.Content != null || a.DrawingFileId != null,
                 ContentType = a.ContentType,
                 CapturedAt = a.CapturedAt,
