@@ -744,18 +744,25 @@ namespace itexam_v2.Services.Dashboard
                 }
             }
 
-            await AttachPdfLinksAsync(rosterResult);
+            await AttachPdfLinksAsync(rosterResult, currentUser);
             return model_Result<List<ClassExamStudentStatusItem>>.Success(rosterResult);
         }
 
-        private async Task AttachPdfLinksAsync(List<ClassExamStudentStatusItem> roster)
+        private async Task AttachPdfLinksAsync(List<ClassExamStudentStatusItem> roster, UserSessionModel currentUser)
         {
             var attemptIds = roster.Where(r => r.AttemptId.HasValue).Select(r => r.AttemptId.Value).ToList();
-            if (attemptIds.Count == 0)
+            bool systemAdmin = AccessScopeService.IsSystemAdmin(currentUser);
+            if (attemptIds.Count == 0 || (!systemAdmin && !currentUser.SchoolId.HasValue))
                 return;
 
+            // Cùng phạm vi trường với Exam/PracticeArtifact: học sinh đã chuyển trường thì không hiện liên kết PDF.
+            var attempts = _db.ExamAttempts.AsNoTracking().Where(a => attemptIds.Contains(a.Id) && a.Student.Role == UserRole.Student);
+            if (!systemAdmin)
+                attempts = AccessScopeService.ExamAttemptsInSchool(attempts, currentUser.SchoolId.Value);
+            var reviewableAttemptIds = attempts.Select(a => a.Id);
+
             var pdfArtifacts = await _db.ExamPracticeArtifacts.AsNoTracking()
-                .Where(f => attemptIds.Contains(f.AttemptId) && f.AppType != WorkspaceAppType.DrawIO &&
+                .Where(f => reviewableAttemptIds.Contains(f.AttemptId) && f.AppType != WorkspaceAppType.DrawIO &&
                     f.SchoolId == f.Attempt.Exam.SchoolId && f.StudentId == f.Attempt.StudentId)
                 .Select(f => new
                 {
