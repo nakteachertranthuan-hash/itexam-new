@@ -1,0 +1,180 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Configuration;
+using System.Data.Entity;
+using System.Data.Entity.Infrastructure;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using itexam_v2.Common.Enums;
+using itexam_v2.Data;
+using itexam_v2.Models.Entities;
+
+namespace itexam_v2.Services.CloudStorage
+{
+    public static class PracticeStorageSettings
+    {
+        public const string VersionSetting = "GoogleDrive:PracticeStorageVersion";
+
+        /// <summary>
+        /// Phiên bản lưu trữ cho bài làm mới; mặc định 1 (cách cũ). Bài làm đã tạo giữ phiên bản đã chốt.
+        /// </summary>
+        public static int CurrentVersion => Parse(ConfigurationManager.AppSettings[VersionSetting]);
+
+        internal static int Parse(string raw)
+        {
+            return (raw ?? string.Empty).Trim() == "2" ? PracticeStorageVersions.V2 : PracticeStorageVersions.V1;
+        }
+    }
+
+    public sealed class PracticeFolderSegment
+    {
+        public PracticeFolderSegment(string key, string name)
+        {
+            Key = key;
+            Name = name;
+        }
+
+        public string Key { get; }
+        public string Name { get; }
+    }
+
+    /// <summary>
+    /// Đường dẫn root/[mã trường]/[tên bài thực hành hoặc bài thi]/[lớp]; khóa mỗi cấp dùng mã số nên trùng tên hay đổi tên không làm lẫn thư mục.
+    /// </summary>
+    public static class PracticeFolderPaths
+    {
+        public static List<PracticeFolderSegment> ForPractice(int? schoolId, string schoolCode, int topicId, string topicTitle,
+            int? classId, string className, GradeLevel grade)
+        {
+            return Build(schoolId, schoolCode, "p" + topicId, topicTitle, classId, className, grade);
+        }
+
+        public static List<PracticeFolderSegment> ForExam(int? schoolId, string schoolCode, int examId, string examTitle,
+            int? classId, string className, GradeLevel? grade)
+        {
+            return Build(schoolId, schoolCode, "e" + examId, examTitle, classId, className, grade);
+        }
+
+        private static List<PracticeFolderSegment> Build(int? schoolId, string schoolCode, string assignmentKey, string title,
+            int? classId, string className, GradeLevel? grade)
+        {
+            string school = "s" + (schoolId ?? 0);
+            string assignment = school + "/" + assignmentKey;
+            string classKey = classId.HasValue ? "c" + classId.Value : "g" + (grade.HasValue ? (int)grade.Value : 0);
+            string classFallback = grade.HasValue ? "K" + (int)grade.Value : "Chua-xep-lop";
+            return new List<PracticeFolderSegment>
+            {
+                new PracticeFolderSegment(school, Clean(schoolCode, schoolId.HasValue ? "Truong-" + schoolId.Value : "Chung")),
+                new PracticeFolderSegment(assignment, Clean(title, assignmentKey)),
+                new PracticeFolderSegment(assignment + "/" + classKey, Clean(className, classFallback))
+            };
+        }
+
+        internal static string Clean(string name, string fallback)
+        {
+            string value = Regex.Replace(name ?? string.Empty, @"[\s\u0000-\u001f]+", " ").Trim();
+            if (value.Length == 0) value = fallback;
+            return value.Length <= 120 ? value : value.Substring(0, 120).TrimEnd();
+        }
+    }
+
+    /// <summary>
+    /// Ảnh draw.io phiên bản 2: lần lưu đầu tạo tệp trong thư mục bài/lớp, các lần sau ghi đè đúng tệp đó.
+    /// </summary>
+    public static class PracticeDrawingFiles
+    {
+        public static async Task<string> SaveAsync(IPracticeFileStorage storage, string existingFileId, Func<Task<string>> resolveFolder,
+            string fileName, byte[] content)
+        {
+            if (!string.IsNullOrWhiteSpace(existingFileId))
+            {
+                await storage.SavePrivateImageAsync(existingFileId, null, null, content);
+                return existingFileId;
+            }
+            string folderId = await resolveFolder();
+            return await storage.SavePrivateImageAsync(null, folderId, fileName, content);
+        }
+    }
+
+    public interface IPracticeFolderStore
+    {
+        Task<string> FindAsync(string key);
+        Task<bool> TryAddAsync(string key, string folderId);
+    }
+
+    /// <summary>
+    /// Lưu mã thư mục bằng kết nối riêng, ngoài giao dịch của bài làm, để thư mục đã tạo trên Drive không bị mất dấu khi bài làm lỗi.
+    /// </summary>
+    public sealed class SqlPracticeFolderStore : IPracticeFolderStore
+    {
+        public async Task<string> FindAsync(string key)
+        {
+            using (var db = new ItExamDbContext())
+            {
+                return await db.PracticeDriveFolders.AsNoTracking()
+                    .Where(f => f.FolderKey == key).Select(f => f.FolderId).FirstOrDefaultAsync();
+            }
+        }
+
+        public async Task<bool> TryAddAsync(string key, string folderId)
+        {
+            using (var db = new ItExamDbContext())
+            {
+                db.PracticeDriveFolders.Add(new PracticeDriveFolder { FolderKey = key, FolderId = folderId, CreatedAt = DateTime.Now });
+                try
+                {
+                    await db.SaveChangesAsync();
+                    return true;
+                }
+                catch (DbUpdateException)
+                {
+                    return false;
+                }
+            }
+        }
+    }
+
+    public sealed class PracticeFolderResolver
+    {
+        private readonly IPracticeFolderStore _store;
+        private readonly IPracticeFileStorage _storage;
+
+        public PracticeFolderResolver(IPracticeFolderStore store, IPracticeFileStorage storage)
+        {
+            _store = store ?? throw new ArgumentNullException(nameof(store));
+            _storage = storage ?? throw new ArgumentNullException(nameof(storage));
+        }
+
+        /// <summary>
+        /// Trả về mã thư mục cấp cuối, tạo các cấp còn thiếu. Hai yêu cầu cùng lúc: bên ghi sau xóa thư mục mình vừa tạo và dùng thư mục đã ghi.
+        /// </summary>
+        public async Task<string> ResolveAsync(IEnumerable<PracticeFolderSegment> path)
+        {
+            string parentId = null;
+            foreach (var segment in path)
+            {
+                string folderId = await _store.FindAsync(segment.Key);
+                if (folderId == null)
+                {
+                    string created = await _storage.CreatePracticeFolderAsync(parentId, segment.Name);
+                    if (await _store.TryAddAsync(segment.Key, created))
+                    {
+                        folderId = created;
+                    }
+                    else
+                    {
+                        folderId = await _store.FindAsync(segment.Key);
+                        try { await _storage.DeletePrivateItemAsync(created); } catch { }
+                        if (folderId == null)
+                        {
+                            throw new InvalidOperationException("Không lưu được thư mục lưu trữ bài làm.");
+                        }
+                    }
+                }
+                parentId = folderId;
+            }
+            return parentId;
+        }
+    }
+}

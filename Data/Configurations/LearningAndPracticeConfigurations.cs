@@ -157,6 +157,7 @@ namespace itexam_v2.Data.Configurations
             Property(x => x.EmbedUrl).IsRequired().HasMaxLength(500);
             Property(x => x.PermissionId).HasMaxLength(64).IsUnicode(false);
             Property(x => x.TeacherComment).HasMaxLength(1000);
+            Property(x => x.DrawingFileId).HasMaxLength(128).IsUnicode(false);
 
             HasIndex(x => x.CloudFileId);
             HasIndex(x => new { x.StudentId, x.Status });
@@ -183,6 +184,19 @@ namespace itexam_v2.Data.Configurations
                 .WithMany()
                 .HasForeignKey(x => x.GradedByUserId)
                 .WillCascadeOnDelete(false);
+        }
+    }
+
+    public class PracticeDriveFolderConfiguration : EntityTypeConfiguration<PracticeDriveFolder>
+    {
+        public PracticeDriveFolderConfiguration()
+        {
+            ToTable("PracticeDriveFolders");
+            HasKey(x => x.Id);
+
+            Property(x => x.FolderKey).IsRequired().HasMaxLength(200).IsUnicode(false);
+            Property(x => x.FolderId).IsRequired().HasMaxLength(128).IsUnicode(false);
+            HasIndex(x => x.FolderKey).IsUnique();
         }
     }
 

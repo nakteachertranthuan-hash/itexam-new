@@ -659,14 +659,31 @@ namespace itexam_v2.Services.Exams
             // Trong giờ thi học sinh chỉ xem lại ảnh PNG mình vừa nộp; bản thu Drive chỉ có sau khi nộp bài.
             var file = await query.Where(a => CanReviewStatuses.Contains(a.Status) || (isStudent && a.Status == ExamAttemptStatus.Doing))
                 .SelectMany(a => _db.ExamPracticeArtifacts.Where(f => f.AttemptId == a.Id && f.QuestionId == questionId &&
-                    f.SchoolId == a.Exam.SchoolId && f.StudentId == a.StudentId && f.Content != null &&
+                    f.SchoolId == a.Exam.SchoolId && f.StudentId == a.StudentId && (f.Content != null || f.DrawingFileId != null) &&
                     (f.AppType == WorkspaceAppType.DrawIO ||
                         (a.Status != ExamAttemptStatus.Doing && f.CapturedAt != null && f.CaptureError == null))))
-                .Select(f => new ExamPracticeArtifactFile { Content = f.Content, ContentType = f.ContentType })
+                .Select(f => new { f.Content, f.ContentType, f.DrawingFileId })
                 .FirstOrDefaultAsync();
+            if (file != null && file.Content == null)
+            {
+                if (_practiceService == null)
+                    return model_Result<ExamPracticeArtifactFile>.Fail("Không tải được ảnh sơ đồ từ Google Drive.");
+                try
+                {
+                    return model_Result<ExamPracticeArtifactFile>.Success(new ExamPracticeArtifactFile
+                    {
+                        Content = await _practiceService.DownloadDrawingAsync(file.DrawingFileId),
+                        ContentType = "image/png"
+                    });
+                }
+                catch (Exception)
+                {
+                    return model_Result<ExamPracticeArtifactFile>.Fail("Không tải được ảnh sơ đồ từ Google Drive.");
+                }
+            }
             return file == null
                 ? model_Result<ExamPracticeArtifactFile>.Fail("Không tìm thấy bài làm thực hành.")
-                : model_Result<ExamPracticeArtifactFile>.Success(file);
+                : model_Result<ExamPracticeArtifactFile>.Success(new ExamPracticeArtifactFile { Content = file.Content, ContentType = file.ContentType });
         }
 
         public async Task<model_Result<decimal>> GradePracticeAnswerAsync(PracticeGradeInputModel input, UserSessionModel currentUser)
@@ -855,7 +872,7 @@ namespace itexam_v2.Services.Exams
                 QuestionId = a.QuestionId,
                 AppType = a.AppType,
                 HasDriveFile = a.CloudFileId != null,
-                HasContent = a.Content != null,
+                HasContent = a.Content != null || a.DrawingFileId != null,
                 ContentType = a.ContentType,
                 CapturedAt = a.CapturedAt,
                 CaptureError = a.CaptureError

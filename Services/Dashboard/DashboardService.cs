@@ -538,10 +538,13 @@ namespace itexam_v2.Services.Dashboard
                 return new HashSet<int>();
             }
 
-            return new HashSet<int>(await _db.StudentPracticeImages
+            var saved = new HashSet<int>(await _db.StudentPracticeImages
                 .Where(i => drawingIds.Contains(i.PracticeId))
                 .Select(i => i.PracticeId)
                 .ToListAsync());
+            saved.UnionWith(practices.Where(p => p.AppType == WorkspaceAppType.DrawIO && !string.IsNullOrWhiteSpace(p.DrawingFileId))
+                .Select(p => p.Id));
+            return saved;
         }
 
         // =====================================================================

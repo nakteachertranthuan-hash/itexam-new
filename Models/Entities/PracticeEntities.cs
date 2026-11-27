@@ -84,6 +84,17 @@ namespace itexam_v2.Models.Entities
         /// </summary>
         public Guid? WorkspaceOpenId { get; set; }
 
+        /// <summary>
+        /// Phiên bản lưu trữ chốt lúc tạo bài: 1 = cách cũ (tệp ở thư mục gốc, ảnh draw.io trong CSDL),
+        /// 2 = thư mục theo trường/bài/lớp, ảnh draw.io là tệp PNG riêng tư trên Drive.
+        /// </summary>
+        public int StorageVersion { get; set; } = PracticeStorageVersions.V1;
+
+        /// <summary>
+        /// Tệp PNG riêng tư trên Drive của bài draw.io lưu trữ phiên bản 2.
+        /// </summary>
+        public string DrawingFileId { get; set; }
+
         public PracticeStatus Status { get; set; } = PracticeStatus.InProgress;
         public string TeacherComment { get; set; }
 
@@ -102,6 +113,23 @@ namespace itexam_v2.Models.Entities
 
         // Navigation property tới tài khoản Giáo viên đã chấm
         public virtual AppUser GradedByUser { get; set; }
+    }
+
+    public static class PracticeStorageVersions
+    {
+        public const int V1 = 1;
+        public const int V2 = 2;
+    }
+
+    /// <summary>
+    /// Thư mục Drive của lưu trữ phiên bản 2, nhận diện bằng mã trường/bài/lớp (FolderKey), không theo tên.
+    /// </summary>
+    public class PracticeDriveFolder
+    {
+        public int Id { get; set; }
+        public string FolderKey { get; set; }
+        public string FolderId { get; set; }
+        public DateTime CreatedAt { get; set; } = DateTime.Now;
     }
 
     /// <summary>

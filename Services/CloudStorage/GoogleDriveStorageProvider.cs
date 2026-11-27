@@ -331,7 +331,7 @@ namespace itexam_v2.Services.CloudStorage
         // 4. WRITE / EDIT: Tạo mới, Nhân bản từ Template hoặc Ghi đè nội dung
         // =====================================================================
         public async Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(
-            string templateFileId, string fileName, CloudNativeDocType docType, string studentEmail)
+            string templateFileId, string fileName, CloudNativeDocType docType, string studentEmail, string parentFolderId = null)
         {
             if (string.IsNullOrWhiteSpace(studentEmail))
             {
@@ -348,7 +348,7 @@ namespace itexam_v2.Services.CloudStorage
             var fileMeta = new Google.Apis.Drive.v3.Data.File
             {
                 Name = fileName,
-                Parents = new[] { "root" },
+                Parents = new[] { PrivateParent(parentFolderId) },
                 WritersCanShare = false
             };
             const string fields = "id,name,mimeType,webViewLink,webContentLink,ownedByMe,writersCanShare,driveId";
@@ -410,6 +410,129 @@ namespace itexam_v2.Services.CloudStorage
                     await drive.Files.Delete(file.Id).ExecuteAsync();
                 }
                 throw;
+            }
+        }
+
+        private static string PrivateParent(string parentFolderId)
+        {
+            if (string.IsNullOrWhiteSpace(parentFolderId)) return "root";
+            if (!Regex.IsMatch(parentFolderId, @"\A[A-Za-z0-9_-]+\z"))
+            {
+                throw new InvalidOperationException("Mã thư mục lưu trữ không hợp lệ.");
+            }
+            return parentFolderId;
+        }
+
+        public async Task<string> CreatePracticeFolderAsync(string parentFolderId, string name)
+        {
+            var drive = _getPracticeDrive();
+            var create = drive.Files.Create(new Google.Apis.Drive.v3.Data.File
+            {
+                Name = name,
+                MimeType = "application/vnd.google-apps.folder",
+                Parents = new[] { PrivateParent(parentFolderId) },
+                WritersCanShare = false
+            });
+            create.IgnoreDefaultVisibility = true;
+            create.Fields = "id,ownedByMe,writersCanShare,driveId";
+            var folder = await DriveRetry.RunAsync(() => create.ExecuteAsync());
+            if (!IsPrivatePracticeFile(folder))
+            {
+                await drive.Files.Delete(folder.Id).ExecuteAsync();
+                throw new InvalidOperationException("Không thể xác minh quyền riêng tư của thư mục lưu trữ.");
+            }
+            return folder.Id;
+        }
+
+        /// <summary>
+        /// Ghi ảnh PNG vào tệp riêng tư của tài khoản lưu trữ (không chia sẻ cho ai); chỉ trả về khi Drive đã nhận đủ nội dung.
+        /// </summary>
+        public async Task<string> SavePrivateImageAsync(string existingFileId, string parentFolderId, string fileName, byte[] content)
+        {
+            var drive = _getPracticeDrive();
+            const string fields = "id,ownedByMe,writersCanShare,driveId";
+            if (!string.IsNullOrWhiteSpace(existingFileId))
+            {
+                await EnsurePrivateItemAsync(drive, existingFileId);
+                await DriveRetry.RunAsync(async () =>
+                {
+                    using (var stream = new MemoryStream(content, false))
+                    {
+                        var update = drive.Files.Update(new Google.Apis.Drive.v3.Data.File(), existingFileId, stream, "image/png");
+                        update.Fields = fields;
+                        var progress = await update.UploadAsync();
+                        if (progress.Status != UploadStatus.Completed)
+                            throw progress.Exception ?? new IOException("Google Drive chưa nhận đủ ảnh sơ đồ.");
+                    }
+                    return true;
+                });
+                return existingFileId;
+            }
+
+            var created = await DriveRetry.RunAsync(async () =>
+            {
+                using (var stream = new MemoryStream(content, false))
+                {
+                    var create = drive.Files.Create(new Google.Apis.Drive.v3.Data.File
+                    {
+                        Name = fileName,
+                        MimeType = "image/png",
+                        Parents = new[] { PrivateParent(parentFolderId) },
+                        WritersCanShare = false
+                    }, stream, "image/png");
+                    create.IgnoreDefaultVisibility = true;
+                    create.Fields = fields;
+                    var progress = await create.UploadAsync();
+                    if (progress.Status != UploadStatus.Completed)
+                        throw progress.Exception ?? new IOException("Google Drive chưa nhận đủ ảnh sơ đồ.");
+                    return create.ResponseBody;
+                }
+            });
+
+            if (!IsPrivatePracticeFile(created) || !IsOwnerOnly(await ListPracticePermissionsAsync(drive, created.Id)))
+            {
+                await drive.Files.Delete(created.Id).ExecuteAsync();
+                throw new InvalidOperationException("Không thể xác minh quyền riêng tư của ảnh sơ đồ.");
+            }
+            return created.Id;
+        }
+
+        public async Task<byte[]> DownloadPrivateImageAsync(string fileId)
+        {
+            var drive = _getPracticeDrive();
+            await EnsurePrivateItemAsync(drive, fileId);
+            return await DriveRetry.RunAsync(async () =>
+            {
+                using (var buffer = new MemoryStream())
+                {
+                    var progress = await drive.Files.Get(fileId).DownloadAsync(buffer);
+                    if (progress.Status != DownloadStatus.Completed)
+                        throw progress.Exception ?? new IOException("Không tải được ảnh sơ đồ từ Google Drive.");
+                    return buffer.ToArray();
+                }
+            });
+        }
+
+        public async Task DeletePrivateItemAsync(string fileId)
+        {
+            var drive = _getPracticeDrive();
+            await EnsurePrivateItemAsync(drive, fileId);
+            await DriveRetry.RunAsync(() => drive.Files.Delete(fileId).ExecuteAsync());
+        }
+
+        private static async Task EnsurePrivateItemAsync(DriveService drive, string fileId)
+        {
+            if (string.IsNullOrWhiteSpace(fileId) || !Regex.IsMatch(fileId, @"\A[A-Za-z0-9_-]+\z"))
+            {
+                throw new InvalidOperationException("Mã tệp lưu trữ không hợp lệ.");
+            }
+
+            var get = drive.Files.Get(fileId);
+            get.Fields = "id,ownedByMe,writersCanShare,driveId";
+            var file = await DriveRetry.RunAsync(() => get.ExecuteAsync());
+            if (!IsPrivatePracticeFile(file) || !IsOwnerOnly(await ListPracticePermissionsAsync(drive, fileId)))
+            {
+                throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp lưu trữ.");
             }
         }
 

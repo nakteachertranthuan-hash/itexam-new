@@ -202,7 +202,13 @@ namespace itexam_v2.Tests
         private sealed class NoDriveStorage : IPracticeFileStorage
         {
             public Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(string templateFileId, string fileName,
-                CloudNativeDocType docType, string studentEmail) => throw new AssertionException("Drive must not be called.");
+                CloudNativeDocType docType, string studentEmail, string parentFolderId = null) => throw new AssertionException("Drive must not be called.");
+            public Task<string> CreatePracticeFolderAsync(string parentFolderId, string name)
+                => throw new AssertionException("Drive must not be called.");
+            public Task<string> SavePrivateImageAsync(string existingFileId, string parentFolderId, string fileName, byte[] content)
+                => throw new AssertionException("Drive must not be called.");
+            public Task<byte[]> DownloadPrivateImageAsync(string fileId) => throw new AssertionException("Drive must not be called.");
+            public Task DeletePrivateItemAsync(string fileId) => throw new AssertionException("Drive must not be called.");
             public Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable, string studentEmail = null)
                 => throw new AssertionException("Drive must not be called.");
             public Task<System.IO.Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage)

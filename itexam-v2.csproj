@@ -335,6 +335,10 @@
     <Compile Include="Migrations\202611270020000_AddStudentPracticeWorkspaceOpenId.Designer.cs">
       <DependentUpon>202611270020000_AddStudentPracticeWorkspaceOpenId.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202611280010000_AddPracticeStorageV2.cs" />
+    <Compile Include="Migrations\202611280010000_AddPracticeStorageV2.Designer.cs">
+      <DependentUpon>202611280010000_AddPracticeStorageV2.cs</DependentUpon>
+    </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -373,6 +377,8 @@
     <Compile Include="Helpers\Security\PasswordStrengthPolicy.cs" />
     <Compile Include="Services\CloudStorage\AvatarImageProcessor.cs" />
     <Compile Include="Services\CloudStorage\GoogleDriveStorageProvider.cs" />
+    <Compile Include="Services\CloudStorage\DriveRetry.cs" />
+    <Compile Include="Services\CloudStorage\PracticeDriveFolders.cs" />
     <Compile Include="Services\CloudStorage\ICloudStorageProvider.cs" />
     <Compile Include="Services\CloudStorage\R2UploadService.cs" />
     <Compile Include="Services\Dashboard\DashboardService.cs" />
@@ -742,6 +748,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611270020000_AddStudentPracticeWorkspaceOpenId.resx">
       <DependentUpon>202611270020000_AddStudentPracticeWorkspaceOpenId.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202611280010000_AddPracticeStorageV2.resx">
+      <DependentUpon>202611280010000_AddPracticeStorageV2.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

@@ -77,7 +77,11 @@ namespace itexam_v2.Services.CloudStorage
     public interface IPracticeFileStorage
     {
         Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(string templateFileId, string fileName,
-            CloudNativeDocType docType, string studentEmail);
+            CloudNativeDocType docType, string studentEmail, string parentFolderId = null);
+        Task<string> CreatePracticeFolderAsync(string parentFolderId, string name);
+        Task<string> SavePrivateImageAsync(string existingFileId, string parentFolderId, string fileName, byte[] content);
+        Task<byte[]> DownloadPrivateImageAsync(string fileId);
+        Task DeletePrivateItemAsync(string fileId);
         Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable, string studentEmail = null);
         Task<Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage);
         Task<System.DateTime?> GetPracticeFileModifiedUtcAsync(string cloudFileId);
