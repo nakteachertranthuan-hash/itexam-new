@@ -4,8 +4,10 @@ using System.Configuration;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
 using System.Linq;
+using System.Net;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using Google;
 using itexam_v2.Common.Enums;
 using itexam_v2.Data;
 using itexam_v2.Models.Entities;
@@ -71,6 +73,8 @@ namespace itexam_v2.Services.CloudStorage
             string title, int? classId, string className, GradeLevel? grade)
         {
             string yearName = Clean(schoolYear, "Chua-ro-nam-hoc");
+            var yearMatch = Regex.Match(yearName, @"\A(\d{4})\s*[-/–]\s*(\d{4})\z");
+            if (yearMatch.Success) yearName = yearMatch.Groups[1].Value + "-" + yearMatch.Groups[2].Value;
             string school = "s" + (schoolId ?? 0);
             string year = school + "/y" + Regex.Replace(yearName, @"\s+", string.Empty);
             string assignment = year + "/" + assignmentKey;
@@ -105,9 +109,13 @@ namespace itexam_v2.Services.CloudStorage
         public static async Task<string> SaveRevisionAsync(IPracticeFileStorage storage, string previousFileId,
             Func<Task<string>> resolveFolder, string fileName, byte[] content)
         {
-            string folderId = string.IsNullOrWhiteSpace(previousFileId)
-                ? null
-                : await storage.GetPrivateItemParentAsync(previousFileId);
+            string folderId = null;
+            if (!string.IsNullOrWhiteSpace(previousFileId))
+            {
+                try { folderId = await storage.GetPrivateItemParentAsync(previousFileId); }
+                catch (GoogleApiException ex) when (ex.HttpStatusCode == HttpStatusCode.NotFound) { }
+                catch (InvalidOperationException) { }
+            }
             if (folderId == null) folderId = await resolveFolder();
             return await storage.SavePrivateImageAsync(null, folderId, fileName, content);
         }

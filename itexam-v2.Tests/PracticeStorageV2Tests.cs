@@ -342,6 +342,29 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task Drawing_ReplacementOfADeletedDrawing_FallsBackToTheResolvedFolder()
+        {
+            var storage = new FakeDrive();
+
+            string next = await PracticeDrawingFiles.SaveRevisionAsync(storage, "png-deleted-on-drive",
+                () => Task.FromResult("folder-new-year"), "bai.png", new byte[] { 2 });
+
+            Assert.That(storage.Images[next].Parent, Is.EqualTo("folder-new-year"));
+        }
+
+        [Test]
+        public void SchoolYear_EquivalentSpellingsShareOneFolder()
+        {
+            var dash = PracticeFolderPaths.ForPractice(7, "THPT-A", "2026-2027", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10);
+            var slash = PracticeFolderPaths.ForPractice(7, "THPT-A", "2026/2027", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10);
+            var spaced = PracticeFolderPaths.ForPractice(7, "THPT-A", " 2026 - 2027 ", 42, "Bài 1", 15, "10A1", GradeLevel.Grade10);
+
+            Assert.That(slash.Select(p => p.Key), Is.EqualTo(dash.Select(p => p.Key)));
+            Assert.That(spaced.Select(p => p.Key), Is.EqualTo(dash.Select(p => p.Key)));
+            Assert.That(slash[1].Name, Is.EqualTo("2026-2027"));
+        }
+
+        [Test]
         public async Task Drawing_FirstSave_UsesTheResolvedFolder()
         {
             var storage = new FakeDrive();
@@ -404,7 +427,10 @@ namespace itexam_v2.Tests
             public Task<byte[]> DownloadPrivateImageAsync(string fileId) => Task.FromResult(Images[fileId].Content);
 
             public Task<string> GetPrivateItemParentAsync(string fileId)
-                => Task.FromResult(Images.TryGetValue(fileId, out var image) ? image.Parent : null);
+            {
+                if (!Images.TryGetValue(fileId, out var image)) throw Api(HttpStatusCode.NotFound);
+                return Task.FromResult(image.Parent);
+            }
 
             public Task DeletePrivateItemAsync(string fileId)
             {
