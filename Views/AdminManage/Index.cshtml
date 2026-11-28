@@ -265,6 +265,7 @@
                     <div class="mb-3">
                         <label class="form-label small fw-bold">Tên lớp</label>
                         <input type="text" id="cls-name" class="form-control" placeholder="VD: 6A1" />
+                        <div class="form-text small">Tên lớp không được chứa ký tự '/'. Đề xuất thay thành '-'.</div>
                     </div>
                     <div class="row g-2">
                         <div class="col-6">
@@ -505,6 +506,10 @@
     });
 
     $('#btn-save-class').on('click', function () {
+        if ($('#cls-name').val().indexOf('/') !== -1) {
+            Swal.fire({ icon: 'warning', text: "Tên lớp không được chứa ký tự '/'." });
+            return;
+        }
         $.post('@Url.Action("SaveClass", "AdminManage")', {
             __RequestVerificationToken: getToken(),
             Id: $('#cls-id').val() || null,
@@ -546,6 +551,10 @@
                 const prefix = $prefix.val().trim().toUpperCase();
                 if (!schoolYear || !prefix) {
                     Swal.showValidationMessage('Vui lòng nhập năm học và ký hiệu lớp.');
+                    return false;
+                }
+                if (prefix.indexOf('/') !== -1) {
+                    Swal.showValidationMessage("Ký hiệu lớp không được chứa ký tự '/'. Đề xuất thay thành '-'.");
                     return false;
                 }
                 const values = counts.map(function ($count) { return Number($count.val()); });

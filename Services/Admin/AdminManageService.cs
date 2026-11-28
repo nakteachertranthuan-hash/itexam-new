@@ -358,6 +358,11 @@ namespace itexam_v2.Services.Admin
                 return model_Result<int>.Fail("Bạn không có quyền quản lý lớp học.");
             }
 
+            if (ContainsClassNameSlash(model?.ClassName))
+            {
+                return model_Result<int>.Fail("Tên lớp không được chứa ký tự '/'. Đề xuất đổi sang '-'");
+            }
+
             int? targetSchoolId = ResolveManagedSchoolId(currentUser, model.SchoolId);
             if (!targetSchoolId.HasValue || targetSchoolId.Value <= 0)
             {
@@ -423,6 +428,11 @@ namespace itexam_v2.Services.Admin
             _db.Classes.Add(newClass);
             await _db.SaveChangesAsync();
             return model_Result<int>.Success(newClass.Id, $"Đã tạo lớp {className} thành công!");
+        }
+
+        internal static bool ContainsClassNameSlash(string className)
+        {
+            return className != null && className.IndexOf('/') >= 0;
         }
 
         public async Task<model_Result<bool>> ToggleClassStatusAsync(int classId, UserSessionModel currentUser, bool lockOnly = false)
