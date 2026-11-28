@@ -89,11 +89,11 @@ namespace itexam_v2.Services.Exams
                     return model_Result<ExamPracticeWorkspaceViewModel>.Success(
                         Workspace(questionId, context.Options.AppType, artifact.EditUrl, null));
 
-                string studentEmail = await PracticeWorkspaceService.GoogleLinkForCurrentSession(_db.UserLogins.AsNoTracking(), student)
-                    .Select(l => l.ProviderEmail)
-                    .FirstOrDefaultAsync();
-                if (!PracticeWorkspaceService.IsCurrentPracticeGoogleEmail(student, studentEmail))
-                    return model_Result<ExamPracticeWorkspaceViewModel>.Fail("Hãy đăng nhập ITExam bằng tài khoản Google đã liên kết để mở bài thực hành.");
+                var googleLinks = await PracticeWorkspaceService.GoogleLinkForCurrentSession(_db.UserLogins.AsNoTracking(), student)
+                    .Take(2).ToListAsync();
+                string studentEmail = PracticeWorkspaceService.SelectPracticeGoogleEmail(student, googleLinks);
+                if (studentEmail == null)
+                    return model_Result<ExamPracticeWorkspaceViewModel>.Fail(PracticeWorkspaceService.PracticeGoogleLinkMessage(student));
 
                 string fileName = $"[Thi #{attemptId}]_{student.FullName}_Cau{questionId}";
                 int storageVersion = _storageVersion();

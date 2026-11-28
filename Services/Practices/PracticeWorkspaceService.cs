@@ -125,12 +125,12 @@ namespace itexam_v2.Services.Practices
                     return model_Result<StudentPractice>.Fail("Tệp cũ chưa được chuyển sang chế độ riêng tư. Em vẫn có thể xem lại bài làm.");
                 }
 
-                var studentEmail = await GoogleLinkForCurrentSession(_db.UserLogins.AsNoTracking(), currentUser)
-                    .Select(l => l.ProviderEmail)
-                    .FirstOrDefaultAsync();
-                if (!IsCurrentPracticeGoogleEmail(currentUser, studentEmail))
+                var googleLinks = await GoogleLinkForCurrentSession(_db.UserLogins.AsNoTracking(), currentUser)
+                    .Take(2).ToListAsync();
+                var studentEmail = SelectPracticeGoogleEmail(currentUser, googleLinks);
+                if (studentEmail == null)
                 {
-                    return model_Result<StudentPractice>.Fail("Hãy đăng nhập ITExam bằng tài khoản Google đã liên kết để mở bài thực hành.");
+                    return model_Result<StudentPractice>.Fail(PracticeGoogleLinkMessage(currentUser));
                 }
 
                 if (existingPractice != null)
@@ -489,13 +489,53 @@ namespace itexam_v2.Services.Practices
 
         internal static IQueryable<UserLogin> GoogleLinkForCurrentSession(IQueryable<UserLogin> links, UserSessionModel user)
         {
-            if (user.AuthProvider != AuthProviderType.Google || string.IsNullOrWhiteSpace(user.VerifiedGoogleSubject))
+            if (user == null || (user.AuthProvider != AuthProviderType.Google && user.AuthProvider != AuthProviderType.Local))
             {
                 return links.Where(l => false);
             }
 
-            return AccountOrchestratorService.GoogleLinksForUser(links, user.UserId)
-                .Where(l => l.ProviderKey == user.VerifiedGoogleSubject);
+            var userLinks = AccountOrchestratorService.GoogleLinksForUser(links, user.UserId);
+            if (user.AuthProvider == AuthProviderType.Local)
+            {
+                return userLinks;
+            }
+
+            return string.IsNullOrWhiteSpace(user.VerifiedGoogleSubject)
+                ? links.Where(l => false)
+                : userLinks.Where(l => l.ProviderKey == user.VerifiedGoogleSubject);
+        }
+
+        internal static string SelectPracticeGoogleEmail(UserSessionModel user, IList<UserLogin> links)
+        {
+            if (user == null || links == null || links.Count != 1)
+            {
+                return null;
+            }
+
+            var link = links[0];
+            if (link.UserId != user.UserId || link.Provider != AuthProviderType.Google ||
+                string.IsNullOrWhiteSpace(link.ProviderKey) || string.IsNullOrWhiteSpace(link.ProviderEmail))
+            {
+                return null;
+            }
+
+            if (user.AuthProvider == AuthProviderType.Google &&
+                (!string.Equals(link.ProviderKey, user.VerifiedGoogleSubject, StringComparison.Ordinal) ||
+                 !IsCurrentPracticeGoogleEmail(user, link.ProviderEmail)))
+            {
+                return null;
+            }
+
+            return user.AuthProvider == AuthProviderType.Local || user.AuthProvider == AuthProviderType.Google
+                ? link.ProviderEmail.Trim()
+                : null;
+        }
+
+        internal static string PracticeGoogleLinkMessage(UserSessionModel user)
+        {
+            return user != null && user.AuthProvider == AuthProviderType.Local
+                ? "Hãy liên kết một tài khoản Google duy nhất trong hồ sơ để mở bài thực hành. Nếu đã liên kết nhiều tài khoản, hãy đăng nhập ITExam bằng Google cần dùng."
+                : "Hãy đăng nhập ITExam bằng tài khoản Google đã liên kết để mở bài thực hành.";
         }
 
         private IQueryable<PracticeTopic> GetAccessibleTopicQuery(UserSessionModel currentUser)
