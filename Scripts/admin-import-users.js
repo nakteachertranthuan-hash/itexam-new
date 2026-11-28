@@ -72,6 +72,7 @@
     }
 
     function preview() {
+        if (!getSchoolYear()) { fail('Vui lòng chọn năm học trước khi nhập tài khoản.'); return; }
         var file = selectedFile();
         if (!file) { fail('Vui lòng chọn tệp Excel (.xlsx).'); return; }
         var $btn = $('#btn-import-preview');
@@ -94,6 +95,7 @@
     }
 
     function execute() {
+        if (!getSchoolYear()) { fail('Vui lòng chọn năm học trước khi nhập tài khoản.'); resetState(); return; }
         var file = selectedFile();
         if (!file || file !== previewedFile) { fail('Tệp đã thay đổi, vui lòng bấm "Đọc file & Kiểm tra" lại.'); resetState(); return; }
         if (previewedDestination !== destinationKey()) { fail('Trường hoặc năm học đã thay đổi, vui lòng bấm "Đọc file & Kiểm tra" lại.'); resetState(); return; }
@@ -137,6 +139,7 @@
     }
 
     function downloadTemplate() {
+        if (!getSchoolYear()) { fail('Vui lòng chọn năm học trước khi tải mẫu.'); return; }
         var url = $('#btn-import-download-template').data('url') +
             '?schoolId=' + encodeURIComponent(getSchoolId()) +
             '&schoolYear=' + encodeURIComponent(getSchoolYear());
@@ -148,6 +151,7 @@
         .on('click', '#btn-import-execute', execute)
         .on('click', '#btn-import-download-codes', downloadCodes)
         .on('click', '#btn-import-download-template', downloadTemplate)
+        .on('change', '#global-school-selector, #global-school-year', resetState)
         .on('change', '#import-users-file', resetState);
 
     window.AdminImportUsersModal = {

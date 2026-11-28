@@ -52,7 +52,7 @@
                 </div>
                 <div class="d-flex align-items-center gap-2">
                     <label for="global-school-year" class="small fw-bold text-secondary mb-0">Năm học:</label>
-                    <input type="text" id="global-school-year" class="form-control form-control-sm" style="width: 120px;" value="@Model.CurrentSchoolYear" />
+                    <select id="global-school-year" class="form-select form-select-sm" style="width: 170px;"></select>
                 </div>
             </div>
         </div>
@@ -279,7 +279,7 @@
                         </div>
                         <div class="col-6">
                             <label class="form-label small fw-bold">Năm học</label>
-                            <input type="text" id="cls-year" class="form-control" value="@Model.CurrentSchoolYear" />
+                            <select id="cls-year" class="form-select"></select>
                         </div>
                     </div>
                 </div>
@@ -392,8 +392,31 @@
     const reissueUrl = '@Url.Action("ReissueActivationCodes", "AdminManage")';
     const canReissue = @(Model.IsSuperAdmin ? "false" : "true");
     const roleStudent = @((int)UserRole.Student);
+    const schoolYears = [
+        { "value": "2026-2027", "disabled": false },
+        { "value": "2027-2028", "disabled": false },
+        { "value": "2028-2029", "disabled": true },
+        { "value": "2029-2030", "disabled": true }
+    ];
 
     let cachedClasses = [];
+
+    function populateSchoolYears($select, placeholder, selectedYear) {
+        $select.empty().append($('<option></option>').val('').text(placeholder));
+        schoolYears.forEach(function (year) {
+            $select.append($('<option></option>').val(year.value).text(year.value).prop('disabled', year.disabled));
+        });
+        if (schoolYears.some(function (year) { return year.value === selectedYear && !year.disabled; })) {
+            $select.val(selectedYear);
+        } else {
+            $select.val('');
+        }
+    }
+
+    populateSchoolYears($('#global-school-year'), '-- Chọn năm học --', @Html.Raw(Json.Encode((string)Model.CurrentSchoolYear)));
+    populateSchoolYears($('#cls-year'), '-- Chọn năm học --');
+    populateSchoolYears($('#rollover-target-year'), '-- Chọn năm học --');
+    populateSchoolYears($('#rollover-history-year'), '-- Tất cả năm học --');
 
     function getToken() {
         return $('#admin-manage-token-form input[name="__RequestVerificationToken"]').val();
@@ -466,7 +489,7 @@
                     $('#cls-id').val(c.Id);
                     $('#cls-name').val(c.ClassName);
                     $('#cls-grade').val(c.Grade);
-                    $('#cls-year').val(c.SchoolYear || getSchoolYear());
+                    populateSchoolYears($('#cls-year'), '-- Chọn năm học --', c.SchoolYear || getSchoolYear());
                     $('#class-modal-title').text('Chỉnh sửa lớp ' + c.ClassName);
                     bootstrap.Modal.getOrCreateInstance(document.getElementById('classModal')).show();
                 }).appendTo($act);
@@ -500,7 +523,7 @@
         $('#cls-id').val('');
         $('#cls-name').val('');
         $('#cls-grade').val('6');
-        $('#cls-year').val(getSchoolYear());
+        populateSchoolYears($('#cls-year'), '-- Chọn năm học --', getSchoolYear());
         $('#class-modal-title').text('Thêm lớp học mới');
         bootstrap.Modal.getOrCreateInstance(document.getElementById('classModal')).show();
     });
@@ -508,6 +531,10 @@
     $('#btn-save-class').on('click', function () {
         if ($('#cls-name').val().indexOf('/') !== -1) {
             Swal.fire({ icon: 'warning', text: "Tên lớp không được chứa ký tự '/'." });
+            return;
+        }
+        if (!$('#cls-year').val()) {
+            Swal.fire({ icon: 'warning', text: 'Vui lòng chọn năm học hợp lệ cho lớp.' });
             return;
         }
         $.post('@Url.Action("SaveClass", "AdminManage")', {
@@ -530,7 +557,8 @@
         const grades = [6, 7, 8, 9];
         const $form = $('<div class="text-start small" style="margin:5px;"></div>');
         const $nameFields = $('<div class="row g-2 mb-3"></div>').appendTo($form);
-        const $year = $('<input type="text" class="form-control form-control-sm" maxlength="20">').val(getSchoolYear());
+        const $year = $('<select class="form-select form-select-sm"></select>');
+        populateSchoolYears($year, '-- Chọn năm học --', getSchoolYear());
         const $prefix = $('<input type="text" class="form-control form-control-sm text-uppercase" maxlength="48">').val('A');
         $nameFields.append($('<label class="col-6">Năm học</label>').append($year));
         $nameFields.append($('<label class="col-6">Ký hiệu lớp (Prefix)</label>').append($prefix));
@@ -547,10 +575,10 @@
             title: 'Tạo lớp học hàng loạt', width: 560, html: $form[0],
             focusConfirm: false, showCancelButton: true, confirmButtonText: 'Bắt đầu tạo lớp', cancelButtonText: 'Hủy',
             preConfirm: function () {
-                const schoolYear = $year.val().trim();
+                const schoolYear = ($year.val() || '').trim();
                 const prefix = $prefix.val().trim().toUpperCase();
                 if (!schoolYear || !prefix) {
-                    Swal.showValidationMessage('Vui lòng nhập năm học và ký hiệu lớp.');
+                    Swal.showValidationMessage('Vui lòng chọn năm học và nhập ký hiệu lớp.');
                     return false;
                 }
                 if (prefix.indexOf('/') !== -1) {
@@ -987,6 +1015,12 @@
         $('#btn-rollover-execute').prop('disabled', true);
     }
 
+    function requireRolloverTargetYear() {
+        if ($('#rollover-target-year').val()) return true;
+        Swal.fire({ icon: 'warning', text: 'Vui lòng chọn năm học đích.' });
+        return false;
+    }
+
     $('#btn-tab-rollover').on('shown.bs.tab', function () {
         populateRolloverSourceClasses();
     });
@@ -995,12 +1029,20 @@
         resetRolloverPreview();
     });
 
+    $('#rollover-source-class, #rollover-target-year').on('change', function () {
+        rolloverState.sourceClassId = null;
+        rolloverState.targetClasses = [];
+        $('#rollover-roster-section').addClass('d-none');
+        $('#rollover-bulk-target-class').html('<option value="">-- Chọn lớp đích --</option>').prop('disabled', true);
+    });
+
     $('#btn-rollover-load-roster').on('click', function () {
         const sourceClassId = Number($('#rollover-source-class').val());
         if (!sourceClassId) {
             Swal.fire({ icon: 'warning', text: 'Vui lòng chọn lớp nguồn trước.' });
             return;
         }
+        if (!requireRolloverTargetYear()) return;
         const targetSchoolYear = ($('#rollover-target-year').val() || '').trim();
         resetRolloverPreview();
 
@@ -1008,6 +1050,8 @@
             sourceClassId: sourceClassId,
             targetSchoolYear: targetSchoolYear
         }, function (res) {
+            if (Number($('#rollover-source-class').val()) !== sourceClassId ||
+                ($('#rollover-target-year').val() || '').trim() !== targetSchoolYear) return;
             if (!res || !res.IsSuccess || !res.Data) {
                 Swal.fire({ icon: 'error', text: (res && res.Message) || 'Không tải được danh sách học sinh.' });
                 return;
@@ -1015,9 +1059,6 @@
             const data = res.Data;
             rolloverState.sourceClassId = sourceClassId;
             rolloverState.targetClasses = data.TargetClasses || [];
-            if (!targetSchoolYear && data.SuggestedTargetSchoolYear) {
-                $('#rollover-target-year').val(data.SuggestedTargetSchoolYear);
-            }
 
             const $bulkTarget = $('#rollover-bulk-target-class');
             $bulkTarget.html(buildTargetClassOptionsHtml('', rolloverState.targetClasses)).prop('disabled', false);
@@ -1183,6 +1224,7 @@
     }
 
     $('#btn-rollover-preview-list').on('click', function () {
+        if (!requireRolloverTargetYear()) return;
         const payload = collectRolloverListPayload();
         if (!payload.Items.length) {
             Swal.fire({ icon: 'warning', text: 'Chưa có học sinh nào trong danh sách.' });
@@ -1201,6 +1243,7 @@
     });
 
     $('#btn-rollover-download-tpl').on('click', function () {
+        if (!requireRolloverTargetYear()) return;
         const schoolId = getSelectedSchoolId() || '';
         const sourceClassId = $('#rollover-source-class').val() || '';
         const targetSchoolYear = ($('#rollover-target-year').val() || '').trim();
@@ -1217,6 +1260,7 @@
     });
 
     $('#btn-rollover-preview-excel').on('click', function () {
+        if (!requireRolloverTargetYear()) return;
         const file = rolloverState.excelFile;
         if (!file) {
             Swal.fire({ icon: 'warning', text: 'Vui lòng chọn tệp Excel (.xlsx) trước.' });

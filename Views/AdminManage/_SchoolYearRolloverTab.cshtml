@@ -31,7 +31,7 @@
                     <label for="rollover-target-year" class="form-label small fw-bold text-secondary mb-1">
                         2. Năm học mới (đích)
                     </label>
-                    <input type="text" id="rollover-target-year" class="form-control form-control-sm" placeholder="VD: 2027-2028" />
+                    <select id="rollover-target-year" class="form-select form-select-sm"></select>
                 </div>
                 <div class="col-md-3">
                     <label for="rollover-bulk-target-class" class="form-label small fw-bold text-secondary mb-1">
@@ -128,7 +128,7 @@
         <div class="card-header bg-white py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
             <span class="fw-bold small">Lịch sử phân lớp học sinh (lưu vết các năm học)</span>
             <div class="d-flex gap-2 align-items-center">
-                <input type="text" id="rollover-history-year" class="form-control form-control-sm" style="width: 130px;" placeholder="Lọc năm học" />
+                <select id="rollover-history-year" class="form-select form-select-sm" style="width: 170px;" aria-label="Lọc năm học"></select>
                 <button type="button" id="btn-rollover-reload-history" class="btn btn-sm btn-outline-primary">Lọc</button>
             </div>
         </div>
