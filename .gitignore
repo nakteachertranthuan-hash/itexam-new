@@ -365,3 +365,5 @@ FodyWeavers.xsd
 /App_Data/keys_sa.json
 /AppSettings.config
 /itexam-v2.Tests
+/itexam-v2.Tests/PracticeDriveTests.cs
+/itexam-v2.Tests/AdminDeletionTests.cs
