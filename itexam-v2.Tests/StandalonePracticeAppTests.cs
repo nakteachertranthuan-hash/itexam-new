@@ -7,6 +7,7 @@ using itexam_v2.Models.Cloud;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Practices;
 using itexam_v2.Services.CloudStorage;
+using itexam_v2.Services.Dashboard;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Practices;
 using NUnit.Framework;
@@ -16,6 +17,19 @@ namespace itexam_v2.Tests
     [TestFixture]
     public class StandalonePracticeAppTests
     {
+        [TestCase(PracticeStatus.InProgress, WorkspaceAccessMode.AnyoneCanEdit, "Open")]
+        [TestCase(PracticeStatus.InProgress, WorkspaceAccessMode.AnyoneViewOnly, "Locked")]
+        [TestCase(PracticeStatus.InProgress, WorkspaceAccessMode.RestrictedEmail, "Locked")]
+        [TestCase(PracticeStatus.Submitted, WorkspaceAccessMode.AnyoneCanEdit, "Submitted")]
+        [TestCase(PracticeStatus.Submitted, WorkspaceAccessMode.AnyoneViewOnly, "Submitted")]
+        [TestCase(PracticeStatus.Reviewed, WorkspaceAccessMode.AnyoneViewOnly, "Reviewed")]
+        [TestCase(PracticeStatus.Graded, WorkspaceAccessMode.AnyoneCanEdit, "Graded")]
+        [TestCase(PracticeStatus.Graded, WorkspaceAccessMode.AnyoneViewOnly, "Graded")]
+        public void DashboardDistinguishesPracticeStatusAndFileAccess(PracticeStatus status, WorkspaceAccessMode access, string expected)
+        {
+            Assert.That(DashboardService.PracticeRosterStatus(status, access), Is.EqualTo(expected));
+        }
+
         private static readonly UserSessionModel Owner =
             new UserSessionModel { Role = UserRole.Student, UserId = 5, SchoolId = 1, ClassId = 10, Grade = GradeLevel.Grade6 };
 

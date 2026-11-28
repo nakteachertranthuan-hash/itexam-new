@@ -190,7 +190,7 @@ namespace itexam_v2.Models.Dashboard
     }
 
     /// <summary>
-    /// Dữ liệu từng học sinh trong lớp đối với một chủ đề thực hành cụ thể (Chưa làm / Đang làm / Đã nộp).
+    /// Dữ liệu từng học sinh trong lớp đối với một chủ đề thực hành cụ thể.
     /// </summary>
     public class TeacherPracticeFilterItem
     {
@@ -204,14 +204,15 @@ namespace itexam_v2.Models.Dashboard
         public string PracticeTitle { get; set; }
 
         /// <summary>
-        /// Trạng thái làm bài: "NotStarted" (Chưa làm), "Doing" (Đang làm), "Completed" (Đã nộp).
+        /// Trạng thái: NotStarted, Open, Locked, Submitted, Reviewed hoặc Graded.
         /// </summary>
         public string StatusCode { get; set; }
 
         public WorkspaceAppType AppType { get; set; }
         public WorkspaceAccessMode AccessMode { get; set; }
         public PracticeStatus? Status { get; set; }
-        public string UpdatedTimeText { get; set; }
+        public string StartedTimeText { get; set; }
+        public string ClosedTimeText { get; set; }
         public decimal? Score { get; set; }
         public string TeacherFeedback { get; set; }
     }

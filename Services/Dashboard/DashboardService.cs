@@ -31,6 +31,7 @@ namespace itexam_v2.Services.Dashboard
             int? classId,
             int? topicId,
             UserSessionModel currentUser);
+        Task<model_Result<int>> CountOpenPracticesAsync(int classId, int topicId, UserSessionModel currentUser);
         Task<model_Result<int>> LockOpenPracticesByClassAndTopicAsync(
             int classId,
             int topicId,
@@ -420,11 +421,7 @@ namespace itexam_v2.Services.Dashboard
                 return model_Result<int>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
             }
 
-            var openPractices = await GetStaffPractices(currentUser)
-                .Where(p => p.TopicId == topicId
-                         && p.Student.ClassId == classId
-                         && p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit)
-                .ToListAsync();
+            var openPractices = await OpenPracticesForClassAndTopic(classId, topicId, currentUser).ToListAsync();
 
             if (openPractices.Count == 0)
             {
@@ -464,6 +461,30 @@ namespace itexam_v2.Services.Dashboard
             return model_Result<int>.Success(
                 lockedCount,
                 $"Đã thu bài và khóa quyền sửa của {lockedCount} tệp thực hành thuộc lớp {targetClass.ClassName}.{skippedMessage}");
+        }
+
+        private IQueryable<StudentPractice> OpenPracticesForClassAndTopic(int classId, int topicId, UserSessionModel currentUser)
+        {
+            return GetStaffPractices(currentUser).Where(p => p.TopicId == topicId
+                && p.Student.ClassId == classId && p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit);
+        }
+
+        public async Task<model_Result<int>> CountOpenPracticesAsync(int classId, int topicId, UserSessionModel currentUser)
+        {
+            if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin) || classId <= 0 || topicId <= 0 ||
+                !await _accessScope.CanAccessClassAsync(currentUser, classId))
+            {
+                return model_Result<int>.Fail("Không có quyền thu bài của lớp này.");
+            }
+
+            if (!await _db.Classes.AsNoTracking().AnyAsync(c => c.Id == classId && c.IsActive) ||
+                !await AccessScopeService.PracticeTopicsForStaff(_db.PracticeTopics.AsNoTracking(), currentUser,
+                    _accessScope.GetEffectiveTeacherSubjectId(currentUser)).AnyAsync(t => t.Id == topicId))
+            {
+                return model_Result<int>.Fail("Không thể thu bài của lớp hoặc chủ đề này.");
+            }
+
+            return model_Result<int>.Success(await OpenPracticesForClassAndTopic(classId, topicId, currentUser).CountAsync());
         }
 
         // =====================================================================
@@ -964,13 +985,11 @@ namespace itexam_v2.Services.Dashboard
                         Status = null,
                         Score = null,
                         TeacherFeedback = null,
-                        UpdatedTimeText = "-"
+                        StartedTimeText = null,
+                        ClosedTimeText = null
                     });
                     continue;
                 }
-
-                bool isCompleted = (pr.Status == PracticeStatus.Submitted || pr.Status == PracticeStatus.Graded);
-                DateTime displayTime = pr.ClosedOrSubmittedAt ?? pr.CreatedAt;
 
                 rosterResult.Add(new TeacherPracticeFilterItem
                 {
@@ -981,17 +1000,26 @@ namespace itexam_v2.Services.Dashboard
                     PracticeId = pr.Id,
                     TopicId = targetTopicId,
                     PracticeTitle = pr.PracticeTitle,
-                    StatusCode = isCompleted ? "Completed" : "Doing",
+                    StatusCode = PracticeRosterStatus(pr.Status, pr.AccessMode),
                     AppType = pr.AppType,
                     AccessMode = pr.AccessMode,
                     Status = pr.Status,
                     Score = pr.Score,
                     TeacherFeedback = pr.TeacherFeedback,
-                    UpdatedTimeText = displayTime.ToString("dd/MM/yyyy HH:mm")
+                    StartedTimeText = pr.CreatedAt.ToString("dd/MM/yyyy HH:mm"),
+                    ClosedTimeText = pr.ClosedOrSubmittedAt?.ToString("dd/MM/yyyy HH:mm")
                 });
             }
 
             return model_Result<List<TeacherPracticeFilterItem>>.Success(rosterResult);
+        }
+
+        internal static string PracticeRosterStatus(PracticeStatus status, WorkspaceAccessMode accessMode)
+        {
+            if (status == PracticeStatus.Graded) return "Graded";
+            if (status == PracticeStatus.Submitted) return "Submitted";
+            if (status == PracticeStatus.Reviewed) return "Reviewed";
+            return accessMode == WorkspaceAccessMode.AnyoneCanEdit ? "Open" : "Locked";
         }
 
         private class RosterStudentRow

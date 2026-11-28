@@ -158,7 +158,11 @@ namespace itexam_v2.Controllers
         {
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _dashboardService.FilterStudentPracticesAsync(classId, topicId, currentUser);
-            return Json(result, JsonRequestBehavior.AllowGet);
+            if (!result.IsSuccess) return Json(result, JsonRequestBehavior.AllowGet);
+
+            var count = await _dashboardService.CountOpenPracticesAsync(classId.Value, topicId.Value, currentUser);
+            return Json(new { result.IsSuccess, result.Message, result.Data, OpenPracticeCount = count.IsSuccess ? (int?)count.Data : null },
+                JsonRequestBehavior.AllowGet);
         }
 
         protected override void Dispose(bool disposing)

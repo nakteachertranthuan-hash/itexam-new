@@ -306,9 +306,12 @@
                                 </label>
                                 <select id="practice-filter-status" class="form-select form-select-sm" disabled>
                                     <option value="all">-- Tất cả --</option>
-                                    <option value="Completed">Đã nộp</option>
-                                    <option value="Doing">Đang làm</option>
-                                    <option value="NotStarted">Chưa làm</option>
+                                    <option value="NotStarted">Chưa bắt đầu</option>
+                                    <option value="Open">Đang mở quyền sửa</option>
+                                    <option value="Locked">Tạm khóa</option>
+                                    <option value="Submitted">Đã nộp</option>
+                                    <option value="Reviewed">Đã xem</option>
+                                    <option value="Graded">Đã chấm</option>
                                 </select>
                             </div>
 
@@ -335,6 +338,10 @@
                             </div>
                         </div>
 
+                        <div class="mt-2">
+                            <label for="practice-filter-search" class="visually-hidden">Tìm học sinh theo tên hoặc tài khoản</label>
+                            <input type="search" id="practice-filter-search" class="form-control form-control-sm" placeholder="Tìm học sinh theo tên hoặc tài khoản" disabled />
+                        </div>
                         <div id="practice-roster-summary" class="small text-muted mt-2 pt-2 border-top">
                             Chọn đồng thời <strong>Lớp</strong> và <strong>Bài thực hành</strong> để xem danh sách.
                         </div>
@@ -424,6 +431,9 @@
 
         let currentPracticeRosterData = [];
         let lastPracticeUpdatedTime = '';
+        let practiceRequestVersion = 0;
+        let openPracticeCount = null;
+        let practiceLockPending = false;
 
         const allExamOptions = [];
         $('#exam-filter-exam option').each(function () {
@@ -899,14 +909,13 @@
             }
 
             $('#practice-filter-status').prop('disabled', false).val('all');
+            $('#practice-filter-search').prop('disabled', false).val('');
             $('#btn-reload-practices').prop('disabled', false);
             loadClassPracticeRoster(classId, topicId);
         });
 
-        $('#practice-filter-status').on('change', function () {
-            if (currentPracticeRosterData.length > 0) {
-                renderClassPracticeRosterTable(currentPracticeRosterData);
-            }
+        $('#practice-filter-status, #practice-filter-search').on('change input', function () {
+            renderClassPracticeRosterTable(currentPracticeRosterData);
         });
 
         $('#btn-reload-practices').on('click', function () {
@@ -917,10 +926,13 @@
         });
 
         function resetPracticeRosterPrompt() {
+            practiceRequestVersion++;
             currentPracticeRosterData = [];
             lastPracticeUpdatedTime = '';
+            openPracticeCount = null;
             $('#practice-filter-status').prop('disabled', true).val('all');
-            $('#btn-reload-practices').prop('disabled', true);
+            $('#practice-filter-search').prop('disabled', true).val('');
+            $('#btn-reload-practices').prop('disabled', true).find('.btn-reload-text').text('Làm mới');
             $('#btn-lock-class-practices').prop('disabled', true);
             $('#open-class-practices-count').text('0');
             $('#practice-roster-summary').html('Chọn đồng thời <strong>Lớp</strong> và <strong>Bài thực hành</strong> để xem danh sách.');
@@ -934,6 +946,14 @@
         }
 
         function loadClassPracticeRoster(classId, topicId) {
+            const requestVersion = ++practiceRequestVersion;
+            openPracticeCount = null;
+            currentPracticeRosterData = [];
+            lastPracticeUpdatedTime = '';
+            $('#practice-filter-status, #practice-filter-search').prop('disabled', true);
+            $('#btn-lock-class-practices').prop('disabled', true);
+            $('#open-class-practices-count').text('–');
+            $('#practice-roster-summary').text('Đang tải dữ liệu...');
             const $reloadBtn = $('#btn-reload-practices');
             $reloadBtn.prop('disabled', true);
             $reloadBtn.find('.btn-reload-text').text('Đang tải...');
@@ -951,34 +971,42 @@
                 _t: new Date().getTime()
             })
             .done(function (res) {
+                if (requestVersion !== practiceRequestVersion) return;
                 if (!res || !res.IsSuccess || !Array.isArray(res.Data)) {
                     currentPracticeRosterData = [];
-                    $('#practice-list-container').html(
-                        '<div class="alert alert-danger mb-0">' +
-                        ((res && res.Message) ? res.Message : 'Không tải được danh sách bài thực hành.') +
-                        '</div>'
-                    );
+                    $('#practice-roster-summary').text('Không tải được dữ liệu.');
+                    $('#practice-list-container').empty().append($('<div class="alert alert-danger mb-0"></div>')
+                        .text((res && res.Message) ? res.Message : 'Không tải được danh sách bài thực hành.'));
                     return;
                 }
 
                 currentPracticeRosterData = res.Data;
+                openPracticeCount = res.OpenPracticeCount;
                 lastPracticeUpdatedTime = new Date().toTimeString().split(' ')[0];
                 renderClassPracticeRosterTable(currentPracticeRosterData);
             })
             .fail(function () {
+                if (requestVersion !== practiceRequestVersion) return;
                 currentPracticeRosterData = [];
+                $('#practice-roster-summary').text('Không tải được dữ liệu.');
                 $('#practice-list-container').html(
                     '<div class="alert alert-danger mb-0">Lỗi kết nối máy chủ khi tải dữ liệu thực hành. Vui lòng thử lại.</div>'
                 );
             })
             .always(function () {
+                if (requestVersion !== practiceRequestVersion) return;
                 $reloadBtn.prop('disabled', false);
                 $reloadBtn.find('.btn-reload-text').text('Làm mới');
+                $('#practice-filter-status, #practice-filter-search').prop('disabled', false);
             });
         }
 
         function renderClassPracticeRosterTable(fullRoster) {
             const $container = $('#practice-list-container').empty();
+            $('#open-class-practices-count').text(openPracticeCount === null ? '–' : openPracticeCount);
+            $('#btn-lock-class-practices')
+                .prop('disabled', practiceLockPending || openPracticeCount === null || openPracticeCount === 0)
+                .attr('title', openPracticeCount === null ? 'Không thể thu bài đối với lớp hoặc chủ đề này.' : 'Thu bài và khóa quyền sửa các tệp đang mở của lớp đang chọn');
 
             if (!fullRoster || fullRoster.length === 0) {
                 $('#practice-roster-summary').text('Lớp này hiện chưa có học sinh nào.');
@@ -987,31 +1015,29 @@
             }
 
             const totalStudents = fullRoster.length;
-            const completedCount = fullRoster.filter(function (x) { return x.StatusCode === 'Completed'; }).length;
-            const doingCount = fullRoster.filter(function (x) { return x.StatusCode === 'Doing'; }).length;
-            const notStartedCount = fullRoster.filter(function (x) { return x.StatusCode === 'NotStarted'; }).length;
-
-            const openEditableCount = fullRoster.filter(function (x) {
-                return x.PracticeId && x.PracticeId > 0 && x.AccessMode === 1;
-            }).length;
-
-            $('#open-class-practices-count').text(openEditableCount);
-            $('#btn-lock-class-practices').prop('disabled', false);
+            const countStatus = function (code) { return fullRoster.filter(function (x) { return x.StatusCode === code; }).length; };
 
             $('#practice-roster-summary').html(
-                '<span class="badge bg-success me-1">Đã nộp: ' + completedCount + '/' + totalStudents + '</span>' +
-                '<span class="badge bg-warning text-dark me-1">Đang làm: ' + doingCount + '</span>' +
-                '<span class="badge bg-secondary me-2">Chưa làm: ' + notStartedCount + '</span>' +
+                '<span class="me-2">Tổng: ' + totalStudents + '</span>' +
+                '<span class="badge bg-secondary me-1">Chưa bắt đầu: ' + countStatus('NotStarted') + '</span>' +
+                '<span class="badge bg-warning text-dark me-1">Mở quyền sửa: ' + countStatus('Open') + '</span>' +
+                '<span class="badge bg-dark me-1">Tạm khóa: ' + countStatus('Locked') + '</span>' +
+                '<span class="badge bg-success me-1">Đã nộp: ' + countStatus('Submitted') + '</span>' +
+                '<span class="badge bg-info text-dark me-1">Đã xem: ' + countStatus('Reviewed') + '</span>' +
+                '<span class="badge bg-primary me-2">Đã chấm: ' + countStatus('Graded') + '</span>' +
                 (lastPracticeUpdatedTime ? '<span class="text-muted small">• Cập nhật lúc: ' + lastPracticeUpdatedTime + '</span>' : '')
             );
 
             const selectedStatusFilter = $('#practice-filter-status').val() || 'all';
+            const search = ($('#practice-filter-search').val() || '').trim().toLocaleLowerCase();
             const filteredRoster = fullRoster.filter(function (item) {
-                return selectedStatusFilter === 'all' || item.StatusCode === selectedStatusFilter;
+                return (selectedStatusFilter === 'all' || item.StatusCode === selectedStatusFilter) &&
+                    (!search || (item.StudentName || '').toLocaleLowerCase().includes(search) ||
+                        (item.Username || '').toLocaleLowerCase().includes(search));
             });
 
             if (filteredRoster.length === 0) {
-                $container.append('<div class="text-center py-4 text-muted">Không có học sinh nào thuộc trạng thái đang lọc.</div>');
+                $container.append('<div class="text-center py-4 text-muted">Không có học sinh nào phù hợp với bộ lọc.</div>');
                 return;
             }
 
@@ -1055,18 +1081,17 @@
 
                 // Cột Trạng thái
                 const $tdStatus = $('<td class="text-center"></td>');
-                if (pr.StatusCode === 'Completed') {
-                    const isGraded = (pr.Status === @((int)PracticeStatus.Graded));
-                    $tdStatus.append(isGraded
-                        ? '<span class="badge bg-primary">GV đã nhận xét</span>'
-                        : '<span class="badge bg-success">Đã nộp</span>');
-                    $tdStatus.append($('<div class="text-muted mt-1" style="font-size:0.75rem;"></div>').text(pr.UpdatedTimeText));
-                } else if (pr.StatusCode === 'Doing') {
-                    $tdStatus.append('<span class="badge bg-warning text-dark">Đang làm</span>');
-                    $tdStatus.append($('<div class="text-muted mt-1" style="font-size:0.75rem;"></div>').text(pr.UpdatedTimeText));
-                } else {
-                    $tdStatus.append('<span class="badge bg-secondary">Chưa làm</span>');
-                }
+                const statusBadges = {
+                    NotStarted: '<span class="badge bg-secondary">Chưa bắt đầu</span>',
+                    Open: '<span class="badge bg-warning text-dark">Mở quyền sửa</span>',
+                    Locked: '<span class="badge bg-dark">Tạm khóa</span>',
+                    Submitted: '<span class="badge bg-success">Đã nộp</span>',
+                    Reviewed: '<span class="badge bg-info text-dark">Đã xem</span>',
+                    Graded: '<span class="badge bg-primary">Đã chấm</span>'
+                };
+                $tdStatus.append(statusBadges[pr.StatusCode] || '–');
+                if (pr.StartedTimeText) $tdStatus.append($('<div class="text-muted small mt-1"></div>').text('Tạo bài: ' + pr.StartedTimeText));
+                if (pr.ClosedTimeText) $tdStatus.append($('<div class="text-muted small"></div>').text('Đóng / nộp: ' + pr.ClosedTimeText));
                 $tr.append($tdStatus);
 
                 // Cột Quyền tệp
@@ -1160,15 +1185,10 @@
                         bootstrap.Modal.getOrCreateInstance(modalEl).hide();
                     }
 
-                    // Cập nhật trực tiếp bản ghi trong bộ nhớ hiện tại và vẽ lại bảng
                     const targetItem = currentPracticeRosterData.find(function (x) { return x.PracticeId === practiceId; });
-                    if (targetItem && res.Data) {
-                        targetItem.Score = res.Data.Score;
-                        targetItem.TeacherFeedback = res.Data.TeacherFeedback;
-                        targetItem.Status = @((int)PracticeStatus.Graded);
-                        targetItem.StatusCode = 'Completed';
+                    if (targetItem) {
+                        loadClassPracticeRoster($('#practice-filter-class').val(), $('#practice-filter-topic').val());
                     }
-                    renderClassPracticeRosterTable(currentPracticeRosterData);
 
                     Swal.fire({
                         icon: 'success',
@@ -1215,22 +1235,26 @@
             const classNameText = $('#practice-filter-class option:selected').text().trim();
             const topicTitleText = $('#practice-filter-topic option:selected').text().trim();
             const $btn = $(this);
-            const originalHtml = $btn.html();
+            const count = openPracticeCount;
+            const requestVersion = practiceRequestVersion;
+            if (practiceLockPending || count === null || count <= 0) return;
 
             Swal.fire({
                 icon: 'warning',
                 title: 'Xác nhận thu bài & khóa tệp',
-                text: 'Thu hồi quyền chỉnh sửa và chuyển toàn bộ tệp đang mở của "' + classNameText + '" đối với bài "' + topicTitleText + '" về chế độ Chỉ xem (View-Only)?',
+                text: 'Dự kiến xử lý ' + count + ' tệp đang mở của "' + classNameText + '" đối với bài "' + topicTitleText + '". Số thực tế có thể thay đổi; tệp cũ chưa riêng tư hoặc bài draw.io chưa lưu có thể bị bỏ qua.',
                 showCancelButton: true,
                 confirmButtonText: 'Thu bài & Khóa ngay',
                 cancelButtonText: 'Hủy',
                 confirmButtonColor: '#dc3545'
             }).then(function (confirmResult) {
-                if (!confirmResult.isConfirmed) {
+                if (!confirmResult.isConfirmed || requestVersion !== practiceRequestVersion || practiceLockPending ||
+                    classId !== $('#practice-filter-class').val() || topicId !== $('#practice-filter-topic').val()) {
                     return;
                 }
 
-                $btn.prop('disabled', true).find('.btn-lock-text').text('Đang khóa tệp...');
+                practiceLockPending = true;
+                $btn.prop('disabled', true);
                 const token = $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val();
 
                 $.ajax({
@@ -1249,8 +1273,6 @@
                         confirmButtonText: 'OK'
                     });
 
-                    // Tải lại ngay danh sách của lớp & bài thực hành hiện tại mà không cần reload cả trang
-                    loadClassPracticeRoster(classId, topicId);
                 })
                 .fail(function () {
                     Swal.fire({
@@ -1260,7 +1282,12 @@
                     });
                 })
                 .always(function () {
-                    $btn.prop('disabled', false).html(originalHtml);
+                    practiceLockPending = false;
+                    if (classId === $('#practice-filter-class').val() && topicId === $('#practice-filter-topic').val()) {
+                        loadClassPracticeRoster(classId, topicId);
+                    } else if (openPracticeCount !== null) {
+                        renderClassPracticeRosterTable(currentPracticeRosterData);
+                    }
                 });
             });
         });
