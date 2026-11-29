@@ -58,6 +58,17 @@ namespace itexam_v2.Services.Practices
                 : VerifiedGoogleRequiredMessage;
         }
 
+        internal static model_Result<string> ResolveTeacherGoogleEmail(UserSessionModel currentUser, IList<UserLogin> googleLinks)
+        {
+            var teacherEmail = PracticeWorkspaceService.SelectPracticeGoogleEmail(currentUser, googleLinks);
+            if (teacherEmail == null)
+            {
+                return model_Result<string>.Fail(GradingGoogleLinkMessage(currentUser));
+            }
+
+            return model_Result<string>.Success(teacherEmail);
+        }
+
         private readonly ItExamDbContext _db;
         private readonly IPracticeFileStorage _storage;
         private readonly IAccessScopeService _accessScope;
@@ -554,12 +565,14 @@ namespace itexam_v2.Services.Practices
 
             var googleLinks = await PracticeWorkspaceService.GoogleLinkForCurrentSession(_db.UserLogins.AsNoTracking(), currentUser)
                 .Take(2).ToListAsync();
-            var teacherEmail = PracticeWorkspaceService.SelectPracticeGoogleEmail(currentUser, googleLinks);
+            var emailCheck = ResolveTeacherGoogleEmail(currentUser, googleLinks);
 
-            if (teacherEmail == null)
+            if (!emailCheck.IsSuccess)
             {
-                return model_Result<VerifiedTeacherContext>.Fail(GradingGoogleLinkMessage(currentUser));
+                return model_Result<VerifiedTeacherContext>.Fail(emailCheck.Message);
             }
+
+            var teacherEmail = emailCheck.Data;
 
             int subjectId = dbUser.SubjectId ?? _accessScope.GetEffectiveTeacherSubjectId(currentUser);
             return model_Result<VerifiedTeacherContext>.Success(new VerifiedTeacherContext
