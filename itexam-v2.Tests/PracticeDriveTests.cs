@@ -727,6 +727,18 @@ namespace itexam_v2.Tests
             // Newly created unlinked teacher sees the first-login prompt.
             Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(newTeacher, hasGoogleLink: false), Is.True);
 
+            // Imported teacher who activates their account before first sign-in still sees the first-login prompt.
+            string activationCode = itexam_v2.Helpers.Security.AccountActivation.GenerateCode();
+            var importedTeacher = new AppUser
+            {
+                Id = 44,
+                Role = UserRole.Teacher,
+                IsActive = true,
+                ActivationCodeHash = itexam_v2.Helpers.Security.AccountActivation.HashCode(activationCode)
+            };
+            Assert.That(itexam_v2.Helpers.Security.AccountActivation.TryActivate(importedTeacher, activationCode, "Teacher#12345"), Is.True);
+            Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(importedTeacher, hasGoogleLink: false), Is.True);
+
             // Already linked teacher does not see the prompt.
             Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(newTeacher, hasGoogleLink: true), Is.False);
 
