@@ -727,7 +727,12 @@ namespace itexam_v2.Tests
             // Newly created unlinked teacher sees the first-login prompt.
             Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(newTeacher, hasGoogleLink: false), Is.True);
 
-            // Imported teacher who activates their account before first sign-in still sees the first-login prompt.
+            // School admin editing the newly issued teacher account before first sign-in sets UpdatedAt,
+            // but must still prompt on the teacher's first successful sign-in.
+            newTeacher.UpdatedAt = new DateTime(2026, 11, 29, 9, 0, 0);
+            Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(newTeacher, hasGoogleLink: false), Is.True);
+
+            // Imported teacher who activates their account preserves UpdatedAt audit timestamp and still sees the first-login prompt.
             string activationCode = itexam_v2.Helpers.Security.AccountActivation.GenerateCode();
             var importedTeacher = new AppUser
             {
@@ -737,7 +742,18 @@ namespace itexam_v2.Tests
                 ActivationCodeHash = itexam_v2.Helpers.Security.AccountActivation.HashCode(activationCode)
             };
             Assert.That(itexam_v2.Helpers.Security.AccountActivation.TryActivate(importedTeacher, activationCode, "Teacher#12345"), Is.True);
+            Assert.That(importedTeacher.UpdatedAt, Is.Not.Null);
             Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(importedTeacher, hasGoogleLink: false), Is.True);
+
+            // Established teacher (GoogleLinkPromptHandled marked by upgrade migration) is not retroactively prompted.
+            var establishedTeacher = new AppUser
+            {
+                Id = 45,
+                Role = UserRole.Teacher,
+                IsActive = true,
+                GoogleLinkPromptHandled = true
+            };
+            Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(establishedTeacher, hasGoogleLink: false), Is.False);
 
             // Already linked teacher does not see the prompt.
             Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(newTeacher, hasGoogleLink: true), Is.False);
@@ -746,8 +762,9 @@ namespace itexam_v2.Tests
             var newStudent = new AppUser { Id = 43, Role = UserRole.Student, IsActive = true };
             Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(newStudent, hasGoogleLink: false), Is.False);
 
-            // Once first login starts a session, subsequent logins (even after logout) do not re-trigger the prompt.
+            // Once first login starts a session, GoogleLinkPromptHandled is set and subsequent logins (even after logout) do not re-trigger.
             LoginDeviceGuardService.StartSession(newTeacher, new DateTime(2026, 11, 29, 10, 0, 0, DateTimeKind.Utc));
+            Assert.That(newTeacher.GoogleLinkPromptHandled, Is.True);
             Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(newTeacher, hasGoogleLink: false), Is.False);
             LoginDeviceGuardService.EndSession(newTeacher);
             Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(newTeacher, hasGoogleLink: false), Is.False);

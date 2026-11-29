@@ -415,9 +415,7 @@ namespace itexam_v2.Services.Auth
             return user != null &&
                    user.Role == UserRole.Teacher &&
                    !hasGoogleLink &&
-                   !user.UpdatedAt.HasValue &&
-                   !user.ActiveSessionLastActivityAt.HasValue &&
-                   !user.LastSeenAt.HasValue;
+                   !user.GoogleLinkPromptHandled;
         }
 
         internal static void BindVerifiedGoogleSession(UserSessionModel session, string subject, string email)

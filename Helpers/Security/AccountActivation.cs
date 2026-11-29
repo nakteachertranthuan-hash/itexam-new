@@ -78,10 +78,7 @@ namespace itexam_v2.Helpers.Security
             user.PasswordHash = PasswordHasherHelper.HashPassword(newPassword);
             user.ActivationCodeHash = null;
             user.SecurityStamp = Guid.NewGuid().ToString("N");
-            if (user.Role != UserRole.Teacher)
-            {
-                user.UpdatedAt = DateTime.Now;
-            }
+            user.UpdatedAt = DateTime.Now;
             return true;
         }
 

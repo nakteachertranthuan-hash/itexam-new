@@ -90,6 +90,7 @@ namespace itexam_v2.Services.Auth
             user.ActiveSessionStamp = user.SecurityStamp;
             user.ActiveSessionLastActivityAt = now;
             user.LastSeenAt = now;
+            user.GoogleLinkPromptHandled = true;
             user.UpdatedAt = DateTime.Now;
         }
 
