@@ -47,7 +47,7 @@ namespace itexam_v2.Services.Practices
         internal const string VerifiedGoogleRequiredMessage =
             "Hãy đăng nhập ITExam bằng tài khoản Google đã liên kết để mở tệp bài làm gốc của học sinh.";
         internal const string LocalGoogleLinkRequiredMessage =
-            "Hãy xác minh lại tài khoản Google đã liên kết trong phiên hiện tại (mục liên kết Google trong hồ sơ) hoặc đăng nhập ITExam bằng Google để mở tệp bài làm gốc của học sinh.";
+            "Hãy xác minh hoặc liên kết tài khoản Google tại Bàn làm việc Giáo viên trong phiên hiện tại (hoặc đăng nhập ITExam bằng Google) để mở tệp bài làm gốc của học sinh.";
         internal const string NotLockedOrNotSubmittedMessage =
             "Bài làm chưa nộp hoặc chưa được khóa quyền chỉnh sửa nên chưa thể mở để chấm.";
 

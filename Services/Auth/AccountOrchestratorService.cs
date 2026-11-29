@@ -93,13 +93,27 @@ namespace itexam_v2.Services.Auth
                 if (AccountActivation.RequiresActivation(user))
                     return model_Result<UserSessionModel>.Fail(AccountActivation.NotActivatedMessage);
 
+                bool isTeacherWithoutPriorLogin = ShouldPromptTeacherGoogleLinkOnFirstLogin(user, hasGoogleLink: false);
+                bool promptTeacherGoogleLink = isTeacherWithoutPriorLogin &&
+                    !await GoogleLinksForUser(_db.UserLogins.AsNoTracking(), user.Id).AnyAsync();
+
                 var allowed = await _deviceGuard.GuardAsync(user, attempt, AuthProviderType.Local);
                 await _db.SaveChangesAsync();
                 transaction.Commit();
 
-                return allowed
-                    ? model_Result<UserSessionModel>.Success(BuildAndStoreSession(user, AuthProviderType.Local), "Đăng nhập thành công.")
-                    : model_Result<UserSessionModel>.Fail(LoginDeviceGuardService.BlockedMessage);
+                if (!allowed)
+                {
+                    return model_Result<UserSessionModel>.Fail(LoginDeviceGuardService.BlockedMessage);
+                }
+
+                var session = BuildAndStoreSession(user, AuthProviderType.Local);
+                if (promptTeacherGoogleLink)
+                {
+                    session.ShouldPromptTeacherGoogleLink = true;
+                    _sessionHelper.SetSession(session);
+                }
+
+                return model_Result<UserSessionModel>.Success(session, "Đăng nhập thành công.");
             }
         }
 
@@ -372,6 +386,16 @@ namespace itexam_v2.Services.Auth
             }
         }
 
+        internal static bool ShouldPromptTeacherGoogleLinkOnFirstLogin(AppUser user, bool hasGoogleLink)
+        {
+            return user != null &&
+                   user.Role == UserRole.Teacher &&
+                   !hasGoogleLink &&
+                   !user.UpdatedAt.HasValue &&
+                   !user.ActiveSessionLastActivityAt.HasValue &&
+                   !user.LastSeenAt.HasValue;
+        }
+
         internal static void BindVerifiedGoogleSession(UserSessionModel session, string subject, string email)
         {
             if (session == null || string.IsNullOrWhiteSpace(subject) || string.IsNullOrWhiteSpace(email))
@@ -381,6 +405,7 @@ namespace itexam_v2.Services.Auth
 
             session.VerifiedGoogleSubject = subject.Trim();
             session.VerifiedGoogleEmail = email.Trim();
+            session.ShouldPromptTeacherGoogleLink = false;
         }
 
         // =====================================================================

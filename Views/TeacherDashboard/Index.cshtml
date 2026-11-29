@@ -1,7 +1,9 @@
 ﻿@model itexam_v2.Models.Dashboard.TeacherDashboardViewModel
+@using System.Configuration
 @using itexam_v2.Common.Enums
 @{
     ViewBag.Title = "Bàn làm việc Giáo viên - ITExam";
+    string googleClientId = ConfigurationManager.AppSettings["GoogleAuth:ClientId"];
 }
 
 <style>
@@ -59,6 +61,78 @@
                 </a>
             </div>
         </div>
+
+        <!-- Trạng thái liên kết / xác minh Google cho giáo viên -->
+        <div id="teacher-google-link-panel" class="card border-0 shadow-sm mb-4">
+            <div class="card-body py-3 px-4 d-flex justify-content-between align-items-center flex-wrap gap-3">
+                @if (Model.IsGoogleLinked && Model.IsGoogleSessionVerified)
+                {
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="badge bg-success d-inline-flex align-items-center gap-1 px-3 py-2">
+                            <span class="iconify" data-icon="mdi:google" data-width="16"></span>
+                            <span>Đã xác minh Google</span>
+                        </span>
+                        <span class="text-muted small">@Model.VerifiedGoogleEmail</span>
+                    </div>
+                }
+                else
+                {
+                    <div>
+                        @if (!Model.IsGoogleLinked)
+                        {
+                            <div class="fw-semibold text-dark">Chưa liên kết tài khoản Google</div>
+                            <div class="text-muted small">Giáo viên cần liên kết với tài khoản GG để dùng nhiều tính năng cao cấp.</div>
+                        }
+                        else
+                        {
+                            <div class="fw-semibold text-dark">Cần xác minh Google cho phiên làm việc này</div>
+                            <div class="text-muted small">Xác minh lại tài khoản Google đã liên kết để mở tệp bài làm gốc của học sinh trên Google Drive.</div>
+                        }
+                    </div>
+                    <div class="d-flex align-items-center gap-2">
+                        @if (!string.IsNullOrWhiteSpace(googleClientId))
+                        {
+                            <div id="g_id_onload"
+                                 data-client_id="@googleClientId"
+                                 data-context="use"
+                                 data-ux_mode="popup"
+                                 data-callback="onTeacherLinkGoogleCallback"
+                                 data-auto_prompt="false">
+                            </div>
+                            <div class="g_id_signin"
+                                 data-type="standard"
+                                 data-shape="rectangular"
+                                 data-theme="outline"
+                                 data-text="@(Model.IsGoogleLinked ? "continue_with" : "signin_with")"
+                                 data-size="medium"
+                                 data-logo_alignment="left">
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+
+        @if (Model.ShowFirstLoginGoogleLinkPrompt)
+        {
+            <div class="modal fade" id="teacherFirstLoginGoogleModal" tabindex="-1" aria-labelledby="teacherFirstLoginGoogleModalLabel" aria-hidden="true">
+                <div class="modal-dialog modal-dialog-centered">
+                    <div class="modal-content border-0 shadow">
+                        <div class="modal-header">
+                            <h5 class="modal-title fw-bold" id="teacherFirstLoginGoogleModalLabel">Liên kết tài khoản Google</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                        </div>
+                        <div class="modal-body">
+                            <p class="mb-0">Giáo viên cần liên kết với tài khoản GG để dùng nhiều tính năng cao cấp</p>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Để sau</button>
+                            <button type="button" class="btn btn-primary" id="btn-teacher-first-login-link-google">Liên kết Google</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        }
 
         <!-- 4 Thẻ chỉ số thống kê học liệu -->
         <div class="row g-3 mb-4">
@@ -1293,4 +1367,65 @@
         });
     })(jQuery);
     </script>
+    @if (!Model.IsGoogleSessionVerified && !string.IsNullOrWhiteSpace(googleClientId))
+    {
+        <script src="https://accounts.google.com/gsi/client" async defer></script>
+        <script>
+            function onTeacherLinkGoogleCallback(response) {
+                if (!response || !response.credential) return;
+                var tokenInput = document.querySelector('#teacher-dash-token-form input[name="__RequestVerificationToken"]');
+                var token = tokenInput ? tokenInput.value : '';
+
+                var body = new URLSearchParams();
+                body.append('__RequestVerificationToken', token);
+                body.append('idToken', response.credential);
+
+                fetch('@Url.Action("LinkGoogleAccount", "Account")', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                        'X-Requested-With': 'XMLHttpRequest'
+                    },
+                    body: body.toString()
+                })
+                .then(function (r) { return r.json(); })
+                .then(function (res) {
+                    Swal.fire({
+                        icon: (res && res.IsSuccess) ? 'success' : 'info',
+                        text: (res && res.Message) ? res.Message : 'Đã xử lý liên kết Google.',
+                        confirmButtonText: 'Đóng'
+                    });
+                    if (res && res.IsSuccess) {
+                        window.location.reload();
+                    }
+                });
+            }
+        </script>
+    }
+    @if (Model.ShowFirstLoginGoogleLinkPrompt)
+    {
+        <script>
+            document.addEventListener('DOMContentLoaded', function () {
+                var modalEl = document.getElementById('teacherFirstLoginGoogleModal');
+                if (!modalEl || typeof bootstrap === 'undefined' || !bootstrap.Modal) return;
+                var modal = new bootstrap.Modal(modalEl);
+                modal.show();
+
+                var linkBtn = document.getElementById('btn-teacher-first-login-link-google');
+                if (linkBtn) {
+                    linkBtn.addEventListener('click', function () {
+                        modal.hide();
+                        var panel = document.getElementById('teacher-google-link-panel');
+                        if (panel) {
+                            panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            panel.classList.add('border', 'border-primary');
+                        }
+                        if (window.google && google.accounts && google.accounts.id) {
+                            google.accounts.id.prompt();
+                        }
+                    });
+                }
+            });
+        </script>
+    }
 }

@@ -714,6 +714,33 @@ namespace itexam_v2.Tests
             Assert.That(googleStaleResult.Message, Is.EqualTo(PracticeGradingGrantService.VerifiedGoogleRequiredMessage));
         }
 
+        [Test]
+        public void TeacherFirstLoginGoogleLinkPromptTriggersOnceForUnlinkedTeacherOnly()
+        {
+            var newTeacher = new AppUser
+            {
+                Id = 42,
+                Role = UserRole.Teacher,
+                IsActive = true
+            };
+
+            // Newly created unlinked teacher sees the first-login prompt.
+            Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(newTeacher, hasGoogleLink: false), Is.True);
+
+            // Already linked teacher does not see the prompt.
+            Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(newTeacher, hasGoogleLink: true), Is.False);
+
+            // Non-teacher roles do not see the teacher first-login prompt.
+            var newStudent = new AppUser { Id = 43, Role = UserRole.Student, IsActive = true };
+            Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(newStudent, hasGoogleLink: false), Is.False);
+
+            // Once first login starts a session, subsequent logins (even after logout) do not re-trigger the prompt.
+            LoginDeviceGuardService.StartSession(newTeacher, new DateTime(2026, 11, 29, 10, 0, 0, DateTimeKind.Utc));
+            Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(newTeacher, hasGoogleLink: false), Is.False);
+            LoginDeviceGuardService.EndSession(newTeacher);
+            Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(newTeacher, hasGoogleLink: false), Is.False);
+        }
+
         private static string PrivateModifiedFile(string id, DateTime local)
         {
             return @"{""id"":""" + id + @""",""mimeType"":""application/vnd.google-apps.document"",""ownedByMe"":true,""writersCanShare"":false,""modifiedTime"":""" +
