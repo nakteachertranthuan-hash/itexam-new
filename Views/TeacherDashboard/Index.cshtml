@@ -1379,6 +1379,10 @@
                 var body = new URLSearchParams();
                 body.append('__RequestVerificationToken', token);
                 body.append('idToken', response.credential);
+                @if (Model.IsGoogleLinked)
+                {
+                    <text>body.append('verifyExistingOnly', 'true');</text>
+                }
 
                 fetch('@Url.Action("LinkGoogleAccount", "Account")', {
                     method: 'POST',

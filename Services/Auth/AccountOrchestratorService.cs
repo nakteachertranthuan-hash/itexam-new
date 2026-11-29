@@ -23,7 +23,7 @@ namespace itexam_v2.Services.Auth
         Task<model_Result<UserSessionModel>> RegisterLocalStudentAsync(RegisterViewModel model);
         Task<model_Result<UserSessionModel>> SignInOrProvisionGoogleAsync(string googleIdToken, LoginDeviceAttempt attempt);
         Task<model_Result<UserSessionModel>> CompleteTransferAsync(string token, string verificationCode = null);
-        Task<model_Result<bool>> LinkGoogleToCurrentAccountAsync(string googleIdToken);
+        Task<model_Result<bool>> LinkGoogleToCurrentAccountAsync(string googleIdToken, bool verifyExistingOnly = false);
         Task<model_Result<bool>> SetLocalPasswordAsync(SetLocalPasswordViewModel model);
         Task<model_Result<bool>> ChangeLocalPasswordAsync(ChangePasswordViewModel model);
         Task<model_Result<UserSessionModel>> CompleteStudentProfileAsync(CompleteProfileViewModel model);
@@ -319,7 +319,7 @@ namespace itexam_v2.Services.Auth
         // =====================================================================
         // 4. LIÊN KẾT TÀI KHOẢN GOOGLE CHO NGƯỜI DÙNG ĐANG ĐĂNG NHẬP LOCAL
         // =====================================================================
-        public async Task<model_Result<bool>> LinkGoogleToCurrentAccountAsync(string googleIdToken)
+        public async Task<model_Result<bool>> LinkGoogleToCurrentAccountAsync(string googleIdToken, bool verifyExistingOnly = false)
         {
             // Kiểm tra lại phiên đăng nhập hiện tại với Database trước khi ghi
             var sessionCheck = await _verificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: false);
@@ -350,21 +350,23 @@ namespace itexam_v2.Services.Auth
                 var existingGoogleLink = await _db.UserLogins
                     .FirstOrDefaultAsync(l => l.Provider == AuthProviderType.Google && l.ProviderKey == googleIdentity.ProviderKey);
 
+                string linkError;
+                if (!CanLinkOrVerifyGoogleIdentity(currentUserId, existingGoogleLink, verifyExistingOnly, out linkError))
+                {
+                    return model_Result<bool>.Fail(linkError);
+                }
+
                 if (existingGoogleLink != null)
                 {
-                    if (existingGoogleLink.UserId == currentUserId)
+                    if (!string.Equals(existingGoogleLink.ProviderEmail, googleIdentity.Email, StringComparison.OrdinalIgnoreCase))
                     {
-                        if (!string.Equals(existingGoogleLink.ProviderEmail, googleIdentity.Email, StringComparison.OrdinalIgnoreCase))
-                        {
-                            existingGoogleLink.ProviderEmail = googleIdentity.Email;
-                            await _db.SaveChangesAsync();
-                        }
-                        transaction.Commit();
-                        BindVerifiedGoogleSession(sessionCheck.Data, googleIdentity.ProviderKey, googleIdentity.Email);
-                        _sessionHelper.SetSession(sessionCheck.Data);
-                        return model_Result<bool>.Success(true, "Tài khoản Google này đã được liên kết và xác minh cho phiên hiện tại.");
+                        existingGoogleLink.ProviderEmail = googleIdentity.Email;
+                        await _db.SaveChangesAsync();
                     }
-                    return model_Result<bool>.Fail("Tài khoản Google này đã được liên kết với một tài khoản khác trong hệ thống.");
+                    transaction.Commit();
+                    BindVerifiedGoogleSession(sessionCheck.Data, googleIdentity.ProviderKey, googleIdentity.Email);
+                    _sessionHelper.SetSession(sessionCheck.Data);
+                    return model_Result<bool>.Success(true, "Tài khoản Google này đã được liên kết và xác minh cho phiên hiện tại.");
                 }
 
                 var newLogin = new UserLogin
@@ -384,6 +386,28 @@ namespace itexam_v2.Services.Auth
 
                 return model_Result<bool>.Success(true, "Liên kết tài khoản Google thành công! Từ nay bạn có thể dùng cả 2 cách để đăng nhập.");
             }
+        }
+
+        internal static bool CanLinkOrVerifyGoogleIdentity(
+            int currentUserId,
+            UserLogin existingGoogleLink,
+            bool verifyExistingOnly,
+            out string errorMessage)
+        {
+            if (existingGoogleLink != null && existingGoogleLink.UserId != currentUserId)
+            {
+                errorMessage = "Tài khoản Google này đã được liên kết với một tài khoản khác trong hệ thống.";
+                return false;
+            }
+
+            if (verifyExistingOnly && existingGoogleLink == null)
+            {
+                errorMessage = "Tài khoản Google vừa chọn không khớp với tài khoản Google đã liên kết của bạn. Hãy chọn đúng tài khoản Google đã liên kết.";
+                return false;
+            }
+
+            errorMessage = null;
+            return true;
         }
 
         internal static bool ShouldPromptTeacherGoogleLinkOnFirstLogin(AppUser user, bool hasGoogleLink)

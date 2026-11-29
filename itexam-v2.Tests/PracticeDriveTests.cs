@@ -741,6 +741,26 @@ namespace itexam_v2.Tests
             Assert.That(AccountOrchestratorService.ShouldPromptTeacherGoogleLinkOnFirstLogin(newTeacher, hasGoogleLink: false), Is.False);
         }
 
+        [Test]
+        public void VerifyExistingOnlyRejectsDifferentUnlinkedGoogleAccountInsteadOfAddingNewSignInMethod()
+        {
+            var ownLink = new UserLogin { UserId = 42, Provider = AuthProviderType.Google, ProviderKey = "sub-42", ProviderEmail = "teacher@school.edu" };
+            var otherLink = new UserLogin { UserId = 99, Provider = AuthProviderType.Google, ProviderKey = "sub-99", ProviderEmail = "other@school.edu" };
+
+            string err;
+            // Verify-only rejects a different, unlinked Google account (prevents silently adding a new sign-in method).
+            Assert.That(AccountOrchestratorService.CanLinkOrVerifyGoogleIdentity(42, existingGoogleLink: null, verifyExistingOnly: true, out err), Is.False);
+            Assert.That(err, Is.Not.Null.And.Not.Empty);
+
+            // Verify-only succeeds when the selected Google account matches the teacher's existing link.
+            Assert.That(AccountOrchestratorService.CanLinkOrVerifyGoogleIdentity(42, ownLink, verifyExistingOnly: true, out err), Is.True);
+            Assert.That(err, Is.Null);
+
+            // First-time linking (verifyExistingOnly = false) allows an unlinked Google account, but still rejects another user's link.
+            Assert.That(AccountOrchestratorService.CanLinkOrVerifyGoogleIdentity(42, existingGoogleLink: null, verifyExistingOnly: false, out err), Is.True);
+            Assert.That(AccountOrchestratorService.CanLinkOrVerifyGoogleIdentity(42, otherLink, verifyExistingOnly: false, out err), Is.False);
+        }
+
         private static string PrivateModifiedFile(string id, DateTime local)
         {
             return @"{""id"":""" + id + @""",""mimeType"":""application/vnd.google-apps.document"",""ownedByMe"":true,""writersCanShare"":false,""modifiedTime"":""" +
