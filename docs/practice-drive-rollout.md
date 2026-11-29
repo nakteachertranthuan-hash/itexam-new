@@ -14,8 +14,8 @@ Students can review their own submissions in ITExam as well. To edit, sign in to
 account, then open a new Google tab if the embedded editor is blocked. With
 multiple linked accounts, new files use the current Google sign-in. To resume
 an existing file, use the account it was shared with; contact an operator if
-that account is no longer available. ITExam refreshes the verified email
-against the stable Google identity at each Google sign-in.
+that account is no longer available. ITExam refreshes the verified email against the stable Google identity at each Google sign-in.
+For teacher grading, Drive `Permissions.Create` grants access by email address (Drive v3 does not accept OIDC `sub` and ITExam does not request Workspace Admin Directory scopes), so `PracticeGradingGrantService` fails closed unless the current session—whether signed in via Google or via local password—has verified its Google `(sub, email)` in this session (via Google sign-in or `/Account/LinkGoogleAccount`, which refreshes `UserLogin.ProviderEmail` and binds `VerifiedGoogleSubject`/`VerifiedGoogleEmail` on the session). Historical `UserLogin.ProviderEmail` rows alone are never trusted for new teacher reader grants, preventing a reassigned Workspace email from receiving private student submissions.
 
 The template field accepts an ID of a native Docs/Sheets file of the right type,
 owned by the dedicated Drive account with no other permissions and with writer

@@ -46,8 +46,58 @@ namespace itexam_v2.Services.Practices
             "Chỉ giáo viên phụ trách lớp và môn của bài làm mới được mở tệp gốc để chấm bài.";
         internal const string VerifiedGoogleRequiredMessage =
             "Hãy đăng nhập ITExam bằng tài khoản Google đã liên kết để mở tệp bài làm gốc của học sinh.";
+        internal const string LocalGoogleLinkRequiredMessage =
+            "Hãy xác minh hoặc liên kết tài khoản Google tại Bàn làm việc Giáo viên trong phiên hiện tại (hoặc đăng nhập ITExam bằng Google) để mở tệp bài làm gốc của học sinh.";
         internal const string NotLockedOrNotSubmittedMessage =
             "Bài làm chưa nộp hoặc chưa được khóa quyền chỉnh sửa nên chưa thể mở để chấm.";
+
+        internal static string GradingGoogleLinkMessage(UserSessionModel user)
+        {
+            return user != null && user.AuthProvider == AuthProviderType.Local
+                ? LocalGoogleLinkRequiredMessage
+                : VerifiedGoogleRequiredMessage;
+        }
+
+        internal static IQueryable<UserLogin> GoogleLinkForVerifiedGradingSession(IQueryable<UserLogin> links, UserSessionModel user)
+        {
+            if (user == null ||
+                (user.AuthProvider != AuthProviderType.Google && user.AuthProvider != AuthProviderType.Local) ||
+                string.IsNullOrWhiteSpace(user.VerifiedGoogleSubject) ||
+                string.IsNullOrWhiteSpace(user.VerifiedGoogleEmail))
+            {
+                return links.Where(l => false);
+            }
+
+            return AccountOrchestratorService.GoogleLinksForUser(links, user.UserId)
+                .Where(l => l.ProviderKey == user.VerifiedGoogleSubject);
+        }
+
+        internal static model_Result<string> ResolveTeacherGoogleEmail(UserSessionModel currentUser, IList<UserLogin> googleLinks)
+        {
+            if (currentUser == null ||
+                (currentUser.AuthProvider != AuthProviderType.Google && currentUser.AuthProvider != AuthProviderType.Local) ||
+                string.IsNullOrWhiteSpace(currentUser.VerifiedGoogleSubject) ||
+                string.IsNullOrWhiteSpace(currentUser.VerifiedGoogleEmail) ||
+                googleLinks == null ||
+                googleLinks.Count != 1)
+            {
+                return model_Result<string>.Fail(GradingGoogleLinkMessage(currentUser));
+            }
+
+            var link = googleLinks[0];
+            if (link == null ||
+                link.UserId != currentUser.UserId ||
+                link.Provider != AuthProviderType.Google ||
+                string.IsNullOrWhiteSpace(link.ProviderKey) ||
+                string.IsNullOrWhiteSpace(link.ProviderEmail) ||
+                !string.Equals(link.ProviderKey, currentUser.VerifiedGoogleSubject.Trim(), StringComparison.Ordinal) ||
+                !string.Equals(link.ProviderEmail.Trim(), currentUser.VerifiedGoogleEmail.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return model_Result<string>.Fail(GradingGoogleLinkMessage(currentUser));
+            }
+
+            return model_Result<string>.Success(link.ProviderEmail.Trim());
+        }
 
         private readonly ItExamDbContext _db;
         private readonly IPracticeFileStorage _storage;
@@ -543,14 +593,16 @@ namespace itexam_v2.Services.Practices
                     "Tài khoản giáo viên đã thay đổi phân quyền hoặc không còn hoạt động.");
             }
 
-            var teacherEmail = await PracticeWorkspaceService.GoogleLinkForCurrentSession(_db.UserLogins.AsNoTracking(), currentUser)
-                .Select(l => l.ProviderEmail)
-                .FirstOrDefaultAsync();
+            var googleLinks = await GoogleLinkForVerifiedGradingSession(_db.UserLogins.AsNoTracking(), currentUser)
+                .Take(2).ToListAsync();
+            var emailCheck = ResolveTeacherGoogleEmail(currentUser, googleLinks);
 
-            if (!PracticeWorkspaceService.IsCurrentPracticeGoogleEmail(currentUser, teacherEmail))
+            if (!emailCheck.IsSuccess)
             {
-                return model_Result<VerifiedTeacherContext>.Fail(VerifiedGoogleRequiredMessage);
+                return model_Result<VerifiedTeacherContext>.Fail(emailCheck.Message);
             }
+
+            var teacherEmail = emailCheck.Data;
 
             int subjectId = dbUser.SubjectId ?? _accessScope.GetEffectiveTeacherSubjectId(currentUser);
             return model_Result<VerifiedTeacherContext>.Success(new VerifiedTeacherContext

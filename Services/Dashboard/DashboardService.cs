@@ -266,10 +266,19 @@ namespace itexam_v2.Services.Dashboard
                 recentPracticesQuery = recentPracticesQuery.Where(p => p.Student.ClassId.HasValue && accessibleClassIds.Contains(p.Student.ClassId.Value));
             }
 
+            bool hasGoogleLink = await AccountOrchestratorService.GoogleLinksForUser(_db.UserLogins.AsNoTracking(), currentUser.UserId).AnyAsync();
+            bool isGoogleSessionVerified = hasGoogleLink &&
+                !string.IsNullOrWhiteSpace(currentUser.VerifiedGoogleSubject) &&
+                !string.IsNullOrWhiteSpace(currentUser.VerifiedGoogleEmail);
+
             var vm = new TeacherDashboardViewModel
             {
                 TeacherName = currentUser.FullName,
                 SchoolName = currentUser.SchoolName ?? "Hệ thống ITExam",
+                IsGoogleLinked = hasGoogleLink,
+                IsGoogleSessionVerified = isGoogleSessionVerified,
+                VerifiedGoogleEmail = isGoogleSessionVerified ? currentUser.VerifiedGoogleEmail : null,
+                ShowFirstLoginGoogleLinkPrompt = currentUser.IsTeacher && !hasGoogleLink && currentUser.ShouldPromptTeacherGoogleLink,
                 TotalLessons = await lessonQuery.CountAsync(),
                 TotalPracticeTopics = await topicQuery.CountAsync(),
                 TotalQuestionsInBank = await questionQuery.CountAsync(),

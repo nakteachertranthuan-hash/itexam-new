@@ -339,9 +339,9 @@ namespace itexam_v2.Controllers
         [HttpPost]
         [CustomAuth(UserRole.Admin, UserRole.Teacher, UserRole.Student, RequireCompletedProfile = false)]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> LinkGoogleAccount(string idToken)
+        public async Task<JsonResult> LinkGoogleAccount(string idToken, bool verifyExistingOnly = false)
         {
-            var result = await _accountService.LinkGoogleToCurrentAccountAsync(idToken);
+            var result = await _accountService.LinkGoogleToCurrentAccountAsync(idToken, verifyExistingOnly);
             return Json(result);
         }
 

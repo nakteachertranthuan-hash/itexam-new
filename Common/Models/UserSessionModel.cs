@@ -66,6 +66,7 @@ namespace itexam_v2.Common.Models
         public AuthProviderType AuthProvider { get; set; }
         internal string VerifiedGoogleSubject { get; set; }
         internal string VerifiedGoogleEmail { get; set; }
+        internal bool ShouldPromptTeacherGoogleLink { get; set; }
 
         /// <summary>
         /// Mã dấu vân tay bảo mật. Dùng để đối chiếu với cột SecurityStamp trong bảng Users

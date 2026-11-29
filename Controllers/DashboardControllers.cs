@@ -86,6 +86,11 @@ namespace itexam_v2.Controllers
             var currentUser = _sessionHelper.GetCurrentSession();
             await _examService.FinalizeExpiredAttemptsAsync(currentUser);
             var result = await _dashboardService.GetTeacherDashboardAsync(currentUser);
+            if (currentUser != null && currentUser.ShouldPromptTeacherGoogleLink)
+            {
+                currentUser.ShouldPromptTeacherGoogleLink = false;
+                _sessionHelper.SetSession(currentUser);
+            }
             return View(result.Data);
         }
 
