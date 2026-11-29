@@ -46,8 +46,17 @@ namespace itexam_v2.Services.Practices
             "Chỉ giáo viên phụ trách lớp và môn của bài làm mới được mở tệp gốc để chấm bài.";
         internal const string VerifiedGoogleRequiredMessage =
             "Hãy đăng nhập ITExam bằng tài khoản Google đã liên kết để mở tệp bài làm gốc của học sinh.";
+        internal const string LocalGoogleLinkRequiredMessage =
+            "Hãy liên kết một tài khoản Google duy nhất trong hồ sơ để mở tệp bài làm gốc của học sinh. Nếu đã liên kết nhiều tài khoản, hãy đăng nhập ITExam bằng Google cần dùng.";
         internal const string NotLockedOrNotSubmittedMessage =
             "Bài làm chưa nộp hoặc chưa được khóa quyền chỉnh sửa nên chưa thể mở để chấm.";
+
+        internal static string GradingGoogleLinkMessage(UserSessionModel user)
+        {
+            return user != null && user.AuthProvider == AuthProviderType.Local
+                ? LocalGoogleLinkRequiredMessage
+                : VerifiedGoogleRequiredMessage;
+        }
 
         private readonly ItExamDbContext _db;
         private readonly IPracticeFileStorage _storage;
@@ -543,13 +552,13 @@ namespace itexam_v2.Services.Practices
                     "Tài khoản giáo viên đã thay đổi phân quyền hoặc không còn hoạt động.");
             }
 
-            var teacherEmail = await PracticeWorkspaceService.GoogleLinkForCurrentSession(_db.UserLogins.AsNoTracking(), currentUser)
-                .Select(l => l.ProviderEmail)
-                .FirstOrDefaultAsync();
+            var googleLinks = await PracticeWorkspaceService.GoogleLinkForCurrentSession(_db.UserLogins.AsNoTracking(), currentUser)
+                .Take(2).ToListAsync();
+            var teacherEmail = PracticeWorkspaceService.SelectPracticeGoogleEmail(currentUser, googleLinks);
 
-            if (!PracticeWorkspaceService.IsCurrentPracticeGoogleEmail(currentUser, teacherEmail))
+            if (teacherEmail == null)
             {
-                return model_Result<VerifiedTeacherContext>.Fail(VerifiedGoogleRequiredMessage);
+                return model_Result<VerifiedTeacherContext>.Fail(GradingGoogleLinkMessage(currentUser));
             }
 
             int subjectId = dbUser.SubjectId ?? _accessScope.GetEffectiveTeacherSubjectId(currentUser);
