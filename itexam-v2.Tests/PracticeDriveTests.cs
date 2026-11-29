@@ -622,13 +622,50 @@ namespace itexam_v2.Tests
                 ProviderEmail = "other@gmail.com"
             };
 
-            // Local teacher with exactly one verified Google link succeeds through PracticeGradingGrantService (not unverified local Email).
             var queryableLinks = new[] { singleLink, otherUserLink }.AsQueryable();
-            var matchedForLocal = PracticeWorkspaceService.GoogleLinkForCurrentSession(queryableLinks, localTeacher).ToList();
+
+            // Denial (fail closed): Local teacher with ONLY a historical UserLogin row and no current-session
+            // Google principal verification is rejected (prevents stale/reassigned Workspace emails from receiving grants).
+            Assert.That(PracticeGradingGrantService.GoogleLinkForVerifiedGradingSession(queryableLinks, localTeacher).ToList(), Is.Empty);
+            var unverifiedLocalResult = PracticeGradingGrantService.ResolveTeacherGoogleEmail(localTeacher, new List<UserLogin> { singleLink });
+            Assert.That(unverifiedLocalResult.IsSuccess, Is.False);
+            Assert.That(unverifiedLocalResult.Message, Is.EqualTo(PracticeGradingGrantService.LocalGoogleLinkRequiredMessage));
+
+            // Local teacher who verified their linked Google principal in the current session succeeds
+            // (and this regression fails if PracticeGradingGrantService reverts to Google-login-only).
+            AccountOrchestratorService.BindVerifiedGoogleSession(localTeacher, "google-sub-42", "teacher.verified@gmail.com");
+            var matchedForLocal = PracticeGradingGrantService.GoogleLinkForVerifiedGradingSession(queryableLinks, localTeacher).ToList();
             Assert.That(matchedForLocal.Count, Is.EqualTo(1));
             var localResult = PracticeGradingGrantService.ResolveTeacherGoogleEmail(localTeacher, matchedForLocal);
             Assert.That(localResult.IsSuccess, Is.True);
             Assert.That(localResult.Data, Is.EqualTo("teacher.verified@gmail.com"));
+
+            // Denial (reassigned Workspace email): same email string, different Google principal (sub) fails closed.
+            var reassignedPrincipalSession = new UserSessionModel
+            {
+                UserId = 42,
+                Role = UserRole.Teacher,
+                SchoolId = 1,
+                AuthProvider = AuthProviderType.Local,
+                VerifiedGoogleSubject = "google-sub-new-holder",
+                VerifiedGoogleEmail = "teacher.verified@gmail.com"
+            };
+            Assert.That(PracticeGradingGrantService.GoogleLinkForVerifiedGradingSession(queryableLinks, reassignedPrincipalSession).ToList(), Is.Empty);
+            var reassignedPrincipalResult = PracticeGradingGrantService.ResolveTeacherGoogleEmail(reassignedPrincipalSession, new List<UserLogin> { singleLink });
+            Assert.That(reassignedPrincipalResult.IsSuccess, Is.False);
+            Assert.That(reassignedPrincipalResult.Message, Is.EqualTo(PracticeGradingGrantService.LocalGoogleLinkRequiredMessage));
+
+            // Denial (stale stored email): same Google principal (sub), stale UserLogin.ProviderEmail fails closed.
+            var staleEmailLink = new UserLogin
+            {
+                UserId = 42,
+                Provider = AuthProviderType.Google,
+                ProviderKey = "google-sub-42",
+                ProviderEmail = "old.reassigned@school.edu"
+            };
+            var staleEmailResult = PracticeGradingGrantService.ResolveTeacherGoogleEmail(localTeacher, new List<UserLogin> { staleEmailLink });
+            Assert.That(staleEmailResult.IsSuccess, Is.False);
+            Assert.That(staleEmailResult.Message, Is.EqualTo(PracticeGradingGrantService.LocalGoogleLinkRequiredMessage));
 
             // Denial: Local teacher with zero linked Google accounts is rejected (no unverified email grant).
             var noLinkResult = PracticeGradingGrantService.ResolveTeacherGoogleEmail(localTeacher, new List<UserLogin>());
@@ -644,11 +681,11 @@ namespace itexam_v2.Tests
             Assert.That(PracticeGradingGrantService.ResolveTeacherGoogleEmail(localTeacher, new List<UserLogin> { otherUserLink }).IsSuccess, Is.False);
             Assert.That(PracticeGradingGrantService.ResolveTeacherGoogleEmail(localTeacher, new List<UserLogin>
             {
-                new UserLogin { UserId = 42, Provider = AuthProviderType.Google, ProviderKey = "", ProviderEmail = "teacher@gmail.com" }
+                new UserLogin { UserId = 42, Provider = AuthProviderType.Google, ProviderKey = "", ProviderEmail = "teacher.verified@gmail.com" }
             }).IsSuccess, Is.False);
             Assert.That(PracticeGradingGrantService.ResolveTeacherGoogleEmail(localTeacher, new List<UserLogin>
             {
-                new UserLogin { UserId = 42, Provider = AuthProviderType.Local, ProviderKey = "local-42", ProviderEmail = "teacher@gmail.com" }
+                new UserLogin { UserId = 42, Provider = AuthProviderType.Local, ProviderKey = "google-sub-42", ProviderEmail = "teacher.verified@gmail.com" }
             }).IsSuccess, Is.False);
 
             // Google-session teacher: requires matching VerifiedGoogleSubject and VerifiedGoogleEmail.
@@ -661,17 +698,20 @@ namespace itexam_v2.Tests
                 VerifiedGoogleSubject = "google-sub-42",
                 VerifiedGoogleEmail = "teacher.verified@gmail.com"
             };
-            var matchedForGoogle = PracticeWorkspaceService.GoogleLinkForCurrentSession(
+            var matchedForGoogle = PracticeGradingGrantService.GoogleLinkForVerifiedGradingSession(
                 new[] { singleLink, secondLink, otherUserLink }.AsQueryable(), googleTeacher).ToList();
             Assert.That(matchedForGoogle.Count, Is.EqualTo(1));
             var googleResult = PracticeGradingGrantService.ResolveTeacherGoogleEmail(googleTeacher, matchedForGoogle);
             Assert.That(googleResult.IsSuccess, Is.True);
             Assert.That(googleResult.Data, Is.EqualTo("teacher.verified@gmail.com"));
 
-            // Denial: Google-session teacher with mismatched subject or email is rejected with Google sign-in message.
+            // Denial: Google-session teacher with mismatched subject or stale email is rejected with Google sign-in message.
             var mismatchResult = PracticeGradingGrantService.ResolveTeacherGoogleEmail(googleTeacher, new List<UserLogin> { secondLink });
             Assert.That(mismatchResult.IsSuccess, Is.False);
             Assert.That(mismatchResult.Message, Is.EqualTo(PracticeGradingGrantService.VerifiedGoogleRequiredMessage));
+            var googleStaleResult = PracticeGradingGrantService.ResolveTeacherGoogleEmail(googleTeacher, new List<UserLogin> { staleEmailLink });
+            Assert.That(googleStaleResult.IsSuccess, Is.False);
+            Assert.That(googleStaleResult.Message, Is.EqualTo(PracticeGradingGrantService.VerifiedGoogleRequiredMessage));
         }
 
         private static string PrivateModifiedFile(string id, DateTime local)

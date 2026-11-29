@@ -334,14 +334,21 @@ namespace itexam_v2.Services.Auth
 
                 // Kiểm tra xem tài khoản Google này đã gắn với một User khác chưa
                 var existingGoogleLink = await _db.UserLogins
-                    .AsNoTracking()
                     .FirstOrDefaultAsync(l => l.Provider == AuthProviderType.Google && l.ProviderKey == googleIdentity.ProviderKey);
 
                 if (existingGoogleLink != null)
                 {
                     if (existingGoogleLink.UserId == currentUserId)
                     {
-                        return model_Result<bool>.Success(true, "Tài khoản Google này đã được liên kết với tài khoản của bạn.");
+                        if (!string.Equals(existingGoogleLink.ProviderEmail, googleIdentity.Email, StringComparison.OrdinalIgnoreCase))
+                        {
+                            existingGoogleLink.ProviderEmail = googleIdentity.Email;
+                            await _db.SaveChangesAsync();
+                        }
+                        transaction.Commit();
+                        BindVerifiedGoogleSession(sessionCheck.Data, googleIdentity.ProviderKey, googleIdentity.Email);
+                        _sessionHelper.SetSession(sessionCheck.Data);
+                        return model_Result<bool>.Success(true, "Tài khoản Google này đã được liên kết và xác minh cho phiên hiện tại.");
                     }
                     return model_Result<bool>.Fail("Tài khoản Google này đã được liên kết với một tài khoản khác trong hệ thống.");
                 }
@@ -358,9 +365,22 @@ namespace itexam_v2.Services.Auth
                 _db.UserLogins.Add(newLogin);
                 await _db.SaveChangesAsync();
                 transaction.Commit();
+                BindVerifiedGoogleSession(sessionCheck.Data, googleIdentity.ProviderKey, googleIdentity.Email);
+                _sessionHelper.SetSession(sessionCheck.Data);
 
                 return model_Result<bool>.Success(true, "Liên kết tài khoản Google thành công! Từ nay bạn có thể dùng cả 2 cách để đăng nhập.");
             }
+        }
+
+        internal static void BindVerifiedGoogleSession(UserSessionModel session, string subject, string email)
+        {
+            if (session == null || string.IsNullOrWhiteSpace(subject) || string.IsNullOrWhiteSpace(email))
+            {
+                return;
+            }
+
+            session.VerifiedGoogleSubject = subject.Trim();
+            session.VerifiedGoogleEmail = email.Trim();
         }
 
         // =====================================================================

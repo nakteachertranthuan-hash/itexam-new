@@ -47,7 +47,7 @@ namespace itexam_v2.Services.Practices
         internal const string VerifiedGoogleRequiredMessage =
             "Hãy đăng nhập ITExam bằng tài khoản Google đã liên kết để mở tệp bài làm gốc của học sinh.";
         internal const string LocalGoogleLinkRequiredMessage =
-            "Hãy liên kết một tài khoản Google duy nhất trong hồ sơ để mở tệp bài làm gốc của học sinh. Nếu đã liên kết nhiều tài khoản, hãy đăng nhập ITExam bằng Google cần dùng.";
+            "Hãy xác minh lại tài khoản Google đã liên kết trong phiên hiện tại (mục liên kết Google trong hồ sơ) hoặc đăng nhập ITExam bằng Google để mở tệp bài làm gốc của học sinh.";
         internal const string NotLockedOrNotSubmittedMessage =
             "Bài làm chưa nộp hoặc chưa được khóa quyền chỉnh sửa nên chưa thể mở để chấm.";
 
@@ -58,15 +58,45 @@ namespace itexam_v2.Services.Practices
                 : VerifiedGoogleRequiredMessage;
         }
 
+        internal static IQueryable<UserLogin> GoogleLinkForVerifiedGradingSession(IQueryable<UserLogin> links, UserSessionModel user)
+        {
+            if (user == null ||
+                (user.AuthProvider != AuthProviderType.Google && user.AuthProvider != AuthProviderType.Local) ||
+                string.IsNullOrWhiteSpace(user.VerifiedGoogleSubject) ||
+                string.IsNullOrWhiteSpace(user.VerifiedGoogleEmail))
+            {
+                return links.Where(l => false);
+            }
+
+            return AccountOrchestratorService.GoogleLinksForUser(links, user.UserId)
+                .Where(l => l.ProviderKey == user.VerifiedGoogleSubject);
+        }
+
         internal static model_Result<string> ResolveTeacherGoogleEmail(UserSessionModel currentUser, IList<UserLogin> googleLinks)
         {
-            var teacherEmail = PracticeWorkspaceService.SelectPracticeGoogleEmail(currentUser, googleLinks);
-            if (teacherEmail == null)
+            if (currentUser == null ||
+                (currentUser.AuthProvider != AuthProviderType.Google && currentUser.AuthProvider != AuthProviderType.Local) ||
+                string.IsNullOrWhiteSpace(currentUser.VerifiedGoogleSubject) ||
+                string.IsNullOrWhiteSpace(currentUser.VerifiedGoogleEmail) ||
+                googleLinks == null ||
+                googleLinks.Count != 1)
             {
                 return model_Result<string>.Fail(GradingGoogleLinkMessage(currentUser));
             }
 
-            return model_Result<string>.Success(teacherEmail);
+            var link = googleLinks[0];
+            if (link == null ||
+                link.UserId != currentUser.UserId ||
+                link.Provider != AuthProviderType.Google ||
+                string.IsNullOrWhiteSpace(link.ProviderKey) ||
+                string.IsNullOrWhiteSpace(link.ProviderEmail) ||
+                !string.Equals(link.ProviderKey, currentUser.VerifiedGoogleSubject.Trim(), StringComparison.Ordinal) ||
+                !string.Equals(link.ProviderEmail.Trim(), currentUser.VerifiedGoogleEmail.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return model_Result<string>.Fail(GradingGoogleLinkMessage(currentUser));
+            }
+
+            return model_Result<string>.Success(link.ProviderEmail.Trim());
         }
 
         private readonly ItExamDbContext _db;
@@ -563,7 +593,7 @@ namespace itexam_v2.Services.Practices
                     "Tài khoản giáo viên đã thay đổi phân quyền hoặc không còn hoạt động.");
             }
 
-            var googleLinks = await PracticeWorkspaceService.GoogleLinkForCurrentSession(_db.UserLogins.AsNoTracking(), currentUser)
+            var googleLinks = await GoogleLinkForVerifiedGradingSession(_db.UserLogins.AsNoTracking(), currentUser)
                 .Take(2).ToListAsync();
             var emailCheck = ResolveTeacherGoogleEmail(currentUser, googleLinks);
 
