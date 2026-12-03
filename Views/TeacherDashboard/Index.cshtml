@@ -1317,12 +1317,25 @@
                     }
                 })
                 .done(function (res) {
-                    Swal.fire({
+                    const alertOptions = {
                         icon: (res && res.IsSuccess) ? 'success' : 'error',
-                        text: (res && res.Message) ? res.Message : 'Đã xử lý xong.',
+                        text: (res && res.Message) ? res.Message : 'Không nhận được kết quả thu bài.',
                         confirmButtonText: 'OK'
-                    });
-
+                    };
+                    if (res && res.IsSuccess && res.Data.NeedsRetryCount > 0) {
+                        const $details = $('<div></div>').append($('<p></p>').text(res.Message));
+                        const $failedList = $('<ul class="text-start"></ul>').appendTo($details);
+                        res.Data.FailedPractices.forEach(function (failure) {
+                            const student = failure.StudentName ? failure.StudentName + ' — ' : '';
+                            const reason = failure.SaveFailed ? 'Chưa lưu được trạng thái thu bài' : 'Chưa xác nhận được khóa tệp';
+                            $failedList.append($('<li></li>').text(student + 'Bài #' + failure.PracticeId + ': ' + reason));
+                        });
+                        $details.append($('<p></p>').text('Hãy thu bài lại cho lớp và bài thực hành này để xử lý các tệp trên.'));
+                        alertOptions.icon = 'warning';
+                        delete alertOptions.text;
+                        alertOptions.html = $details[0];
+                    }
+                    Swal.fire(alertOptions);
                 })
                 .fail(function () {
                     Swal.fire({

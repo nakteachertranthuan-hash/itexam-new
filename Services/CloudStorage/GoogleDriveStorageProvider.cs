@@ -612,6 +612,11 @@ namespace itexam_v2.Services.CloudStorage
                 throw new InvalidOperationException("Hãy đăng nhập ITExam bằng tài khoản Google đã dùng để tạo bài thực hành này.");
             }
 
+            if (!editable && studentGrant.Role == "reader")
+            {
+                return;
+            }
+
             if (editable && file.ContentRestrictions?.Any(restriction => restriction.ReadOnly__ == true) == true)
             {
                 var clear = drive.Files.Update(new Google.Apis.Drive.v3.Data.File
