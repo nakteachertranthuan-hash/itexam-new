@@ -32,6 +32,11 @@ navLinks.querySelectorAll('a').forEach(link => link.addEventListener('click', ()
   if (compactNav.matches) setNavOpen(false);
 }));
 observeMediaChange(compactNav, () => setNavOpen(false));
+nav.addEventListener('focusout', event => {
+  if (!nav.contains(event.relatedTarget) && navLinks.classList.contains('open')) {
+    setNavOpen(false);
+  }
+});
 nav.addEventListener('keydown', event => {
   if (event.key === 'Escape' && navLinks.classList.contains('open') && !event.defaultPrevented) {
     setNavOpen(false);
