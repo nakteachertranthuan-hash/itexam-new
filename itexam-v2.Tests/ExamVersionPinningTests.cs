@@ -131,6 +131,20 @@ namespace ItExam.Tests
             Assert.That(pinned.OptionsJson, Is.EqualTo("{\"appType\":1}"));
         }
 
+        [Test]
+        public void QuestionReportShowsVersionTheStudentSaw()
+        {
+            var eq = ExamQuestionV1();
+            var pinned = ExamWorkflowService.NewPinnedAnswer(10, eq, Now);
+            EditToV2(eq);
+            var report = new QuestionIssueReport { Id = 1, SchoolId = 1, QuestionId = eq.QuestionId, AttemptId = 10, Question = eq.Question };
+
+            var item = QuestionIssueReportService.MapReportItem(report, null, pinned);
+
+            Assert.That(item.QuestionSnippet, Is.EqualTo("Thiết bị nào là thiết bị vào?"));
+            Assert.That(QuestionIssueReportService.MapReportItem(report, null).QuestionSnippet, Does.Contain("bản sửa"));
+        }
+
         private static ExamQuestion ExamQuestionV1()
         {
             var exam = new Exam { Id = 3, Title = "Kiểm tra 15 phút", ShuffleOptions = false, IsPublished = true };

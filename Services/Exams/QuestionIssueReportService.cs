@@ -163,6 +163,7 @@ namespace itexam_v2.Services.Exams
                 .Take(300)
                 .ToListAsync();
 
+            var pinned = await LoadPinnedReportAnswersAsync(pageReports);
             var countMap = statusCounts.ToDictionary(x => x.Status, x => x.Count);
             var result = new QuestionIssueReportListViewModel
             {
@@ -170,7 +171,7 @@ namespace itexam_v2.Services.Exams
                 InReviewCount = countMap.TryGetValue(QuestionIssueStatus.InReview, out int inReviewCount) ? inReviewCount : 0,
                 ResolvedCount = countMap.TryGetValue(QuestionIssueStatus.Resolved, out int resolvedCount) ? resolvedCount : 0,
                 DismissedCount = countMap.TryGetValue(QuestionIssueStatus.Dismissed, out int dismissedCount) ? dismissedCount : 0,
-                Items = pageReports.Select(r => MapReportItem(r, null)).ToList()
+                Items = pageReports.Select(r => MapReportItem(r, null, PinnedAnswerFor(r, pinned))).ToList()
             };
             return model_Result<QuestionIssueReportListViewModel>.Success(result);
         }
@@ -263,7 +264,8 @@ namespace itexam_v2.Services.Exams
             string fallbackResolverName = report.ResolvedByTeacherId == currentUser.UserId
                 ? currentUser.FullName
                 : null;
-            var item = MapReportItem(report, fallbackResolverName);
+            var pinnedAnswers = await LoadPinnedReportAnswersAsync(new[] { report });
+            var item = MapReportItem(report, fallbackResolverName, PinnedAnswerFor(report, pinnedAnswers));
             return model_Result<QuestionIssueReportItemViewModel>.Success(item, "Đã cập nhật trạng thái xử lý báo lỗi.");
         }
 
@@ -344,10 +346,42 @@ namespace itexam_v2.Services.Exams
             };
         }
 
+        /// <summary>
+        /// Phiên bản câu hỏi học sinh thấy trong lượt thi (đã chốt lúc bắt đầu), để giáo viên xem đúng nội dung bị báo lỗi.
+        /// </summary>
+        private async Task<List<ExamAttemptAnswer>> LoadPinnedReportAnswersAsync(IEnumerable<QuestionIssueReport> reports)
+        {
+            var attemptIds = reports.Where(r => r.AttemptId.HasValue).Select(r => r.AttemptId.Value).Distinct().ToList();
+            if (attemptIds.Count == 0)
+                return new List<ExamAttemptAnswer>();
+
+            var rows = await _db.ExamAttemptAnswers.AsNoTracking()
+                .Where(a => attemptIds.Contains(a.AttemptId) && a.QuestionTypeAtStart != null)
+                .Select(a => new { a.AttemptId, a.QuestionId, a.QuestionTypeAtStart, a.ContentHtmlAtStart })
+                .ToListAsync();
+            return rows.Select(a => new ExamAttemptAnswer
+            {
+                AttemptId = a.AttemptId,
+                QuestionId = a.QuestionId,
+                QuestionTypeAtStart = a.QuestionTypeAtStart,
+                ContentHtmlAtStart = a.ContentHtmlAtStart
+            }).ToList();
+        }
+
+        private static ExamAttemptAnswer PinnedAnswerFor(QuestionIssueReport r, IEnumerable<ExamAttemptAnswer> pinned)
+        {
+            return r.AttemptId.HasValue
+                ? pinned.FirstOrDefault(a => a.AttemptId == r.AttemptId.Value && a.QuestionId == r.QuestionId)
+                : null;
+        }
+
         internal static QuestionIssueReportItemViewModel MapReportItem(
             QuestionIssueReport r,
-            string fallbackResolverName)
+            string fallbackResolverName,
+            ExamAttemptAnswer pinnedAnswer = null)
         {
+            bool usePinned = ExamWorkflowService.HasPinnedQuestion(pinnedAnswer);
+
             string reporterClassName = string.Empty;
             if (r.Attempt?.SchoolClass != null && r.Attempt.SchoolClass.SchoolId == r.SchoolId)
             {
@@ -362,8 +396,10 @@ namespace itexam_v2.Services.Exams
             {
                 Id = r.Id,
                 QuestionId = r.QuestionId,
-                QuestionType = r.Question != null ? r.Question.QuestionType : QuestionType.SingleChoice,
-                QuestionSnippet = BuildPlainSnippet(r.Question != null ? r.Question.ContentHtml : string.Empty, 160),
+                QuestionType = usePinned ? pinnedAnswer.QuestionTypeAtStart.Value
+                    : r.Question != null ? r.Question.QuestionType : QuestionType.SingleChoice,
+                QuestionSnippet = BuildPlainSnippet(usePinned ? pinnedAnswer.ContentHtmlAtStart
+                    : r.Question != null ? r.Question.ContentHtml : string.Empty, 160),
                 SubjectId = r.Question != null ? r.Question.SubjectId : 0,
                 SubjectName = r.Question?.Subject?.SubjectName ?? string.Empty,
                 ExamId = r.ExamId,
