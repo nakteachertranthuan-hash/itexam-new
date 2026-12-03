@@ -431,7 +431,7 @@ namespace itexam_v2.Services.Dashboard
                 return model_Result<PracticeCollectionResult>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
             }
 
-            var practices = await PracticesForClassAndTopic(classId, topicId, currentUser)
+            var practices = await PracticeRosterSubmissions(classId, topicId, currentUser)
                 .Include(p => p.Student)
                 .OrderBy(p => p.Id)
                 .ToListAsync();
@@ -506,10 +506,22 @@ namespace itexam_v2.Services.Dashboard
             return result;
         }
 
-        private IQueryable<StudentPractice> PracticesForClassAndTopic(int classId, int topicId, UserSessionModel currentUser)
+        private IQueryable<StudentPractice> PracticeRosterSubmissions(int classId, int topicId, UserSessionModel currentUser)
         {
-            return GetStaffPractices(currentUser).Where(p => p.TopicId == topicId
-                && p.Student.ClassId == classId && (p.ClassId == classId || !p.ClassId.HasValue));
+            return PracticeRosterSubmissions(GetStaffPractices(currentUser), _db.Users, _db.StudentClassHistories,
+                classId, topicId, currentUser.SchoolId, AccessScopeService.IsSystemAdmin(currentUser));
+        }
+
+        internal static IQueryable<StudentPractice> PracticeRosterSubmissions(
+            IQueryable<StudentPractice> scopedPractices, IQueryable<AppUser> users,
+            IQueryable<StudentClassHistory> histories, int classId, int topicId, int? schoolId, bool systemAdmin)
+        {
+            var studentIds = CurrentClassRosterStudents(users, classId, schoolId, systemAdmin).Select(u => u.Id)
+                .Concat(HistoricalClassRosterEntries(histories, classId, schoolId, systemAdmin).Select(h => h.StudentId));
+            var candidates = scopedPractices.Where(p => p.TopicId == topicId && studentIds.Contains(p.StudentId) &&
+                (p.ClassId == classId || (!p.ClassId.HasValue && p.Student.ClassId == classId)));
+            var displayedIds = candidates.GroupBy(p => p.StudentId).Select(group => group.Max(p => p.Id));
+            return candidates.Where(p => displayedIds.Contains(p.Id));
         }
 
         public async Task<model_Result<int>> CountOpenPracticesAsync(int classId, int topicId, UserSessionModel currentUser)
@@ -527,7 +539,7 @@ namespace itexam_v2.Services.Dashboard
                 return model_Result<int>.Fail("Không thể thu bài của lớp hoặc chủ đề này.");
             }
 
-            return model_Result<int>.Success(await PracticesForClassAndTopic(classId, topicId, currentUser)
+            return model_Result<int>.Success(await PracticeRosterSubmissions(classId, topicId, currentUser)
                 .CountAsync(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit));
         }
 
@@ -982,13 +994,8 @@ namespace itexam_v2.Services.Dashboard
                 return model_Result<List<TeacherPracticeFilterItem>>.Success(new List<TeacherPracticeFilterItem>());
             }
 
-            var studentIds = studentsInClass.Select(s => s.Id).ToList();
-
-            var practices = await GetStaffPractices(currentUser)
+            var practices = await PracticeRosterSubmissions(targetClassId, targetTopicId, currentUser)
                 .AsNoTracking()
-                .Where(p => p.TopicId == targetTopicId &&
-                            studentIds.Contains(p.StudentId) &&
-                            (p.ClassId == targetClassId || !p.ClassId.HasValue))
                 .Select(p => new
                 {
                     p.Id,
@@ -1004,9 +1011,7 @@ namespace itexam_v2.Services.Dashboard
                 })
                 .ToListAsync();
 
-            var practiceByStudent = practices
-                .GroupBy(p => p.StudentId)
-                .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.Id).First());
+            var practiceByStudent = practices.ToDictionary(p => p.StudentId);
 
             var rosterResult = new List<TeacherPracticeFilterItem>();
 
@@ -1080,10 +1085,7 @@ namespace itexam_v2.Services.Dashboard
         /// </summary>
         private async Task<List<RosterStudentRow>> GetClassRosterStudentsAsync(int classId, int? schoolId, bool systemAdmin)
         {
-            var currentStudents = await _db.Users
-                .AsNoTracking()
-                .Where(u => u.Role == UserRole.Student && u.ClassId == classId && u.IsActive &&
-                            (systemAdmin || !schoolId.HasValue || u.SchoolId == schoolId))
+            var currentStudents = await CurrentClassRosterStudents(_db.Users.AsNoTracking(), classId, schoolId, systemAdmin)
                 .Select(u => new RosterStudentRow
                 {
                     Id = u.Id,
@@ -1092,10 +1094,7 @@ namespace itexam_v2.Services.Dashboard
                 })
                 .ToListAsync();
 
-            var historicalStudents = await _db.StudentClassHistories
-                .AsNoTracking()
-                .Where(h => h.ClassId == classId &&
-                            (systemAdmin || !schoolId.HasValue || h.SchoolId == schoolId))
+            var historicalStudents = await HistoricalClassRosterEntries(_db.StudentClassHistories.AsNoTracking(), classId, schoolId, systemAdmin)
                 .Select(h => new RosterStudentRow
                 {
                     Id = h.StudentId,
@@ -1115,6 +1114,20 @@ namespace itexam_v2.Services.Dashboard
                 .OrderBy(s => s.FullName)
                 .ThenBy(s => s.Username)
                 .ToList();
+        }
+
+        private static IQueryable<AppUser> CurrentClassRosterStudents(
+            IQueryable<AppUser> users, int classId, int? schoolId, bool systemAdmin)
+        {
+            return users.Where(u => u.Role == UserRole.Student && u.ClassId == classId && u.IsActive &&
+                (systemAdmin || !schoolId.HasValue || u.SchoolId == schoolId));
+        }
+
+        private static IQueryable<StudentClassHistory> HistoricalClassRosterEntries(
+            IQueryable<StudentClassHistory> histories, int classId, int? schoolId, bool systemAdmin)
+        {
+            return histories.Where(h => h.ClassId == classId &&
+                (systemAdmin || !schoolId.HasValue || h.SchoolId == schoolId));
         }
     }
 }

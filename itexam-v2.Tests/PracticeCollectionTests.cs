@@ -1,6 +1,8 @@
 using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
 using itexam_v2.Models.Dashboard;
 using itexam_v2.Models.Entities;
+using itexam_v2.Services.Auth;
 using itexam_v2.Services.Dashboard;
 using NUnit.Framework;
 using System;
@@ -13,6 +15,49 @@ namespace itexam_v2.Tests
     [TestFixture]
     public class PracticeCollectionTests
     {
+        [Test]
+        public void RosterScopeKeepsTransferredWorkWithItsRecordedClassAndUsesOnlyTheDisplayedSubmission()
+        {
+            const int originalClassId = 10;
+            const int newClassId = 11;
+            const int schoolId = 20;
+            const int subjectId = 30;
+            const int topicId = 40;
+            var topic = new PracticeTopic { Id = topicId, SchoolId = schoolId, SubjectId = subjectId };
+            var transferred = new AppUser { Id = 1, ClassId = newClassId, SchoolId = schoolId, Role = UserRole.Student, IsActive = true };
+            var studentWithLegacyFile = new AppUser { Id = 2, ClassId = newClassId, SchoolId = schoolId, Role = UserRole.Student, IsActive = true };
+            var otherSchool = new AppUser { Id = 3, SchoolId = schoolId + 1, Role = UserRole.Student, IsActive = true };
+            var notOnRoster = new AppUser { Id = 4, ClassId = 12, SchoolId = schoolId, Role = UserRole.Student, IsActive = true };
+            var users = new[] { transferred, studentWithLegacyFile, otherSchool, notOnRoster }.AsQueryable();
+            var histories = new[] { transferred, studentWithLegacyFile, otherSchool }
+                .Select(s => new StudentClassHistory
+                {
+                    StudentId = s.Id, ClassId = originalClassId, SchoolId = schoolId, Status = StudentClassHistoryStatus.Transferred
+                }).AsQueryable();
+            var superseded = RosterPractice(1, transferred, topic, originalClassId);
+            var displayed = RosterPractice(2, transferred, topic, originalClassId);
+            var legacy = RosterPractice(3, studentWithLegacyFile, topic, null);
+            var crossSchool = RosterPractice(4, otherSchool, topic, originalClassId);
+            var wrongClass = RosterPractice(5, notOnRoster, topic, originalClassId);
+            var newClassPractice = RosterPractice(6, transferred, topic, newClassId);
+            newClassPractice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
+            var supersededInNewClass = RosterPractice(0, transferred, topic, newClassId);
+            var teacher = new UserSessionModel { Role = UserRole.Teacher, SchoolId = schoolId };
+            var scoped = AccessScopeService.StudentPracticesForStaff(
+                new[] { superseded, displayed, legacy, crossSchool, wrongClass, newClassPractice, supersededInNewClass }.AsQueryable(),
+                teacher, subjectId);
+
+            var original = DashboardService.PracticeRosterSubmissions(scoped, users, histories,
+                originalClassId, topicId, schoolId, systemAdmin: false);
+            var current = DashboardService.PracticeRosterSubmissions(scoped, users, histories,
+                newClassId, topicId, schoolId, systemAdmin: false);
+
+            Assert.That(original.Select(p => p.Id), Is.EquivalentTo(new[] { displayed.Id }));
+            Assert.That(current.Select(p => p.Id), Is.EquivalentTo(new[] { legacy.Id, newClassPractice.Id }));
+            Assert.That(original.Count(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit), Is.EqualTo(1));
+            Assert.That(current.Count(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit), Is.EqualTo(1));
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public async Task MiddleFailureDoesNotLoseOtherSubmissionsAndRetryConverges(bool saveFails)
@@ -110,6 +155,17 @@ namespace itexam_v2.Tests
                 PermissionId = appType == WorkspaceAppType.DrawIO ? null : "u:student",
                 EditExpiresAt = new DateTime(2025, 5, 30)
             };
+        }
+
+        private static StudentPractice RosterPractice(int id, AppUser student, PracticeTopic topic, int? classId)
+        {
+            var practice = Practice(id);
+            practice.Student = student;
+            practice.StudentId = student.Id;
+            practice.Topic = topic;
+            practice.TopicId = topic.Id;
+            practice.ClassId = classId;
+            return practice;
         }
 
         private class FakeDrive
