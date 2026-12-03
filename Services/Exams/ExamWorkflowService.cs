@@ -586,7 +586,8 @@ namespace itexam_v2.Services.Exams
                 if (query == null)
                     return model_Result<ExamAttemptResultViewModel>.Fail("Bạn không có quyền xem kết quả bài kiểm tra này.");
                 if (IsSchoolAdmin(currentUser) && await query.AnyAsync(a => a.Answers.Any(ans =>
-                        ans.RequiresManualGrading || ans.Question.QuestionType == QuestionType.CloudPractice)))
+                        ans.RequiresManualGrading || ans.Question.QuestionType == QuestionType.CloudPractice ||
+                        ans.QuestionTypeAtStart == QuestionType.CloudPractice)))
                     return model_Result<ExamAttemptResultViewModel>.Fail(SchoolAdminPracticeMessage);
             }
 
