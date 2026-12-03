@@ -289,11 +289,15 @@
 
                 const text = document.createElement('span');
                 text.textContent = c.label;
+                const status = document.createElement('span');
+                status.className = 'visually-hidden';
+                status.textContent = ': Chưa đạt';
+                text.appendChild(status);
 
                 li.appendChild(icon);
                 li.appendChild(text);
                 ul.appendChild(li);
-                this._itemNodes[c.id] = { li: li, icon: icon, passed: false };
+                this._itemNodes[c.id] = { li: li, icon: icon, status: status, passed: false };
             }
             box.appendChild(ul);
 
@@ -405,6 +409,7 @@
                 node.li.classList.toggle('pwsv-pass', passed);
                 if (node.passed !== passed) {
                     node.icon.replaceChild(createIcon(passed ? 'mdi:check' : 'mdi:circle-small', 12), node.icon.firstChild);
+                    node.status.textContent = passed ? ': Đạt' : ': Chưa đạt';
                     node.passed = passed;
                 }
             }
