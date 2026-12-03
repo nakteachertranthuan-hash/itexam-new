@@ -1,0 +1,169 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using itexam_v2.Common.Enums;
+using itexam_v2.Models.Entities;
+using itexam_v2.Services.Exams;
+using itexam_v2.Services.Questions;
+using NUnit.Framework;
+
+namespace ItExam.Tests
+{
+    [TestFixture]
+    public class ExamVersionPinningTests
+    {
+        private const string OptionsV1 = "{\"options\":[{\"id\":\"A\",\"text\":\"Chuột\"},{\"id\":\"B\",\"text\":\"Loa\"},{\"id\":\"C\",\"text\":\"Màn hình\"},{\"id\":\"D\",\"text\":\"Máy in\"}]}";
+        private const string OptionsV2 = "{\"options\":[{\"id\":\"A\",\"text\":\"Bàn phím\"},{\"id\":\"B\",\"text\":\"Loa\"},{\"id\":\"C\",\"text\":\"Màn hình\"},{\"id\":\"D\",\"text\":\"Máy in\"}]}";
+        private const string KeyA = "{\"selectedId\":\"A\"}";
+        private const string KeyB = "{\"selectedId\":\"B\"}";
+
+        private static readonly DateTime Now = new DateTime(2026, 12, 3, 8, 0, 0);
+
+        [Test]
+        public void TeacherEditMidExamDoesNotChangeHowStartedAttemptIsGraded()
+        {
+            var eq = ExamQuestionV1();
+            var answer = ExamWorkflowService.NewPinnedAnswer(10, eq, Now);
+            answer.StudentAnswerJson = KeyA;
+
+            EditToV2(eq);
+
+            decimal earned = ExamWorkflowService.GradeAnswer(answer, eq, false, new QuestionStrategyFactory());
+
+            Assert.That(earned, Is.EqualTo(2m));
+            Assert.That(answer.IsCorrect, Is.True);
+            Assert.That(answer.EarnedScore, Is.EqualTo(2m));
+        }
+
+        [Test]
+        public void AttemptStartedAfterEditIsGradedByNewVersion()
+        {
+            var eq = ExamQuestionV1();
+            EditToV2(eq);
+            var answer = ExamWorkflowService.NewPinnedAnswer(11, eq, Now);
+            answer.StudentAnswerJson = KeyA;
+
+            decimal earned = ExamWorkflowService.GradeAnswer(answer, eq, false, new QuestionStrategyFactory());
+
+            Assert.That(earned, Is.EqualTo(0m));
+            Assert.That(answer.IsCorrect, Is.False);
+            Assert.That(answer.MaxScoreAtStart, Is.EqualTo(5m));
+            Assert.That(answer.AnswerKeyJsonAtStart, Is.EqualTo(KeyB));
+        }
+
+        [Test]
+        public void PinnedQuestionRemovedFromExamIsStillGraded()
+        {
+            var eq = ExamQuestionV1();
+            var answer = ExamWorkflowService.NewPinnedAnswer(10, eq, Now);
+            answer.StudentAnswerJson = KeyA;
+
+            decimal earned = ExamWorkflowService.GradeAnswer(answer, null, false, new QuestionStrategyFactory());
+
+            Assert.That(earned, Is.EqualTo(2m));
+        }
+
+        [Test]
+        public void AttemptWithoutSnapshotKeepsGradingByCurrentQuestion()
+        {
+            var eq = ExamQuestionV1();
+            var legacy = new ExamAttemptAnswer { AttemptId = 9, QuestionId = eq.QuestionId, MaxScoreAtStart = 2m, StudentAnswerJson = KeyA };
+            EditToV2(eq);
+
+            decimal earned = ExamWorkflowService.GradeAnswer(legacy, eq, false, new QuestionStrategyFactory());
+
+            Assert.That(ExamWorkflowService.HasPinnedQuestion(legacy), Is.False);
+            Assert.That(earned, Is.EqualTo(0m));
+        }
+
+        [Test]
+        public void ActivePaperShowsPinnedVersionAfterEdit()
+        {
+            var eq = ExamQuestionV1();
+            var attempt = Attempt(eq);
+            EditToV2(eq);
+
+            var paper = ExamWorkflowService.BuildExamPaperViewModel(eq.Exam, attempt, new List<ExamQuestion> { eq }, new QuestionStrategyFactory());
+
+            var shown = paper.Questions.Single();
+            Assert.That(shown.ContentHtml, Is.EqualTo("<p>Thiết bị nào là thiết bị vào?</p>"));
+            Assert.That(shown.ClientOptionsJson, Is.EqualTo(OptionsV1));
+            Assert.That(shown.MaxScore, Is.EqualTo(2m));
+        }
+
+        [Test]
+        public void SubmittedResultShowsPinnedVersionAfterEdit()
+        {
+            var eq = ExamQuestionV1();
+            var attempt = Attempt(eq);
+            var answer = attempt.Answers.Single();
+            answer.StudentAnswerJson = KeyA;
+            ExamWorkflowService.GradeAnswer(answer, eq, false, new QuestionStrategyFactory());
+            attempt.Status = ExamAttemptStatus.Submitted;
+            attempt.TotalScore = answer.EarnedScore;
+            EditToV2(eq);
+
+            var review = ExamWorkflowService.BuildAttemptResult(attempt).QuestionReviews.Single();
+
+            Assert.That(review.ContentHtml, Is.EqualTo("<p>Thiết bị nào là thiết bị vào?</p>"));
+            Assert.That(review.OptionsJson, Is.EqualTo(OptionsV1));
+            Assert.That(review.AnswerKeyJson, Is.EqualTo(KeyA));
+            Assert.That(review.ExplanationHtml, Is.EqualTo("Chuột là thiết bị vào."));
+            Assert.That(review.IsCorrect, Is.True);
+            Assert.That(review.EarnedScore, Is.EqualTo(2m));
+        }
+
+        [Test]
+        public void PracticeQuestionKeepsPinnedWorkspaceOptions()
+        {
+            var practice = new Question
+            {
+                Id = 7, QuestionType = QuestionType.CloudPractice, ScoringRule = QuestionScoringRule.AllOrNothing,
+                ContentHtml = "<p>Soạn văn bản</p>", OptionsJson = "{\"appType\":1}", AnswerKeyJson = "{}"
+            };
+            var answer = ExamWorkflowService.NewPinnedAnswer(10, new ExamQuestion { QuestionId = 7, Question = practice, Score = 3m }, Now);
+            answer.Question = practice;
+            practice.OptionsJson = "{\"appType\":2}";
+
+            var pinned = ExamWorkflowService.PinnedQuestion(answer);
+
+            Assert.That(pinned.QuestionType, Is.EqualTo(QuestionType.CloudPractice));
+            Assert.That(pinned.OptionsJson, Is.EqualTo("{\"appType\":1}"));
+        }
+
+        private static ExamQuestion ExamQuestionV1()
+        {
+            var exam = new Exam { Id = 3, Title = "Kiểm tra 15 phút", ShuffleOptions = false, IsPublished = true };
+            var question = new Question
+            {
+                Id = 5,
+                QuestionType = QuestionType.SingleChoice,
+                ScoringRule = QuestionScoringRule.AllOrNothing,
+                ContentHtml = "<p>Thiết bị nào là thiết bị vào?</p>",
+                OptionsJson = OptionsV1,
+                AnswerKeyJson = KeyA,
+                ExplanationHtml = "Chuột là thiết bị vào."
+            };
+            return new ExamQuestion { ExamId = exam.Id, Exam = exam, QuestionId = question.Id, Question = question, Score = 2m };
+        }
+
+        private static void EditToV2(ExamQuestion eq)
+        {
+            eq.Question.ContentHtml = "<p>Thiết bị nào là thiết bị vào (bản sửa)?</p>";
+            eq.Question.OptionsJson = OptionsV2;
+            eq.Question.AnswerKeyJson = KeyB;
+            eq.Question.ExplanationHtml = "Đã sửa đáp án.";
+            eq.Score = 5m;
+        }
+
+        private static ExamAttempt Attempt(ExamQuestion eq)
+        {
+            var answer = ExamWorkflowService.NewPinnedAnswer(10, eq, Now);
+            answer.Question = eq.Question;
+            var attempt = new ExamAttempt { Id = 10, ExamId = eq.ExamId, Exam = eq.Exam, StudentId = 1, StartTime = Now, ExpiresAt = Now.AddMinutes(15) };
+            attempt.Answers.Add(answer);
+            answer.Attempt = attempt;
+            return attempt;
+        }
+    }
+}

@@ -53,6 +53,7 @@
     <Compile Include="AdminDeletionTests.cs" />
     <Compile Include="ExamMatrixTests.cs" />
     <Compile Include="ExamPracticeTests.cs" />
+    <Compile Include="ExamVersionPinningTests.cs" />
     <Compile Include="OrderingQuestionTests.cs" />
     <Compile Include="PracticeDriveTests.cs" />
     <Compile Include="AccountActivationTests.cs" />

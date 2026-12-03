@@ -140,6 +140,10 @@ namespace itexam_v2.Data.Configurations
             Property(x => x.EarnedScore).HasPrecision(5, 2);
             Property(x => x.MaxScoreAtStart).HasPrecision(5, 2);
             Property(x => x.TeacherFeedback).HasMaxLength(2000);
+            Property(x => x.ContentHtmlAtStart).IsMaxLength();
+            Property(x => x.OptionsJsonAtStart).IsMaxLength();
+            Property(x => x.AnswerKeyJsonAtStart).IsMaxLength();
+            Property(x => x.ExplanationHtmlAtStart).IsMaxLength();
 
             // Trong 1 lượt làm bài, mỗi câu hỏi chỉ có 1 bản ghi trả lời duy nhất
             HasIndex(x => new { x.AttemptId, x.QuestionId }).IsUnique();
