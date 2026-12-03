@@ -575,7 +575,7 @@
                 });
 
                 $table.append($tbody);
-                $area.append($table);
+                $area.append($('<div class="table-responsive"></div>').append($table));
             }
 
             // 4. Đối chiếu câu Điền từ vào chỗ trống
@@ -613,7 +613,7 @@
                 });
 
                 $table.append($tbody);
-                $area.append($table);
+                $area.append($('<div class="table-responsive"></div>').append($table));
             }
 
             // 5. Đối chiếu câu Ghép nối cặp giá trị
@@ -654,7 +654,7 @@
                 });
 
                 $table.append($tbody);
-                $area.append($table);
+                $area.append($('<div class="table-responsive"></div>').append($table));
             }
 
             // 8. Đối chiếu câu Sắp xếp thứ tự (so từng vị trí)
@@ -685,7 +685,7 @@
                 });
 
                 $table.append($tbody);
-                $area.append($table);
+                $area.append($('<div class="table-responsive"></div>').append($table));
             }
 
             // Bộ lọc nhanh câu hỏi theo trạng thái Đúng / Đúng một phần / Sai
