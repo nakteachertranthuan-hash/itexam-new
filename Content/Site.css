@@ -1221,9 +1221,15 @@ button { cursor: pointer; border: none; font-family: inherit; }
 
 @media (hover: none) {
   .skills-bento { grid-auto-rows: minmax(195px, auto); }
-  .skill-bento-overlay { padding: 16px; }
+  .skill-bento-card { display: grid; grid-template-rows: auto 1fr; }
+  .skill-bento-img { position: absolute; inset: 0; }
+  .skill-bento-overlay { position: relative; inset: auto; grid-row: 2; padding: 16px; }
+  .skill-bento-card:hover .skill-bento-desc,
   .skill-bento-desc { max-height: none; opacity: 1; }
-  .skill-bento-level { opacity: 1; transform: none; }
+  .skill-bento-level {
+    position: relative; inset: auto; grid-row: 1; justify-self: end;
+    margin: 16px 16px 0; opacity: 1; transform: none;
+  }
 }
 
 .bg-blue-to-green {
