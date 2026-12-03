@@ -6,33 +6,6 @@
     string googleClientId = ConfigurationManager.AppSettings["GoogleAuth:ClientId"];
 }
 
-<style>
-    .dashboard-tab-btn {
-        border-radius: 10px;
-        padding: 10px 20px;
-        font-weight: 700;
-        border: 1.5px solid #dee2e6;
-        background-color: #fff;
-        color: #495057;
-        transition: all 0.2s ease;
-    }
-
-        .dashboard-tab-btn.active {
-            background-color: #0d6efd;
-            border-color: #0d6efd;
-            color: #fff;
-            box-shadow: 0 4px 12px rgba(13, 110, 253, 0.2);
-        }
-
-    .filter-toolbar {
-        background-color: #f8f9fa;
-        border: 1px solid #e9ecef;
-        border-radius: 10px;
-        padding: 14px 16px;
-        margin-bottom: 16px;
-    }
-</style>
-
 <main>
     <div class="container-fluid py-4 px-lg-5">
         @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "teacher-dash-token-form", style = "display:none;" }))

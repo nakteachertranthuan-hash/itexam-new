@@ -28,50 +28,6 @@
         ?? (isTeacherOrAdmin ? "Quay lại Bàn làm việc GV" : "Về danh sách đề kiểm tra");
 }
 
-<style>
-    .result-sticky-sidebar {
-        position: sticky;
-        top: 70px;
-    }
-
-    .review-palette-btn {
-        width: 40px;
-        height: 40px;
-        font-weight: 600;
-        border-radius: 8px;
-    }
-
-    .option-review-item {
-        padding: 10px 14px;
-        border-radius: 8px;
-        border: 1px solid #dee2e6;
-        margin-bottom: 8px;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 10px;
-    }
-
-        .option-review-item.correct-answer {
-            background-color: #d1e7dd;
-            border-color: #a3cfbb;
-            color: #0f5132;
-        }
-
-        .option-review-item.wrong-selected {
-            background-color: #f8d7da;
-            border-color: #f1aeb5;
-            color: #842029;
-        }
-
-    .explanation-box {
-        background-color: #f8f9fa;
-        border-left: 4px solid #0d6efd;
-        padding: 12px 16px;
-        border-radius: 4px;
-        margin-top: 14px;
-    }
-</style>
 <main>
     <div class="container-fluid py-4 px-lg-5">
         @if (TempData["ErrorMessage"] != null)

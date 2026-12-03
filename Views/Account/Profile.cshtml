@@ -8,49 +8,6 @@
         : string.Empty;
 }
 
-<style>
-    .profile-avatar-frame {
-        width: 116px;
-        height: 116px;
-        border-radius: 50%;
-        overflow: hidden;
-        border: 3px solid rgba(3, 164, 237, 0.35);
-        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        background: linear-gradient(135deg, #03a4ed, #2563eb);
-        color: #ffffff;
-        font-size: 2.2rem;
-        font-weight: 800;
-        letter-spacing: 1px;
-        flex-shrink: 0;
-    }
-
-        .profile-avatar-frame img {
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-        }
-
-    .profile-readonly-label {
-        font-size: 0.8rem;
-        color: #64748b;
-        font-weight: 600;
-        margin-bottom: 2px;
-    }
-
-    .profile-readonly-value {
-        font-size: 0.98rem;
-        font-weight: 600;
-        color: #0f172a;
-        background-color: #f8fafc;
-        border: 1px solid #e2e8f0;
-        border-radius: 8px;
-        padding: 9px 12px;
-    }
-</style>
-
 <main>
     <div class="container py-4" style="max-width: 980px;">
         @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "profile-antiforgery-form", style = "display:none;" }))
