@@ -447,9 +447,6 @@
     <Content Include="Resources\images\design-workspace.jpg" />
     <Content Include="Resources\images\digital-agency.jpg" />
     <Content Include="Resources\images\hustle-bee-portrait.jpg" />
-    <Content Include="Resources\images\icon-2.jpg" />
-    <Content Include="Resources\images\icon-3.jpg" />
-    <Content Include="Resources\images\icon.jpg" />
     <Content Include="Resources\images\javascript.jpg" />
     <Content Include="Resources\images\notely-app.jpg" />
     <Content Include="Resources\images\online-learning.jpg" />

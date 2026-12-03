@@ -337,8 +337,8 @@
                         const $li = $('<li class="list-group-item d-flex justify-content-between align-items-center gap-2"></li>');
                         $li.append($('<span></span>').text((idx + 1) + '. ' + (item.content || item.text || '')));
                         const $btns = $('<div class="btn-group btn-group-sm"></div>');
-                        const $up = $('<button type="button" class="btn btn-outline-secondary">↑</button>').prop('disabled', idx === 0);
-                        const $down = $('<button type="button" class="btn btn-outline-secondary">↓</button>').prop('disabled', idx === items.length - 1);
+                        const $up = $('<button type="button" class="btn btn-outline-secondary" aria-label="Đưa bước lên"><span class="iconify" data-icon="bi:arrow-up" aria-hidden="true"></span></button>').prop('disabled', idx === 0);
+                        const $down = $('<button type="button" class="btn btn-outline-secondary" aria-label="Đưa bước xuống"><span class="iconify" data-icon="bi:arrow-down" aria-hidden="true"></span></button>').prop('disabled', idx === items.length - 1);
                         $up.on('click', function () {
                             const tmp = items[idx - 1]; items[idx - 1] = items[idx]; items[idx] = tmp;
                             drawOrder(); commitOrder();

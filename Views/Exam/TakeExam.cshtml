@@ -78,7 +78,7 @@
                                             class="btn btn-sm btn-outline-warning btn-flag-question @(q.IsFlagged ? "is-flagged" : "")"
                                             data-question-id="@q.QuestionId"
                                             aria-pressed="@(q.IsFlagged ? "true" : "false")">
-                                        <span class="flag-icon me-1">⚑</span>
+                                        <span class="iconify me-1" data-icon="bi:flag-fill" aria-hidden="true"></span>
                                         <span class="flag-label">@(q.IsFlagged ? "Đã đánh dấu xem lại" : "Đánh dấu xem lại")</span>
                                     </button>
                                     @if (!Model.IsPreviewMode)
@@ -134,7 +134,7 @@
                                 <span id="answered-counter">0/@Model.Questions.Count đã làm</span>
                             </div>
                             <div class="d-flex justify-content-between align-items-center mb-2">
-                                <span class="small text-warning fw-semibold" id="flagged-counter">⚑ 0 câu cần xem lại</span>
+                                <span class="small text-warning fw-semibold"><span class="iconify me-1" data-icon="bi:flag-fill" aria-hidden="true"></span><span id="flagged-counter">0 câu cần xem lại</span></span>
                                 <button type="button" id="btn-filter-flagged" class="btn btn-outline-warning btn-sm py-0 px-2" style="font-size: 0.78rem;">
                                     Chỉ xem câu gắn cờ
                                 </button>
@@ -146,12 +146,28 @@
                                             class="btn btn-outline-secondary palette-btn @(q.IsFlagged ? "is-flagged" : "")"
                                             id="palette-btn-@q.QuestionId"
                                             onclick="scrollToQuestion(@q.QuestionId)">
-                                        @q.DisplayOrder<span class="palette-save-symbol ms-1" aria-hidden="true"></span>
+                                        @q.DisplayOrder
+                                        <span class="palette-save-status" aria-hidden="true">
+                                            <span class="iconify palette-save-icon palette-save-saved ms-1" data-icon="bi:check2" aria-hidden="true"></span>
+                                            <span class="iconify palette-save-icon palette-save-pending ms-1" data-icon="bi:three-dots" aria-hidden="true"></span>
+                                            <span class="iconify palette-save-icon palette-save-error ms-1" data-icon="bi:exclamation-lg" aria-hidden="true"></span>
+                                        </span>
+                                        <span class="iconify palette-flag" data-icon="bi:flag-fill" aria-hidden="true"></span>
                                     </button>
                                 }
                             </div>
-                            <div class="small text-muted mt-2">
-                                @(Model.IsPreviewMode ? "⚑ Đánh dấu xem lại" : "✓ Đã lưu · … Chờ lưu · ! Chưa lưu được · ⚑ Xem lại")
+                            <div class="small text-muted mt-2 palette-legend">
+                                @if (Model.IsPreviewMode)
+                                {
+                                    <span class="iconify me-1" data-icon="bi:flag-fill" aria-hidden="true"></span><span>Đánh dấu xem lại</span>
+                                }
+                                else
+                                {
+                                    <span class="iconify me-1" data-icon="bi:check2" aria-hidden="true"></span><span>Đã lưu · </span>
+                                    <span class="iconify me-1" data-icon="bi:three-dots" aria-hidden="true"></span><span>Chờ lưu · </span>
+                                    <span class="iconify me-1" data-icon="bi:exclamation-lg" aria-hidden="true"></span><span>Chưa lưu được · </span>
+                                    <span class="iconify me-1" data-icon="bi:flag-fill" aria-hidden="true"></span><span>Xem lại</span>
+                                }
                             </div>
                             <button type="button" id="retry-unsaved" class="btn btn-sm btn-outline-primary mt-2" hidden>
                                 Thử lưu lại
@@ -219,9 +235,9 @@
         const retryTimers = new Map();
         const retryDelays = [1000, 3000];
         const saveLabels = {
-            saved: { text: 'Đã lưu', symbol: '✓' },
-            pending: { text: 'Chờ lưu', symbol: '…' },
-            error: { text: 'Chưa lưu được', symbol: '!' }
+            saved: 'Đã lưu',
+            pending: 'Chờ lưu',
+            error: 'Chưa lưu được'
         };
 
         function getAntiForgeryToken() {
@@ -545,7 +561,7 @@
             }
         }
 
-        // Loại 8: Sắp xếp thứ tự (▲/▼ hoặc kéo thả; chưa thao tác thì xem như chưa trả lời)
+        // Loại 8: Sắp xếp thứ tự (nút lên/xuống hoặc kéo thả; chưa thao tác thì xem như chưa trả lời)
         function renderOrdering(qId, optionsData, savedAns, $container) {
             const items = optionsData.items || [];
             const byId = {};
@@ -558,7 +574,7 @@
             let dragIndex = null;
 
             const $hint = $('<div class="small text-muted mb-2"></div>')
-                .text('Dùng nút ▲/▼ (hoặc kéo thả) để sắp xếp các bước theo đúng thứ tự.');
+                .text('Dùng nút lên/xuống (hoặc kéo thả) để sắp xếp các bước theo đúng thứ tự.');
             const $list = $('<ol class="list-unstyled mb-2 ordering-list"></ol>').attr('aria-label', 'Danh sách bước cần sắp xếp');
             const $status = $('<div class="visually-hidden" aria-live="polite"></div>');
             const $keep = $('<button type="button" class="btn btn-sm btn-outline-primary"></button>').text('Giữ thứ tự này');
@@ -584,10 +600,10 @@
                     const $li = $('<li class="d-flex align-items-center gap-2 p-2 border rounded mb-2 bg-white ordering-item" draggable="true"></li>');
                     $li.append($('<span class="badge bg-secondary"></span>').text(index + 1));
                     $li.append($('<span class="flex-grow-1"></span>').text(byId[id].content));
-                    $li.append($('<button type="button" class="btn btn-sm btn-outline-secondary btn-order-up">▲</button>')
+                    $li.append($('<button type="button" class="btn btn-sm btn-outline-secondary btn-order-up"><span class="iconify" data-icon="bi:caret-up-fill" aria-hidden="true"></span></button>')
                         .attr('aria-label', 'Đưa "' + byId[id].content + '" lên').prop('disabled', index === 0)
                         .on('click', function () { move(index, index - 1); }));
-                    $li.append($('<button type="button" class="btn btn-sm btn-outline-secondary btn-order-down">▼</button>')
+                    $li.append($('<button type="button" class="btn btn-sm btn-outline-secondary btn-order-down"><span class="iconify" data-icon="bi:caret-down-fill" aria-hidden="true"></span></button>')
                         .attr('aria-label', 'Đưa "' + byId[id].content + '" xuống').prop('disabled', index === order.length - 1)
                         .on('click', function () { move(index, index + 1); }));
                     $li.on('dragstart', function (e) {
@@ -882,12 +898,11 @@
                 if (answered) count++;
                 const pending = pendingAnswers.get(qId);
                 const state = pending ? (pending.failed ? 'error' : 'pending') : (ans ? 'saved' : null);
-                const label = state ? saveLabels[state] : { text: 'Chưa trả lời', symbol: '' };
+                const label = state ? saveLabels[state] : 'Chưa trả lời';
                 $btn.removeClass('save-saved save-pending save-error');
                 if (state) $btn.addClass('save-' + state);
-                $btn.attr('title', label.text)
-                    .attr('aria-label', 'Câu ' + $(this).data('display-order') + ': ' + label.text + (state && !answered ? ', chưa trả lời' : ''))
-                    .find('.palette-save-symbol').text(label.symbol);
+                $btn.attr('title', label)
+                    .attr('aria-label', 'Câu ' + $(this).data('display-order') + ': ' + label + (state && !answered ? ', chưa trả lời' : ''));
             });
             $('#answered-counter').text(count + '/@Model.Questions.Count đã làm');
             if (isPreviewMode) {
@@ -955,7 +970,7 @@
             });
 
             const count = flaggedQuestions.size;
-            $('#flagged-counter').text('⚑ ' + count + ' câu cần xem lại');
+            $('#flagged-counter').text(count + ' câu cần xem lại');
             const $filterBtn = $('#btn-filter-flagged');
             $filterBtn.toggleClass('btn-warning text-dark', filterFlaggedOnly)
                 .toggleClass('btn-outline-warning', !filterFlaggedOnly)
@@ -1195,10 +1210,10 @@
                             $box.empty().append($('<strong></strong>').text('Câu thực hành — Giáo viên chấm tay (' + item.MaxScore + ' điểm).'));
                         } else if (item.IsCorrect) {
                             $box.addClass('alert-success');
-                            $box.empty().append($('<strong></strong>').text('✓ Đúng (' + item.EarnedScore + '/' + item.MaxScore + ' điểm)'));
+                            $box.empty().append($('<strong></strong>').append('<span class="iconify me-1" data-icon="bi:check2" aria-hidden="true"></span>', document.createTextNode('Đúng (' + item.EarnedScore + '/' + item.MaxScore + ' điểm)')));
                         } else {
                             $box.addClass('alert-danger');
-                            $box.empty().append($('<strong></strong>').text('✕ Chưa đúng (' + item.EarnedScore + '/' + item.MaxScore + ' điểm)'));
+                            $box.empty().append($('<strong></strong>').append('<span class="iconify me-1" data-icon="bi:x-lg" aria-hidden="true"></span>', document.createTextNode('Chưa đúng (' + item.EarnedScore + '/' + item.MaxScore + ' điểm)')));
                         }
 
                         if (item.ExplanationHtml) {

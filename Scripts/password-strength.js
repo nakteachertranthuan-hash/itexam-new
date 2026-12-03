@@ -32,19 +32,14 @@
         strong: '#16a34a'
     };
 
-    const ICON_EYE_OPEN =
-        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-        '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>' +
-        '<circle cx="12" cy="12" r="3"></circle>' +
-        '</svg>';
-
-    const ICON_EYE_OFF =
-        '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-        '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path>' +
-        '<path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>' +
-        '<path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path>' +
-        '<line x1="1" y1="1" x2="23" y2="23"></line>' +
-        '</svg>';
+    function createIcon(name, width) {
+        const icon = document.createElement('span');
+        icon.className = 'iconify';
+        icon.setAttribute('data-icon', name);
+        icon.setAttribute('data-width', width);
+        icon.setAttribute('aria-hidden', 'true');
+        return icon;
+    }
 
     function injectStylesOnce() {
         if (typeof document === 'undefined' || !document.head) return;
@@ -104,12 +99,12 @@
         btn.setAttribute('aria-label', 'Hiện mật khẩu');
         btn.setAttribute('aria-pressed', 'false');
         btn.title = 'Hiện mật khẩu';
-        btn.innerHTML = ICON_EYE_OPEN;
+        btn.appendChild(createIcon('mdi:eye-outline', 18));
 
         const handleToggle = function () {
             const isCurrentlyPassword = input.type === 'password';
             input.type = isCurrentlyPassword ? 'text' : 'password';
-            btn.innerHTML = isCurrentlyPassword ? ICON_EYE_OFF : ICON_EYE_OPEN;
+            btn.replaceChild(createIcon(isCurrentlyPassword ? 'mdi:eye-off-outline' : 'mdi:eye-outline', 18), btn.firstChild);
             const nextLabel = isCurrentlyPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu';
             btn.setAttribute('aria-label', nextLabel);
             btn.setAttribute('aria-pressed', isCurrentlyPassword ? 'true' : 'false');
@@ -290,7 +285,7 @@
 
                 const icon = document.createElement('span');
                 icon.className = 'pwsv-icon';
-                icon.textContent = '•';
+                icon.appendChild(createIcon('mdi:circle-small', 12));
 
                 const text = document.createElement('span');
                 text.textContent = c.label;
@@ -298,7 +293,7 @@
                 li.appendChild(icon);
                 li.appendChild(text);
                 ul.appendChild(li);
-                this._itemNodes[c.id] = { li: li, icon: icon };
+                this._itemNodes[c.id] = { li: li, icon: icon, passed: false };
             }
             box.appendChild(ul);
 
@@ -408,7 +403,10 @@
                 const node = this._itemNodes[id];
                 const passed = state.criteria[id];
                 node.li.classList.toggle('pwsv-pass', passed);
-                node.icon.textContent = passed ? '✓' : '•';
+                if (node.passed !== passed) {
+                    node.icon.replaceChild(createIcon(passed ? 'mdi:check' : 'mdi:circle-small', 12), node.icon.firstChild);
+                    node.passed = passed;
+                }
             }
 
             this._barFill.style.width = state.percent + '%';
@@ -423,10 +421,12 @@
                     this._confirmNode.textContent = 'Nhập lại mật khẩu khớp với mật khẩu mới.';
                 } else if (state.confirmMatches) {
                     this._confirmNode.classList.add('pwsv-pass');
-                    this._confirmNode.textContent = '✓ Mật khẩu xác nhận đã khớp.';
+                    this._confirmNode.textContent = ' Mật khẩu xác nhận đã khớp.';
+                    this._confirmNode.insertBefore(createIcon('mdi:check', 14), this._confirmNode.firstChild);
                 } else {
                     this._confirmNode.classList.add('pwsv-fail');
-                    this._confirmNode.textContent = '✕ Mật khẩu xác nhận chưa khớp.';
+                    this._confirmNode.textContent = ' Mật khẩu xác nhận chưa khớp.';
+                    this._confirmNode.insertBefore(createIcon('mdi:close', 14), this._confirmNode.firstChild);
                 }
             }
 

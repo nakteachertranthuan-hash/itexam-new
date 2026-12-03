@@ -791,14 +791,17 @@
             }
 
             // Nhãn hiển thị hướng sắp xếp trên tiêu đề cột Điểm số
-            let sortArrow = '⇅';
+            let sortIcon = 'bi:arrow-down-up';
             let sortBadgeClass = 'text-muted';
+            let sortDirection = 'none';
             if (currentExamScoreSort === 'desc') {
-                sortArrow = '▼';// Cao → Thấp';
+                sortIcon = 'bi:caret-down-fill';
                 sortBadgeClass = 'text-primary';
+                sortDirection = 'descending';
             } else if (currentExamScoreSort === 'asc') {
-                sortArrow = '▲';// Thấp → Cao';
+                sortIcon = 'bi:caret-up-fill';
                 sortBadgeClass = 'text-primary';
+                sortDirection = 'ascending';
             }
 
             const $responsive = $('<div class="table-responsive"></div>');
@@ -809,8 +812,8 @@
                 '<th style="width: 60px;">STT</th>' +
                 '<th>Học sinh</th>' +
                 '<th class="text-center">Trạng thái</th>' +
-                '<th class="text-center" style="cursor:pointer; user-select:none;" id="th-sort-exam-score" title="Bấm để sắp xếp theo điểm số">' +
-                'Điểm số <span class="small ms-1 ' + sortBadgeClass + '">' + sortArrow + '</span>' +
+                '<th class="text-center" style="cursor:pointer; user-select:none;" id="th-sort-exam-score" title="Bấm để sắp xếp theo điểm số" aria-sort="' + sortDirection + '">' +
+                'Điểm số <span class="iconify small ms-1 ' + sortBadgeClass + '" data-icon="' + sortIcon + '" aria-hidden="true"></span>' +
                 '</th>' +
                 '<th class="text-end">Xem bài</th>' +
                 '</tr>' +
