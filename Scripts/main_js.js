@@ -1,4 +1,4 @@
-/*
+﻿/*
 
     Tooplate 2169 Hustle Bee
 
@@ -8,18 +8,41 @@
 
 */
 
+function observeMediaChange(mediaQuery, callback) {
+  if (mediaQuery.addEventListener) {
+    mediaQuery.addEventListener('change', callback);
+  } else {
+    mediaQuery.addListener(callback);
+  }
+}
+
 // ===== NAV =====
 const nav = document.getElementById('nav');
 const navToggle = document.getElementById('navToggle');
 const navLinks = document.getElementById('navLinks');
 window.addEventListener('scroll', () => nav.classList.toggle('scrolled', window.scrollY > 40));
-function setNavOpen(isOpen) {
-  navToggle.classList.toggle('active', isOpen);
-  navToggle.setAttribute('aria-expanded', String(isOpen));
-  navLinks.classList.toggle('open', isOpen);
+const compactNav = window.matchMedia('(max-width: 991.98px)');
+function setNavOpen(open) {
+  navToggle.classList.toggle('active', open);
+  navLinks.classList.toggle('open', open);
+  navToggle.setAttribute('aria-expanded', String(open));
 }
-navToggle.addEventListener('click', () => setNavOpen(!navToggle.classList.contains('active')));
-navLinks.querySelectorAll('a').forEach(l => l.addEventListener('click', () => setNavOpen(false)));
+navToggle.addEventListener('click', () => setNavOpen(!navLinks.classList.contains('open')));
+navLinks.querySelectorAll('a').forEach(link => link.addEventListener('click', () => {
+  if (compactNav.matches) setNavOpen(false);
+}));
+observeMediaChange(compactNav, () => setNavOpen(false));
+nav.addEventListener('focusout', event => {
+  if (!nav.contains(event.relatedTarget) && navLinks.classList.contains('open')) {
+    setNavOpen(false);
+  }
+});
+nav.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && navLinks.classList.contains('open') && !event.defaultPrevented) {
+    setNavOpen(false);
+    navToggle.focus();
+  }
+});
 
 // ===== SCROLL REVEAL =====
 const observer = new IntersectionObserver((entries) => {

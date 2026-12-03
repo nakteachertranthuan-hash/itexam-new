@@ -262,7 +262,7 @@
                     $tr.append($('<td class="text-center"></td>').append($rFalse));
                     $tbody.append($tr);
                 });
-                $container.append($table);
+                $container.append($('<div class="table-responsive"></div>').append($table));
             } else if (qType === QuestionType.FillInBlankDragDrop) {
                 const filled = {};
                 const $stem = $('#stem-' + qId);

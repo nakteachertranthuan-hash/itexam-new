@@ -38,6 +38,14 @@
         <div class="row g-4">
             <!-- Cột trái: Danh sách câu hỏi đa hình -->
             <div class="col-lg-9">
+                <details id="exam-mobile-tools" class="exam-mobile-tools d-lg-none bg-white border rounded shadow-sm mb-3">
+                    <summary class="p-2">
+                        <span>@(Model.IsPreviewMode ? "Thời lượng:" : "Còn lại:")</span>
+                        <strong id="mobile-countdown-timer" class="text-danger">00:00</strong>
+                        <span class="ms-2">Điều hướng câu hỏi</span>
+                    </summary>
+                    <div id="exam-mobile-sidebar"></div>
+                </details>
                 <div class="card shadow-sm border-0 mb-4 exam-sticky-sidebar">
                     <div class="card-body d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <div>
@@ -63,7 +71,7 @@
                     @foreach (var q in Model.Questions)
                     {
                         <div class="card shadow-sm border-0 mb-4 question-card @(q.IsFlagged ? "is-flagged-card" : "")"
-                             id="question-card-@q.QuestionId"
+                             id="question-card-@q.QuestionId" tabindex="-1"
                              data-question-id="@q.QuestionId"
                              data-question-type="@((int)q.QuestionType)"
                              data-answer-version="@q.SavedAnswerVersion"
@@ -120,10 +128,10 @@
             </div>
 
             <!-- Cột phải: Đồng hồ đếm ngược & Bảng điều hướng câu hỏi -->
-            <div class="col-lg-3">
-                <div class="card shadow-sm border-0 exam-sticky-sidebar">
+            <div id="exam-desktop-sidebar" class="col-lg-3 d-none d-lg-block">
+                <div id="exam-sidebar" class="card shadow-sm border-0 exam-sticky-sidebar">
                     <div class="card-body">
-                        <div class="text-center p-3 bg-light rounded-3 mb-3">
+                        <div class="d-none d-lg-block text-center p-3 bg-light rounded-3 mb-3">
                             <div class="text-muted small mb-1">@(Model.IsPreviewMode ? "THỜI LƯỢNG ĐỀ THI" : "THỜI GIAN CÒN LẠI")</div>
                             <div id="countdown-timer" class="display-6 fw-bold text-danger">00:00</div>
                         </div>
@@ -416,7 +424,7 @@
             });
 
             $table.append($tbody);
-            $container.append($table);
+            $container.append($('<div class="table-responsive"></div>').append($table));
 
             if (Object.keys(currentMap).length > 0) {
                 studentAnswersMap[qId] = JSON.stringify({ answers: currentMap });
@@ -1033,10 +1041,11 @@
         // 3. ĐỒNG HỒ ĐẾM NGƯỢC & NỘP BÀI CHẤM ĐIỂM TỰ ĐỘNG
         // =====================================================================
         function startCountdown() {
+            const $timers = $('#countdown-timer, #mobile-countdown-timer');
             if (isPreviewMode) {
                 const mins = Math.floor(@Model.RemainingSeconds / 60);
                 const secs = @Model.RemainingSeconds % 60;
-                $('#countdown-timer').text((mins < 10 ? '0' + mins : mins) + ':' + (secs < 10 ? '0' + secs : secs));
+                $timers.text((mins < 10 ? '0' + mins : mins) + ':' + (secs < 10 ? '0' + secs : secs));
                 return;
             }
             let lastTick = performance.now();
@@ -1079,7 +1088,7 @@
                 const mins = Math.floor(remainingSeconds / 60);
                 const secs = remainingSeconds % 60;
                 const display = (mins < 10 ? '0' + mins : mins) + ':' + (secs < 10 ? '0' + secs : secs);
-                $('#countdown-timer').text(display);
+                $timers.text(display);
                 if (!remainingSeconds && !isSubmitting && !timeoutTriggered) {
                     timeoutTriggered = true;
                     submitExamNow(true);
@@ -1235,6 +1244,15 @@
             });
         }
 
+        const compactExam = window.matchMedia('(max-width: 991.98px)');
+        const mobileExamTools = document.getElementById('exam-mobile-tools');
+        const examSidebar = document.getElementById('exam-sidebar');
+        function placeExamSidebar() {
+            mobileExamTools.open = false;
+            const sidebarHost = document.getElementById(compactExam.matches ? 'exam-mobile-sidebar' : 'exam-desktop-sidebar');
+            sidebarHost.appendChild(examSidebar);
+        }
+
         window.scrollToQuestion = function (qId) {
             if (filterFlaggedOnly && !flaggedQuestions.has(qId)) {
                 filterFlaggedOnly = false;
@@ -1242,6 +1260,10 @@
             }
             const el = document.getElementById('question-card-' + qId);
             if (el) {
+                if (mobileExamTools.open) {
+                    mobileExamTools.open = false;
+                    el.focus({ preventScroll: true });
+                }
                 el.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
         };
@@ -1249,6 +1271,8 @@
         // Hàm khởi tạo khi DOM đã sẵn sàng
         // =====================================================================
         $(function () {
+            placeExamSidebar();
+            observeMediaChange(compactExam, placeExamSidebar);
             initAllQuestions();
             initFlags();
             startCountdown();

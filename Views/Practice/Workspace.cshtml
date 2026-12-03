@@ -18,15 +18,16 @@
 
         <!-- Thanh công cụ điều khiển phiên thực hành -->
         <div class="workspace-toolbar d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <div class="d-flex align-items-center gap-2">
+            <div class="d-flex align-items-center flex-wrap gap-2 mw-100">
                 <button type="button"
                         id="btn-toggle-guide"
                         class="btn btn-sm btn-outline-secondary d-flex align-items-center gap-1"
+                        aria-controls="guide-panel" aria-expanded="true"
                         title="Ẩn/Hiện yêu cầu đề bài">
                     <span class="iconify" data-icon="bi:chevron-bar-left"></span>
                     <span class="d-none d-md-inline">Đề bài</span>
                 </button>
-                <h6 class="fw-bold mb-0 text-truncate" style="max-width: 380px;" title="@Model.PracticeTitle">
+                <h6 class="fw-bold mb-0 text-break" style="max-width: min(100%, 380px);">
                     @Model.PracticeTitle
                 </h6>
                 <span class="badge bg-danger d-inline-flex align-items-center gap-1" id="permission-status-badge">
@@ -35,7 +36,7 @@
                 </span>
             </div>
 
-            <div class="d-flex align-items-center gap-2">
+            <div class="d-flex align-items-center flex-wrap gap-2">
                 <div class="px-3 py-1 bg-light border rounded d-flex align-items-center gap-1 small">
                     <span class="iconify text-danger" data-icon="bi:stopwatch"></span>
                     <span>Thời gian mở tệp:</span>
@@ -309,9 +310,20 @@
         }
 
         // 2. Ẩn/Hiện cột hướng dẫn đề bài bên trái
-        $('#btn-toggle-guide').on('click', function () {
-            $('#guide-panel').toggleClass('collapsed');
+        const compactWorkspace = window.matchMedia('(max-width: 991.98px)');
+        const $guide = $('#guide-panel');
+        const $guideToggle = $('#btn-toggle-guide');
+        let guideWasVisible = !compactWorkspace.matches;
+        function setGuideVisible(visible) {
+            $guide.prop('hidden', !visible);
+            $guideToggle.attr('aria-expanded', String(visible));
+        }
+        setGuideVisible(guideWasVisible);
+        observeMediaChange(compactWorkspace, function () {
+            guideWasVisible = !compactWorkspace.matches;
+            if (!isWorkspaceExpanded) setGuideVisible(guideWasVisible);
         });
+        $guideToggle.on('click', function () { setGuideVisible($guide.prop('hidden')); });
         // 2.1 Ẩn nav, thanh toolbar và hướng dẫn để mở rộng không gian
         $('#btn-expand-workspace').on('click', function () {
             // Giả sử thanh navbar có class là '.navbar' hoặc thẻ <nav>
@@ -323,8 +335,9 @@
                 // Bỏ khoảng trống margin-top 70px của thẻ main
                 $('main').css('margin-top', '0');
 
-                $('#guide-panel').addClass('collapsed');
-                $('.workspace-wrapper').css('height', '100vh'); // Tăng chiều cao full màn hình
+                guideWasVisible = !$guide.prop('hidden');
+                setGuideVisible(false);
+                $('.workspace-wrapper').addClass('is-expanded');
 
                 // Đổi icon và text của nút
                 $('#expand-workspace-icon').attr('data-icon', 'bi:arrows-angle-contract');
@@ -336,8 +349,8 @@
                 // Xóa style margin-top nội tuyến để thẻ main nhận lại 70px từ file CSS
                 $('main').css('margin-top', '');
 
-                $('#guide-panel').removeClass('collapsed');
-                $('.workspace-wrapper').css('height', 'calc(100vh - 64px)');
+                setGuideVisible(guideWasVisible);
+                $('.workspace-wrapper').removeClass('is-expanded');
 
                 $('#expand-workspace-icon').attr('data-icon', 'bi:arrows-fullscreen');
                 $(this).find('span.d-none').text('Mở rộng không gian');
