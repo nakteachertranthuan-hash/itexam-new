@@ -1272,7 +1272,7 @@
         // =====================================================================
         $(function () {
             placeExamSidebar();
-            compactExam.addEventListener('change', placeExamSidebar);
+            observeMediaChange(compactExam, placeExamSidebar);
             initAllQuestions();
             initFlags();
             startCountdown();

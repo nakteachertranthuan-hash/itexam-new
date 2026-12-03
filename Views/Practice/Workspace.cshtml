@@ -319,7 +319,7 @@
             $guideToggle.attr('aria-expanded', String(visible));
         }
         setGuideVisible(guideWasVisible);
-        compactWorkspace.addEventListener('change', function () {
+        observeMediaChange(compactWorkspace, function () {
             guideWasVisible = !compactWorkspace.matches;
             if (!isWorkspaceExpanded) setGuideVisible(guideWasVisible);
         });

@@ -8,6 +8,14 @@
 
 */
 
+function observeMediaChange(mediaQuery, callback) {
+  if (mediaQuery.addEventListener) {
+    mediaQuery.addEventListener('change', callback);
+  } else {
+    mediaQuery.addListener(callback);
+  }
+}
+
 // ===== NAV =====
 const nav = document.getElementById('nav');
 const navToggle = document.getElementById('navToggle');
@@ -23,7 +31,7 @@ navToggle.addEventListener('click', () => setNavOpen(!navLinks.classList.contain
 navLinks.querySelectorAll('a').forEach(link => link.addEventListener('click', () => {
   if (compactNav.matches) setNavOpen(false);
 }));
-compactNav.addEventListener('change', () => setNavOpen(false));
+observeMediaChange(compactNav, () => setNavOpen(false));
 nav.addEventListener('keydown', event => {
   if (event.key === 'Escape' && navLinks.classList.contains('open') && !event.defaultPrevented) {
     setNavOpen(false);
