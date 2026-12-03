@@ -347,6 +347,10 @@
     <Compile Include="Migrations\202611290010000_AddUserGoogleLinkPromptHandled.Designer.cs">
       <DependentUpon>202611290010000_AddUserGoogleLinkPromptHandled.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202612030010000_AddExamAttemptQuestionSnapshot.cs" />
+    <Compile Include="Migrations\202612030010000_AddExamAttemptQuestionSnapshot.Designer.cs">
+      <DependentUpon>202612030010000_AddExamAttemptQuestionSnapshot.cs</DependentUpon>
+    </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -766,6 +770,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611290010000_AddUserGoogleLinkPromptHandled.resx">
       <DependentUpon>202611290010000_AddUserGoogleLinkPromptHandled.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612030010000_AddExamAttemptQuestionSnapshot.resx">
+      <DependentUpon>202612030010000_AddExamAttemptQuestionSnapshot.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

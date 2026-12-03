@@ -257,7 +257,8 @@ namespace itexam_v2.Services.Dashboard
                 recentAttemptsQuery = recentAttemptsQuery.Where(a => a.Exam.SubjectId == teacherSubjectId);
             if (ExamWorkflowService.IsSchoolAdmin(currentUser))
                 recentAttemptsQuery = recentAttemptsQuery.Where(a => !a.Answers.Any(ans =>
-                    ans.Question.QuestionType == itexam_v2.Common.Enums.QuestionType.CloudPractice));
+                    ans.Question.QuestionType == itexam_v2.Common.Enums.QuestionType.CloudPractice ||
+                    ans.QuestionTypeAtStart == itexam_v2.Common.Enums.QuestionType.CloudPractice));
 
             if (accessibleClassIds != null)
             {
@@ -693,7 +694,8 @@ namespace itexam_v2.Services.Dashboard
             var studentIds = studentsInClass.Select(s => s.Id).ToList();
             bool hidePracticeScores = ExamWorkflowService.IsSchoolAdmin(currentUser) &&
                 await _db.ExamAttemptAnswers.AnyAsync(ans => ans.Attempt.ExamId == examId &&
-                    ans.Question.QuestionType == itexam_v2.Common.Enums.QuestionType.CloudPractice);
+                    (ans.Question.QuestionType == itexam_v2.Common.Enums.QuestionType.CloudPractice ||
+                     ans.QuestionTypeAtStart == itexam_v2.Common.Enums.QuestionType.CloudPractice));
 
             var attempts = await _db.ExamAttempts
                 .AsNoTracking()
