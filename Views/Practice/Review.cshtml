@@ -67,7 +67,7 @@
                 else
                 {
                     <a href="@backUrl" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1">
-                        <i class="bi bi-arrow-left"></i>
+                        <span class="iconify" data-icon="bi:arrow-left" aria-hidden="true"></span>
                         <span>@backText</span>
                     </a>
                 }
@@ -199,7 +199,7 @@
                                 @if (Model.GradedAt.HasValue)
                                 {
                                     <span class="text-success">
-                                        <i class="bi bi-check-circle-fill me-1"></i>Đã chấm lúc @Model.GradedAt.Value.ToString("dd/MM/yyyy HH:mm")
+                                        <span class="iconify me-1" data-icon="bi:check-circle-fill" aria-hidden="true"></span>Đã chấm lúc @Model.GradedAt.Value.ToString("dd/MM/yyyy HH:mm")
                                     </span>
                                 }
                             </div>
@@ -246,7 +246,7 @@
                     if (res && res.IsSuccess) {
                         $('#review-grade-status').html(
                             $('<span class="text-success fw-semibold"></span>')
-                                .text('✓ ' + res.Message + (res.Data && res.Data.GradedAtText ? ' (' + res.Data.GradedAtText + ')' : ''))
+                                .append('<span class="iconify me-1" data-icon="bi:check2" aria-hidden="true"></span>', document.createTextNode(res.Message + (res.Data && res.Data.GradedAtText ? ' (' + res.Data.GradedAtText + ')' : '')))
                         );
                         if (window.Swal) {
                             Swal.fire({

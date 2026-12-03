@@ -56,6 +56,7 @@
                         role="tab">
                     <span class="iconify" data-icon="mdi:help-box-multiple-outline" data-width="20"></span>
                     <span>1. Biên soạn &amp; Ngân hàng câu hỏi</span>
+                    <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
             <li class="nav-item" role="presentation">
@@ -68,6 +69,7 @@
                     <span class="iconify" data-icon="mdi:file-document-check-outline" data-width="20"></span>
                     <span>2. Tạo Đề kiểm tra từ Ngân hàng</span>
                     <span class="badge bg-success ms-1" id="selected-count-badge">0 câu</span>
+                    <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
             <li class="nav-item" role="presentation">
@@ -79,6 +81,7 @@
                         role="tab">
                     <span class="iconify" data-icon="mdi:cog-outline" data-width="20"></span>
                     <span>3. Quản lý Kỳ kiểm tra (Bật/Tắt &amp; Mã thi)</span>
+                    <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
             <li class="nav-item" role="presentation">
@@ -91,6 +94,7 @@
                     <span class="iconify text-danger" data-icon="mdi:alert-circle-outline" data-width="20"></span>
                     <span>4. Báo lỗi câu hỏi</span>
                     <span class="badge bg-danger d-none" id="issue-open-count-badge">0</span>
+                    <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
         </ul>
@@ -982,9 +986,9 @@
                     const $row = $('<div class="input-group input-group-sm mb-2 order-builder-row"></div>').attr('data-item-id', id || newOrderingItemId());
                     $row.append('<span class="input-group-text order-step-no"></span>');
                     $row.append($('<input type="text" class="form-control order-step-text" placeholder="Nội dung bước..." />').val(text || ''));
-                    $row.append('<button type="button" class="btn btn-outline-secondary btn-order-up" aria-label="Đưa bước lên">▲</button>');
-                    $row.append('<button type="button" class="btn btn-outline-secondary btn-order-down" aria-label="Đưa bước xuống">▼</button>');
-                    $row.append('<button type="button" class="btn btn-outline-danger btn-order-remove" aria-label="Xóa bước">✕</button>');
+                    $row.append('<button type="button" class="btn btn-outline-secondary btn-order-up" aria-label="Đưa bước lên"><span class="iconify" data-icon="bi:caret-up-fill" aria-hidden="true"></span></button>');
+                    $row.append('<button type="button" class="btn btn-outline-secondary btn-order-down" aria-label="Đưa bước xuống"><span class="iconify" data-icon="bi:caret-down-fill" aria-hidden="true"></span></button>');
+                    $row.append('<button type="button" class="btn btn-outline-danger btn-order-remove" aria-label="Xóa bước"><span class="iconify" data-icon="bi:x-lg" aria-hidden="true"></span></button>');
                     $orderList.append($row);
                 }
 
@@ -1492,7 +1496,7 @@
                         renderSelectedExamQuestions();
                     });
 
-                const $btnRemove = $('<button type="button" class="btn btn-sm btn-outline-danger">&times;</button>')
+                const $btnRemove = $('<button type="button" class="btn btn-sm btn-outline-danger" aria-label="Bỏ câu hỏi khỏi đề"><span class="iconify" data-icon="bi:x-lg" aria-hidden="true"></span></button>')
                     .on('click', function () {
                         delete pickedExamQuestions[qId];
                         renderSelectedExamQuestions();

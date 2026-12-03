@@ -13,8 +13,13 @@ const nav = document.getElementById('nav');
 const navToggle = document.getElementById('navToggle');
 const navLinks = document.getElementById('navLinks');
 window.addEventListener('scroll', () => nav.classList.toggle('scrolled', window.scrollY > 40));
-navToggle.addEventListener('click', () => { navToggle.classList.toggle('active'); navLinks.classList.toggle('open'); });
-navLinks.querySelectorAll('a').forEach(l => l.addEventListener('click', () => { navToggle.classList.remove('active'); navLinks.classList.remove('open'); }));
+function setNavOpen(isOpen) {
+  navToggle.classList.toggle('active', isOpen);
+  navToggle.setAttribute('aria-expanded', String(isOpen));
+  navLinks.classList.toggle('open', isOpen);
+}
+navToggle.addEventListener('click', () => setNavOpen(!navToggle.classList.contains('active')));
+navLinks.querySelectorAll('a').forEach(l => l.addEventListener('click', () => setNavOpen(false)));
 
 // ===== SCROLL REVEAL =====
 const observer = new IntersectionObserver((entries) => {

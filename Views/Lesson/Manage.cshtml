@@ -306,7 +306,7 @@
                         + '<span class="ms-1 fw-bold">' + letter + '</span>'
                         + '</span>'
                         + '<input type="text" class="form-control quiz-opt-text" placeholder="Nội dung phương án ' + letter + '" value="' + escapeAttr(opt.Text) + '" />'
-                        + (opts.length > 2 ? '<button type="button" class="btn btn-outline-danger btn-remove-opt" data-q="' + qIdx + '" data-o="' + oIdx + '" title="Xóa phương án">&times;</button>' : '')
+                        + (opts.length > 2 ? '<button type="button" class="btn btn-outline-danger btn-remove-opt" data-q="' + qIdx + '" data-o="' + oIdx + '" title="Xóa phương án"><span class="iconify" data-icon="bi:x-lg" aria-hidden="true"></span></button>' : '')
                         + '</div>';
                 });
 
