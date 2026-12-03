@@ -24,8 +24,7 @@ namespace itexam_v2
 
             bundles.Add(new StyleBundle("~/Content/css").Include(
                       "~/Content/requiredCSS/bootstrap.css",
-                      "~/Content/site.css",
-                      "~/Content/main_theme.css"));
+                      "~/Content/site.css"));
         }
     }
 }

@@ -413,7 +413,6 @@
     <Compile Include="Services\Questions\Strategies\CloudPracticeQuestionHelper.cs" />
   </ItemGroup>
   <ItemGroup>
-    <Content Include="Content\main_theme.css" />
     <Content Include="Content\requiredCSS\bootstrap-grid.css" />
     <Content Include="Content\requiredCSS\bootstrap-grid.min.css" />
     <Content Include="Content\requiredCSS\bootstrap-grid.rtl.css" />

@@ -6,17 +6,6 @@
     ViewBag.Title = "Quản lý Bài thực hành Docs, Sheets, Slides & draw.io - ITExam";
 }
 
-<style>
-    .topic-scroll-list {
-        max-height: 650px;
-        overflow-y: auto;
-    }
-
-    .editor-card-editing {
-        border: 2px solid #ffc107 !important;
-    }
-</style>
-
 <main>
     <div class="container-fluid py-4 px-lg-5">
         @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "practice-manage-token-form", style = "display:none;" }))
