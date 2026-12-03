@@ -55,6 +55,7 @@
     <Compile Include="ExamPracticeTests.cs" />
     <Compile Include="OrderingQuestionTests.cs" />
     <Compile Include="PracticeDriveTests.cs" />
+    <Compile Include="PracticeCollectionTests.cs" />
     <Compile Include="AccountActivationTests.cs" />
     <Compile Include="LoginDeviceGuardTests.cs" />
     <Compile Include="AdminUserImportTests.cs" />

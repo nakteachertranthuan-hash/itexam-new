@@ -10,6 +10,7 @@ using itexam_v2.Services.Lessons;
 using System;
 using System.Collections.Generic;
 using System.Data.Entity;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -32,7 +33,7 @@ namespace itexam_v2.Services.Dashboard
             int? topicId,
             UserSessionModel currentUser);
         Task<model_Result<int>> CountOpenPracticesAsync(int classId, int topicId, UserSessionModel currentUser);
-        Task<model_Result<int>> LockOpenPracticesByClassAndTopicAsync(
+        Task<model_Result<PracticeCollectionResult>> LockOpenPracticesByClassAndTopicAsync(
             int classId,
             int topicId,
             UserSessionModel currentUser);
@@ -392,24 +393,24 @@ namespace itexam_v2.Services.Dashboard
             return model_Result<TeacherDashboardViewModel>.Success(vm);
         }
 
-        public async Task<model_Result<int>> LockOpenPracticesByClassAndTopicAsync(
+        public async Task<model_Result<PracticeCollectionResult>> LockOpenPracticesByClassAndTopicAsync(
             int classId,
             int topicId,
             UserSessionModel currentUser)
         {
             if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
             {
-                return model_Result<int>.Fail("Bạn không có quyền thu bài và khóa tệp thực hành.");
+                return model_Result<PracticeCollectionResult>.Fail("Bạn không có quyền thu bài và khóa tệp thực hành.");
             }
 
             if (classId <= 0 || topicId <= 0)
             {
-                return model_Result<int>.Fail("Vui lòng chọn đầy đủ Lớp học và Bài thực hành cần khóa.");
+                return model_Result<PracticeCollectionResult>.Fail("Vui lòng chọn đầy đủ Lớp học và Bài thực hành cần khóa.");
             }
 
             if (!await _accessScope.CanAccessClassAsync(currentUser, classId))
             {
-                return model_Result<int>.Fail("Bạn không được phân công phụ trách lớp học này.");
+                return model_Result<PracticeCollectionResult>.Fail("Bạn không được phân công phụ trách lớp học này.");
             }
 
             var targetClass = await _db.Classes
@@ -418,7 +419,7 @@ namespace itexam_v2.Services.Dashboard
 
             if (targetClass == null)
             {
-                return model_Result<int>.Fail("Không tìm thấy lớp học được chọn.");
+                return model_Result<PracticeCollectionResult>.Fail("Không tìm thấy lớp học được chọn.");
             }
 
             var targetTopic = await AccessScopeService.PracticeTopicsForStaff(_db.PracticeTopics.AsNoTracking(), currentUser,
@@ -427,55 +428,88 @@ namespace itexam_v2.Services.Dashboard
 
             if (targetTopic == null)
             {
-                return model_Result<int>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
+                return model_Result<PracticeCollectionResult>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
             }
 
-            var openPractices = await OpenPracticesForClassAndTopic(classId, topicId, currentUser).ToListAsync();
+            var practices = await PracticesForClassAndTopic(classId, topicId, currentUser)
+                .Include(p => p.Student)
+                .OrderBy(p => p.Id)
+                .ToListAsync();
+            var savedDrawingIds = await SavedDrawingIdsAsync(practices.Where(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit));
+            var result = await CollectPracticesAsync(
+                practices, savedDrawingIds,
+                p => _cloudProvider.SetPracticeFileEditableAsync(p.CloudFileId, p.PermissionId, editable: false),
+                () => _db.SaveChangesAsync(),
+                p => _db.Entry(p).State = EntityState.Detached);
 
-            if (openPractices.Count == 0)
-            {
-                return model_Result<int>.Success(
-                    0,
-                    $"Lớp {targetClass.ClassName} hiện không có tệp thực hành nào đang mở quyền sửa cho bài \"{targetTopic.Title}\".");
-            }
-
-            int lockedCount = 0;
-            var savedDrawingIds = await SavedDrawingIdsAsync(openPractices);
-            var privatePractices = openPractices.Where(p => p.UsesPrivateStorage || savedDrawingIds.Contains(p.Id)).ToList();
-            foreach (var practice in privatePractices)
-            {
-                if (practice.AppType != WorkspaceAppType.DrawIO)
-                {
-                    await _cloudProvider.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
-                }
-
-                practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
-                practice.EditExpiresAt = null;
-                practice.ClosedOrSubmittedAt = DateTime.Now;
-
-                if (practice.Status == PracticeStatus.InProgress)
-                {
-                    practice.Status = PracticeStatus.Submitted;
-                }
-
-                lockedCount++;
-            }
-
-            await _db.SaveChangesAsync();
-
-            int unsavedDrawings = openPractices.Count(p => p.AppType == WorkspaceAppType.DrawIO && !savedDrawingIds.Contains(p.Id));
-            int skipped = openPractices.Count - privatePractices.Count - unsavedDrawings;
-            var skippedMessage = (skipped == 0 ? "" : $" Bỏ qua {skipped} tệp cũ chưa chuyển sang chế độ riêng tư.") +
-                (unsavedDrawings == 0 ? "" : $" Chưa thu {unsavedDrawings} bài draw.io vì học sinh chưa lưu sơ đồ nào.");
-            return model_Result<int>.Success(
-                lockedCount,
-                $"Đã thu bài và khóa quyền sửa của {lockedCount} tệp thực hành thuộc lớp {targetClass.ClassName}.{skippedMessage}");
+            return model_Result<PracticeCollectionResult>.Success(result,
+                $"Lớp {targetClass.ClassName} — {targetTopic.Title}: " +
+                $"Đã thu {result.CollectedCount} · Bỏ qua {result.SkippedCount} · Cần thử lại {result.NeedsRetryCount}.");
         }
 
-        private IQueryable<StudentPractice> OpenPracticesForClassAndTopic(int classId, int topicId, UserSessionModel currentUser)
+        internal static async Task<PracticeCollectionResult> CollectPracticesAsync(
+            IEnumerable<StudentPractice> practices, HashSet<int> savedDrawingIds,
+            Func<StudentPractice, Task> lockFileAsync, Func<Task> saveAsync, Action<StudentPractice> discardChanges)
+        {
+            var result = new PracticeCollectionResult();
+            foreach (var practice in practices)
+            {
+                bool isDrawing = practice.AppType == WorkspaceAppType.DrawIO;
+                if (practice.AccessMode != WorkspaceAccessMode.AnyoneCanEdit ||
+                    (isDrawing ? !savedDrawingIds.Contains(practice.Id) : !practice.UsesPrivateStorage))
+                {
+                    result.SkippedCount++;
+                    continue;
+                }
+
+                bool saving = false;
+                try
+                {
+                    if (!isDrawing)
+                    {
+                        await lockFileAsync(practice);
+                    }
+
+                    saving = true;
+                    practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
+                    practice.EditExpiresAt = null;
+                    if (practice.Status == PracticeStatus.InProgress || !practice.ClosedOrSubmittedAt.HasValue)
+                    {
+                        practice.ClosedOrSubmittedAt = DateTime.Now;
+                    }
+                    if (practice.Status == PracticeStatus.InProgress)
+                    {
+                        practice.Status = PracticeStatus.Submitted;
+                    }
+
+                    await saveAsync();
+                    result.CollectedCount++;
+                }
+                catch (Exception ex)
+                {
+                    var failure = new PracticeCollectionFailure
+                    {
+                        PracticeId = practice.Id,
+                        StudentName = practice.Student?.FullName,
+                        SaveFailed = saving
+                    };
+                    if (saving)
+                    {
+                        discardChanges(practice);
+                    }
+                    result.FailedPractices.Add(failure);
+                    Trace.TraceWarning("Practice collection failed for {0} ({1}): {2}",
+                        practice.Id, saving ? "save" : "lock", ex.GetType().Name);
+                }
+            }
+
+            return result;
+        }
+
+        private IQueryable<StudentPractice> PracticesForClassAndTopic(int classId, int topicId, UserSessionModel currentUser)
         {
             return GetStaffPractices(currentUser).Where(p => p.TopicId == topicId
-                && p.Student.ClassId == classId && p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit);
+                && p.Student.ClassId == classId && (p.ClassId == classId || !p.ClassId.HasValue));
         }
 
         public async Task<model_Result<int>> CountOpenPracticesAsync(int classId, int topicId, UserSessionModel currentUser)
@@ -493,7 +527,8 @@ namespace itexam_v2.Services.Dashboard
                 return model_Result<int>.Fail("Không thể thu bài của lớp hoặc chủ đề này.");
             }
 
-            return model_Result<int>.Success(await OpenPracticesForClassAndTopic(classId, topicId, currentUser).CountAsync());
+            return model_Result<int>.Success(await PracticesForClassAndTopic(classId, topicId, currentUser)
+                .CountAsync(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit));
         }
 
         // =====================================================================

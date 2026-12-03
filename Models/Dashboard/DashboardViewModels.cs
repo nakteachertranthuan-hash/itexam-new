@@ -193,6 +193,21 @@ namespace itexam_v2.Models.Dashboard
         public bool HasPdfSnapshot { get; set; }
     }
 
+    public class PracticeCollectionResult
+    {
+        public int CollectedCount { get; internal set; }
+        public int SkippedCount { get; internal set; }
+        public int NeedsRetryCount => FailedPractices.Count;
+        public List<PracticeCollectionFailure> FailedPractices { get; } = new List<PracticeCollectionFailure>();
+    }
+
+    public class PracticeCollectionFailure
+    {
+        public int PracticeId { get; set; }
+        public string StudentName { get; set; }
+        public bool SaveFailed { get; set; }
+    }
+
     /// <summary>
     /// Dữ liệu từng học sinh trong lớp đối với một chủ đề thực hành cụ thể.
     /// </summary>
