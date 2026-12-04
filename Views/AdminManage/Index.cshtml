@@ -57,31 +57,41 @@
             </div>
         </div>
 
-        <!-- 4 Tab quản trị -->
         <ul class="nav nav-tabs mb-3" id="adminManageTabs" role="tablist">
             <li class="nav-item">
                 <button class="nav-link active fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-classes" type="button">
                     1. Lớp học
+                    <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
             <li class="nav-item">
                 <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-users" type="button">
                     2. Tài khoản (GV &amp; HS)
+                    <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
             <li class="nav-item">
                 <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-assign" type="button">
                     3. Phân công Giáo viên
+                    <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
             <li class="nav-item">
                 <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-schools" type="button">
                     4. Thông tin Trường
+                    <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
             <li class="nav-item">
                 <button class="nav-link fw-semibold" id="btn-tab-rollover" data-bs-toggle="tab" data-bs-target="#tab-rollover" type="button">
                     5. Kết thúc năm học &amp; Chuyển lớp
+                    <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
+                </button>
+            </li>
+            <li class="nav-item">
+                <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-subjects" type="button">
+                    6. Môn học
+                    <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
         </ul>
@@ -249,6 +259,51 @@
 
             <!-- TAB 5: KẾT THÚC NĂM HỌC & CHUYỂN LỚP -->
             @Html.Partial("_SchoolYearRolloverTab")
+
+            <div class="tab-pane fade" id="tab-subjects">
+                <div class="card border-0 shadow-sm">
+                    <div class="card-header bg-white py-3">
+                        <h5 class="fw-bold mb-1">Môn học</h5>
+                        <p class="text-muted small mb-0">Danh mục dùng chung cho tất cả các trường, không phụ thuộc năm học.</p>
+                    </div>
+                    @if (Model.IsSuperAdmin)
+                    {
+                        <div class="card-body">
+                            @using (Html.BeginForm("CreateSubject", "AdminManage", FormMethod.Post, new { id = "create-subject-form", @class = "row g-2 align-items-end" }))
+                            {
+                                @Html.AntiForgeryToken()
+                                <div class="col-12 col-md-3">
+                                    <label class="form-label small fw-bold" for="new-subject-code">Mã môn học</label>
+                                    <input class="form-control" id="new-subject-code" name="SubjectCode" type="text" maxlength="30" required />
+                                </div>
+                                <div class="col-12 col-md-5">
+                                    <label class="form-label small fw-bold" for="new-subject-name">Tên môn học</label>
+                                    <input class="form-control" id="new-subject-name" name="SubjectName" type="text" maxlength="150" required />
+                                </div>
+                                <div class="col-12 col-md-auto">
+                                    <button type="submit" class="btn btn-primary fw-semibold">+ Thêm môn học</button>
+                                </div>
+                            }
+                        </div>
+                    }
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th scope="col">Mã môn học</th>
+                                    <th scope="col">Tên môn học</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tbody-subjects">
+                                @foreach (var subject in Model.Subjects)
+                                {
+                                    <tr><td>@subject.SubjectCode</td><td>@subject.SubjectName</td></tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -427,6 +482,29 @@
     function getSchoolYear() {
         return ($('#global-school-year').val() || '').trim();
     }
+
+    $('#create-subject-form').on('submit', function (e) {
+        e.preventDefault();
+        const form = this;
+        const $submit = $(form).find('button[type="submit"]').prop('disabled', true);
+        $.post(form.action, $(form).serialize()).done(function (res) {
+            if (res.IsSuccess) {
+                const subject = res.Data;
+                const $row = $('<tr></tr>');
+                $row.append($('<td></td>').text(subject.SubjectCode), $('<td></td>').text(subject.SubjectName));
+                $('#tbody-subjects').append($row);
+                $('#assign-subject-select, #usr-subject-id').each(function () {
+                    $(this).append($('<option></option>').val(subject.Id).text(subject.SubjectName));
+                });
+                form.reset();
+            }
+            Swal.fire({ icon: res.IsSuccess ? 'success' : 'error', text: res.Message });
+        }).fail(function () {
+            Swal.fire({ icon: 'error', text: 'Không thể tạo môn học. Vui lòng thử lại.' });
+        }).always(function () {
+            $submit.prop('disabled', false);
+        });
+    });
 
     async function deleteOrLock(title, deleteUrl, lockUrl, target, reload) {
         const confirmation = await Swal.fire({

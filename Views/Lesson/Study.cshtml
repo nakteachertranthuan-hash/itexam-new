@@ -63,18 +63,22 @@
         <div class="card border-0 shadow-sm mb-3">
             <div class="card-body py-2 px-3 d-flex align-items-center flex-wrap gap-2">
                 <a href="#step-theory" class="btn btn-sm btn-primary fw-semibold">
-                    1. Lý thuyết @(isCompleted ? "✓" : "")
+                    1. Lý thuyết
+                    @if (isCompleted)
+                    {
+                        <span class="iconify ms-1" data-icon="bi:check2" aria-hidden="true"></span><span class="visually-hidden">Đã hoàn thành</span>
+                    }
                 </a>
                 @if (hasPractice)
                 {
-                    <span class="text-muted">→</span>
+                    <span class="iconify text-muted" data-icon="bi:arrow-right" aria-hidden="true"></span>
                     <a href="#step-practice" class="btn btn-sm btn-outline-success fw-semibold">
                         2. Thực hành @(Model.StudentPracticeScore.HasValue ? $"({Model.StudentPracticeScore.Value:0.##}/10)" : "")
                     </a>
                 }
                 @if (hasQuiz)
                 {
-                    <span class="text-muted">→</span>
+                    <span class="iconify text-muted" data-icon="bi:arrow-right" aria-hidden="true"></span>
                     <a href="#step-quiz" class="btn btn-sm @(Model.QuizPassed ? "btn-success" : "btn-outline-info") fw-semibold">
                         @(hasPractice ? "3." : "2.") Kiểm tra cuối bài (@Model.QuizQuestions.Count câu@(Model.BestQuizScore.HasValue ? $" · Cao nhất {Model.BestQuizScore.Value:0.##}/10" : ""))
                     </a>

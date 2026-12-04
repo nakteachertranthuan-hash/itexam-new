@@ -285,8 +285,9 @@ namespace itexam_v2.Services.Exams
 
             var answer = await _db.ExamAttemptAnswers.Include(a => a.Question)
                 .FirstOrDefaultAsync(a => a.AttemptId == attemptId && a.QuestionId == questionId);
-            if (answer?.Question == null || !ExamPracticeRules.IsPractice(answer.Question.QuestionType) ||
-                !CloudPracticeQuestionHelper.TryReadOptions(answer.Question.OptionsJson, out var options))
+            var pinnedQuestion = ExamWorkflowService.PinnedQuestion(answer);
+            if (pinnedQuestion == null || !ExamPracticeRules.IsPractice(pinnedQuestion.QuestionType) ||
+                !CloudPracticeQuestionHelper.TryReadOptions(pinnedQuestion.OptionsJson, out var options))
                 return new OpenPracticeContext { Error = "Câu hỏi thực hành không thuộc đề kiểm tra này." };
 
             return new OpenPracticeContext

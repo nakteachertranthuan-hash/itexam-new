@@ -184,6 +184,20 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task LockRetryAcceptsAnAlreadyReadOnlyStudentGrant()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", PrivateFile("workspace"));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student.Replace("writer", "reader")));
+            using (var drive = NewDrive(http))
+            {
+                await new GoogleDriveStorageProvider(() => drive)
+                    .SetPracticeFileEditableAsync("workspace", "u:student", editable: false);
+                http.AssertDone();
+            }
+        }
+
+        [Test]
         public void LegacyPermissionsAndMismatchedGoogleIdentitiesAreNeverUpdated()
         {
             var http = new FakeDriveHandler();

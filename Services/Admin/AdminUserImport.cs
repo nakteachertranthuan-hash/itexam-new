@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using ClosedXML.Excel;
 using itexam_v2.Common.Enums;
@@ -66,7 +67,7 @@ namespace itexam_v2.Services.Admin
 
         public void AddSubject(int id, string code)
         {
-            string key = AdminUserImport.Key(code);
+            string key = AdminUserImport.SubjectKey(code);
             if (key.Length > 0) SubjectIdsByCode[key] = id;
         }
     }
@@ -107,7 +108,22 @@ namespace itexam_v2.Services.Admin
 
         internal static string Key(string value)
         {
-            return Regex.Replace((value ?? string.Empty).Trim(), @"\s+", " ").ToUpperInvariant();
+            return NormalizeWhitespace(value).ToUpperInvariant();
+        }
+
+        internal static string SubjectKey(string value)
+        {
+            return NormalizeSubjectText(value).ToUpperInvariant();
+        }
+
+        internal static string NormalizeSubjectText(string value)
+        {
+            return NormalizeWhitespace((value ?? string.Empty).Normalize(NormalizationForm.FormC));
+        }
+
+        private static string NormalizeWhitespace(string value)
+        {
+            return Regex.Replace((value ?? string.Empty).Trim(), @"\s+", " ");
         }
 
         public static UserRole? ParseRole(string text)
@@ -183,6 +199,7 @@ namespace itexam_v2.Services.Admin
                 header.Style.Font.Bold = true;
                 header.Style.Fill.BackgroundColor = XLColor.LightGreen;
                 data.Range(2, 3, MaxRows + 1, 3).Style.NumberFormat.Format = "@";
+                data.Range(2, 6, MaxRows + 1, 6).Style.NumberFormat.Format = "@";
                 data.SheetView.FreezeRows(1);
                 data.Columns(1, Headers.Length).Width = 22;
                 data.Column(1).Width = 6;
@@ -371,7 +388,7 @@ namespace itexam_v2.Services.Admin
                 {
                     if (string.IsNullOrEmpty(row.SubjectCode))
                         row.Errors.Add("Giáo viên phải có mã môn.");
-                    else if (!lookup.SubjectIdsByCode.TryGetValue(Key(row.SubjectCode), out int subjectId))
+                    else if (!lookup.SubjectIdsByCode.TryGetValue(SubjectKey(row.SubjectCode), out int subjectId))
                         row.Errors.Add("Mã môn \"" + row.SubjectCode + "\" không tồn tại.");
                     else
                         row.SubjectId = subjectId;

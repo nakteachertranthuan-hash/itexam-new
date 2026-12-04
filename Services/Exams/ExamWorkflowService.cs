@@ -175,7 +175,7 @@ namespace itexam_v2.Services.Exams
             {
                 if (AcceptsAnswers(activeAttempt, DateTime.Now))
                 {
-                    var resumedPaper = BuildExamPaperViewModel(exam, activeAttempt, activeQuestions);
+                    var resumedPaper = BuildExamPaperViewModel(exam, activeAttempt, activeQuestions, _questionStrategyFactory);
                     return model_Result<ExamPaperViewModel>.Success(resumedPaper, "Đã khôi phục bài làm đang diễn ra của bạn.");
                 }
 
@@ -250,22 +250,13 @@ namespace itexam_v2.Services.Exams
 
                     foreach (var eq in orderedExamQuestions)
                     {
-                        _db.ExamAttemptAnswers.Add(new ExamAttemptAnswer
-                        {
-                            AttemptId = newAttempt.Id,
-                            QuestionId = eq.QuestionId,
-                            StudentAnswerJson = null,
-                            IsCorrect = false,
-                            EarnedScore = 0m,
-                            MaxScoreAtStart = eq.Score,
-                            UpdatedAt = now
-                        });
+                        _db.ExamAttemptAnswers.Add(NewPinnedAnswer(newAttempt.Id, eq, now));
                     }
 
                     await _db.SaveChangesAsync();
                     transaction.Commit();
 
-                    var paper = BuildExamPaperViewModel(exam, newAttempt, activeQuestions);
+                    var paper = BuildExamPaperViewModel(exam, newAttempt, activeQuestions, _questionStrategyFactory);
                     return model_Result<ExamPaperViewModel>.Success(paper, "Bắt đầu làm bài kiểm tra.");
                 }
                 catch (Exception ex)
@@ -595,7 +586,8 @@ namespace itexam_v2.Services.Exams
                 if (query == null)
                     return model_Result<ExamAttemptResultViewModel>.Fail("Bạn không có quyền xem kết quả bài kiểm tra này.");
                 if (IsSchoolAdmin(currentUser) && await query.AnyAsync(a => a.Answers.Any(ans =>
-                        ans.RequiresManualGrading || ans.Question.QuestionType == QuestionType.CloudPractice)))
+                        ans.RequiresManualGrading || ans.Question.QuestionType == QuestionType.CloudPractice ||
+                        ans.QuestionTypeAtStart == QuestionType.CloudPractice)))
                     return model_Result<ExamAttemptResultViewModel>.Fail(SchoolAdminPracticeMessage);
             }
 
@@ -941,11 +933,11 @@ namespace itexam_v2.Services.Exams
             int order = 1;
             foreach (var ans in answers)
             {
-                var question = ans.Question;
-                if (question == null)
+                if (ans.Question == null && !HasPinnedQuestion(ans))
                 {
                     continue;
                 }
+                var question = PinnedQuestion(ans);
 
                 result.QuestionReviews.Add(new ExamQuestionReviewViewModel
                 {
@@ -975,7 +967,7 @@ namespace itexam_v2.Services.Exams
         }
 
         /// <summary>
-        /// Chấm các lượt đã hết giờ nhưng học sinh bỏ dở có chứa câu hỏi này, theo đáp án hiện tại trong CSDL.
+        /// Chấm các lượt đã hết giờ nhưng học sinh bỏ dở có chứa câu hỏi này, theo phiên bản câu đã chốt của lượt (lượt cũ: đáp án hiện tại).
         /// Giống lượt quét hết giờ: chờ hết thời gian ân hạn, giờ nộp là giờ hết hạn, câu thực hành giữ trạng thái chờ chấm.
         /// Trả về các lượt đã chốt để thu bài thực hành sau khi giao dịch hoàn tất.
         /// </summary>
@@ -1017,38 +1009,8 @@ namespace itexam_v2.Services.Exams
 
             foreach (var studentAns in attempt.Answers)
             {
-                if (!questionLookup.TryGetValue(studentAns.QuestionId, out ExamQuestion eq) || eq.Question == null)
-                {
-                    if (practiceAnswerIds.Contains(studentAns.QuestionId))
-                    {
-                        studentAns.RequiresManualGrading = true;
-                        studentAns.IsCorrect = false;
-                        studentAns.EarnedScore = 0m;
-                    }
-                    continue;
-                }
-
-                Question question = eq.Question;
-                IQuestionStrategy strategy = _questionStrategyFactory.GetStrategy(question.QuestionType);
-
-                var gradeOutcome = strategy.Grade(
-                    question.AnswerKeyJson,
-                    studentAns.StudentAnswerJson,
-                    studentAns.MaxScoreAtStart ?? Math.Max(studentAns.EarnedScore, eq.Score),
-                    question.ScoringRule);
-
-                if (gradeOutcome.IsSuccess && gradeOutcome.Data != null)
-                {
-                    studentAns.RequiresManualGrading = gradeOutcome.Data.RequiresManualGrading;
-                    studentAns.IsCorrect = gradeOutcome.Data.IsFullCorrect;
-                    studentAns.EarnedScore = gradeOutcome.Data.EarnedScore;
-                    totalEarned += gradeOutcome.Data.EarnedScore;
-                }
-                else
-                {
-                    studentAns.IsCorrect = false;
-                    studentAns.EarnedScore = 0m;
-                }
+                questionLookup.TryGetValue(studentAns.QuestionId, out ExamQuestion eq);
+                totalEarned += GradeAnswer(studentAns, eq, practiceAnswerIds.Contains(studentAns.QuestionId), _questionStrategyFactory);
             }
 
             attempt.TotalScore = Math.Round(totalEarned, 2);
@@ -1058,10 +1020,112 @@ namespace itexam_v2.Services.Exams
             await _db.SaveChangesAsync();
         }
 
-        private ExamPaperViewModel BuildExamPaperViewModel(
+        /// <summary>
+        /// Tạo bản ghi trả lời và chốt phiên bản câu hỏi (nội dung, phương án, đáp án, quy tắc điểm) tại lúc bắt đầu lượt thi.
+        /// </summary>
+        internal static ExamAttemptAnswer NewPinnedAnswer(int attemptId, ExamQuestion eq, DateTime now)
+        {
+            Question question = eq.Question;
+            return new ExamAttemptAnswer
+            {
+                AttemptId = attemptId,
+                QuestionId = eq.QuestionId,
+                StudentAnswerJson = null,
+                IsCorrect = false,
+                EarnedScore = 0m,
+                MaxScoreAtStart = eq.Score,
+                QuestionTypeAtStart = question.QuestionType,
+                ScoringRuleAtStart = question.ScoringRule,
+                ContentHtmlAtStart = question.ContentHtml,
+                OptionsJsonAtStart = question.OptionsJson,
+                AnswerKeyJsonAtStart = question.AnswerKeyJson,
+                ExplanationHtmlAtStart = question.ExplanationHtml,
+                UpdatedAt = now
+            };
+        }
+
+        internal static bool HasPinnedQuestion(ExamAttemptAnswer answer)
+        {
+            return answer != null && answer.QuestionTypeAtStart.HasValue;
+        }
+
+        /// <summary>
+        /// Câu hỏi theo phiên bản đã chốt của lượt thi; lượt cũ chưa chốt dùng câu hiện hành (có thể null).
+        /// </summary>
+        internal static Question PinnedQuestion(ExamAttemptAnswer answer, Question current = null)
+        {
+            current = current ?? answer?.Question;
+            if (!HasPinnedQuestion(answer))
+                return current;
+
+            return new Question
+            {
+                Id = answer.QuestionId,
+                QuestionType = answer.QuestionTypeAtStart.Value,
+                ScoringRule = answer.ScoringRuleAtStart ?? QuestionScoringRule.AllOrNothing,
+                ContentHtml = answer.ContentHtmlAtStart,
+                OptionsJson = answer.OptionsJsonAtStart,
+                AnswerKeyJson = answer.AnswerKeyJsonAtStart,
+                ExplanationHtml = answer.ExplanationHtmlAtStart,
+                Grade = current?.Grade ?? default(GradeLevel),
+                Difficulty = current?.Difficulty ?? QuestionDifficulty.Medium,
+                IsActive = current?.IsActive ?? true,
+                CreatedByUserId = current?.CreatedByUserId ?? 0,
+                CreatedAt = current?.CreatedAt ?? default(DateTime),
+                UpdatedAt = current?.UpdatedAt
+            };
+        }
+
+        /// <summary>
+        /// Chấm một câu theo phiên bản đã chốt; lượt cũ chưa chốt chấm theo câu đang nằm trong đề như trước.
+        /// </summary>
+        internal static decimal GradeAnswer(ExamAttemptAnswer studentAns, ExamQuestion currentExamQuestion, bool isPracticeQuestion,
+            IQuestionStrategyFactory strategyFactory)
+        {
+            Question question;
+            decimal maxScore;
+            if (HasPinnedQuestion(studentAns))
+            {
+                question = PinnedQuestion(studentAns);
+                maxScore = studentAns.MaxScoreAtStart ?? currentExamQuestion?.Score ?? 0m;
+            }
+            else if (currentExamQuestion?.Question != null)
+            {
+                question = currentExamQuestion.Question;
+                maxScore = studentAns.MaxScoreAtStart ?? Math.Max(studentAns.EarnedScore, currentExamQuestion.Score);
+            }
+            else
+            {
+                if (isPracticeQuestion)
+                {
+                    studentAns.RequiresManualGrading = true;
+                    studentAns.IsCorrect = false;
+                    studentAns.EarnedScore = 0m;
+                }
+                return 0m;
+            }
+
+            IQuestionStrategy strategy = strategyFactory.GetStrategy(question.QuestionType);
+            var gradeOutcome = strategy.Grade(question.AnswerKeyJson, studentAns.StudentAnswerJson, maxScore, question.ScoringRule);
+
+            if (gradeOutcome.IsSuccess && gradeOutcome.Data != null)
+            {
+                studentAns.RequiresManualGrading = gradeOutcome.Data.RequiresManualGrading;
+                studentAns.IsCorrect = gradeOutcome.Data.IsFullCorrect;
+                studentAns.EarnedScore = gradeOutcome.Data.EarnedScore;
+                return gradeOutcome.Data.EarnedScore;
+            }
+
+            studentAns.IsCorrect = false;
+            studentAns.EarnedScore = 0m;
+            return 0m;
+        }
+
+        internal static ExamPaperViewModel BuildExamPaperViewModel(
             Exam exam,
             ExamAttempt attempt,
-            IList<ExamQuestion> examQuestions)
+            IList<ExamQuestion> examQuestions,
+            IQuestionStrategyFactory strategyFactory)
         {
             var questionLookup = examQuestions.ToDictionary(eq => eq.QuestionId, eq => eq);
 
@@ -1081,21 +1145,30 @@ namespace itexam_v2.Services.Exams
             int displayIndex = 1;
             foreach (var ansRecord in attempt.Answers.OrderBy(a => a.Id))
             {
-                if (!questionLookup.TryGetValue(ansRecord.QuestionId, out ExamQuestion eq) || eq.Question == null)
+                Question question;
+                if (HasPinnedQuestion(ansRecord))
+                {
+                    question = PinnedQuestion(ansRecord);
+                }
+                else if (questionLookup.TryGetValue(ansRecord.QuestionId, out ExamQuestion eq) && eq.Question != null)
+                {
+                    question = eq.Question;
+                }
+                else
                 {
                     continue;
                 }
 
-                IQuestionStrategy strategy = _questionStrategyFactory.GetStrategy(eq.Question.QuestionType);
-                string clientOptionsJson = strategy.BuildClientOptionsJson(eq.Question.OptionsJson, exam.ShuffleOptions);
+                IQuestionStrategy strategy = strategyFactory.GetStrategy(question.QuestionType);
+                string clientOptionsJson = strategy.BuildClientOptionsJson(question.OptionsJson, exam.ShuffleOptions);
 
                 paper.Questions.Add(new ExamQuestionClientViewModel
                 {
-                    QuestionId = eq.QuestionId,
+                    QuestionId = ansRecord.QuestionId,
                     DisplayOrder = displayIndex++,
-                    QuestionType = eq.Question.QuestionType,
+                    QuestionType = question.QuestionType,
                     MaxScore = ansRecord.MaxScoreAtStart,
-                    ContentHtml = eq.Question.ContentHtml,
+                    ContentHtml = question.ContentHtml,
                     ClientOptionsJson = clientOptionsJson,
                     SavedStudentAnswerJson = ansRecord.StudentAnswerJson,
                     SavedAnswerVersion = AnswerVersion(ansRecord),

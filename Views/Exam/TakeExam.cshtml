@@ -4,7 +4,127 @@
     ViewBag.Title = (Model.IsPreviewMode ? "[Xem thử] " : "Làm bài: ") + Model.ExamTitle;
 }
 
-<main class="take-exam-page">
+<style>
+    .exam-sticky-sidebar {
+        position: sticky;
+        top: 75px;
+        z-index:999;
+    }
+        /* Khi ở trạng thái bình thường */
+/*        .exam-sticky-sidebar span {
+            display: block;
+        }*/
+
+        /* Khi đã chuyển sang sticky */
+        .exam-sticky-sidebar.is-pinned span {
+            display: none;
+        }
+
+    .palette-btn {
+        min-width: 46px;
+        height: 40px;
+        font-weight: 600;
+        border-radius: 8px;
+        transition: all 0.2s ease;
+    }
+
+        .palette-btn.save-saved {
+            background-color: #198754;
+            color: #fff;
+            border-color: #198754;
+        }
+
+        .palette-btn.save-pending {
+            background-color: #fff3cd;
+            color: #664d03;
+            border-color: #997404;
+        }
+
+        .palette-btn.save-error {
+            background-color: #f8d7da;
+            color: #842029;
+            border-color: #842029;
+        }
+
+        .palette-btn.is-flagged {
+            box-shadow: 0 0 0 2px #f59e0b;
+            border-color: #d97706 !important;
+            position: relative;
+        }
+
+        .palette-btn.is-flagged::after {
+            content: "⚑";
+            position: absolute;
+            top: -6px;
+            right: -4px;
+            font-size: 0.72rem;
+            line-height: 1;
+            background: #f59e0b;
+            color: #fff;
+            border-radius: 999px;
+            padding: 2px 4px;
+        }
+
+    .btn-flag-question.is-flagged {
+        background-color: #f59e0b;
+        border-color: #d97706;
+        color: #ffffff;
+    }
+
+    .question-card.is-flagged-card {
+        border-left: 4px solid #f59e0b !important;
+    }
+
+    .preview-grade-result {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border-radius: 8px;
+        font-size: 0.9rem;
+    }
+
+    .blank-dropzone {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 130px;
+        min-height: 34px;
+        padding: 2px 12px;
+        margin: 0 4px;
+        border: 2px dashed #0d6efd;
+        border-radius: 6px;
+        background-color: #f8f9fa;
+        color: #0d6efd;
+        font-weight: 600;
+        cursor: pointer;
+        vertical-align: middle;
+    }
+
+        .blank-dropzone.filled {
+            border-style: solid;
+            background-color: #e7f1ff;
+        }
+
+    .word-chip {
+        display: inline-block;
+        padding: 6px 14px;
+        margin: 4px;
+        background-color: #fff;
+        border: 1px solid #ced4da;
+        border-radius: 20px;
+        cursor: grab;
+        font-weight: 500;
+        user-select: none;
+        box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+    }
+
+        .word-chip.selected-chip {
+            border-color: #0d6efd;
+            background-color: #e7f1ff;
+            color: #0d6efd;
+        }
+</style>
+
+<main>
     <div class="container-fluid py-4 px-lg-5">
         @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "exam-antiforgery-form" }))
         {
@@ -38,6 +158,14 @@
         <div class="row g-4">
             <!-- Cột trái: Danh sách câu hỏi đa hình -->
             <div class="col-lg-9">
+                <details id="exam-mobile-tools" class="exam-mobile-tools d-lg-none bg-white border rounded shadow-sm mb-3">
+                    <summary class="p-2">
+                        <span>@(Model.IsPreviewMode ? "Thời lượng:" : "Còn lại:")</span>
+                        <strong id="mobile-countdown-timer" class="text-danger">00:00</strong>
+                        <span class="ms-2">Điều hướng câu hỏi</span>
+                    </summary>
+                    <div id="exam-mobile-sidebar"></div>
+                </details>
                 <div class="card shadow-sm border-0 mb-4 exam-sticky-sidebar">
                     <div class="card-body d-flex justify-content-between align-items-center flex-wrap gap-2">
                         <div>
@@ -63,7 +191,7 @@
                     @foreach (var q in Model.Questions)
                     {
                         <div class="card shadow-sm border-0 mb-4 question-card @(q.IsFlagged ? "is-flagged-card" : "")"
-                             id="question-card-@q.QuestionId"
+                             id="question-card-@q.QuestionId" tabindex="-1"
                              data-question-id="@q.QuestionId"
                              data-question-type="@((int)q.QuestionType)"
                              data-answer-version="@q.SavedAnswerVersion"
@@ -78,7 +206,7 @@
                                             class="btn btn-sm btn-outline-warning btn-flag-question @(q.IsFlagged ? "is-flagged" : "")"
                                             data-question-id="@q.QuestionId"
                                             aria-pressed="@(q.IsFlagged ? "true" : "false")">
-                                        <span class="flag-icon me-1">⚑</span>
+                                        <span class="iconify me-1" data-icon="bi:flag-fill" aria-hidden="true"></span>
                                         <span class="flag-label">@(q.IsFlagged ? "Đã đánh dấu xem lại" : "Đánh dấu xem lại")</span>
                                     </button>
                                     @if (!Model.IsPreviewMode)
@@ -120,10 +248,10 @@
             </div>
 
             <!-- Cột phải: Đồng hồ đếm ngược & Bảng điều hướng câu hỏi -->
-            <div class="col-lg-3">
-                <div class="card shadow-sm border-0 exam-sticky-sidebar">
+            <div id="exam-desktop-sidebar" class="col-lg-3 d-none d-lg-block">
+                <div id="exam-sidebar" class="card shadow-sm border-0 exam-sticky-sidebar">
                     <div class="card-body">
-                        <div class="text-center p-3 bg-light rounded-3 mb-3">
+                        <div class="d-none d-lg-block text-center p-3 bg-light rounded-3 mb-3">
                             <div class="text-muted small mb-1">@(Model.IsPreviewMode ? "THỜI LƯỢNG ĐỀ THI" : "THỜI GIAN CÒN LẠI")</div>
                             <div id="countdown-timer" class="display-6 fw-bold text-danger">00:00</div>
                         </div>
@@ -134,7 +262,7 @@
                                 <span id="answered-counter">0/@Model.Questions.Count đã làm</span>
                             </div>
                             <div class="d-flex justify-content-between align-items-center mb-2">
-                                <span class="small text-warning fw-semibold" id="flagged-counter">⚑ 0 câu cần xem lại</span>
+                                <span class="small text-warning fw-semibold"><span class="iconify me-1" data-icon="bi:flag-fill" aria-hidden="true"></span><span id="flagged-counter">0 câu cần xem lại</span></span>
                                 <button type="button" id="btn-filter-flagged" class="btn btn-outline-warning btn-sm py-0 px-2" style="font-size: 0.78rem;">
                                     Chỉ xem câu gắn cờ
                                 </button>
@@ -146,12 +274,28 @@
                                             class="btn btn-outline-secondary palette-btn @(q.IsFlagged ? "is-flagged" : "")"
                                             id="palette-btn-@q.QuestionId"
                                             onclick="scrollToQuestion(@q.QuestionId)">
-                                        @q.DisplayOrder<span class="palette-save-symbol ms-1" aria-hidden="true"></span>
+                                        @q.DisplayOrder
+                                        <span class="palette-save-status" aria-hidden="true">
+                                            <span class="iconify palette-save-icon palette-save-saved ms-1" data-icon="bi:check2" aria-hidden="true"></span>
+                                            <span class="iconify palette-save-icon palette-save-pending ms-1" data-icon="bi:three-dots" aria-hidden="true"></span>
+                                            <span class="iconify palette-save-icon palette-save-error ms-1" data-icon="bi:exclamation-lg" aria-hidden="true"></span>
+                                        </span>
+                                        <span class="iconify palette-flag" data-icon="bi:flag-fill" aria-hidden="true"></span>
                                     </button>
                                 }
                             </div>
-                            <div class="small text-muted mt-2">
-                                @(Model.IsPreviewMode ? "⚑ Đánh dấu xem lại" : "✓ Đã lưu · … Chờ lưu · ! Chưa lưu được · ⚑ Xem lại")
+                            <div class="small text-muted mt-2 palette-legend">
+                                @if (Model.IsPreviewMode)
+                                {
+                                    <span class="iconify me-1" data-icon="bi:flag-fill" aria-hidden="true"></span><span>Đánh dấu xem lại</span>
+                                }
+                                else
+                                {
+                                    <span class="iconify me-1" data-icon="bi:check2" aria-hidden="true"></span><span>Đã lưu · </span>
+                                    <span class="iconify me-1" data-icon="bi:three-dots" aria-hidden="true"></span><span>Chờ lưu · </span>
+                                    <span class="iconify me-1" data-icon="bi:exclamation-lg" aria-hidden="true"></span><span>Chưa lưu được · </span>
+                                    <span class="iconify me-1" data-icon="bi:flag-fill" aria-hidden="true"></span><span>Xem lại</span>
+                                }
                             </div>
                             <button type="button" id="retry-unsaved" class="btn btn-sm btn-outline-primary mt-2" hidden>
                                 Thử lưu lại
@@ -219,9 +363,9 @@
         const retryTimers = new Map();
         const retryDelays = [1000, 3000];
         const saveLabels = {
-            saved: { text: 'Đã lưu', symbol: '✓' },
-            pending: { text: 'Chờ lưu', symbol: '…' },
-            error: { text: 'Chưa lưu được', symbol: '!' }
+            saved: 'Đã lưu',
+            pending: 'Chờ lưu',
+            error: 'Chưa lưu được'
         };
 
         function getAntiForgeryToken() {
@@ -400,7 +544,7 @@
             });
 
             $table.append($tbody);
-            $container.append($table);
+            $container.append($('<div class="table-responsive"></div>').append($table));
 
             if (Object.keys(currentMap).length > 0) {
                 studentAnswersMap[qId] = JSON.stringify({ answers: currentMap });
@@ -545,7 +689,7 @@
             }
         }
 
-        // Loại 8: Sắp xếp thứ tự (▲/▼ hoặc kéo thả; chưa thao tác thì xem như chưa trả lời)
+        // Loại 8: Sắp xếp thứ tự (nút lên/xuống hoặc kéo thả; chưa thao tác thì xem như chưa trả lời)
         function renderOrdering(qId, optionsData, savedAns, $container) {
             const items = optionsData.items || [];
             const byId = {};
@@ -558,7 +702,7 @@
             let dragIndex = null;
 
             const $hint = $('<div class="small text-muted mb-2"></div>')
-                .text('Dùng nút ▲/▼ (hoặc kéo thả) để sắp xếp các bước theo đúng thứ tự.');
+                .text('Dùng nút lên/xuống (hoặc kéo thả) để sắp xếp các bước theo đúng thứ tự.');
             const $list = $('<ol class="list-unstyled mb-2 ordering-list"></ol>').attr('aria-label', 'Danh sách bước cần sắp xếp');
             const $status = $('<div class="visually-hidden" aria-live="polite"></div>');
             const $keep = $('<button type="button" class="btn btn-sm btn-outline-primary"></button>').text('Giữ thứ tự này');
@@ -584,10 +728,10 @@
                     const $li = $('<li class="d-flex align-items-center gap-2 p-2 border rounded mb-2 bg-white ordering-item" draggable="true"></li>');
                     $li.append($('<span class="badge bg-secondary"></span>').text(index + 1));
                     $li.append($('<span class="flex-grow-1"></span>').text(byId[id].content));
-                    $li.append($('<button type="button" class="btn btn-sm btn-outline-secondary btn-order-up">▲</button>')
+                    $li.append($('<button type="button" class="btn btn-sm btn-outline-secondary btn-order-up"><span class="iconify" data-icon="bi:caret-up-fill" aria-hidden="true"></span></button>')
                         .attr('aria-label', 'Đưa "' + byId[id].content + '" lên').prop('disabled', index === 0)
                         .on('click', function () { move(index, index - 1); }));
-                    $li.append($('<button type="button" class="btn btn-sm btn-outline-secondary btn-order-down">▼</button>')
+                    $li.append($('<button type="button" class="btn btn-sm btn-outline-secondary btn-order-down"><span class="iconify" data-icon="bi:caret-down-fill" aria-hidden="true"></span></button>')
                         .attr('aria-label', 'Đưa "' + byId[id].content + '" xuống').prop('disabled', index === order.length - 1)
                         .on('click', function () { move(index, index + 1); }));
                     $li.on('dragstart', function (e) {
@@ -882,12 +1026,11 @@
                 if (answered) count++;
                 const pending = pendingAnswers.get(qId);
                 const state = pending ? (pending.failed ? 'error' : 'pending') : (ans ? 'saved' : null);
-                const label = state ? saveLabels[state] : { text: 'Chưa trả lời', symbol: '' };
+                const label = state ? saveLabels[state] : 'Chưa trả lời';
                 $btn.removeClass('save-saved save-pending save-error');
                 if (state) $btn.addClass('save-' + state);
-                $btn.attr('title', label.text)
-                    .attr('aria-label', 'Câu ' + $(this).data('display-order') + ': ' + label.text + (state && !answered ? ', chưa trả lời' : ''))
-                    .find('.palette-save-symbol').text(label.symbol);
+                $btn.attr('title', label)
+                    .attr('aria-label', 'Câu ' + $(this).data('display-order') + ': ' + label + (state && !answered ? ', chưa trả lời' : ''));
             });
             $('#answered-counter').text(count + '/@Model.Questions.Count đã làm');
             if (isPreviewMode) {
@@ -955,7 +1098,7 @@
             });
 
             const count = flaggedQuestions.size;
-            $('#flagged-counter').text('⚑ ' + count + ' câu cần xem lại');
+            $('#flagged-counter').text(count + ' câu cần xem lại');
             const $filterBtn = $('#btn-filter-flagged');
             $filterBtn.toggleClass('btn-warning text-dark', filterFlaggedOnly)
                 .toggleClass('btn-outline-warning', !filterFlaggedOnly)
@@ -1018,10 +1161,11 @@
         // 3. ĐỒNG HỒ ĐẾM NGƯỢC & NỘP BÀI CHẤM ĐIỂM TỰ ĐỘNG
         // =====================================================================
         function startCountdown() {
+            const $timers = $('#countdown-timer, #mobile-countdown-timer');
             if (isPreviewMode) {
                 const mins = Math.floor(@Model.RemainingSeconds / 60);
                 const secs = @Model.RemainingSeconds % 60;
-                $('#countdown-timer').text((mins < 10 ? '0' + mins : mins) + ':' + (secs < 10 ? '0' + secs : secs));
+                $timers.text((mins < 10 ? '0' + mins : mins) + ':' + (secs < 10 ? '0' + secs : secs));
                 return;
             }
             let lastTick = performance.now();
@@ -1064,7 +1208,7 @@
                 const mins = Math.floor(remainingSeconds / 60);
                 const secs = remainingSeconds % 60;
                 const display = (mins < 10 ? '0' + mins : mins) + ':' + (secs < 10 ? '0' + secs : secs);
-                $('#countdown-timer').text(display);
+                $timers.text(display);
                 if (!remainingSeconds && !isSubmitting && !timeoutTriggered) {
                     timeoutTriggered = true;
                     submitExamNow(true);
@@ -1195,10 +1339,10 @@
                             $box.empty().append($('<strong></strong>').text('Câu thực hành — Giáo viên chấm tay (' + item.MaxScore + ' điểm).'));
                         } else if (item.IsCorrect) {
                             $box.addClass('alert-success');
-                            $box.empty().append($('<strong></strong>').text('✓ Đúng (' + item.EarnedScore + '/' + item.MaxScore + ' điểm)'));
+                            $box.empty().append($('<strong></strong>').append('<span class="iconify me-1" data-icon="bi:check2" aria-hidden="true"></span>', document.createTextNode('Đúng (' + item.EarnedScore + '/' + item.MaxScore + ' điểm)')));
                         } else {
                             $box.addClass('alert-danger');
-                            $box.empty().append($('<strong></strong>').text('✕ Chưa đúng (' + item.EarnedScore + '/' + item.MaxScore + ' điểm)'));
+                            $box.empty().append($('<strong></strong>').append('<span class="iconify me-1" data-icon="bi:x-lg" aria-hidden="true"></span>', document.createTextNode('Chưa đúng (' + item.EarnedScore + '/' + item.MaxScore + ' điểm)')));
                         }
 
                         if (item.ExplanationHtml) {
@@ -1220,6 +1364,15 @@
             });
         }
 
+        const compactExam = window.matchMedia('(max-width: 991.98px)');
+        const mobileExamTools = document.getElementById('exam-mobile-tools');
+        const examSidebar = document.getElementById('exam-sidebar');
+        function placeExamSidebar() {
+            mobileExamTools.open = false;
+            const sidebarHost = document.getElementById(compactExam.matches ? 'exam-mobile-sidebar' : 'exam-desktop-sidebar');
+            sidebarHost.appendChild(examSidebar);
+        }
+
         window.scrollToQuestion = function (qId) {
             if (filterFlaggedOnly && !flaggedQuestions.has(qId)) {
                 filterFlaggedOnly = false;
@@ -1227,6 +1380,10 @@
             }
             const el = document.getElementById('question-card-' + qId);
             if (el) {
+                if (mobileExamTools.open) {
+                    mobileExamTools.open = false;
+                    el.focus({ preventScroll: true });
+                }
                 el.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
         };
@@ -1234,6 +1391,8 @@
         // Hàm khởi tạo khi DOM đã sẵn sàng
         // =====================================================================
         $(function () {
+            placeExamSidebar();
+            observeMediaChange(compactExam, placeExamSidebar);
             initAllQuestions();
             initFlags();
             startCountdown();

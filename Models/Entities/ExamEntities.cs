@@ -170,6 +170,18 @@ namespace itexam_v2.Models.Entities
         public bool IsFlagged { get; set; } = false;
         public decimal EarnedScore { get; set; }
         public decimal? MaxScoreAtStart { get; set; }
+
+        /// <summary>
+        /// Phiên bản câu hỏi chốt lúc bắt đầu lượt thi: hiển thị, chấm và xem lại đều dùng bản này,
+        /// giáo viên sửa câu hỏi giữa giờ không ảnh hưởng lượt đã mở. Null = lượt cũ, dùng câu hiện hành.
+        /// </summary>
+        public QuestionType? QuestionTypeAtStart { get; set; }
+        public QuestionScoringRule? ScoringRuleAtStart { get; set; }
+        public string ContentHtmlAtStart { get; set; }
+        public string OptionsJsonAtStart { get; set; }
+        public string AnswerKeyJsonAtStart { get; set; }
+        public string ExplanationHtmlAtStart { get; set; }
+
         public DateTime UpdatedAt { get; set; } = DateTime.Now;
 
         /// <summary>

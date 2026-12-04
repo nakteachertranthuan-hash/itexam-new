@@ -46,13 +46,13 @@
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="AWSSDK.Core, Version=4.0.0.0, Culture=neutral, PublicKeyToken=885c28607f98e604, processorArchitecture=MSIL">
-      <HintPath>packages\AWSSDK.Core.4.1.0\lib\net472\AWSSDK.Core.dll</HintPath>
+      <HintPath>packages\AWSSDK.Core.4.1.1.1\lib\net472\AWSSDK.Core.dll</HintPath>
     </Reference>
     <Reference Include="AWSSDK.Extensions.Numerics, Version=4.0.0.0, Culture=neutral, PublicKeyToken=885c28607f98e604, processorArchitecture=MSIL">
       <HintPath>packages\AWSSDK.Extensions.Numerics.4.1.0\lib\net472\AWSSDK.Extensions.Numerics.dll</HintPath>
     </Reference>
     <Reference Include="AWSSDK.S3, Version=4.0.0.0, Culture=neutral, PublicKeyToken=885c28607f98e604, processorArchitecture=MSIL">
-      <HintPath>packages\AWSSDK.S3.4.1.0\lib\net472\AWSSDK.S3.dll</HintPath>
+      <HintPath>packages\AWSSDK.S3.4.1.2.1\lib\net472\AWSSDK.S3.dll</HintPath>
     </Reference>
     <Reference Include="EntityFramework, Version=6.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089, processorArchitecture=MSIL">
       <HintPath>packages\EntityFramework.6.5.2\lib\net45\EntityFramework.dll</HintPath>
@@ -347,6 +347,10 @@
     <Compile Include="Migrations\202611290010000_AddUserGoogleLinkPromptHandled.Designer.cs">
       <DependentUpon>202611290010000_AddUserGoogleLinkPromptHandled.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202612030010000_AddExamAttemptQuestionSnapshot.cs" />
+    <Compile Include="Migrations\202612030010000_AddExamAttemptQuestionSnapshot.Designer.cs">
+      <DependentUpon>202612030010000_AddExamAttemptQuestionSnapshot.cs</DependentUpon>
+    </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -413,7 +417,6 @@
     <Compile Include="Services\Questions\Strategies\CloudPracticeQuestionHelper.cs" />
   </ItemGroup>
   <ItemGroup>
-    <Content Include="Content\main_theme.css" />
     <Content Include="Content\requiredCSS\bootstrap-grid.css" />
     <Content Include="Content\requiredCSS\bootstrap-grid.min.css" />
     <Content Include="Content\requiredCSS\bootstrap-grid.rtl.css" />
@@ -448,9 +451,6 @@
     <Content Include="Resources\images\design-workspace.jpg" />
     <Content Include="Resources\images\digital-agency.jpg" />
     <Content Include="Resources\images\hustle-bee-portrait.jpg" />
-    <Content Include="Resources\images\icon-2.jpg" />
-    <Content Include="Resources\images\icon-3.jpg" />
-    <Content Include="Resources\images\icon.jpg" />
     <Content Include="Resources\images\javascript.jpg" />
     <Content Include="Resources\images\notely-app.jpg" />
     <Content Include="Resources\images\online-learning.jpg" />
@@ -767,6 +767,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202611290010000_AddUserGoogleLinkPromptHandled.resx">
       <DependentUpon>202611290010000_AddUserGoogleLinkPromptHandled.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612030010000_AddExamAttemptQuestionSnapshot.resx">
+      <DependentUpon>202612030010000_AddExamAttemptQuestionSnapshot.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

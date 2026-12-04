@@ -3,6 +3,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Web.Mvc;
 using ClosedXML.Excel;
 using itexam_v2.Common.Enums;
@@ -48,6 +49,8 @@ namespace itexam_v2.Tests
                 var data = wb.Worksheet(AdminUserImport.DataSheet);
                 Assert.That(Enumerable.Range(1, 6).Select(c => data.Cell(1, c).GetString()), Is.EqualTo(AdminUserImport.Headers));
                 Assert.That(data.LastRowUsed().RowNumber(), Is.EqualTo(1), "Tệp mẫu không chứa dòng ví dụ để tránh tạo nhầm tài khoản");
+                Assert.That(data.Cell(2, 6).Style.NumberFormat.Format, Is.EqualTo("@"));
+                Assert.That(data.Cell(AdminUserImport.MaxRows + 1, 6).Style.NumberFormat.Format, Is.EqualTo("@"));
 
                 string guide = string.Join("|", wb.Worksheet(AdminUserImport.GuideSheet).CellsUsed().Select(c => c.GetString()));
                 Assert.That(guide, Does.Contain("THCS A").And.Contain("6A1").And.Contain("TIN").And.Contain("Tin học"));
@@ -56,6 +59,64 @@ namespace itexam_v2.Tests
             var parsed = AdminUserImport.Parse(new MemoryStream(bytes));
             Assert.That(parsed.IsSuccess, Is.False);
             Assert.That(parsed.Message, Does.Contain("chưa có dòng"));
+        }
+
+        [TestCase(false, null, "001", 7)]
+        [TestCase(true, "000", "001", 7)]
+        [TestCase(true, "General", "1", 8)]
+        public void ImportMatchesSubjectCodesAsDisplayed(bool numericCell, string format, string expectedCode, int expectedSubjectId)
+        {
+            using (var wb = new XLWorkbook(new MemoryStream(Template())))
+            using (var ms = new MemoryStream())
+            {
+                var data = wb.Worksheet(AdminUserImport.DataSheet);
+                data.Cell(2, 2).SetValue("GV");
+                data.Cell(2, 3).SetValue("gv.an");
+                data.Cell(2, 4).SetValue("Nguyễn An");
+                var subjectCell = data.Cell(2, 6);
+                if (numericCell)
+                {
+                    subjectCell.Style.NumberFormat.Format = format;
+                    subjectCell.SetValue(1);
+                }
+                else
+                {
+                    subjectCell.SetValue("001");
+                }
+                wb.SaveAs(ms);
+                ms.Position = 0;
+
+                var parsed = AdminUserImport.Parse(ms);
+                Assert.That(parsed.IsSuccess, Is.True, parsed.Message);
+                var lookup = new AdminImportLookup();
+                lookup.AddSubject(7, "001");
+                lookup.AddSubject(8, "1");
+                AdminUserImport.Validate(parsed.Data, lookup);
+                var row = parsed.Data.Single();
+                Assert.That(row.SubjectCode, Is.EqualTo(expectedCode));
+                Assert.That(row.SubjectId, Is.EqualTo(expectedSubjectId));
+                Assert.That(row.IsValid, Is.True);
+            }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ImportMatchesCanonicallyEquivalentSubjectCodes(bool decomposedCatalogCode)
+        {
+            const string nfc = "TIẾNG";
+            string nfd = nfc.Normalize(NormalizationForm.FormD);
+            var lookup = new AdminImportLookup();
+            lookup.AddSubject(7, decomposedCatalogCode ? nfd : nfc);
+            var row = new AdminImportRow
+            {
+                RoleText = "GV", Username = "gv.an", FullName = "Nguyễn An",
+                SubjectCode = decomposedCatalogCode ? nfc : nfd
+            };
+
+            AdminUserImport.Validate(new[] { row }, lookup);
+
+            Assert.That(row.SubjectId, Is.EqualTo(7));
+            Assert.That(row.IsValid, Is.True);
         }
 
         [Test]
