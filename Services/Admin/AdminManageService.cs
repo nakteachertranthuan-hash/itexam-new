@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Data;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
@@ -20,6 +21,7 @@ namespace itexam_v2.Services.Admin
     public interface IAdminManageService
     {
         Task<model_Result<AdminManageIndexViewModel>> GetIndexInitDataAsync(UserSessionModel currentUser);
+        Task<model_Result<AdminSubjectOption>> CreateSubjectAsync(AdminSubjectCreateInputModel model, UserSessionModel currentUser);
 
         // 1. Trường học
         Task<model_Result<List<AdminSchoolItemViewModel>>> GetSchoolsAsync(UserSessionModel currentUser);
@@ -139,6 +141,67 @@ namespace itexam_v2.Services.Admin
             };
 
             return model_Result<AdminManageIndexViewModel>.Success(vm);
+        }
+
+        internal static model_Result<Subject> PrepareNewSubject(AdminSubjectCreateInputModel model, UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsAdmin || currentUser.SchoolId.HasValue)
+                return model_Result<Subject>.Fail("Chỉ Quản trị viên hệ thống mới có quyền tạo môn học.");
+
+            model = new AdminSubjectCreateInputModel
+            {
+                SubjectCode = AdminUserImport.SubjectKey(model?.SubjectCode),
+                SubjectName = AdminUserImport.NormalizeSubjectText(model?.SubjectName)
+            };
+            var errors = new List<ValidationResult>();
+            if (!Validator.TryValidateObject(model, new ValidationContext(model), errors, true))
+                return model_Result<Subject>.Fail(errors[0].ErrorMessage);
+
+            return model_Result<Subject>.Success(new Subject
+            {
+                SubjectCode = model.SubjectCode,
+                SubjectName = model.SubjectName
+            });
+        }
+
+        internal static bool HasSubjectConflict(IEnumerable<Subject> subjects, Subject subject)
+        {
+            string code = AdminUserImport.SubjectKey(subject.SubjectCode);
+            string name = AdminUserImport.SubjectKey(subject.SubjectName);
+            return subjects.Any(s => AdminUserImport.SubjectKey(s.SubjectCode) == code || AdminUserImport.SubjectKey(s.SubjectName) == name);
+        }
+
+        public async Task<model_Result<AdminSubjectOption>> CreateSubjectAsync(AdminSubjectCreateInputModel model, UserSessionModel currentUser)
+        {
+            var prepared = PrepareNewSubject(model, currentUser);
+            if (!prepared.IsSuccess)
+                return model_Result<AdminSubjectOption>.Fail(prepared.Message);
+
+            var subject = prepared.Data;
+            using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
+            {
+                var subjects = await _db.Subjects.AsNoTracking().ToListAsync();
+                if (HasSubjectConflict(subjects, subject))
+                    return model_Result<AdminSubjectOption>.Fail("Mã hoặc tên môn học đã tồn tại trong danh mục dùng chung.");
+
+                _db.Subjects.Add(subject);
+                try
+                {
+                    await _db.SaveChangesAsync();
+                    transaction.Commit();
+                }
+                catch (DbUpdateException)
+                {
+                    return model_Result<AdminSubjectOption>.Fail("Không thể tạo môn học. Vui lòng thử lại.");
+                }
+            }
+
+            return model_Result<AdminSubjectOption>.Success(new AdminSubjectOption
+            {
+                Id = subject.Id,
+                SubjectCode = subject.SubjectCode,
+                SubjectName = subject.SubjectName
+            }, "Đã tạo môn học mới.");
         }
 
         // =====================================================================
