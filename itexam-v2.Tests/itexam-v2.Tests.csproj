@@ -51,6 +51,7 @@
       <Name>itexam-v2</Name>
     </ProjectReference>
     <Compile Include="AdminDeletionTests.cs" />
+    <Compile Include="AdminSubjectCreationTests.cs" />
     <Compile Include="ExamMatrixTests.cs" />
     <Compile Include="ExamPracticeTests.cs" />
     <Compile Include="ExamVersionPinningTests.cs" />

@@ -22,6 +22,17 @@ namespace itexam_v2.Models.Admin
         public string SubjectName { get; set; }
     }
 
+    public class AdminSubjectCreateInputModel
+    {
+        [Required(ErrorMessage = "Vui lòng nhập mã môn học.")]
+        [StringLength(30, ErrorMessage = "Mã môn học tối đa 30 ký tự.")]
+        public string SubjectCode { get; set; }
+
+        [Required(ErrorMessage = "Vui lòng nhập tên môn học.")]
+        [StringLength(150, ErrorMessage = "Tên môn học tối đa 150 ký tự.")]
+        public string SubjectName { get; set; }
+    }
+
     // =========================================================================
     // 1. QUẢN LÝ TRƯỜNG HỌC
     // =========================================================================

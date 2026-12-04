@@ -40,6 +40,20 @@ namespace itexam_v2.Controllers
             return View(result.Data);
         }
 
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> CreateSubject(AdminSubjectCreateInputModel model)
+        {
+            if (!ModelState.IsValid)
+            {
+                string err = ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage).FirstOrDefault() ?? "Dữ liệu môn học không hợp lệ.";
+                return Json(model_Result<AdminSubjectOption>.Fail(err));
+            }
+
+            var currentUser = _sessionHelper.GetCurrentSession();
+            return Json(await _adminService.CreateSubjectAsync(model, currentUser));
+        }
+
         // --- 1. TRƯỜNG HỌC ---
         [HttpGet]
         public async Task<JsonResult> GetSchools()
