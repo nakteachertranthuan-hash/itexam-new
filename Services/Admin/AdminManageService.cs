@@ -145,8 +145,8 @@ namespace itexam_v2.Services.Admin
 
         internal static model_Result<Subject> PrepareNewSubject(AdminSubjectCreateInputModel model, UserSessionModel currentUser)
         {
-            if (currentUser == null || !currentUser.IsAdmin)
-                return model_Result<Subject>.Fail("Bạn không có quyền tạo môn học.");
+            if (currentUser == null || !currentUser.IsAdmin || currentUser.SchoolId.HasValue)
+                return model_Result<Subject>.Fail("Chỉ Quản trị viên hệ thống mới có quyền tạo môn học.");
 
             model = new AdminSubjectCreateInputModel
             {

@@ -21,13 +21,12 @@ namespace itexam_v2.Tests
             Assert.That(action.IsDefined(typeof(ValidateAntiForgeryTokenAttribute), true), Is.True);
         }
 
-        [TestCase(12)]
-        [TestCase(null)]
-        public void SchoolAndSystemAdminsCanPrepareAnActiveSubject(int? schoolId)
+        [Test]
+        public void SystemAdminCanPrepareAnActiveSubject()
         {
             var result = AdminManageService.PrepareNewSubject(
                 new AdminSubjectCreateInputModel { SubjectCode = " tieng \t anh ", SubjectName = " Tiếng   Anh " },
-                new UserSessionModel { Role = UserRole.Admin, SchoolId = schoolId });
+                new UserSessionModel { Role = UserRole.Admin });
 
             Assert.That(result.IsSuccess, Is.True);
             Assert.That(result.Data.SubjectCode, Is.EqualTo("TIENG ANH"));
@@ -35,12 +34,24 @@ namespace itexam_v2.Tests
             Assert.That(result.Data.IsActive, Is.True);
         }
 
-        [TestCase(null)]
-        [TestCase(UserRole.Teacher)]
-        [TestCase(UserRole.Student)]
-        public void NonAdminsCannotCreateSubjects(UserRole? role)
+        [Test]
+        public void SchoolAdminCannotCreateSubjects()
         {
-            var user = role.HasValue ? new UserSessionModel { Role = role.Value, SchoolId = 12 } : null;
+            var result = AdminManageService.PrepareNewSubject(
+                new AdminSubjectCreateInputModel { SubjectCode = "ANH", SubjectName = "Tiếng Anh" },
+                new UserSessionModel { Role = UserRole.Admin, SchoolId = 12 });
+
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Data, Is.Null);
+            Assert.That(result.Message, Is.EqualTo("Chỉ Quản trị viên hệ thống mới có quyền tạo môn học."));
+        }
+
+        [TestCase(null, null)]
+        [TestCase(UserRole.Teacher, null)]
+        [TestCase(UserRole.Student, 12)]
+        public void NonAdminsCannotCreateSubjects(UserRole? role, int? schoolId)
+        {
+            var user = role.HasValue ? new UserSessionModel { Role = role.Value, SchoolId = schoolId } : null;
             var result = AdminManageService.PrepareNewSubject(
                 new AdminSubjectCreateInputModel { SubjectCode = "ANH", SubjectName = "Tiếng Anh" }, user);
 
@@ -93,7 +104,7 @@ namespace itexam_v2.Tests
         {
             return AdminManageService.PrepareNewSubject(
                 new AdminSubjectCreateInputModel { SubjectCode = code, SubjectName = name },
-                new UserSessionModel { Role = UserRole.Admin, SchoolId = 12 });
+                new UserSessionModel { Role = UserRole.Admin });
         }
     }
 }

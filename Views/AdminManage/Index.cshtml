@@ -266,23 +266,26 @@
                         <h5 class="fw-bold mb-1">Môn học</h5>
                         <p class="text-muted small mb-0">Danh mục dùng chung cho tất cả các trường, không phụ thuộc năm học.</p>
                     </div>
-                    <div class="card-body">
-                        @using (Html.BeginForm("CreateSubject", "AdminManage", FormMethod.Post, new { id = "create-subject-form", @class = "row g-2 align-items-end" }))
-                        {
-                            @Html.AntiForgeryToken()
-                            <div class="col-12 col-md-3">
-                                <label class="form-label small fw-bold" for="new-subject-code">Mã môn học</label>
-                                <input class="form-control" id="new-subject-code" name="SubjectCode" type="text" maxlength="30" required />
-                            </div>
-                            <div class="col-12 col-md-5">
-                                <label class="form-label small fw-bold" for="new-subject-name">Tên môn học</label>
-                                <input class="form-control" id="new-subject-name" name="SubjectName" type="text" maxlength="150" required />
-                            </div>
-                            <div class="col-12 col-md-auto">
-                                <button type="submit" class="btn btn-primary fw-semibold">+ Thêm môn học</button>
-                            </div>
-                        }
-                    </div>
+                    @if (Model.IsSuperAdmin)
+                    {
+                        <div class="card-body">
+                            @using (Html.BeginForm("CreateSubject", "AdminManage", FormMethod.Post, new { id = "create-subject-form", @class = "row g-2 align-items-end" }))
+                            {
+                                @Html.AntiForgeryToken()
+                                <div class="col-12 col-md-3">
+                                    <label class="form-label small fw-bold" for="new-subject-code">Mã môn học</label>
+                                    <input class="form-control" id="new-subject-code" name="SubjectCode" type="text" maxlength="30" required />
+                                </div>
+                                <div class="col-12 col-md-5">
+                                    <label class="form-label small fw-bold" for="new-subject-name">Tên môn học</label>
+                                    <input class="form-control" id="new-subject-name" name="SubjectName" type="text" maxlength="150" required />
+                                </div>
+                                <div class="col-12 col-md-auto">
+                                    <button type="submit" class="btn btn-primary fw-semibold">+ Thêm môn học</button>
+                                </div>
+                            }
+                        </div>
+                    }
                     <div class="table-responsive">
                         <table class="table table-hover align-middle mb-0">
                             <thead class="table-light">
