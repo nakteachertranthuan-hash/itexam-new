@@ -6,17 +6,6 @@
     ViewBag.Title = "Quản lý Bài thực hành Docs, Sheets, Slides & draw.io - ITExam";
 }
 
-<style>
-    .topic-scroll-list {
-        max-height: 650px;
-        overflow-y: auto;
-    }
-
-    .editor-card-editing {
-        border: 2px solid #ffc107 !important;
-    }
-</style>
-
 <main>
     <div class="container-fluid py-4 px-lg-5">
         @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "practice-manage-token-form", style = "display:none;" }))
@@ -325,15 +314,15 @@
 
                 const $actions = $('<div class="d-flex gap-1 flex-shrink-0"></div>');
                 $actions.append(
-                    $('<button type="button" class="btn btn-sm btn-outline-secondary btn-preview-topic" title="Xem trước đề bài"><i class="bi bi-eye"></i> Xem</button>')
+                    $('<button type="button" class="btn btn-sm btn-outline-secondary btn-preview-topic" title="Xem trước đề bài"><span class="iconify" data-icon="bi:eye" aria-hidden="true"></span> Xem</button>')
                         .attr('data-id', item.Id)
                 );
                 $actions.append(
-                    $('<button type="button" class="btn btn-sm btn-outline-warning text-dark btn-edit-topic" title="Chỉnh sửa"><i class="bi bi-pencil-square"></i> Sửa</button>')
+                    $('<button type="button" class="btn btn-sm btn-outline-warning text-dark btn-edit-topic" title="Chỉnh sửa"><span class="iconify" data-icon="bi:pencil-square" aria-hidden="true"></span> Sửa</button>')
                         .attr('data-id', item.Id)
                 );
                 $actions.append(
-                    $('<button type="button" class="btn btn-sm btn-outline-danger btn-delete-topic" title="Xóa bài thực hành"><i class="bi bi-trash"></i></button>')
+                    $('<button type="button" class="btn btn-sm btn-outline-danger btn-delete-topic" title="Xóa bài thực hành" aria-label="Xóa bài thực hành"><span class="iconify" data-icon="bi:trash" aria-hidden="true"></span></button>')
                         .attr('data-id', item.Id)
                         .attr('data-title', item.Title)
                 );

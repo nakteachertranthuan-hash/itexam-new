@@ -5,53 +5,6 @@
     var examSchools = ViewBag.ExamSchools as IEnumerable<SelectListItem>;
 }
 
-<style>
-    .builder-panel {
-        background-color: #f8f9fa;
-        border: 1px dashed #adb5bd;
-        border-radius: 8px;
-        padding: 16px;
-    }
-
-    .bank-scroll-list {
-        max-height: 620px;
-        overflow-y: auto;
-    }
-
-    .selected-exam-question-row {
-        background-color: #fff;
-        border: 1px solid #dee2e6;
-        border-radius: 8px;
-        padding: 10px 12px;
-        margin-bottom: 8px;
-    }
-
-    #teacherExamTabs {
-        position: unset;
-    }
-
-    .editor-card-editing {
-        border: 2px solid #ffc107 !important;
-    }
-
-    .detail-option-row {
-        padding: 8px 12px;
-        border-radius: 6px;
-        border: 1px solid #dee2e6;
-        margin-bottom: 6px;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-    }
-
-        .detail-option-row.is-correct {
-            background-color: #d1e7dd;
-            border-color: #a3cfbb;
-            color: #0f5132;
-            font-weight: 600;
-        }
-</style>
-
 <main>
     <div class="container-fluid py-4 px-lg-5">
         @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "teacher-antiforgery-form", style = "display:none;" }))
