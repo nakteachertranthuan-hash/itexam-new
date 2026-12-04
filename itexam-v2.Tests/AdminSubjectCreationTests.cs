@@ -1,4 +1,3 @@
-using System.Linq;
 using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -26,11 +25,11 @@ namespace itexam_v2.Tests
         public void SchoolAndSystemAdminsCanPrepareAnActiveSubject(int? schoolId)
         {
             var result = AdminManageService.PrepareNewSubject(
-                new AdminSubjectCreateInputModel { SubjectCode = " tieng_anh ", SubjectName = " Tiếng Anh " },
+                new AdminSubjectCreateInputModel { SubjectCode = " tieng \t anh ", SubjectName = " Tiếng   Anh " },
                 new UserSessionModel { Role = UserRole.Admin, SchoolId = schoolId });
 
             Assert.That(result.IsSuccess, Is.True);
-            Assert.That(result.Data.SubjectCode, Is.EqualTo("TIENG_ANH"));
+            Assert.That(result.Data.SubjectCode, Is.EqualTo("TIENG ANH"));
             Assert.That(result.Data.SubjectName, Is.EqualTo("Tiếng Anh"));
             Assert.That(result.Data.IsActive, Is.True);
         }
@@ -63,17 +62,17 @@ namespace itexam_v2.Tests
             Assert.That(Prepare(new string('A', codeLength), new string('B', nameLength)).IsSuccess, Is.EqualTo(expected));
         }
 
-        [TestCase(" anh ", "Ngoại ngữ", true)]
-        [TestCase("EN", " TIẾNG ANH ", true)]
+        [TestCase(" tieng anh ", "Ngoại ngữ", true)]
+        [TestCase("EN", " TIẾNG \t ANH ", true)]
         [TestCase("TOAN", "Toán học", false)]
         public void GlobalCatalogRejectsDuplicateCodesAndNamesEvenForInactiveSubjects(string code, string name, bool expected)
         {
             var subjects = new[]
             {
-                new Subject { SubjectCode = "Anh", SubjectName = "Tiếng Anh", IsActive = false }
-            }.AsQueryable();
+                new Subject { SubjectCode = "Tieng  Anh", SubjectName = "Tiếng  Anh", IsActive = false }
+            };
 
-            Assert.That(AdminManageService.FindSubjectConflicts(subjects, Prepare(code, name).Data).Any(), Is.EqualTo(expected));
+            Assert.That(AdminManageService.HasSubjectConflict(subjects, Prepare(code, name).Data), Is.EqualTo(expected));
         }
 
         private static model_Result<Subject> Prepare(string code, string name)

@@ -107,7 +107,12 @@ namespace itexam_v2.Services.Admin
 
         internal static string Key(string value)
         {
-            return Regex.Replace((value ?? string.Empty).Trim(), @"\s+", " ").ToUpperInvariant();
+            return NormalizeWhitespace(value).ToUpperInvariant();
+        }
+
+        internal static string NormalizeWhitespace(string value)
+        {
+            return Regex.Replace((value ?? string.Empty).Trim(), @"\s+", " ");
         }
 
         public static UserRole? ParseRole(string text)

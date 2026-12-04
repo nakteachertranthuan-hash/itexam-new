@@ -150,8 +150,8 @@ namespace itexam_v2.Services.Admin
 
             model = new AdminSubjectCreateInputModel
             {
-                SubjectCode = model?.SubjectCode?.Trim().ToUpperInvariant(),
-                SubjectName = model?.SubjectName?.Trim()
+                SubjectCode = AdminUserImport.Key(model?.SubjectCode),
+                SubjectName = AdminUserImport.NormalizeWhitespace(model?.SubjectName)
             };
             var errors = new List<ValidationResult>();
             if (!Validator.TryValidateObject(model, new ValidationContext(model), errors, true))
@@ -164,11 +164,11 @@ namespace itexam_v2.Services.Admin
             });
         }
 
-        internal static IQueryable<Subject> FindSubjectConflicts(IQueryable<Subject> subjects, Subject subject)
+        internal static bool HasSubjectConflict(IEnumerable<Subject> subjects, Subject subject)
         {
-            string code = subject.SubjectCode;
-            string name = subject.SubjectName.ToUpperInvariant();
-            return subjects.Where(s => s.SubjectCode.ToUpper() == code || s.SubjectName.ToUpper() == name);
+            string code = AdminUserImport.Key(subject.SubjectCode);
+            string name = AdminUserImport.Key(subject.SubjectName);
+            return subjects.Any(s => AdminUserImport.Key(s.SubjectCode) == code || AdminUserImport.Key(s.SubjectName) == name);
         }
 
         public async Task<model_Result<AdminSubjectOption>> CreateSubjectAsync(AdminSubjectCreateInputModel model, UserSessionModel currentUser)
@@ -180,7 +180,8 @@ namespace itexam_v2.Services.Admin
             var subject = prepared.Data;
             using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
             {
-                if (await FindSubjectConflicts(_db.Subjects, subject).AnyAsync())
+                var subjects = await _db.Subjects.AsNoTracking().ToListAsync();
+                if (HasSubjectConflict(subjects, subject))
                     return model_Result<AdminSubjectOption>.Fail("Mã hoặc tên môn học đã tồn tại trong danh mục dùng chung.");
 
                 _db.Subjects.Add(subject);
