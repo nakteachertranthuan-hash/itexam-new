@@ -150,8 +150,8 @@ namespace itexam_v2.Services.Admin
 
             model = new AdminSubjectCreateInputModel
             {
-                SubjectCode = AdminUserImport.Key(model?.SubjectCode),
-                SubjectName = AdminUserImport.NormalizeWhitespace(model?.SubjectName)
+                SubjectCode = AdminUserImport.SubjectKey(model?.SubjectCode),
+                SubjectName = AdminUserImport.NormalizeSubjectText(model?.SubjectName)
             };
             var errors = new List<ValidationResult>();
             if (!Validator.TryValidateObject(model, new ValidationContext(model), errors, true))
@@ -166,9 +166,9 @@ namespace itexam_v2.Services.Admin
 
         internal static bool HasSubjectConflict(IEnumerable<Subject> subjects, Subject subject)
         {
-            string code = AdminUserImport.Key(subject.SubjectCode);
-            string name = AdminUserImport.Key(subject.SubjectName);
-            return subjects.Any(s => AdminUserImport.Key(s.SubjectCode) == code || AdminUserImport.Key(s.SubjectName) == name);
+            string code = AdminUserImport.SubjectKey(subject.SubjectCode);
+            string name = AdminUserImport.SubjectKey(subject.SubjectName);
+            return subjects.Any(s => AdminUserImport.SubjectKey(s.SubjectCode) == code || AdminUserImport.SubjectKey(s.SubjectName) == name);
         }
 
         public async Task<model_Result<AdminSubjectOption>> CreateSubjectAsync(AdminSubjectCreateInputModel model, UserSessionModel currentUser)

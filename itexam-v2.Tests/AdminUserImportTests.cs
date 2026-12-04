@@ -3,6 +3,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Web.Mvc;
 using ClosedXML.Excel;
 using itexam_v2.Common.Enums;
@@ -96,6 +97,26 @@ namespace itexam_v2.Tests
                 Assert.That(row.SubjectId, Is.EqualTo(expectedSubjectId));
                 Assert.That(row.IsValid, Is.True);
             }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ImportMatchesCanonicallyEquivalentSubjectCodes(bool decomposedCatalogCode)
+        {
+            const string nfc = "TIẾNG";
+            string nfd = nfc.Normalize(NormalizationForm.FormD);
+            var lookup = new AdminImportLookup();
+            lookup.AddSubject(7, decomposedCatalogCode ? nfd : nfc);
+            var row = new AdminImportRow
+            {
+                RoleText = "GV", Username = "gv.an", FullName = "Nguyễn An",
+                SubjectCode = decomposedCatalogCode ? nfc : nfd
+            };
+
+            AdminUserImport.Validate(new[] { row }, lookup);
+
+            Assert.That(row.SubjectId, Is.EqualTo(7));
+            Assert.That(row.IsValid, Is.True);
         }
 
         [Test]

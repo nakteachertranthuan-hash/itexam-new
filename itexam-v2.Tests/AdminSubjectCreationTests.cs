@@ -1,3 +1,4 @@
+using System.Text;
 using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -73,6 +74,19 @@ namespace itexam_v2.Tests
             };
 
             Assert.That(AdminManageService.HasSubjectConflict(subjects, Prepare(code, name).Data), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void DecomposedVietnameseInputIsStoredAsNfcAndConflictsWithExistingName()
+        {
+            const string code = "TIẾNG";
+            const string name = "Tiếng Anh";
+            var candidate = Prepare(code.Normalize(NormalizationForm.FormD), name.Normalize(NormalizationForm.FormD)).Data;
+            var subjects = new[] { new Subject { SubjectCode = "ANH", SubjectName = name } };
+
+            Assert.That(candidate.SubjectCode, Is.EqualTo(code));
+            Assert.That(candidate.SubjectName, Is.EqualTo(name));
+            Assert.That(AdminManageService.HasSubjectConflict(subjects, candidate), Is.True);
         }
 
         private static model_Result<Subject> Prepare(string code, string name)
