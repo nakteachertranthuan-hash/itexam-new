@@ -188,6 +188,7 @@ namespace itexam_v2.Services.Admin
                 header.Style.Font.Bold = true;
                 header.Style.Fill.BackgroundColor = XLColor.LightGreen;
                 data.Range(2, 3, MaxRows + 1, 3).Style.NumberFormat.Format = "@";
+                data.Range(2, 6, MaxRows + 1, 6).Style.NumberFormat.Format = "@";
                 data.SheetView.FreezeRows(1);
                 data.Columns(1, Headers.Length).Width = 22;
                 data.Column(1).Width = 6;
