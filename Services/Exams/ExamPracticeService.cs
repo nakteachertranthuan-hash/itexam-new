@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data.Entity;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -22,7 +23,7 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<ExamPracticeWorkspaceViewModel>> OpenWorkspaceAsync(int attemptId, int questionId);
         Task<model_Result<ExamPracticeWorkspaceViewModel>> UploadDrawingAsync(int attemptId, int questionId, byte[] content);
         Task LockAttemptArtifactsAsync(int attemptId);
-        Task CaptureAttemptArtifactsAsync(int attemptId, bool filesAlreadyLocked = false);
+        Task CaptureAttemptArtifactsAsync(int attemptId);
         Task<byte[]> DownloadDrawingAsync(string drawingFileId);
     }
 
@@ -221,7 +222,8 @@ namespace itexam_v2.Services.Exams
                 }
                 catch (Exception ex)
                 {
-                    throw new InvalidOperationException("Chưa thể khóa tệp thực hành. Vui lòng thử nộp bài lại.", ex);
+                    Trace.TraceWarning("Exam practice lock failed before grading: attemptId={0}; questionId={1}; exception={2}",
+                        artifact.AttemptId, artifact.QuestionId, ex.GetType().Name);
                 }
             }
         }
@@ -233,10 +235,10 @@ namespace itexam_v2.Services.Exams
         }
 
         /// <summary>
-        /// Thu tệp Google sau khi lượt thi đã chốt điểm; khóa lại nếu đây là lần thu bù.
+        /// Thu tệp Google sau khi lượt thi đã chốt điểm, thử khóa lại quyền sửa trước khi xác minh tệp.
         /// Lỗi được ghi vào CaptureError để giáo viên xem xét, không bao giờ làm thay đổi điểm.
         /// </summary>
-        public async Task CaptureAttemptArtifactsAsync(int attemptId, bool filesAlreadyLocked = false)
+        public async Task CaptureAttemptArtifactsAsync(int attemptId)
         {
             var attempt = await _db.ExamAttempts.AsNoTracking().Where(a => a.Id == attemptId &&
                     (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted))
@@ -248,18 +250,17 @@ namespace itexam_v2.Services.Exams
             var pending = await DriveArtifacts(attemptId).Where(a => a.CapturedAt == null).ToListAsync();
             foreach (var artifact in pending)
             {
-                await CaptureArtifactAsync(_storage, artifact, cutoff, PracticeStorageSettings.AutoCapturePracticePdf, filesAlreadyLocked);
+                await CaptureArtifactAsync(_storage, artifact, cutoff, PracticeStorageSettings.AutoCapturePracticePdf);
                 await _db.SaveChangesAsync();
             }
         }
 
         internal static async Task CaptureArtifactAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact, DateTime cutoff,
-            bool capturePdfSnapshot = false, bool fileAlreadyLocked = false)
+            bool capturePdfSnapshot = false)
         {
             try
             {
-                if (!fileAlreadyLocked)
-                    await storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
+                await storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
                 // Đọc thời điểm sửa cuối sau khi đã khóa quyền sửa, nên mọi lần sửa muộn (kể cả trước một lần thu lại) đều bị phát hiện.
                 string lateEdit = ExamPracticeRules.LateEditError(
                     await storage.GetPracticeFileModifiedUtcAsync(artifact.CloudFileId), cutoff);

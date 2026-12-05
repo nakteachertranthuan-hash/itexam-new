@@ -552,7 +552,7 @@ namespace itexam_v2.Services.Exams
                 return;
             try
             {
-                await _practiceService.CaptureAttemptArtifactsAsync(attemptId, filesAlreadyLocked: true);
+                await _practiceService.CaptureAttemptArtifactsAsync(attemptId);
             }
             catch (Exception)
             {

@@ -394,18 +394,38 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public void ExamSubmission_PropagatesDriveLockFailureInsteadOfContinuingToGrade()
+        public async Task ExamSubmission_ContinuesLockingOtherFilesWhenOneIsMissing()
         {
-            var storage = new FakeDrive { FailEditabilityChange = true };
+            var storage = new FakeDrive();
+            storage.MissingFiles.Add("missing-doc");
             var artifacts = new[]
             {
-                new ExamPracticeArtifact { CloudFileId = "doc", PermissionId = "doc-student" }
+                new ExamPracticeArtifact { CloudFileId = "doc", PermissionId = "doc-student" },
+                new ExamPracticeArtifact { CloudFileId = "missing-doc", PermissionId = "missing-student" },
+                new ExamPracticeArtifact { CloudFileId = "slide", PermissionId = "slide-student" }
             };
 
-            var error = Assert.ThrowsAsync<InvalidOperationException>(
-                () => ExamPracticeService.LockDriveArtifactsAsync(storage, artifacts));
+            await ExamPracticeService.LockDriveArtifactsAsync(storage, artifacts);
 
-            Assert.That(error.InnerException, Is.TypeOf<GoogleApiException>());
+            Assert.That(storage.EditabilityChanges, Is.EqualTo(new[]
+            {
+                ("doc", "doc-student", false), ("missing-doc", "missing-student", false), ("slide", "slide-student", false)
+            }));
+        }
+
+        [Test]
+        public async Task ExamCapture_RetriesLockAndRecordsAFailureIfTheFileIsStillMissing()
+        {
+            var storage = new FakeDrive();
+            storage.MissingFiles.Add("missing-doc");
+            var artifact = new ExamPracticeArtifact { CloudFileId = "missing-doc", PermissionId = "missing-student" };
+
+            await ExamPracticeService.LockDriveArtifactsAsync(storage, new[] { artifact });
+            await ExamPracticeService.CaptureArtifactAsync(storage, artifact, DateTime.Now);
+
+            Assert.That(storage.EditabilityChanges.Count, Is.EqualTo(2));
+            Assert.That(artifact.CapturedAt, Is.Null);
+            Assert.That(artifact.CaptureError, Is.Not.Null.And.Not.Empty);
         }
 
         private sealed class FakeFolderStore : IPracticeFolderStore
@@ -438,7 +458,7 @@ namespace itexam_v2.Tests
             public bool FailFolders { get; set; }
             public bool FailImages { get; set; }
             public bool FailDeletes { get; set; }
-            public bool FailEditabilityChange { get; set; }
+            public readonly HashSet<string> MissingFiles = new HashSet<string>();
 
             public Task<string> CreatePracticeFolderAsync(string parentFolderId, string name)
             {
@@ -479,8 +499,8 @@ namespace itexam_v2.Tests
                 CloudNativeDocType docType, string studentEmail, string parentFolderId = null) => throw new NotSupportedException();
             public Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable, string studentEmail = null)
             {
-                if (FailEditabilityChange) throw Api(HttpStatusCode.Forbidden);
                 EditabilityChanges.Add((cloudFileId, permissionId, editable));
+                if (MissingFiles.Contains(cloudFileId)) throw Api(HttpStatusCode.NotFound);
                 return Task.CompletedTask;
             }
             public Task<string> GrantPracticeViewerAsync(string cloudFileId, string studentPermissionId, string teacherEmail, DateTime? cutoffLocal = null, DateTime? expiresAtUtc = null)
