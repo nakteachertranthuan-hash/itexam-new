@@ -101,98 +101,117 @@ namespace itexam_v2.Services.Practices
                     return model_Result<StudentPractice>.Fail("Bài thực hành này không thuộc Khối hoặc Trường học của bạn.");
                 }
 
-                int? currentClassId = currentUser.ClassId;
-                var existingPractice = await _db.StudentPractices
-                    .Where(p => p.TopicId == topic.Id && p.StudentId == currentUser.UserId
-                        && (!currentClassId.HasValue || p.ClassId == currentClassId || !p.ClassId.HasValue))
-                    .OrderByDescending(p => p.Id)
-                    .FirstOrDefaultAsync();
-
-                int durationMins = topic.DefaultDurationMinutes > 0 ? topic.DefaultDurationMinutes : 45;
-
-                if (topic.AppType == WorkspaceAppType.DrawIO)
+                using (var transaction = _db.Database.BeginTransaction())
                 {
-                    return await StartOrResumeDrawingAsync(topic, existingPractice, currentUser, durationMins);
-                }
-
-                if (existingPractice != null && existingPractice.AppType == WorkspaceAppType.DrawIO)
-                {
-                    return model_Result<StudentPractice>.Fail("Bài làm cũ là sơ đồ draw.io. Em vẫn có thể xem lại bài làm.");
-                }
-
-                if (existingPractice != null && !existingPractice.UsesPrivateStorage)
-                {
-                    return model_Result<StudentPractice>.Fail("Tệp cũ chưa được chuyển sang chế độ riêng tư. Em vẫn có thể xem lại bài làm.");
-                }
-
-                var googleLinks = await GoogleLinkForCurrentSession(_db.UserLogins.AsNoTracking(), currentUser)
-                    .Take(2).ToListAsync();
-                var studentEmail = SelectPracticeGoogleEmail(currentUser, googleLinks);
-                if (studentEmail == null)
-                {
-                    return model_Result<StudentPractice>.Fail(PracticeGoogleLinkMessage(currentUser));
-                }
-
-                if (existingPractice != null)
-                {
-                    string lockReason = ReopenBlockReason(existingPractice);
-                    if (lockReason != null)
+                    int? currentClassId = currentUser.ClassId;
+                    var existingPractice = await _db.StudentPractices
+                        .Where(p => p.TopicId == topic.Id && p.StudentId == currentUser.UserId
+                            && (!currentClassId.HasValue || p.ClassId == currentClassId || !p.ClassId.HasValue))
+                        .OrderByDescending(p => p.Id)
+                        .Select(p => (int?)p.Id)
+                        .FirstOrDefaultAsync();
+                    StudentPractice practice = null;
+                    if (existingPractice.HasValue)
                     {
-                        return model_Result<StudentPractice>.Fail(lockReason);
+                        await LockPracticeForUpdateAsync(_db, existingPractice.Value);
+                        practice = await _db.StudentPractices.FindAsync(existingPractice.Value);
                     }
 
-                    await _cloudProvider.SetPracticeFileEditableAsync(existingPractice.CloudFileId,
-                        existingPractice.PermissionId, editable: true, studentEmail: studentEmail);
+                    int durationMins = topic.DefaultDurationMinutes > 0 ? topic.DefaultDurationMinutes : 45;
 
-                    existingPractice.AccessMode = WorkspaceAccessMode.AnyoneCanEdit;
-                    existingPractice.EditExpiresAt = DateTime.Now.AddMinutes(durationMins);
-                    existingPractice.Status = PracticeStatus.InProgress;
+                    if (topic.AppType == WorkspaceAppType.DrawIO)
+                    {
+                        var result = await StartOrResumeDrawingAsync(topic, practice, currentUser, durationMins);
+                        transaction.Commit();
+                        return result;
+                    }
 
-                    existingPractice.Topic = null;
+                    if (practice != null && practice.AppType == WorkspaceAppType.DrawIO)
+                    {
+                        return model_Result<StudentPractice>.Fail("Bài làm cũ là sơ đồ draw.io. Em vẫn có thể xem lại bài làm.");
+                    }
+
+                    if (practice != null && !practice.UsesPrivateStorage)
+                    {
+                        return model_Result<StudentPractice>.Fail("Tệp cũ chưa được chuyển sang chế độ riêng tư. Em vẫn có thể xem lại bài làm.");
+                    }
+
+                    if (practice != null)
+                    {
+                        string lockReason = ReopenBlockReason(practice);
+                        if (lockReason != null)
+                        {
+                            return model_Result<StudentPractice>.Fail(lockReason);
+                        }
+
+                        if (!(practice.EditExpiresAt <= DateTime.Now))
+                        {
+                            practice.PermissionId = await _cloudProvider.OpenPracticeFileAsync(practice.CloudFileId,
+                                practice.PermissionId, await FindOptionalGoogleEmailAsync(_db, currentUser));
+                        }
+                        if (practice.EditExpiresAt <= DateTime.Now)
+                        {
+                            await _cloudProvider.SetPracticeFileEditableAsync(practice.CloudFileId,
+                                practice.PermissionId, editable: false);
+                            MarkPracticeClosed(practice, DateTime.Now, submitted: true);
+                            await _db.SaveChangesAsync();
+                            transaction.Commit();
+                            return model_Result<StudentPractice>.Fail("Bài thực hành đã hết thời gian chỉnh sửa.");
+                        }
+
+                        if (practice.AccessMode != WorkspaceAccessMode.AnyoneCanEdit || !practice.EditExpiresAt.HasValue)
+                            practice.EditExpiresAt = DateTime.Now.AddMinutes(durationMins);
+                        practice.AccessMode = WorkspaceAccessMode.AnyoneCanEdit;
+                        practice.Status = PracticeStatus.InProgress;
+
+                        practice.Topic = null;
+                        await _db.SaveChangesAsync();
+                        transaction.Commit();
+
+                        _db.Entry(practice).State = EntityState.Detached;
+                        practice.Topic = topic;
+
+                        return model_Result<StudentPractice>.Success(practice, "Đã mở lại quyền chỉnh sửa bài thực hành.");
+                    }
+
+                    string safeClassName = !string.IsNullOrWhiteSpace(currentUser.ClassName) ? currentUser.ClassName : $"K{(int)topic.Grade}";
+                    string cloudFileName = $"[{safeClassName}]_{currentUser.FullName}_{topic.Title}";
+
+                    int storageVersion = _storageVersion();
+                    string folderId = storageVersion == PracticeStorageVersions.V2
+                        ? await PracticeFolderAsync(topic, currentUser.ClassId, currentUser, DateTime.Now)
+                        : null;
+                    var (cloudMeta, permissionId) = await _cloudProvider.CreatePracticeFileAsync(topic.TemplateFileId,
+                        cloudFileName, MapWorkspaceAppToDocType(topic.AppType), await FindOptionalGoogleEmailAsync(_db, currentUser), folderId);
+
+                    var newPractice = new StudentPractice
+                    {
+                        TopicId = topic.Id,
+                        Topic = null,
+                        StudentId = currentUser.UserId,
+                        ClassId = currentUser.ClassId,
+                        PracticeTitle = cloudFileName,
+                        AppType = topic.AppType,
+                        CloudFileId = cloudMeta.CloudFileId,
+                        FileUrl = cloudMeta.EmbedEditUrl ?? cloudMeta.WebViewLink,
+                        EmbedUrl = cloudMeta.EmbedPreviewUrl ?? cloudMeta.WebViewLink,
+                        AccessMode = WorkspaceAccessMode.AnyoneCanEdit,
+                        PermissionId = permissionId,
+                        StorageVersion = storageVersion,
+                        EditExpiresAt = DateTime.Now.AddMinutes(durationMins),
+                        Status = PracticeStatus.InProgress,
+                        CreatedAt = DateTime.Now
+                    };
+
+                    _db.StudentPractices.Add(newPractice);
                     await _db.SaveChangesAsync();
+                    transaction.Commit();
 
-                    _db.Entry(existingPractice).State = EntityState.Detached;
-                    existingPractice.Topic = topic;
+                    _db.Entry(newPractice).State = EntityState.Detached;
+                    newPractice.Topic = topic;
 
-                    return model_Result<StudentPractice>.Success(existingPractice, "Đã mở lại quyền chỉnh sửa bài thực hành.");
+                    return model_Result<StudentPractice>.Success(newPractice, "Khởi tạo không gian thực hành thành công.");
                 }
-
-                string safeClassName = !string.IsNullOrWhiteSpace(currentUser.ClassName) ? currentUser.ClassName : $"K{(int)topic.Grade}";
-                string cloudFileName = $"[{safeClassName}]_{currentUser.FullName}_{topic.Title}";
-
-                int storageVersion = _storageVersion();
-                string folderId = storageVersion == PracticeStorageVersions.V2
-                    ? await PracticeFolderAsync(topic, currentUser.ClassId, currentUser, DateTime.Now)
-                    : null;
-                var (cloudMeta, permissionId) = await _cloudProvider.CreatePracticeFileAsync(topic.TemplateFileId,
-                    cloudFileName, MapWorkspaceAppToDocType(topic.AppType), studentEmail, folderId);
-
-                var newPractice = new StudentPractice
-                {
-                    TopicId = topic.Id,
-                    Topic = null,
-                    StudentId = currentUser.UserId,
-                    ClassId = currentUser.ClassId,
-                    PracticeTitle = cloudFileName,
-                    AppType = topic.AppType,
-                    CloudFileId = cloudMeta.CloudFileId,
-                    FileUrl = cloudMeta.EmbedEditUrl ?? cloudMeta.WebViewLink,
-                    EmbedUrl = cloudMeta.EmbedPreviewUrl ?? cloudMeta.WebViewLink,
-                    AccessMode = WorkspaceAccessMode.AnyoneCanEdit,
-                    PermissionId = permissionId,
-                    StorageVersion = storageVersion,
-                    EditExpiresAt = DateTime.Now.AddMinutes(durationMins),
-                    Status = PracticeStatus.InProgress,
-                    CreatedAt = DateTime.Now
-                };
-
-                _db.StudentPractices.Add(newPractice);
-                await _db.SaveChangesAsync();
-
-                _db.Entry(newPractice).State = EntityState.Detached;
-                newPractice.Topic = topic;
-
-                return model_Result<StudentPractice>.Success(newPractice, "Khởi tạo không gian thực hành thành công.");
             }
             catch (Exception ex)
             {
@@ -531,11 +550,10 @@ namespace itexam_v2.Services.Practices
                 : null;
         }
 
-        internal static string PracticeGoogleLinkMessage(UserSessionModel user)
+        internal static async Task<string> FindOptionalGoogleEmailAsync(ItExamDbContext db, UserSessionModel user)
         {
-            return user != null && user.AuthProvider == AuthProviderType.Local
-                ? "Hãy liên kết một tài khoản Google duy nhất trong hồ sơ để mở bài thực hành. Nếu đã liên kết nhiều tài khoản, hãy đăng nhập ITExam bằng Google cần dùng."
-                : "Hãy đăng nhập ITExam bằng tài khoản Google đã liên kết để mở bài thực hành.";
+            var links = await GoogleLinkForCurrentSession(db.UserLogins.AsNoTracking(), user).Take(2).ToListAsync();
+            return SelectPracticeGoogleEmail(user, links);
         }
 
         private IQueryable<PracticeTopic> GetAccessibleTopicQuery(UserSessionModel currentUser)
@@ -554,58 +572,68 @@ namespace itexam_v2.Services.Practices
 
             try
             {
-                var practice = await GetAccessiblePracticeQuery(currentUser).FirstOrDefaultAsync(p => p.Id == practiceId);
-                if (practice == null)
+                using (var transaction = _db.Database.BeginTransaction())
                 {
-                    return model_Result<bool>.Fail("Không tìm thấy bài thực hành.");
-                }
-
-                if (!await CanAccessPracticeRecordAsync(currentUser, practice, includeArchivedClasses: false))
-                {
-                    return model_Result<bool>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
-                }
-
-                if (practice.AppType == WorkspaceAppType.DrawIO)
-                {
-                    switch (ResolveDrawingClose(practice, currentUser, markAsSubmitted, openedToken))
+                    await LockPracticeForUpdateAsync(_db, practiceId);
+                    var practice = await GetAccessiblePracticeQuery(currentUser).FirstOrDefaultAsync(p => p.Id == practiceId);
+                    if (practice == null)
                     {
-                        case DrawingCloseAction.Refuse:
-                            return model_Result<bool>.Fail("Bài vẽ đã được tạm khóa ở cửa sổ khác. Hãy mở lại bài từ danh sách rồi bấm Nộp bài.");
-                        case DrawingCloseAction.Ignore:
-                            return model_Result<bool>.Success(false, "Bài vẽ đã khóa hoặc đã được mở lại ở trang mới nên không thay đổi.");
+                        return model_Result<bool>.Fail("Không tìm thấy bài thực hành.");
                     }
 
-                    if (markAsSubmitted && practice.Status == PracticeStatus.InProgress && !await HasDrawingAsync(practice.Id))
+                    if (!await CanAccessPracticeRecordAsync(currentUser, practice, includeArchivedClasses: false))
                     {
-                        return model_Result<bool>.Fail("Em chưa lưu ảnh sơ đồ nào. Hãy bấm \"Lưu sơ đồ\" trước khi nộp bài.");
-                    }
-                }
-                else
-                {
-                    if (!practice.UsesPrivateStorage)
-                    {
-                        return model_Result<bool>.Fail("Tệp cũ chưa được chuyển sang chế độ riêng tư. Hãy liên hệ quản trị viên.");
+                        return model_Result<bool>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
                     }
 
-                    await _cloudProvider.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
+                    if (practice.AppType == WorkspaceAppType.DrawIO)
+                    {
+                        switch (ResolveDrawingClose(practice, currentUser, markAsSubmitted, openedToken))
+                        {
+                            case DrawingCloseAction.Refuse:
+                                return model_Result<bool>.Fail("Bài vẽ đã được tạm khóa ở cửa sổ khác. Hãy mở lại bài từ danh sách rồi bấm Nộp bài.");
+                            case DrawingCloseAction.Ignore:
+                                return model_Result<bool>.Success(false, "Bài vẽ đã khóa hoặc đã được mở lại ở trang mới nên không thay đổi.");
+                        }
+
+                        if (markAsSubmitted && practice.Status == PracticeStatus.InProgress && !await HasDrawingAsync(practice.Id))
+                        {
+                            return model_Result<bool>.Fail("Em chưa lưu ảnh sơ đồ nào. Hãy bấm \"Lưu sơ đồ\" trước khi nộp bài.");
+                        }
+                    }
+                    else
+                    {
+                        if (!practice.UsesPrivateStorage)
+                        {
+                            return model_Result<bool>.Fail("Tệp cũ chưa được chuyển sang chế độ riêng tư. Hãy liên hệ quản trị viên.");
+                        }
+
+                        await _cloudProvider.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
+                    }
+
+                    MarkPracticeClosed(practice, DateTime.Now, markAsSubmitted);
+
+                    await _db.SaveChangesAsync();
+                    transaction.Commit();
+                    return model_Result<bool>.Success(true, "Đã đóng bài thực hành và chuyển sang chế độ Chỉ xem (View-Only).");
                 }
-
-                practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
-                practice.EditExpiresAt = null;
-                practice.ClosedOrSubmittedAt = DateTime.Now;
-
-                if (markAsSubmitted && practice.Status == PracticeStatus.InProgress)
-                {
-                    practice.Status = PracticeStatus.Submitted;
-                }
-
-                await _db.SaveChangesAsync();
-                return model_Result<bool>.Success(true, "Đã đóng bài thực hành và chuyển sang chế độ Chỉ xem (View-Only).");
             }
             catch (Exception ex)
             {
                 return model_Result<bool>.Fail($"Lỗi khi thu hồi quyền chỉnh sửa bài thực hành: {ex.Message}");
             }
+        }
+
+        internal static Task LockPracticeForUpdateAsync(ItExamDbContext db, int id) =>
+            db.Database.SqlQuery<int>("SELECT Id FROM dbo.StudentPractices WITH (UPDLOCK) WHERE Id = @p0", id).ToListAsync();
+
+        internal static void MarkPracticeClosed(StudentPractice practice, DateTime closedAt, bool submitted)
+        {
+            practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
+            practice.EditExpiresAt = null;
+            practice.ClosedOrSubmittedAt = closedAt;
+            if (submitted && practice.Status == PracticeStatus.InProgress)
+                practice.Status = PracticeStatus.Submitted;
         }
 
         public async Task<model_Result<StudentPractice>> GetPracticeForReviewAsync(int practiceId, UserSessionModel currentUser)
@@ -705,31 +733,36 @@ namespace itexam_v2.Services.Practices
                 return model_Result<object>.Fail("Lời nhận xét không được vượt quá 1000 ký tự.");
             }
 
-            var practice = await GetAccessiblePracticeQuery(currentUser).FirstOrDefaultAsync(p => p.Id == practiceId.Value);
-            if (practice == null)
+            using (var transaction = _db.Database.BeginTransaction())
             {
-                return model_Result<object>.Fail("Không tìm thấy bài thực hành của học sinh.");
+                await LockPracticeForUpdateAsync(_db, practiceId.Value);
+                var practice = await GetAccessiblePracticeQuery(currentUser).FirstOrDefaultAsync(p => p.Id == practiceId.Value);
+                if (practice == null)
+                {
+                    return model_Result<object>.Fail("Không tìm thấy bài thực hành của học sinh.");
+                }
+
+                if (!await CanAccessPracticeRecordAsync(currentUser, practice, includeArchivedClasses: false))
+                {
+                    return model_Result<object>.Fail("Bạn không có quyền chấm điểm bài thực hành của học sinh lớp khác.");
+                }
+
+                if (!await ApplyGradeAsync(_cloudProvider, practice, currentUser.UserId, parsedScore, cleanFeedback))
+                {
+                    return model_Result<object>.Fail("Tệp cũ còn mở quyền sửa. Hãy liên hệ quản trị viên để chuyển tệp sang chế độ riêng tư.");
+                }
+
+                await _db.SaveChangesAsync();
+                transaction.Commit();
+
+                return model_Result<object>.Success(new
+                {
+                    PracticeId = practice.Id,
+                    Score = practice.Score,
+                    TeacherFeedback = practice.TeacherFeedback,
+                    GradedAtText = practice.GradedAt.Value.ToString("dd/MM/yyyy HH:mm")
+                }, "Đã lưu điểm và lời nhận xét bài thực hành.");
             }
-
-            if (!await CanAccessPracticeRecordAsync(currentUser, practice, includeArchivedClasses: false))
-            {
-                return model_Result<object>.Fail("Bạn không có quyền chấm điểm bài thực hành của học sinh lớp khác.");
-            }
-
-            if (!await ApplyGradeAsync(_cloudProvider, practice, currentUser.UserId, parsedScore, cleanFeedback))
-            {
-                return model_Result<object>.Fail("Tệp cũ còn mở quyền sửa. Hãy liên hệ quản trị viên để chuyển tệp sang chế độ riêng tư.");
-            }
-
-            await _db.SaveChangesAsync();
-
-            return model_Result<object>.Success(new
-            {
-                PracticeId = practice.Id,
-                Score = practice.Score,
-                TeacherFeedback = practice.TeacherFeedback,
-                GradedAtText = practice.GradedAt.Value.ToString("dd/MM/yyyy HH:mm")
-            }, "Đã lưu điểm và lời nhận xét bài thực hành.");
         }
 
         internal static async Task<bool> ApplyGradeAsync(IPracticeFileStorage cloudProvider, StudentPractice practice,
