@@ -323,7 +323,7 @@ namespace itexam_v2.Services.Auth
         }
 
         private static string GoogleEmailConflictMessage(string email) =>
-            $"Email Google {email} đã được dùng cho tài khoản ITExam khác. Không thể liên kết.";
+            $"Email Google {email} trùng với email hoặc tên đăng nhập của tài khoản ITExam khác. Không thể liên kết.";
 
         private void SaveGoogleLink(int userId, string subject, string email, UserLogin link)
         {
@@ -359,14 +359,15 @@ namespace itexam_v2.Services.Auth
             return true;
         }
 
+        internal const string WriteGoogleEmailSql =
+            "UPDATE dbo.Users SET Email = @p0 WHERE Id = @p1 AND NOT EXISTS " +
+            "(SELECT 1 FROM dbo.Users WHERE Id <> @p1 AND (LOWER(Username) = @p0 OR LOWER(Email) = @p0))";
+
         private async Task<bool> TryWriteGoogleEmailAsync(int userId, string email)
         {
             try
             {
-                return await _db.Database.ExecuteSqlCommandAsync(
-                    "UPDATE dbo.Users SET Email = @p0 WHERE Id = @p1 AND NOT EXISTS " +
-                    "(SELECT 1 FROM dbo.Users WHERE Id <> @p1 AND LOWER(Email) = @p0)",
-                    email, userId) == 1;
+                return await _db.Database.ExecuteSqlCommandAsync(WriteGoogleEmailSql, email, userId) == 1;
             }
             catch (SqlException ex) when (ex.Number == 2601 || ex.Number == 2627)
             {

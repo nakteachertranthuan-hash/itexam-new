@@ -25,6 +25,13 @@ namespace itexam_v2.Tests
     public class PracticeDriveTests
     {
         [Test]
+        public void GoogleEmailUpdateRejectsOtherUsersLocalLoginIdentifiers()
+        {
+            Assert.That(AccountOrchestratorService.WriteGoogleEmailSql,
+                Does.Contain("Id <> @p1 AND (LOWER(Username) = @p0 OR LOWER(Email) = @p0)"));
+        }
+
+        [Test]
         public async Task LinkingGoogleUpdatesTheItExamEmailWithTheNormalizedAddress()
         {
             var user = new AppUser { Email = "generated@synthetic.test" };

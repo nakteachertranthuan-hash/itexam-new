@@ -25,7 +25,8 @@ WHERE candidate.ClaimCount = 1
     AND CONVERT(varbinary(300), users.Email) <> CONVERT(varbinary(300), candidate.GoogleEmail)
     AND NOT EXISTS (
         SELECT 1 FROM dbo.Users AS other
-        WHERE other.Id <> users.Id AND LOWER(other.Email) = candidate.GoogleEmail
+        WHERE other.Id <> users.Id
+            AND (LOWER(other.Username) = candidate.GoogleEmail OR LOWER(other.Email) = candidate.GoogleEmail)
     );");
         }
 
