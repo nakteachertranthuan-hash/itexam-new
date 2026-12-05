@@ -123,7 +123,7 @@ namespace itexam_v2.Models.Lessons
         [AllowHtml]
         public string QuizQuestionsJson { get; set; }
 
-        [Range(1, 10, ErrorMessage = "Ngưỡng điểm đạt phải từ 1 đến 10.")]
+        [Range(typeof(decimal), "1", "10", ErrorMessage = "Ngưỡng điểm đạt phải từ 1 đến 10.")]
         public decimal QuizPassScore { get; set; } = 6.5m;
     }
 

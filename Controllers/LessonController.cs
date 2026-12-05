@@ -7,7 +7,9 @@ using itexam_v2.Models.Lessons;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Lessons;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Data.Entity;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Web.Mvc;
@@ -132,7 +134,7 @@ namespace itexam_v2.Controllers
         [HttpPost]
         [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> SaveLesson(LessonUpsertViewModel model)
+        public async Task<JsonResult> SaveLesson([ModelBinder(typeof(LessonUpsertModelBinder))] LessonUpsertViewModel model)
         {
             if (!ModelState.IsValid)
             {
@@ -199,6 +201,25 @@ namespace itexam_v2.Controllers
                 _db?.Dispose();
             }
             base.Dispose(disposing);
+        }
+    }
+
+    internal sealed class LessonUpsertModelBinder : DefaultModelBinder
+    {
+        protected override object GetPropertyValue(ControllerContext controllerContext, ModelBindingContext bindingContext,
+            PropertyDescriptor propertyDescriptor, IModelBinder propertyBinder)
+        {
+            if (propertyDescriptor.Name == nameof(LessonUpsertViewModel.QuizPassScore))
+            {
+                var value = bindingContext.ValueProvider.GetValue(bindingContext.ModelName);
+                if (value != null && decimal.TryParse(value.AttemptedValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var score))
+                {
+                    bindingContext.ModelState.SetModelValue(bindingContext.ModelName, value);
+                    return score;
+                }
+            }
+
+            return base.GetPropertyValue(controllerContext, bindingContext, propertyDescriptor, propertyBinder);
         }
     }
 }

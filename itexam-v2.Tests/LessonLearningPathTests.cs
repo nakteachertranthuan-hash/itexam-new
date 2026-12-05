@@ -1,9 +1,12 @@
 using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.Globalization;
 using System.Reflection;
 using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 using itexam_v2.Controllers;
 using itexam_v2.Models.Entities;
+using itexam_v2.Models.Lessons;
 using itexam_v2.Services.Lessons;
 using NUnit.Framework;
 
@@ -178,6 +181,55 @@ namespace itexam_v2.Tests
             Assert.That(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>(), Is.Not.Null);
             Assert.That(typeof(Lesson).GetProperty(nameof(Lesson.PracticeTopicId)), Is.Not.Null);
             Assert.That(typeof(Lesson).GetProperty(nameof(Lesson.QuizQuestionsJson)), Is.Not.Null);
+        }
+
+        [TestCase("6.5", true, 6.5)]
+        [TestCase("7.5", true, 7.5)]
+        [TestCase("7,5", true, 7.5)]
+        [TestCase(null, true, 6.5)]
+        [TestCase("not-a-score", false, 0)]
+        [TestCase("10.5", false, 0)]
+        [TestCase("0.5", false, 0)]
+        [SetCulture("vi-VN")]
+        public void SaveLesson_BindsBrowserPassScoreInVietnameseFormCulture(string score, bool isValid, double expectedScore)
+        {
+            var form = new NameValueCollection
+            {
+                { "Id", "" },
+                { "Grade", "6" },
+                { "OrderIndex", "1" },
+                { "Title", "Bài giảng" },
+                { "ContentHtml", "<p>Nội dung</p>" },
+                { "PracticeTopicId", "" }
+            };
+            if (score != null)
+            {
+                form.Add("QuizPassScore", score);
+            }
+
+            var context = new ModelBindingContext
+            {
+                ModelMetadata = ModelMetadataProviders.Current.GetMetadataForType(null, typeof(LessonUpsertViewModel)),
+                ModelName = "model",
+                FallbackToEmptyPrefix = true,
+                ValueProvider = new NameValueCollectionValueProvider(form, CultureInfo.GetCultureInfo("vi-VN"))
+            };
+            var method = typeof(LessonController).GetMethod(nameof(LessonController.SaveLesson));
+            var binder = method.GetParameters()[0].GetCustomAttribute<ModelBinderAttribute>().GetBinder();
+            var lesson = (LessonUpsertViewModel)binder.BindModel(new ControllerContext(), context);
+
+            Assert.That(context.ModelState.IsValid, Is.EqualTo(isValid));
+            if (isValid)
+            {
+                Assert.That(lesson.QuizPassScore, Is.EqualTo((decimal)expectedScore));
+                Assert.That(lesson.ContentHtml, Is.EqualTo("<p>Nội dung</p>"));
+                Assert.That(lesson.PracticeTopicId, Is.Null);
+                Assert.That(lesson.Id, Is.Null);
+            }
+            else
+            {
+                Assert.That(context.ModelState[nameof(LessonUpsertViewModel.QuizPassScore)].Errors, Is.Not.Empty);
+            }
         }
     }
 }
