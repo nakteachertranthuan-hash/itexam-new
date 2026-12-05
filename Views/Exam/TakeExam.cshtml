@@ -4,6 +4,7 @@
     ViewBag.Title = (Model.IsPreviewMode ? "[Xem thử] " : "Làm bài: ") + Model.ExamTitle;
 }
 
+<link rel="stylesheet" href="@Url.Content("~/Content/matching-question.css")" />
 <style>
     .exam-sticky-sidebar {
         position: sticky;
@@ -328,6 +329,7 @@
 </main>
 
 @section scripts {
+    <script src="@Url.Content("~/Scripts/matching-question.js")"></script>
     <script>
     (function ($) {
         const attemptId = @Model.AttemptId;
@@ -626,66 +628,13 @@
 
         // Loại 5: Ghép nối cặp giá trị (Cột A ghép với Cột B)
         function renderMatching(qId, optionsData, savedAns, $container) {
-            const leftCol = optionsData.leftColumn || [];
-            const rightCol = optionsData.rightColumn || [];
-            const currentPairs = (savedAns && savedAns.pairs) ? $.extend({}, savedAns.pairs) : {};
-            const rightLabels = rightCol.map(function (_, index) {
-                let label = '';
-                for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) {
-                    label = String.fromCharCode(97 + (n - 1) % 26) + label;
-                }
-                return label;
+            const savedPairs = savedAns && savedAns.pairs;
+            MatchingQuestion.mount($container[0], optionsData, savedPairs, function (pairs) {
+                recordAndAutoSave(qId, { pairs: pairs });
             });
 
-            const $row = $('<div class="row g-3"></div>');
-            const $colLeft = $('<div class="col-md-7"></div>');
-            const $colRight = $('<div class="col-md-5"></div>');
-
-            // Hiển thị danh sách Cột B để học sinh đối chiếu
-            const $rightCard = $('<div class="p-3 bg-light rounded border h-100"></div>');
-            //$rightCard.append('<div class="fw-bold small text-secondary mb-2">CỘT B (Phương án ghép)</div>');
-            rightCol.forEach(function (rItem, index) {
-                const $p = $('<div class="mb-2 p-2 bg-white rounded border small"></div>')
-                    .text(rightLabels[index] + '. ' + rItem.content);
-                $rightCard.append($p);
-            });
-            $colRight.append($rightCard);
-
-            // Hiển thị Cột A kèm ô chọn đáp án Cột B tương ứng
-            leftCol.forEach(function (lItem, index) {
-                const $itemBox = $('<div class="p-2 border rounded mb-2 d-flex align-items-center justify-content-between gap-2"></div>');
-                const $leftText = $('<div class="fw-medium"></div>').text((index + 1) + '. ' + lItem.content);
-
-                const $select = $('<select class="form-select form-select-sm" style="max-width: 170px;"></select>');
-                $select.append('<option value="">-- Ghép với --</option>');
-
-                rightCol.forEach(function (rItem, rightIndex) {
-                    const $opt = $('<option></option>').val(rItem.id).text('Ghép với ' + rightLabels[rightIndex]);
-                    if (currentPairs[lItem.id] === rItem.id) {
-                        $opt.prop('selected', true);
-                    }
-                    $select.append($opt);
-                });
-
-                $select.on('change', function () {
-                    const val = $(this).val();
-                    if (val) {
-                        currentPairs[lItem.id] = val;
-                    } else {
-                        delete currentPairs[lItem.id];
-                    }
-                    recordAndAutoSave(qId, { pairs: currentPairs });
-                });
-
-                $itemBox.append($leftText).append($select);
-                $colLeft.append($itemBox);
-            });
-
-            $row.append($colLeft).append($colRight);
-            $container.append($row);
-
-            if (Object.keys(currentPairs).length > 0) {
-                studentAnswersMap[qId] = JSON.stringify({ pairs: currentPairs });
+            if (savedPairs && Object.keys(savedPairs).length > 0) {
+                studentAnswersMap[qId] = JSON.stringify({ pairs: savedPairs });
             }
         }
 
