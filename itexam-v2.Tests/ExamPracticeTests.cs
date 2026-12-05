@@ -266,7 +266,8 @@ namespace ItExam.Tests
             var captured = new DateTime(2026, 11, 25, 9, 0, 0);
             Func<string, bool, DateTime?, ExamPracticeArtifactSummary> drive = (error, content, at) => new ExamPracticeArtifactSummary
             {
-                AppType = WorkspaceAppType.GoogleDocs, HasDriveFile = true, HasContent = content, CapturedAt = at, CaptureError = error
+                AppType = WorkspaceAppType.GoogleDocs, HasDriveFile = true, HasContent = content, CapturedAt = at,
+                CaptureError = error, SubmissionCutoff = captured
             };
 
             foreach (var unverified in new[]

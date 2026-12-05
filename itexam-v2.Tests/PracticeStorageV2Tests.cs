@@ -479,25 +479,32 @@ namespace itexam_v2.Tests
             Assert.That(artifact.OriginalVerificationError, Does.Contain("Chưa thể xác minh"));
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public async Task ExamResult_KeepsVerifiedPdfGradableWhenOriginalCannotBeVerified(bool missingOriginal)
+        [TestCase(true, -1, true)]
+        [TestCase(true, 0, true)]
+        [TestCase(false, 0, true)]
+        [TestCase(true, 5, false)]
+        public async Task ExamResult_PdfFallbackRequiresCaptureByTheCutoff(bool missingOriginal, int secondsAfterCutoff, bool verified)
         {
             var storage = new FakeDrive();
             var artifact = CapturedExamOriginal();
+            DateTime cutoff = artifact.CapturedAt.Value;
+            artifact.SubmissionCutoff = cutoff;
+            artifact.CapturedAt = cutoff.AddSeconds(secondsAfterCutoff);
             artifact.HasContent = true;
             artifact.ContentType = "application/pdf";
             if (missingOriginal)
                 storage.MissingFiles.Add(artifact.CloudFileId);
 
-            await ExamPracticeService.RevalidateCapturedOriginalAsync(storage, artifact, DateTime.Now);
+            await ExamPracticeService.RevalidateCapturedOriginalAsync(storage, artifact, cutoff);
 
-            Assert.That(artifact.IsVerifiedOnTime, Is.True);
+            Assert.That(artifact.HasVerifiedPdf, Is.EqualTo(verified));
+            Assert.That(artifact.IsVerifiedOnTime, Is.EqualTo(verified));
             Assert.That(artifact.HasVerifiedOriginal, Is.False);
             Assert.That(artifact.OriginalViewUrl, Is.Null);
             Assert.That(artifact.OriginalVerificationError, Is.Not.Null);
             Assert.That(ExamPracticeRules.ValidatePracticeGrade(
-                new ExamAttemptAnswer { RequiresManualGrading = true, MaxScoreAtStart = 3m }, artifact, 2m), Is.Null);
+                new ExamAttemptAnswer { RequiresManualGrading = true, MaxScoreAtStart = 3m }, artifact, 2m),
+                Is.EqualTo(verified ? null : ExamPracticeRules.NoVerifiedCopyMessage));
         }
 
         [Test]
@@ -508,6 +515,7 @@ namespace itexam_v2.Tests
             artifact.HasPrivateDriveFile = false;
             artifact.HasContent = true;
             artifact.ContentType = "application/pdf";
+            artifact.SubmissionCutoff = artifact.CapturedAt;
             storage.MissingFiles.Add(artifact.CloudFileId);
 
             await ExamPracticeService.RevalidateCapturedOriginalAsync(storage, artifact, DateTime.Now);

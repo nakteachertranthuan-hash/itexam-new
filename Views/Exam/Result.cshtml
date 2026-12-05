@@ -199,7 +199,7 @@
                                                     </a>
                                                 </div>
                                             }
-                                            if (artifact.HasPdfSnapshot)
+                                            if (artifact.HasVerifiedPdf)
                                             {
                                                 if (isTeacherOrAdmin && !string.IsNullOrWhiteSpace(artifact.OriginalVerificationError))
                                                 {
@@ -233,7 +233,12 @@
                                         if (isTeacherOrAdmin)
                                         {
                                             <div class="alert alert-danger small mb-0">
-                                                Không có bản bài làm đúng giờ được xác minh (@(artifact.CaptureError ?? artifact.OriginalVerificationError)).
+                                                Không có bản bài làm đúng giờ được xác minh.
+                                                @(artifact.CaptureError ?? artifact.OriginalVerificationError)
+                                                @if (artifact.HasPdfSnapshot && string.IsNullOrWhiteSpace(artifact.CaptureError))
+                                                {
+                                                    <span>Không xác minh được bản chụp PDF đã có đúng hạn.</span>
+                                                }
                                                 @(item.IsManuallyGraded
                                                     ? "Điểm đã lưu không thay đổi."
                                                     : "Chưa thể chấm: điểm thực hành giữ trạng thái chờ để xử lý sự cố, không tự tính 0.")
