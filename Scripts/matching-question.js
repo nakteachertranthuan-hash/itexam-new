@@ -142,8 +142,6 @@
                 setSelection(null);
             } else if (!selection || selection.isLeft === item.isLeft) {
                 setSelection(item);
-            } else if (item.isLeft && pairs[item.id] === selection.id) {
-                setSelection(null);
             } else {
                 commitPair(item.isLeft ? item : selection, item.isLeft ? selection : item, false);
             }
