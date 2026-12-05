@@ -222,6 +222,8 @@ namespace itexam_v2.Models.Exams
         public bool HasContent { get; set; }
         public string ContentType { get; set; }
         public DateTime? CapturedAt { get; set; }
+        internal DateTime? DriveLockedAt { get; set; }
+        internal DateTime? DriveVerificationCutoff { get; set; }
         public string CaptureError { get; set; }
         public string OriginalVerificationError { get; set; }
         internal DateTime? SubmissionCutoff { get; set; }

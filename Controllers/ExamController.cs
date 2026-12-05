@@ -287,6 +287,14 @@ namespace itexam_v2.Controllers
         [HttpPost]
         [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
         [ValidateAntiForgeryToken]
+        public async Task<JsonResult> RecheckPractice(int attemptId, int questionId)
+        {
+            return Json(await _examService.RecheckPracticeAsync(attemptId, questionId, _sessionHelper.GetCurrentSession()));
+        }
+
+        [HttpPost]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
         public async Task<JsonResult> GradeAttempt(ExamAttemptGradeInputModel input)
         {
             if (!ModelState.IsValid)

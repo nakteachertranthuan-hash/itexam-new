@@ -382,7 +382,7 @@ namespace itexam_v2.Tests
             var artifact = ExamArtifact();
 
             using (var drive = NewDrive(http))
-                await ExamPracticeService.CaptureArtifactAsync(new GoogleDriveStorageProvider(() => drive), artifact, cutoff);
+                await ExamPracticeService.CaptureArtifactAsync(new GoogleDriveStorageProvider(() => drive), artifact, cutoff, cutoff.AddMinutes(10));
 
             http.AssertDone();
             Assert.That(artifact.CaptureError, Is.Null);
@@ -407,7 +407,7 @@ namespace itexam_v2.Tests
             var artifact = ExamArtifact();
 
             using (var drive = NewDrive(http))
-                await ExamPracticeService.CaptureArtifactAsync(new GoogleDriveStorageProvider(() => drive), artifact, cutoff,
+                await ExamPracticeService.CaptureArtifactAsync(new GoogleDriveStorageProvider(() => drive), artifact, cutoff, cutoff.AddMinutes(10),
                     capturePdfSnapshot: true);
 
             http.AssertDone();
@@ -429,7 +429,7 @@ namespace itexam_v2.Tests
             var artifact = ExamArtifact();
 
             using (var drive = NewDrive(http))
-                await ExamPracticeService.CaptureArtifactAsync(new GoogleDriveStorageProvider(() => drive), artifact, DateTime.Now);
+                await ExamPracticeService.CaptureArtifactAsync(new GoogleDriveStorageProvider(() => drive), artifact, DateTime.Now, DateTime.Now.AddMinutes(10));
 
             http.AssertDone();
             Assert.That(artifact.CaptureError, Does.StartWith("Không thu được bài làm"));
@@ -452,7 +452,7 @@ namespace itexam_v2.Tests
             var artifact = ExamArtifact();
 
             using (var drive = NewDrive(http))
-                await ExamPracticeService.CaptureArtifactAsync(new GoogleDriveStorageProvider(() => drive), artifact, cutoff);
+                await ExamPracticeService.CaptureArtifactAsync(new GoogleDriveStorageProvider(() => drive), artifact, cutoff, cutoff);
 
             http.AssertDone();
             Assert.That(artifact.CaptureError, Does.StartWith("Tệp bị sửa lúc"));

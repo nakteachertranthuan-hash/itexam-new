@@ -127,8 +127,7 @@ namespace itexam_v2
                 {
                     await TryExpirePracticeLinkAsync(async () =>
                     {
-                        await drive.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
-                        artifact.EditUrl = null;
+                        await ExamPracticeService.LockDriveArtifactAsync(drive, artifact);
                     });
                 }
                 await db.SaveChangesAsync();

@@ -136,7 +136,8 @@ namespace itexam_v2.Services.Practices
 
             DateTime nowUtc = _utcNow();
             DateTime expiresAtUtc = nowUtc.Add(PracticeStorageSettings.GradingGrantLifetime);
-            DateTime cutoff = ExamPracticeRules.SubmissionCutoff(attempt.SubmitTime, attempt.ExpiresAt);
+            DateTime cutoff = ExamPracticeRules.VerificationCutoff(attempt.SubmitTime, attempt.ExpiresAt,
+                artifact.DriveLockedAt, artifact.DriveVerificationCutoff);
             string drivePermissionId;
             try
             {

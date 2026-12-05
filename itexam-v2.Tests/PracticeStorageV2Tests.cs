@@ -422,30 +422,62 @@ namespace itexam_v2.Tests
             var artifact = new ExamPracticeArtifact { CloudFileId = "missing-doc", PermissionId = "missing-student" };
 
             await ExamPracticeService.LockDriveArtifactsAsync(storage, new[] { artifact });
-            await ExamPracticeService.CaptureArtifactAsync(storage, artifact, DateTime.Now);
+            await ExamPracticeService.CaptureArtifactAsync(storage, artifact, DateTime.Now, DateTime.Now.AddMinutes(10));
 
             Assert.That(storage.EditabilityChanges.Count, Is.EqualTo(2));
             Assert.That(artifact.CapturedAt, Is.Null);
             Assert.That(artifact.CaptureError, Is.Not.Null.And.Not.Empty);
         }
 
-        [Test]
-        public async Task ExamCapture_RejectsEditsAfterSubmissionEvenWhenTheRetryLocksTheFile()
+        [TestCase(2, true)]
+        [TestCase(31, false)]
+        public async Task ExamCapture_UsesTheFirstSuccessfulLockAndAllowsOnlyTheBuffer(int secondsAfterSubmit, bool verified)
         {
-            var submittedAt = new DateTime(2026, 11, 25, 9, 0, 0, DateTimeKind.Local);
+            var submittedAt = DateTime.Now.AddSeconds(-1);
             var storage = new FakeDrive();
             var artifact = new ExamPracticeArtifact { CloudFileId = "doc", PermissionId = "doc-student" };
             storage.MissingFiles.Add(artifact.CloudFileId);
             await ExamPracticeService.LockDriveArtifactsAsync(storage, new[] { artifact });
 
             storage.MissingFiles.Remove(artifact.CloudFileId);
-            storage.ModifiedUtc = submittedAt.AddSeconds(5).ToUniversalTime();
-            DateTime cutoff = ExamPracticeRules.SubmissionCutoff(submittedAt, submittedAt.AddMinutes(10));
-            await ExamPracticeService.CaptureArtifactAsync(storage, artifact, cutoff);
+            await ExamPracticeService.LockDriveArtifactsAsync(storage, new[] { artifact });
+            var lockedAt = artifact.DriveLockedAt;
+            storage.ModifiedUtc = (verified ? submittedAt.AddSeconds(secondsAfterSubmit)
+                : lockedAt.Value.AddSeconds(secondsAfterSubmit)).ToUniversalTime();
+            await ExamPracticeService.CaptureArtifactAsync(storage, artifact, submittedAt, submittedAt.AddMinutes(10));
 
             Assert.That(storage.EditabilityChanges.Count, Is.EqualTo(2));
             Assert.That(artifact.CapturedAt, Is.Not.Null);
-            Assert.That(artifact.CaptureError, Does.Contain("sau giờ nộp"));
+            Assert.That(artifact.DriveLockedAt, Is.EqualTo(lockedAt).And.Not.Null);
+            if (verified)
+                Assert.That(artifact.CaptureError, Is.Null);
+            else
+                Assert.That(artifact.CaptureError, Does.Contain("sau giờ nộp"));
+        }
+
+        [TestCase(false, 2, true)]
+        [TestCase(true, 31, true)]
+        [TestCase(false, 31, false)]
+        [TestCase(true, 34, false)]
+        public async Task ExamRecheck_ClearsLegacyGradingBlockOnlyWithinTheFixedCutoff(bool hasCapture, int seconds, bool verified)
+        {
+            var submittedAt = new DateTime(2026, 11, 25, 9, 0, 0, DateTimeKind.Local);
+            var storage = new FakeDrive { ModifiedUtc = submittedAt.AddSeconds(seconds).ToUniversalTime() };
+            var artifact = new ExamPracticeArtifact
+            {
+                AppType = WorkspaceAppType.GoogleDocs, CloudFileId = "doc", PermissionId = StudentPractice.PrivatePermissionPrefix + "student",
+                CaptureError = "Tệp bị sửa sau giờ nộp.", CapturedAt = hasCapture ? submittedAt.AddSeconds(3) : (DateTime?)null
+            };
+            var summarize = ExamWorkflowService.ArtifactSummary.Compile();
+            Assert.That(summarize(artifact).BlocksGrading, Is.True);
+
+            for (int retry = 0; retry < 2; retry++)
+            {
+                Assert.That(await ExamPracticeService.RecheckDriveArtifactAsync(storage, artifact,
+                    submittedAt, submittedAt.AddMinutes(10)), Is.EqualTo(verified));
+                Assert.That(summarize(artifact).BlocksGrading, Is.EqualTo(!verified));
+                Assert.That(artifact.DriveVerificationCutoff, Is.EqualTo(submittedAt.AddSeconds(hasCapture ? 33 : 30)));
+            }
         }
 
         [TestCase(0, true)]

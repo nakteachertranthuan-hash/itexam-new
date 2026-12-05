@@ -29,6 +29,7 @@ namespace itexam_v2.Services.Exams
             bool revalidatePractice = true);
         Task<model_Result<ExamPracticeArtifactFile>> GetPracticeArtifactAsync(int attemptId, int questionId, UserSessionModel currentUser);
         Task<model_Result<decimal>> GradePracticeAnswerAsync(PracticeGradeInputModel input, UserSessionModel currentUser);
+        Task<model_Result<bool>> RecheckPracticeAsync(int attemptId, int questionId, UserSessionModel currentUser);
         Task<model_Result<decimal>> GradeAttemptAsync(ExamAttemptGradeInputModel input, UserSessionModel currentUser);
         Task<int> FinalizeExpiredAttemptsAsync(UserSessionModel currentUser);
         Task<int> FinalizeExpiredAttemptsForExamAsync(int examId, UserSessionModel currentUser);
@@ -604,18 +605,19 @@ namespace itexam_v2.Services.Exams
             if (attempt == null)
                 return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy kết quả đã nộp hoặc bạn không có quyền xem.");
             var artifacts = await ArtifactSummaries(attempt.Id).ToListAsync();
-            DateTime cutoff = ExamPracticeRules.SubmissionCutoff(attempt.SubmitTime, attempt.ExpiresAt);
             foreach (var artifact in artifacts)
-                await CheckArtifactVerificationAsync(artifact, cutoff, revalidatePractice);
+                await CheckArtifactVerificationAsync(artifact, attempt, revalidatePractice);
             return model_Result<ExamAttemptResultViewModel>.Success(BuildAttemptResult(attempt, currentUser, artifacts));
         }
 
-        private async Task CheckArtifactVerificationAsync(ExamPracticeArtifactSummary artifact, DateTime cutoff,
+        private async Task CheckArtifactVerificationAsync(ExamPracticeArtifactSummary artifact, ExamAttempt attempt,
             bool revalidateOriginal = true)
         {
             if (artifact == null)
                 return;
 
+            DateTime cutoff = ExamPracticeRules.VerificationCutoff(attempt.SubmitTime, attempt.ExpiresAt,
+                artifact.DriveLockedAt, artifact.DriveVerificationCutoff);
             artifact.SubmissionCutoff = cutoff;
             if (revalidateOriginal && _practiceService != null)
                 await _practiceService.RevalidateCapturedOriginalAsync(artifact, cutoff);
@@ -702,6 +704,41 @@ namespace itexam_v2.Services.Exams
                 : model_Result<ExamPracticeArtifactFile>.Success(new ExamPracticeArtifactFile { Content = file.Content, ContentType = file.ContentType });
         }
 
+        public async Task<model_Result<bool>> RecheckPracticeAsync(int attemptId, int questionId, UserSessionModel currentUser)
+        {
+            if (!CanGradePractice(currentUser) || _practiceService == null)
+                return model_Result<bool>.Fail("Chỉ giáo viên phụ trách lớp và môn của bài thi mới được xác minh lại.");
+
+            var scoped = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking().Where(a => a.Id == attemptId), currentUser);
+            using (var transaction = _db.Database.BeginTransaction())
+            {
+                await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", attemptId)
+                    .ToListAsync();
+                var attempt = await scoped.Where(a => CanReviewStatuses.Contains(a.Status))
+                    .Select(a => new { a.SubmitTime, a.ExpiresAt, a.Exam.SchoolId, a.StudentId })
+                    .FirstOrDefaultAsync();
+                if (attempt == null)
+                    return model_Result<bool>.Fail("Không tìm thấy lượt thi đã nộp hoặc bạn không có quyền xác minh.");
+
+                var artifact = await _db.ExamPracticeArtifacts.FirstOrDefaultAsync(a => a.AttemptId == attemptId &&
+                    a.QuestionId == questionId && a.SchoolId == attempt.SchoolId && a.StudentId == attempt.StudentId &&
+                    a.AppType != WorkspaceAppType.DrawIO && a.CloudFileId != null &&
+                    a.PermissionId.StartsWith(StudentPractice.PrivatePermissionPrefix));
+                if (artifact == null || (!artifact.CapturedAt.HasValue && string.IsNullOrWhiteSpace(artifact.CaptureError)))
+                    return model_Result<bool>.Fail("Không tìm thấy tệp Google Drive cần xác minh lại.");
+
+                var summary = SummarizeArtifact(artifact);
+                await CheckArtifactVerificationAsync(summary, new ExamAttempt { SubmitTime = attempt.SubmitTime, ExpiresAt = attempt.ExpiresAt });
+                if (!summary.BlocksGrading)
+                    return model_Result<bool>.Success(true);
+
+                bool verified = await _practiceService.RecheckDriveArtifactAsync(artifact, attempt.SubmitTime, attempt.ExpiresAt);
+                await _db.SaveChangesAsync();
+                transaction.Commit();
+                return verified ? model_Result<bool>.Success(true) : model_Result<bool>.Fail(artifact.CaptureError);
+            }
+        }
+
         public async Task<model_Result<decimal>> GradePracticeAnswerAsync(PracticeGradeInputModel input, UserSessionModel currentUser)
         {
             if (input == null || !CanGradePractice(currentUser))
@@ -723,7 +760,7 @@ namespace itexam_v2.Services.Exams
                 var answer = attempt.Answers.FirstOrDefault(a => a.QuestionId == input.QuestionId);
                 var artifact = await ArtifactSummaries(attempt.Id)
                     .FirstOrDefaultAsync(a => a.QuestionId == input.QuestionId);
-                await CheckArtifactVerificationAsync(artifact, ExamPracticeRules.SubmissionCutoff(attempt.SubmitTime, attempt.ExpiresAt));
+                await CheckArtifactVerificationAsync(artifact, attempt);
                 string gradeError = ExamPracticeRules.ValidatePracticeGrade(answer, artifact, input.Score);
                 if (gradeError != null)
                     return model_Result<decimal>.Fail(gradeError);
@@ -972,8 +1009,12 @@ namespace itexam_v2.Services.Exams
                 HasContent = a.Content != null || a.DrawingFileId != null,
                 ContentType = a.ContentType,
                 CapturedAt = a.CapturedAt,
+                DriveLockedAt = a.DriveLockedAt,
+                DriveVerificationCutoff = a.DriveVerificationCutoff,
                 CaptureError = a.CaptureError
             };
+
+        private static readonly Func<ExamPracticeArtifact, ExamPracticeArtifactSummary> SummarizeArtifact = ArtifactSummary.Compile();
 
         /// <summary>
         /// Chỉ chốt hộ khi đã qua cả thời gian ân hạn mạng, để bài nộp đúng giờ còn đang gửi không bị bỏ đáp án.

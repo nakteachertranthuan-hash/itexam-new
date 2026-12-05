@@ -216,6 +216,8 @@ namespace itexam_v2.Models.Entities
         public string CloudFileId { get; set; }
         public string PermissionId { get; set; }
         public string EditUrl { get; set; }
+        public DateTime? DriveLockedAt { get; set; }
+        public DateTime? DriveVerificationCutoff { get; set; }
 
         public byte[] Content { get; set; }
         public string ContentType { get; set; }
