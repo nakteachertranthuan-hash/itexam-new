@@ -28,6 +28,17 @@
             {
                 <p><strong>Xác minh bằng OTP qua email</strong> không khả dụng vì tài khoản chưa liên kết email Google đã xác minh.</p>
             }
+            @if (Model.CanUseSecretCode)
+            {
+                <form id="transfer-secret-form" class="mb-3" hidden="@Model.CanSendCode">
+                    <p class="mb-2">Không gửi được email OTP? Tài khoản quản trị viên và giáo viên có thể nhập mã bí mật.</p>
+                    <label for="transfer-secret" class="form-label">Mã bí mật</label>
+                    <div class="d-flex gap-2">
+                        <input class="form-control w-auto" id="transfer-secret" type="password" autocomplete="off" maxlength="128" required>
+                        <button class="btn btn-primary" type="submit">Xác nhận mã bí mật</button>
+                    </div>
+                </form>
+            }
             @if (Model.CanAskTeacher)
             {
                 <div>
@@ -58,6 +69,7 @@
         const codeForm = document.getElementById('transfer-code-form');
         const askTeacher = document.getElementById('transfer-ask-teacher');
         const teacherStatus = document.getElementById('transfer-teacher-status');
+        const secretForm = document.getElementById('transfer-secret-form');
         const clock = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
         let stopped = false;
         let verifyingOtp = false;
@@ -138,6 +150,7 @@
                     if (stopped) return;
                     if (!result.IsSuccess) {
                         showOtpStatus(result.Message || fallback, 'danger');
+                        if (secretForm) secretForm.hidden = false;
                         return;
                     }
                     showOtpStatus(result.Message, 'success');
@@ -146,6 +159,7 @@
                     document.getElementById('transfer-code').focus();
                 }).catch(function () {
                     if (!stopped) showOtpStatus(fallback, 'danger');
+                    if (secretForm) secretForm.hidden = false;
                 }).finally(function () {
                     sendButton.disabled = false;
                     sendButton.textContent = buttonLabel;
@@ -166,6 +180,29 @@
                     }).catch(function () {
                         statusText.textContent = 'Không thể hoàn tất xác minh. Vui lòng thử lại.';
                     }).finally(function () {
+                        verifyingOtp = false;
+                        button.disabled = false;
+                    });
+            });
+        }
+        if (secretForm) {
+            secretForm.addEventListener('submit', function (event) {
+                event.preventDefault();
+                if (verifyingOtp) return;
+                verifyingOtp = true;
+                const button = secretForm.querySelector('button');
+                const input = document.getElementById('transfer-secret');
+                button.disabled = true;
+                post('@Url.Action("VerifyLoginTransferSecretCode")', { code: input.value })
+                    .then(function (result) {
+                        if (result.IsSuccess) {
+                            stopped = true;
+                            window.location.replace(result.Data.redirectUrl);
+                        } else statusText.textContent = result.Message;
+                    }).catch(function () {
+                        statusText.textContent = 'Không thể hoàn tất xác minh. Vui lòng thử lại.';
+                    }).finally(function () {
+                        input.value = '';
                         verifyingOtp = false;
                         button.disabled = false;
                     });

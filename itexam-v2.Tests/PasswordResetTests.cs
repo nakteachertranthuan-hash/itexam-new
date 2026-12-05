@@ -503,5 +503,40 @@ namespace itexam_v2.Tests
             Assert.That(typeof(ResetPasswordViewModel).GetProperty("ConfirmPassword").GetCustomAttribute<AllowHtmlAttribute>(), Is.Not.Null);
             Assert.That(typeof(LoginViewModel).GetProperty("Password").GetCustomAttribute<AllowHtmlAttribute>(), Is.Not.Null);
         }
+        private const string TestSecretCodeHash = "pbkdf2-sha256$100000$AAECAwQFBgcICQoLDA0ODw==$k6r+BFPbtmE36snWT4rcm6y2KmQ7CRiWbKgkb9EC7ys=";
+
+        [Test]
+        public void LoginTransferSecretCode_MatchesOnlyTheHashedCode()
+        {
+            Assert.That(LoginDeviceGuardService.SecretCodeMatches(TestSecretCodeHash, "test-code"), Is.True);
+            Assert.That(LoginDeviceGuardService.SecretCodeMatches(TestSecretCodeHash, "test-codE"), Is.False);
+            Assert.That(LoginDeviceGuardService.SecretCodeMatches(TestSecretCodeHash, ""), Is.False);
+            Assert.That(LoginDeviceGuardService.SecretCodeMatches(TestSecretCodeHash, null), Is.False);
+            Assert.That(LoginDeviceGuardService.SecretCodeMatches("test-code", "test-code"), Is.False);
+            Assert.That(LoginDeviceGuardService.SecretCodeMatches(null, "test-code"), Is.False);
+        }
+
+        [Test]
+        public void LoginTransferSecretCode_OnlyAdminsAndTeachersWithAValidHash()
+        {
+            Assert.That(LoginDeviceGuardService.CanUseSecretCode(UserRole.Admin, TestSecretCodeHash), Is.True);
+            Assert.That(LoginDeviceGuardService.CanUseSecretCode(UserRole.Teacher, TestSecretCodeHash), Is.True);
+            Assert.That(LoginDeviceGuardService.CanUseSecretCode(UserRole.Student, TestSecretCodeHash), Is.False);
+            Assert.That(LoginDeviceGuardService.CanUseSecretCode(UserRole.Admin, null), Is.False);
+            Assert.That(LoginDeviceGuardService.CanUseSecretCode(UserRole.Admin, "pbkdf2-sha256$1000$AAAAAAAAAAAAAAAAAAAAAA==$AAAA"), Is.False);
+        }
+
+        [Test]
+        public void LoginTransferSecretCode_RequiresEmailOtpToBeUnavailable()
+        {
+            var request = new LoginTransferRequest();
+            Assert.That(LoginDeviceGuardService.EmailCodeUnavailable(request, hasVerifiedEmail: false), Is.True);
+            Assert.That(LoginDeviceGuardService.EmailCodeUnavailable(request, hasVerifiedEmail: true), Is.False);
+            request.CodeSentAt = DateTime.UtcNow;
+            request.CodeHash = "pending-otp";
+            Assert.That(LoginDeviceGuardService.EmailCodeUnavailable(request, hasVerifiedEmail: true), Is.False);
+            request.CodeHash = null;
+            Assert.That(LoginDeviceGuardService.EmailCodeUnavailable(request, hasVerifiedEmail: true), Is.True);
+        }
     }
 }

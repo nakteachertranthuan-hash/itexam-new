@@ -43,3 +43,22 @@ Dịch vụ gửi email (`GoogleWorkspaceEmailService`) tìm khóa theo thứ t�
 - Kiểm tra `GoogleSenderEmail` trong `AppSettings.config` là địa chỉ hộp thư Workspace được ủy quyền gửi.
 - Thu thập log `System.Diagnostics.Trace` mức Error từ application pool (cần trace listener trên hosting), rồi nhấn nút gửi OTP trên trang chuyển thiết bị. Tìm dòng `Device transfer OTP failed` với giai đoạn `Render`, `CredentialKeyLoad`, `TokenDelegation` hoặc `GmailApi`. Log chỉ có địa chỉ nhận đã che, lý do kỹ thuật đã lọc và loại ngoại lệ.
 - Với lỗi `CredentialKeyLoad`, kiểm tra đường dẫn và quyền đọc khóa của application pool. Khởi động lại pool sau khi sửa lỗi tải khóa vì thông tin xác thực được tải theo yêu cầu và lưu trong tiến trình.
+
+## Mã bí mật khi không gửi được OTP (chỉ quản trị viên và giáo viên)
+
+Khi không gửi được email OTP trên trang chuyển thiết bị (hoặc tài khoản chưa liên kết email Google), tài khoản quản trị viên và giáo viên có thêm ô nhập mã bí mật. Học sinh không có lựa chọn này.
+
+- Chỉ lưu **mã băm** trong `AppSettings.config` trên máy chủ, không bao giờ lưu mã gốc trong git:
+  `<add key="LoginTransfer:SecretCodeHash" value="pbkdf2-sha256$<số vòng>$<salt base64>$<hash base64>" />`
+- Thiếu hoặc sai định dạng (số vòng < 100000, salt < 16 byte, hash < 32 byte) thì ô nhập không hiện và mọi lần nhập đều bị từ chối.
+- Nhập sai được tính chung giới hạn với OTP theo tài khoản; mỗi lần dùng mã đúng/sai đều ghi `System.Diagnostics.Trace` (mã người dùng, IP, không ghi mã).
+- Tạo mã băm bằng PowerShell (thay mã bí mật khi được hỏi):
+
+```powershell
+$code = Read-Host "Mã bí mật"; $iter = 210000
+$salt = New-Object byte[] 16; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($salt)
+$kdf = New-Object Security.Cryptography.Rfc2898DeriveBytes($code, $salt, $iter, [Security.Cryptography.HashAlgorithmName]::SHA256)
+"pbkdf2-sha256`$$iter`$$([Convert]::ToBase64String($salt))`$$([Convert]::ToBase64String($kdf.GetBytes(32)))"
+```
+
+- Đổi mã: tạo mã băm mới và thay giá trị trên máy chủ. Tắt tính năng: xóa khóa này.

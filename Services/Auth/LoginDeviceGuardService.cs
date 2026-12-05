@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Configuration;
 using System.Data.Entity;
 using System.Diagnostics;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using System.Web.Configuration;
 using itexam_v2.Common.Enums;
@@ -38,6 +40,7 @@ namespace itexam_v2.Services.Auth
         public bool CanAskTeacher { get; set; }
         public DateTime? TeacherHelpRequestedAt { get; set; }
         public bool TeacherHelpDeclined { get; set; }
+        public bool CanUseSecretCode { get; set; }
     }
 
     public sealed class TeacherLoginHelpNotice : LoginTransferNotice
@@ -59,6 +62,8 @@ namespace itexam_v2.Services.Auth
         private const string ClosedMessage = "Yêu cầu chuyển thiết bị không còn hiệu lực. Vui lòng đăng nhập lại để tạo yêu cầu mới.";
         private const string CodeUnavailable = "Không thể xác minh qua email Google cho yêu cầu này.";
         private const int TransferMinutes = 10;
+        public const string SecretCodeHashAppSetting = "LoginTransfer:SecretCodeHash";
+        private const string SecretCodeUnavailable = "Không thể xác minh bằng mã bí mật cho yêu cầu này.";
         internal static readonly TimeSpan IdleTimeout =
             (WebConfigurationManager.GetSection("system.web/sessionState") as SessionStateSection)?.Timeout
             ?? TimeSpan.FromMinutes(20);
@@ -408,6 +413,7 @@ namespace itexam_v2.Services.Auth
             state.CanSendCode = email != null;
             state.MaskedEmail = MaskEmail(email);
             state.CanAskTeacher = (await GetAssignedTeacherIdsAsync(request.User)).Length > 0;
+            state.CanUseSecretCode = CanUseSecretCode(request.User.Role, ConfiguredSecretCodeHash);
             return state;
         }
 
@@ -540,6 +546,79 @@ namespace itexam_v2.Services.Auth
                 default:
                     return model_Result<bool>.Fail("Không thể gửi email chứa mã OTP. Vui lòng thử lại sau hoặc liên hệ quản trị viên trường.");
             }
+        }
+
+        private static string ConfiguredSecretCodeHash => ConfigurationManager.AppSettings[SecretCodeHashAppSetting];
+
+        internal static bool CanUseSecretCode(UserRole role, string storedHash) =>
+            (role == UserRole.Admin || role == UserRole.Teacher) && TryParseSecretCodeHash(storedHash, out _, out _, out _);
+
+        // Format: pbkdf2-sha256$<iterations>$<base64 salt>$<base64 hash>
+        internal static bool TryParseSecretCodeHash(string stored, out int iterations, out byte[] salt, out byte[] hash)
+        {
+            iterations = 0;
+            salt = hash = null;
+            var parts = stored?.Trim().Split('$');
+            if (parts == null || parts.Length != 4 || parts[0] != "pbkdf2-sha256" ||
+                !int.TryParse(parts[1], out iterations) || iterations < 100000) return false;
+            try
+            {
+                salt = Convert.FromBase64String(parts[2]);
+                hash = Convert.FromBase64String(parts[3]);
+            }
+            catch (FormatException)
+            {
+                return false;
+            }
+            return salt.Length >= 16 && hash.Length >= 32;
+        }
+
+        internal static bool SecretCodeMatches(string storedHash, string input)
+        {
+            if (string.IsNullOrEmpty(input) || input.Length > 128 ||
+                !TryParseSecretCodeHash(storedHash, out int iterations, out byte[] salt, out byte[] expected)) return false;
+            byte[] actual;
+            using (var kdf = new Rfc2898DeriveBytes(input, salt, iterations, HashAlgorithmName.SHA256))
+                actual = kdf.GetBytes(expected.Length);
+            int diff = 0;
+            for (int i = 0; i < expected.Length; i++) diff |= expected[i] ^ actual[i];
+            return diff == 0;
+        }
+
+        // Fallback for staff while OTP email cannot be delivered: only when no verified email exists
+        // or this request's OTP send already failed.
+        internal static bool EmailCodeUnavailable(LoginTransferRequest request, bool hasVerifiedEmail) =>
+            !hasVerifiedEmail || (request.CodeSentAt.HasValue && request.CodeHash == null);
+
+        public async Task<model_Result<bool>> VerifySecretCodeAsync(string token, string code, string ipAddress)
+        {
+            return await WithBrowserRequestAsync(token, async (request, user) =>
+            {
+                var now = DateTime.UtcNow;
+                if (!IsCurrent(request, user, now, LoginTransferStatus.Pending)) return model_Result<bool>.Fail(ClosedMessage);
+                var storedHash = ConfiguredSecretCodeHash;
+                if (!CanUseSecretCode(user.Role, storedHash)) return model_Result<bool>.Fail(SecretCodeUnavailable);
+                if (!EmailCodeUnavailable(request, await VerifiedEmailAsync(user.Id) != null))
+                    return model_Result<bool>.Fail("Chỉ dùng mã bí mật khi không gửi được email OTP.");
+                var cutoff = now.AddMinutes(-PasswordResetRules.CodeExpiryMinutes);
+                int failures = await _db.LoginTransferRequests
+                    .Where(r => r.UserId == user.Id && (r.CreatedAt > cutoff || r.CodeSentAt > cutoff))
+                    .SumAsync(r => (int?)r.CodeFailedAttempts) ?? 0;
+                if (failures >= PasswordResetRules.MaxFailedAttempts)
+                    return model_Result<bool>.Fail("Bạn đã nhập sai mã quá số lần quy định. Vui lòng thử lại sau.");
+                if (!SecretCodeMatches(storedHash, code?.Trim()))
+                {
+                    request.CodeFailedAttempts++;
+                    Trace.TraceWarning("Device transfer secret code rejected: userId={0}; ip={1}", user.Id, Limit(ipAddress, 64));
+                    return model_Result<bool>.Fail(failures + 1 >= PasswordResetRules.MaxFailedAttempts
+                        ? "Bạn đã nhập sai mã quá số lần quy định. Vui lòng thử lại sau."
+                        : "Mã bí mật không đúng.");
+                }
+                if (!TryDecide(request, user, now, true, user.Id)) return model_Result<bool>.Fail(ClosedMessage);
+                Trace.TraceInformation("Device transfer approved by secret code: userId={0}; role={1}; ip={2}",
+                    user.Id, user.Role, Limit(ipAddress, 64));
+                return model_Result<bool>.Success(true);
+            });
         }
 
         internal async Task<model_Result<bool>> VerifyCodeAsync(LoginTransferRequest request, AppUser user,
