@@ -150,22 +150,11 @@
     pointer-events: none;
 }
 
-.matching-line,
-.matching-line-hit {
+.matching-line {
     fill: none;
     stroke-linecap: round;
-}
-
-.matching-line {
     stroke: var(--matching-color);
     stroke-width: 2.5;
-}
-
-.matching-line-hit {
-    stroke: transparent;
-    stroke-width: 14;
-    pointer-events: stroke;
-    cursor: pointer;
 }
 
 .matching-line-active .matching-line {
