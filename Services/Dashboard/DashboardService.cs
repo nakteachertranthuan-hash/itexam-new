@@ -753,6 +753,7 @@ namespace itexam_v2.Services.Dashboard
                     (ans.Question.QuestionType == itexam_v2.Common.Enums.QuestionType.CloudPractice ||
                      ans.QuestionTypeAtStart == itexam_v2.Common.Enums.QuestionType.CloudPractice));
 
+            var practiceAnswers = ExamPracticeRules.PracticeAnswers(_db.ExamAttemptAnswers);
             var attempts = await _db.ExamAttempts
                 .AsNoTracking()
                 .Where(a => a.ExamId == examId &&
@@ -765,7 +766,8 @@ namespace itexam_v2.Services.Dashboard
                     a.AttemptNumber,
                     a.TotalScore,
                     a.Status,
-                    a.SubmitTime
+                    a.SubmitTime,
+                    HasPracticeQuestions = practiceAnswers.Any(ans => ans.AttemptId == a.Id)
                 })
                 .ToListAsync();
 
@@ -813,6 +815,8 @@ namespace itexam_v2.Services.Dashboard
                         AttemptId = hidePracticeScores ? (int?)null : latestCompleted.Id,
                         AttemptNumber = latestCompleted.AttemptNumber,
                         TotalScore = hidePracticeScores ? (decimal?)null : latestCompleted.TotalScore,
+                        HasPracticeQuestions = currentUser.IsTeacher && ExamWorkflowService.CanReviewAttempt(latestCompleted.Status) &&
+                            latestCompleted.HasPracticeQuestions,
                         IsCurrentlyRetaking = hasDoingAttempt,
                         SubmitTimeText = latestCompleted.SubmitTime.HasValue
                             ? latestCompleted.SubmitTime.Value.ToString("dd/MM/yyyy HH:mm")

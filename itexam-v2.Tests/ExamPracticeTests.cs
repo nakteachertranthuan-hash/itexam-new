@@ -255,7 +255,7 @@ namespace ItExam.Tests
                     new UserSessionModel { Role = role, SchoolId = schoolId });
                 Assert.That(result.IsSuccess, Is.False);
                 Assert.That(result.Message, Does.Contain("Chỉ giáo viên"));
-                var details = await service.GetAttemptGradeDetailsAsync(0, new UserSessionModel { Role = role, SchoolId = schoolId });
+                var details = await service.GetAttemptPracticeGradeDetailsAsync(0, new UserSessionModel { Role = role, SchoolId = schoolId });
                 Assert.That(details.IsSuccess, Is.False);
                 Assert.That(details.Message, Is.EqualTo(result.Message));
             }
@@ -358,9 +358,9 @@ namespace ItExam.Tests
         }
 
         [Test]
-        public void AttemptGradeDetailsRequiresVerifiedTeacher()
+        public void AttemptPracticeGradeDetailsRequiresVerifiedTeacher()
         {
-            var method = typeof(itexam_v2.Controllers.ExamController).GetMethod("AttemptGradeDetails");
+            var method = typeof(itexam_v2.Controllers.ExamController).GetMethod("AttemptPracticeGradeDetails");
             var auth = method.GetCustomAttributes(typeof(itexam_v2.Filters.CustomAuthAttribute), false)
                 .Cast<itexam_v2.Filters.CustomAuthAttribute>().Single();
             var roles = (UserRole[])typeof(itexam_v2.Filters.CustomAuthAttribute)
@@ -372,7 +372,7 @@ namespace ItExam.Tests
         }
 
         [Test]
-        public void AttemptGradeDetailsUseTheSameAvailabilityRulesAsSaving()
+        public void WholeAttemptGradeStillRequiresKnownMaxAndNoPendingPractice()
         {
             var attempt = MixedAttempt();
             attempt.Status = ExamAttemptStatus.Submitted;
@@ -389,6 +389,66 @@ namespace ItExam.Tests
             Assert.That(ExamWorkflowService.ApplyAttemptGrade(attempt, 6.5m, null, 42, now), Is.EqualTo(unknownMax));
             Assert.That(ExamWorkflowService.AttemptGradeBlockReason(false, 10m), Is.Null);
             Assert.That(ExamWorkflowService.CapAttemptGradeMax(1050m), Is.EqualTo(999.99m));
+        }
+
+        [Test]
+        public void ExamRosterPracticeDetectionUsesTheAttemptQuestionsNotTheCurrentExamPool()
+        {
+            var practice = new Question { QuestionType = QuestionType.CloudPractice };
+            var objective = new Question { QuestionType = QuestionType.SingleChoice };
+            var answers = new[]
+            {
+                new ExamAttemptAnswer { AttemptId = 0, QuestionTypeAtStart = QuestionType.CloudPractice, Question = objective },
+                new ExamAttemptAnswer { AttemptId = 1, QuestionTypeAtStart = QuestionType.SingleChoice, Question = practice },
+                new ExamAttemptAnswer { AttemptId = 2, Question = practice },
+                new ExamAttemptAnswer { AttemptId = 3, Question = objective },
+                new ExamAttemptAnswer { AttemptId = 4, RequiresManualGrading = true }
+            };
+            var practiceAttemptIds = ExamPracticeRules.PracticeAnswers(answers.AsQueryable()).Select(a => a.AttemptId);
+            Assert.That(practiceAttemptIds, Is.EquivalentTo(new[] { 0, 2, 4 }));
+        }
+
+        [Test]
+        public void PracticeGradePopupShowsOnlyPracticeQuestionsAndSharesSaveRestrictions()
+        {
+            var unverified = new ExamPracticeArtifactSummary
+            {
+                AppType = WorkspaceAppType.GoogleDocs,
+                HasDriveFile = true,
+                HasPrivateDriveFile = true
+            };
+            var verified = new ExamPracticeArtifactSummary
+            {
+                AppType = WorkspaceAppType.GoogleSlides,
+                HasDriveFile = true,
+                HasPrivateDriveFile = true,
+                DriveVerifiedAtUtc = DateTime.UtcNow
+            };
+            var answer = new ExamAttemptAnswer { RequiresManualGrading = true, MaxScoreAtStart = 2m };
+            var questions = ExamWorkflowService.BuildPracticeGradeQuestions(new[]
+            {
+                new ExamQuestionReviewViewModel { QuestionId = 3, QuestionType = QuestionType.SingleChoice },
+                new ExamQuestionReviewViewModel { QuestionId = 0, DisplayOrder = 2, QuestionType = QuestionType.CloudPractice,
+                    RequiresManualGrading = true, ContentHtml = "<p>Làm &amp; nộp</p>", Artifact = unverified, MaxScore = 2m },
+                new ExamQuestionReviewViewModel { QuestionId = 1, DisplayOrder = 3, QuestionType = QuestionType.CloudPractice,
+                    RequiresManualGrading = true, Artifact = verified, MaxScore = 2m, IsManuallyGraded = true,
+                    EarnedScore = 0m, TeacherFeedback = "Nhận xét" },
+                new ExamQuestionReviewViewModel { QuestionId = 2, DisplayOrder = 4, QuestionType = QuestionType.CloudPractice,
+                    RequiresManualGrading = true, Artifact = new ExamPracticeArtifactSummary
+                    { AppType = WorkspaceAppType.DrawIO, HasContent = true } }
+            });
+            Assert.That(questions.Select(q => q.QuestionId), Is.EqualTo(new[] { 0, 1, 2 }));
+            Assert.That(questions[0].Title, Is.EqualTo("Làm & nộp"));
+            Assert.That(questions[0].DisplayOrder, Is.EqualTo(2));
+            Assert.That(questions[0].Score, Is.Null);
+            Assert.That(questions[0].HasVerifiedOriginal, Is.False);
+            Assert.That(questions[0].BlockReason, Is.EqualTo(ExamPracticeRules.ValidatePracticeGrade(answer, unverified, 1m)));
+            Assert.That(questions[1].Score, Is.EqualTo(0m));
+            Assert.That(questions[1].TeacherFeedback, Is.EqualTo("Nhận xét"));
+            Assert.That(questions[1].HasVerifiedOriginal, Is.True);
+            Assert.That(questions[1].BlockReason, Is.Null);
+            Assert.That(questions[2].HasDrawing, Is.True);
+            Assert.That(questions[2].BlockReason, Does.Contain("điểm tối đa"));
         }
 
         private static ExamAttempt ScopedAttempt(int id, int examSchool, int studentSchool, int subject, int? classId)

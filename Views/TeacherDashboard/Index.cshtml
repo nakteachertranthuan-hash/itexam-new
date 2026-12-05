@@ -451,6 +451,7 @@
                     </div>
 
                     <div id="modal-grade-message" class="alert alert-warning d-none" role="status"></div>
+                    <div id="modal-exam-practice-questions" class="d-none"></div>
                     <div id="modal-grade-fields">
                         <div class="mb-3">
                             <label id="modal-grade-score-label" for="modal-grade-score-input" class="form-label small fw-bold"></label>
@@ -997,16 +998,18 @@
                         .attr('href', detailHref)
                         .attr('target', '_blank')
                         .text('Chi tiết');
-                    $tdAction.append(createGradeButton()
-                        .addClass('me-1')
-                        .on('click', function () {
-                            openQuickGrade({
-                                isExam: true,
-                                id: item.AttemptId,
-                                student: item,
-                                title: $('#exam-filter-exam option:selected').text().trim()
-                            });
-                        }));
+                    if (item.HasPracticeQuestions) {
+                        $tdAction.append(createGradeButton()
+                            .addClass('me-1')
+                            .on('click', function () {
+                                openQuickGrade({
+                                    isExam: true,
+                                    id: item.AttemptId,
+                                    student: item,
+                                    title: $('#exam-filter-exam option:selected').text().trim()
+                                });
+                            }));
+                    }
                     (item.PdfLinks || []).forEach(function (link) {
                         const fileLabel = item.PdfLinks.length === 1 ? 'tệp gốc' : 'câu ' + link.DisplayOrder;
                         const pdfLabel = item.PdfLinks.length === 1 ? 'PDF' : 'PDF câu ' + link.DisplayOrder;
@@ -1334,49 +1337,119 @@
                 .text('Chấm điểm');
         }
 
-        function setQuickGradeFields(target, details, message) {
-            if (quickGradeTarget !== target) return;
-
-            const enabled = details && !message;
+        function setQuickGradeMessage(message) {
             $('#modal-grade-message').toggleClass('d-none', !message).text(message || '');
-            $('#modal-grade-fields').toggleClass('d-none', !enabled);
-            $('#btn-submit-modal-grade').prop('disabled', !enabled);
-            if (!enabled) return;
+        }
 
-            const max = details.MaxScore;
-            $('#modal-grade-score-label').text('Điểm số (0 – ' + max +
-                (target.isExam ? ')' : ', để trống nếu chỉ nhận xét)'));
-            $('#modal-grade-max').text('/ ' + max);
-            $('#modal-grade-score-input')
-                .attr({ type: target.isExam ? 'text' : 'number', inputmode: 'decimal' })
-                .val(details.Score == null ? '' : details.Score);
-            $('#modal-grade-feedback-input').val(details.TeacherFeedback || '');
+        function renderExamPracticeGradeQuestions(target, questions) {
+            const $list = $('#modal-exam-practice-questions').empty();
+            questions.forEach(function (question) {
+                const $card = $('<div class="border rounded p-3 mb-3"></div>');
+                $card.append($('<h6 class="fw-bold mb-1"></h6>').text(
+                    'Câu ' + question.DisplayOrder + (question.Title ? ': ' + question.Title : '')));
+                const $status = $('<span class="badge mb-2"></span>');
+                function updateStatus(score) {
+                    $status.toggleClass('bg-secondary', score == null).toggleClass('bg-success', score != null)
+                        .text(score == null ? 'Chưa chấm' : 'Đã chấm: ' + score + ' / ' + (question.MaxScore ?? '—'));
+                }
+                updateStatus(question.Score);
+                $card.append($status);
+
+                if (question.HasVerifiedOriginal || question.HasDrawing) {
+                    const url = (question.HasVerifiedOriginal ? examOriginalPracticeBaseUrl : examPdfBaseUrl) +
+                        '?attemptId=' + encodeURIComponent(target.id) + '&questionId=' + encodeURIComponent(question.QuestionId);
+                    $card.append($('<a class="btn btn-sm btn-outline-primary ms-2 mb-2" target="_blank" rel="noopener"></a>')
+                        .attr('href', url).text(question.HasVerifiedOriginal ? 'Mở tệp gốc (Chỉ xem)' : 'Mở sơ đồ bài làm'));
+                }
+
+                if (question.BlockReason) {
+                    $card.append($('<p class="small text-warning-emphasis mb-0"></p>').text(question.BlockReason));
+                } else {
+                    const scoreId = 'quick-grade-score-' + question.DisplayOrder;
+                    const feedbackId = 'quick-grade-feedback-' + question.DisplayOrder;
+                    const $score = $('<input type="text" inputmode="decimal" class="form-control" required />')
+                        .attr('id', scoreId).val(question.Score ?? '');
+                    const $feedback = $('<textarea class="form-control" rows="2" maxlength="2000"></textarea>')
+                        .attr('id', feedbackId).val(question.TeacherFeedback || '');
+                    const $message = $('<p class="small mt-2 mb-0" role="status"></p>');
+                    const $button = $('<button type="submit" class="btn btn-sm btn-primary mt-2">Lưu điểm &amp; Nhận xét</button>');
+                    const $form = $('<form></form>').append(
+                        $('<label class="form-label small fw-bold"></label>').attr('for', scoreId).text('Điểm (tối đa ' + question.MaxScore + ')'),
+                        $score,
+                        $('<label class="form-label small fw-bold mt-2"></label>').attr('for', feedbackId).text('Lời nhận xét của Giáo viên'),
+                        $feedback, $button, $message);
+
+                    $form.on('submit', function (event) {
+                        event.preventDefault();
+                        if (target.saving || quickGradeTarget !== target) return;
+                        target.saving = true;
+                        const $buttons = $list.find('button[type="submit"]').prop('disabled', true);
+                        $message.removeClass('text-danger text-success').text('Đang lưu...');
+                        const score = $score.val();
+                        $.post('@Url.Action("GradePracticeAnswer", "Exam")', {
+                            __RequestVerificationToken: $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val(),
+                            attemptId: target.id,
+                            questionId: question.QuestionId,
+                            score: score,
+                            teacherFeedback: $feedback.val()
+                        }).done(function (res) {
+                            if (!res || !res.IsSuccess) {
+                                $message.addClass('text-danger').text((res && res.Message) || 'Không thể lưu điểm.');
+                                return;
+                            }
+                            updateStatus(Number(score.trim().replace(',', '.')));
+                            $message.addClass('text-success').text(res.Message);
+                            const item = currentExamRosterData.find(function (x) { return x.AttemptId === target.id; });
+                            if (item) {
+                                item.TotalScore = res.Data;
+                                lastExamUpdatedTime = new Date().toTimeString().split(' ')[0];
+                                renderClassExamRosterTable(currentExamRosterData);
+                            }
+                        }).fail(function () {
+                            $message.addClass('text-danger').text('Lỗi kết nối máy chủ khi lưu điểm.');
+                        }).always(function () {
+                            target.saving = false;
+                            $buttons.prop('disabled', false);
+                        });
+                    });
+                    $card.append($form);
+                }
+                $list.append($card);
+            });
         }
 
         function openQuickGrade(target) {
             if (!Number.isInteger(target.id) || target.id < 0 || !window.bootstrap) return;
             quickGradeTarget = target;
             const student = target.student;
-            $('#modal-grade-heading').text(target.isExam ? 'Chấm điểm Bài kiểm tra' : 'Chấm điểm Bài thực hành');
+            $('#modal-grade-heading').text(target.isExam ? 'Chấm điểm phần thực hành' : 'Chấm điểm Bài thực hành');
             $('#modal-grade-student-name').text(student.StudentName + ' (' + student.ClassName + ')');
             $('#modal-grade-item-title').text(target.title);
-            $('#btn-submit-modal-grade').text('Lưu điểm & Nhận xét');
+            $('#btn-submit-modal-grade').toggleClass('d-none', target.isExam).prop('disabled', false).text('Lưu điểm & Nhận xét');
+            $('#modal-grade-fields').toggleClass('d-none', target.isExam);
+            $('#modal-exam-practice-questions').toggleClass('d-none', !target.isExam).empty();
 
             if (target.isExam) {
-                setQuickGradeFields(target, null, 'Đang tải thông tin chấm điểm...');
-                $.getJSON('@Url.Action("AttemptGradeDetails", "Exam")', { attemptId: target.id })
+                setQuickGradeMessage('Đang tải các câu thực hành...');
+                $.getJSON('@Url.Action("AttemptPracticeGradeDetails", "Exam")', { attemptId: target.id })
                     .done(function (res) {
-                        if (res && res.IsSuccess && res.Data) {
-                            setQuickGradeFields(target, res.Data, res.Data.BlockReason);
+                        if (quickGradeTarget !== target) return;
+                        if (res && res.IsSuccess && Array.isArray(res.Data)) {
+                            setQuickGradeMessage(res.Data.length ? null : 'Lượt thi này không có câu thực hành.');
+                            renderExamPracticeGradeQuestions(target, res.Data);
                         } else {
-                            setQuickGradeFields(target, null, (res && res.Message) || 'Không thể tải thông tin chấm điểm.');
+                            setQuickGradeMessage((res && res.Message) || 'Không thể tải thông tin chấm điểm.');
                         }
                     })
                     .fail(function () {
-                        setQuickGradeFields(target, null, 'Lỗi kết nối máy chủ khi tải thông tin chấm điểm.');
+                        if (quickGradeTarget === target) setQuickGradeMessage('Lỗi kết nối máy chủ khi tải thông tin chấm điểm.');
                     });
             } else {
-                setQuickGradeFields(target, { Score: student.Score, MaxScore: 10, TeacherFeedback: student.TeacherFeedback });
+                setQuickGradeMessage(null);
+                $('#modal-grade-score-label').text('Điểm số (0 – 10, để trống nếu chỉ nhận xét)');
+                $('#modal-grade-max').text('/ 10');
+                $('#modal-grade-score-input').val(student.Score ?? '');
+                $('#modal-grade-feedback-input').val(student.TeacherFeedback || '');
             }
 
             bootstrap.Modal.getOrCreateInstance(document.getElementById('quickGradeModal')).show();
@@ -1387,19 +1460,19 @@
         $('#btn-submit-modal-grade').on('click', function () {
             const $btn = $(this);
             const target = quickGradeTarget;
-            if (!target || $btn.prop('disabled')) return;
+            if (!target || target.isExam || $btn.prop('disabled')) return;
 
             const data = {
                 __RequestVerificationToken: $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val(),
+                practiceId: target.id,
                 score: $('#modal-grade-score-input').val(),
                 teacherFeedback: $('#modal-grade-feedback-input').val()
             };
-            data[target.isExam ? 'attemptId' : 'practiceId'] = target.id;
 
             $btn.prop('disabled', true).text('Đang lưu...');
 
             $.ajax({
-                url: target.isExam ? '@Url.Action("GradeAttempt", "Exam")' : '@Url.Action("GradePractice", "Practice")',
+                url: '@Url.Action("GradePractice", "Practice")',
                 type: 'POST',
                 data: data
             })
@@ -1409,14 +1482,7 @@
                         bootstrap.Modal.getOrCreateInstance(document.getElementById('quickGradeModal')).hide();
                     }
 
-                    if (target.isExam) {
-                        const item = currentExamRosterData.find(function (x) { return x.AttemptId === target.id; });
-                        if (item) {
-                            item.TotalScore = res.Data;
-                            lastExamUpdatedTime = new Date().toTimeString().split(' ')[0];
-                            renderClassExamRosterTable(currentExamRosterData);
-                        }
-                    } else if (currentPracticeRosterData.some(function (x) { return x.PracticeId === target.id; })) {
+                    if (currentPracticeRosterData.some(function (x) { return x.PracticeId === target.id; })) {
                         loadClassPracticeRoster($('#practice-filter-class').val(), $('#practice-filter-topic').val());
                     }
 
