@@ -30,6 +30,7 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<decimal>> GradePracticeAnswerAsync(PracticeGradeInputModel input, UserSessionModel currentUser);
         Task<model_Result<bool>> RecheckPracticeAsync(int attemptId, int questionId, UserSessionModel currentUser);
         Task<model_Result<decimal>> GradeAttemptAsync(ExamAttemptGradeInputModel input, UserSessionModel currentUser);
+        Task<model_Result<int>> VoidAttemptAsync(VoidExamAttemptInputModel input, UserSessionModel currentUser);
         Task<model_Result<List<ExamPracticeGradeQuestionViewModel>>> GetAttemptPracticeGradeDetailsAsync(int? attemptId, UserSessionModel currentUser);
         Task<int> FinalizeExpiredAttemptsAsync(UserSessionModel currentUser);
         Task<int> FinalizeExpiredAttemptsForExamAsync(int examId, UserSessionModel currentUser);
@@ -92,12 +93,12 @@ namespace itexam_v2.Services.Exams
                     e.QuestionMatrixJson,
                     ActiveTypes = e.ExamQuestions.Where(eq => e.QuestionMatrixJson != null && eq.Question.IsActive)
                         .Select(eq => eq.Question.QuestionType),
-                    UsedAttempts = e.ExamAttempts.Count(a => a.StudentId == studentId && a.Status != ExamAttemptStatus.Doing),
+                    UsedAttempts = e.ExamAttempts.Count(a => a.StudentId == studentId && !a.VoidedAtUtc.HasValue && a.Status != ExamAttemptStatus.Doing),
                     HighestScore = e.ExamAttempts
-                        .Where(a => a.StudentId == studentId && a.Status != ExamAttemptStatus.Doing)
+                        .Where(a => a.StudentId == studentId && !a.VoidedAtUtc.HasValue && a.Status != ExamAttemptStatus.Doing)
                         .Max(a => (decimal?)a.TotalScore),
                     LatestResultAttemptId = e.ExamAttempts
-                        .Where(a => a.StudentId == studentId &&
+                        .Where(a => a.StudentId == studentId && !a.VoidedAtUtc.HasValue &&
                             (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted))
                         .OrderByDescending(a => a.SubmitTime).ThenByDescending(a => a.Id)
                         .Select(a => (int?)a.Id).FirstOrDefault(),
@@ -195,9 +196,8 @@ namespace itexam_v2.Services.Exams
 
             if (resumeOnly)
             {
-                var latestResult = await _db.ExamAttempts.AsNoTracking()
-                    .Where(a => a.ExamId == examId && a.StudentId == student.UserId &&
-                        (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted))
+                var latestResult = await StudentFinalizedAttempts(_db.ExamAttempts.AsNoTracking(), student)
+                    .Where(a => a.ExamId == examId)
                     .OrderByDescending(a => a.SubmitTime).ThenByDescending(a => a.Id)
                     .Select(a => (int?)a.Id).FirstOrDefaultAsync();
                 return latestResult.HasValue
@@ -217,11 +217,8 @@ namespace itexam_v2.Services.Exams
                 }
             }
 
-            int completedAttemptsCount = await _db.ExamAttempts
-                .CountAsync(a =>
-                    a.ExamId == examId &&
-                    a.StudentId == student.UserId &&
-                    a.Status != ExamAttemptStatus.Doing);
+            var attempts = _db.ExamAttempts.Where(a => a.ExamId == examId && a.StudentId == student.UserId);
+            int completedAttemptsCount = await CountedAttempts(attempts).CountAsync();
 
             if (exam.MaxAttempts > 0 && completedAttemptsCount >= exam.MaxAttempts)
             {
@@ -236,12 +233,13 @@ namespace itexam_v2.Services.Exams
             {
                 try
                 {
+                    int lastAttemptNumber = await attempts.MaxAsync(a => (int?)a.AttemptNumber) ?? 0;
                     var newAttempt = new ExamAttempt
                     {
                         ExamId = exam.Id,
                         StudentId = student.UserId,
                         ClassId = student.ClassId,
-                        AttemptNumber = completedAttemptsCount + 1,
+                        AttemptNumber = lastAttemptNumber + 1,
                         StartTime = now,
                         ExpiresAt = now.AddMinutes(exam.DurationMinutes > 0 ? exam.DurationMinutes : 45),
                         TotalScore = 0m,
@@ -739,6 +737,8 @@ namespace itexam_v2.Services.Exams
                 await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", input.AttemptId)
                     .ToListAsync();
                 var attempt = await _db.ExamAttempts.Include(a => a.Answers).FirstAsync(a => a.Id == input.AttemptId);
+                if (attempt.VoidedAtUtc.HasValue)
+                    return model_Result<decimal>.Fail(AttemptVoided);
                 var answer = attempt.Answers.FirstOrDefault(a => a.QuestionId == input.QuestionId);
                 var artifact = await ArtifactSummaries(attempt.Id)
                     .FirstOrDefaultAsync(a => a.QuestionId == input.QuestionId);
@@ -761,9 +761,11 @@ namespace itexam_v2.Services.Exams
                 return model_Result<List<ExamPracticeGradeQuestionViewModel>>.Fail("Dữ liệu chấm điểm không hợp lệ.");
 
             var result = await GetAttemptResultAsync(attemptId.Value, currentUser);
-            return result.IsSuccess
-                ? model_Result<List<ExamPracticeGradeQuestionViewModel>>.Success(BuildPracticeGradeQuestions(result.Data.QuestionReviews))
-                : model_Result<List<ExamPracticeGradeQuestionViewModel>>.Fail(result.Message);
+            if (!result.IsSuccess)
+                return model_Result<List<ExamPracticeGradeQuestionViewModel>>.Fail(result.Message);
+            if (result.Data.VoidedAtUtc.HasValue)
+                return model_Result<List<ExamPracticeGradeQuestionViewModel>>.Fail(AttemptVoided);
+            return model_Result<List<ExamPracticeGradeQuestionViewModel>>.Success(BuildPracticeGradeQuestions(result.Data.QuestionReviews));
         }
 
         internal static List<ExamPracticeGradeQuestionViewModel> BuildPracticeGradeQuestions(IEnumerable<ExamQuestionReviewViewModel> reviews)
@@ -785,6 +787,50 @@ namespace itexam_v2.Services.Exams
 
         private const string AttemptGradeTeacherOnly = "Chỉ giáo viên phụ trách lớp và môn của bài kiểm tra mới được chấm điểm.";
         private const string AttemptGradeNotFound = "Không tìm thấy lượt thi đã nộp hoặc bạn không có quyền chấm.";
+        private const string AttemptVoided = "Lượt thi này đã hủy kết quả.";
+
+        public async Task<model_Result<int>> VoidAttemptAsync(VoidExamAttemptInputModel input, UserSessionModel currentUser)
+        {
+            if (!CanGradePractice(currentUser))
+                return model_Result<int>.Fail("Chỉ giáo viên phụ trách lớp và môn của bài kiểm tra mới được hủy kết quả.");
+            if (input == null || !input.AttemptId.HasValue || (input.VoidReason?.Length ?? 0) > 1000)
+                return model_Result<int>.Fail("Thông tin hủy kết quả không hợp lệ.");
+
+            int attemptId = input.AttemptId.Value;
+            var scoped = await StaffReviewableAttemptsAsync(_db.ExamAttempts.Where(a => a.Id == attemptId), currentUser);
+            if (scoped == null || !await scoped.AsNoTracking().AnyAsync())
+                return model_Result<int>.Fail("Không tìm thấy lượt thi hoặc bạn không có quyền hủy kết quả.");
+
+            using (var transaction = _db.Database.BeginTransaction())
+            {
+                await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", attemptId)
+                    .ToListAsync();
+                var attempt = await scoped.FirstOrDefaultAsync();
+                if (attempt == null)
+                    return model_Result<int>.Fail("Không tìm thấy lượt thi hoặc bạn không có quyền hủy kết quả.");
+
+                string error = ApplyAttemptVoid(attempt, input.VoidReason, currentUser.UserId, DateTime.UtcNow);
+                if (error != null)
+                    return model_Result<int>.Fail(error);
+
+                await _db.SaveChangesAsync();
+                transaction.Commit();
+                return model_Result<int>.Success(attempt.Id, "Đã hủy kết quả. Lượt thi này không còn tính vào số lượt làm bài.");
+            }
+        }
+
+        internal static string ApplyAttemptVoid(ExamAttempt attempt, string reason, int teacherId, DateTime utcNow)
+        {
+            if (attempt.VoidedAtUtc.HasValue)
+                return AttemptVoided;
+            if (!CanReviewAttempt(attempt.Status))
+                return "Chỉ có thể hủy kết quả của lượt thi đã nộp.";
+
+            attempt.VoidedAtUtc = utcNow;
+            attempt.VoidedByUserId = teacherId;
+            attempt.VoidReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
+            return null;
+        }
 
         private Task<IQueryable<ExamAttempt>> GradeableAttemptsAsync(int attemptId, UserSessionModel currentUser)
         {
@@ -935,6 +981,8 @@ namespace itexam_v2.Services.Exams
 
         internal static string ApplyAttemptGrade(ExamAttempt attempt, decimal score, string feedback, int graderId, DateTime now)
         {
+            if (attempt.VoidedAtUtc.HasValue)
+                return AttemptVoided;
             if (!CanReviewAttempt(attempt.Status))
                 return "Chỉ chấm điểm lượt thi đã nộp.";
 
@@ -971,6 +1019,8 @@ namespace itexam_v2.Services.Exams
         internal static string TryApplyPracticeGrade(ExamAttempt attempt, ExamAttemptAnswer answer, ExamPracticeArtifactSummary artifact,
             PracticeGradeInputModel input, int graderId, DateTime now)
         {
+            if (attempt.VoidedAtUtc.HasValue)
+                return AttemptVoided;
             string error = ExamPracticeRules.ValidatePracticeGrade(answer, artifact, input.Score);
             if (error == null)
                 ApplyManualGrade(attempt, answer, input.Score, input.TeacherFeedback, graderId, now);
@@ -1019,7 +1069,17 @@ namespace itexam_v2.Services.Exams
 
         internal static IQueryable<ExamAttempt> StudentFinalizedAttempts(IQueryable<ExamAttempt> attempts, UserSessionModel student)
         {
-            return attempts.Where(a => a.StudentId == student.UserId &&
+            return OfficialSubmissions(attempts).Where(a => a.StudentId == student.UserId);
+        }
+
+        internal static IQueryable<ExamAttempt> CountedAttempts(IQueryable<ExamAttempt> attempts)
+        {
+            return attempts.Where(a => !a.VoidedAtUtc.HasValue && a.Status != ExamAttemptStatus.Doing);
+        }
+
+        internal static IQueryable<ExamAttempt> OfficialSubmissions(IQueryable<ExamAttempt> attempts)
+        {
+            return attempts.Where(a => !a.VoidedAtUtc.HasValue &&
                 (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted));
         }
 
@@ -1105,7 +1165,9 @@ namespace itexam_v2.Services.Exams
                 FullyCorrectCount = answers.Count(a => a.IsCorrect),
                 MaxPossibleScore = GetAttemptMaxScore(attempt),
                 TeacherFeedback = attempt.TeacherFeedback,
-                TeacherGradedAt = attempt.TeacherGradedAt
+                TeacherGradedAt = attempt.TeacherGradedAt,
+                VoidedAtUtc = attempt.VoidedAtUtc,
+                VoidReason = attempt.VoidReason
             };
 
             int order = 1;
