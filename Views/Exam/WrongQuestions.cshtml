@@ -256,7 +256,7 @@
             if (qType === QuestionType.SingleChoice) {
                 (optionsData.options || []).forEach(function (opt) {
                     const inputId = 'wp_' + qId + '_' + opt.id;
-                    const $row = $('<div class="form-check p-2 border rounded mb-2"></div>');
+                    const $row = $('<div class="form-check p-2 border rounded mb-2 d-flex"></div>');
                     const $input = $('<input class="form-check-input ms-1" type="radio">')
                         .attr({ name: 'wp_q_' + qId, id: inputId, value: opt.id });
                     const $label = $('<label class="form-check-label ms-2 w-100" style="cursor:pointer;"></label>')
