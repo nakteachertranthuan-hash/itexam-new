@@ -121,10 +121,17 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        public async Task<JsonResult> PendingActivationStudents(int classId)
+        public async Task<JsonResult> StudentAccounts(int classId)
         {
-            var result = await _reissueService.ListPendingStudentsAsync(classId, _sessionHelper.GetCurrentSession());
+            var result = await _reissueService.ListStudentAccountsAsync(classId, _sessionHelper.GetCurrentSession());
             return Json(result, JsonRequestBehavior.AllowGet);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ResetStudentPassword(int studentId)
+        {
+            return Json(await _reissueService.ResetStudentPasswordAsync(studentId, _sessionHelper.GetCurrentSession()));
         }
 
         [HttpPost]

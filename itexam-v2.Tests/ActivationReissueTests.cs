@@ -10,6 +10,7 @@ using itexam_v2.Helpers.Security;
 using itexam_v2.Models.Dashboard;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.Admin;
+using itexam_v2.Services.Auth;
 using itexam_v2.Services.Dashboard;
 using NUnit.Framework;
 
@@ -64,6 +65,8 @@ namespace itexam_v2.Tests
             Assert.That(ActivationReissueService.CanManage(User(UserRole.Teacher, cls: 61), teacher, assigned), Is.False);
             Assert.That(ActivationReissueService.CanManage(User(UserRole.Student, cls: 61), teacher, null), Is.False);
             Assert.That(ActivationReissueService.CanManage(User(UserRole.Student, cls: 61),
+                new UserSessionModel { Role = UserRole.Teacher }, assigned), Is.False);
+            Assert.That(ActivationReissueService.CanManage(User(UserRole.Student, cls: 61),
                 new UserSessionModel { Role = UserRole.Student, SchoolId = 1 }, assigned), Is.False);
         }
 
@@ -72,6 +75,56 @@ namespace itexam_v2.Tests
         public void ReissuePostsRequireAntiForgery(Type controller)
         {
             var method = controller.GetMethod("ReissueActivationCodes");
+            Assert.That(method.GetCustomAttributes(typeof(HttpPostAttribute), true), Is.Not.Empty);
+            Assert.That(method.GetCustomAttributes(typeof(ValidateAntiForgeryTokenAttribute), true), Is.Not.Empty);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TeacherPasswordResetSetsDefaultAndInvalidatesSessionWithoutChangingActivation(bool pending)
+        {
+            var student = User(UserRole.Student, pending: pending);
+            student.PasswordHash = PasswordHasherHelper.HashPassword("old-password");
+            var now = DateTime.UtcNow;
+            var timeout = TimeSpan.FromMinutes(20);
+            LoginDeviceGuardService.StartSession(student, now);
+            var oldStamp = student.SecurityStamp;
+            var activationHash = student.ActivationCodeHash;
+            Assert.That(LoginDeviceGuardService.HasValidSession(student, now, timeout), Is.True);
+
+            var teacher = new UserSessionModel { Role = UserRole.Teacher, SchoolId = 1 };
+            Assert.That(ActivationReissueService.TryResetStudentPassword(student, teacher, new[] { 61 }), Is.True);
+
+            Assert.That(PasswordHasherHelper.VerifyPassword("123456", student.PasswordHash), Is.True);
+            Assert.That(PasswordHasherHelper.VerifyPassword("old-password", student.PasswordHash), Is.False);
+            Assert.That(student.SecurityStamp, Is.Not.EqualTo(oldStamp));
+            Assert.That(LoginDeviceGuardService.HasValidSession(student, now, timeout), Is.False);
+            Assert.That(student.ActivationCodeHash, Is.EqualTo(activationHash));
+        }
+
+        [TestCase(UserRole.Teacher, 1, UserRole.Student, 2, 61, true)]
+        [TestCase(UserRole.Teacher, 1, UserRole.Student, 1, 62, true)]
+        [TestCase(UserRole.Teacher, 1, UserRole.Teacher, 1, 61, true)]
+        [TestCase(UserRole.Teacher, 1, UserRole.Student, 1, 61, false)]
+        [TestCase(UserRole.Teacher, null, UserRole.Student, 1, 61, true)]
+        [TestCase(UserRole.Admin, 1, UserRole.Student, 1, 61, true)]
+        [TestCase(UserRole.Student, 1, UserRole.Student, 1, 61, true)]
+        public void TeacherPasswordResetDoesNotModifyIneligibleAccounts(UserRole callerRole, int? callerSchool,
+            UserRole targetRole, int targetSchool, int targetClass, bool targetActive)
+        {
+            var student = User(targetRole, targetSchool, targetClass, pending: false, active: targetActive);
+            student.SecurityStamp = "original-stamp";
+            var caller = new UserSessionModel { Role = callerRole, SchoolId = callerSchool };
+
+            Assert.That(ActivationReissueService.TryResetStudentPassword(student, caller, new[] { 61 }), Is.False);
+            Assert.That(student.PasswordHash, Is.EqualTo("x"));
+            Assert.That(student.SecurityStamp, Is.EqualTo("original-stamp"));
+        }
+
+        [Test]
+        public void TeacherPasswordResetPostRequiresAntiForgery()
+        {
+            var method = typeof(TeacherDashboardController).GetMethod(nameof(TeacherDashboardController.ResetStudentPassword));
             Assert.That(method.GetCustomAttributes(typeof(HttpPostAttribute), true), Is.Not.Empty);
             Assert.That(method.GetCustomAttributes(typeof(ValidateAntiForgeryTokenAttribute), true), Is.Not.Empty);
         }

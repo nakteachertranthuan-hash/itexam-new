@@ -12,12 +12,12 @@ using itexam_v2.Services.Auth;
 
 namespace itexam_v2.Services.Admin
 {
-    public class PendingActivationItem
+    public class StudentAccountItem
     {
         public int Id { get; set; }
         public string Username { get; set; }
         public string FullName { get; set; }
-        public string ClassName { get; set; }
+        public bool RequiresActivation { get; set; }
     }
 
     public class ActivationReissueResult
@@ -30,8 +30,9 @@ namespace itexam_v2.Services.Admin
 
     public interface IActivationReissueService
     {
-        Task<model_Result<List<PendingActivationItem>>> ListPendingStudentsAsync(int classId, UserSessionModel currentUser);
+        Task<model_Result<List<StudentAccountItem>>> ListStudentAccountsAsync(int classId, UserSessionModel currentUser);
         Task<model_Result<ActivationReissueResult>> ReissueAsync(IEnumerable<int> userIds, UserSessionModel currentUser);
+        Task<model_Result<bool>> ResetStudentPasswordAsync(int studentId, UserSessionModel currentUser);
     }
 
     /// <summary>
@@ -57,33 +58,67 @@ namespace itexam_v2.Services.Admin
             if (currentUser.IsAdmin)
                 return currentUser.SchoolId.HasValue && user.Role != UserRole.Admin && user.SchoolId == currentUser.SchoolId;
             if (currentUser.IsTeacher)
-                return user.Role == UserRole.Student && user.ClassId.HasValue && teacherClassIds != null &&
-                    teacherClassIds.Contains(user.ClassId.Value) &&
-                    (!currentUser.SchoolId.HasValue || user.SchoolId == currentUser.SchoolId);
+                return currentUser.SchoolId.HasValue && user.SchoolId == currentUser.SchoolId &&
+                    user.Role == UserRole.Student && user.ClassId.HasValue && teacherClassIds != null &&
+                    teacherClassIds.Contains(user.ClassId.Value);
             return false;
         }
 
-        public async Task<model_Result<List<PendingActivationItem>>> ListPendingStudentsAsync(int classId, UserSessionModel currentUser)
+        public async Task<model_Result<List<StudentAccountItem>>> ListStudentAccountsAsync(int classId, UserSessionModel currentUser)
         {
-            if (currentUser == null || !currentUser.IsTeacher || !await _accessScope.CanAccessClassAsync(currentUser, classId))
+            if (currentUser == null || !currentUser.IsTeacher || !currentUser.SchoolId.HasValue ||
+                !await _accessScope.CanAccessClassAsync(currentUser, classId))
             {
-                return model_Result<List<PendingActivationItem>>.Fail("Bạn không được phân công phụ trách lớp học này.");
+                return model_Result<List<StudentAccountItem>>.Fail("Bạn không được phân công phụ trách lớp học này.");
             }
 
             int? schoolId = currentUser.SchoolId;
             var items = await _db.Users.AsNoTracking()
-                .Where(u => u.Role == UserRole.Student && u.ClassId == classId && u.IsActive &&
-                    u.ActivationCodeHash != null && (!schoolId.HasValue || u.SchoolId == schoolId))
+                .Where(u => u.Role == UserRole.Student && u.ClassId == classId && u.IsActive && u.SchoolId == schoolId)
                 .OrderBy(u => u.FullName)
-                .Select(u => new PendingActivationItem
+                .ThenBy(u => u.Username)
+                .Select(u => new StudentAccountItem
                 {
                     Id = u.Id,
                     Username = u.Username,
                     FullName = u.FullName,
-                    ClassName = u.SchoolClass != null ? u.SchoolClass.ClassName : ""
+                    RequiresActivation = u.ActivationCodeHash != null && u.ActivationCodeHash != ""
                 })
                 .ToListAsync();
-            return model_Result<List<PendingActivationItem>>.Success(items);
+            return model_Result<List<StudentAccountItem>>.Success(items);
+        }
+
+        public async Task<model_Result<bool>> ResetStudentPasswordAsync(int studentId, UserSessionModel currentUser)
+        {
+            const string unavailable = "Tài khoản không thuộc phạm vi bạn quản lý hoặc đã bị khóa.";
+            if (currentUser == null || !currentUser.IsTeacher || !currentUser.SchoolId.HasValue || studentId <= 0)
+                return model_Result<bool>.Fail(unavailable);
+
+            var teacherClassIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser);
+            var student = await _db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == studentId);
+            if (!TryResetStudentPassword(student, currentUser, teacherClassIds))
+                return model_Result<bool>.Fail(unavailable);
+
+            int changed = await _db.Database.ExecuteSqlCommandAsync(
+                "UPDATE dbo.Users SET PasswordHash = @p0, SecurityStamp = @p1, UpdatedAt = @p2 " +
+                "WHERE Id = @p3 AND Role = @p4 AND IsActive = 1 AND SchoolId = @p5 AND ClassId = @p6",
+                student.PasswordHash, student.SecurityStamp, student.UpdatedAt, student.Id,
+                (int)UserRole.Student, student.SchoolId.Value, student.ClassId.Value);
+
+            return changed == 1
+                ? model_Result<bool>.Success(true, "Đã đặt lại mật khẩu về " + AdminUserImport.DefaultPassword + ".")
+                : model_Result<bool>.Fail(unavailable);
+        }
+
+        internal static bool TryResetStudentPassword(AppUser student, UserSessionModel currentUser, ICollection<int> teacherClassIds)
+        {
+            if (currentUser == null || !currentUser.IsTeacher || !CanManage(student, currentUser, teacherClassIds) || !student.IsActive)
+                return false;
+
+            student.PasswordHash = PasswordHasherHelper.HashPassword(AdminUserImport.DefaultPassword);
+            student.SecurityStamp = Guid.NewGuid().ToString("N");
+            student.UpdatedAt = DateTime.Now;
+            return true;
         }
 
         public async Task<model_Result<ActivationReissueResult>> ReissueAsync(IEnumerable<int> userIds, UserSessionModel currentUser)
