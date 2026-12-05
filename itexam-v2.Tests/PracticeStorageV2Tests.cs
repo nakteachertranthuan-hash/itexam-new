@@ -375,6 +375,78 @@ namespace itexam_v2.Tests
             Assert.That(storage.Images[first].Parent, Is.EqualTo("folder-new-year"));
         }
 
+        [Test]
+        public async Task ExamSubmission_DowngradesEveryDriveArtifactToReadOnly()
+        {
+            var storage = new FakeDrive();
+            var artifacts = new[]
+            {
+                new ExamPracticeArtifact { CloudFileId = "doc", PermissionId = "doc-student" },
+                new ExamPracticeArtifact { CloudFileId = "slide", PermissionId = "slide-student" }
+            };
+
+            await ExamPracticeService.LockDriveArtifactsAsync(storage, artifacts);
+
+            Assert.That(storage.EditabilityChanges, Is.EqualTo(new[]
+            {
+                ("doc", "doc-student", false), ("slide", "slide-student", false)
+            }));
+        }
+
+        [Test]
+        public async Task ExamSubmission_ContinuesLockingOtherFilesWhenOneIsMissing()
+        {
+            var storage = new FakeDrive();
+            storage.MissingFiles.Add("missing-doc");
+            var artifacts = new[]
+            {
+                new ExamPracticeArtifact { CloudFileId = "doc", PermissionId = "doc-student" },
+                new ExamPracticeArtifact { CloudFileId = "missing-doc", PermissionId = "missing-student" },
+                new ExamPracticeArtifact { CloudFileId = "slide", PermissionId = "slide-student" }
+            };
+
+            await ExamPracticeService.LockDriveArtifactsAsync(storage, artifacts);
+
+            Assert.That(storage.EditabilityChanges, Is.EqualTo(new[]
+            {
+                ("doc", "doc-student", false), ("missing-doc", "missing-student", false), ("slide", "slide-student", false)
+            }));
+        }
+
+        [Test]
+        public async Task ExamCapture_RetriesLockAndRecordsAFailureIfTheFileIsStillMissing()
+        {
+            var storage = new FakeDrive();
+            storage.MissingFiles.Add("missing-doc");
+            var artifact = new ExamPracticeArtifact { CloudFileId = "missing-doc", PermissionId = "missing-student" };
+
+            await ExamPracticeService.LockDriveArtifactsAsync(storage, new[] { artifact });
+            await ExamPracticeService.CaptureArtifactAsync(storage, artifact, DateTime.Now);
+
+            Assert.That(storage.EditabilityChanges.Count, Is.EqualTo(2));
+            Assert.That(artifact.CapturedAt, Is.Null);
+            Assert.That(artifact.CaptureError, Is.Not.Null.And.Not.Empty);
+        }
+
+        [Test]
+        public async Task ExamCapture_RejectsEditsAfterSubmissionEvenWhenTheRetryLocksTheFile()
+        {
+            var submittedAt = new DateTime(2026, 11, 25, 9, 0, 0, DateTimeKind.Local);
+            var storage = new FakeDrive();
+            var artifact = new ExamPracticeArtifact { CloudFileId = "doc", PermissionId = "doc-student" };
+            storage.MissingFiles.Add(artifact.CloudFileId);
+            await ExamPracticeService.LockDriveArtifactsAsync(storage, new[] { artifact });
+
+            storage.MissingFiles.Remove(artifact.CloudFileId);
+            storage.ModifiedUtc = submittedAt.AddSeconds(5).ToUniversalTime();
+            DateTime cutoff = ExamPracticeRules.SubmissionCutoff(submittedAt, submittedAt.AddMinutes(10));
+            await ExamPracticeService.CaptureArtifactAsync(storage, artifact, cutoff);
+
+            Assert.That(storage.EditabilityChanges.Count, Is.EqualTo(2));
+            Assert.That(artifact.CapturedAt, Is.Not.Null);
+            Assert.That(artifact.CaptureError, Does.Contain("sau giờ nộp"));
+        }
+
         private sealed class FakeFolderStore : IPracticeFolderStore
         {
             public readonly Dictionary<string, string> Rows = new Dictionary<string, string>();
@@ -400,9 +472,13 @@ namespace itexam_v2.Tests
             public readonly List<(string Parent, string Name)> Folders = new List<(string, string)>();
             public readonly Dictionary<string, (string Parent, byte[] Content)> Images = new Dictionary<string, (string, byte[])>();
             public readonly List<string> Deleted = new List<string>();
+            public readonly List<(string FileId, string PermissionId, bool Editable)> EditabilityChanges =
+                new List<(string, string, bool)>();
             public bool FailFolders { get; set; }
             public bool FailImages { get; set; }
             public bool FailDeletes { get; set; }
+            public readonly HashSet<string> MissingFiles = new HashSet<string>();
+            public DateTime? ModifiedUtc { get; set; }
 
             public Task<string> CreatePracticeFolderAsync(string parentFolderId, string name)
             {
@@ -442,13 +518,17 @@ namespace itexam_v2.Tests
             public Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(string templateFileId, string fileName,
                 CloudNativeDocType docType, string studentEmail, string parentFolderId = null) => throw new NotSupportedException();
             public Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable, string studentEmail = null)
-                => throw new NotSupportedException();
+            {
+                EditabilityChanges.Add((cloudFileId, permissionId, editable));
+                if (MissingFiles.Contains(cloudFileId)) throw Api(HttpStatusCode.NotFound);
+                return Task.CompletedTask;
+            }
             public Task<string> GrantPracticeViewerAsync(string cloudFileId, string studentPermissionId, string teacherEmail, DateTime? cutoffLocal = null, DateTime? expiresAtUtc = null)
                 => throw new NotSupportedException();
             public Task RevokePracticeViewerAsync(string cloudFileId, string drivePermissionId)
                 => throw new NotSupportedException();
             public Task<System.IO.Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage) => throw new NotSupportedException();
-            public Task<DateTime?> GetPracticeFileModifiedUtcAsync(string cloudFileId) => throw new NotSupportedException();
+            public Task<DateTime?> GetPracticeFileModifiedUtcAsync(string cloudFileId) => Task.FromResult(ModifiedUtc);
         }
     }
 }

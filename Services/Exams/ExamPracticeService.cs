@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Data.Entity;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -20,6 +22,7 @@ namespace itexam_v2.Services.Exams
     {
         Task<model_Result<ExamPracticeWorkspaceViewModel>> OpenWorkspaceAsync(int attemptId, int questionId);
         Task<model_Result<ExamPracticeWorkspaceViewModel>> UploadDrawingAsync(int attemptId, int questionId, byte[] content);
+        Task LockAttemptArtifactsAsync(int attemptId);
         Task CaptureAttemptArtifactsAsync(int attemptId);
         Task<byte[]> DownloadDrawingAsync(string drawingFileId);
     }
@@ -203,8 +206,36 @@ namespace itexam_v2.Services.Exams
             }
         }
 
+        public async Task LockAttemptArtifactsAsync(int attemptId)
+        {
+            var artifacts = await DriveArtifacts(attemptId).AsNoTracking().ToListAsync();
+            await LockDriveArtifactsAsync(_storage, artifacts);
+        }
+
+        internal static async Task LockDriveArtifactsAsync(IPracticeFileStorage storage, IEnumerable<ExamPracticeArtifact> artifacts)
+        {
+            foreach (var artifact in artifacts)
+            {
+                try
+                {
+                    await storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
+                }
+                catch (Exception ex)
+                {
+                    Trace.TraceWarning("Exam practice lock failed before grading: attemptId={0}; questionId={1}; exception={2}",
+                        artifact.AttemptId, artifact.QuestionId, ex.GetType().Name);
+                }
+            }
+        }
+
+        private IQueryable<ExamPracticeArtifact> DriveArtifacts(int attemptId)
+        {
+            return _db.ExamPracticeArtifacts.Where(a => a.AttemptId == attemptId &&
+                a.AppType != WorkspaceAppType.DrawIO && a.CloudFileId != null);
+        }
+
         /// <summary>
-        /// Gọi sau khi lượt thi đã chốt điểm: khóa quyền sửa và lưu bản PDF của từng tệp Google.
+        /// Thu tệp Google sau khi lượt thi đã chốt điểm, thử khóa lại quyền sửa trước khi xác minh tệp.
         /// Lỗi được ghi vào CaptureError để giáo viên xem xét, không bao giờ làm thay đổi điểm.
         /// </summary>
         public async Task CaptureAttemptArtifactsAsync(int attemptId)
@@ -216,10 +247,7 @@ namespace itexam_v2.Services.Exams
                 return;
             DateTime cutoff = ExamPracticeRules.SubmissionCutoff(attempt.SubmitTime, attempt.ExpiresAt);
 
-            var pending = await _db.ExamPracticeArtifacts
-                .Where(a => a.AttemptId == attemptId && a.AppType != WorkspaceAppType.DrawIO &&
-                    a.CloudFileId != null && a.CapturedAt == null)
-                .ToListAsync();
+            var pending = await DriveArtifacts(attemptId).Where(a => a.CapturedAt == null).ToListAsync();
             foreach (var artifact in pending)
             {
                 await CaptureArtifactAsync(_storage, artifact, cutoff, PracticeStorageSettings.AutoCapturePracticePdf);
