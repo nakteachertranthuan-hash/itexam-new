@@ -367,3 +367,4 @@ FodyWeavers.xsd
 /itexam-v2.Tests/
 /itexam-v2.Tests/PracticeDriveTests.cs
 /itexam-v2.Tests/AdminDeletionTests.cs
+*.sql
