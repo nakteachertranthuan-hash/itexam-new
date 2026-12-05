@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Data.Entity;
+using System.Data.SqlClient;
 using System.Linq;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
@@ -244,7 +245,7 @@ namespace itexam_v2.Services.Auth
                         await _db.SaveChangesAsync();
                     }
 
-                    await SaveGoogleLinkAsync(targetUser.Id, googleIdentity.ProviderKey, googleIdentity.Email);
+                    await SaveGoogleSignInLinkAsync(targetUser, googleIdentity.ProviderKey, googleIdentity.Email);
                     await _db.SaveChangesAsync();
                     transaction.Commit();
 
@@ -282,7 +283,7 @@ namespace itexam_v2.Services.Auth
                     return model_Result<bool>.Fail("Yêu cầu chuyển thiết bị không còn hiệu lực hoặc chưa được xác nhận.");
 
                 if (request.Provider == AuthProviderType.Google)
-                    await SaveGoogleLinkAsync(user.Id, request.GoogleSubject, request.GoogleEmail);
+                    await SaveGoogleSignInLinkAsync(user, request.GoogleSubject, request.GoogleEmail);
                 admittedUser = user;
                 admittedRequest = request;
                 recipients = await _deviceGuard.GetAlertRecipientsAsync(request, user);
@@ -305,15 +306,68 @@ namespace itexam_v2.Services.Auth
                   !await GoogleLinksForUser(_db.UserLogins, user.Id).AnyAsync();
         }
 
-        private async Task SaveGoogleLinkAsync(int userId, string subject, string email)
+        private async Task SaveGoogleSignInLinkAsync(AppUser user, string subject, string email)
         {
-            var link = await GoogleLinksForUser(_db.UserLogins, userId).FirstOrDefaultAsync(l => l.ProviderKey == subject);
+            var link = await GoogleLinksForUser(_db.UserLogins, user.Id).FirstOrDefaultAsync(l => l.ProviderKey == subject);
+            bool isLatestLink = link == null || await IsLatestGoogleLinkAsync(link);
+            await SyncGoogleEmailAsync(user, email, isLatestLink, requireSync: false,
+                normalized => TryWriteGoogleEmailAsync(user.Id, normalized));
+
+            SaveGoogleLink(user.Id, subject, email, link);
+        }
+
+        private static string GoogleEmailConflictMessage(string email) =>
+            $"Email Google {email} trùng với email hoặc tên đăng nhập của tài khoản ITExam khác. Không thể liên kết.";
+
+        private void SaveGoogleLink(int userId, string subject, string email, UserLogin link)
+        {
             if (link == null)
             {
                 link = new UserLogin { UserId = userId, Provider = AuthProviderType.Google, ProviderKey = subject, LinkedAt = DateTime.Now };
                 _db.UserLogins.Add(link);
             }
             link.ProviderEmail = email;
+        }
+
+        private async Task<bool> IsLatestGoogleLinkAsync(UserLogin link)
+        {
+            return !await NewerGoogleLinks(GoogleLinksForUser(_db.UserLogins, link.UserId), link).AnyAsync();
+        }
+
+        internal static IQueryable<UserLogin> NewerGoogleLinks(IQueryable<UserLogin> links, UserLogin link)
+        {
+            var linkedAt = link.LinkedAt;
+            var id = link.Id;
+            return links.Where(l => l.LinkedAt > linkedAt || (l.LinkedAt == linkedAt && l.Id > id));
+        }
+
+        internal static async Task<bool> SyncGoogleEmailAsync(AppUser user, string email, bool isLatestLink,
+            bool requireSync, Func<string, Task<bool>> tryWriteEmail)
+        {
+            if (!isLatestLink) return true;
+
+            string normalized = email.Trim().ToLowerInvariant();
+            if (string.Equals(user.Email?.Trim(), normalized, StringComparison.OrdinalIgnoreCase)) return true;
+            if (!await tryWriteEmail(normalized)) return !requireSync;
+
+            user.Email = normalized;
+            return true;
+        }
+
+        internal const string WriteGoogleEmailSql =
+            "UPDATE dbo.Users SET Email = @p0 WHERE Id = @p1 AND NOT EXISTS " +
+            "(SELECT 1 FROM dbo.Users WHERE Id <> @p1 AND (LOWER(Username) = @p0 OR LOWER(Email) = @p0))";
+
+        private async Task<bool> TryWriteGoogleEmailAsync(int userId, string email)
+        {
+            try
+            {
+                return await _db.Database.ExecuteSqlCommandAsync(WriteGoogleEmailSql, email, userId) == 1;
+            }
+            catch (SqlException ex) when (ex.Number == 2601 || ex.Number == 2627)
+            {
+                return false;
+            }
         }
 
         // =====================================================================
@@ -343,7 +397,8 @@ namespace itexam_v2.Services.Auth
             int currentUserId = sessionCheck.Data.UserId;
             using (var transaction = _db.Database.BeginTransaction())
             {
-                if (await _deviceGuard.LockCurrentUserAsync(sessionCheck.Data) == null)
+                var user = await _deviceGuard.LockCurrentUserAsync(sessionCheck.Data);
+                if (user == null)
                     return model_Result<bool>.Fail("Phiên đăng nhập không còn hiệu lực.");
 
                 // Kiểm tra xem tài khoản Google này đã gắn với một User khác chưa
@@ -356,35 +411,23 @@ namespace itexam_v2.Services.Auth
                     return model_Result<bool>.Fail(linkError);
                 }
 
-                if (existingGoogleLink != null)
+                bool isLatestLink = existingGoogleLink == null || await IsLatestGoogleLinkAsync(existingGoogleLink);
+                if (!await SyncGoogleEmailAsync(user, googleIdentity.Email, isLatestLink, requireSync: true,
+                    normalized => TryWriteGoogleEmailAsync(user.Id, normalized)))
                 {
-                    if (!string.Equals(existingGoogleLink.ProviderEmail, googleIdentity.Email, StringComparison.OrdinalIgnoreCase))
-                    {
-                        existingGoogleLink.ProviderEmail = googleIdentity.Email;
-                        await _db.SaveChangesAsync();
-                    }
-                    transaction.Commit();
-                    BindVerifiedGoogleSession(sessionCheck.Data, googleIdentity.ProviderKey, googleIdentity.Email);
-                    _sessionHelper.SetSession(sessionCheck.Data);
-                    return model_Result<bool>.Success(true, "Tài khoản Google này đã được liên kết và xác minh cho phiên hiện tại.");
+                    return model_Result<bool>.Fail(GoogleEmailConflictMessage(googleIdentity.Email));
                 }
 
-                var newLogin = new UserLogin
-                {
-                    UserId = currentUserId,
-                    Provider = AuthProviderType.Google,
-                    ProviderKey = googleIdentity.ProviderKey,
-                    ProviderEmail = googleIdentity.Email,
-                    LinkedAt = DateTime.Now
-                };
-
-                _db.UserLogins.Add(newLogin);
+                SaveGoogleLink(currentUserId, googleIdentity.ProviderKey, googleIdentity.Email, existingGoogleLink);
                 await _db.SaveChangesAsync();
                 transaction.Commit();
+                sessionCheck.Data.Email = user.Email;
                 BindVerifiedGoogleSession(sessionCheck.Data, googleIdentity.ProviderKey, googleIdentity.Email);
                 _sessionHelper.SetSession(sessionCheck.Data);
 
-                return model_Result<bool>.Success(true, "Liên kết tài khoản Google thành công! Từ nay bạn có thể dùng cả 2 cách để đăng nhập.");
+                return model_Result<bool>.Success(true, existingGoogleLink != null
+                    ? "Tài khoản Google này đã được liên kết và xác minh cho phiên hiện tại."
+                    : "Liên kết tài khoản Google thành công! Email đăng nhập ITExam đã được đồng bộ.");
             }
         }
 

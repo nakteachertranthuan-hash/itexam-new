@@ -628,6 +628,10 @@ namespace itexam_v2.Services.Admin
                     u.Username,
                     u.FullName,
                     u.Email,
+                    LinkedGoogleEmails = u.UserLogins
+                        .Where(l => l.Provider == AuthProviderType.Google)
+                        .OrderBy(l => l.Id)
+                        .Select(l => l.ProviderEmail),
                     u.Role,
                     u.SchoolId,
                     SchoolName = u.School != null ? u.School.SchoolName : "",
@@ -646,6 +650,8 @@ namespace itexam_v2.Services.Admin
                 Username = u.Username,
                 FullName = u.FullName,
                 Email = u.Email,
+                HasGoogleLink = u.LinkedGoogleEmails.Any(),
+                LinkedGoogleEmails = NormalizeLinkedGoogleEmails(u.LinkedGoogleEmails),
                 Role = u.Role,
                 RoleName = u.Role == UserRole.Admin ? "Quản trị viên" : (u.Role == UserRole.Teacher ? "Giáo viên" : "Học sinh"),
                 SchoolId = u.SchoolId,
@@ -659,6 +665,14 @@ namespace itexam_v2.Services.Admin
             }).ToList();
 
             return model_Result<List<AdminUserItemViewModel>>.Success(items);
+        }
+
+        internal static string[] NormalizeLinkedGoogleEmails(IEnumerable<string> providerEmails)
+        {
+            return providerEmails.Where(email => !string.IsNullOrWhiteSpace(email))
+                .Select(email => email.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
         }
 
         public async Task<model_Result<int>> SaveUserAsync(AdminUserUpsertInputModel model, UserSessionModel currentUser)
@@ -702,9 +716,11 @@ namespace itexam_v2.Services.Admin
             string email = string.IsNullOrWhiteSpace(model.Email) ? null : model.Email.Trim();
 
             if (model.Id.HasValue && model.Id.Value > 0)
+            using (var transaction = _db.Database.BeginTransaction())
             {
                 int editId = model.Id.Value;
-                var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == editId);
+                var user = await _db.Users.SqlQuery(
+                    "SELECT * FROM dbo.Users WITH (UPDLOCK, ROWLOCK) WHERE Id = @p0", editId).SingleOrDefaultAsync();
                 if (user == null)
                 {
                     return model_Result<int>.Fail("Không tìm thấy tài khoản cần cập nhật.");
@@ -721,6 +737,8 @@ namespace itexam_v2.Services.Admin
                     return model_Result<int>.Fail($"Tên đăng nhập \"{username}\" đã tồn tại.");
                 }
 
+                bool hasGoogleLink = await _db.UserLogins.AnyAsync(l => l.UserId == editId && l.Provider == AuthProviderType.Google);
+                email = EditableAccountEmail(email, hasGoogleLink);
                 string editEmailError = email == user.Email ? null : await CheckEmailAsync(email, editId, currentUser);
                 if (editEmailError != null)
                 {
@@ -765,6 +783,7 @@ namespace itexam_v2.Services.Admin
                 }
 
                 await _db.SaveChangesAsync();
+                transaction.Commit();
 
                 if ((previousRole == UserRole.Teacher || user.Role == UserRole.Teacher) &&
                     (roleChanged || schoolChanged || subjectChanged))
@@ -838,6 +857,8 @@ namespace itexam_v2.Services.Admin
 
             return model_Result<int>.Success(newUser.Id, $"Đã tạo tài khoản \"{username}\" thành công!");
         }
+
+        internal static string EditableAccountEmail(string email, bool hasGoogleLink) => hasGoogleLink ? null : email;
 
         public const string UnusableEmailMessage = "Email không hợp lệ hoặc không dùng được, vui lòng nhập email khác.";
 
