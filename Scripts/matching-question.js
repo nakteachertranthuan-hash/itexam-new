@@ -44,6 +44,7 @@
         hint.setAttribute('role', 'status');
         const board = element('div', 'matching-board');
         const svg = svgElement('svg', 'matching-lines');
+        svg.setAttribute('aria-hidden', 'true');
         const left = element('div', 'matching-column matching-left');
         const right = element('div', 'matching-column matching-right');
         left.append(element('div', 'matching-heading', 'Cột A'));
@@ -74,7 +75,6 @@
                         const path = 'M ' + x1 + ' ' + y1 + ' C ' + (x1 + bend) + ' ' + y1 +
                             ' ' + (x2 - bend) + ' ' + y2 + ' ' + x2 + ' ' + y2;
                         connection.stroke.setAttribute('d', path);
-                        connection.hit.setAttribute('d', path);
                     });
                 });
             }
@@ -82,7 +82,7 @@
 
         function updateHighlights() {
             function matches(connection, item) {
-                return item && (connection.left === item || connection.right === item || connection === item);
+                return item && (connection.left === item || connection.right === item);
             }
 
             const active = Array.from(connections.values()).filter(function (connection) {
@@ -95,21 +95,21 @@
             });
         }
 
-        function trackHighlight(hoverTarget, focusTarget, item) {
-            hoverTarget.addEventListener('mouseenter', function () {
+        function trackHighlight(item) {
+            item.card.addEventListener('mouseenter', function () {
                 hovered = item;
                 updateHighlights();
             });
-            hoverTarget.addEventListener('mouseleave', function () {
+            item.card.addEventListener('mouseleave', function () {
                 if (hovered === item) hovered = null;
                 updateHighlights();
             });
-            focusTarget.addEventListener('focusin', function () {
+            item.card.addEventListener('focusin', function () {
                 focused = item;
                 updateHighlights();
             });
-            focusTarget.addEventListener('focusout', function (event) {
-                if (focused === item && !focusTarget.contains(event.relatedTarget)) focused = null;
+            item.card.addEventListener('focusout', function (event) {
+                if (focused === item && !item.card.contains(event.relatedTarget)) focused = null;
                 updateHighlights();
             });
         }
@@ -179,7 +179,7 @@
             }
 
             button.addEventListener('click', function () { selectItem(item); });
-            trackHighlight(card, card, item);
+            trackHighlight(item);
             column.append(card);
             (isLeft ? leftItems : rightItems).set(item.id, item);
         }
@@ -195,22 +195,9 @@
         function addConnection(leftItem, rightItem) {
             const group = svgElement('g', 'matching-connection');
             const stroke = svgElement('path', 'matching-line');
-            stroke.setAttribute('aria-hidden', 'true');
-            const hit = svgElement('path', 'matching-line-hit');
-            hit.setAttribute('tabindex', '0');
-            hit.setAttribute('role', 'button');
-            hit.setAttribute('aria-label', 'Bỏ ghép ' + leftItem.label + ' với ' + rightItem.label);
             group.style.setProperty('--matching-color', leftItem.color);
-            group.append(stroke, hit);
-            const connection = { left: leftItem, right: rightItem, group: group, stroke: stroke, hit: hit };
-            hit.addEventListener('click', function () { commitPair(leftItem, null, true); });
-            hit.addEventListener('keydown', function (event) {
-                if (event.key !== 'Enter' && event.key !== ' ') return;
-                event.preventDefault();
-                commitPair(leftItem, null, true);
-            });
-            trackHighlight(hit, hit, connection);
-            connections.set(leftItem.id, connection);
+            group.append(stroke);
+            connections.set(leftItem.id, { left: leftItem, right: rightItem, group: group, stroke: stroke });
             svg.append(group);
         }
 
@@ -220,8 +207,6 @@
                 const partner = rightItems.get(pairs[item.id]);
                 const existing = connections.get(item.id);
                 if (existing && existing.right !== partner) {
-                    if (hovered === existing) hovered = null;
-                    if (focused === existing) focused = null;
                     existing.group.remove();
                     connections.delete(item.id);
                 }
