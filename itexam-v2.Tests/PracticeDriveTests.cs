@@ -28,6 +28,7 @@ namespace itexam_v2.Tests
         private const string Owner = @"{""id"":""owner"",""type"":""user"",""role"":""owner""}";
         private const string Student = @"{""id"":""student"",""type"":""user"",""role"":""writer"",""emailAddress"":""student@example.edu""}";
         private const string Public = @"{""id"":""public"",""type"":""anyone"",""role"":""reader""}";
+        private const string LinkWriter = @"{""id"":""anyoneWithLink"",""type"":""anyone"",""role"":""writer"",""allowFileDiscovery"":false}";
 
         [Test]
         public void ServiceAccountKeyLoadFailuresAreRetriedInsteadOfCachedUntilPoolRestart()
@@ -127,7 +128,7 @@ namespace itexam_v2.Tests
 
         [TestCase(null, CloudNativeDocType.Document, "document")]
         [TestCase("template", CloudNativeDocType.Spreadsheet, "spreadsheet")]
-        public async Task CreatesOrCopiesPrivateWorkspaceForVerifiedStudentOnly(string templateId, CloudNativeDocType docType, string mimeSuffix)
+        public async Task CreatesOrCopiesWorkspaceWithTemporaryNamedAndLinkWriters(string templateId, CloudNativeDocType docType, string mimeSuffix)
         {
             var http = new FakeDriveHandler();
             if (templateId != null)
@@ -150,14 +151,84 @@ namespace itexam_v2.Tests
                 Assert.That(body, Does.Contain(StudentEmail));
                 Assert.That(body, Does.Not.Contain("anyone"));
             });
+            ExpectLinkWriterGrant(http);
             using (var drive = NewDrive(http))
             {
                 var result = await new GoogleDriveStorageProvider(() => drive)
                     .CreatePracticeFileAsync(templateId, "Practice", docType, StudentEmail);
-                Assert.That(result.PermissionId, Is.EqualTo("u:student"));
+                Assert.That(result.PermissionId, Is.EqualTo("u:link:student"));
                 Assert.That(result.File.EmbedEditUrl, Does.Contain("/workspace/edit"));
                 http.AssertDone();
             }
+        }
+
+        [Test]
+        public async Task StudentWithoutGoogleLinkCanOpenResumeAndLockAnOriginal()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("POST", "/files", PrivateFile("workspace"));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner));
+            ExpectLinkWriterGrant(http);
+            http.Expect("GET", "/files/workspace", PrivateFile("workspace"));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner));
+            ExpectLinkWriterGrant(http);
+            http.Expect("GET", "/files/workspace", PrivateFile("workspace"));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, LinkWriter));
+            http.Expect("DELETE", "/files/workspace/permissions/anyoneWithLink", "");
+            http.Expect("GET", "/files/workspace", PrivateFile("workspace"));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner));
+
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                string email = PracticeWorkspaceService.SelectPracticeGoogleEmail(
+                    new UserSessionModel { AuthProvider = AuthProviderType.Local, Role = UserRole.Student }, new List<UserLogin>());
+                Assert.That(email, Is.Null);
+
+                var result = await provider.CreatePracticeFileAsync(null, "Practice", CloudNativeDocType.Document, email);
+                Assert.That(result.PermissionId, Is.EqualTo("u:link:"));
+                Assert.That(result.File.EmbedEditUrl, Does.Contain("/workspace/edit"));
+                Assert.That(await provider.OpenPracticeFileAsync("workspace", result.PermissionId, email),
+                    Is.EqualTo(result.PermissionId));
+                await provider.SetPracticeFileEditableAsync("workspace", result.PermissionId, editable: false);
+                await provider.SetPracticeFileEditableAsync("workspace", result.PermissionId, editable: false);
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public async Task LockRemovesBothStudentGrantsButRetainsTeacherReader()
+        {
+            const string teacher = @"{""id"":""teacher"",""type"":""user"",""role"":""reader"",""emailAddress"":""teacher@example.edu""}";
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", PrivateFile("workspace"));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, LinkWriter, Student, teacher));
+            http.Expect("DELETE", "/files/workspace/permissions/anyoneWithLink", "");
+            http.Expect("DELETE", "/files/workspace/permissions/student", "");
+            http.Expect("GET", "/files/workspace", PrivateFile("workspace"));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, teacher));
+
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                await provider.SetPracticeFileEditableAsync("workspace", "u:link:student", editable: false);
+                Assert.That(await provider.GrantPracticeViewerAsync("workspace", "u:link:student", "teacher@example.edu"),
+                    Is.EqualTo("teacher"));
+                Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    provider.GrantPracticeViewerAsync("workspace", "u:link:student", null));
+                http.AssertDone();
+            }
+        }
+
+        private static void ExpectLinkWriterGrant(FakeDriveHandler http)
+        {
+            http.Expect("POST", "/files/workspace/permissions", LinkWriter, verifyBody: body =>
+            {
+                Assert.That(body, Does.Contain(@"""type"":""anyone"""));
+                Assert.That(body, Does.Contain(@"""role"":""writer"""));
+                Assert.That(body, Does.Contain(@"""allowFileDiscovery"":false"));
+                Assert.That(body, Does.Not.Contain("emailAddress"));
+            });
         }
 
         [Test]

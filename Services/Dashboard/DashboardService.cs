@@ -7,6 +7,7 @@ using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Lessons;
+using itexam_v2.Services.Practices;
 using System;
 using System.Collections.Generic;
 using System.Data.Entity;
@@ -432,16 +433,22 @@ namespace itexam_v2.Services.Dashboard
                 return model_Result<PracticeCollectionResult>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
             }
 
-            var practices = await PracticeRosterSubmissions(classId, topicId, currentUser)
-                .Include(p => p.Student)
-                .OrderBy(p => p.Id)
-                .ToListAsync();
-            var savedDrawingIds = await SavedDrawingIdsAsync(practices.Where(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit));
-            var result = await CollectPracticesAsync(
-                practices, savedDrawingIds,
-                p => _cloudProvider.SetPracticeFileEditableAsync(p.CloudFileId, p.PermissionId, editable: false),
-                () => _db.SaveChangesAsync(),
-                p => _db.Entry(p).State = EntityState.Detached);
+            PracticeCollectionResult result;
+            using (var transaction = _db.Database.BeginTransaction())
+            {
+                var submissions = PracticeRosterSubmissions(classId, topicId, currentUser);
+                foreach (int id in await submissions.OrderBy(p => p.Id).Select(p => p.Id).ToListAsync())
+                    await PracticeWorkspaceService.LockPracticeForUpdateAsync(_db, id);
+
+                var practices = await submissions.Include(p => p.Student).OrderBy(p => p.Id).ToListAsync();
+                var savedDrawingIds = await SavedDrawingIdsAsync(practices.Where(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit));
+                result = await CollectPracticesAsync(
+                    practices, savedDrawingIds,
+                    p => _cloudProvider.SetPracticeFileEditableAsync(p.CloudFileId, p.PermissionId, editable: false),
+                    () => _db.SaveChangesAsync(),
+                    p => _db.Entry(p).State = EntityState.Detached);
+                transaction.Commit();
+            }
 
             return model_Result<PracticeCollectionResult>.Success(result,
                 $"Lớp {targetClass.ClassName} — {targetTopic.Title}: " +
@@ -650,37 +657,44 @@ namespace itexam_v2.Services.Dashboard
                 query = query.Where(p => p.Student.ClassId.HasValue && accessibleClassIds.Contains(p.Student.ClassId.Value));
             }
 
-            var openPractices = await query.ToListAsync();
-
             int lockedCount = 0;
-            var savedDrawingIds = await SavedDrawingIdsAsync(openPractices);
-            foreach (var item in openPractices.Where(p => p.UsesPrivateStorage || savedDrawingIds.Contains(p.Id)))
+            using (var transaction = _db.Database.BeginTransaction())
             {
-                try
-                {
-                    if (item.AppType != WorkspaceAppType.DrawIO)
-                    {
-                        await _cloudProvider.SetPracticeFileEditableAsync(item.CloudFileId, item.PermissionId, editable: false);
-                    }
+                foreach (int id in await query.OrderBy(p => p.Id).Select(p => p.Id).ToListAsync())
+                    await PracticeWorkspaceService.LockPracticeForUpdateAsync(_db, id);
 
-                    item.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
-                    item.EditExpiresAt = null;
-                    item.ClosedOrSubmittedAt = DateTime.Now;
-                    if (item.Status == PracticeStatus.InProgress)
-                    {
-                        item.Status = PracticeStatus.Submitted;
-                    }
-                    lockedCount++;
-                }
-                catch
+                var openPractices = await query.ToListAsync();
+                var savedDrawingIds = await SavedDrawingIdsAsync(openPractices);
+                foreach (var item in openPractices.Where(p => p.UsesPrivateStorage || savedDrawingIds.Contains(p.Id)))
                 {
-                    // Bỏ qua tệp lỗi kết nối đơn lẻ để tiếp tục khóa các tệp còn lại
-                }
-            }
+                    try
+                    {
+                        if (item.AppType != WorkspaceAppType.DrawIO)
+                        {
+                            await _cloudProvider.SetPracticeFileEditableAsync(item.CloudFileId, item.PermissionId, editable: false);
+                        }
 
-            if (lockedCount > 0)
-            {
-                await _db.SaveChangesAsync();
+                        item.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
+                        item.EditExpiresAt = null;
+                        item.ClosedOrSubmittedAt = DateTime.Now;
+                        if (item.Status == PracticeStatus.InProgress)
+                        {
+                            item.Status = PracticeStatus.Submitted;
+                        }
+                        lockedCount++;
+                    }
+                    catch
+                    {
+                        // Bỏ qua tệp lỗi kết nối đơn lẻ để tiếp tục khóa các tệp còn lại
+                    }
+                }
+
+                if (lockedCount > 0)
+                {
+                    await _db.SaveChangesAsync();
+                }
+
+                transaction.Commit();
             }
 
             return model_Result<int>.Success(lockedCount, $"Đã thu hồi quyền sửa và chuyển sang View-Only cho {lockedCount} bài thực hành.");

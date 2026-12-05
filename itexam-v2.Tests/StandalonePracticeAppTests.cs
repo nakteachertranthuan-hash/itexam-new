@@ -235,6 +235,8 @@ namespace itexam_v2.Tests
         {
             public Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(string templateFileId, string fileName,
                 CloudNativeDocType docType, string studentEmail, string parentFolderId = null) => throw new AssertionException("Drive must not be called.");
+            public Task<string> OpenPracticeFileAsync(string cloudFileId, string permissionId, string studentEmail)
+                => throw new AssertionException("Drive must not be called.");
             public Task<string> CreatePracticeFolderAsync(string parentFolderId, string name)
                 => throw new AssertionException("Drive must not be called.");
             public Task<string> SavePrivateImageAsync(string existingFileId, string parentFolderId, string fileName, byte[] content)

@@ -369,11 +369,6 @@ namespace itexam_v2.Services.CloudStorage
         public async Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(
             string templateFileId, string fileName, CloudNativeDocType docType, string studentEmail, string parentFolderId = null)
         {
-            if (string.IsNullOrWhiteSpace(studentEmail))
-            {
-                throw new ArgumentException("A verified Google email is required.", nameof(studentEmail));
-            }
-
             if (!string.IsNullOrWhiteSpace(templateFileId) && !Regex.IsMatch(templateFileId, @"\A[A-Za-z0-9_-]+\z"))
             {
                 throw new InvalidOperationException("Liên kết bên ngoài không phải là tệp mẫu Google Drive do hệ thống quản lý.");
@@ -423,21 +418,8 @@ namespace itexam_v2.Services.CloudStorage
                     throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp thực hành.");
                 }
 
-                var grant = drive.Permissions.Create(new Permission
-                {
-                    Type = "user",
-                    Role = "writer",
-                    EmailAddress = studentEmail
-                }, file.Id);
-                grant.SendNotificationEmail = false;
-                grant.Fields = "id";
-                var permission = await grant.ExecuteAsync();
-                var id = StudentPractice.PrivatePermissionPrefix + permission.Id;
-                if (string.IsNullOrWhiteSpace(permission.Id) || id.Length > 64)
-                {
-                    throw new InvalidOperationException("Không lưu được quyền chỉnh sửa tệp thực hành.");
-                }
-                return (MapToCloudMetadata(file), id);
+                var permissionId = await OpenPracticeGrantsAsync(drive, file.Id, null, null, studentEmail);
+                return (MapToCloudMetadata(file), permissionId);
             }
             catch
             {
@@ -445,6 +427,109 @@ namespace itexam_v2.Services.CloudStorage
                 {
                     await drive.Files.Delete(file.Id).ExecuteAsync();
                 }
+                throw;
+            }
+        }
+
+        public async Task<string> OpenPracticeFileAsync(string cloudFileId, string permissionId, string studentEmail)
+        {
+            if (string.IsNullOrEmpty(permissionId) ||
+                !permissionId.StartsWith(StudentPractice.PrivatePermissionPrefix, StringComparison.Ordinal) ||
+                permissionId.Length <= StudentPractice.PrivatePermissionPrefix.Length)
+                throw new InvalidOperationException("Tệp thực hành chưa được chuyển sang vùng lưu trữ do hệ thống quản lý.");
+
+            var drive = _getPracticeDrive();
+            var get = drive.Files.Get(cloudFileId);
+            get.Fields = "id,ownedByMe,writersCanShare,driveId,contentRestrictions(readOnly)";
+            var file = await get.ExecuteAsync();
+            if (!IsPrivatePracticeFile(file))
+                throw new InvalidOperationException("Không thể xác minh quyền sở hữu tệp thực hành.");
+
+            var permissions = await ListPracticePermissionsAsync(drive, cloudFileId);
+            var grants = permissions.Where(p => p.Role != "owner").ToList();
+            var studentId = NamedStudentPermissionId(permissionId);
+            var student = grants.SingleOrDefault(p => p.Type == "user" && p.Id == studentId);
+            var link = grants.SingleOrDefault(p => p.Type == "anyone");
+            if (!IsOwnerOnly(permissions.Where(p => p.Role == "owner").ToList()) ||
+                (link != null && (!UsesLinkPermission(permissionId) || link.AllowFileDiscovery != false || link.Role != "writer")) ||
+                grants.Any(p => p != student && p != link))
+            {
+                throw new InvalidOperationException("Tệp thực hành có quyền chia sẻ không hợp lệ.");
+            }
+
+            if (file.ContentRestrictions?.Any(restriction => restriction.ReadOnly__ == true) == true)
+            {
+                var clear = drive.Files.Update(new Google.Apis.Drive.v3.Data.File
+                {
+                    ContentRestrictions = new[] { new ContentRestriction { ReadOnly__ = false } }
+                }, cloudFileId);
+                clear.Fields = "id";
+                await clear.ExecuteAsync();
+            }
+
+            return await OpenPracticeGrantsAsync(drive, cloudFileId, student, link, studentEmail);
+        }
+
+        private static bool UsesLinkPermission(string permissionId) =>
+            permissionId.StartsWith(StudentPractice.LinkPermissionPrefix, StringComparison.Ordinal);
+
+        private static string NamedStudentPermissionId(string permissionId) =>
+            permissionId.Substring(UsesLinkPermission(permissionId)
+                ? StudentPractice.LinkPermissionPrefix.Length
+                : StudentPractice.PrivatePermissionPrefix.Length);
+
+        private static async Task<string> OpenPracticeGrantsAsync(DriveService drive, string fileId, Permission student,
+            Permission link, string studentEmail)
+        {
+            if (student != null && (string.IsNullOrWhiteSpace(studentEmail) ||
+                !string.Equals(student.EmailAddress, studentEmail, StringComparison.OrdinalIgnoreCase)))
+            {
+                await DeletePracticePermissionAsync(drive, fileId, student.Id);
+                student = null;
+            }
+
+            string createdStudentId = null;
+            try
+            {
+                if (student == null && !string.IsNullOrWhiteSpace(studentEmail))
+                {
+                    var namedGrant = drive.Permissions.Create(new Permission
+                    {
+                        Type = "user",
+                        Role = "writer",
+                        EmailAddress = studentEmail
+                    }, fileId);
+                    namedGrant.SendNotificationEmail = false;
+                    namedGrant.Fields = "id";
+                    student = await namedGrant.ExecuteAsync();
+                    createdStudentId = student?.Id;
+                    if (string.IsNullOrWhiteSpace(createdStudentId))
+                        throw new InvalidOperationException("Không lưu được quyền chỉnh sửa tệp thực hành.");
+                }
+                else if (student != null && student.Role != "writer")
+                {
+                    await drive.Permissions.Update(new Permission { Role = "writer" }, fileId, student.Id).ExecuteAsync();
+                }
+
+                string marker = StudentPractice.LinkPermissionPrefix + student?.Id;
+                if (marker.Length > 64)
+                    throw new InvalidOperationException("Không lưu được quyền chỉnh sửa tệp thực hành.");
+
+                if (link == null)
+                {
+                    await drive.Permissions.Create(new Permission
+                    {
+                        Type = "anyone",
+                        Role = "writer",
+                        AllowFileDiscovery = false
+                    }, fileId).ExecuteAsync();
+                }
+                return marker;
+            }
+            catch
+            {
+                if (!string.IsNullOrEmpty(createdStudentId))
+                    await DeletePracticePermissionAsync(drive, fileId, createdStudentId);
                 throw;
             }
         }
@@ -595,7 +680,7 @@ namespace itexam_v2.Services.CloudStorage
         private static async Task<List<Permission>> ListPracticePermissionsAsync(DriveService drive, string fileId)
         {
             var list = drive.Permissions.List(fileId);
-            list.Fields = "nextPageToken,permissions(id,type,role,emailAddress)";
+            list.Fields = "nextPageToken,permissions(id,type,role,emailAddress,allowFileDiscovery)";
             var permissions = new List<Permission>();
             do
             {
@@ -609,6 +694,15 @@ namespace itexam_v2.Services.CloudStorage
         public async Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable,
             string studentEmail = null)
         {
+            if (!string.IsNullOrEmpty(permissionId) && UsesLinkPermission(permissionId))
+            {
+                if (editable)
+                    throw new InvalidOperationException("Hãy mở quyền chỉnh sửa qua phiên thực hành của học sinh.");
+
+                await RemovePracticeLinkGrantsAsync(cloudFileId, permissionId);
+                return;
+            }
+
             if (string.IsNullOrEmpty(permissionId) || !permissionId.StartsWith(StudentPractice.PrivatePermissionPrefix, StringComparison.Ordinal)
                 || permissionId.Length <= StudentPractice.PrivatePermissionPrefix.Length ||
                 (editable && string.IsNullOrWhiteSpace(studentEmail)))
@@ -665,6 +759,29 @@ namespace itexam_v2.Services.CloudStorage
                 cloudFileId, id).ExecuteAsync();
         }
 
+        private async Task RemovePracticeLinkGrantsAsync(string fileId, string permissionId)
+        {
+            var drive = _getPracticeDrive();
+            var get = drive.Files.Get(fileId);
+            get.Fields = "id,ownedByMe,writersCanShare,driveId";
+            if (!IsPrivatePracticeFile(await get.ExecuteAsync()))
+                throw new InvalidOperationException("Không thể xác minh quyền sở hữu tệp thực hành.");
+
+            var permissions = await ListPracticePermissionsAsync(drive, fileId);
+            if (!IsOwnerOnly(permissions.Where(p => p.Role == "owner").ToList()))
+                throw new InvalidOperationException("Không thể xác minh quyền sở hữu tệp thực hành.");
+
+            string studentId = NamedStudentPermissionId(permissionId);
+            foreach (var grant in permissions.Where(p => p.Type == "anyone" || (p.Type == "user" && p.Id == studentId)))
+                await DeletePracticePermissionAsync(drive, fileId, grant.Id);
+
+            if (permissions.Any(p => p.Role != "owner" && p.Type != "anyone" &&
+                !(p.Type == "user" && (p.Role == "reader" || p.Id == studentId))))
+            {
+                throw new InvalidOperationException("Tệp thực hành có quyền chia sẻ không hợp lệ ngoài phạm vi chấm bài.");
+            }
+        }
+
         public async Task<string> GrantPracticeViewerAsync(string cloudFileId, string studentPermissionId,
             string teacherEmail, DateTime? cutoffLocal = null, DateTime? expiresAtUtc = null)
         {
@@ -701,17 +818,18 @@ namespace itexam_v2.Services.CloudStorage
                 }
             }
 
-            var studentId = studentPermissionId.Substring(StudentPractice.PrivatePermissionPrefix.Length);
+            bool linkAccess = UsesLinkPermission(studentPermissionId);
+            var studentId = NamedStudentPermissionId(studentPermissionId);
             var permissions = await ListPracticePermissionsAsync(drive, cloudFileId);
             var owners = permissions.Where(p => p.Role == "owner").ToList();
             var grants = permissions.Where(p => p.Role != "owner").ToList();
             var studentGrant = grants.FirstOrDefault(p => p.Id == studentId && p.Type == "user");
-            if (!IsOwnerOnly(owners) || studentGrant == null)
+            if (!IsOwnerOnly(owners) || (!linkAccess && studentGrant == null))
             {
                 throw new InvalidOperationException("Quyền truy cập tệp thực hành không khớp với tài khoản Google của học sinh.");
             }
 
-            if (!string.Equals(studentGrant.Role, "reader", StringComparison.OrdinalIgnoreCase))
+            if (linkAccess ? studentGrant != null : studentGrant.Role != "reader")
             {
                 throw new InvalidOperationException("Tệp thực hành chưa được khóa quyền chỉnh sửa của học sinh.");
             }
@@ -724,7 +842,7 @@ namespace itexam_v2.Services.CloudStorage
                 throw new InvalidOperationException("Tệp thực hành có quyền chia sẻ không hợp lệ ngoài phạm vi chấm bài.");
             }
 
-            if (string.Equals(studentGrant.EmailAddress, trimmedTeacherEmail, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(studentGrant?.EmailAddress, trimmedTeacherEmail, StringComparison.OrdinalIgnoreCase))
             {
                 return string.Empty;
             }
@@ -779,7 +897,11 @@ namespace itexam_v2.Services.CloudStorage
                 return;
             }
 
-            var drive = _getPracticeDrive();
+            await DeletePracticePermissionAsync(_getPracticeDrive(), cloudFileId, drivePermissionId);
+        }
+
+        private static async Task DeletePracticePermissionAsync(DriveService drive, string cloudFileId, string drivePermissionId)
+        {
             try
             {
                 await drive.Permissions.Delete(cloudFileId, drivePermissionId).ExecuteAsync();

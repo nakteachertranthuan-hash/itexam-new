@@ -84,20 +84,30 @@ namespace itexam_v2.Services.Exams
 
                 var artifact = await _db.ExamPracticeArtifacts
                     .Where(a => a.AttemptId == attemptId && a.QuestionId == questionId)
-                    .Select(a => new { a.EditUrl, a.CapturedAt })
                     .FirstOrDefaultAsync();
                 if (context.Options.AppType == WorkspaceAppType.DrawIO)
                     return model_Result<ExamPracticeWorkspaceViewModel>.Success(
                         Workspace(questionId, WorkspaceAppType.DrawIO, ExamPracticeRules.DrawIoEmbedUrl, artifact?.CapturedAt));
+                const string closedMessage = "Lượt làm bài đã kết thúc, không thể mở thêm phần thực hành.";
+                if (DateTime.Now >= context.ExpiresAt || (artifact != null && string.IsNullOrWhiteSpace(artifact.EditUrl)))
+                    return model_Result<ExamPracticeWorkspaceViewModel>.Fail(closedMessage);
+
+                string studentEmail = await PracticeWorkspaceService.FindOptionalGoogleEmailAsync(_db, student);
                 if (artifact != null)
+                {
+                    artifact.PermissionId = await _storage.OpenPracticeFileAsync(artifact.CloudFileId, artifact.PermissionId, studentEmail);
+                    if (DateTime.Now >= context.ExpiresAt)
+                    {
+                        await _storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
+                        artifact.EditUrl = null;
+                    }
+                    await _db.SaveChangesAsync();
+                    transaction.Commit();
+                    if (artifact.EditUrl == null)
+                        return model_Result<ExamPracticeWorkspaceViewModel>.Fail(closedMessage);
                     return model_Result<ExamPracticeWorkspaceViewModel>.Success(
                         Workspace(questionId, context.Options.AppType, artifact.EditUrl, null));
-
-                var googleLinks = await PracticeWorkspaceService.GoogleLinkForCurrentSession(_db.UserLogins.AsNoTracking(), student)
-                    .Take(2).ToListAsync();
-                string studentEmail = PracticeWorkspaceService.SelectPracticeGoogleEmail(student, googleLinks);
-                if (studentEmail == null)
-                    return model_Result<ExamPracticeWorkspaceViewModel>.Fail(PracticeWorkspaceService.PracticeGoogleLinkMessage(student));
+                }
 
                 string fileName = $"[Thi #{attemptId}]_{student.FullName}_Cau{questionId}";
                 int storageVersion = _storageVersion();
@@ -106,6 +116,12 @@ namespace itexam_v2.Services.Exams
                     ExamPracticeRules.DocTypeFor(context.Options.AppType), studentEmail, folderId);
                 string editUrl = file.EmbedEditUrl ?? file.WebViewLink;
                 DateTime now = DateTime.Now;
+                bool expired = now >= context.ExpiresAt;
+                if (expired)
+                {
+                    await _storage.SetPracticeFileEditableAsync(file.CloudFileId, permissionId, editable: false);
+                    editUrl = null;
+                }
                 _db.ExamPracticeArtifacts.Add(new ExamPracticeArtifact
                 {
                     AttemptId = attemptId,
@@ -120,9 +136,12 @@ namespace itexam_v2.Services.Exams
                     CreatedAt = now,
                     UpdatedAt = now
                 });
-                MarkAnswer(context.Answer, "opened", now);
+                if (!expired)
+                    MarkAnswer(context.Answer, "opened", now);
                 await _db.SaveChangesAsync();
                 transaction.Commit();
+                if (expired)
+                    return model_Result<ExamPracticeWorkspaceViewModel>.Fail(closedMessage);
                 return model_Result<ExamPracticeWorkspaceViewModel>.Success(
                     Workspace(questionId, context.Options.AppType, editUrl, null), "Đã mở tệp bài làm.");
             }
@@ -262,6 +281,7 @@ namespace itexam_v2.Services.Exams
             try
             {
                 await storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
+                artifact.EditUrl = null;
                 // Đọc thời điểm sửa cuối sau khi đã khóa quyền sửa, nên mọi lần sửa muộn (kể cả trước một lần thu lại) đều bị phát hiện.
                 string lateEdit = ExamPracticeRules.LateEditError(
                     await storage.GetPracticeFileModifiedUtcAsync(artifact.CloudFileId), cutoff);
@@ -322,6 +342,7 @@ namespace itexam_v2.Services.Exams
             public string ExamTitle { get; set; }
             public int? ClassId { get; set; }
             public DateTime AttemptStartedAt { get; set; }
+            public DateTime ExpiresAt { get; set; }
             public ExamAttemptAnswer Answer { get; set; }
             public Models.QuestionPayloads.CloudPracticeOptionsPayload Options { get; set; }
         }
@@ -353,6 +374,7 @@ namespace itexam_v2.Services.Exams
                 ExamTitle = attempt.Exam.Title,
                 ClassId = attempt.ClassId,
                 AttemptStartedAt = attempt.StartTime,
+                ExpiresAt = attempt.ExpiresAt,
                 Answer = answer,
                 Options = options
             };
