@@ -71,7 +71,9 @@ namespace itexam_v2.Services.CloudStorage
             string virtualPath = string.IsNullOrWhiteSpace(configuredPath)
                 ? itexam_v2.Services.Email.GoogleWorkspaceEmailService.DeploymentKeyPath
                 : configuredPath.Trim();
-            string physicalPath = Path.IsPathRooted(virtualPath) ? virtualPath : (mapPath(virtualPath) ?? virtualPath);
+            bool isVirtual = virtualPath.StartsWith("~", StringComparison.Ordinal) || virtualPath.StartsWith("/", StringComparison.Ordinal);
+            string physicalPath = isVirtual ? (mapPath(virtualPath) ?? virtualPath) : virtualPath;
+            string displayName = Path.GetFileName(virtualPath.Replace('\\', '/'));
 
             if (System.IO.File.Exists(physicalPath))
             {
@@ -88,13 +90,13 @@ namespace itexam_v2.Services.CloudStorage
             {
                 System.Diagnostics.Trace.TraceError("Google Service Account key is not readable: {0}", physicalPath);
                 throw new UnauthorizedAccessException(
-                    $"Ứng dụng không có quyền đọc tệp JSON của Google Service Account ({virtualPath}). Hãy cấp quyền đọc cho application pool.", ex);
+                    $"Ứng dụng không có quyền đọc tệp JSON của Google Service Account ({displayName}). Hãy cấp quyền đọc cho application pool.", ex);
             }
             catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException)
             {
                 System.Diagnostics.Trace.TraceError("Google Service Account key not found: {0}", physicalPath);
                 throw new FileNotFoundException(
-                    $"Không tìm thấy tệp JSON của Google Service Account ({virtualPath}).", physicalPath, ex);
+                    $"Không tìm thấy tệp JSON của Google Service Account ({displayName}).", physicalPath, ex);
             }
         }
 

@@ -58,14 +58,22 @@ namespace itexam_v2.Tests
                 var missing = Assert.Throws<FileNotFoundException>(() =>
                     GoogleDriveStorageProvider.ResolveServiceAccountKeyFile(" ", mapPath));
                 Assert.That(requested, Is.EqualTo("~/App_Data/keys_sa.json"));
-                Assert.That(missing.Message, Does.Contain("~/App_Data/keys_sa.json"));
+                Assert.That(missing.Message, Does.Contain("keys_sa.json"));
                 Assert.That(missing.Message, Does.Not.Contain(dir));
+
+                string elsewhere = Path.Combine(dir, "secret-dir", "other.json");
+                var missingAbsolute = Assert.Throws<FileNotFoundException>(() =>
+                    GoogleDriveStorageProvider.ResolveServiceAccountKeyFile(elsewhere, mapPath));
+                Assert.That(missingAbsolute.Message, Does.Not.Contain("secret-dir"));
 
                 string key = Path.Combine(dir, "keys_sa.json");
                 File.WriteAllText(key, "{}");
                 Assert.That(GoogleDriveStorageProvider.ResolveServiceAccountKeyFile(" ~/App_Data/keys_sa.json ", mapPath),
                     Is.EqualTo(key));
                 Assert.That(GoogleDriveStorageProvider.ResolveServiceAccountKeyFile(key, v => null), Is.EqualTo(key));
+                Assert.That(GoogleDriveStorageProvider.ResolveServiceAccountKeyFile("/App_Data/keys_sa.json", mapPath),
+                    Is.EqualTo(key));
+                Assert.That(requested, Is.EqualTo("/App_Data/keys_sa.json"));
             }
             finally
             {
