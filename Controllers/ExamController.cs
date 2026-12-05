@@ -294,11 +294,11 @@ namespace itexam_v2.Controllers
 
         [HttpGet]
         [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
-        public async Task<JsonResult> AttemptGradeDetails(int? attemptId)
+        public async Task<JsonResult> AttemptPracticeGradeDetails(int? attemptId)
         {
             Response.Cache.SetCacheability(HttpCacheability.NoCache);
             Response.Cache.SetNoStore();
-            return Json(await _examService.GetAttemptGradeDetailsAsync(attemptId, _sessionHelper.GetCurrentSession()),
+            return Json(await _examService.GetAttemptPracticeGradeDetailsAsync(attemptId, _sessionHelper.GetCurrentSession()),
                 JsonRequestBehavior.AllowGet);
         }
 

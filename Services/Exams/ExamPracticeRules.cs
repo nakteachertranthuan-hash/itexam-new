@@ -107,16 +107,29 @@ namespace itexam_v2.Services.Exams
         internal const string NoVerifiedCopyMessage =
             "Không có bản bài làm đúng giờ được xác minh nên chưa thể chấm. Điểm thực hành giữ trạng thái chờ để xử lý sự cố, không tự tính 0.";
 
+        internal static IQueryable<ExamAttemptAnswer> PracticeAnswers(IQueryable<ExamAttemptAnswer> answers)
+        {
+            return answers.Where(a => a.RequiresManualGrading ||
+                a.QuestionTypeAtStart == QuestionType.CloudPractice ||
+                (!a.QuestionTypeAtStart.HasValue && a.Question != null && a.Question.QuestionType == QuestionType.CloudPractice));
+        }
+
+        internal static string PracticeGradeBlockReason(bool requiresManualGrading, ExamPracticeArtifactSummary artifact, decimal? maxScore)
+        {
+            if (!requiresManualGrading)
+                return "Câu này không phải câu thực hành cần chấm tay.";
+            if (artifact != null && artifact.BlocksGrading)
+                return NoVerifiedCopyMessage;
+            return maxScore.HasValue ? null : "Câu hỏi chưa có điểm tối đa, không thể chấm.";
+        }
+
         /// <summary>
         /// Điều kiện lưu điểm chấm tay: đúng câu thực hành, có bản đúng giờ đã xác minh (nếu học sinh làm trên Drive) và điểm hợp lệ.
         /// </summary>
         internal static string ValidatePracticeGrade(ExamAttemptAnswer answer, ExamPracticeArtifactSummary artifact, decimal score)
         {
-            if (answer == null || !answer.RequiresManualGrading)
-                return "Câu này không phải câu thực hành cần chấm tay.";
-            if (artifact != null && artifact.BlocksGrading)
-                return NoVerifiedCopyMessage;
-            return ValidateManualScore(score, answer.MaxScoreAtStart);
+            return PracticeGradeBlockReason(answer?.RequiresManualGrading == true, artifact, answer?.MaxScoreAtStart)
+                ?? ValidateManualScore(score, answer.MaxScoreAtStart);
         }
 
         internal static bool IsPng(byte[] content)

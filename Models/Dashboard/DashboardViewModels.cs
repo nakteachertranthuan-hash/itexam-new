@@ -174,6 +174,7 @@ namespace itexam_v2.Models.Dashboard
         public int? AttemptId { get; set; }
         public int? AttemptNumber { get; set; }
         public decimal? TotalScore { get; set; }
+        public bool HasPracticeQuestions { get; set; }
         public bool IsCurrentlyRetaking { get; set; }
         public string SubmitTimeText { get; set; }
 

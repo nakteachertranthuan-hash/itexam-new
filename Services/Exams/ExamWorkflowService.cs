@@ -30,7 +30,7 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<decimal>> GradePracticeAnswerAsync(PracticeGradeInputModel input, UserSessionModel currentUser);
         Task<model_Result<bool>> RecheckPracticeAsync(int attemptId, int questionId, UserSessionModel currentUser);
         Task<model_Result<decimal>> GradeAttemptAsync(ExamAttemptGradeInputModel input, UserSessionModel currentUser);
-        Task<model_Result<ExamAttemptGradeDetailsViewModel>> GetAttemptGradeDetailsAsync(int? attemptId, UserSessionModel currentUser);
+        Task<model_Result<List<ExamPracticeGradeQuestionViewModel>>> GetAttemptPracticeGradeDetailsAsync(int? attemptId, UserSessionModel currentUser);
         Task<int> FinalizeExpiredAttemptsAsync(UserSessionModel currentUser);
         Task<int> FinalizeExpiredAttemptsForExamAsync(int examId, UserSessionModel currentUser);
     }
@@ -752,33 +752,35 @@ namespace itexam_v2.Services.Exams
             }
         }
 
-        public async Task<model_Result<ExamAttemptGradeDetailsViewModel>> GetAttemptGradeDetailsAsync(
+        public async Task<model_Result<List<ExamPracticeGradeQuestionViewModel>>> GetAttemptPracticeGradeDetailsAsync(
             int? attemptId, UserSessionModel currentUser)
         {
             if (!CanGradePractice(currentUser))
-                return model_Result<ExamAttemptGradeDetailsViewModel>.Fail(AttemptGradeTeacherOnly);
+                return model_Result<List<ExamPracticeGradeQuestionViewModel>>.Fail(AttemptGradeTeacherOnly);
             if (!attemptId.HasValue)
-                return model_Result<ExamAttemptGradeDetailsViewModel>.Fail("Dữ liệu chấm điểm không hợp lệ.");
+                return model_Result<List<ExamPracticeGradeQuestionViewModel>>.Fail("Dữ liệu chấm điểm không hợp lệ.");
 
-            var scoped = await GradeableAttemptsAsync(attemptId.Value, currentUser);
-            var attempt = await scoped.Select(a => new
-            {
-                a.TotalScore,
-                a.TeacherFeedback,
-                HasPendingGrade = a.Answers.Any(ans => ans.RequiresManualGrading && !ans.ManualGradedAt.HasValue),
-                MaxScore = !a.Answers.Any() || a.Answers.Any(ans => !ans.MaxScoreAtStart.HasValue)
-                    ? null : a.Answers.Sum(ans => ans.MaxScoreAtStart)
-            }).FirstOrDefaultAsync();
-            if (attempt == null)
-                return model_Result<ExamAttemptGradeDetailsViewModel>.Fail(AttemptGradeNotFound);
+            var result = await GetAttemptResultAsync(attemptId.Value, currentUser);
+            return result.IsSuccess
+                ? model_Result<List<ExamPracticeGradeQuestionViewModel>>.Success(BuildPracticeGradeQuestions(result.Data.QuestionReviews))
+                : model_Result<List<ExamPracticeGradeQuestionViewModel>>.Fail(result.Message);
+        }
 
-            return model_Result<ExamAttemptGradeDetailsViewModel>.Success(new ExamAttemptGradeDetailsViewModel
-            {
-                Score = attempt.TotalScore,
-                TeacherFeedback = attempt.TeacherFeedback,
-                MaxScore = CapAttemptGradeMax(attempt.MaxScore),
-                BlockReason = AttemptGradeBlockReason(attempt.HasPendingGrade, attempt.MaxScore)
-            });
+        internal static List<ExamPracticeGradeQuestionViewModel> BuildPracticeGradeQuestions(IEnumerable<ExamQuestionReviewViewModel> reviews)
+        {
+            return reviews.Where(q => q.QuestionType == QuestionType.CloudPractice || q.RequiresManualGrading)
+                .Select(q => new ExamPracticeGradeQuestionViewModel
+                {
+                    QuestionId = q.QuestionId,
+                    DisplayOrder = q.DisplayOrder,
+                    Title = QuestionIssueReportService.BuildPlainSnippet(q.ContentHtml, 240),
+                    Score = q.IsManuallyGraded ? (decimal?)q.EarnedScore : null,
+                    MaxScore = q.MaxScore,
+                    TeacherFeedback = q.TeacherFeedback,
+                    BlockReason = ExamPracticeRules.PracticeGradeBlockReason(q.RequiresManualGrading, q.Artifact, q.MaxScore),
+                    HasVerifiedOriginal = q.Artifact?.HasVerifiedOriginal == true,
+                    HasDrawing = q.Artifact?.AppType == WorkspaceAppType.DrawIO && q.Artifact.IsVerifiedOnTime
+                }).ToList();
         }
 
         private const string AttemptGradeTeacherOnly = "Chỉ giáo viên phụ trách lớp và môn của bài kiểm tra mới được chấm điểm.";
