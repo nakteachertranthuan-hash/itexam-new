@@ -1032,10 +1032,12 @@
                 if (item.StatusCode === 'Completed' && item.AttemptId !== null && item.AttemptId !== undefined) {
                     const detailHref = examResultDetailBaseUrl + '/' + encodeURIComponent(item.AttemptId) +
                         '?returnUrl=' + encodeURIComponent(currentDashboardUrl);
+                    //button detail
                     const $btnDetail = $('<a class="btn btn-sm btn-outline-secondary rounded-pill px-3"></a>')
                         .attr('href', detailHref)
                         .attr('target', '_blank')
-                        .text('Chi tiết');
+                        .attr('title', 'Chi tiết bài làm')
+                        .text('⫶☰');
                     if (item.HasPracticeQuestions) {
                         $tdAction.append(createGradeButton()
                             .addClass('me-1')
@@ -1049,7 +1051,7 @@
                             }));
                     }
                     (item.PdfLinks || []).forEach(function (link) {
-                        const fileLabel = item.PdfLinks.length === 1 ? 'tệp gốc' : 'câu ' + link.DisplayOrder;
+                        const fileLabel = item.PdfLinks.length === 1 ? 'tệp' : 'câu ' + link.DisplayOrder;
                         const pdfLabel = item.PdfLinks.length === 1 ? 'PDF' : 'PDF câu ' + link.DisplayOrder;
                         if (!link.Available) {
                             $tdAction.append($('<span class="badge bg-light text-secondary border me-1"></span>')
@@ -1081,7 +1083,7 @@
                     $tdAction.append($btnDetail);
                     if (item.CanVoidAttempt) {
                         const $btnVoid = $('<button type="button" class="btn btn-sm btn-outline-danger rounded-pill px-3 ms-1"></button>')
-                            .text('Hủy kết quả / Cho làm lại')
+                            .text('🗑️')
                             .on('click', function () { confirmVoidExamAttempt(item, $btnVoid); });
                         $tdAction.append($btnVoid);
                     }
@@ -1382,9 +1384,11 @@
             $container.append($responsive);
         }
 
+        //Tạo button Chấm điểm
         function createGradeButton() {
             return $('<button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3"></button>')
-                .text('Chấm điểm');
+                .attr('title','Chấm điểm nhanh')
+                .text('✎ᝰ.');
         }
 
         function setQuickGradeMessage(message) {

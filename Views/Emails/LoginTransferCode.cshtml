@@ -51,7 +51,7 @@
                             <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 22px 0;">
                                 <tr>
                                     <td align="center"
-                                        style="background-color:#eff6ff; border:2px dashed #03a4ed; border-radius:10px; padding:18px 16px;">
+                                        style="user-select: all; background-color: #eff6ff; border: 2px dashed #03a4ed; border-radius: 10px; padding: 18px 16px;">
                                         <span style="font-size:32px; font-weight:700; letter-spacing:10px; color:#1d4ed8; font-family:'Courier New', Courier, monospace;">@Model</span>
                                     </td>
                                 </tr>
@@ -78,4 +78,25 @@
         </tr>
     </table>
 </body>
+<script>async function copyText(btn) {
+    const el = document.getElementById("abc");
+    if (!el) return;
+
+    // Lấy text từ input/textarea hoặc thẻ HTML thường
+    const text = (el.value !== undefined ? el.value : el.innerText).trim();
+
+    try {
+      await navigator.clipboard.writeText(text);
+
+      // Hiệu ứng phản hồi trên nút
+      const oldText = btn.innerText;
+      btn.innerText = "Đã copy!";
+      setTimeout(() => {
+        btn.innerText = oldText;
+      }, 1500);
+    } catch (err) {
+      console.error("Không thể copy:", err);
+      alert("Copy thất bại, vui lòng thử lại!");
+    }
+  }</script>
 </html>
