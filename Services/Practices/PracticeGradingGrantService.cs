@@ -129,15 +129,15 @@ namespace itexam_v2.Services.Practices
                     "Không tìm thấy tệp Google Drive gốc riêng tư của câu thực hành này.");
             }
 
-            if (!artifact.CapturedAt.HasValue || !string.IsNullOrWhiteSpace(artifact.CaptureError))
+            if (!artifact.DriveVerifiedAtUtc.HasValue || !string.IsNullOrWhiteSpace(artifact.CaptureError))
             {
                 return model_Result<PracticeGradingAccessResult>.Fail(ExamPracticeRules.NoVerifiedCopyMessage);
             }
 
             DateTime nowUtc = _utcNow();
             DateTime expiresAtUtc = nowUtc.Add(PracticeStorageSettings.GradingGrantLifetime);
-            DateTime cutoff = ExamPracticeRules.VerificationCutoff(attempt.SubmitTime, attempt.ExpiresAt,
-                artifact.DriveLockedAt, artifact.DriveVerificationCutoff);
+            DateTime cutoff = ExamPracticeRules.SubmissionCutoff(attempt.SubmitTime, attempt.ExpiresAt,
+                artifact.DriveLockedAt, recordedCutoff: artifact.DriveVerificationCutoff);
             string drivePermissionId;
             try
             {

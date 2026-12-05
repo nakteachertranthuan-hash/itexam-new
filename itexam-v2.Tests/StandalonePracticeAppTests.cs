@@ -252,7 +252,7 @@ namespace itexam_v2.Tests
                 => throw new AssertionException("Drive must not be called.");
             public Task<System.IO.Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage)
                 => throw new AssertionException("Drive must not be called.");
-            public Task<DateTime?> GetPracticeFileModifiedUtcAsync(string cloudFileId)
+            public Task<PracticeFileVerification> VerifyPracticeFileAsync(string cloudFileId, DateTime cutoffLocal)
                 => throw new AssertionException("Drive must not be called.");
         }
     }

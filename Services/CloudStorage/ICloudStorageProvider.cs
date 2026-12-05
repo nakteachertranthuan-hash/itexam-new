@@ -88,6 +88,13 @@ namespace itexam_v2.Services.CloudStorage
         Task<string> GrantPracticeViewerAsync(string cloudFileId, string studentPermissionId, string teacherEmail, System.DateTime? cutoffLocal = null, System.DateTime? expiresAtUtc = null);
         Task RevokePracticeViewerAsync(string cloudFileId, string drivePermissionId);
         Task<Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage);
-        Task<System.DateTime?> GetPracticeFileModifiedUtcAsync(string cloudFileId);
+        Task<PracticeFileVerification> VerifyPracticeFileAsync(string cloudFileId, System.DateTime cutoffLocal);
+    }
+
+    public sealed class PracticeFileVerification
+    {
+        public string Error { get; set; }
+        public string RevisionId { get; set; }
+        public System.DateTime? ModifiedUtc { get; set; }
     }
 }

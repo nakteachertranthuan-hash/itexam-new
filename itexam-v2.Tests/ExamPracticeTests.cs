@@ -396,7 +396,7 @@ namespace ItExam.Tests
             Func<string, bool, DateTime?, ExamPracticeArtifactSummary> drive = (error, content, at) => new ExamPracticeArtifactSummary
             {
                 AppType = WorkspaceAppType.GoogleDocs, HasDriveFile = true, HasContent = content, CapturedAt = at,
-                CaptureError = error, SubmissionCutoff = captured
+                CaptureError = error, HasPrivateDriveFile = true, DriveVerifiedAtUtc = at
             };
 
             foreach (var unverified in new[]
