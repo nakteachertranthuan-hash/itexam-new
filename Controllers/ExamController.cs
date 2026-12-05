@@ -276,11 +276,22 @@ namespace itexam_v2.Controllers
         [HttpPost]
         [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> GradePracticeAnswer(PracticeGradeInputModel input)
+        public async Task<JsonResult> GradePracticeAnswer([Bind(Exclude = "Score")] PracticeGradeInputModel input, string score)
+        {
+            if (input == null || !ModelState.IsValid || !ExamWorkflowService.TryParseGradeScore(score, out var parsedScore))
+                return Json(model_Result<decimal>.Fail("Dữ liệu chấm điểm không hợp lệ."));
+            input.Score = parsedScore;
+            return Json(await _examService.GradePracticeAnswerAsync(input, _sessionHelper.GetCurrentSession()));
+        }
+
+        [HttpPost]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> GradeAttempt(ExamAttemptGradeInputModel input)
         {
             if (!ModelState.IsValid)
                 return Json(model_Result<decimal>.Fail("Dữ liệu chấm điểm không hợp lệ."));
-            return Json(await _examService.GradePracticeAnswerAsync(input, _sessionHelper.GetCurrentSession()));
+            return Json(await _examService.GradeAttemptAsync(input, _sessionHelper.GetCurrentSession()));
         }
 
         /// <summary>

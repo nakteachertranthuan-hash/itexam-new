@@ -86,7 +86,7 @@
                     <div class="col-md-5">
                         <div class="p-3 bg-light rounded-3 border d-flex justify-content-around align-items-center text-center">
                             <div class="col-7">
-                                <div class="text-muted small fw-semibold">@(Model.IsProvisional ? "ĐIỂM TỰ CHẤM (TẠM TÍNH)" : "TỔNG ĐIỂM ĐẠT ĐƯỢC")</div>
+                                <div class="text-muted small fw-semibold">@(Model.IsProvisional ? "ĐIỂM TỰ CHẤM (TẠM TÍNH)" : Model.TeacherGradedAt.HasValue ? "ĐIỂM GIÁO VIÊN CHẤM" : "TỔNG ĐIỂM ĐẠT ĐƯỢC")</div>
                                 <div class="display-5 fw-bold text-primary" id="result-total-score">
                                     @if (Model.IsProvisional)
                                     {
@@ -122,6 +122,51 @@
                 </div>
             </div>
         </div>
+        if (canGradePractice || Model.TeacherGradedAt.HasValue)
+        {
+            <div class="card border-0 shadow-sm mb-4">
+                <div class="card-body p-4">
+                    <h4 class="h5 fw-bold">Chấm điểm bài kiểm tra</h4>
+                    @if (Model.TeacherGradedAt.HasValue)
+                    {
+                        <p class="mb-2"><strong>Nhận xét của giáo viên:</strong> @(Model.TeacherFeedback ?? "Không có nhận xét.")</p>
+                    }
+                    @if (canGradePractice)
+                    {
+                        if (Model.IsProvisional)
+                        {
+                            <p class="text-muted mb-0">Hãy chấm các câu thực hành bên dưới trước khi lưu điểm toàn bài.</p>
+                        }
+                        else if (!Model.MaxPossibleScore.HasValue)
+                        {
+                            <p class="text-muted mb-0">Không xác định được điểm tối đa của lượt thi này.</p>
+                        }
+                        else
+                        {
+                            var invariantCulture = System.Globalization.CultureInfo.InvariantCulture;
+                            <form id="exam-attempt-grade-form" action="@Url.Action("GradeAttempt", "Exam")" method="post" class="row g-2 align-items-end">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="AttemptId" value="@Model.AttemptId" />
+                                <div class="col-sm-3">
+                                    <label class="form-label small fw-bold" for="attempt-grade-score">Điểm toàn bài</label>
+                                    <input type="number" class="form-control" id="attempt-grade-score" name="Score" min="0"
+                                           max="@Math.Min(Model.MaxPossibleScore.Value, 999.99m).ToString("0.##", invariantCulture)"
+                                           step="0.01" required value="@Model.TotalScore.ToString("0.##", invariantCulture)" />
+                                </div>
+                                <div class="col-sm">
+                                    <label class="form-label small fw-bold" for="attempt-grade-feedback">Nhận xét</label>
+                                    <input type="text" class="form-control" id="attempt-grade-feedback" name="TeacherFeedback"
+                                           maxlength="1000" value="@Model.TeacherFeedback" />
+                                </div>
+                                <div class="col-sm-auto">
+                                    <button type="submit" class="btn btn-primary">@(Model.TeacherGradedAt.HasValue ? "Cập nhật điểm" : "Lưu điểm")</button>
+                                </div>
+                            </form>
+                        }
+                    }
+                </div>
+            </div>
+        }
 
         <div class="row g-4">
             <!-- Cột trái: Chi tiết từng câu hỏi và lời giải -->
@@ -414,6 +459,21 @@
     {
         <form id="practice-grade-antiforgery" hidden>@Html.AntiForgeryToken()</form>
         <script>
+            $('#exam-attempt-grade-form').on('submit', function (e) {
+                e.preventDefault();
+                const $form = $(this);
+                const $btn = $form.find('button[type="submit"]').prop('disabled', true);
+                $.post($form.attr('action'), $form.serialize()).done(function (res) {
+                    if (res && res.IsSuccess) {
+                        window.location.reload();
+                    } else {
+                        window.alert((res && res.Message) || 'Chưa lưu được điểm.');
+                    }
+                }).fail(function () {
+                    window.alert('Mất kết nối, chưa lưu được điểm.');
+                }).always(function () { $btn.prop('disabled', false); });
+            });
+
             $('.practice-grade-form').on('submit', function (e) {
                 e.preventDefault();
                 const $form = $(this);

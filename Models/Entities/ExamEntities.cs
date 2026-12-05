@@ -143,6 +143,9 @@ namespace itexam_v2.Models.Entities
         public DateTime? SubmitTime { get; set; }
 
         public decimal TotalScore { get; set; }
+        public DateTime? TeacherGradedAt { get; set; }
+        public int? TeacherGradedByUserId { get; set; }
+        public string TeacherFeedback { get; set; }
         public ExamAttemptStatus Status { get; set; } = ExamAttemptStatus.Doing;
 
         // Navigation properties

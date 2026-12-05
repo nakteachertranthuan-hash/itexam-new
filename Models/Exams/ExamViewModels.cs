@@ -294,6 +294,18 @@ namespace itexam_v2.Models.Exams
         public string TeacherFeedback { get; set; }
     }
 
+    public class ExamAttemptGradeInputModel
+    {
+        [Required]
+        public int? AttemptId { get; set; }
+
+        [Required]
+        public string Score { get; set; }
+
+        [StringLength(1000)]
+        public string TeacherFeedback { get; set; }
+    }
+
     /// <summary>
     /// Kết quả tổng hợp của một lượt thi sau khi hệ thống chấm điểm hoàn tất.
     /// </summary>
@@ -310,6 +322,8 @@ namespace itexam_v2.Models.Exams
         public DateTime? SubmittedAt { get; set; }
         public decimal TotalScore { get; set; }
         public decimal? MaxPossibleScore { get; set; }
+        public DateTime? TeacherGradedAt { get; set; }
+        public string TeacherFeedback { get; set; }
         public int FullyCorrectCount { get; set; }
         public int TotalQuestions { get; set; }
         public ExamAttemptStatus Status { get; set; }

@@ -29,6 +29,7 @@ namespace itexam_v2.Services.Exams
             bool revalidatePractice = true);
         Task<model_Result<ExamPracticeArtifactFile>> GetPracticeArtifactAsync(int attemptId, int questionId, UserSessionModel currentUser);
         Task<model_Result<decimal>> GradePracticeAnswerAsync(PracticeGradeInputModel input, UserSessionModel currentUser);
+        Task<model_Result<decimal>> GradeAttemptAsync(ExamAttemptGradeInputModel input, UserSessionModel currentUser);
         Task<int> FinalizeExpiredAttemptsAsync(UserSessionModel currentUser);
         Task<int> FinalizeExpiredAttemptsForExamAsync(int examId, UserSessionModel currentUser);
     }
@@ -629,18 +630,24 @@ namespace itexam_v2.Services.Exams
                 return query;
             if (!currentUser.SchoolId.HasValue || (!currentUser.IsAdmin && !currentUser.IsTeacher))
                 return null;
-            query = AccessScopeService.ExamAttemptsInSchool(query, currentUser.SchoolId.Value)
-                .Where(a => a.Student.Role == UserRole.Student);
             if (currentUser.IsTeacher)
             {
                 var classIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: true);
                 int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
-                query = query.Where(a => a.Exam.SubjectId == subjectId &&
+                return TeacherReviewableAttempts(query, _db.StudentClassHistories, currentUser.SchoolId.Value, subjectId, classIds);
+            }
+            return AccessScopeService.ExamAttemptsInSchool(query, currentUser.SchoolId.Value)
+                .Where(a => a.Student.Role == UserRole.Student);
+        }
+
+        internal static IQueryable<ExamAttempt> TeacherReviewableAttempts(IQueryable<ExamAttempt> attempts,
+            IQueryable<StudentClassHistory> histories, int schoolId, int subjectId, List<int> classIds)
+        {
+            return AccessScopeService.ExamAttemptsInSchool(attempts, schoolId)
+                .Where(a => a.Student.Role == UserRole.Student && a.Exam.SubjectId == subjectId &&
                     ((a.ClassId.HasValue && classIds.Contains(a.ClassId.Value)) ||
                      (!a.ClassId.HasValue && a.Student.ClassId.HasValue && classIds.Contains(a.Student.ClassId.Value)) ||
-                     (!a.ClassId.HasValue && _db.StudentClassHistories.Any(h => h.StudentId == a.StudentId && classIds.Contains(h.ClassId)))));
-            }
-            return query;
+                     (!a.ClassId.HasValue && histories.Any(h => h.StudentId == a.StudentId && classIds.Contains(h.ClassId)))));
         }
 
         public async Task<model_Result<ExamPracticeArtifactFile>> GetPracticeArtifactAsync(int attemptId, int questionId,
@@ -725,6 +732,38 @@ namespace itexam_v2.Services.Exams
                 await _db.SaveChangesAsync();
                 transaction.Commit();
                 return model_Result<decimal>.Success(attempt.TotalScore, "Đã lưu điểm thực hành.");
+            }
+        }
+
+        public async Task<model_Result<decimal>> GradeAttemptAsync(ExamAttemptGradeInputModel input, UserSessionModel currentUser)
+        {
+            if (!CanGradePractice(currentUser))
+                return model_Result<decimal>.Fail("Chỉ giáo viên phụ trách lớp và môn của bài kiểm tra mới được chấm điểm.");
+            if (input == null || !input.AttemptId.HasValue || !TryParseGradeScore(input.Score, out decimal score))
+                return model_Result<decimal>.Fail("Dữ liệu chấm điểm không hợp lệ.");
+
+            int attemptId = input.AttemptId.Value;
+            var scoped = await StaffReviewableAttemptsAsync(_db.ExamAttempts.Where(a => a.Id == attemptId &&
+                CanReviewStatuses.Contains(a.Status)), currentUser);
+            const string notFound = "Không tìm thấy lượt thi đã nộp hoặc bạn không có quyền chấm.";
+            if (scoped == null || !await scoped.AnyAsync())
+                return model_Result<decimal>.Fail(notFound);
+
+            using (var transaction = _db.Database.BeginTransaction())
+            {
+                await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", attemptId)
+                    .ToListAsync();
+                var attempt = await scoped.Include(a => a.Answers).FirstOrDefaultAsync();
+                if (attempt == null)
+                    return model_Result<decimal>.Fail(notFound);
+
+                string error = ApplyAttemptGrade(attempt, score, input.TeacherFeedback, currentUser.UserId, DateTime.Now);
+                if (error != null)
+                    return model_Result<decimal>.Fail(error);
+
+                await _db.SaveChangesAsync();
+                transaction.Commit();
+                return model_Result<decimal>.Success(attempt.TotalScore, "Đã lưu điểm và nhận xét bài kiểm tra.");
             }
         }
 
@@ -814,6 +853,43 @@ namespace itexam_v2.Services.Exams
         private static readonly ExamAttemptStatus[] CanReviewStatuses =
             { ExamAttemptStatus.Submitted, ExamAttemptStatus.TimeoutSubmitted };
 
+        internal static bool TryParseGradeScore(string raw, out decimal score)
+        {
+            return decimal.TryParse(raw?.Trim().Replace(',', '.'),
+                NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out score);
+        }
+
+        private static decimal? GetAttemptMaxScore(ExamAttempt attempt)
+        {
+            return attempt.Answers.Count > 0 && attempt.Answers.All(a => a.MaxScoreAtStart.HasValue)
+                ? attempt.Answers.Sum(a => a.MaxScoreAtStart)
+                : null;
+        }
+
+        internal static string ApplyAttemptGrade(ExamAttempt attempt, decimal score, string feedback, int graderId, DateTime now)
+        {
+            if (!CanReviewAttempt(attempt.Status))
+                return "Chỉ chấm điểm lượt thi đã nộp.";
+            if (attempt.Answers.Any(ExamPracticeRules.IsPendingManualGrade))
+                return "Hãy chấm các câu thực hành trước khi lưu điểm toàn bài.";
+
+            decimal? maxScore = GetAttemptMaxScore(attempt);
+            if (!maxScore.HasValue)
+                return "Không xác định được điểm tối đa của lượt thi.";
+            if (score < 0m || score > Math.Min(maxScore.Value, 999.99m) || Math.Round(score, 2) != score)
+                return "Điểm phải nằm trong thang điểm của lượt thi và có tối đa hai chữ số thập phân.";
+
+            string cleanFeedback = string.IsNullOrWhiteSpace(feedback) ? null : feedback.Trim();
+            if (cleanFeedback != null && cleanFeedback.Length > 1000)
+                return "Nhận xét không vượt quá 1000 ký tự.";
+
+            attempt.TotalScore = score;
+            attempt.TeacherFeedback = cleanFeedback;
+            attempt.TeacherGradedByUserId = graderId;
+            attempt.TeacherGradedAt = now;
+            return null;
+        }
+
         internal static void ApplyManualGrade(ExamAttempt attempt, ExamAttemptAnswer answer, decimal score, string feedback,
             int graderId, DateTime now)
         {
@@ -822,7 +898,8 @@ namespace itexam_v2.Services.Exams
             answer.TeacherFeedback = string.IsNullOrWhiteSpace(feedback) ? null : feedback.Trim();
             answer.ManualGradedAt = now;
             answer.ManualGradedByUserId = graderId;
-            attempt.TotalScore = ExamPracticeRules.TotalScore(attempt.Answers);
+            if (!attempt.TeacherGradedAt.HasValue)
+                attempt.TotalScore = ExamPracticeRules.TotalScore(attempt.Answers);
         }
 
         #region --- Các hàm xử lý nội bộ ---
@@ -950,9 +1027,9 @@ namespace itexam_v2.Services.Exams
                 Status = attempt.Status,
                 TotalQuestions = answers.Count,
                 FullyCorrectCount = answers.Count(a => a.IsCorrect),
-                MaxPossibleScore = attempt.Answers.Count > 0 && attempt.Answers.All(a => a.MaxScoreAtStart.HasValue)
-                    ? attempt.Answers.Sum(a => a.MaxScoreAtStart)
-                    : null
+                MaxPossibleScore = GetAttemptMaxScore(attempt),
+                TeacherFeedback = attempt.TeacherFeedback,
+                TeacherGradedAt = attempt.TeacherGradedAt
             };
 
             int order = 1;
