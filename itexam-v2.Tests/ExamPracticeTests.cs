@@ -197,12 +197,19 @@ namespace ItExam.Tests
         }
 
         [Test]
-        public void CutoffIsSubmissionTimeButNeverAfterDeadline()
+        public void CutoffBuffersLockCompletionAndLegacyEvidenceButNeverExceedsDeadlineGrace()
         {
             var expires = new DateTime(2026, 11, 25, 9, 0, 0);
-            Assert.That(ExamPracticeRules.SubmissionCutoff(expires.AddMinutes(-10), expires), Is.EqualTo(expires.AddMinutes(-10)));
+            var submitted = expires.AddMinutes(-10);
+            Assert.That(ExamPracticeRules.SubmissionCutoff(submitted, expires), Is.EqualTo(submitted.AddSeconds(30)));
+            Assert.That(ExamPracticeRules.SubmissionCutoff(submitted, expires, submitted.AddSeconds(4)),
+                Is.EqualTo(submitted.AddSeconds(34)));
+            Assert.That(ExamPracticeRules.SubmissionCutoff(submitted, expires, capturedAt: submitted.AddSeconds(3)),
+                Is.EqualTo(submitted.AddSeconds(33)));
             Assert.That(ExamPracticeRules.SubmissionCutoff(null, expires), Is.EqualTo(expires.AddSeconds(30)));
             Assert.That(ExamPracticeRules.SubmissionCutoff(expires.AddHours(2), expires), Is.EqualTo(expires.AddSeconds(30)));
+            Assert.That(ExamPracticeRules.SubmissionCutoff(submitted, expires, expires.AddMinutes(2)),
+                Is.EqualTo(expires.AddSeconds(30)));
         }
 
         [Test]

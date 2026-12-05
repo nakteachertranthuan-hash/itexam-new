@@ -25,6 +25,7 @@ namespace itexam_v2.Services.Exams
         Task LockAttemptArtifactsAsync(int attemptId);
         Task CaptureAttemptArtifactsAsync(int attemptId);
         Task RevalidateCapturedOriginalAsync(ExamPracticeArtifactSummary artifact, DateTime cutoff);
+        Task<bool> RecheckDriveArtifactAsync(ExamPracticeArtifact artifact, DateTime? submitTime, DateTime expiresAt);
         Task<byte[]> DownloadDrawingAsync(string drawingFileId);
     }
 
@@ -98,8 +99,7 @@ namespace itexam_v2.Services.Exams
                     artifact.PermissionId = await _storage.OpenPracticeFileAsync(artifact.CloudFileId, artifact.PermissionId, studentEmail);
                     if (DateTime.Now >= context.ExpiresAt)
                     {
-                        await _storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
-                        artifact.EditUrl = null;
+                        await LockDriveArtifactAsync(_storage, artifact);
                     }
                     await _db.SaveChangesAsync();
                     transaction.Commit();
@@ -117,9 +117,11 @@ namespace itexam_v2.Services.Exams
                 string editUrl = file.EmbedEditUrl ?? file.WebViewLink;
                 DateTime now = DateTime.Now;
                 bool expired = now >= context.ExpiresAt;
+                DateTime? driveLockedAt = null;
                 if (expired)
                 {
                     await _storage.SetPracticeFileEditableAsync(file.CloudFileId, permissionId, editable: false);
+                    driveLockedAt = DateTime.Now;
                     editUrl = null;
                 }
                 _db.ExamPracticeArtifacts.Add(new ExamPracticeArtifact
@@ -132,6 +134,7 @@ namespace itexam_v2.Services.Exams
                     CloudFileId = file.CloudFileId,
                     PermissionId = permissionId,
                     EditUrl = editUrl,
+                    DriveLockedAt = driveLockedAt,
                     StorageVersion = storageVersion,
                     CreatedAt = now,
                     UpdatedAt = now
@@ -228,7 +231,7 @@ namespace itexam_v2.Services.Exams
 
         public async Task LockAttemptArtifactsAsync(int attemptId)
         {
-            var artifacts = await DriveArtifacts(attemptId).AsNoTracking().ToListAsync();
+            var artifacts = await DriveArtifacts(attemptId).Where(a => a.DriveLockedAt == null).ToListAsync();
             await LockDriveArtifactsAsync(_storage, artifacts);
         }
 
@@ -238,7 +241,7 @@ namespace itexam_v2.Services.Exams
             {
                 try
                 {
-                    await storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
+                    await LockDriveArtifactAsync(storage, artifact);
                 }
                 catch (Exception ex)
                 {
@@ -246,6 +249,13 @@ namespace itexam_v2.Services.Exams
                         artifact.AttemptId, artifact.QuestionId, ex.GetType().Name);
                 }
             }
+        }
+
+        internal static async Task LockDriveArtifactAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact)
+        {
+            await storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
+            artifact.DriveLockedAt = artifact.DriveLockedAt ?? DateTime.Now;
+            artifact.EditUrl = null;
         }
 
         private IQueryable<ExamPracticeArtifact> DriveArtifacts(int attemptId)
@@ -260,28 +270,33 @@ namespace itexam_v2.Services.Exams
         /// </summary>
         public async Task CaptureAttemptArtifactsAsync(int attemptId)
         {
-            var attempt = await _db.ExamAttempts.AsNoTracking().Where(a => a.Id == attemptId &&
-                    (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted))
-                .Select(a => new { a.SubmitTime, a.ExpiresAt }).FirstOrDefaultAsync();
-            if (attempt == null)
-                return;
-            DateTime cutoff = ExamPracticeRules.SubmissionCutoff(attempt.SubmitTime, attempt.ExpiresAt);
-
-            var pending = await DriveArtifacts(attemptId).Where(a => a.CapturedAt == null).ToListAsync();
-            foreach (var artifact in pending)
+            using (var transaction = _db.Database.BeginTransaction())
             {
-                await CaptureArtifactAsync(_storage, artifact, cutoff, PracticeStorageSettings.AutoCapturePracticePdf);
+                await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", attemptId)
+                    .ToListAsync();
+                var attempt = await _db.ExamAttempts.AsNoTracking().Where(a => a.Id == attemptId &&
+                        (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted))
+                    .Select(a => new { a.SubmitTime, a.ExpiresAt }).FirstOrDefaultAsync();
+                if (attempt == null)
+                    return;
+                var pending = await DriveArtifacts(attemptId).Where(a => a.CapturedAt == null).ToListAsync();
+                foreach (var artifact in pending)
+                    await CaptureArtifactAsync(_storage, artifact, attempt.SubmitTime, attempt.ExpiresAt, PracticeStorageSettings.AutoCapturePracticePdf);
                 await _db.SaveChangesAsync();
+                transaction.Commit();
             }
         }
 
-        internal static async Task CaptureArtifactAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact, DateTime cutoff,
+        internal static async Task CaptureArtifactAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact,
+            DateTime? submitTime, DateTime expiresAt,
             bool capturePdfSnapshot = false)
         {
             try
             {
-                await storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
-                artifact.EditUrl = null;
+                if (!artifact.DriveLockedAt.HasValue)
+                    await LockDriveArtifactAsync(storage, artifact);
+                DateTime cutoff = ExamPracticeRules.SubmissionCutoff(submitTime, expiresAt, artifact.DriveLockedAt,
+                    recordedCutoff: artifact.DriveVerificationCutoff);
                 // Đọc thời điểm sửa cuối sau khi đã khóa quyền sửa, nên mọi lần sửa muộn (kể cả trước một lần thu lại) đều bị phát hiện.
                 string lateEdit = ExamPracticeRules.LateEditError(
                     await storage.GetPracticeFileModifiedUtcAsync(artifact.CloudFileId), cutoff);
@@ -308,6 +323,43 @@ namespace itexam_v2.Services.Exams
         public Task RevalidateCapturedOriginalAsync(ExamPracticeArtifactSummary artifact, DateTime cutoff)
         {
             return RevalidateCapturedOriginalAsync(_storage, artifact, cutoff);
+        }
+
+        public Task<bool> RecheckDriveArtifactAsync(ExamPracticeArtifact artifact, DateTime? submitTime, DateTime expiresAt)
+        {
+            return RecheckDriveArtifactAsync(_storage, artifact, submitTime, expiresAt);
+        }
+
+        internal static async Task<bool> RecheckDriveArtifactAsync(IPracticeFileStorage storage,
+            ExamPracticeArtifact artifact, DateTime? submitTime, DateTime expiresAt)
+        {
+            DateTime cutoff = ExamPracticeRules.SubmissionCutoff(submitTime, expiresAt,
+                artifact.DriveLockedAt, artifact.CapturedAt, artifact.DriveVerificationCutoff);
+            artifact.DriveVerificationCutoff = cutoff;
+            try
+            {
+                await LockDriveArtifactAsync(storage, artifact);
+                artifact.CaptureError = ExamPracticeRules.LateEditError(
+                    await storage.GetPracticeFileModifiedUtcAsync(artifact.CloudFileId), cutoff);
+                if (artifact.CaptureError != null)
+                    return false;
+
+                artifact.CapturedAt = DateTime.Now;
+                artifact.Content = null;
+                artifact.ContentType = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Trace.TraceWarning("Exam practice recheck failed: questionId={0}; exception={1}",
+                    artifact.QuestionId, ex.GetType().Name);
+                artifact.CaptureError = "Chưa thể khóa hoặc xác minh bài làm trên Google Drive. Vui lòng thử lại.";
+                return false;
+            }
+            finally
+            {
+                artifact.UpdatedAt = DateTime.Now;
+            }
         }
 
         internal static async Task RevalidateCapturedOriginalAsync(IPracticeFileStorage storage,

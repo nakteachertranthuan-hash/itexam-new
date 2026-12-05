@@ -76,10 +76,24 @@ namespace itexam_v2.Services.Exams
         private const int SubmissionDeadlineGraceSeconds = 30;
 
         /// <summary>
-        /// Mốc giờ nộp của bài thực hành: lúc nộp bài, nhưng không muộn hơn giờ hết hạn (cộng thời gian chờ mạng).
+        /// Cho phép Google đồng bộ sau khi khóa tệp nhưng không kéo dài quá thời gian ân hạn của lượt thi.
         /// </summary>
-        internal static DateTime SubmissionCutoff(DateTime? submitTime, DateTime expiresAt)
+        internal static DateTime SubmissionCutoff(DateTime? submitTime, DateTime expiresAt,
+            DateTime? driveLockedAt = null, DateTime? capturedAt = null, DateTime? recordedCutoff = null)
         {
+            if (recordedCutoff.HasValue)
+                return recordedCutoff.Value;
+            DateTime latest = expiresAt.AddSeconds(SubmissionDeadlineGraceSeconds);
+            DateTime anchor = driveLockedAt ?? capturedAt ?? submitTime ?? expiresAt;
+            DateTime buffered = anchor.AddSeconds(SubmissionDeadlineGraceSeconds);
+            return buffered < latest ? buffered : latest;
+        }
+
+        internal static DateTime VerificationCutoff(DateTime? submitTime, DateTime expiresAt, DateTime? driveLockedAt,
+            DateTime? recordedCutoff)
+        {
+            if (driveLockedAt.HasValue || recordedCutoff.HasValue)
+                return SubmissionCutoff(submitTime, expiresAt, driveLockedAt, recordedCutoff: recordedCutoff);
             DateTime latest = expiresAt.AddSeconds(SubmissionDeadlineGraceSeconds);
             return submitTime.HasValue && submitTime.Value < latest ? submitTime.Value : latest;
         }

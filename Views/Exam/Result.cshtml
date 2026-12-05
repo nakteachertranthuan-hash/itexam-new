@@ -308,6 +308,13 @@
                                         <div class="small mt-2"><strong>Nhận xét của giáo viên:</strong> @item.TeacherFeedback</div>
                                     }
 
+                                    @if (canGradePractice && artifact != null && artifact.BlocksGrading && artifact.HasPrivateDriveFile &&
+                                         (artifact.CapturedAt.HasValue || !string.IsNullOrWhiteSpace(artifact.CaptureError)))
+                                    {
+                                        <button type="button" class="btn btn-sm btn-outline-primary mt-2 practice-recheck" data-question-id="@item.QuestionId">
+                                            Xác minh lại bài làm
+                                        </button>
+                                    }
                                     @if (canGradePractice && (artifact == null || !artifact.BlocksGrading))
                                     {
                                         <form class="practice-grade-form row g-2 align-items-end mt-2" data-question-id="@item.QuestionId">
@@ -471,6 +478,23 @@
                     }
                 }).fail(function () {
                     window.alert('Mất kết nối, chưa lưu được điểm.');
+                }).always(function () { $btn.prop('disabled', false); });
+            });
+
+            $('.practice-recheck').on('click', function () {
+                const $btn = $(this).prop('disabled', true);
+                $.post('@Url.Action("RecheckPractice", "Exam")', {
+                    __RequestVerificationToken: $('#practice-grade-antiforgery input[name="__RequestVerificationToken"]').val(),
+                    AttemptId: @Model.AttemptId,
+                    QuestionId: $btn.data('question-id')
+                }).done(function (res) {
+                    if (res && res.IsSuccess) {
+                        window.location.reload();
+                    } else {
+                        window.alert((res && res.Message) || 'Chưa xác minh được bài làm.');
+                    }
+                }).fail(function () {
+                    window.alert('Mất kết nối, chưa xác minh được bài làm.');
                 }).always(function () { $btn.prop('disabled', false); });
             });
 
