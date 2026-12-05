@@ -273,10 +273,8 @@ namespace itexam_v2.Services.Exams
             if (student == null || !student.IsStudent)
                 return new OpenPracticeContext { Error = "Chỉ học sinh mới làm được bài thực hành." };
 
-            var lockedId = await _db.Database.SqlQuery<int>(
-                "SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0 AND StudentId = @p1",
-                attemptId, student.UserId).SingleOrDefaultAsync();
-            var attempt = lockedId == 0 ? null : await _db.ExamAttempts.Include(a => a.Exam)
+            var lockedId = await ExamWorkflowService.LockStudentAttemptIdAsync(_db, attemptId, student.UserId);
+            var attempt = !lockedId.HasValue ? null : await _db.ExamAttempts.Include(a => a.Exam)
                 .FirstOrDefaultAsync(a => a.Id == lockedId);
             if (attempt == null || !attempt.Exam.SchoolId.HasValue || attempt.Exam.SchoolId != student.SchoolId)
                 return new OpenPracticeContext { Error = "Không tìm thấy lượt làm bài của bạn." };

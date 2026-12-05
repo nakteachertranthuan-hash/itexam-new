@@ -867,7 +867,7 @@
                 $tr.append($tdScore);
 
                 const $tdAction = $('<td class="text-end"></td>');
-                if (item.StatusCode === 'Completed' && item.AttemptId) {
+                if (item.StatusCode === 'Completed' && item.AttemptId !== null && item.AttemptId !== undefined) {
                     const detailHref = examResultDetailBaseUrl + '/' + encodeURIComponent(item.AttemptId) +
                         '?returnUrl=' + encodeURIComponent(currentDashboardUrl);
                     const $btnDetail = $('<a class="btn btn-sm btn-outline-secondary rounded-pill px-3"></a>')

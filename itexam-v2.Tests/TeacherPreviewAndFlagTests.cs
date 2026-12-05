@@ -1,7 +1,10 @@
 using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.Serialization;
 using System.Threading.Tasks;
+using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
@@ -194,6 +197,86 @@ namespace itexam_v2.Tests
             Assert.That(studentRes.IsSuccess, Is.False);
         }
 
+        [TestCase("0", "10", true)]
+        [TestCase("5", "0", true)]
+        [TestCase(null, "10", false)]
+        [TestCase("5", null, false)]
+        public void SaveAnswerInput_BindsZeroButRejectsMissingIds(string attemptId, string questionId, bool expectedValid)
+        {
+            var values = new NameValueCollection();
+            if (attemptId != null) values.Add("AttemptId", attemptId);
+            if (questionId != null) values.Add("QuestionId", questionId);
+            var bindingContext = new ModelBindingContext
+            {
+                ModelMetadata = ModelMetadataProviders.Current.GetMetadataForType(null, typeof(SaveAnswerInputModel)),
+                ValueProvider = new NameValueCollectionValueProvider(values, CultureInfo.InvariantCulture)
+            };
+
+            var input = (SaveAnswerInputModel)new DefaultModelBinder().BindModel(new ControllerContext(), bindingContext);
+
+            Assert.That(bindingContext.ModelState.IsValid, Is.EqualTo(expectedValid));
+            Assert.That(input.AttemptId, Is.EqualTo(attemptId == null ? (int?)null : int.Parse(attemptId)));
+            Assert.That(input.QuestionId, Is.EqualTo(questionId == null ? (int?)null : int.Parse(questionId)));
+        }
+
+        [TestCase("0", "10", true)]
+        [TestCase("5", "0", true)]
+        [TestCase(null, "10", false)]
+        [TestCase("5", null, false)]
+        public void PracticeGradeInput_BindsZeroButRejectsMissingIds(string attemptId, string questionId, bool expectedValid)
+        {
+            var values = new NameValueCollection();
+            if (attemptId != null) values.Add("AttemptId", attemptId);
+            if (questionId != null) values.Add("QuestionId", questionId);
+            var bindingContext = new ModelBindingContext
+            {
+                ModelMetadata = ModelMetadataProviders.Current.GetMetadataForType(null, typeof(PracticeGradeInputModel)),
+                ValueProvider = new NameValueCollectionValueProvider(values, CultureInfo.InvariantCulture)
+            };
+            var input = (PracticeGradeInputModel)new DefaultModelBinder().BindModel(new ControllerContext(), bindingContext);
+
+            Assert.That(bindingContext.ModelState.IsValid, Is.EqualTo(expectedValid));
+            Assert.That(input.AttemptId, Is.EqualTo(attemptId == null ? (int?)null : int.Parse(attemptId)));
+            Assert.That(input.QuestionId, Is.EqualTo(questionId == null ? (int?)null : int.Parse(questionId)));
+        }
+
+        [TestCase(0, 10, SessionVerifyStatus.SessionExpired)]
+        [TestCase(5, 0, SessionVerifyStatus.SessionExpired)]
+        [TestCase(null, 10, SessionVerifyStatus.Valid)]
+        [TestCase(5, null, SessionVerifyStatus.Valid)]
+        public async Task SaveSingleAnswerAsync_VerifiesSessionOnlyWhenBothIdsArePresent(
+            int? attemptId, int? questionId, SessionVerifyStatus expectedStatus)
+        {
+            var service = new ExamWorkflowService(
+                CreateDummyDbContext(),
+                new StubAuthVerificationService(model_Result<UserSessionModel>.SessionFail(SessionVerifyStatus.SessionExpired, "Phiên hết hạn")),
+                new QuestionStrategyFactory());
+
+            var result = await service.SaveSingleAnswerAsync(new SaveAnswerInputModel
+            {
+                AttemptId = attemptId,
+                QuestionId = questionId
+            });
+
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.VerifyStatus, Is.EqualTo(expectedStatus));
+        }
+
+        [TestCase(0, SessionVerifyStatus.SessionExpired)]
+        [TestCase(null, SessionVerifyStatus.Valid)]
+        public async Task SubmitAndGradeExamAsync_VerifiesSessionWhenAttemptIdIsZero(int? attemptId, SessionVerifyStatus expectedStatus)
+        {
+            var service = new ExamWorkflowService(
+                CreateDummyDbContext(),
+                new StubAuthVerificationService(model_Result<UserSessionModel>.SessionFail(SessionVerifyStatus.SessionExpired, "Phiên hết hạn")),
+                new QuestionStrategyFactory());
+
+            var result = await service.SubmitAndGradeExamAsync(new SubmitExamInputModel { AttemptId = attemptId });
+
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.VerifyStatus, Is.EqualTo(expectedStatus));
+        }
+
         [Test]
         public async Task ToggleFlagQuestionAsync_RejectsInvalidInputAndUnauthenticatedSession()
         {
@@ -207,11 +290,12 @@ namespace itexam_v2.Tests
 
             var badAttempt = await service.ToggleFlagQuestionAsync(new ToggleFlagQuestionInputModel
             {
-                AttemptId = 0,
+                AttemptId = null,
                 QuestionId = 10,
                 IsFlagged = true
             });
             Assert.That(badAttempt.IsSuccess, Is.False);
+            Assert.That(badAttempt.VerifyStatus, Is.EqualTo(SessionVerifyStatus.Valid));
 
             var unauthRes = await service.ToggleFlagQuestionAsync(new ToggleFlagQuestionInputModel
             {
@@ -221,6 +305,26 @@ namespace itexam_v2.Tests
             });
             Assert.That(unauthRes.IsSuccess, Is.False);
             Assert.That(unauthRes.VerifyStatus, Is.EqualTo(SessionVerifyStatus.SessionExpired));
+        }
+
+        [TestCase(0, 10)]
+        [TestCase(5, 0)]
+        public async Task ToggleFlagQuestionAsync_VerifiesSessionWhenAnIdIsZero(int attemptId, int questionId)
+        {
+            var service = new ExamWorkflowService(
+                CreateDummyDbContext(),
+                new StubAuthVerificationService(model_Result<UserSessionModel>.SessionFail(SessionVerifyStatus.SessionExpired, "Phiên hết hạn")),
+                new QuestionStrategyFactory());
+
+            var result = await service.ToggleFlagQuestionAsync(new ToggleFlagQuestionInputModel
+            {
+                AttemptId = attemptId,
+                QuestionId = questionId,
+                IsFlagged = true
+            });
+
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.VerifyStatus, Is.EqualTo(SessionVerifyStatus.SessionExpired));
         }
 
         [Test]
