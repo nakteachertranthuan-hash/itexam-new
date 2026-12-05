@@ -481,6 +481,27 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task ExamRecheck_PreservesArchivedPdfAndCaptureTime()
+        {
+            var submittedAt = new DateTime(2026, 11, 25, 9, 0, 0, DateTimeKind.Local);
+            var capturedAt = submittedAt.AddSeconds(3);
+            var pdf = new byte[] { 37, 80, 68, 70 };
+            var artifact = new ExamPracticeArtifact
+            {
+                AppType = WorkspaceAppType.GoogleDocs, CloudFileId = "doc",
+                PermissionId = StudentPractice.PrivatePermissionPrefix + "student",
+                CapturedAt = capturedAt, Content = pdf, ContentType = "application/pdf"
+            };
+            var storage = new FakeDrive { ModifiedUtc = submittedAt.AddSeconds(2).ToUniversalTime() };
+
+            Assert.That(await ExamPracticeService.RecheckDriveArtifactAsync(storage, artifact, submittedAt, submittedAt.AddMinutes(10)), Is.True);
+            Assert.That(artifact.DriveVerifiedAtUtc, Is.Not.Null);
+            Assert.That(artifact.CapturedAt, Is.EqualTo(capturedAt));
+            Assert.That(artifact.Content, Is.EqualTo(pdf));
+            Assert.That(artifact.ContentType, Is.EqualTo("application/pdf"));
+        }
+
+        [Test]
         public async Task ExamRecheck_ThenResultAndGradeUseStoredVerificationEvenIfDriveChanges()
         {
             var submittedAt = new DateTime(2026, 11, 25, 9, 0, 0, DateTimeKind.Local);

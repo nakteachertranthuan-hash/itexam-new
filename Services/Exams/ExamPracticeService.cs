@@ -346,9 +346,7 @@ namespace itexam_v2.Services.Exams
                 if (artifact.CaptureError != null)
                     return false;
 
-                artifact.CapturedAt = DateTime.Now;
-                artifact.Content = null;
-                artifact.ContentType = null;
+                artifact.CapturedAt = artifact.CapturedAt ?? DateTime.Now;
                 return true;
             }
             catch (Exception ex)
