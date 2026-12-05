@@ -1344,44 +1344,79 @@
         function renderExamPracticeGradeQuestions(target, questions) {
             const $list = $('#modal-exam-practice-questions').empty();
             const gradeFields = [];
+
             questions.forEach(function (question) {
                 const $card = $('<div class="border rounded p-3 mb-3"></div>');
-                $card.append($('<h6 class="fw-bold mb-1"></h6>').text(
-                    'Câu ' + question.DisplayOrder + (question.Title ? ': ' + question.Title : '')));
-                const $status = $('<span class="badge mb-2"></span>');
-                function updateStatus(score) {
-                    $status.toggleClass('bg-secondary', score == null).toggleClass('bg-success', score != null)
-                        .text(score == null ? 'Chưa chấm' : 'Đã chấm: ' + score + ' / ' + (question.MaxScore ?? '—'));
-                }
-                updateStatus(question.Score);
-                $card.append($status);
 
+                // 1. Tiêu đề bên trái, (tối đa X điểm) bên phải
+                const $header = $('<div class="d-flex justify-content-between align-items-baseline gap-2 mb-2"></div>');
+                $header.append(
+                    $('<h6 class="fw-bold mb-0"></h6>').text(
+                        'Câu ' + question.DisplayOrder + (question.Title ? ': ' + question.Title : '')
+                    )
+                );
+                if (question.MaxScore != null) {
+                    $header.append(
+                        $('<span class="small text-muted text-nowrap"></span>').text(
+                            '(tối đa ' + question.MaxScore + ' điểm)'
+                        )
+                    );
+                }
+                $card.append($header);
+
+                // Tạo sẵn nút mở tệp (nếu có) để đặt ngang hàng với ô điểm
+                let $openFileBtn = null;
                 if (question.HasVerifiedOriginal || question.HasDrawing) {
                     const url = (question.HasVerifiedOriginal ? examOriginalPracticeBaseUrl : examPdfBaseUrl) +
                         '?attemptId=' + encodeURIComponent(target.id) + '&questionId=' + encodeURIComponent(question.QuestionId);
-                    $card.append($('<a class="btn btn-sm btn-outline-primary ms-2 mb-2" target="_blank" rel="noopener"></a>')
-                        .attr('href', url).text(question.HasVerifiedOriginal ? 'Mở tệp gốc (Chỉ xem)' : 'Mở sơ đồ bài làm'));
+                    $openFileBtn = $('<a class="btn btn-sm btn-outline-primary text-nowrap" target="_blank" rel="noopener"></a>')
+                        .attr('href', url)
+                        .text(question.HasVerifiedOriginal ? 'Mở tệp gốc (Chỉ xem)' : 'Mở sơ đồ bài làm');
                 }
 
+                // Giữ hàm rỗng để không gây lỗi nếu code gọi lưu điểm bên ngoài có gọi field.updateStatus(...)
+                function updateStatus() { }
+
                 if (question.BlockReason) {
+                    if ($openFileBtn) {
+                        $card.append($('<div class="mb-2"></div>').append($openFileBtn));
+                    }
                     $card.append($('<p class="small text-warning-emphasis mb-0"></p>').text(question.BlockReason));
                 } else {
                     const scoreId = 'quick-grade-score-' + question.DisplayOrder;
                     const feedbackId = 'quick-grade-feedback-' + question.DisplayOrder;
-                    const $score = $('<input type="text" inputmode="decimal" class="form-control" />')
-                        .attr('id', scoreId).val(question.Score ?? '');
+
+                    // 3. Bỏ badge, dùng placeholder "Chưa chấm" cho ô nhập điểm
+                    const $score = $('<input type="text" inputmode="decimal" class="form-control" placeholder="Chưa chấm" />')
+                        .attr('id', scoreId)
+                        .val(question.Score ?? '');
+
                     const $feedback = $('<textarea class="form-control" rows="2" maxlength="2000"></textarea>')
-                        .attr('id', feedbackId).val(question.TeacherFeedback || '');
+                        .attr('id', feedbackId)
+                        .val(question.TeacherFeedback || '');
+
                     const $message = $('<p class="small mt-2 mb-0" role="status"></p>');
+
+                    // 2. Đặt ô điểm và nút [Mở tệp...] nằm ngang hàng
+                    const $scoreRow = $('<div class="d-flex align-items-center gap-2"></div>').append($score);
+                    if ($openFileBtn) {
+                        $scoreRow.append($openFileBtn);
+                    }
+
                     $card.append(
-                        $('<label class="form-label small fw-bold"></label>').attr('for', scoreId).text('Điểm (tối đa ' + question.MaxScore + ')'),
-                        $score,
+                        $('<label class="form-label small fw-bold"></label>').attr('for', scoreId).text('Điểm'),
+                        $scoreRow,
                         $('<label class="form-label small fw-bold mt-2"></label>').attr('for', feedbackId).text('Lời nhận xét của Giáo viên'),
-                        $feedback, $message);
+                        $feedback,
+                        $message
+                    );
+
                     gradeFields.push({ questionId: question.QuestionId, $score, $feedback, $message, updateStatus });
                 }
+
                 $list.append($card);
             });
+
             return gradeFields;
         }
 
