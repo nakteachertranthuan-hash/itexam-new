@@ -30,6 +30,58 @@ namespace itexam_v2.Tests
         private const string Public = @"{""id"":""public"",""type"":""anyone"",""role"":""reader""}";
 
         [Test]
+        public void ServiceAccountKeyLoadFailuresAreRetriedInsteadOfCachedUntilPoolRestart()
+        {
+            int calls = 0;
+            var cache = GoogleDriveStorageProvider.CachedOnceLoaded(() =>
+            {
+                if (++calls == 1) throw new FileNotFoundException("not uploaded yet");
+                return "loaded";
+            });
+
+            Assert.Throws<FileNotFoundException>(() => { var _ = cache.Value; });
+            Assert.That(cache.Value, Is.EqualTo("loaded"));
+            Assert.That(cache.Value, Is.EqualTo("loaded"));
+            Assert.That(calls, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void ServiceAccountKeyFileResolvesConfiguredOrDefaultPathAndExplainsMissingFile()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "itexam-sa-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string requested = null;
+                Func<string, string> mapPath = v => { requested = v; return Path.Combine(dir, Path.GetFileName(v)); };
+
+                var missing = Assert.Throws<FileNotFoundException>(() =>
+                    GoogleDriveStorageProvider.ResolveServiceAccountKeyFile(" ", mapPath));
+                Assert.That(requested, Is.EqualTo("~/App_Data/keys_sa.json"));
+                Assert.That(missing.Message, Does.Contain("keys_sa.json"));
+                Assert.That(missing.Message, Does.Not.Contain(dir));
+
+                string elsewhere = Path.Combine(dir, "secret-dir", "other.json");
+                var missingAbsolute = Assert.Throws<FileNotFoundException>(() =>
+                    GoogleDriveStorageProvider.ResolveServiceAccountKeyFile(elsewhere, mapPath));
+                Assert.That(missingAbsolute.Message, Does.Not.Contain("secret-dir"));
+
+                string key = Path.Combine(dir, "keys_sa.json");
+                File.WriteAllText(key, "{}");
+                Assert.That(GoogleDriveStorageProvider.ResolveServiceAccountKeyFile(" ~/App_Data/keys_sa.json ", mapPath),
+                    Is.EqualTo(key));
+                Assert.That(GoogleDriveStorageProvider.ResolveServiceAccountKeyFile(key, v => null), Is.EqualTo(key));
+                Assert.That(GoogleDriveStorageProvider.ResolveServiceAccountKeyFile("/App_Data/keys_sa.json", mapPath),
+                    Is.EqualTo(key));
+                Assert.That(requested, Is.EqualTo("/App_Data/keys_sa.json"));
+            }
+            finally
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        [Test]
         public void OnlyEmailVerifiedForThisGoogleSessionCanReceiveAWorkspaceGrant()
         {
             var session = new UserSessionModel

@@ -61,7 +61,7 @@ namespace itexam_v2.Services.Email
             Timeout = TimeSpan.FromSeconds(30)
         };
 
-        private static readonly Lazy<GoogleCredential> _gmailCredential = new Lazy<GoogleCredential>(LoadCredentialSync);
+        private static readonly Lazy<GoogleCredential> _gmailCredential = new Lazy<GoogleCredential>(LoadCredentialSync, LazyThreadSafetyMode.PublicationOnly);
 
         private readonly HttpClient _httpClient;
         private readonly Func<CancellationToken, Task<string>> _accessTokenProvider;
