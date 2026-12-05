@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -9,7 +10,9 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web;
 using System.Web.Mvc;
+using System.Web.Routing;
 using itexam_v2.Common.Enums;
 using itexam_v2.Controllers;
 using itexam_v2.Helpers.Security;
@@ -68,6 +71,104 @@ namespace itexam_v2.Tests
                     Content = new StringContent(ResponseBody, Encoding.UTF8, "application/json")
                 };
             }
+        }
+
+        [TestCase("/TeacherDashboard", "/TeacherDashboard")]
+        [TestCase("//external.example", null)]
+        public void ExpiredLoginForm_RedirectsWithNoticeAndOnlyLocalReturnUrl(string returnUrl, string expected)
+        {
+            var request = new ExpiredFormRequest();
+            request.Values.Form["ReturnUrl"] = returnUrl;
+            var context = CreateExpiredFormContext(request);
+
+            new ExpiredFormFilter().OnException(context);
+
+            Assert.That(context.ExceptionHandled, Is.True);
+            Assert.That(context.Controller.TempData[ExpiredFormFilter.NoticeKey], Is.EqualTo(ExpiredFormFilter.Notice));
+            var redirect = (RedirectToRouteResult)context.Result;
+            Assert.That(redirect.RouteValues["controller"], Is.EqualTo("Account"));
+            Assert.That(redirect.RouteValues["action"], Is.EqualTo("Login"));
+            Assert.That(redirect.RouteValues["returnUrl"], Is.EqualTo(expected));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ExpiredJsonForm_ReturnsFriendlyFailureWithoutIisReplacement(bool useAjaxHeader)
+        {
+            var request = new ExpiredFormRequest();
+            if (useAjaxHeader) request.Headers["X-Requested-With"] = "XMLHttpRequest";
+            else request.AcceptsJson = true;
+            var context = CreateExpiredFormContext(request, "GoogleLogin");
+
+            new ExpiredFormFilter().OnException(context);
+
+            Assert.That(context.ExceptionHandled, Is.True);
+            Assert.That(context.HttpContext.Response.StatusCode, Is.EqualTo(400));
+            Assert.That(context.HttpContext.Response.TrySkipIisCustomErrors, Is.True);
+            var failure = (itexam_v2.Common.Models.model_Result<object>)((JsonResult)context.Result).Data;
+            Assert.That(failure.IsSuccess, Is.False);
+            Assert.That(failure.Message, Is.EqualTo(ExpiredFormFilter.Notice));
+        }
+
+        [TestCase("https://school.test/Account/Activate", "/Account/Activate")]
+        [TestCase("https://external.example/Account/Activate", null)]
+        public void ExpiredOtherForm_RedirectsOnlyToSameOrigin(string referrer, string expected)
+        {
+            var context = CreateExpiredFormContext(new ExpiredFormRequest { Referrer = new Uri(referrer) }, "Activate");
+            new ExpiredFormFilter().OnException(context);
+
+            Assert.That(context.ExceptionHandled, Is.True);
+            if (expected != null)
+                Assert.That(((RedirectResult)context.Result).Url, Is.EqualTo(expected));
+            else
+            {
+                Assert.That(context.HttpContext.Response.StatusCode, Is.EqualTo(400));
+                Assert.That(((ContentResult)context.Result).Content, Is.EqualTo(ExpiredFormFilter.Notice));
+            }
+        }
+
+        private static ExceptionContext CreateExpiredFormContext(ExpiredFormRequest request, string action = "Login")
+        {
+            var route = new RouteData();
+            route.Values["controller"] = "Account";
+            route.Values["action"] = action;
+            var controller = new ExpiredFormController();
+            return new ExceptionContext(new ControllerContext(new ExpiredFormContext(request), route, controller),
+                new HttpAntiForgeryException("internal validation detail"));
+        }
+
+        private sealed class ExpiredFormController : Controller { }
+
+        private sealed class ExpiredFormContext : HttpContextBase
+        {
+            public ExpiredFormContext(HttpRequestBase request) { Request = request; }
+            public override HttpRequestBase Request { get; }
+            public override HttpResponseBase Response { get; } = new ExpiredFormResponse();
+        }
+
+        private sealed class ExpiredFormRequest : HttpRequestBase
+        {
+            internal ExpiredFormValues Values { get; } = new ExpiredFormValues();
+            internal Uri Referrer { get; set; }
+            internal bool AcceptsJson { get; set; }
+            public override NameValueCollection Headers { get; } = new NameValueCollection();
+            public override UnvalidatedRequestValuesBase Unvalidated => Values;
+            public override string[] AcceptTypes => AcceptsJson ? new[] { "application/json" } : null;
+            public override string ContentType => "application/x-www-form-urlencoded";
+            public override Uri Url => new Uri("https://school.test/Account/Login");
+            public override Uri UrlReferrer => Referrer;
+        }
+
+        private sealed class ExpiredFormValues : UnvalidatedRequestValuesBase
+        {
+            public override NameValueCollection Form { get; } = new NameValueCollection();
+            public override NameValueCollection QueryString { get; } = new NameValueCollection();
+        }
+
+        private sealed class ExpiredFormResponse : HttpResponseBase
+        {
+            public override int StatusCode { get; set; }
+            public override bool TrySkipIisCustomErrors { get; set; }
         }
 
         [Test]
