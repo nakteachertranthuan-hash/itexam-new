@@ -24,7 +24,6 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<ExamPracticeWorkspaceViewModel>> UploadDrawingAsync(int attemptId, int questionId, byte[] content);
         Task LockAttemptArtifactsAsync(int attemptId);
         Task CaptureAttemptArtifactsAsync(int attemptId);
-        Task RevalidateCapturedOriginalAsync(ExamPracticeArtifactSummary artifact, DateTime cutoff);
         Task<bool> RecheckDriveArtifactAsync(ExamPracticeArtifact artifact, DateTime? submitTime, DateTime expiresAt);
         Task<byte[]> DownloadDrawingAsync(string drawingFileId);
     }
@@ -297,21 +296,11 @@ namespace itexam_v2.Services.Exams
                     await LockDriveArtifactAsync(storage, artifact);
                 DateTime cutoff = ExamPracticeRules.SubmissionCutoff(submitTime, expiresAt, artifact.DriveLockedAt,
                     recordedCutoff: artifact.DriveVerificationCutoff);
-                // Đọc thời điểm sửa cuối sau khi đã khóa quyền sửa, nên mọi lần sửa muộn (kể cả trước một lần thu lại) đều bị phát hiện.
-                string lateEdit = ExamPracticeRules.LateEditError(
-                    await storage.GetPracticeFileModifiedUtcAsync(artifact.CloudFileId), cutoff);
-                if (capturePdfSnapshot)
-                {
-                    using (var pdf = await storage.ExportPracticePdfAsync(artifact.CloudFileId, usesPrivateStorage: true))
-                    using (var buffer = new MemoryStream())
-                    {
-                        await pdf.CopyToAsync(buffer);
-                        artifact.Content = buffer.ToArray();
-                    }
-                    artifact.ContentType = "application/pdf";
-                }
+                var verification = await storage.VerifyPracticeFileAsync(artifact.CloudFileId, cutoff);
+                StoreDriveVerification(artifact, verification);
                 artifact.CapturedAt = DateTime.Now;
-                artifact.CaptureError = lateEdit;
+                if (capturePdfSnapshot && artifact.DriveVerifiedAtUtc.HasValue)
+                    await CapturePdfArchiveAsync(storage, artifact);
             }
             catch (Exception ex)
             {
@@ -320,9 +309,23 @@ namespace itexam_v2.Services.Exams
             artifact.UpdatedAt = DateTime.Now;
         }
 
-        public Task RevalidateCapturedOriginalAsync(ExamPracticeArtifactSummary artifact, DateTime cutoff)
+        private static async Task CapturePdfArchiveAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact)
         {
-            return RevalidateCapturedOriginalAsync(_storage, artifact, cutoff);
+            try
+            {
+                using (var pdf = await storage.ExportPracticePdfAsync(artifact.CloudFileId, usesPrivateStorage: true))
+                using (var buffer = new MemoryStream())
+                {
+                    await pdf.CopyToAsync(buffer);
+                    artifact.Content = buffer.ToArray();
+                }
+                artifact.ContentType = "application/pdf";
+            }
+            catch (Exception ex)
+            {
+                Trace.TraceWarning("Exam practice PDF archive failed: questionId={0}; exception={1}",
+                    artifact.QuestionId, ex.GetType().Name);
+            }
         }
 
         public Task<bool> RecheckDriveArtifactAsync(ExamPracticeArtifact artifact, DateTime? submitTime, DateTime expiresAt)
@@ -339,8 +342,7 @@ namespace itexam_v2.Services.Exams
             try
             {
                 await LockDriveArtifactAsync(storage, artifact);
-                artifact.CaptureError = ExamPracticeRules.LateEditError(
-                    await storage.GetPracticeFileModifiedUtcAsync(artifact.CloudFileId), cutoff);
+                StoreDriveVerification(artifact, await storage.VerifyPracticeFileAsync(artifact.CloudFileId, cutoff));
                 if (artifact.CaptureError != null)
                     return false;
 
@@ -362,28 +364,15 @@ namespace itexam_v2.Services.Exams
             }
         }
 
-        internal static async Task RevalidateCapturedOriginalAsync(IPracticeFileStorage storage,
-            ExamPracticeArtifactSummary artifact, DateTime cutoff)
+        private static void StoreDriveVerification(ExamPracticeArtifact artifact, PracticeFileVerification verification)
         {
-            if (artifact == null || !artifact.HasPrivateDriveFile || artifact.AppType == WorkspaceAppType.DrawIO ||
-                !artifact.IsVerifiedOnTime)
-                return;
-
-            try
-            {
-                DateTime? modifiedUtc = await storage.GetPracticeFileModifiedUtcAsync(artifact.CloudFileId);
-                string error = ExamPracticeRules.LateEditError(modifiedUtc, cutoff);
-                if (modifiedUtc.HasValue)
-                    artifact.CaptureError = error;
-                else
-                    artifact.OriginalVerificationError = error;
-            }
-            catch (Exception ex)
-            {
-                Trace.TraceWarning("Exam practice verification failed: questionId={0}; exception={1}",
-                    artifact.QuestionId, ex.GetType().Name);
-                artifact.OriginalVerificationError = "Chưa thể xác minh thời điểm sửa cuối trên Google Drive. Vui lòng thử lại.";
-            }
+            string error = verification.Error;
+            if (error == null && !verification.ModifiedUtc.HasValue)
+                error = "Không xác minh được lịch sử chỉnh sửa của tệp.";
+            artifact.CaptureError = ExamPracticeRules.Truncate(error, 500);
+            artifact.DriveVerifiedAtUtc = error == null ? DateTime.UtcNow : (DateTime?)null;
+            artifact.DriveVerifiedModifiedUtc = error == null ? verification.ModifiedUtc : null;
+            artifact.DriveVerifiedRevisionId = error == null ? verification.RevisionId : null;
         }
 
         private sealed class OpenPracticeContext

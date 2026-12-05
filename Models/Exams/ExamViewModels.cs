@@ -222,17 +222,12 @@ namespace itexam_v2.Models.Exams
         public bool HasContent { get; set; }
         public string ContentType { get; set; }
         public DateTime? CapturedAt { get; set; }
-        internal DateTime? DriveLockedAt { get; set; }
-        internal DateTime? DriveVerificationCutoff { get; set; }
+        public DateTime? DriveVerifiedAtUtc { get; set; }
         public string CaptureError { get; set; }
-        public string OriginalVerificationError { get; set; }
-        internal DateTime? SubmissionCutoff { get; set; }
 
         public bool HasPdfSnapshot => AppType != WorkspaceAppType.DrawIO && HasContent;
-        public bool HasVerifiedPdf => HasPdfSnapshot && string.IsNullOrWhiteSpace(CaptureError) &&
-            CapturedAt.HasValue && SubmissionCutoff.HasValue && CapturedAt.Value <= SubmissionCutoff.Value;
-        public bool HasVerifiedOriginal => HasPrivateDriveFile && CapturedAt.HasValue &&
-            string.IsNullOrWhiteSpace(CaptureError) && string.IsNullOrWhiteSpace(OriginalVerificationError);
+        public bool HasVerifiedOriginal => HasPrivateDriveFile && DriveVerifiedAtUtc.HasValue &&
+            string.IsNullOrWhiteSpace(CaptureError);
 
         public string OriginalViewUrl
         {
@@ -255,17 +250,17 @@ namespace itexam_v2.Models.Exams
         }
 
         /// <summary>
-        /// Bản bài làm chứng minh được là đúng giờ: ảnh PNG chỉ nhận trong giờ thi; tệp Drive phải khóa quyền sửa và xác minh không sửa sau giờ nộp (tệp gốc riêng tư hoặc bản PDF lịch sử).
+        /// Ảnh PNG chỉ nhận trong giờ thi; bài Google Drive phải có tệp gốc riêng tư đã khóa và xác minh.
         /// </summary>
         public bool IsVerifiedOnTime => string.IsNullOrWhiteSpace(CaptureError) &&
             (AppType == WorkspaceAppType.DrawIO
                 ? HasContent
-                : HasDriveFile && (HasVerifiedOriginal || HasVerifiedPdf));
+                : HasVerifiedOriginal);
 
         /// <summary>
         /// Học sinh đã làm trên Drive nhưng chưa có bản đúng giờ đã xác minh: không được chấm, điểm giữ chờ xử lý sự cố.
         /// </summary>
-        public bool BlocksGrading => HasDriveFile && !IsVerifiedOnTime;
+        public bool BlocksGrading => (HasDriveFile || HasPdfSnapshot) && !IsVerifiedOnTime;
     }
 
     public class ExamPracticeWorkspaceViewModel

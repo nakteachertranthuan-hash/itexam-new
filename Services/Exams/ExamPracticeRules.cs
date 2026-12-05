@@ -89,15 +89,6 @@ namespace itexam_v2.Services.Exams
             return buffered < latest ? buffered : latest;
         }
 
-        internal static DateTime VerificationCutoff(DateTime? submitTime, DateTime expiresAt, DateTime? driveLockedAt,
-            DateTime? recordedCutoff)
-        {
-            if (driveLockedAt.HasValue || recordedCutoff.HasValue)
-                return SubmissionCutoff(submitTime, expiresAt, driveLockedAt, recordedCutoff: recordedCutoff);
-            DateTime latest = expiresAt.AddSeconds(SubmissionDeadlineGraceSeconds);
-            return submitTime.HasValue && submitTime.Value < latest ? submitTime.Value : latest;
-        }
-
         /// <summary>
         /// Trả về cảnh báo khi không xác minh được thời điểm sửa cuối hoặc tệp bị sửa sau giờ nộp; null nếu bản thu đúng hạn.
         /// </summary>

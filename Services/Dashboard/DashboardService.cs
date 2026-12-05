@@ -862,7 +862,7 @@ namespace itexam_v2.Services.Dashboard
                     HasPdfSnapshot = f.Content != null && f.CapturedAt != null && f.CaptureError == null,
                     HasOriginalDrive = f.CloudFileId != null && f.PermissionId != null &&
                         f.PermissionId.StartsWith(StudentPractice.PrivatePermissionPrefix) &&
-                        f.CapturedAt != null && f.CaptureError == null
+                        f.DriveVerifiedAtUtc != null && f.CaptureError == null
                 })
                 .ToListAsync();
             if (pdfArtifacts.Count == 0)

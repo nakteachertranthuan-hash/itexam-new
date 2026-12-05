@@ -480,89 +480,54 @@ namespace itexam_v2.Tests
             }
         }
 
-        [TestCase(0, true)]
-        [TestCase(5, false)]
-        public async Task ExamResult_RechecksStoredVerificationForTheOriginal(int secondsAfterSubmit, bool verified)
+        [Test]
+        public async Task ExamRecheck_ThenResultAndGradeUseStoredVerificationEvenIfDriveChanges()
         {
             var submittedAt = new DateTime(2026, 11, 25, 9, 0, 0, DateTimeKind.Local);
-            var storage = new FakeDrive { ModifiedUtc = submittedAt.AddSeconds(secondsAfterSubmit).ToUniversalTime() };
-            var artifact = CapturedExamOriginal();
-            Assert.That(artifact.IsVerifiedOnTime, Is.True);
+            DateTime modifiedUtc = submittedAt.AddSeconds(2).ToUniversalTime();
+            var storage = new FakeDrive { ModifiedUtc = modifiedUtc };
+            var artifact = new ExamPracticeArtifact
+            {
+                AppType = WorkspaceAppType.GoogleDocs, CloudFileId = "doc",
+                PermissionId = StudentPractice.PrivatePermissionPrefix + "student", CaptureError = "Bài chưa được xác minh."
+            };
+            var answer = new ExamAttemptAnswer { RequiresManualGrading = true, MaxScoreAtStart = 3m };
+            var attempt = new ExamAttempt { Answers = new List<ExamAttemptAnswer> { answer } };
+            var grade = new PracticeGradeInputModel { Score = 2.5m, TeacherFeedback = "Đã chấm bài." };
+            Assert.That(await ExamPracticeService.RecheckDriveArtifactAsync(storage, artifact, submittedAt, submittedAt.AddMinutes(10)), Is.True);
+            Assert.That(artifact.DriveVerifiedAtUtc, Is.Not.Null);
+            Assert.That(artifact.DriveVerifiedModifiedUtc, Is.EqualTo(modifiedUtc));
+            Assert.That(artifact.DriveVerifiedRevisionId, Is.EqualTo("rev"));
 
-            await ExamPracticeService.RevalidateCapturedOriginalAsync(storage, artifact, submittedAt);
-
-            Assert.That(artifact.IsVerifiedOnTime, Is.EqualTo(verified));
-            Assert.That(artifact.BlocksGrading, Is.EqualTo(!verified));
-            if (!verified)
-                Assert.That(artifact.CaptureError, Does.Contain("sau giờ nộp"));
+            storage.ModifiedUtc = submittedAt.AddMinutes(17).ToUniversalTime();
+            var summary = ExamWorkflowService.ArtifactSummary.Compile()(artifact);
+            Assert.That(summary.HasVerifiedOriginal, Is.True);
+            Assert.That(summary.BlocksGrading, Is.False);
+            Assert.That(ExamWorkflowService.TryApplyPracticeGrade(attempt, answer, summary, grade, 17, DateTime.Now), Is.Null);
+            Assert.That(attempt.TotalScore, Is.EqualTo(2.5m));
+            Assert.That(answer.TeacherFeedback, Is.EqualTo(grade.TeacherFeedback));
+            Assert.That(storage.VerificationCalls, Is.EqualTo(1));
         }
 
-        [Test]
-        public async Task ExamResult_DoesNotShowVerifiedWhenDriveCannotRevalidateTheOriginal()
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ExamResult_DoesNotUseAnUnverifiedOriginalOrHistoricalPdfForGrading(bool hasOriginal)
         {
-            var storage = new FakeDrive();
-            var artifact = CapturedExamOriginal();
-            storage.MissingFiles.Add(artifact.CloudFileId);
-
-            await ExamPracticeService.RevalidateCapturedOriginalAsync(storage, artifact, DateTime.Now);
-
-            Assert.That(artifact.IsVerifiedOnTime, Is.False);
-            Assert.That(artifact.CaptureError, Is.Null);
-            Assert.That(artifact.OriginalVerificationError, Does.Contain("Chưa thể xác minh"));
-        }
-
-        [TestCase(true, -1, true)]
-        [TestCase(true, 0, true)]
-        [TestCase(false, 0, true)]
-        [TestCase(true, 5, false)]
-        public async Task ExamResult_PdfFallbackRequiresCaptureByTheCutoff(bool missingOriginal, int secondsAfterCutoff, bool verified)
-        {
-            var storage = new FakeDrive();
-            var artifact = CapturedExamOriginal();
-            DateTime cutoff = artifact.CapturedAt.Value;
-            artifact.SubmissionCutoff = cutoff;
-            artifact.CapturedAt = cutoff.AddSeconds(secondsAfterCutoff);
-            artifact.HasContent = true;
-            artifact.ContentType = "application/pdf";
-            if (missingOriginal)
-                storage.MissingFiles.Add(artifact.CloudFileId);
-
-            await ExamPracticeService.RevalidateCapturedOriginalAsync(storage, artifact, cutoff);
-
-            Assert.That(artifact.HasVerifiedPdf, Is.EqualTo(verified));
-            Assert.That(artifact.IsVerifiedOnTime, Is.EqualTo(verified));
+            var artifact = new ExamPracticeArtifactSummary
+            {
+                AppType = WorkspaceAppType.GoogleDocs, HasDriveFile = hasOriginal, HasPrivateDriveFile = hasOriginal,
+                CloudFileId = hasOriginal ? "doc" : null, HasContent = true, ContentType = "application/pdf",
+                CapturedAt = DateTime.Now
+            };
+            Assert.That(artifact.HasPdfSnapshot, Is.True);
             Assert.That(artifact.HasVerifiedOriginal, Is.False);
             Assert.That(artifact.OriginalViewUrl, Is.Null);
-            Assert.That(artifact.OriginalVerificationError, Is.Not.Null);
+            Assert.That(artifact.IsVerifiedOnTime, Is.False);
+            Assert.That(artifact.BlocksGrading, Is.True);
             Assert.That(ExamPracticeRules.ValidatePracticeGrade(
                 new ExamAttemptAnswer { RequiresManualGrading = true, MaxScoreAtStart = 3m }, artifact, 2m),
-                Is.EqualTo(verified ? null : ExamPracticeRules.NoVerifiedCopyMessage));
+                Is.EqualTo(ExamPracticeRules.NoVerifiedCopyMessage));
         }
-
-        [Test]
-        public async Task ExamResult_PreservesLegacyPdfOnlyVerificationWithoutReadingTheOriginal()
-        {
-            var storage = new FakeDrive();
-            var artifact = CapturedExamOriginal();
-            artifact.HasPrivateDriveFile = false;
-            artifact.HasContent = true;
-            artifact.ContentType = "application/pdf";
-            artifact.SubmissionCutoff = artifact.CapturedAt;
-            storage.MissingFiles.Add(artifact.CloudFileId);
-
-            await ExamPracticeService.RevalidateCapturedOriginalAsync(storage, artifact, DateTime.Now);
-
-            Assert.That(artifact.IsVerifiedOnTime, Is.True);
-        }
-
-        private static ExamPracticeArtifactSummary CapturedExamOriginal() => new ExamPracticeArtifactSummary
-        {
-            AppType = WorkspaceAppType.GoogleDocs,
-            CloudFileId = "doc",
-            HasDriveFile = true,
-            HasPrivateDriveFile = true,
-            CapturedAt = new DateTime(2026, 11, 25, 9, 1, 0)
-        };
 
         private sealed class FakeFolderStore : IPracticeFolderStore
         {
@@ -596,6 +561,7 @@ namespace itexam_v2.Tests
             public bool FailDeletes { get; set; }
             public readonly HashSet<string> MissingFiles = new HashSet<string>();
             public DateTime? ModifiedUtc { get; set; }
+            public int VerificationCalls { get; private set; }
 
             public Task<string> CreatePracticeFolderAsync(string parentFolderId, string name)
             {
@@ -647,10 +613,14 @@ namespace itexam_v2.Tests
             public Task RevokePracticeViewerAsync(string cloudFileId, string drivePermissionId)
                 => throw new NotSupportedException();
             public Task<System.IO.Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage) => throw new NotSupportedException();
-            public Task<DateTime?> GetPracticeFileModifiedUtcAsync(string cloudFileId)
+            public Task<PracticeFileVerification> VerifyPracticeFileAsync(string cloudFileId, DateTime cutoffLocal)
             {
+                VerificationCalls++;
                 if (MissingFiles.Contains(cloudFileId)) throw Api(HttpStatusCode.NotFound);
-                return Task.FromResult(ModifiedUtc);
+                return Task.FromResult(new PracticeFileVerification
+                {
+                    Error = ExamPracticeRules.LateEditError(ModifiedUtc, cutoffLocal), ModifiedUtc = ModifiedUtc, RevisionId = "rev"
+                });
             }
         }
     }

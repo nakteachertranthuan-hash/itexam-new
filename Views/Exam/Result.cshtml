@@ -224,7 +224,7 @@
                                     {
                                         if (artifact.HasVerifiedOriginal && isTeacherOrAdmin)
                                         {
-                                            <div class="alert alert-success small py-1">Đã khóa quyền sửa và xác minh đúng giờ lúc @(artifact.CapturedAt?.ToString("HH:mm:ss dd/MM/yyyy")).</div>
+                                            <div class="alert alert-success small py-1">Đã khóa quyền sửa và xác minh đúng giờ lúc @(DateTime.SpecifyKind(artifact.DriveVerifiedAtUtc.Value, DateTimeKind.Utc).ToLocalTime().ToString("HH:mm:ss dd/MM/yyyy")).</div>
                                         }
                                         if (artifact.ContentType == "image/png")
                                         {
@@ -244,16 +244,7 @@
                                                     </a>
                                                 </div>
                                             }
-                                            if (artifact.HasVerifiedPdf)
-                                            {
-                                                if (isTeacherOrAdmin && !string.IsNullOrWhiteSpace(artifact.OriginalVerificationError))
-                                                {
-                                                    <div class="alert alert-warning small">@artifact.OriginalVerificationError Có thể chấm bằng bản chụp PDF đã xác minh.</div>
-                                                }
-                                                <iframe src="@artifactUrl" title="Bài làm câu @item.DisplayOrder" class="w-100 border rounded" style="height:600px"></iframe>
-                                                <a href="@artifactUrl" target="_blank" rel="noopener" class="small d-inline-block mt-1">Mở bản chụp PDF lịch sử trong tab mới</a>
-                                            }
-                                            else if (!isTeacher)
+                                            else
                                             {
                                                 if (isStudent && !string.IsNullOrWhiteSpace(artifact.OriginalViewUrl))
                                                 {
@@ -273,16 +264,17 @@
                                             }
                                         }
                                     }
-                                    else if (artifact != null && artifact.HasDriveFile && (artifact.CapturedAt.HasValue || !string.IsNullOrWhiteSpace(artifact.CaptureError)))
+                                    else if (artifact != null && artifact.BlocksGrading &&
+                                             (artifact.CapturedAt.HasValue || !string.IsNullOrWhiteSpace(artifact.CaptureError)))
                                     {
                                         if (isTeacherOrAdmin)
                                         {
                                             <div class="alert alert-danger small mb-0">
                                                 Không có bản bài làm đúng giờ được xác minh.
-                                                @(artifact.CaptureError ?? artifact.OriginalVerificationError)
+                                                @artifact.CaptureError
                                                 @if (artifact.HasPdfSnapshot && string.IsNullOrWhiteSpace(artifact.CaptureError))
                                                 {
-                                                    <span>Không xác minh được bản chụp PDF đã có đúng hạn.</span>
+                                                    <span>Bản chụp PDF không dùng để chấm điểm.</span>
                                                 }
                                                 @(item.IsManuallyGraded
                                                     ? "Điểm đã lưu không thay đổi."

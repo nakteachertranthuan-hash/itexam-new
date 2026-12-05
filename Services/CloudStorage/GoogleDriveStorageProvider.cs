@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Configuration;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -324,12 +325,70 @@ namespace itexam_v2.Services.CloudStorage
             return ExportFileAsync(drive, cloudFileId, "application/pdf", CancellationToken.None);
         }
 
-        public async Task<DateTime?> GetPracticeFileModifiedUtcAsync(string cloudFileId)
+        private const string PracticeVerificationFields = "id,ownedByMe,writersCanShare,driveId,modifiedTime,owners(emailAddress)";
+
+        public async Task<PracticeFileVerification> VerifyPracticeFileAsync(string cloudFileId, DateTime cutoffLocal)
         {
-            var get = _getPracticeDrive().Files.Get(cloudFileId);
-            get.Fields = "id,modifiedTime";
-            var file = await get.ExecuteAsync();
-            return file.ModifiedTimeDateTimeOffset?.UtcDateTime;
+            var drive = _getPracticeDrive();
+            var get = drive.Files.Get(cloudFileId);
+            get.Fields = PracticeVerificationFields;
+            return await VerifyPracticeRevisionsAsync(drive, cloudFileId, await get.ExecuteAsync(), cutoffLocal);
+        }
+
+        private static async Task<PracticeFileVerification> VerifyPracticeRevisionsAsync(DriveService drive,
+            string cloudFileId, Google.Apis.Drive.v3.Data.File file, DateTime cutoffLocal)
+        {
+            if (!IsPrivatePracticeFile(file))
+                return new PracticeFileVerification { Error = "Không thể xác minh quyền riêng tư của tệp thực hành." };
+
+            DateTime? modifiedUtc = file.ModifiedTimeDateTimeOffset?.UtcDateTime;
+            DateTime cutoffUtc = cutoffLocal.ToUniversalTime();
+            string fallbackError = ExamPracticeRules.LateEditError(modifiedUtc, cutoffLocal);
+            Revision latest = null;
+            Revision lateEdit = null;
+            var list = drive.Revisions.List(cloudFileId);
+            list.Fields = "nextPageToken,revisions(id,modifiedTime,lastModifyingUser(emailAddress,me,displayName))";
+            try
+            {
+                do
+                {
+                    var page = await list.ExecuteAsync();
+                    foreach (var revision in page.Revisions ?? Array.Empty<Revision>())
+                    {
+                        var time = revision.ModifiedTimeDateTimeOffset;
+                        if (!time.HasValue || string.IsNullOrWhiteSpace(revision.Id))
+                            return new PracticeFileVerification { Error = "Không xác minh được lịch sử chỉnh sửa của tệp." };
+                        if (latest == null || time > latest.ModifiedTimeDateTimeOffset)
+                            latest = revision;
+                        var editor = revision.LastModifyingUser;
+                        bool owner = editor?.Me == true || (!string.IsNullOrWhiteSpace(editor?.EmailAddress) &&
+                            (file.Owners?.Any(o => string.Equals(o.EmailAddress, editor.EmailAddress, StringComparison.OrdinalIgnoreCase)) ?? false));
+                        if (time.Value.UtcDateTime > cutoffUtc && !owner &&
+                            (lateEdit == null || time > lateEdit.ModifiedTimeDateTimeOffset))
+                            lateEdit = revision;
+                    }
+                    list.PageToken = page.NextPageToken;
+                } while (!string.IsNullOrEmpty(list.PageToken));
+            }
+            catch (Google.GoogleApiException ex)
+            {
+                System.Diagnostics.Trace.TraceWarning("Practice revision verification failed: HTTP {0}", ex.HttpStatusCode);
+                return new PracticeFileVerification { Error = fallbackError ?? "Chưa thể xác minh lịch sử chỉnh sửa trên Google Drive. Vui lòng thử lại." };
+            }
+
+            if (lateEdit != null)
+            {
+                var editor = lateEdit.LastModifyingUser;
+                string name = !string.IsNullOrWhiteSpace(editor?.DisplayName) ? editor.DisplayName
+                    : !string.IsNullOrWhiteSpace(editor?.EmailAddress) ? editor.EmailAddress : "người chỉnh sửa ẩn danh";
+                return new PracticeFileVerification { Error = string.Format(CultureInfo.InvariantCulture,
+                    "Tệp có chỉnh sửa của {0} lúc {1:HH:mm:ss dd/MM/yyyy}, sau giờ nộp {2:HH:mm:ss dd/MM/yyyy}.",
+                    name, lateEdit.ModifiedTimeDateTimeOffset.Value.LocalDateTime, cutoffLocal) };
+            }
+
+            return latest == null
+                ? new PracticeFileVerification { Error = fallbackError, ModifiedUtc = modifiedUtc }
+                : new PracticeFileVerification { RevisionId = latest.Id, ModifiedUtc = latest.ModifiedTimeDateTimeOffset.Value.UtcDateTime };
         }
 
         private static async Task<Stream> ExportFileAsync(DriveService drive, string cloudFileId,
@@ -801,7 +860,7 @@ namespace itexam_v2.Services.CloudStorage
 
             var drive = _getPracticeDrive();
             var get = drive.Files.Get(cloudFileId);
-            get.Fields = "id,ownedByMe,writersCanShare,driveId,modifiedTime";
+            get.Fields = PracticeVerificationFields;
             var file = await get.ExecuteAsync();
             if (!IsPrivatePracticeFile(file))
             {
@@ -810,11 +869,10 @@ namespace itexam_v2.Services.CloudStorage
 
             if (cutoffLocal.HasValue)
             {
-                string lateEdit = ExamPracticeRules.LateEditError(
-                    file.ModifiedTimeDateTimeOffset?.UtcDateTime, cutoffLocal.Value);
-                if (!string.IsNullOrWhiteSpace(lateEdit))
+                var verification = await VerifyPracticeRevisionsAsync(drive, cloudFileId, file, cutoffLocal.Value);
+                if (verification.Error != null)
                 {
-                    throw new InvalidOperationException(lateEdit);
+                    throw new InvalidOperationException(verification.Error);
                 }
             }
 

@@ -378,7 +378,8 @@ namespace itexam_v2.Tests
             DateTime cutoff = DateTime.Now;
             var http = new FakeDriveHandler();
             ExpectRoleUpdate(http, "reader");
-            http.Expect("GET", "/files/workspace", ModifiedFile(cutoff.AddMinutes(-1)), query: "fields=id%2CmodifiedTime");
+            http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", cutoff.AddMinutes(-1)));
+            http.Expect("GET", "/files/workspace/revisions", Revisions(Revision("on-time", cutoff.AddMinutes(-1))));
             var artifact = ExamArtifact();
 
             using (var drive = NewDrive(http))
@@ -402,7 +403,8 @@ namespace itexam_v2.Tests
             DateTime cutoff = DateTime.Now;
             var http = new FakeDriveHandler();
             ExpectRoleUpdate(http, "reader");
-            http.Expect("GET", "/files/workspace", ModifiedFile(cutoff.AddMinutes(-1)), query: "fields=id%2CmodifiedTime");
+            http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", cutoff.AddMinutes(-1)));
+            http.Expect("GET", "/files/workspace/revisions", Revisions(Revision("on-time", cutoff.AddMinutes(-1))));
             http.Expect("GET", "/files/workspace/export", "%PDF-exam", query: "mimeType=application%2Fpdf");
             var artifact = ExamArtifact();
 
@@ -448,14 +450,15 @@ namespace itexam_v2.Tests
             DateTime cutoff = DateTime.Now.AddMinutes(-10);
             var http = new FakeDriveHandler();
             ExpectRoleUpdate(http, "reader");
-            http.Expect("GET", "/files/workspace", ModifiedFile(cutoff.AddMinutes(5)), query: "fields=id%2CmodifiedTime");
+            http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", cutoff.AddMinutes(5)));
+            http.Expect("GET", "/files/workspace/revisions", Revisions(Revision("late", cutoff.AddMinutes(5))));
             var artifact = ExamArtifact();
 
             using (var drive = NewDrive(http))
                 await ExamPracticeService.CaptureArtifactAsync(new GoogleDriveStorageProvider(() => drive), artifact, cutoff, cutoff);
 
             http.AssertDone();
-            Assert.That(artifact.CaptureError, Does.StartWith("Tệp bị sửa lúc"));
+            Assert.That(artifact.CaptureError, Does.Contain("người chỉnh sửa ẩn danh").And.Contain("sau giờ nộp"));
             var summary = ExamWorkflowService.ArtifactSummary.Compile()(artifact);
             Assert.That(ExamPracticeRules.ValidatePracticeGrade(PracticeAnswer(), summary, 0m),
                 Is.EqualTo(ExamPracticeRules.NoVerifiedCopyMessage));
@@ -477,7 +480,8 @@ namespace itexam_v2.Tests
             foreach (var (appType, expectedUrl) in cases)
             {
                 var http = new FakeDriveHandler();
-                http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", cutoff.AddMinutes(-1)));
+                http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", cutoff.AddMinutes(2)));
+                http.Expect("GET", "/files/workspace/revisions", Revisions(Revision("owner", cutoff.AddMinutes(1), @"{""me"":true}")));
                 http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student.Replace("writer", "reader")));
                 http.Expect("POST", "/files/workspace/permissions", @"{""id"":""teacher-perm""}",
                     query: "sendNotificationEmail=false&fields=id",
@@ -507,6 +511,7 @@ namespace itexam_v2.Tests
         {
             var http = new FakeDriveHandler();
             http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", DateTime.Now.AddMinutes(-1)));
+            http.Expect("GET", "/files/workspace/revisions", Revisions());
             http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student));
 
             using (var drive = NewDrive(http))
@@ -525,13 +530,15 @@ namespace itexam_v2.Tests
             DateTime cutoff = DateTime.Now.AddMinutes(-10);
             var http = new FakeDriveHandler();
             http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", cutoff.AddMinutes(5)));
+            http.Expect("GET", "/files/workspace/revisions",
+                Revisions(Revision("late", cutoff.AddMinutes(5), @"{""emailAddress"":""student@example.edu"",""displayName"":""Học sinh thử""}")));
 
             using (var drive = NewDrive(http))
             {
                 var provider = new GoogleDriveStorageProvider(() => drive);
                 var ex = Assert.ThrowsAsync<InvalidOperationException>(() =>
                     provider.GrantPracticeViewerAsync("workspace", "u:student", "teacher@school.edu.vn", cutoff));
-                Assert.That(ex.Message, Does.StartWith("Tệp bị sửa lúc"));
+                Assert.That(ex.Message, Does.Contain("Học sinh thử").And.Contain("sau giờ nộp"));
                 http.AssertDone();
             }
         }
@@ -541,6 +548,7 @@ namespace itexam_v2.Tests
         {
             var http = new FakeDriveHandler();
             http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", DateTime.Now.AddMinutes(-1)));
+            http.Expect("GET", "/files/workspace/revisions", Revisions());
             http.Expect("GET", "/files/workspace/permissions",
                 Permissions(Owner, Student.Replace("writer", "reader"), @"{""id"":""pub"",""type"":""anyone"",""role"":""reader""}"));
 
@@ -553,12 +561,66 @@ namespace itexam_v2.Tests
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RevisionVerificationChecksEveryPageAndIgnoresOnlyOwnerEdits(bool lateStudentEdit)
+        {
+            DateTime cutoff = DateTime.Now.AddMinutes(-10);
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", cutoff.AddMinutes(5)));
+            http.Expect("GET", "/files/workspace/revisions",
+                @"{""nextPageToken"":""next"",""revisions"":[" +
+                Revision("owner", cutoff.AddMinutes(2), @"{""emailAddress"":""OWNER@example.edu""}") + "]}");
+            DateTime lateAt = cutoff.AddMinutes(1);
+            http.Expect("GET", "/files/workspace/revisions", lateStudentEdit
+                ? Revisions(Revision("student", lateAt, @"{""emailAddress"":""student@example.edu""}"))
+                : Revisions(Revision("on-time", cutoff.AddMinutes(-1))), query: "pageToken=next");
+
+            using (var drive = NewDrive(http))
+            {
+                var result = await new GoogleDriveStorageProvider(() => drive).VerifyPracticeFileAsync("workspace", cutoff);
+                if (lateStudentEdit)
+                    Assert.That(result.Error, Does.Contain(StudentEmail).And.Contain(lateAt.ToString("HH:mm:ss")).And.Contain("sau giờ nộp"));
+                else
+                {
+                    Assert.That(result.Error, Is.Null);
+                    Assert.That(result.RevisionId, Is.EqualTo("owner"));
+                }
+            }
+            http.AssertDone();
+        }
+
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        [TestCase(false, true)]
+        public async Task RecheckKeepsGradePendingWhenRevisionEvidenceIsUnavailable(bool apiError, bool lateFile)
+        {
+            DateTime submitted = DateTime.Now.AddMinutes(-10);
+            DateTime modified = submitted.AddMinutes(lateFile ? 5 : -1);
+            var http = new FakeDriveHandler();
+            ExpectRoleUpdate(http, "reader");
+            http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", modified));
+            http.Expect("GET", "/files/workspace/revisions", apiError ? "{}" : Revisions(),
+                status: apiError ? HttpStatusCode.Forbidden : HttpStatusCode.OK);
+            var artifact = ExamArtifact();
+
+            using (var drive = NewDrive(http))
+                Assert.That(await ExamPracticeService.RecheckDriveArtifactAsync(
+                    new GoogleDriveStorageProvider(() => drive), artifact, submitted, DateTime.Now.AddMinutes(10)), Is.False);
+
+            Assert.That(artifact.DriveVerifiedAtUtc, Is.Null);
+            Assert.That(artifact.CaptureError, Does.Contain(lateFile ? "sau giờ nộp" : "lịch sử chỉnh sửa"));
+            Assert.That(ExamWorkflowService.ArtifactSummary.Compile()(artifact).BlocksGrading, Is.True);
+            http.AssertDone();
+        }
+
         [Test]
         public async Task GrantPracticeViewerReusesExistingTeacherReaderPermission()
         {
             const string teacherEmail = "teacher@school.edu.vn";
             var http = new FakeDriveHandler();
             http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", DateTime.Now.AddMinutes(-1)));
+            http.Expect("GET", "/files/workspace/revisions", Revisions());
             http.Expect("GET", "/files/workspace/permissions",
                 Permissions(Owner, Student.Replace("writer", "reader"),
                     @"{""id"":""existing-teacher"",""type"":""user"",""role"":""reader"",""emailAddress"":""" + teacherEmail + @"""}"));
@@ -650,7 +712,7 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public void HistoricalPdfSnapshotRemainsVerifiedWithoutPrivateDrivePermission()
+        public void HistoricalPdfSnapshotDoesNotAllowGradingWithoutPrivateDrivePermission()
         {
             var historical = new ExamPracticeArtifact
             {
@@ -667,13 +729,12 @@ namespace itexam_v2.Tests
             };
 
             var summary = ExamWorkflowService.ArtifactSummary.Compile()(historical);
-            summary.SubmissionCutoff = historical.CapturedAt;
             Assert.That(summary.HasDriveFile, Is.True);
             Assert.That(summary.HasPrivateDriveFile, Is.False);
             Assert.That(summary.OriginalViewUrl, Is.Null);
             Assert.That(summary.HasPdfSnapshot, Is.True);
-            Assert.That(summary.IsVerifiedOnTime, Is.True);
-            Assert.That(summary.BlocksGrading, Is.False);
+            Assert.That(summary.IsVerifiedOnTime, Is.False);
+            Assert.That(summary.BlocksGrading, Is.True);
             Assert.That(PracticeStorageSettings.ParseBool(null), Is.False);
             Assert.That(PracticeStorageSettings.ParseBool("true"), Is.True);
             Assert.That(PracticeStorageSettings.ParseGradingGrantMinutes(null), Is.EqualTo(120));
@@ -887,7 +948,7 @@ namespace itexam_v2.Tests
         private static string PrivateModifiedFile(string id, DateTime local)
         {
             return @"{""id"":""" + id + @""",""mimeType"":""application/vnd.google-apps.document"",""ownedByMe"":true,""writersCanShare"":false,""modifiedTime"":""" +
-                   local.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture) + @"""}";
+                   DriveTime(local) + @""",""owners"":[{""emailAddress"":""owner@example.edu""}]}";
         }
 
         private static ExamPracticeArtifact ExamArtifact()
@@ -904,10 +965,20 @@ namespace itexam_v2.Tests
             return new ExamAttemptAnswer { RequiresManualGrading = true, MaxScoreAtStart = 3m };
         }
 
-        private static string ModifiedFile(DateTime local)
+        private static string DriveTime(DateTime local)
         {
-            return @"{""id"":""workspace"",""modifiedTime"":""" +
-                   local.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture) + @"""}";
+            return local.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        private static string Revision(string id, DateTime local, string user = null)
+        {
+            return @"{""id"":""" + id + @""",""modifiedTime"":""" + DriveTime(local) + @"""" +
+                (user == null ? "" : @",""lastModifyingUser"":" + user) + "}";
+        }
+
+        private static string Revisions(params string[] revisions)
+        {
+            return @"{""revisions"":[" + string.Join(",", revisions) + "]}";
         }
 
         private static void ExpectRoleUpdate(FakeDriveHandler http, string role)

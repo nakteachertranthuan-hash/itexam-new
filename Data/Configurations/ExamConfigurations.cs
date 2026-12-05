@@ -171,6 +171,7 @@ namespace itexam_v2.Data.Configurations
             Property(x => x.CloudFileId).HasMaxLength(200);
             Property(x => x.PermissionId).HasMaxLength(200);
             Property(x => x.EditUrl).HasMaxLength(1000);
+            Property(x => x.DriveVerifiedRevisionId).HasMaxLength(200);
             Property(x => x.Content).IsMaxLength();
             Property(x => x.ContentType).HasMaxLength(100);
             Property(x => x.CaptureError).HasMaxLength(500);

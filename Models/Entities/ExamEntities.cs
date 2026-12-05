@@ -218,6 +218,9 @@ namespace itexam_v2.Models.Entities
         public string EditUrl { get; set; }
         public DateTime? DriveLockedAt { get; set; }
         public DateTime? DriveVerificationCutoff { get; set; }
+        public DateTime? DriveVerifiedAtUtc { get; set; }
+        public DateTime? DriveVerifiedModifiedUtc { get; set; }
+        public string DriveVerifiedRevisionId { get; set; }
 
         public byte[] Content { get; set; }
         public string ContentType { get; set; }
