@@ -30,9 +30,9 @@ namespace itexam_v2.Services.CloudStorage
     /// </summary>
     public class GoogleDriveStorageProvider : ICloudStorageProvider, IPracticeFileStorage
     {
-        private static readonly Lazy<GoogleCredential> _credential = new Lazy<GoogleCredential>(LoadCredentialSync);
-        private static readonly Lazy<DriveService> _driveService = new Lazy<DriveService>(CreateDriveService);
-        private static readonly Lazy<DriveService> _privatePracticeDrive = new Lazy<DriveService>(CreatePracticeDriveService);
+        private static readonly Lazy<GoogleCredential> _credential = CachedOnceLoaded(LoadCredentialSync);
+        private static readonly Lazy<DriveService> _driveService = CachedOnceLoaded(CreateDriveService);
+        private static readonly Lazy<DriveService> _privatePracticeDrive = CachedOnceLoaded(CreatePracticeDriveService);
         private readonly Func<DriveService> _getPracticeDrive;
         private static readonly HttpClient _httpClient = new HttpClient();
 
@@ -45,25 +45,57 @@ namespace itexam_v2.Services.CloudStorage
             _getPracticeDrive = getPracticeDrive;
         }
 
+        /// <summary>
+        /// Chỉ lưu kết quả khi tải thành công: lỗi (chưa có tệp khóa, chưa cấp quyền đọc...) được thử lại ở lần gọi sau
+        /// thay vì bị giữ đến khi khởi động lại application pool.
+        /// </summary>
+        internal static Lazy<T> CachedOnceLoaded<T>(Func<T> factory)
+        {
+            return new Lazy<T>(factory, LazyThreadSafetyMode.PublicationOnly);
+        }
+
         private static GoogleCredential LoadCredentialSync()
         {
-            string virtualPath = ConfigurationManager.AppSettings["GoogleDrive:ServiceAccountKeyPath"];
-            if (string.IsNullOrWhiteSpace(virtualPath))
-            {
-                throw new ConfigurationErrorsException("Chưa cấu hình 'GoogleDrive:ServiceAccountKeyPath' trong Web.config.");
-            }
-
-            string physicalPath = HostingEnvironment.MapPath(virtualPath) ?? virtualPath;
-            if (!System.IO.File.Exists(physicalPath))
-            {
-                throw new FileNotFoundException("Không tìm thấy tệp JSON của Google Service Account.", physicalPath);
-            }
+            string physicalPath = ResolveServiceAccountKeyFile(
+                ConfigurationManager.AppSettings["GoogleDrive:ServiceAccountKeyPath"], HostingEnvironment.MapPath);
 
             // Nạp trực tiếp từ file vào bộ nhớ bằng CredentialFactory, cô lập hoàn toàn với biến môi trường hệ thống
             var specificCredential = CredentialFactory.FromFile<ServiceAccountCredential>(physicalPath);
             return specificCredential
                 .ToGoogleCredential()
                 .CreateScoped(DriveService.ScopeConstants.Drive);
+        }
+
+        internal static string ResolveServiceAccountKeyFile(string configuredPath, Func<string, string> mapPath)
+        {
+            string virtualPath = string.IsNullOrWhiteSpace(configuredPath)
+                ? itexam_v2.Services.Email.GoogleWorkspaceEmailService.DeploymentKeyPath
+                : configuredPath.Trim();
+            string physicalPath = Path.IsPathRooted(virtualPath) ? virtualPath : (mapPath(virtualPath) ?? virtualPath);
+
+            if (System.IO.File.Exists(physicalPath))
+            {
+                return physicalPath;
+            }
+
+            // File.Exists trả về false cả khi tệp có nhưng application pool không có quyền đọc, nên mở thử để phân biệt.
+            try
+            {
+                using (System.IO.File.OpenRead(physicalPath)) { }
+                return physicalPath;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                System.Diagnostics.Trace.TraceError("Google Service Account key is not readable: {0}", physicalPath);
+                throw new UnauthorizedAccessException(
+                    $"Ứng dụng không có quyền đọc tệp JSON của Google Service Account ({virtualPath}). Hãy cấp quyền đọc cho application pool.", ex);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException)
+            {
+                System.Diagnostics.Trace.TraceError("Google Service Account key not found: {0}", physicalPath);
+                throw new FileNotFoundException(
+                    $"Không tìm thấy tệp JSON của Google Service Account ({virtualPath}).", physicalPath, ex);
+            }
         }
 
         private static DriveService CreateDriveService()

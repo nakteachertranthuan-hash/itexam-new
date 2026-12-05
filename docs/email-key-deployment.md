@@ -42,7 +42,7 @@ Dịch vụ gửi email (`GoogleWorkspaceEmailService`) tìm khóa theo thứ t�
 
 - Kiểm tra `GoogleSenderEmail` trong `AppSettings.config` là địa chỉ hộp thư Workspace được ủy quyền gửi.
 - Thu thập log `System.Diagnostics.Trace` mức Error từ application pool (cần trace listener trên hosting), rồi nhấn nút gửi OTP trên trang chuyển thiết bị. Tìm dòng `Device transfer OTP failed` với giai đoạn `Render`, `CredentialKeyLoad`, `TokenDelegation` hoặc `GmailApi`. Log chỉ có địa chỉ nhận đã che, lý do kỹ thuật đã lọc và loại ngoại lệ.
-- Với lỗi `CredentialKeyLoad`, kiểm tra đường dẫn và quyền đọc khóa của application pool. Khởi động lại pool sau khi sửa lỗi tải khóa vì thông tin xác thực được tải theo yêu cầu và lưu trong tiến trình.
+- Với lỗi `CredentialKeyLoad`, kiểm tra đường dẫn và quyền đọc khóa của application pool. Thông tin xác thực chỉ được lưu trong tiến trình khi tải thành công; lỗi tải khóa được thử lại ở yêu cầu sau, nên sau khi sửa không cần khởi động lại pool.
 
 ## Mã bí mật khi không gửi được OTP (chỉ quản trị viên và giáo viên)
 
