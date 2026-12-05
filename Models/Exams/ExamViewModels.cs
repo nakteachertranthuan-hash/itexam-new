@@ -318,12 +318,23 @@ namespace itexam_v2.Models.Exams
         public string TeacherFeedback { get; set; }
     }
 
+    public class VoidExamAttemptInputModel
+    {
+        [Required]
+        public int? AttemptId { get; set; }
+
+        [StringLength(1000)]
+        public string VoidReason { get; set; }
+    }
+
     /// <summary>
     /// Kết quả tổng hợp của một lượt thi sau khi hệ thống chấm điểm hoàn tất.
     /// </summary>
     public class ExamAttemptResultViewModel
     {
         public bool ReceiptOnly { get; set; }
+        public DateTime? VoidedAtUtc { get; set; }
+        public string VoidReason { get; set; }
         public int AttemptId { get; set; }
         public int ExamId { get; set; }
         public string ExamTitle { get; set; }

@@ -6,11 +6,11 @@ namespace itexam_v2.Migrations
     using System.Resources;
 
     [GeneratedCode("EntityFramework.Migrations", "6.5.2")]
-    public sealed partial class SyncLinkedGoogleAccountEmails : IMigrationMetadata
+    public sealed partial class AddExamAttemptVoid : IMigrationMetadata
     {
-        private readonly ResourceManager Resources = new ResourceManager(typeof(SyncLinkedGoogleAccountEmails));
+        private readonly ResourceManager Resources = new ResourceManager(typeof(AddExamAttemptVoid));
 
-        string IMigrationMetadata.Id => "202612050040000_SyncLinkedGoogleAccountEmails";
+        string IMigrationMetadata.Id => "202612050040000_AddExamAttemptVoid";
         string IMigrationMetadata.Source => null;
         string IMigrationMetadata.Target => Resources.GetString("Target");
     }

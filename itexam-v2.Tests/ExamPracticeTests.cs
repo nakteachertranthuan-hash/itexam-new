@@ -5,6 +5,7 @@ using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
+using itexam_v2.Services.Dashboard;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Questions;
 using itexam_v2.Services.Questions.Strategies;
@@ -355,6 +356,96 @@ namespace ItExam.Tests
             Assert.That(auth.VerifyWithDatabase, Is.True);
             Assert.That(method.IsDefined(typeof(System.Web.Mvc.HttpPostAttribute), false), Is.True);
             Assert.That(method.IsDefined(typeof(System.Web.Mvc.ValidateAntiForgeryTokenAttribute), false), Is.True);
+        }
+
+        [Test]
+        public void VoidAttemptEndpointRequiresVerifiedTeacherAndAntiforgery()
+        {
+            var method = typeof(itexam_v2.Controllers.ExamController).GetMethod("VoidAttempt");
+            var auth = method.GetCustomAttributes(typeof(itexam_v2.Filters.CustomAuthAttribute), false)
+                .Cast<itexam_v2.Filters.CustomAuthAttribute>().Single();
+            var roles = (UserRole[])typeof(itexam_v2.Filters.CustomAuthAttribute)
+                .GetField("_allowedRoles", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                .GetValue(auth);
+            Assert.That(roles, Is.EquivalentTo(new[] { UserRole.Teacher }));
+            Assert.That(auth.VerifyWithDatabase, Is.True);
+            Assert.That(method.IsDefined(typeof(System.Web.Mvc.HttpPostAttribute), false), Is.True);
+            Assert.That(method.IsDefined(typeof(System.Web.Mvc.ValidateAntiForgeryTokenAttribute), false), Is.True);
+        }
+
+        [TestCase(UserRole.Admin, 1)]
+        [TestCase(UserRole.Admin, null)]
+        [TestCase(UserRole.Student, 1)]
+        [TestCase(UserRole.Teacher, null)]
+        public async System.Threading.Tasks.Task VoidAttemptRejectsUnqualifiedRoles(UserRole role, int? schoolId)
+        {
+            using (var db = new itexam_v2.Data.ItExamDbContext())
+            {
+                var service = new ExamWorkflowService(db, new DenyAuth(), new QuestionStrategyFactory());
+                var result = await service.VoidAttemptAsync(new VoidExamAttemptInputModel { AttemptId = 0 },
+                    new UserSessionModel { Role = role, SchoolId = schoolId });
+                Assert.That(result.IsSuccess, Is.False);
+                Assert.That(result.Message, Does.Contain("Chỉ giáo viên"));
+            }
+        }
+
+        [TestCase(ExamAttemptStatus.Submitted)]
+        [TestCase(ExamAttemptStatus.TimeoutSubmitted)]
+        public void VoidKeepsHistoryAndRestoresOneAttempt(ExamAttemptStatus status)
+        {
+            var now = new DateTime(2026, 12, 5, 9, 0, 0, DateTimeKind.Utc);
+            var student = new UserSessionModel { UserId = 7, Role = UserRole.Student };
+            var latest = new ExamAttempt { Id = 0, StudentId = 7, Status = status, TotalScore = 9, SubmitTime = now };
+            var older = new ExamAttempt { Id = 1, StudentId = 7, Status = ExamAttemptStatus.Submitted, TotalScore = 4, SubmitTime = now.AddDays(-1) };
+            var doing = new ExamAttempt { Id = 2, StudentId = 7, Status = ExamAttemptStatus.Doing };
+            var attempts = new[] { latest, older, doing }.AsQueryable();
+            Assert.That(ExamWorkflowService.CountedAttempts(attempts).Count(), Is.EqualTo(2));
+            Assert.That(ExamWorkflowService.ApplyAttemptVoid(doing, null, 42, now), Is.Not.Null);
+            Assert.That(ExamWorkflowService.ApplyAttemptVoid(latest, "  Mạng kém  ", 42, now), Is.Null);
+            Assert.That(ExamWorkflowService.ApplyAttemptVoid(latest, "new reason", 99, now.AddHours(1)), Is.Not.Null);
+            Assert.That(latest.VoidedByUserId, Is.EqualTo(42));
+            Assert.That(latest.VoidedAtUtc, Is.EqualTo(now));
+            Assert.That(latest.VoidReason, Is.EqualTo("Mạng kém"));
+            Assert.That(latest.Status, Is.EqualTo(status));
+            Assert.That(latest.TotalScore, Is.EqualTo(9m));
+            Assert.That(ExamWorkflowService.BuildAttemptResult(latest).VoidedAtUtc, Is.EqualTo(now));
+            Assert.That(ExamWorkflowService.CountedAttempts(attempts).ToList(), Is.EqualTo(new[] { older }));
+            Assert.That(ExamWorkflowService.StudentFinalizedAttempts(attempts, student).ToList(), Is.EqualTo(new[] { older }));
+            Assert.That(ExamWorkflowService.ApplyAttemptGrade(latest, 2, null, 42, now), Does.Contain("đã hủy"));
+            Assert.That(ExamWorkflowService.TryApplyPracticeGrade(latest, null, null, new PracticeGradeInputModel(),
+                42, now), Does.Contain("đã hủy"));
+            Assert.That(latest.TotalScore, Is.EqualTo(9m));
+        }
+
+        [Test]
+        public void RosterAndExportUseLatestUnvoidedScore()
+        {
+            var now = DateTime.UtcNow;
+            var voided = new DashboardService.ClassExamAttempt
+            {
+                Id = 1, Status = ExamAttemptStatus.TimeoutSubmitted, TotalScore = 9m, SubmitTime = now, VoidedAtUtc = now
+            };
+            var valid = new DashboardService.ClassExamAttempt
+            {
+                Id = 0, Status = ExamAttemptStatus.Submitted, TotalScore = 4m, SubmitTime = now.AddDays(-1), HasPracticeQuestions = true
+            };
+            var row = DashboardService.BuildExamRosterResult(new[] { voided, valid }, true, false);
+            Assert.That(row.AttemptId, Is.EqualTo(0));
+            Assert.That(row.CanVoidAttempt, Is.True);
+            Assert.That(row.HasPracticeQuestions, Is.True);
+            Assert.That(row.VoidedAttemptIds, Is.EqualTo(new[] { 1 }));
+            Assert.That(ExamResultsWorkbook.ToRow(row, null).TotalScore, Is.EqualTo(4m));
+
+            row = DashboardService.BuildExamRosterResult(new[] { voided }, true, false);
+            Assert.That(row.StatusCode, Is.EqualTo("NotStarted"));
+            Assert.That(row.AttemptId, Is.Null);
+            Assert.That(row.CanVoidAttempt, Is.False);
+            Assert.That(row.HasPracticeQuestions, Is.False);
+            Assert.That(ExamResultsWorkbook.ToRow(row, null).TotalScore, Is.Null);
+
+            row = DashboardService.BuildExamRosterResult(new[] { voided, valid }, false, false);
+            Assert.That(row.CanVoidAttempt, Is.False);
+            Assert.That(row.VoidedAttemptIds, Is.Empty);
         }
 
         [Test]

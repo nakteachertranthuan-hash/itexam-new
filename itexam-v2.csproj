@@ -363,9 +363,13 @@
     <Compile Include="Migrations\202612050030000_AddExamPracticeVerification.Designer.cs">
       <DependentUpon>202612050030000_AddExamPracticeVerification.cs</DependentUpon>
     </Compile>
-    <Compile Include="Migrations\202612050040000_SyncLinkedGoogleAccountEmails.cs" />
-    <Compile Include="Migrations\202612050040000_SyncLinkedGoogleAccountEmails.Designer.cs">
-      <DependentUpon>202612050040000_SyncLinkedGoogleAccountEmails.cs</DependentUpon>
+    <Compile Include="Migrations\202612050040000_AddExamAttemptVoid.cs" />
+    <Compile Include="Migrations\202612050040000_AddExamAttemptVoid.Designer.cs">
+      <DependentUpon>202612050040000_AddExamAttemptVoid.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Migrations\202612050050000_SyncLinkedGoogleAccountEmails.cs" />
+    <Compile Include="Migrations\202612050050000_SyncLinkedGoogleAccountEmails.Designer.cs">
+      <DependentUpon>202612050050000_SyncLinkedGoogleAccountEmails.cs</DependentUpon>
     </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
@@ -798,8 +802,11 @@
     <EmbeddedResource Include="Migrations\202612050030000_AddExamPracticeVerification.resx">
       <DependentUpon>202612050030000_AddExamPracticeVerification.cs</DependentUpon>
     </EmbeddedResource>
-    <EmbeddedResource Include="Migrations\202612050040000_SyncLinkedGoogleAccountEmails.resx">
-      <DependentUpon>202612050040000_SyncLinkedGoogleAccountEmails.cs</DependentUpon>
+    <EmbeddedResource Include="Migrations\202612050040000_AddExamAttemptVoid.resx">
+      <DependentUpon>202612050040000_AddExamAttemptVoid.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612050050000_SyncLinkedGoogleAccountEmails.resx">
+      <DependentUpon>202612050050000_SyncLinkedGoogleAccountEmails.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
