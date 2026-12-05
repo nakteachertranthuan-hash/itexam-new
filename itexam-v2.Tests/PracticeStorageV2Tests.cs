@@ -475,7 +475,29 @@ namespace itexam_v2.Tests
             await ExamPracticeService.RevalidateCapturedOriginalAsync(storage, artifact, DateTime.Now);
 
             Assert.That(artifact.IsVerifiedOnTime, Is.False);
-            Assert.That(artifact.CaptureError, Does.Contain("Chưa thể xác minh"));
+            Assert.That(artifact.CaptureError, Is.Null);
+            Assert.That(artifact.OriginalVerificationError, Does.Contain("Chưa thể xác minh"));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ExamResult_KeepsVerifiedPdfGradableWhenOriginalCannotBeVerified(bool missingOriginal)
+        {
+            var storage = new FakeDrive();
+            var artifact = CapturedExamOriginal();
+            artifact.HasContent = true;
+            artifact.ContentType = "application/pdf";
+            if (missingOriginal)
+                storage.MissingFiles.Add(artifact.CloudFileId);
+
+            await ExamPracticeService.RevalidateCapturedOriginalAsync(storage, artifact, DateTime.Now);
+
+            Assert.That(artifact.IsVerifiedOnTime, Is.True);
+            Assert.That(artifact.HasVerifiedOriginal, Is.False);
+            Assert.That(artifact.OriginalViewUrl, Is.Null);
+            Assert.That(artifact.OriginalVerificationError, Is.Not.Null);
+            Assert.That(ExamPracticeRules.ValidatePracticeGrade(
+                new ExamAttemptAnswer { RequiresManualGrading = true, MaxScoreAtStart = 3m }, artifact, 2m), Is.Null);
         }
 
         [Test]

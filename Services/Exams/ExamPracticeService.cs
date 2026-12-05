@@ -299,14 +299,18 @@ namespace itexam_v2.Services.Exams
 
             try
             {
-                artifact.CaptureError = ExamPracticeRules.LateEditError(
-                    await storage.GetPracticeFileModifiedUtcAsync(artifact.CloudFileId), cutoff);
+                DateTime? modifiedUtc = await storage.GetPracticeFileModifiedUtcAsync(artifact.CloudFileId);
+                string error = ExamPracticeRules.LateEditError(modifiedUtc, cutoff);
+                if (modifiedUtc.HasValue)
+                    artifact.CaptureError = error;
+                else
+                    artifact.OriginalVerificationError = error;
             }
             catch (Exception ex)
             {
                 Trace.TraceWarning("Exam practice verification failed: questionId={0}; exception={1}",
                     artifact.QuestionId, ex.GetType().Name);
-                artifact.CaptureError = "Chưa thể xác minh thời điểm sửa cuối trên Google Drive. Vui lòng thử lại.";
+                artifact.OriginalVerificationError = "Chưa thể xác minh thời điểm sửa cuối trên Google Drive. Vui lòng thử lại.";
             }
         }
 

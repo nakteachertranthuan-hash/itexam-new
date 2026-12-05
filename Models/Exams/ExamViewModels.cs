@@ -223,14 +223,17 @@ namespace itexam_v2.Models.Exams
         public string ContentType { get; set; }
         public DateTime? CapturedAt { get; set; }
         public string CaptureError { get; set; }
+        public string OriginalVerificationError { get; set; }
 
         public bool HasPdfSnapshot => AppType != WorkspaceAppType.DrawIO && HasContent;
+        public bool HasVerifiedOriginal => HasPrivateDriveFile && CapturedAt.HasValue &&
+            string.IsNullOrWhiteSpace(CaptureError) && string.IsNullOrWhiteSpace(OriginalVerificationError);
 
         public string OriginalViewUrl
         {
             get
             {
-                if (!HasPrivateDriveFile || string.IsNullOrWhiteSpace(CloudFileId))
+                if (!HasVerifiedOriginal || string.IsNullOrWhiteSpace(CloudFileId))
                     return null;
                 switch (AppType)
                 {
@@ -252,7 +255,7 @@ namespace itexam_v2.Models.Exams
         public bool IsVerifiedOnTime => string.IsNullOrWhiteSpace(CaptureError) &&
             (AppType == WorkspaceAppType.DrawIO
                 ? HasContent
-                : HasDriveFile && CapturedAt.HasValue && (HasPrivateDriveFile || HasContent));
+                : HasDriveFile && CapturedAt.HasValue && (HasVerifiedOriginal || HasPdfSnapshot));
 
         /// <summary>
         /// Học sinh đã làm trên Drive nhưng chưa có bản đúng giờ đã xác minh: không được chấm, điểm giữ chờ xử lý sự cố.
