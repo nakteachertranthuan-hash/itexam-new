@@ -255,6 +255,9 @@ namespace ItExam.Tests
                     new UserSessionModel { Role = role, SchoolId = schoolId });
                 Assert.That(result.IsSuccess, Is.False);
                 Assert.That(result.Message, Does.Contain("Chỉ giáo viên"));
+                var details = await service.GetAttemptGradeDetailsAsync(0, new UserSessionModel { Role = role, SchoolId = schoolId });
+                Assert.That(details.IsSuccess, Is.False);
+                Assert.That(details.Message, Is.EqualTo(result.Message));
             }
         }
 
@@ -352,6 +355,40 @@ namespace ItExam.Tests
             Assert.That(auth.VerifyWithDatabase, Is.True);
             Assert.That(method.IsDefined(typeof(System.Web.Mvc.HttpPostAttribute), false), Is.True);
             Assert.That(method.IsDefined(typeof(System.Web.Mvc.ValidateAntiForgeryTokenAttribute), false), Is.True);
+        }
+
+        [Test]
+        public void AttemptGradeDetailsRequiresVerifiedTeacher()
+        {
+            var method = typeof(itexam_v2.Controllers.ExamController).GetMethod("AttemptGradeDetails");
+            var auth = method.GetCustomAttributes(typeof(itexam_v2.Filters.CustomAuthAttribute), false)
+                .Cast<itexam_v2.Filters.CustomAuthAttribute>().Single();
+            var roles = (UserRole[])typeof(itexam_v2.Filters.CustomAuthAttribute)
+                .GetField("_allowedRoles", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                .GetValue(auth);
+            Assert.That(roles, Is.EquivalentTo(new[] { UserRole.Teacher }));
+            Assert.That(auth.VerifyWithDatabase, Is.True);
+            Assert.That(method.IsDefined(typeof(System.Web.Mvc.HttpGetAttribute), false), Is.True);
+        }
+
+        [Test]
+        public void AttemptGradeDetailsUseTheSameAvailabilityRulesAsSaving()
+        {
+            var attempt = MixedAttempt();
+            attempt.Status = ExamAttemptStatus.Submitted;
+            var now = new DateTime(2026, 12, 5);
+            string pending = ExamWorkflowService.AttemptGradeBlockReason(true, 10m);
+            Assert.That(pending, Does.Contain("câu thực hành"));
+            Assert.That(ExamWorkflowService.ApplyAttemptGrade(attempt, 6.5m, null, 42, now), Is.EqualTo(pending));
+
+            var practice = attempt.Answers.Single(a => a.RequiresManualGrading);
+            practice.ManualGradedAt = now;
+            practice.MaxScoreAtStart = null;
+            string unknownMax = ExamWorkflowService.AttemptGradeBlockReason(false, null);
+            Assert.That(unknownMax, Does.Contain("điểm tối đa"));
+            Assert.That(ExamWorkflowService.ApplyAttemptGrade(attempt, 6.5m, null, 42, now), Is.EqualTo(unknownMax));
+            Assert.That(ExamWorkflowService.AttemptGradeBlockReason(false, 10m), Is.Null);
+            Assert.That(ExamWorkflowService.CapAttemptGradeMax(1050m), Is.EqualTo(999.99m));
         }
 
         private static ExamAttempt ScopedAttempt(int id, int examSchool, int studentSchool, int subject, int? classId)

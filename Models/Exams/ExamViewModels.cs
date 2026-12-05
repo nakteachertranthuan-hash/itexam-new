@@ -293,6 +293,14 @@ namespace itexam_v2.Models.Exams
         public string TeacherFeedback { get; set; }
     }
 
+    public class ExamAttemptGradeDetailsViewModel
+    {
+        public decimal Score { get; set; }
+        public decimal? MaxScore { get; set; }
+        public string TeacherFeedback { get; set; }
+        public string BlockReason { get; set; }
+    }
+
     public class ExamAttemptGradeInputModel
     {
         [Required]
