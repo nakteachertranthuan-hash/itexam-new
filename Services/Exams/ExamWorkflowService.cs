@@ -25,7 +25,8 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<ExamPaperViewModel>> BuildExamPreviewForTeacherAsync(int examId, UserSessionModel currentUser);
         Task<model_Result<TeacherPreviewGradeResultViewModel>> GradeExamPreviewAsync(TeacherPreviewGradeInputModel input, UserSessionModel currentUser);
         Task<model_Result<ExamAttemptResultViewModel>> SubmitAndGradeExamAsync(SubmitExamInputModel input);
-        Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser);
+        Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser,
+            bool revalidatePractice = true);
         Task<model_Result<ExamPracticeArtifactFile>> GetPracticeArtifactAsync(int attemptId, int questionId, UserSessionModel currentUser);
         Task<model_Result<decimal>> GradePracticeAnswerAsync(PracticeGradeInputModel input, UserSessionModel currentUser);
         Task<int> FinalizeExpiredAttemptsAsync(UserSessionModel currentUser);
@@ -540,7 +541,7 @@ namespace itexam_v2.Services.Exams
 
             if (finalizedNow)
                 await CapturePracticeArtifactsSafeAsync(input.AttemptId.Value);
-            return await GetAttemptResultAsync(input.AttemptId.Value, verifySession.Data);
+            return await GetAttemptResultAsync(input.AttemptId.Value, verifySession.Data, revalidatePractice: false);
         }
 
         /// <summary>
@@ -560,7 +561,8 @@ namespace itexam_v2.Services.Exams
             }
         }
 
-        public async Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser)
+        public async Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser,
+            bool revalidatePractice = true)
         {
             if (currentUser == null)
             {
@@ -601,7 +603,21 @@ namespace itexam_v2.Services.Exams
             if (attempt == null)
                 return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy kết quả đã nộp hoặc bạn không có quyền xem.");
             var artifacts = await ArtifactSummaries(attempt.Id).ToListAsync();
+            DateTime cutoff = ExamPracticeRules.SubmissionCutoff(attempt.SubmitTime, attempt.ExpiresAt);
+            foreach (var artifact in artifacts)
+                await CheckArtifactVerificationAsync(artifact, cutoff, revalidatePractice);
             return model_Result<ExamAttemptResultViewModel>.Success(BuildAttemptResult(attempt, currentUser, artifacts));
+        }
+
+        private async Task CheckArtifactVerificationAsync(ExamPracticeArtifactSummary artifact, DateTime cutoff,
+            bool revalidateOriginal = true)
+        {
+            if (artifact == null)
+                return;
+
+            artifact.SubmissionCutoff = cutoff;
+            if (revalidateOriginal && _practiceService != null)
+                await _practiceService.RevalidateCapturedOriginalAsync(artifact, cutoff);
         }
 
         /// <summary>
@@ -700,6 +716,7 @@ namespace itexam_v2.Services.Exams
                 var answer = attempt.Answers.FirstOrDefault(a => a.QuestionId == input.QuestionId);
                 var artifact = await ArtifactSummaries(attempt.Id)
                     .FirstOrDefaultAsync(a => a.QuestionId == input.QuestionId);
+                await CheckArtifactVerificationAsync(artifact, ExamPracticeRules.SubmissionCutoff(attempt.SubmitTime, attempt.ExpiresAt));
                 string gradeError = ExamPracticeRules.ValidatePracticeGrade(answer, artifact, input.Score);
                 if (gradeError != null)
                     return model_Result<decimal>.Fail(gradeError);

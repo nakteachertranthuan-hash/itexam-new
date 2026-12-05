@@ -9,6 +9,7 @@ using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Models.Cloud;
 using itexam_v2.Models.Entities;
+using itexam_v2.Models.Exams;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Practices;
@@ -447,6 +448,90 @@ namespace itexam_v2.Tests
             Assert.That(artifact.CaptureError, Does.Contain("sau giờ nộp"));
         }
 
+        [TestCase(0, true)]
+        [TestCase(5, false)]
+        public async Task ExamResult_RechecksStoredVerificationForTheOriginal(int secondsAfterSubmit, bool verified)
+        {
+            var submittedAt = new DateTime(2026, 11, 25, 9, 0, 0, DateTimeKind.Local);
+            var storage = new FakeDrive { ModifiedUtc = submittedAt.AddSeconds(secondsAfterSubmit).ToUniversalTime() };
+            var artifact = CapturedExamOriginal();
+            Assert.That(artifact.IsVerifiedOnTime, Is.True);
+
+            await ExamPracticeService.RevalidateCapturedOriginalAsync(storage, artifact, submittedAt);
+
+            Assert.That(artifact.IsVerifiedOnTime, Is.EqualTo(verified));
+            Assert.That(artifact.BlocksGrading, Is.EqualTo(!verified));
+            if (!verified)
+                Assert.That(artifact.CaptureError, Does.Contain("sau giờ nộp"));
+        }
+
+        [Test]
+        public async Task ExamResult_DoesNotShowVerifiedWhenDriveCannotRevalidateTheOriginal()
+        {
+            var storage = new FakeDrive();
+            var artifact = CapturedExamOriginal();
+            storage.MissingFiles.Add(artifact.CloudFileId);
+
+            await ExamPracticeService.RevalidateCapturedOriginalAsync(storage, artifact, DateTime.Now);
+
+            Assert.That(artifact.IsVerifiedOnTime, Is.False);
+            Assert.That(artifact.CaptureError, Is.Null);
+            Assert.That(artifact.OriginalVerificationError, Does.Contain("Chưa thể xác minh"));
+        }
+
+        [TestCase(true, -1, true)]
+        [TestCase(true, 0, true)]
+        [TestCase(false, 0, true)]
+        [TestCase(true, 5, false)]
+        public async Task ExamResult_PdfFallbackRequiresCaptureByTheCutoff(bool missingOriginal, int secondsAfterCutoff, bool verified)
+        {
+            var storage = new FakeDrive();
+            var artifact = CapturedExamOriginal();
+            DateTime cutoff = artifact.CapturedAt.Value;
+            artifact.SubmissionCutoff = cutoff;
+            artifact.CapturedAt = cutoff.AddSeconds(secondsAfterCutoff);
+            artifact.HasContent = true;
+            artifact.ContentType = "application/pdf";
+            if (missingOriginal)
+                storage.MissingFiles.Add(artifact.CloudFileId);
+
+            await ExamPracticeService.RevalidateCapturedOriginalAsync(storage, artifact, cutoff);
+
+            Assert.That(artifact.HasVerifiedPdf, Is.EqualTo(verified));
+            Assert.That(artifact.IsVerifiedOnTime, Is.EqualTo(verified));
+            Assert.That(artifact.HasVerifiedOriginal, Is.False);
+            Assert.That(artifact.OriginalViewUrl, Is.Null);
+            Assert.That(artifact.OriginalVerificationError, Is.Not.Null);
+            Assert.That(ExamPracticeRules.ValidatePracticeGrade(
+                new ExamAttemptAnswer { RequiresManualGrading = true, MaxScoreAtStart = 3m }, artifact, 2m),
+                Is.EqualTo(verified ? null : ExamPracticeRules.NoVerifiedCopyMessage));
+        }
+
+        [Test]
+        public async Task ExamResult_PreservesLegacyPdfOnlyVerificationWithoutReadingTheOriginal()
+        {
+            var storage = new FakeDrive();
+            var artifact = CapturedExamOriginal();
+            artifact.HasPrivateDriveFile = false;
+            artifact.HasContent = true;
+            artifact.ContentType = "application/pdf";
+            artifact.SubmissionCutoff = artifact.CapturedAt;
+            storage.MissingFiles.Add(artifact.CloudFileId);
+
+            await ExamPracticeService.RevalidateCapturedOriginalAsync(storage, artifact, DateTime.Now);
+
+            Assert.That(artifact.IsVerifiedOnTime, Is.True);
+        }
+
+        private static ExamPracticeArtifactSummary CapturedExamOriginal() => new ExamPracticeArtifactSummary
+        {
+            AppType = WorkspaceAppType.GoogleDocs,
+            CloudFileId = "doc",
+            HasDriveFile = true,
+            HasPrivateDriveFile = true,
+            CapturedAt = new DateTime(2026, 11, 25, 9, 1, 0)
+        };
+
         private sealed class FakeFolderStore : IPracticeFolderStore
         {
             public readonly Dictionary<string, string> Rows = new Dictionary<string, string>();
@@ -528,7 +613,11 @@ namespace itexam_v2.Tests
             public Task RevokePracticeViewerAsync(string cloudFileId, string drivePermissionId)
                 => throw new NotSupportedException();
             public Task<System.IO.Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage) => throw new NotSupportedException();
-            public Task<DateTime?> GetPracticeFileModifiedUtcAsync(string cloudFileId) => Task.FromResult(ModifiedUtc);
+            public Task<DateTime?> GetPracticeFileModifiedUtcAsync(string cloudFileId)
+            {
+                if (MissingFiles.Contains(cloudFileId)) throw Api(HttpStatusCode.NotFound);
+                return Task.FromResult(ModifiedUtc);
+            }
         }
     }
 }

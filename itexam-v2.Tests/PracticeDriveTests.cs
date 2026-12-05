@@ -596,6 +596,7 @@ namespace itexam_v2.Tests
             };
 
             var summary = ExamWorkflowService.ArtifactSummary.Compile()(historical);
+            summary.SubmissionCutoff = historical.CapturedAt;
             Assert.That(summary.HasDriveFile, Is.True);
             Assert.That(summary.HasPrivateDriveFile, Is.False);
             Assert.That(summary.OriginalViewUrl, Is.Null);
