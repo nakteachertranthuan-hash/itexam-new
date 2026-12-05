@@ -68,7 +68,7 @@ namespace itexam_v2.Controllers
         [HttpPost]
         [ValidateAntiForgeryToken]
         [CustomAuth(UserRole.Teacher)]
-        public async Task<JsonResult> GradePractice(int practiceId, string score, string teacherFeedback)
+        public async Task<JsonResult> GradePractice(int? practiceId, string score, string teacherFeedback)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _practiceService.GradePracticeAsync(practiceId, score, teacherFeedback, currentUser);
