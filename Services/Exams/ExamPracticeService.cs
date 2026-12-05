@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Data.Entity;
 using System.IO;
 using System.Linq;
@@ -20,7 +21,8 @@ namespace itexam_v2.Services.Exams
     {
         Task<model_Result<ExamPracticeWorkspaceViewModel>> OpenWorkspaceAsync(int attemptId, int questionId);
         Task<model_Result<ExamPracticeWorkspaceViewModel>> UploadDrawingAsync(int attemptId, int questionId, byte[] content);
-        Task CaptureAttemptArtifactsAsync(int attemptId);
+        Task LockAttemptArtifactsAsync(int attemptId);
+        Task CaptureAttemptArtifactsAsync(int attemptId, bool filesAlreadyLocked = false);
         Task<byte[]> DownloadDrawingAsync(string drawingFileId);
     }
 
@@ -203,11 +205,38 @@ namespace itexam_v2.Services.Exams
             }
         }
 
+        public async Task LockAttemptArtifactsAsync(int attemptId)
+        {
+            var artifacts = await DriveArtifacts(attemptId).AsNoTracking().ToListAsync();
+            await LockDriveArtifactsAsync(_storage, artifacts);
+        }
+
+        internal static async Task LockDriveArtifactsAsync(IPracticeFileStorage storage, IEnumerable<ExamPracticeArtifact> artifacts)
+        {
+            foreach (var artifact in artifacts)
+            {
+                try
+                {
+                    await storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
+                }
+                catch (Exception ex)
+                {
+                    throw new InvalidOperationException("Chưa thể khóa tệp thực hành. Vui lòng thử nộp bài lại.", ex);
+                }
+            }
+        }
+
+        private IQueryable<ExamPracticeArtifact> DriveArtifacts(int attemptId)
+        {
+            return _db.ExamPracticeArtifacts.Where(a => a.AttemptId == attemptId &&
+                a.AppType != WorkspaceAppType.DrawIO && a.CloudFileId != null);
+        }
+
         /// <summary>
-        /// Gọi sau khi lượt thi đã chốt điểm: khóa quyền sửa và lưu bản PDF của từng tệp Google.
+        /// Thu tệp Google sau khi lượt thi đã chốt điểm; khóa lại nếu đây là lần thu bù.
         /// Lỗi được ghi vào CaptureError để giáo viên xem xét, không bao giờ làm thay đổi điểm.
         /// </summary>
-        public async Task CaptureAttemptArtifactsAsync(int attemptId)
+        public async Task CaptureAttemptArtifactsAsync(int attemptId, bool filesAlreadyLocked = false)
         {
             var attempt = await _db.ExamAttempts.AsNoTracking().Where(a => a.Id == attemptId &&
                     (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted))
@@ -216,23 +245,21 @@ namespace itexam_v2.Services.Exams
                 return;
             DateTime cutoff = ExamPracticeRules.SubmissionCutoff(attempt.SubmitTime, attempt.ExpiresAt);
 
-            var pending = await _db.ExamPracticeArtifacts
-                .Where(a => a.AttemptId == attemptId && a.AppType != WorkspaceAppType.DrawIO &&
-                    a.CloudFileId != null && a.CapturedAt == null)
-                .ToListAsync();
+            var pending = await DriveArtifacts(attemptId).Where(a => a.CapturedAt == null).ToListAsync();
             foreach (var artifact in pending)
             {
-                await CaptureArtifactAsync(_storage, artifact, cutoff, PracticeStorageSettings.AutoCapturePracticePdf);
+                await CaptureArtifactAsync(_storage, artifact, cutoff, PracticeStorageSettings.AutoCapturePracticePdf, filesAlreadyLocked);
                 await _db.SaveChangesAsync();
             }
         }
 
         internal static async Task CaptureArtifactAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact, DateTime cutoff,
-            bool capturePdfSnapshot = false)
+            bool capturePdfSnapshot = false, bool fileAlreadyLocked = false)
         {
             try
             {
-                await storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
+                if (!fileAlreadyLocked)
+                    await storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
                 // Đọc thời điểm sửa cuối sau khi đã khóa quyền sửa, nên mọi lần sửa muộn (kể cả trước một lần thu lại) đều bị phát hiện.
                 string lateEdit = ExamPracticeRules.LateEditError(
                     await storage.GetPracticeFileModifiedUtcAsync(artifact.CloudFileId), cutoff);

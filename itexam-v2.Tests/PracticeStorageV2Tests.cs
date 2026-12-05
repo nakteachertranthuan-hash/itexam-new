@@ -375,6 +375,39 @@ namespace itexam_v2.Tests
             Assert.That(storage.Images[first].Parent, Is.EqualTo("folder-new-year"));
         }
 
+        [Test]
+        public async Task ExamSubmission_DowngradesEveryDriveArtifactToReadOnly()
+        {
+            var storage = new FakeDrive();
+            var artifacts = new[]
+            {
+                new ExamPracticeArtifact { CloudFileId = "doc", PermissionId = "doc-student" },
+                new ExamPracticeArtifact { CloudFileId = "slide", PermissionId = "slide-student" }
+            };
+
+            await ExamPracticeService.LockDriveArtifactsAsync(storage, artifacts);
+
+            Assert.That(storage.EditabilityChanges, Is.EqualTo(new[]
+            {
+                ("doc", "doc-student", false), ("slide", "slide-student", false)
+            }));
+        }
+
+        [Test]
+        public void ExamSubmission_PropagatesDriveLockFailureInsteadOfContinuingToGrade()
+        {
+            var storage = new FakeDrive { FailEditabilityChange = true };
+            var artifacts = new[]
+            {
+                new ExamPracticeArtifact { CloudFileId = "doc", PermissionId = "doc-student" }
+            };
+
+            var error = Assert.ThrowsAsync<InvalidOperationException>(
+                () => ExamPracticeService.LockDriveArtifactsAsync(storage, artifacts));
+
+            Assert.That(error.InnerException, Is.TypeOf<GoogleApiException>());
+        }
+
         private sealed class FakeFolderStore : IPracticeFolderStore
         {
             public readonly Dictionary<string, string> Rows = new Dictionary<string, string>();
@@ -400,9 +433,12 @@ namespace itexam_v2.Tests
             public readonly List<(string Parent, string Name)> Folders = new List<(string, string)>();
             public readonly Dictionary<string, (string Parent, byte[] Content)> Images = new Dictionary<string, (string, byte[])>();
             public readonly List<string> Deleted = new List<string>();
+            public readonly List<(string FileId, string PermissionId, bool Editable)> EditabilityChanges =
+                new List<(string, string, bool)>();
             public bool FailFolders { get; set; }
             public bool FailImages { get; set; }
             public bool FailDeletes { get; set; }
+            public bool FailEditabilityChange { get; set; }
 
             public Task<string> CreatePracticeFolderAsync(string parentFolderId, string name)
             {
@@ -442,7 +478,11 @@ namespace itexam_v2.Tests
             public Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(string templateFileId, string fileName,
                 CloudNativeDocType docType, string studentEmail, string parentFolderId = null) => throw new NotSupportedException();
             public Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable, string studentEmail = null)
-                => throw new NotSupportedException();
+            {
+                if (FailEditabilityChange) throw Api(HttpStatusCode.Forbidden);
+                EditabilityChanges.Add((cloudFileId, permissionId, editable));
+                return Task.CompletedTask;
+            }
             public Task<string> GrantPracticeViewerAsync(string cloudFileId, string studentPermissionId, string teacherEmail, DateTime? cutoffLocal = null, DateTime? expiresAtUtc = null)
                 => throw new NotSupportedException();
             public Task RevokePracticeViewerAsync(string cloudFileId, string drivePermissionId)
