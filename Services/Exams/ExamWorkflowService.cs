@@ -1008,6 +1008,9 @@ namespace itexam_v2.Services.Exams
             bool isTimeout,
             DateTime submittedAt)
         {
+            if (_practiceService != null)
+                await _practiceService.LockAttemptArtifactsAsync(attempt.Id);
+
             var questionLookup = examQuestions.ToDictionary(eq => eq.QuestionId, eq => eq);
             var answerIds = attempt.Answers.Select(a => a.QuestionId).ToList();
             var practiceAnswerIds = new HashSet<int>(await _db.Questions.AsNoTracking()
