@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -402,6 +404,72 @@ namespace itexam_v2.Tests
 
                 var json = JObject.Parse(handler.LastBody);
                 Assert.That(json["raw"]?.ToString(), Is.Not.Null.And.Not.Empty);
+            }
+        }
+
+        [Test]
+        public void GoogleWorkspaceEmailService_MapsAppDataKeyWithoutFallingBackToWorkingDirectory()
+        {
+            string file = Path.GetFullPath("keys_sa.json");
+            string requestedPath = null;
+            string mappedPath = GoogleWorkspaceEmailService.ResolvePhysicalKeyPath(
+                GoogleWorkspaceEmailService.DeploymentKeyPath, path =>
+                {
+                    requestedPath = path;
+                    return file;
+                });
+
+            Assert.That(requestedPath, Is.EqualTo("~/App_Data/keys_sa.json"));
+            Assert.That(mappedPath, Is.EqualTo(file));
+            Assert.That(GoogleWorkspaceEmailService.ResolvePhysicalKeyPath(file, _ => throw new InvalidOperationException()),
+                Is.EqualTo(file));
+            var error = Assert.Throws<EmailDeliveryException>(() =>
+                GoogleWorkspaceEmailService.ResolvePhysicalKeyPath(GoogleWorkspaceEmailService.DeploymentKeyPath, _ => null));
+            Assert.That(error.Stage, Is.EqualTo(EmailDeliveryStage.CredentialKeyLoad));
+            Assert.That(error.Message, Does.Contain("MapPath returned no physical"));
+        }
+
+        [TestCase("render", "Render", "OTP email template rendering failed", "Không thể tạo email chứa mã OTP")]
+        [TestCase("missing sender", "CredentialKeyLoad", "GoogleSenderEmail is missing", "Dịch vụ email OTP chưa sẵn sàng")]
+        [TestCase("invalid sender", "CredentialKeyLoad", "GoogleSenderEmail must be a mailbox address", "Dịch vụ email OTP chưa sẵn sàng")]
+        [TestCase("token", "TokenDelegation", "Could not acquire a delegated access token", "Không thể xác thực dịch vụ gửi email OTP")]
+        [TestCase("gmail", "GmailApi", "Gmail API rejected the message (HTTP 403)", "Không thể gửi email chứa mã OTP")]
+        [NonParallelizable]
+        public async Task DeviceTransferEmail_ReportsSafeErrorAndTrace(string scenario, string stage, string reason, string userMessage)
+        {
+            const string recipient = "student@gmail.com";
+            const string code = "123456";
+            const string sensitiveDetail = "fake-key-or-provider-detail";
+            var handler = new FakeHttpMessageHandler
+            {
+                StatusCode = HttpStatusCode.Forbidden,
+                ResponseBody = sensitiveDetail
+            };
+            using (var httpClient = new HttpClient(handler))
+            using (var output = new StringWriter())
+            using (var listener = new TextWriterTraceListener(output))
+            {
+                var service = new GoogleWorkspaceEmailService(httpClient,
+                    _ => scenario == "token" ? throw new InvalidOperationException(sensitiveDetail) : Task.FromResult("fake-token"),
+                    scenario == "missing sender" ? null : scenario == "invalid sender" ? "not a mailbox" : "no-reply@itexam.online",
+                    "ITExam");
+                Trace.Listeners.Add(listener);
+                try
+                {
+                    var result = await LoginDeviceGuardService.DeliverTransferCodeAsync(recipient, code, service,
+                        value => scenario == "render" ? throw new InvalidOperationException(value + sensitiveDetail) : value);
+                    Assert.That(result.IsSuccess, Is.False);
+                    Assert.That(result.Message, Does.StartWith(userMessage).And.Not.Contain(sensitiveDetail));
+                    listener.Flush();
+                    var log = output.ToString();
+                    Assert.That(log, Does.Contain("stage=" + stage).And.Contain(reason).And.Contain("recipient=s***@gmail.com"));
+                    Assert.That(log, Does.Not.Contain(recipient).And.Not.Contain(code).And.Not.Contain(sensitiveDetail));
+                    Assert.That(handler.LastRequest != null, Is.EqualTo(scenario == "gmail"));
+                }
+                finally
+                {
+                    Trace.Listeners.Remove(listener);
+                }
             }
         }
 

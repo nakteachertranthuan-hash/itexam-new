@@ -37,3 +37,9 @@ Dịch vụ gửi email (`GoogleWorkspaceEmailService`) tìm khóa theo thứ t�
 2. Sau khi publish, `AppSettings.config` trỏ Drive tới `keys_sa.json`; tệp `App_Data/SA.json` trên hosting không còn được dùng (trừ khi đã ghi đè lại đường dẫn).
 3. Khởi động lại application pool, rồi kiểm tra tạo tài liệu bài thực hành và gửi OTP.
 4. Khi đã chạy ổn, xóa `App_Data/SA.json` khỏi hosting. Nếu tệp đó chứa khóa cũ đã lộ, thu hồi khóa đó trong Google Cloud.
+
+## Kiểm tra khi không gửi được OTP chuyển thiết bị
+
+- Kiểm tra `GoogleSenderEmail` trong `AppSettings.config` là địa chỉ hộp thư Workspace được ủy quyền gửi.
+- Thu thập log `System.Diagnostics.Trace` mức Error từ application pool (cần trace listener trên hosting), rồi nhấn nút gửi OTP trên trang chuyển thiết bị. Tìm dòng `Device transfer OTP failed` với giai đoạn `Render`, `CredentialKeyLoad`, `TokenDelegation` hoặc `GmailApi`. Log chỉ có địa chỉ nhận đã che, lý do kỹ thuật đã lọc và loại ngoại lệ.
+- Với lỗi `CredentialKeyLoad`, kiểm tra đường dẫn và quyền đọc khóa của application pool. Khởi động lại pool sau khi sửa lỗi tải khóa vì thông tin xác thực được tải theo yêu cầu và lưu trong tiến trình.
