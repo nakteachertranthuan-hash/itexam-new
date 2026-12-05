@@ -342,6 +342,13 @@
     }
 
     <!-- NỘI DUNG CHÍNH CỦA TỪNG TRANG -->
+    @{ var expiredFormNotice = TempData["ITExam_ExpiredFormNotice"] as string; }
+    @if (!string.IsNullOrEmpty(expiredFormNotice))
+    {
+        <div class="container mt-3">
+            <div class="alert alert-warning" role="alert">@expiredFormNotice</div>
+        </div>
+    }
     @RenderBody()
 
     <!-- FOOTER -->

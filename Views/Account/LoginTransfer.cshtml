@@ -87,8 +87,8 @@
         function post(url, fields) {
             const data = new URLSearchParams(fields);
             data.set('__RequestVerificationToken', token);
-            return fetch(url, { method: 'POST', body: data }).then(function (response) {
-                if (!response.ok) throw new Error('Request failed');
+            return fetch(url, { method: 'POST', headers: { Accept: 'application/json' }, body: data }).then(function (response) {
+                if (!response.ok && response.status !== 400) throw new Error('Request failed');
                 return response.json();
             });
         }
@@ -131,6 +131,12 @@
             }
             post('@Url.Action("LoginTransferStatus")').then(function (state) {
                 if (stopped || completing) return;
+                if (state.IsSuccess === false) {
+                    stopped = true;
+                    instructions.hidden = true;
+                    statusText.textContent = state.Message;
+                    return;
+                }
                 if (state.teacherHelpDeclined) {
                     if (askTeacher) askTeacher.disabled = true;
                     teacherStatus.textContent = 'Giáo viên đã từ chối yêu cầu hỗ trợ. Phiên đăng nhập cũ vẫn còn hiệu lực.';

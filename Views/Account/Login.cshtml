@@ -75,7 +75,7 @@
                          data-callback="handleGoogleCredentialResponse"
                          data-auto_prompt="false">
                     </div>
-                    <div class="g_id_signin"
+                    <div class="g_id_signin" id="google-login-button"
                          data-type="standard"
                          data-shape="rectangular"
                          data-theme="outline"
@@ -184,6 +184,17 @@
     </div>
 </main>
 
+<div class="modal" id="login-signing-in" tabindex="-1" aria-labelledby="login-signing-in-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-body d-flex align-items-center gap-3">
+                <span class="spinner-border text-primary flex-shrink-0" aria-hidden="true"></span>
+                <h2 class="h5 mb-0" id="login-signing-in-title">Đang đăng nhập, vui lòng chờ…</h2>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- Thư viện Google Identity Services chính thức -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 
@@ -194,6 +205,39 @@
     const formWrapper = document.getElementById("form-wrapper");
     const btnLogin = document.getElementById("btn-login");
     const btnRegister = document.getElementById("btn-register");
+    const loginSubmit = loginForm.querySelector('button[type="submit"]');
+    const googleButton = document.getElementById("google-login-button");
+    let loginPending = false;
+    let loginProgress;
+
+    function beginLogin() {
+        if (loginPending) return false;
+        loginPending = true;
+        loginSubmit.disabled = btnLogin.disabled = btnRegister.disabled = true;
+        googleButton.inert = true;
+        if (window.bootstrap) {
+            loginProgress = loginProgress || new bootstrap.Modal(document.getElementById("login-signing-in"),
+                { backdrop: "static", keyboard: false });
+            loginProgress.show();
+        }
+        return true;
+    }
+
+    function resetLogin() {
+        loginPending = false;
+        loginSubmit.disabled = btnLogin.disabled = btnRegister.disabled = false;
+        googleButton.inert = false;
+        if (loginProgress) loginProgress.hide();
+    }
+
+    loginForm.addEventListener("submit", function (event) {
+        if (event.defaultPrevented) return;
+        if (loginPending || !loginForm.checkValidity() || !beginLogin()) event.preventDefault();
+    });
+
+    window.addEventListener("pageshow", function (event) {
+        if (event.persisted) resetLogin();
+    });
 
     /**
      * Tự động tính toán chiều cao của form-wrapper theo nội dung thực tế của form đang mở,
@@ -290,8 +334,8 @@
     /**
      * Nhận phản hồi ID Token từ Google Sign-In và gửi về AccountController.GoogleLogin.
      */
-    function handleGoogleCredentialResponse(response) {
-        if (!response || !response.credential) return;
+    async function handleGoogleCredentialResponse(response) {
+        if (!response || !response.credential || !beginLogin()) return;
 
         const tokenInput = document.querySelector('#login input[name="__RequestVerificationToken"]');
         const antiForgeryToken = tokenInput ? tokenInput.value : "";
@@ -303,32 +347,36 @@
         formData.append("idToken", response.credential);
         formData.append("returnUrl", returnUrl);
 
-        fetch('@Url.Action("GoogleLogin", "Account")', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                'X-Requested-With': 'XMLHttpRequest'
-            },
-            body: formData.toString()
-        })
-        .then(function (res) { return res.json(); })
-        .then(function (result) {
+        try {
+            const res = await fetch('@Url.Action("GoogleLogin", "Account")', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: formData.toString()
+            });
+            const result = await res.json();
             if (result && result.IsSuccess && result.Data && result.Data.redirectUrl) {
                 window.location.href = result.Data.redirectUrl;
-            } else {
-                const alertBox = document.getElementById("auth-alert-box");
-                alertBox.innerHTML = "";
-                const errDiv = document.createElement("div");
-                errDiv.className = "alert alert-danger py-2 px-3 mb-2";
-                errDiv.style.fontSize = "0.9rem";
-                errDiv.textContent = (result && result.Message) ? result.Message : "Đăng nhập Google thất bại.";
-                alertBox.appendChild(errDiv);
-                adjustWrapperHeight(loginForm);
+                return;
             }
-        })
-        .catch(function () {
-            alert("Không thể kết nối tới máy chủ để xác thực Google.");
-        });
+            showLoginError(result?.Message || "Đăng nhập Google thất bại.");
+        } catch {
+            showLoginError("Không thể kết nối tới máy chủ để xác thực Google.");
+        }
+        resetLogin();
+    }
+
+    function showLoginError(message) {
+        const alertBox = document.getElementById("auth-alert-box");
+        const errDiv = document.createElement("div");
+        errDiv.className = "alert alert-danger py-2 px-3 mb-2";
+        errDiv.style.fontSize = "0.9rem";
+        errDiv.setAttribute("role", "alert");
+        errDiv.textContent = message;
+        alertBox.replaceChildren(errDiv);
+        adjustWrapperHeight(loginForm);
     }
 
     document.addEventListener("DOMContentLoaded", function () {
