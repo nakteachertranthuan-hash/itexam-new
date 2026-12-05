@@ -24,6 +24,7 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<ExamPracticeWorkspaceViewModel>> UploadDrawingAsync(int attemptId, int questionId, byte[] content);
         Task LockAttemptArtifactsAsync(int attemptId);
         Task CaptureAttemptArtifactsAsync(int attemptId);
+        Task RevalidateCapturedOriginalAsync(ExamPracticeArtifactSummary artifact, DateTime cutoff);
         Task<byte[]> DownloadDrawingAsync(string drawingFileId);
     }
 
@@ -282,6 +283,31 @@ namespace itexam_v2.Services.Exams
                 artifact.CaptureError = ExamPracticeRules.Truncate("Không thu được bài làm: " + ex.Message, 500);
             }
             artifact.UpdatedAt = DateTime.Now;
+        }
+
+        public Task RevalidateCapturedOriginalAsync(ExamPracticeArtifactSummary artifact, DateTime cutoff)
+        {
+            return RevalidateCapturedOriginalAsync(_storage, artifact, cutoff);
+        }
+
+        internal static async Task RevalidateCapturedOriginalAsync(IPracticeFileStorage storage,
+            ExamPracticeArtifactSummary artifact, DateTime cutoff)
+        {
+            if (artifact == null || !artifact.HasPrivateDriveFile || artifact.AppType == WorkspaceAppType.DrawIO ||
+                !artifact.IsVerifiedOnTime)
+                return;
+
+            try
+            {
+                artifact.CaptureError = ExamPracticeRules.LateEditError(
+                    await storage.GetPracticeFileModifiedUtcAsync(artifact.CloudFileId), cutoff);
+            }
+            catch (Exception ex)
+            {
+                Trace.TraceWarning("Exam practice verification failed: questionId={0}; exception={1}",
+                    artifact.QuestionId, ex.GetType().Name);
+                artifact.CaptureError = "Chưa thể xác minh thời điểm sửa cuối trên Google Drive. Vui lòng thử lại.";
+            }
         }
 
         private sealed class OpenPracticeContext

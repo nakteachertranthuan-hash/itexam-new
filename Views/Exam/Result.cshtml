@@ -228,7 +228,12 @@
                                     {
                                         if (isTeacherOrAdmin)
                                         {
-                                            <div class="alert alert-danger small mb-0">Không có bản bài làm đúng giờ được xác minh (@artifact.CaptureError). Chưa thể chấm: điểm thực hành giữ trạng thái chờ để xử lý sự cố, không tự tính 0.</div>
+                                            <div class="alert alert-danger small mb-0">
+                                                Không có bản bài làm đúng giờ được xác minh (@artifact.CaptureError).
+                                                @(item.IsManuallyGraded
+                                                    ? "Điểm đã lưu không thay đổi."
+                                                    : "Chưa thể chấm: điểm thực hành giữ trạng thái chờ để xử lý sự cố, không tự tính 0.")
+                                            </div>
                                         }
                                         else
                                         {
