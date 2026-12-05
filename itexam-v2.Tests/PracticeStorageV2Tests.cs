@@ -428,6 +428,25 @@ namespace itexam_v2.Tests
             Assert.That(artifact.CaptureError, Is.Not.Null.And.Not.Empty);
         }
 
+        [Test]
+        public async Task ExamCapture_RejectsEditsAfterSubmissionEvenWhenTheRetryLocksTheFile()
+        {
+            var submittedAt = new DateTime(2026, 11, 25, 9, 0, 0, DateTimeKind.Local);
+            var storage = new FakeDrive();
+            var artifact = new ExamPracticeArtifact { CloudFileId = "doc", PermissionId = "doc-student" };
+            storage.MissingFiles.Add(artifact.CloudFileId);
+            await ExamPracticeService.LockDriveArtifactsAsync(storage, new[] { artifact });
+
+            storage.MissingFiles.Remove(artifact.CloudFileId);
+            storage.ModifiedUtc = submittedAt.AddSeconds(5).ToUniversalTime();
+            DateTime cutoff = ExamPracticeRules.SubmissionCutoff(submittedAt, submittedAt.AddMinutes(10));
+            await ExamPracticeService.CaptureArtifactAsync(storage, artifact, cutoff);
+
+            Assert.That(storage.EditabilityChanges.Count, Is.EqualTo(2));
+            Assert.That(artifact.CapturedAt, Is.Not.Null);
+            Assert.That(artifact.CaptureError, Does.Contain("sau giờ nộp"));
+        }
+
         private sealed class FakeFolderStore : IPracticeFolderStore
         {
             public readonly Dictionary<string, string> Rows = new Dictionary<string, string>();
@@ -459,6 +478,7 @@ namespace itexam_v2.Tests
             public bool FailImages { get; set; }
             public bool FailDeletes { get; set; }
             public readonly HashSet<string> MissingFiles = new HashSet<string>();
+            public DateTime? ModifiedUtc { get; set; }
 
             public Task<string> CreatePracticeFolderAsync(string parentFolderId, string name)
             {
@@ -508,7 +528,7 @@ namespace itexam_v2.Tests
             public Task RevokePracticeViewerAsync(string cloudFileId, string drivePermissionId)
                 => throw new NotSupportedException();
             public Task<System.IO.Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage) => throw new NotSupportedException();
-            public Task<DateTime?> GetPracticeFileModifiedUtcAsync(string cloudFileId) => throw new NotSupportedException();
+            public Task<DateTime?> GetPracticeFileModifiedUtcAsync(string cloudFileId) => Task.FromResult(ModifiedUtc);
         }
     }
 }

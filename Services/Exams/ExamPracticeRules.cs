@@ -73,14 +73,14 @@ namespace itexam_v2.Services.Exams
             return null;
         }
 
-        internal const int LateEditToleranceSeconds = 30;
+        private const int SubmissionDeadlineGraceSeconds = 30;
 
         /// <summary>
         /// Mốc giờ nộp của bài thực hành: lúc nộp bài, nhưng không muộn hơn giờ hết hạn (cộng thời gian chờ mạng).
         /// </summary>
         internal static DateTime SubmissionCutoff(DateTime? submitTime, DateTime expiresAt)
         {
-            DateTime latest = expiresAt.AddSeconds(LateEditToleranceSeconds);
+            DateTime latest = expiresAt.AddSeconds(SubmissionDeadlineGraceSeconds);
             return submitTime.HasValue && submitTime.Value < latest ? submitTime.Value : latest;
         }
 
@@ -92,7 +92,7 @@ namespace itexam_v2.Services.Exams
             if (!modifiedUtc.HasValue)
                 return "Không xác minh được thời điểm sửa cuối của tệp.";
             DateTime modifiedLocal = DateTime.SpecifyKind(modifiedUtc.Value, DateTimeKind.Utc).ToLocalTime();
-            if (modifiedLocal <= cutoffLocal.AddSeconds(LateEditToleranceSeconds))
+            if (modifiedLocal <= cutoffLocal)
                 return null;
             return string.Format(CultureInfo.InvariantCulture,
                 "Tệp bị sửa lúc {0:HH:mm:ss dd/MM/yyyy}, sau giờ nộp {1:HH:mm:ss dd/MM/yyyy}.",

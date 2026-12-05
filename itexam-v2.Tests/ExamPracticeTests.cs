@@ -209,7 +209,8 @@ namespace ItExam.Tests
         public void DriveEditsAfterTheCutoffAreFlaggedForTheTeacher()
         {
             var cutoff = new DateTime(2026, 11, 25, 9, 0, 0, DateTimeKind.Local);
-            Assert.That(ExamPracticeRules.LateEditError(cutoff.AddSeconds(20).ToUniversalTime(), cutoff), Is.Null);
+            Assert.That(ExamPracticeRules.LateEditError(cutoff.ToUniversalTime(), cutoff), Is.Null);
+            Assert.That(ExamPracticeRules.LateEditError(cutoff.AddMilliseconds(1).ToUniversalTime(), cutoff), Does.Contain("sau giờ nộp"));
             Assert.That(ExamPracticeRules.LateEditError(cutoff.AddMinutes(5).ToUniversalTime(), cutoff), Does.Contain("sau giờ nộp"));
             Assert.That(ExamPracticeRules.LateEditError(null, cutoff), Is.Not.Null);
         }
