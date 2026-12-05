@@ -96,10 +96,10 @@ namespace itexam_v2.Models.Exams
     public class SaveAnswerInputModel
     {
         [Required]
-        public int AttemptId { get; set; }
+        public int? AttemptId { get; set; }
 
         [Required]
-        public int QuestionId { get; set; }
+        public int? QuestionId { get; set; }
 
         /// <summary>
         /// Chuỗi JSON biểu diễn câu trả lời của học sinh theo đúng định dạng từng loại câu hỏi.
@@ -112,11 +112,11 @@ namespace itexam_v2.Models.Exams
     /// </summary>
     public class ToggleFlagQuestionInputModel
     {
-        [Range(1, int.MaxValue)]
-        public int AttemptId { get; set; }
+        [Required]
+        public int? AttemptId { get; set; }
 
-        [Range(1, int.MaxValue)]
-        public int QuestionId { get; set; }
+        [Required]
+        public int? QuestionId { get; set; }
 
         public bool IsFlagged { get; set; }
     }
@@ -165,7 +165,7 @@ namespace itexam_v2.Models.Exams
     public class SubmitExamInputModel
     {
         [Required]
-        public int AttemptId { get; set; }
+        public int? AttemptId { get; set; }
 
         public bool IsTimeoutAutoSubmit { get; set; }
 

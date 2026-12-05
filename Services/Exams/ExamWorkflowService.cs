@@ -290,7 +290,7 @@ namespace itexam_v2.Services.Exams
 
         public async Task<model_Result<string>> SaveSingleAnswerAsync(SaveAnswerInputModel input)
         {
-            if (input == null || input.AttemptId <= 0 || input.QuestionId <= 0)
+            if (input == null || !input.AttemptId.HasValue || !input.QuestionId.HasValue)
             {
                 return model_Result<string>.Fail("Dữ liệu lưu câu trả lời không hợp lệ.");
             }
@@ -303,7 +303,7 @@ namespace itexam_v2.Services.Exams
 
             using (var transaction = _db.Database.BeginTransaction())
             {
-                var attempt = await LockStudentAttemptAsync(input.AttemptId, verifySession.Data);
+                var attempt = await LockStudentAttemptAsync(input.AttemptId.Value, verifySession.Data);
                 if (attempt == null)
                 {
                     return model_Result<string>.Fail("Không tìm thấy lượt làm bài của bạn.");
@@ -342,7 +342,7 @@ namespace itexam_v2.Services.Exams
 
         public async Task<model_Result<bool>> ToggleFlagQuestionAsync(ToggleFlagQuestionInputModel input)
         {
-            if (input == null || input.AttemptId <= 0 || input.QuestionId <= 0)
+            if (input == null || !input.AttemptId.HasValue || !input.QuestionId.HasValue)
             {
                 return model_Result<bool>.Fail("Dữ liệu đánh dấu câu hỏi không hợp lệ.");
             }
@@ -355,7 +355,7 @@ namespace itexam_v2.Services.Exams
 
             using (var transaction = _db.Database.BeginTransaction())
             {
-                var attempt = await LockStudentAttemptAsync(input.AttemptId, verifySession.Data);
+                var attempt = await LockStudentAttemptAsync(input.AttemptId.Value, verifySession.Data);
                 if (attempt == null)
                 {
                     return model_Result<bool>.Fail("Không tìm thấy lượt làm bài của bạn.");
@@ -469,7 +469,7 @@ namespace itexam_v2.Services.Exams
 
         public async Task<model_Result<ExamAttemptResultViewModel>> SubmitAndGradeExamAsync(SubmitExamInputModel input)
         {
-            if (input == null || input.AttemptId <= 0)
+            if (input == null || !input.AttemptId.HasValue)
             {
                 return model_Result<ExamAttemptResultViewModel>.Fail("Yêu cầu nộp bài không hợp lệ.");
             }
@@ -485,7 +485,7 @@ namespace itexam_v2.Services.Exams
             {
                 try
                 {
-                    var attempt = await LockStudentAttemptAsync(input.AttemptId, verifySession.Data);
+                    var attempt = await LockStudentAttemptAsync(input.AttemptId.Value, verifySession.Data);
                     if (attempt == null)
                     {
                         return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy lượt làm bài.");
@@ -516,7 +516,8 @@ namespace itexam_v2.Services.Exams
                             var answerLookup = attempt.Answers.ToDictionary(a => a.QuestionId, a => a);
                             foreach (var finalAns in input.FinalAnswers)
                             {
-                                if (answerLookup.TryGetValue(finalAns.QuestionId, out ExamAttemptAnswer dbAns) &&
+                                if (finalAns?.QuestionId is int questionId &&
+                                    answerLookup.TryGetValue(questionId, out ExamAttemptAnswer dbAns) &&
                                     !string.IsNullOrWhiteSpace(finalAns.StudentAnswerJson))
                                 {
                                     dbAns.StudentAnswerJson = finalAns.StudentAnswerJson;
@@ -538,8 +539,8 @@ namespace itexam_v2.Services.Exams
             }
 
             if (finalizedNow)
-                await CapturePracticeArtifactsSafeAsync(input.AttemptId);
-            return await GetAttemptResultAsync(input.AttemptId, verifySession.Data);
+                await CapturePracticeArtifactsSafeAsync(input.AttemptId.Value);
+            return await GetAttemptResultAsync(input.AttemptId.Value, verifySession.Data);
         }
 
         /// <summary>
@@ -815,16 +816,21 @@ namespace itexam_v2.Services.Exams
             }
 
             // Keep the attempt locked until the answer write or final grading commits.
-            var id = await _db.Database.SqlQuery<int>(
-                "SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0 AND StudentId = @p1",
-                attemptId, student.UserId).SingleOrDefaultAsync();
-            if (id == 0)
+            var id = await LockStudentAttemptIdAsync(_db, attemptId, student.UserId);
+            if (!id.HasValue)
             {
                 return null;
             }
 
             return await _db.ExamAttempts.Include(a => a.Exam).FirstOrDefaultAsync(a => a.Id == id &&
                 (a.Exam.SchoolId == null || a.Exam.SchoolId == student.SchoolId));
+        }
+
+        internal static Task<int?> LockStudentAttemptIdAsync(ItExamDbContext db, int attemptId, int studentId)
+        {
+            return db.Database.SqlQuery<int?>(
+                "SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0 AND StudentId = @p1",
+                attemptId, studentId).SingleOrDefaultAsync();
         }
 
         internal static ExamAttemptResultViewModel BuildReceiptOnly(ExamAttempt attempt)
