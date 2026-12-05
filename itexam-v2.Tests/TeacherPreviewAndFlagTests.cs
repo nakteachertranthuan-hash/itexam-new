@@ -219,6 +219,27 @@ namespace itexam_v2.Tests
             Assert.That(input.QuestionId, Is.EqualTo(questionId == null ? (int?)null : int.Parse(questionId)));
         }
 
+        [TestCase("0", "10", true)]
+        [TestCase("5", "0", true)]
+        [TestCase(null, "10", false)]
+        [TestCase("5", null, false)]
+        public void PracticeGradeInput_BindsZeroButRejectsMissingIds(string attemptId, string questionId, bool expectedValid)
+        {
+            var values = new NameValueCollection();
+            if (attemptId != null) values.Add("AttemptId", attemptId);
+            if (questionId != null) values.Add("QuestionId", questionId);
+            var bindingContext = new ModelBindingContext
+            {
+                ModelMetadata = ModelMetadataProviders.Current.GetMetadataForType(null, typeof(PracticeGradeInputModel)),
+                ValueProvider = new NameValueCollectionValueProvider(values, CultureInfo.InvariantCulture)
+            };
+            var input = (PracticeGradeInputModel)new DefaultModelBinder().BindModel(new ControllerContext(), bindingContext);
+
+            Assert.That(bindingContext.ModelState.IsValid, Is.EqualTo(expectedValid));
+            Assert.That(input.AttemptId, Is.EqualTo(attemptId == null ? (int?)null : int.Parse(attemptId)));
+            Assert.That(input.QuestionId, Is.EqualTo(questionId == null ? (int?)null : int.Parse(questionId)));
+        }
+
         [TestCase(0, 10, SessionVerifyStatus.SessionExpired)]
         [TestCase(5, 0, SessionVerifyStatus.SessionExpired)]
         [TestCase(null, 10, SessionVerifyStatus.Valid)]

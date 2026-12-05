@@ -683,6 +683,8 @@ namespace itexam_v2.Services.Exams
         {
             if (input == null || !CanGradePractice(currentUser))
                 return model_Result<decimal>.Fail("Chỉ giáo viên phụ trách lớp và môn của bài thi mới được chấm bài thực hành.");
+            if (!input.AttemptId.HasValue || !input.QuestionId.HasValue)
+                return model_Result<decimal>.Fail("Dữ liệu chấm điểm không hợp lệ.");
             if ((input.TeacherFeedback ?? string.Empty).Length > 2000)
                 return model_Result<decimal>.Fail("Nhận xét không vượt quá 2000 ký tự.");
 

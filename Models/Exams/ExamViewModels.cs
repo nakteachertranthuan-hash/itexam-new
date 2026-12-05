@@ -276,11 +276,11 @@ namespace itexam_v2.Models.Exams
 
     public class PracticeGradeInputModel
     {
-        [Range(1, int.MaxValue)]
-        public int AttemptId { get; set; }
+        [Required]
+        public int? AttemptId { get; set; }
 
-        [Range(1, int.MaxValue)]
-        public int QuestionId { get; set; }
+        [Required]
+        public int? QuestionId { get; set; }
 
         public decimal Score { get; set; }
 
