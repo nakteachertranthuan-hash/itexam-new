@@ -226,6 +226,8 @@ namespace itexam_v2.Models.Exams
         public string CaptureError { get; set; }
 
         public bool HasPdfSnapshot => AppType != WorkspaceAppType.DrawIO && HasContent;
+        public bool HasArchivedPdfPreview => HasPdfSnapshot && ContentType == "application/pdf" &&
+            CapturedAt.HasValue && CaptureError == null;
         public bool HasVerifiedOriginal => HasPrivateDriveFile && DriveVerifiedAtUtc.HasValue &&
             string.IsNullOrWhiteSpace(CaptureError);
 

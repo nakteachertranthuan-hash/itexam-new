@@ -541,6 +541,7 @@ namespace itexam_v2.Tests
                 CapturedAt = DateTime.Now
             };
             Assert.That(artifact.HasPdfSnapshot, Is.True);
+            Assert.That(artifact.HasArchivedPdfPreview, Is.True);
             Assert.That(artifact.HasVerifiedOriginal, Is.False);
             Assert.That(artifact.OriginalViewUrl, Is.Null);
             Assert.That(artifact.IsVerifiedOnTime, Is.False);
@@ -548,6 +549,19 @@ namespace itexam_v2.Tests
             Assert.That(ExamPracticeRules.ValidatePracticeGrade(
                 new ExamAttemptAnswer { RequiresManualGrading = true, MaxScoreAtStart = 3m }, artifact, 2m),
                 Is.EqualTo(ExamPracticeRules.NoVerifiedCopyMessage));
+        }
+
+        [TestCase(false, "application/pdf", null)]
+        [TestCase(true, "application/pdf", "Không thu được bài làm.")]
+        [TestCase(true, "image/png", null)]
+        public void ExamResult_HidesUnavailablePdfPreviews(bool captured, string contentType, string error)
+        {
+            var artifact = new ExamPracticeArtifactSummary
+            {
+                AppType = WorkspaceAppType.GoogleDocs, HasContent = true, ContentType = contentType,
+                CapturedAt = captured ? DateTime.Now : (DateTime?)null, CaptureError = error
+            };
+            Assert.That(artifact.HasArchivedPdfPreview, Is.False);
         }
 
         private sealed class FakeFolderStore : IPracticeFolderStore
