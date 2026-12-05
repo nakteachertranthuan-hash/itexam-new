@@ -351,6 +351,10 @@
     <Compile Include="Migrations\202612030010000_AddExamAttemptQuestionSnapshot.Designer.cs">
       <DependentUpon>202612030010000_AddExamAttemptQuestionSnapshot.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202612050010000_AddExamAttemptTeacherGrade.cs" />
+    <Compile Include="Migrations\202612050010000_AddExamAttemptTeacherGrade.Designer.cs">
+      <DependentUpon>202612050010000_AddExamAttemptTeacherGrade.cs</DependentUpon>
+    </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -772,6 +776,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612030010000_AddExamAttemptQuestionSnapshot.resx">
       <DependentUpon>202612030010000_AddExamAttemptQuestionSnapshot.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612050010000_AddExamAttemptTeacherGrade.resx">
+      <DependentUpon>202612050010000_AddExamAttemptTeacherGrade.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

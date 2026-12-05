@@ -235,6 +235,128 @@ namespace ItExam.Tests
             Assert.That(result.Message, Does.Contain("Chỉ giáo viên"));
         }
 
+        [TestCase(UserRole.Admin, 1)]
+        [TestCase(UserRole.Admin, null)]
+        [TestCase(UserRole.Student, 1)]
+        [TestCase(UserRole.Teacher, null)]
+        public async System.Threading.Tasks.Task AttemptGradeRejectsUnqualifiedRoles(UserRole role, int? schoolId)
+        {
+            using (var db = new itexam_v2.Data.ItExamDbContext())
+            {
+                var service = new ExamWorkflowService(db, new DenyAuth(), new QuestionStrategyFactory());
+                var result = await service.GradeAttemptAsync(new ExamAttemptGradeInputModel { AttemptId = 0, Score = "6.5" },
+                    new UserSessionModel { Role = role, SchoolId = schoolId });
+                Assert.That(result.IsSuccess, Is.False);
+                Assert.That(result.Message, Does.Contain("Chỉ giáo viên"));
+            }
+        }
+
+        [Test]
+        public void AttemptGradeScopeRequiresTheSameSchoolSubjectAndRecordedClass()
+        {
+            var attempts = new[]
+            {
+                ScopedAttempt(0, 1, 1, 2, 3),
+                ScopedAttempt(1, 2, 1, 2, 3),
+                ScopedAttempt(2, 1, 2, 2, 3),
+                ScopedAttempt(3, 1, 1, 1, 3),
+                ScopedAttempt(4, 1, 1, 2, 4),
+                ScopedAttempt(5, 1, 1, 2, null),
+                ScopedAttempt(6, 1, 1, 2, null)
+            };
+            var histories = new[] { new StudentClassHistory { StudentId = 6, ClassId = 3 } };
+            var eligible = ExamWorkflowService.TeacherReviewableAttempts(attempts.AsQueryable(),
+                histories.AsQueryable(), 1, 2, new List<int> { 3 });
+            Assert.That(eligible.Select(a => a.Id), Is.EquivalentTo(new[] { 0, 5, 6 }));
+        }
+
+        [TestCase("6.5")]
+        [TestCase("6,5")]
+        public void AttemptGradeParsesBothDecimalSeparatorsUnderVietnameseCulture(string input)
+        {
+            var original = System.Globalization.CultureInfo.CurrentCulture;
+            try
+            {
+                System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("vi-VN");
+                Assert.That(ExamWorkflowService.TryParseGradeScore(input, out decimal score), Is.True);
+                Assert.That(score, Is.EqualTo(6.5m));
+                Assert.That(ExamWorkflowService.TryParseGradeScore("1.000,50", out _), Is.False);
+                Assert.That(ExamWorkflowService.TryParseGradeScore("", out _), Is.False);
+            }
+            finally
+            {
+                System.Globalization.CultureInfo.CurrentCulture = original;
+            }
+        }
+
+        [TestCase(ExamAttemptStatus.Submitted)]
+        [TestCase(ExamAttemptStatus.TimeoutSubmitted)]
+        public void AttemptGradeKeepsQuestionScoresAndRemainsOfficialWhenAQuestionIsRegraded(ExamAttemptStatus status)
+        {
+            var attempt = MixedAttempt();
+            attempt.Status = status;
+            var now = new DateTime(2026, 12, 5);
+            var practice = attempt.Answers.Single(a => a.RequiresManualGrading);
+            ExamWorkflowService.ApplyManualGrade(attempt, practice, 2.5m, "Nhận xét câu thực hành", 42, now);
+            Assert.That(ExamWorkflowService.ApplyAttemptGrade(attempt, 6.5m, "  Nhận xét toàn bài  ", 42, now), Is.Null);
+            Assert.That(attempt.TeacherGradedByUserId, Is.EqualTo(42));
+            Assert.That(attempt.TeacherGradedAt, Is.EqualTo(now));
+            Assert.That(practice.EarnedScore, Is.EqualTo(2.5m));
+
+            ExamWorkflowService.ApplyManualGrade(attempt, practice, 3m, null, 42, now);
+            var student = new UserSessionModel { Role = UserRole.Student };
+            var result = ExamWorkflowService.BuildAttemptResult(attempt, student);
+            Assert.That(result.TotalScore, Is.EqualTo(6.5m));
+            Assert.That(result.TeacherGradedAt, Is.EqualTo(now));
+            Assert.That(result.TeacherFeedback, Is.EqualTo("Nhận xét toàn bài"));
+
+            Assert.That(ExamWorkflowService.ApplyAttemptGrade(attempt, 0m, " ", 43, now), Is.Null);
+            Assert.That(attempt.TotalScore, Is.Zero);
+            Assert.That(attempt.TeacherFeedback, Is.Null);
+            Assert.That(attempt.TeacherGradedByUserId, Is.EqualTo(43));
+        }
+
+        [Test]
+        public void AttemptGradeRejectsInProgressPendingAndInvalidGradesWithoutChangingTotal()
+        {
+            var attempt = MixedAttempt();
+            var now = new DateTime(2026, 12, 5);
+            Assert.That(ExamWorkflowService.ApplyAttemptGrade(attempt, 6.5m, null, 42, now), Is.Not.Null);
+            attempt.Status = ExamAttemptStatus.Submitted;
+            Assert.That(ExamWorkflowService.ApplyAttemptGrade(attempt, 6.5m, null, 42, now), Is.Not.Null);
+            attempt.Answers.Single(a => a.RequiresManualGrading).ManualGradedAt = now;
+            foreach (decimal score in new[] { -1m, 10.01m, 6.501m })
+                Assert.That(ExamWorkflowService.ApplyAttemptGrade(attempt, score, null, 42, now), Is.Not.Null);
+            Assert.That(ExamWorkflowService.ApplyAttemptGrade(attempt, 6.5m, new string('x', 1001), 42, now), Is.Not.Null);
+            Assert.That(attempt.TotalScore, Is.EqualTo(7m));
+            Assert.That(attempt.TeacherGradedAt, Is.Null);
+        }
+
+        [Test]
+        public void AttemptGradeEndpointRequiresVerifiedTeacherAndAntiforgery()
+        {
+            var method = typeof(itexam_v2.Controllers.ExamController).GetMethod("GradeAttempt");
+            var auth = method.GetCustomAttributes(typeof(itexam_v2.Filters.CustomAuthAttribute), false)
+                .Cast<itexam_v2.Filters.CustomAuthAttribute>().Single();
+            var roles = (UserRole[])typeof(itexam_v2.Filters.CustomAuthAttribute)
+                .GetField("_allowedRoles", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+                .GetValue(auth);
+            Assert.That(roles, Is.EquivalentTo(new[] { UserRole.Teacher }));
+            Assert.That(auth.VerifyWithDatabase, Is.True);
+            Assert.That(method.IsDefined(typeof(System.Web.Mvc.HttpPostAttribute), false), Is.True);
+            Assert.That(method.IsDefined(typeof(System.Web.Mvc.ValidateAntiForgeryTokenAttribute), false), Is.True);
+        }
+
+        private static ExamAttempt ScopedAttempt(int id, int examSchool, int studentSchool, int subject, int? classId)
+        {
+            return new ExamAttempt
+            {
+                Id = id, Exam = new Exam { SchoolId = examSchool, SubjectId = subject },
+                StudentId = id, Student = new AppUser { SchoolId = studentSchool, ClassId = id == 5 || id == 4 ? 3 : 4, Role = UserRole.Student },
+                ClassId = classId, Status = ExamAttemptStatus.Submitted
+            };
+        }
+
         [Test]
         public void SchoolAdminCannotReadPracticeArtifactsEvenByDirectLink()
         {
