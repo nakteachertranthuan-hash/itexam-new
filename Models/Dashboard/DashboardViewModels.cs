@@ -86,9 +86,8 @@ namespace itexam_v2.Models.Dashboard
     {
         public string TeacherName { get; set; }
         public string SchoolName { get; set; }
-        public bool IsGoogleLinked { get; set; }
-        public bool IsGoogleSessionVerified { get; set; }
-        public string VerifiedGoogleEmail { get; set; }
+        public bool IsGoogleLinked => LinkedGoogleEmail != null;
+        public string LinkedGoogleEmail { get; set; }
         public bool ShowFirstLoginGoogleLinkPrompt { get; set; }
 
         public int TotalLessons { get; set; }

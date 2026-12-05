@@ -44,59 +44,38 @@ namespace itexam_v2.Services.Practices
     {
         internal const string TeacherOnlyMessage =
             "Chỉ giáo viên phụ trách lớp và môn của bài làm mới được mở tệp gốc để chấm bài.";
-        internal const string VerifiedGoogleRequiredMessage =
-            "Hãy đăng nhập ITExam bằng tài khoản Google đã liên kết để mở tệp bài làm gốc của học sinh.";
-        internal const string LocalGoogleLinkRequiredMessage =
-            "Hãy xác minh hoặc liên kết tài khoản Google tại Bàn làm việc Giáo viên trong phiên hiện tại (hoặc đăng nhập ITExam bằng Google) để mở tệp bài làm gốc của học sinh.";
+        internal const string GoogleLinkRequiredMessage =
+            "Hãy liên kết tài khoản Google tại Bàn làm việc Giáo viên để mở tệp bài làm gốc của học sinh.";
         internal const string NotLockedOrNotSubmittedMessage =
             "Bài làm chưa nộp hoặc chưa được khóa quyền chỉnh sửa nên chưa thể mở để chấm.";
 
-        internal static string GradingGoogleLinkMessage(UserSessionModel user)
+        internal static async Task<UserLogin> FindTeacherGoogleLinkAsync(IQueryable<UserLogin> links, UserSessionModel teacher)
         {
-            return user != null && user.AuthProvider == AuthProviderType.Local
-                ? LocalGoogleLinkRequiredMessage
-                : VerifiedGoogleRequiredMessage;
+            if (teacher?.IsTeacher != true)
+                return null;
+
+            var storedLinks = await AccountOrchestratorService.GoogleLinksForUser(links, teacher.UserId).ToListAsync();
+            return SelectTeacherGoogleLink(teacher, storedLinks);
         }
 
-        internal static IQueryable<UserLogin> GoogleLinkForVerifiedGradingSession(IQueryable<UserLogin> links, UserSessionModel user)
+        internal static UserLogin SelectTeacherGoogleLink(UserSessionModel teacher, IEnumerable<UserLogin> links)
         {
-            if (user == null ||
-                (user.AuthProvider != AuthProviderType.Google && user.AuthProvider != AuthProviderType.Local) ||
-                string.IsNullOrWhiteSpace(user.VerifiedGoogleSubject) ||
-                string.IsNullOrWhiteSpace(user.VerifiedGoogleEmail))
-            {
-                return links.Where(l => false);
-            }
+            if (teacher?.IsTeacher != true)
+                return null;
 
-            return AccountOrchestratorService.GoogleLinksForUser(links, user.UserId)
-                .Where(l => l.ProviderKey == user.VerifiedGoogleSubject);
+            return links.Where(link => link != null && link.UserId == teacher.UserId &&
+                    link.Provider == AuthProviderType.Google && !string.IsNullOrWhiteSpace(link.ProviderKey) &&
+                    !string.IsNullOrWhiteSpace(link.ProviderEmail))
+                .OrderByDescending(link => string.Equals(link.ProviderKey, teacher.VerifiedGoogleSubject, StringComparison.Ordinal))
+                .ThenBy(link => link.Id)
+                .FirstOrDefault();
         }
 
-        internal static model_Result<string> ResolveTeacherGoogleEmail(UserSessionModel currentUser, IList<UserLogin> googleLinks)
+        internal static bool IsSameGoogleLink(UserLogin granted, UserLogin selected)
         {
-            if (currentUser == null ||
-                (currentUser.AuthProvider != AuthProviderType.Google && currentUser.AuthProvider != AuthProviderType.Local) ||
-                string.IsNullOrWhiteSpace(currentUser.VerifiedGoogleSubject) ||
-                string.IsNullOrWhiteSpace(currentUser.VerifiedGoogleEmail) ||
-                googleLinks == null ||
-                googleLinks.Count != 1)
-            {
-                return model_Result<string>.Fail(GradingGoogleLinkMessage(currentUser));
-            }
-
-            var link = googleLinks[0];
-            if (link == null ||
-                link.UserId != currentUser.UserId ||
-                link.Provider != AuthProviderType.Google ||
-                string.IsNullOrWhiteSpace(link.ProviderKey) ||
-                string.IsNullOrWhiteSpace(link.ProviderEmail) ||
-                !string.Equals(link.ProviderKey, currentUser.VerifiedGoogleSubject.Trim(), StringComparison.Ordinal) ||
-                !string.Equals(link.ProviderEmail.Trim(), currentUser.VerifiedGoogleEmail.Trim(), StringComparison.OrdinalIgnoreCase))
-            {
-                return model_Result<string>.Fail(GradingGoogleLinkMessage(currentUser));
-            }
-
-            return model_Result<string>.Success(link.ProviderEmail.Trim());
+            return granted.Id == selected.Id &&
+                string.Equals(granted.ProviderKey, selected.ProviderKey, StringComparison.Ordinal) &&
+                string.Equals(granted.ProviderEmail.Trim(), selected.ProviderEmail.Trim(), StringComparison.OrdinalIgnoreCase);
         }
 
         private readonly ItExamDbContext _db;
@@ -194,7 +173,8 @@ namespace itexam_v2.Services.Practices
             }
 
             var postCheck = await VerifyActiveTeacherGoogleAsync(currentUser);
-            if (!postCheck.IsSuccess || await FindAuthorizedExamAttemptAsync(attemptId, postCheck.Data) == null)
+            if (!postCheck.IsSuccess || !IsSameGoogleLink(teacher.GoogleLink, postCheck.Data.GoogleLink) ||
+                await FindAuthorizedExamAttemptAsync(attemptId, postCheck.Data) == null)
             {
                 if (savedGrant != null)
                 {
@@ -273,7 +253,8 @@ namespace itexam_v2.Services.Practices
             }
 
             var postCheck = await VerifyActiveTeacherGoogleAsync(currentUser);
-            if (!postCheck.IsSuccess || !(await FindAuthorizedStudentPracticeAsync(practiceId, postCheck.Data)).IsSuccess)
+            if (!postCheck.IsSuccess || !IsSameGoogleLink(teacher.GoogleLink, postCheck.Data.GoogleLink) ||
+                !(await FindAuthorizedStudentPracticeAsync(practiceId, postCheck.Data)).IsSuccess)
             {
                 if (savedGrant != null)
                 {
@@ -569,7 +550,8 @@ namespace itexam_v2.Services.Practices
             public int UserId { get; set; }
             public int SchoolId { get; set; }
             public int SubjectId { get; set; }
-            public string GoogleEmail { get; set; }
+            public UserLogin GoogleLink { get; set; }
+            public string GoogleEmail => GoogleLink.ProviderEmail.Trim();
             public UserSessionModel Session { get; set; }
         }
 
@@ -593,16 +575,11 @@ namespace itexam_v2.Services.Practices
                     "Tài khoản giáo viên đã thay đổi phân quyền hoặc không còn hoạt động.");
             }
 
-            var googleLinks = await GoogleLinkForVerifiedGradingSession(_db.UserLogins.AsNoTracking(), currentUser)
-                .Take(2).ToListAsync();
-            var emailCheck = ResolveTeacherGoogleEmail(currentUser, googleLinks);
-
-            if (!emailCheck.IsSuccess)
+            var googleLink = await FindTeacherGoogleLinkAsync(_db.UserLogins.AsNoTracking(), currentUser);
+            if (googleLink == null)
             {
-                return model_Result<VerifiedTeacherContext>.Fail(emailCheck.Message);
+                return model_Result<VerifiedTeacherContext>.Fail(GoogleLinkRequiredMessage);
             }
-
-            var teacherEmail = emailCheck.Data;
 
             int subjectId = dbUser.SubjectId ?? _accessScope.GetEffectiveTeacherSubjectId(currentUser);
             return model_Result<VerifiedTeacherContext>.Success(new VerifiedTeacherContext
@@ -610,16 +587,13 @@ namespace itexam_v2.Services.Practices
                 UserId = dbUser.Id,
                 SchoolId = dbUser.SchoolId.Value,
                 SubjectId = subjectId,
-                GoogleEmail = teacherEmail.Trim(),
+                GoogleLink = googleLink,
                 Session = new UserSessionModel
                 {
                     UserId = dbUser.Id,
                     Role = UserRole.Teacher,
                     SchoolId = dbUser.SchoolId,
-                    SubjectId = subjectId,
-                    AuthProvider = currentUser.AuthProvider,
-                    VerifiedGoogleSubject = currentUser.VerifiedGoogleSubject,
-                    VerifiedGoogleEmail = currentUser.VerifiedGoogleEmail
+                    SubjectId = subjectId
                 }
             });
         }

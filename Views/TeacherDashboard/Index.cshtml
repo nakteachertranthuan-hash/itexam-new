@@ -35,32 +35,24 @@
             </div>
         </div>
 
-        <!-- Trạng thái liên kết / xác minh Google cho giáo viên -->
+        <!-- Trạng thái liên kết Google cho giáo viên -->
         <div id="teacher-google-link-panel" class="card border-0 shadow-sm mb-4">
             <div class="card-body py-3 px-4 d-flex justify-content-between align-items-center flex-wrap gap-3">
-                @if (Model.IsGoogleLinked && Model.IsGoogleSessionVerified)
+                @if (Model.IsGoogleLinked)
                 {
                     <div class="d-flex align-items-center gap-2">
                         <span class="badge bg-success d-inline-flex align-items-center gap-1 px-3 py-2">
                             <span class="iconify" data-icon="mdi:google" data-width="16"></span>
-                            <span>Đã xác minh Google</span>
+                            <span>Đã liên kết Google</span>
                         </span>
-                        <span class="text-muted small">@Model.VerifiedGoogleEmail</span>
+                        <span class="text-muted small">@Model.LinkedGoogleEmail</span>
                     </div>
                 }
                 else
                 {
                     <div>
-                        @if (!Model.IsGoogleLinked)
-                        {
-                            <div class="fw-semibold text-dark">Chưa liên kết tài khoản Google</div>
-                            <div class="text-muted small">Giáo viên cần liên kết với tài khoản GG để dùng nhiều tính năng cao cấp.</div>
-                        }
-                        else
-                        {
-                            <div class="fw-semibold text-dark">Cần xác minh Google cho phiên làm việc này</div>
-                            <div class="text-muted small">Xác minh lại tài khoản Google đã liên kết để mở tệp bài làm gốc của học sinh trên Google Drive.</div>
-                        }
+                        <div class="fw-semibold text-dark">Chưa liên kết tài khoản Google</div>
+                        <div class="text-muted small">Hãy liên kết tài khoản Google để mở tệp bài làm gốc của học sinh trên Google Drive.</div>
                     </div>
                     <div class="d-flex align-items-center gap-2">
                         @if (!string.IsNullOrWhiteSpace(googleClientId))
@@ -76,7 +68,7 @@
                                  data-type="standard"
                                  data-shape="rectangular"
                                  data-theme="outline"
-                                 data-text="@(Model.IsGoogleLinked ? "continue_with" : "signin_with")"
+                                 data-text="signin_with"
                                  data-size="medium"
                                  data-logo_alignment="left">
                             </div>
@@ -1450,7 +1442,7 @@
         });
     })(jQuery);
     </script>
-    @if (!Model.IsGoogleSessionVerified && !string.IsNullOrWhiteSpace(googleClientId))
+    @if (!Model.IsGoogleLinked && !string.IsNullOrWhiteSpace(googleClientId))
     {
         <script src="https://accounts.google.com/gsi/client" async defer></script>
         <script>
@@ -1462,10 +1454,6 @@
                 var body = new URLSearchParams();
                 body.append('__RequestVerificationToken', token);
                 body.append('idToken', response.credential);
-                @if (Model.IsGoogleLinked)
-                {
-                    <text>body.append('verifyExistingOnly', 'true');</text>
-                }
 
                 fetch('@Url.Action("LinkGoogleAccount", "Account")', {
                     method: 'POST',
