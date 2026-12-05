@@ -3,11 +3,13 @@ using System.Configuration;
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.Mail;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Hosting;
 using Google.Apis.Auth.OAuth2;
+using Google.Apis.Auth.OAuth2.Responses;
 using Newtonsoft.Json;
 
 namespace itexam_v2.Services.Email
@@ -15,6 +17,25 @@ namespace itexam_v2.Services.Email
     public interface IEmailSenderService
     {
         Task SendHtmlEmailAsync(string toEmail, string subject, string htmlBody, CancellationToken cancellationToken = default(CancellationToken));
+    }
+
+    internal enum EmailDeliveryStage
+    {
+        Render,
+        CredentialKeyLoad,
+        TokenDelegation,
+        GmailApi
+    }
+
+    internal sealed class EmailDeliveryException : Exception
+    {
+        internal EmailDeliveryException(EmailDeliveryStage stage, string reason, Exception innerException = null)
+            : base(reason, innerException)
+        {
+            Stage = stage;
+        }
+
+        internal EmailDeliveryStage Stage { get; }
     }
 
     /// <summary>
@@ -105,42 +126,58 @@ namespace itexam_v2.Services.Email
         private static GoogleCredential LoadCredentialSync()
         {
             string senderEmail = ConfigurationManager.AppSettings["GoogleSenderEmail"]?.Trim();
-            if (string.IsNullOrWhiteSpace(senderEmail))
-            {
-                throw new ConfigurationErrorsException("Chưa cấu hình 'GoogleSenderEmail' trong AppSettings.config.");
-            }
-
             string inlineJson = Environment.GetEnvironmentVariable(ServiceAccountJsonEnvVar);
-            if (!string.IsNullOrWhiteSpace(inlineJson))
+            bool useInlineJson = !string.IsNullOrWhiteSpace(inlineJson);
+            try
             {
-                var fromJson = CredentialFactory.FromJson<ServiceAccountCredential>(inlineJson);
-                return fromJson
+                var serviceAccount = useInlineJson
+                    ? CredentialFactory.FromJson<ServiceAccountCredential>(inlineJson)
+                    : CredentialFactory.FromFile<ServiceAccountCredential>(ResolvePhysicalKeyPath(ResolveKeyPath(
+                        Environment.GetEnvironmentVariable(ServiceAccountKeyPathEnvVar),
+                        ConfigurationManager.AppSettings[ServiceAccountKeyPathAppSetting]), HostingEnvironment.MapPath));
+                return serviceAccount
                     .ToGoogleCredential()
                     .CreateScoped(GmailSendScope)
                     .CreateWithUser(senderEmail);
             }
-
-            string keyPath = ResolveKeyPath(
-                Environment.GetEnvironmentVariable(ServiceAccountKeyPathEnvVar),
-                ConfigurationManager.AppSettings[ServiceAccountKeyPathAppSetting]);
-
-            string physicalPath = Path.IsPathRooted(keyPath)
-                ? keyPath
-                : (HostingEnvironment.MapPath(keyPath) ?? keyPath);
-
-            if (!File.Exists(physicalPath))
+            catch (ConfigurationErrorsException ex)
             {
-                throw new FileNotFoundException(
-                    "Không tìm thấy tệp JSON của Google Service Account gửi email. Hãy đặt khóa mới tại '" + DeploymentKeyPath +
-                    "' trên máy chủ hoặc cấu hình '" + ServiceAccountKeyPathEnvVar + "' / AppSetting '" + ServiceAccountKeyPathAppSetting + "'.",
-                    physicalPath);
+                throw new EmailDeliveryException(EmailDeliveryStage.CredentialKeyLoad,
+                    "Configured service account key path is not allowed", ex);
             }
+            catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException)
+            {
+                throw new EmailDeliveryException(EmailDeliveryStage.CredentialKeyLoad,
+                    "Service account key file not found; check App_Data/keys_sa.json or the configured override", ex);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                throw new EmailDeliveryException(EmailDeliveryStage.CredentialKeyLoad,
+                    "Service account key file is not readable by the application", ex);
+            }
+            catch (Exception ex) when (!(ex is EmailDeliveryException))
+            {
+                throw new EmailDeliveryException(EmailDeliveryStage.CredentialKeyLoad, useInlineJson
+                    ? "ITEXAM_GOOGLE_EMAIL_SA_JSON could not be loaded"
+                    : "Service account key file could not be loaded", ex);
+            }
+        }
 
-            var serviceAccount = CredentialFactory.FromFile<ServiceAccountCredential>(physicalPath);
-            return serviceAccount
-                .ToGoogleCredential()
-                .CreateScoped(GmailSendScope)
-                .CreateWithUser(senderEmail);
+        internal static string ResolvePhysicalKeyPath(string keyPath, Func<string, string> mapPath)
+        {
+            try
+            {
+                var physicalPath = Path.IsPathRooted(keyPath) ? keyPath : mapPath(keyPath);
+                if (!string.IsNullOrWhiteSpace(physicalPath) && Path.IsPathRooted(physicalPath))
+                    return physicalPath;
+            }
+            catch (Exception ex)
+            {
+                throw new EmailDeliveryException(EmailDeliveryStage.CredentialKeyLoad,
+                    "HostingEnvironment.MapPath could not map the configured service account key path", ex);
+            }
+            throw new EmailDeliveryException(EmailDeliveryStage.CredentialKeyLoad,
+                "HostingEnvironment.MapPath returned no physical service account key path");
         }
 
         public async Task SendHtmlEmailAsync(
@@ -150,32 +187,61 @@ namespace itexam_v2.Services.Email
             CancellationToken cancellationToken = default(CancellationToken))
         {
             if (string.IsNullOrWhiteSpace(_senderEmail))
+                throw new EmailDeliveryException(EmailDeliveryStage.CredentialKeyLoad,
+                    "GoogleSenderEmail is missing from AppSettings.config");
+            try
             {
-                throw new ConfigurationErrorsException("Chưa cấu hình 'GoogleSenderEmail' trong AppSettings.config.");
+                if (!string.Equals(new MailAddress(_senderEmail).Address, _senderEmail, StringComparison.OrdinalIgnoreCase))
+                    throw new FormatException();
+            }
+            catch (FormatException ex)
+            {
+                throw new EmailDeliveryException(EmailDeliveryStage.CredentialKeyLoad,
+                    "GoogleSenderEmail must be a mailbox address", ex);
             }
 
-            string rawMessage = BuildRawMimeMessage(_senderEmail, _senderDisplayName, toEmail, subject, htmlBody);
-            string accessToken = await _accessTokenProvider(cancellationToken).ConfigureAwait(false);
+            string accessToken;
+            try
+            {
+                accessToken = await _accessTokenProvider(cancellationToken).ConfigureAwait(false);
+            }
+            catch (TokenResponseException ex)
+            {
+                string error = ex.Error?.Error;
+                string reason = error == "unauthorized_client" || error == "invalid_grant" || error == "invalid_scope"
+                    ? "Google rejected the delegated token request: " + error
+                    : "Google rejected the delegated token request";
+                throw new EmailDeliveryException(EmailDeliveryStage.TokenDelegation, reason, ex);
+            }
+            catch (Exception ex) when (!(ex is EmailDeliveryException) && !cancellationToken.IsCancellationRequested)
+            {
+                throw new EmailDeliveryException(EmailDeliveryStage.TokenDelegation,
+                    "Could not acquire a delegated access token", ex);
+            }
             if (string.IsNullOrWhiteSpace(accessToken))
-            {
-                throw new InvalidOperationException("Không lấy được access token từ Google Service Account để gửi email.");
-            }
+                throw new EmailDeliveryException(EmailDeliveryStage.TokenDelegation,
+                    "Delegated access token was empty");
 
-            string payloadJson = JsonConvert.SerializeObject(new { raw = rawMessage });
-            using (var request = new HttpRequestMessage(HttpMethod.Post, GmailSendEndpoint))
+            try
             {
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-                request.Content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
-
-                using (var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false))
+                string rawMessage = BuildRawMimeMessage(_senderEmail, _senderDisplayName, toEmail, subject, htmlBody);
+                string payloadJson = JsonConvert.SerializeObject(new { raw = rawMessage });
+                using (var request = new HttpRequestMessage(HttpMethod.Post, GmailSendEndpoint))
                 {
-                    if (!response.IsSuccessStatusCode)
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+                    request.Content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
+
+                    using (var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false))
                     {
-                        string errorBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                        throw new InvalidOperationException(
-                            string.Format("Gửi email qua Gmail API thất bại (HTTP {0}): {1}", (int)response.StatusCode, errorBody));
+                        if (!response.IsSuccessStatusCode)
+                            throw new EmailDeliveryException(EmailDeliveryStage.GmailApi,
+                                $"Gmail API rejected the message (HTTP {(int)response.StatusCode})");
                     }
                 }
+            }
+            catch (Exception ex) when (!(ex is EmailDeliveryException) && !cancellationToken.IsCancellationRequested)
+            {
+                throw new EmailDeliveryException(EmailDeliveryStage.GmailApi, "Gmail API send failed", ex);
             }
         }
 
