@@ -261,6 +261,16 @@ namespace itexam_v2.Controllers
         [HttpPost]
         [AllowAnonymous]
         [ValidateAntiForgeryToken]
+        public async Task<JsonResult> VerifyLoginTransferSecretCode(string code)
+        {
+            var verification = await _deviceGuard.VerifySecretCodeAsync(TransferToken, code, Request.UserHostAddress);
+            if (!verification.IsSuccess) return Json(model_Result<object>.Fail(verification.Message));
+            return await FinishTransferAsync();
+        }
+
+        [HttpPost]
+        [AllowAnonymous]
+        [ValidateAntiForgeryToken]
         public async Task<JsonResult> RequestLoginTransferHelp()
         {
             var result = await _deviceGuard.RequestTeacherHelpAsync(TransferToken);
