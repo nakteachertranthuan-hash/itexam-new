@@ -459,28 +459,6 @@
     <Content Include="favicon.ico" />
     <Content Include="Global.asax" />
     <Content Include="Content\Site.css" />
-    <Content Include="Resources\images\app-design.jpg" />
-    <Content Include="Resources\images\backend-code.jpg" />
-    <Content Include="Resources\images\bloom-petal-project.jpg" />
-    <Content Include="Resources\images\campus.jpg" />
-    <Content Include="Resources\images\code-on-screen.jpg" />
-    <Content Include="Resources\images\coding-bootcamp.jpg" />
-    <Content Include="Resources\images\creative-studio.jpg" />
-    <Content Include="Resources\images\creative-workspace.jpg" />
-    <Content Include="Resources\images\dashboard-project.jpg" />
-    <Content Include="Resources\images\design-work.jpg" />
-    <Content Include="Resources\images\design-workspace.jpg" />
-    <Content Include="Resources\images\digital-agency.jpg" />
-    <Content Include="Resources\images\hustle-bee-portrait.jpg" />
-    <Content Include="Resources\images\javascript.jpg" />
-    <Content Include="Resources\images\notely-app.jpg" />
-    <Content Include="Resources\images\online-learning.jpg" />
-    <Content Include="Resources\images\react-development.jpg" />
-    <Content Include="Resources\images\soundwave-radio.jpg" />
-    <Content Include="Resources\images\tailwind-css.jpg" />
-    <Content Include="Resources\images\trackwise-dashboard.jpg" />
-    <Content Include="Resources\images\version-control.jpg" />
-    <Content Include="Resources\images\wordpress-themes.jpg" />
     <Content Include="AppSettings.config" />
     <Content Include="Scripts\admin-import-users.js" />
     <Content Include="Scripts\customFetch.js" />
@@ -811,6 +789,7 @@
   </ItemGroup>
   <ItemGroup>
     <Folder Include="App_Data\" />
+    <Folder Include="Resources\images\" />
     <Folder Include="Views\DashboardControllers\" />
   </ItemGroup>
   <ItemGroup>
