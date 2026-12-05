@@ -30,6 +30,7 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<decimal>> GradePracticeAnswerAsync(PracticeGradeInputModel input, UserSessionModel currentUser);
         Task<model_Result<bool>> RecheckPracticeAsync(int attemptId, int questionId, UserSessionModel currentUser);
         Task<model_Result<decimal>> GradeAttemptAsync(ExamAttemptGradeInputModel input, UserSessionModel currentUser);
+        Task<model_Result<ExamAttemptGradeDetailsViewModel>> GetAttemptGradeDetailsAsync(int? attemptId, UserSessionModel currentUser);
         Task<int> FinalizeExpiredAttemptsAsync(UserSessionModel currentUser);
         Task<int> FinalizeExpiredAttemptsForExamAsync(int examId, UserSessionModel currentUser);
     }
@@ -751,19 +752,55 @@ namespace itexam_v2.Services.Exams
             }
         }
 
+        public async Task<model_Result<ExamAttemptGradeDetailsViewModel>> GetAttemptGradeDetailsAsync(
+            int? attemptId, UserSessionModel currentUser)
+        {
+            if (!CanGradePractice(currentUser))
+                return model_Result<ExamAttemptGradeDetailsViewModel>.Fail(AttemptGradeTeacherOnly);
+            if (!attemptId.HasValue)
+                return model_Result<ExamAttemptGradeDetailsViewModel>.Fail("Dữ liệu chấm điểm không hợp lệ.");
+
+            var scoped = await GradeableAttemptsAsync(attemptId.Value, currentUser);
+            var attempt = await scoped.Select(a => new
+            {
+                a.TotalScore,
+                a.TeacherFeedback,
+                HasPendingGrade = a.Answers.Any(ans => ans.RequiresManualGrading && !ans.ManualGradedAt.HasValue),
+                MaxScore = !a.Answers.Any() || a.Answers.Any(ans => !ans.MaxScoreAtStart.HasValue)
+                    ? null : a.Answers.Sum(ans => ans.MaxScoreAtStart)
+            }).FirstOrDefaultAsync();
+            if (attempt == null)
+                return model_Result<ExamAttemptGradeDetailsViewModel>.Fail(AttemptGradeNotFound);
+
+            return model_Result<ExamAttemptGradeDetailsViewModel>.Success(new ExamAttemptGradeDetailsViewModel
+            {
+                Score = attempt.TotalScore,
+                TeacherFeedback = attempt.TeacherFeedback,
+                MaxScore = CapAttemptGradeMax(attempt.MaxScore),
+                BlockReason = AttemptGradeBlockReason(attempt.HasPendingGrade, attempt.MaxScore)
+            });
+        }
+
+        private const string AttemptGradeTeacherOnly = "Chỉ giáo viên phụ trách lớp và môn của bài kiểm tra mới được chấm điểm.";
+        private const string AttemptGradeNotFound = "Không tìm thấy lượt thi đã nộp hoặc bạn không có quyền chấm.";
+
+        private Task<IQueryable<ExamAttempt>> GradeableAttemptsAsync(int attemptId, UserSessionModel currentUser)
+        {
+            return StaffReviewableAttemptsAsync(_db.ExamAttempts.Where(a => a.Id == attemptId &&
+                CanReviewStatuses.Contains(a.Status)), currentUser);
+        }
+
         public async Task<model_Result<decimal>> GradeAttemptAsync(ExamAttemptGradeInputModel input, UserSessionModel currentUser)
         {
             if (!CanGradePractice(currentUser))
-                return model_Result<decimal>.Fail("Chỉ giáo viên phụ trách lớp và môn của bài kiểm tra mới được chấm điểm.");
+                return model_Result<decimal>.Fail(AttemptGradeTeacherOnly);
             if (input == null || !input.AttemptId.HasValue || !TryParseGradeScore(input.Score, out decimal score))
                 return model_Result<decimal>.Fail("Dữ liệu chấm điểm không hợp lệ.");
 
             int attemptId = input.AttemptId.Value;
-            var scoped = await StaffReviewableAttemptsAsync(_db.ExamAttempts.Where(a => a.Id == attemptId &&
-                CanReviewStatuses.Contains(a.Status)), currentUser);
-            const string notFound = "Không tìm thấy lượt thi đã nộp hoặc bạn không có quyền chấm.";
+            var scoped = await GradeableAttemptsAsync(attemptId, currentUser);
             if (scoped == null || !await scoped.AnyAsync())
-                return model_Result<decimal>.Fail(notFound);
+                return model_Result<decimal>.Fail(AttemptGradeNotFound);
 
             using (var transaction = _db.Database.BeginTransaction())
             {
@@ -771,7 +808,7 @@ namespace itexam_v2.Services.Exams
                     .ToListAsync();
                 var attempt = await scoped.Include(a => a.Answers).FirstOrDefaultAsync();
                 if (attempt == null)
-                    return model_Result<decimal>.Fail(notFound);
+                    return model_Result<decimal>.Fail(AttemptGradeNotFound);
 
                 string error = ApplyAttemptGrade(attempt, score, input.TeacherFeedback, currentUser.UserId, DateTime.Now);
                 if (error != null)
@@ -882,17 +919,28 @@ namespace itexam_v2.Services.Exams
                 : null;
         }
 
+        internal static string AttemptGradeBlockReason(bool hasPendingGrade, decimal? maxScore)
+        {
+            if (hasPendingGrade)
+                return "Hãy chấm các câu thực hành trước khi lưu điểm toàn bài.";
+            return maxScore.HasValue ? null : "Không xác định được điểm tối đa của lượt thi.";
+        }
+
+        internal static decimal? CapAttemptGradeMax(decimal? maxScore)
+        {
+            return maxScore.HasValue ? Math.Min(maxScore.Value, 999.99m) : (decimal?)null;
+        }
+
         internal static string ApplyAttemptGrade(ExamAttempt attempt, decimal score, string feedback, int graderId, DateTime now)
         {
             if (!CanReviewAttempt(attempt.Status))
                 return "Chỉ chấm điểm lượt thi đã nộp.";
-            if (attempt.Answers.Any(ExamPracticeRules.IsPendingManualGrade))
-                return "Hãy chấm các câu thực hành trước khi lưu điểm toàn bài.";
 
             decimal? maxScore = GetAttemptMaxScore(attempt);
-            if (!maxScore.HasValue)
-                return "Không xác định được điểm tối đa của lượt thi.";
-            if (score < 0m || score > Math.Min(maxScore.Value, 999.99m) || Math.Round(score, 2) != score)
+            string blockReason = AttemptGradeBlockReason(attempt.Answers.Any(ExamPracticeRules.IsPendingManualGrade), maxScore);
+            if (blockReason != null)
+                return blockReason;
+            if (score < 0m || score > CapAttemptGradeMax(maxScore) || Math.Round(score, 2) != score)
                 return "Điểm phải nằm trong thang điểm của lượt thi và có tối đa hai chữ số thập phân.";
 
             string cleanFeedback = string.IsNullOrWhiteSpace(feedback) ? null : feedback.Trim();

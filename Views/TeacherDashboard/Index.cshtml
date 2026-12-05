@@ -434,55 +434,53 @@
             </div>
         </div>
     </div>
-    <!-- Modal Chấm điểm & Nhập lời nhận xét bài thực hành ngay trên Tab 2 -->
-    <div class="modal fade" id="gradePracticeModal" tabindex="-1" aria-hidden="true">
+    <div class="modal fade" id="quickGradeModal" tabindex="-1" aria-hidden="true" aria-labelledby="modal-grade-heading">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content border-0 shadow">
                 <div class="modal-header bg-primary text-white">
                     <h5 class="modal-title fw-bold d-flex align-items-center gap-2">
                         <span class="iconify" data-icon="mdi:clipboard-check-outline" data-width="22"></span>
-                        <span>Chấm điểm Bài thực hành</span>
+                        <span id="modal-grade-heading"></span>
                     </h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
                 </div>
                 <div class="modal-body p-4">
-                    <input type="hidden" id="modal-grade-practice-id" value="" />
-
                     <div class="p-3 bg-light rounded border mb-3 small">
                         <div>Học sinh: <strong id="modal-grade-student-name" class="text-dark"></strong></div>
-                        <div class="text-muted mt-1" id="modal-grade-practice-title"></div>
+                        <div class="text-muted mt-1" id="modal-grade-item-title"></div>
                     </div>
 
-                    <div class="mb-3">
-                        <label for="modal-grade-score-input" class="form-label small fw-bold">
-                            Điểm số (0 – 10, để trống nếu chỉ nhận xét)
-                        </label>
-                        <div class="input-group">
-                            <input type="number"
-                                   id="modal-grade-score-input"
-                                   class="form-control fw-bold text-primary fs-5"
-                                   min="0"
-                                   max="10"
-                                   step="0.25"
-                                   placeholder="Ví dụ: 9.0" />
-                            <span class="input-group-text">/ 10</span>
+                    <div id="modal-grade-message" class="alert alert-warning d-none" role="status"></div>
+                    <div id="modal-grade-fields">
+                        <div class="mb-3">
+                            <label id="modal-grade-score-label" for="modal-grade-score-input" class="form-label small fw-bold"></label>
+                            <div class="input-group">
+                                <input type="number"
+                                       id="modal-grade-score-input"
+                                       class="form-control fw-bold text-primary fs-5"
+                                       min="0"
+                                       max="10"
+                                       step="0.25"
+                                       placeholder="Ví dụ: 9.0" />
+                                <span id="modal-grade-max" class="input-group-text"></span>
+                            </div>
                         </div>
-                    </div>
 
-                    <div class="mb-0">
-                        <label for="modal-grade-feedback-input" class="form-label small fw-bold">
-                            Lời nhận xét của Giáo viên
-                        </label>
-                        <textarea id="modal-grade-feedback-input"
-                                  class="form-control"
-                                  rows="4"
-                                  maxlength="1000"
-                                  placeholder="Nhập nhận xét chi tiết cho học sinh..."></textarea>
+                        <div class="mb-0">
+                            <label for="modal-grade-feedback-input" class="form-label small fw-bold">
+                                Lời nhận xét của Giáo viên
+                            </label>
+                            <textarea id="modal-grade-feedback-input"
+                                      class="form-control"
+                                      rows="4"
+                                      maxlength="1000"
+                                      placeholder="Nhập nhận xét chi tiết cho học sinh..."></textarea>
+                        </div>
                     </div>
                 </div>
                 <div class="modal-footer bg-light">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Hủy</button>
-                    <button type="button" id="btn-submit-modal-practice-grade" class="btn btn-primary fw-bold px-4">
+                    <button type="button" id="btn-submit-modal-grade" class="btn btn-primary fw-bold px-4">
                         Lưu điểm &amp; Nhận xét
                     </button>
                 </div>
@@ -500,6 +498,7 @@
         const practiceReviewBaseUrl = '@Url.Action("Review", "Practice")';
         const currentDashboardUrl = '@Url.Action("Index", "TeacherDashboard")';
         let currentExamScoreSort = 'none';
+        let quickGradeTarget = null;
 
         // Lưu trữ danh sách sĩ số lớp vừa tải về để lọc nhanh theo Trạng thái (Đã nộp / Đang làm / Chưa làm)
         let currentExamRosterData = [];
@@ -997,7 +996,17 @@
                     const $btnDetail = $('<a class="btn btn-sm btn-outline-secondary rounded-pill px-3"></a>')
                         .attr('href', detailHref)
                         .attr('target', '_blank')
-                        .text('Chi tiết / Chấm điểm');
+                        .text('Chi tiết');
+                    $tdAction.append(createGradeButton()
+                        .addClass('me-1')
+                        .on('click', function () {
+                            openQuickGrade({
+                                isExam: true,
+                                id: item.AttemptId,
+                                student: item,
+                                title: $('#exam-filter-exam option:selected').text().trim()
+                            });
+                        }));
                     (item.PdfLinks || []).forEach(function (link) {
                         const fileLabel = item.PdfLinks.length === 1 ? 'tệp gốc' : 'câu ' + link.DisplayOrder;
                         const pdfLabel = item.PdfLinks.length === 1 ? 'PDF' : 'PDF câu ' + link.DisplayOrder;
@@ -1293,19 +1302,9 @@
                 if (Number.isInteger(pr.PracticeId) && pr.PracticeId >= 0) {
                     const $btnGroup = $('<div class="d-inline-flex gap-1"></div>');
 
-                    const $btnGrade = $('<button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3"></button>')
-                        .text('Chấm điểm')
+                    const $btnGrade = createGradeButton()
                         .on('click', function () {
-                            $('#modal-grade-practice-id').val(pr.PracticeId);
-                            $('#modal-grade-student-name').text(pr.StudentName + ' (' + pr.ClassName + ')');
-                            $('#modal-grade-practice-title').text(pr.PracticeTitle);
-                            $('#modal-grade-score-input').val(pr.Score !== null && pr.Score !== undefined ? pr.Score : '');
-                            $('#modal-grade-feedback-input').val(pr.TeacherFeedback || '');
-
-                            const modalEl = document.getElementById('gradePracticeModal');
-                            if (modalEl && window.bootstrap) {
-                                bootstrap.Modal.getOrCreateInstance(modalEl).show();
-                            }
+                            openQuickGrade({ isExam: false, id: pr.PracticeId, student: pr, title: pr.PracticeTitle });
                         });
 
                     const reviewHref = practiceReviewBaseUrl + '/' + encodeURIComponent(pr.PracticeId) +
@@ -1330,37 +1329,94 @@
             $container.append($responsive);
         }
 
-        // Xử lý lưu điểm & lời nhận xét từ Modal trên Tab 2
-        $('#btn-submit-modal-practice-grade').on('click', function () {
-            const $btn = $(this);
-            const practiceId = parseInt($('#modal-grade-practice-id').val(), 10);
-            const scoreVal = $('#modal-grade-score-input').val();
-            const feedbackVal = $('#modal-grade-feedback-input').val();
-            const token = $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val();
+        function createGradeButton() {
+            return $('<button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3"></button>')
+                .text('Chấm điểm');
+        }
 
-            if (!Number.isInteger(practiceId) || practiceId < 0) return;
+        function setQuickGradeFields(target, details, message) {
+            if (quickGradeTarget !== target) return;
+
+            const enabled = details && !message;
+            $('#modal-grade-message').toggleClass('d-none', !message).text(message || '');
+            $('#modal-grade-fields').toggleClass('d-none', !enabled);
+            $('#btn-submit-modal-grade').prop('disabled', !enabled);
+            if (!enabled) return;
+
+            const max = details.MaxScore;
+            $('#modal-grade-score-label').text('Điểm số (0 – ' + max +
+                (target.isExam ? ')' : ', để trống nếu chỉ nhận xét)'));
+            $('#modal-grade-max').text('/ ' + max);
+            $('#modal-grade-score-input')
+                .attr({ type: target.isExam ? 'text' : 'number', inputmode: 'decimal' })
+                .val(details.Score == null ? '' : details.Score);
+            $('#modal-grade-feedback-input').val(details.TeacherFeedback || '');
+        }
+
+        function openQuickGrade(target) {
+            if (!Number.isInteger(target.id) || target.id < 0 || !window.bootstrap) return;
+            quickGradeTarget = target;
+            const student = target.student;
+            $('#modal-grade-heading').text(target.isExam ? 'Chấm điểm Bài kiểm tra' : 'Chấm điểm Bài thực hành');
+            $('#modal-grade-student-name').text(student.StudentName + ' (' + student.ClassName + ')');
+            $('#modal-grade-item-title').text(target.title);
+            $('#btn-submit-modal-grade').text('Lưu điểm & Nhận xét');
+
+            if (target.isExam) {
+                setQuickGradeFields(target, null, 'Đang tải thông tin chấm điểm...');
+                $.getJSON('@Url.Action("AttemptGradeDetails", "Exam")', { attemptId: target.id })
+                    .done(function (res) {
+                        if (res && res.IsSuccess && res.Data) {
+                            setQuickGradeFields(target, res.Data, res.Data.BlockReason);
+                        } else {
+                            setQuickGradeFields(target, null, (res && res.Message) || 'Không thể tải thông tin chấm điểm.');
+                        }
+                    })
+                    .fail(function () {
+                        setQuickGradeFields(target, null, 'Lỗi kết nối máy chủ khi tải thông tin chấm điểm.');
+                    });
+            } else {
+                setQuickGradeFields(target, { Score: student.Score, MaxScore: 10, TeacherFeedback: student.TeacherFeedback });
+            }
+
+            bootstrap.Modal.getOrCreateInstance(document.getElementById('quickGradeModal')).show();
+        }
+
+        $('#quickGradeModal').on('hide.bs.modal', function () { quickGradeTarget = null; });
+
+        $('#btn-submit-modal-grade').on('click', function () {
+            const $btn = $(this);
+            const target = quickGradeTarget;
+            if (!target || $btn.prop('disabled')) return;
+
+            const data = {
+                __RequestVerificationToken: $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val(),
+                score: $('#modal-grade-score-input').val(),
+                teacherFeedback: $('#modal-grade-feedback-input').val()
+            };
+            data[target.isExam ? 'attemptId' : 'practiceId'] = target.id;
 
             $btn.prop('disabled', true).text('Đang lưu...');
 
             $.ajax({
-                url: '@Url.Action("GradePractice", "Practice")',
+                url: target.isExam ? '@Url.Action("GradeAttempt", "Exam")' : '@Url.Action("GradePractice", "Practice")',
                 type: 'POST',
-                data: {
-                    __RequestVerificationToken: token,
-                    practiceId: practiceId,
-                    score: scoreVal,
-                    teacherFeedback: feedbackVal
-                }
+                data: data
             })
             .done(function (res) {
                 if (res && res.IsSuccess) {
-                    const modalEl = document.getElementById('gradePracticeModal');
-                    if (modalEl && window.bootstrap) {
-                        bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                    if (quickGradeTarget === target) {
+                        bootstrap.Modal.getOrCreateInstance(document.getElementById('quickGradeModal')).hide();
                     }
 
-                    const targetItem = currentPracticeRosterData.find(function (x) { return x.PracticeId === practiceId; });
-                    if (targetItem) {
+                    if (target.isExam) {
+                        const item = currentExamRosterData.find(function (x) { return x.AttemptId === target.id; });
+                        if (item) {
+                            item.TotalScore = res.Data;
+                            lastExamUpdatedTime = new Date().toTimeString().split(' ')[0];
+                            renderClassExamRosterTable(currentExamRosterData);
+                        }
+                    } else if (currentPracticeRosterData.some(function (x) { return x.PracticeId === target.id; })) {
                         loadClassPracticeRoster($('#practice-filter-class').val(), $('#practice-filter-topic').val());
                     }
 
@@ -1386,7 +1442,9 @@
                 });
             })
             .always(function () {
-                $btn.prop('disabled', false).text('Lưu điểm & Nhận xét');
+                if (quickGradeTarget === target) {
+                    $btn.prop('disabled', false).text('Lưu điểm & Nhận xét');
+                }
             });
         });
 

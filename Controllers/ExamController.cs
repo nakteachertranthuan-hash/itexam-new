@@ -292,6 +292,16 @@ namespace itexam_v2.Controllers
             return Json(await _examService.RecheckPracticeAsync(attemptId, questionId, _sessionHelper.GetCurrentSession()));
         }
 
+        [HttpGet]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public async Task<JsonResult> AttemptGradeDetails(int? attemptId)
+        {
+            Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            Response.Cache.SetNoStore();
+            return Json(await _examService.GetAttemptGradeDetailsAsync(attemptId, _sessionHelper.GetCurrentSession()),
+                JsonRequestBehavior.AllowGet);
+        }
+
         [HttpPost]
         [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
         [ValidateAntiForgeryToken]
