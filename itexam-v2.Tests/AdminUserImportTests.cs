@@ -18,6 +18,23 @@ namespace itexam_v2.Tests
     [TestFixture]
     public class AdminUserImportTests
     {
+        [Test]
+        public void LinkedGoogleEmailsIncludeDistinctNonblankAddresses()
+        {
+            var emails = AdminManageService.NormalizeLinkedGoogleEmails(new[]
+            {
+                null, " ", " teacher@synthetic.test ", "TEACHER@synthetic.test", "other@synthetic.test"
+            });
+
+            Assert.That(emails, Is.EqualTo(new[] { "teacher@synthetic.test", "other@synthetic.test" }));
+        }
+
+        [Test]
+        public void LinkedGoogleEmailsAreEmptyWithoutAnAddress()
+        {
+            Assert.That(AdminManageService.NormalizeLinkedGoogleEmails(new string[0]), Is.Empty);
+        }
+
         [TestCase(1, 1, true)]
         [TestCase(1, 2, false)]
         [TestCase(1, null, false)]

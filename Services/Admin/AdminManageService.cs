@@ -628,6 +628,10 @@ namespace itexam_v2.Services.Admin
                     u.Username,
                     u.FullName,
                     u.Email,
+                    LinkedGoogleEmails = u.UserLogins
+                        .Where(l => l.Provider == AuthProviderType.Google)
+                        .OrderBy(l => l.Id)
+                        .Select(l => l.ProviderEmail),
                     u.Role,
                     u.SchoolId,
                     SchoolName = u.School != null ? u.School.SchoolName : "",
@@ -646,6 +650,7 @@ namespace itexam_v2.Services.Admin
                 Username = u.Username,
                 FullName = u.FullName,
                 Email = u.Email,
+                LinkedGoogleEmails = NormalizeLinkedGoogleEmails(u.LinkedGoogleEmails),
                 Role = u.Role,
                 RoleName = u.Role == UserRole.Admin ? "Quản trị viên" : (u.Role == UserRole.Teacher ? "Giáo viên" : "Học sinh"),
                 SchoolId = u.SchoolId,
@@ -659,6 +664,14 @@ namespace itexam_v2.Services.Admin
             }).ToList();
 
             return model_Result<List<AdminUserItemViewModel>>.Success(items);
+        }
+
+        internal static string[] NormalizeLinkedGoogleEmails(IEnumerable<string> providerEmails)
+        {
+            return providerEmails.Where(email => !string.IsNullOrWhiteSpace(email))
+                .Select(email => email.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
         }
 
         public async Task<model_Result<int>> SaveUserAsync(AdminUserUpsertInputModel model, UserSessionModel currentUser)
