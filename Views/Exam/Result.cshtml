@@ -323,8 +323,8 @@
                                             </div>
                                             <div class="col-sm-7">
                                                 <label class="form-label small fw-bold" for="grade-feedback-@item.QuestionId">Nhận xét</label>
-                                                <input type="text" class="form-control form-control-sm" id="grade-feedback-@item.QuestionId" name="TeacherFeedback"
-                                                       maxlength="2000" value="@item.TeacherFeedback" />
+                                                <textarea class="form-control form-control-sm" id="grade-feedback-@item.QuestionId" name="TeacherFeedback"
+                                                          rows="2" maxlength="2000">@item.TeacherFeedback</textarea>
                                             </div>
                                             <div class="col-sm-2 d-grid">
                                                 <button type="submit" class="btn btn-sm btn-primary">@(item.IsManuallyGraded ? "Cập nhật điểm" : "Lưu điểm")</button>
