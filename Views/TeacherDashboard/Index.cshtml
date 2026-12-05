@@ -136,7 +136,7 @@
         </div>
 
         <!-- ================================================================= -->
-        <!-- KHU VỰC 2 TAB VỚI 2 BUTTON CHUYỂN ĐỔI                             -->
+        <!-- KHU VỰC TAB BÀN LÀM VIỆC                                        -->
         <!-- ================================================================= -->
         <div class="card border-0 shadow-sm">
             <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -155,6 +155,14 @@
                             data-target-pane="#pane-teacher-practices">
                         <span class="iconify" data-icon="bi:google"></span>
                         <span>Bài thực hành (Docs, Sheets, Slides, draw.io)</span>
+                    </button>
+
+                    <button type="button"
+                            class="dashboard-tab-btn d-inline-flex align-items-center gap-2"
+                            id="btn-tab-student-accounts"
+                            data-target-pane="#pane-teacher-student-accounts">
+                        <span class="iconify" data-icon="bi:person-badge"></span>
+                        <span>Tài khoản học sinh</span>
                     </button>
                 </div>
 
@@ -271,10 +279,6 @@
                             <button type="button" id="btn-export-exam-results" class="btn btn-sm btn-outline-success" disabled
                                     title="Xuất kết quả đề đang chọn cho tất cả lớp được phân công, mỗi lớp một sheet">
                                 Xuất Excel (mỗi lớp 1 sheet)
-                            </button>
-                            <button type="button" id="btn-reissue-class-codes" class="btn btn-sm btn-outline-secondary" disabled
-                                    title="Cấp lại mã kích hoạt cho học sinh lớp đang chọn chưa kích hoạt tài khoản">
-                                Cấp lại mã kích hoạt
                             </button>
                         </div>
 
@@ -402,6 +406,34 @@
                         </div>
                     </div>
                 </div>
+
+                <div id="pane-teacher-student-accounts" class="teacher-tab-pane d-none">
+                    <div class="filter-toolbar">
+                        <div class="row g-2 align-items-end">
+                            <div class="col-md-5">
+                                <label for="account-filter-class" class="form-label small fw-bold text-secondary mb-1">Chọn lớp học</label>
+                                <select id="account-filter-class" class="form-select form-select-sm">
+                                    <option value="">-- Chọn lớp học --</option>
+                                    @if (Model != null && Model.Classes != null)
+                                    {
+                                        foreach (var cls in Model.Classes.Where(c => c.IsActive))
+                                        {
+                                            <option value="@cls.Id" data-school-year="@cls.SchoolYear">Lớp @cls.ClassName (@cls.SchoolYear)</option>
+                                        }
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-md-auto">
+                                <button type="button" id="btn-reissue-class-codes" class="btn btn-sm btn-outline-secondary" disabled>
+                                    Cấp lại mã kích hoạt
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="student-account-roster">
+                        <p class="text-muted mb-0">Chọn lớp học để xem danh sách tài khoản học sinh.</p>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
@@ -505,7 +537,7 @@
         });
 
         // =====================================================================
-        // 1. CHUYỂN ĐỔI GIỮA 2 TAB BẰNG 2 BUTTON
+        // 1. CHUYỂN ĐỔI TAB
         // =====================================================================
         $('.dashboard-tab-btn').on('click', function () {
             $('.dashboard-tab-btn').removeClass('active');
@@ -571,18 +603,15 @@
         });
 
         const exportExamResultsUrl = '@Url.Action("ExportExamResults", "TeacherDashboard")';
-        const pendingActivationUrl = '@Url.Action("PendingActivationStudents", "TeacherDashboard")';
-        const reissueCodesUrl = '@Url.Action("ReissueActivationCodes", "TeacherDashboard")';
 
         function refreshExamActions() {
             $('#btn-export-exam-results').prop('disabled', !$('#exam-filter-exam').val());
-            $('#btn-reissue-class-codes').prop('disabled', !$('#exam-filter-class').val());
         }
         $('#exam-filter-class, #exam-filter-exam').on('change', refreshExamActions);
 
         function filterDashboardClassesByYear() {
             const selectedYear = ($('#dashboard-school-year-filter').val() || '').trim();
-            ['#exam-filter-class', '#practice-filter-class'].forEach(function (selector) {
+            ['#exam-filter-class', '#practice-filter-class', '#account-filter-class'].forEach(function (selector) {
                 const $sel = $(selector);
                 const selectedVal = $sel.val();
                 let currentHidden = false;
@@ -612,46 +641,111 @@
             }
         });
 
-        $('#btn-reissue-class-codes').on('click', function () {
-            const classId = $('#exam-filter-class').val();
+        const studentAccountsUrl = '@Url.Action("StudentAccounts", "TeacherDashboard")';
+        const reissueCodesUrl = '@Url.Action("ReissueActivationCodes", "TeacherDashboard")';
+        const resetStudentPasswordUrl = '@Url.Action("ResetStudentPassword", "TeacherDashboard")';
+        const defaultStudentPassword = '@itexam_v2.Services.Admin.AdminUserImport.DefaultPassword';
+        const $studentAccountRoster = $('#student-account-roster');
+        const $reissueClassCodes = $('#btn-reissue-class-codes');
+        let studentAccounts = [];
+        let accountRequestVersion = 0;
+
+        $('#account-filter-class').on('change', function () {
+            const classId = $(this).val();
+            const version = ++accountRequestVersion;
+            studentAccounts = [];
+            $reissueClassCodes.prop('disabled', true);
+            $studentAccountRoster.text(classId ? 'Đang tải danh sách tài khoản…' : 'Chọn lớp học để xem danh sách tài khoản học sinh.');
             if (!classId) return;
-            $.getJSON(pendingActivationUrl, { classId: classId, _t: Date.now() }).done(function (res) {
+            $.getJSON(studentAccountsUrl, { classId: classId, _t: Date.now() }).done(function (res) {
+                if (version !== accountRequestVersion) return;
                 if (!res || !res.IsSuccess) {
-                    Swal.fire('Không tải được danh sách', ActivationCodes.esc((res && res.Message) || 'Có lỗi xảy ra.'), 'error');
+                    $studentAccountRoster.text((res && res.Message) || 'Không tải được danh sách tài khoản.');
                     return;
                 }
-                if (!res.Data || res.Data.length === 0) {
-                    Swal.fire('Không có tài khoản chờ kích hoạt', 'Tất cả học sinh lớp này đã kích hoạt tài khoản.', 'info');
+                studentAccounts = res.Data || [];
+                $reissueClassCodes.prop('disabled', !studentAccounts.some(function (s) { return s.RequiresActivation; }));
+                if (studentAccounts.length === 0) {
+                    $studentAccountRoster.text('Lớp này không có tài khoản học sinh đang hoạt động.');
                     return;
                 }
-                const list = res.Data.map(function (s) {
-                    return '<label class="d-flex gap-2 align-items-center py-1">' +
-                        '<input type="checkbox" class="form-check-input reissue-pick" value="' + s.Id + '" checked>' +
-                        '<span><b>' + ActivationCodes.esc(s.Username) + '</b> – ' + ActivationCodes.esc(s.FullName) + '</span></label>';
+                const rows = studentAccounts.map(function (s) {
+                    return '<tr><td>' + ActivationCodes.esc(s.Username) + '</td><td>' + ActivationCodes.esc(s.FullName) +
+                        '</td><td>' + (s.RequiresActivation ? 'Chờ kích hoạt' : 'Đã kích hoạt') +
+                        '</td><td><button type="button" class="btn btn-sm btn-outline-primary btn-reset-student-password" data-student-id="' +
+                        s.Id + '">Đặt lại mật khẩu</button></td></tr>';
                 }).join('');
-                Swal.fire({
-                    title: 'Cấp lại mã kích hoạt',
-                    html: '<div class="text-start small mb-2">Học sinh chưa kích hoạt tài khoản. Mã cũ của các em được chọn sẽ hết hiệu lực.</div>' +
-                        '<div class="text-start" style="max-height:300px;overflow:auto">' + list + '</div>',
-                    showCancelButton: true,
-                    confirmButtonText: 'Cấp lại mã',
-                    cancelButtonText: 'Hủy',
-                    preConfirm: function () {
-                        const ids = $(Swal.getPopup()).find('.reissue-pick:checked')
-                            .map(function () { return parseInt(this.value, 10); }).get();
-                        if (ids.length === 0) {
-                            Swal.showValidationMessage('Chọn ít nhất một học sinh.');
-                            return false;
-                        }
-                        return ids;
+                $studentAccountRoster.html('<div class="table-responsive"><table class="table table-sm align-middle">' +
+                    '<thead><tr><th>Tên đăng nhập</th><th>Họ và tên</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>' +
+                    '<tbody>' + rows + '</tbody></table></div>');
+            }).fail(function () {
+                if (version === accountRequestVersion) {
+                    $studentAccountRoster.text('Không kết nối được máy chủ.');
+                }
+            });
+        });
+
+        $reissueClassCodes.on('click', function () {
+            const list = studentAccounts.filter(function (s) { return s.RequiresActivation; }).map(function (s) {
+                return '<label class="d-flex gap-2 align-items-center py-1">' +
+                    '<input type="checkbox" class="form-check-input reissue-pick" value="' + s.Id + '" checked>' +
+                    '<span><b>' + ActivationCodes.esc(s.Username) + '</b> – ' + ActivationCodes.esc(s.FullName) + '</span></label>';
+            }).join('');
+            Swal.fire({
+                title: 'Cấp lại mã kích hoạt',
+                html: '<div class="text-start small mb-2">Học sinh chưa kích hoạt tài khoản. Mã cũ của các em được chọn sẽ hết hiệu lực.</div>' +
+                    '<div class="text-start" style="max-height:300px;overflow:auto">' + list + '</div>',
+                showCancelButton: true,
+                confirmButtonText: 'Cấp lại mã',
+                cancelButtonText: 'Hủy',
+                preConfirm: function () {
+                    const ids = $(Swal.getPopup()).find('.reissue-pick:checked')
+                        .map(function () { return parseInt(this.value, 10); }).get();
+                    if (ids.length === 0) {
+                        Swal.showValidationMessage('Chọn ít nhất một học sinh.');
+                        return false;
                     }
-                }).then(function (r) {
-                    if (!r.isConfirmed) return;
+                    return ids;
+                }
+            }).then(function (r) {
+                if (r.isConfirmed) {
                     ActivationCodes.reissue(reissueCodesUrl,
                         $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val(), r.value);
+                }
+            });
+        });
+
+        $studentAccountRoster.on('click', '.btn-reset-student-password', function () {
+            const $button = $(this);
+            const student = studentAccounts.find(function (s) { return s.Id === $button.data('student-id'); });
+            if (!student) return;
+            const message = 'Đặt lại mật khẩu của ' + student.FullName + ' (' + student.Username +
+                ') về ' + defaultStudentPassword + '? Phiên đăng nhập hiện tại sẽ kết thúc.';
+            Swal.fire({
+                title: 'Đặt lại mật khẩu?',
+                text: message + (student.RequiresActivation ? ' Học sinh vẫn phải kích hoạt tài khoản trước khi đăng nhập.' : ''),
+                icon: 'warning',
+                showCancelButton: true,
+                focusCancel: true,
+                confirmButtonText: 'Đặt lại mật khẩu',
+                cancelButtonText: 'Hủy'
+            }).then(function (r) {
+                if (!r.isConfirmed) return;
+                $button.prop('disabled', true);
+                $.post(resetStudentPasswordUrl, {
+                    studentId: student.Id,
+                    __RequestVerificationToken: $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val()
+                }).done(function (res) {
+                    if (res && res.IsSuccess) {
+                        Swal.fire('Đã đặt lại mật khẩu', ActivationCodes.esc(res.Message), 'success');
+                    } else {
+                        Swal.fire('Không đặt lại được mật khẩu', ActivationCodes.esc((res && res.Message) || 'Có lỗi xảy ra.'), 'error');
+                    }
+                }).fail(function () {
+                    Swal.fire('Lỗi', 'Không kết nối được máy chủ.', 'error');
+                }).always(function () {
+                    $button.prop('disabled', false);
                 });
-            }).fail(function () {
-                Swal.fire('Lỗi', 'Không kết nối được máy chủ.', 'error');
             });
         });
 
