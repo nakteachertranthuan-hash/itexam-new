@@ -1166,7 +1166,7 @@
 
                 // Cột Chấm điểm & Xem bài
                 const $tdAction = $('<td class="text-end"></td>');
-                if (pr.PracticeId && pr.PracticeId > 0) {
+                if (Number.isInteger(pr.PracticeId) && pr.PracticeId >= 0) {
                     const $btnGroup = $('<div class="d-inline-flex gap-1"></div>');
 
                     const $btnGrade = $('<button type="button" class="btn btn-sm btn-outline-success rounded-pill px-3"></button>')
@@ -1214,7 +1214,7 @@
             const feedbackVal = $('#modal-grade-feedback-input').val();
             const token = $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val();
 
-            if (!practiceId) return;
+            if (!Number.isInteger(practiceId) || practiceId < 0) return;
 
             $btn.prop('disabled', true).text('Đang lưu...');
 

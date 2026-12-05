@@ -27,7 +27,7 @@ namespace itexam_v2.Services.Practices
             Guid? openedToken = null);
         Task<model_Result<StudentPractice>> GetPracticeForReviewAsync(int practiceId, UserSessionModel currentUser);
         Task<model_Result<Stream>> ExportPracticePdfAsync(int practiceId, UserSessionModel currentUser);
-        Task<model_Result<object>> GradePracticeAsync(int practiceId, string scoreRaw, string teacherFeedback, UserSessionModel currentUser);
+        Task<model_Result<object>> GradePracticeAsync(int? practiceId, string scoreRaw, string teacherFeedback, UserSessionModel currentUser);
         Task<model_Result<List<PracticeTopicListItemViewModel>>> GetPracticeTopicsForManageAsync(PracticeTopicFilterInputModel filter, UserSessionModel currentUser);
         Task<model_Result<PracticeTopicUpsertViewModel>> GetPracticeTopicDetailAsync(int topicId, UserSessionModel currentUser);
         Task<model_Result<int>> SavePracticeTopicAsync(PracticeTopicUpsertViewModel model, UserSessionModel currentUser);
@@ -663,14 +663,14 @@ namespace itexam_v2.Services.Practices
             }
         }
 
-        public async Task<model_Result<object>> GradePracticeAsync(int practiceId, string scoreRaw, string teacherFeedback, UserSessionModel currentUser)
+        public async Task<model_Result<object>> GradePracticeAsync(int? practiceId, string scoreRaw, string teacherFeedback, UserSessionModel currentUser)
         {
             if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
             {
                 return model_Result<object>.Fail("Chỉ Giáo viên hoặc Quản trị viên mới có quyền chấm điểm bài thực hành.");
             }
 
-            if (practiceId <= 0)
+            if (!practiceId.HasValue || practiceId.Value < 0)
             {
                 return model_Result<object>.Fail("Mã bài thực hành không hợp lệ.");
             }
@@ -705,7 +705,7 @@ namespace itexam_v2.Services.Practices
                 return model_Result<object>.Fail("Lời nhận xét không được vượt quá 1000 ký tự.");
             }
 
-            var practice = await GetAccessiblePracticeQuery(currentUser).FirstOrDefaultAsync(p => p.Id == practiceId);
+            var practice = await GetAccessiblePracticeQuery(currentUser).FirstOrDefaultAsync(p => p.Id == practiceId.Value);
             if (practice == null)
             {
                 return model_Result<object>.Fail("Không tìm thấy bài thực hành của học sinh.");

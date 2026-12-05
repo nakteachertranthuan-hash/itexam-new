@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
+using itexam_v2.Data;
 using itexam_v2.Models.Cloud;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Practices;
@@ -177,6 +178,23 @@ namespace itexam_v2.Tests
             Assert.That(practice.ClosedOrSubmittedAt, Is.EqualTo(collectedAt));
             Assert.That(PracticeWorkspaceService.ReopenBlockReason(practice), Is.Not.Null);
             Assert.That(PracticeWorkspaceService.DrawingUploadBlockReason(practice, Owner), Is.Not.Null);
+        }
+
+        [TestCase(0, "Giá trị điểm số không hợp lệ. Vui lòng nhập số từ 0 đến 10.")]
+        [TestCase(null, "Mã bài thực hành không hợp lệ.")]
+        [TestCase(-1, "Mã bài thực hành không hợp lệ.")]
+        public async Task GradingDistinguishesZeroPracticeIdFromMissingOrInvalidId(int? practiceId, string expectedMessage)
+        {
+            using (var db = new ItExamDbContext())
+            {
+                var service = new PracticeWorkspaceService(db, new NoDriveStorage());
+                var teacher = new UserSessionModel { Role = UserRole.Teacher, UserId = 30, SchoolId = 1 };
+
+                var result = await service.GradePracticeAsync(practiceId, "invalid score", null, teacher);
+
+                Assert.That(result.IsSuccess, Is.False);
+                Assert.That(result.Message, Is.EqualTo(expectedMessage));
+            }
         }
 
         [Test]
