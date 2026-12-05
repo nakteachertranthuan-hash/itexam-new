@@ -392,12 +392,9 @@ namespace itexam_v2.Services.Auth
             return true;
         }
 
-        internal static bool CanConsume(LoginTransferRequest request, AppUser user, DateTime now) =>
-            IsCurrent(request, user, now, LoginTransferStatus.Approved);
-
         internal static bool TryConsume(LoginTransferRequest request, AppUser user, DateTime now)
         {
-            if (!CanConsume(request, user, now)) return false;
+            if (!IsCurrent(request, user, now, LoginTransferStatus.Approved)) return false;
             request.Status = LoginTransferStatus.Consumed;
             StartSession(user, now);
             return true;

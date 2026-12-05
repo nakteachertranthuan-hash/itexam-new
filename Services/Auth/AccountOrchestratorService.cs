@@ -245,8 +245,7 @@ namespace itexam_v2.Services.Auth
                         await _db.SaveChangesAsync();
                     }
 
-                    if (!await SaveGoogleSignInLinkAsync(targetUser, googleIdentity.ProviderKey, googleIdentity.Email))
-                        return model_Result<UserSessionModel>.Fail(GoogleEmailConflictMessage(googleIdentity.Email));
+                    await SaveGoogleSignInLinkAsync(targetUser, googleIdentity.ProviderKey, googleIdentity.Email);
                     await _db.SaveChangesAsync();
                     transaction.Commit();
 
@@ -280,14 +279,11 @@ namespace itexam_v2.Services.Auth
                     var verification = await _deviceGuard.VerifyCodeAsync(request, user, token, verificationCode, now);
                     if (!verification.IsSuccess) return verification;
                 }
-                if (!LoginDeviceGuardService.CanConsume(request, user, now))
+                if (!LoginDeviceGuardService.TryConsume(request, user, now))
                     return model_Result<bool>.Fail("Yêu cầu chuyển thiết bị không còn hiệu lực hoặc chưa được xác nhận.");
 
-                if (request.Provider == AuthProviderType.Google &&
-                    !await SaveGoogleSignInLinkAsync(user, request.GoogleSubject, request.GoogleEmail))
-                    return model_Result<bool>.Fail(GoogleEmailConflictMessage(request.GoogleEmail));
-
-                LoginDeviceGuardService.TryConsume(request, user, now);
+                if (request.Provider == AuthProviderType.Google)
+                    await SaveGoogleSignInLinkAsync(user, request.GoogleSubject, request.GoogleEmail);
                 admittedUser = user;
                 admittedRequest = request;
                 recipients = await _deviceGuard.GetAlertRecipientsAsync(request, user);
@@ -310,16 +306,14 @@ namespace itexam_v2.Services.Auth
                   !await GoogleLinksForUser(_db.UserLogins, user.Id).AnyAsync();
         }
 
-        private async Task<bool> SaveGoogleSignInLinkAsync(AppUser user, string subject, string email)
+        private async Task SaveGoogleSignInLinkAsync(AppUser user, string subject, string email)
         {
             var link = await GoogleLinksForUser(_db.UserLogins, user.Id).FirstOrDefaultAsync(l => l.ProviderKey == subject);
             bool isLatestLink = link == null || await IsLatestGoogleLinkAsync(link);
-            if (!await SyncGoogleEmailAsync(user, email, isLatestLink, requireSync: link == null,
-                normalized => TryWriteGoogleEmailAsync(user.Id, normalized)))
-                return false;
+            await SyncGoogleEmailAsync(user, email, isLatestLink, requireSync: false,
+                normalized => TryWriteGoogleEmailAsync(user.Id, normalized));
 
             SaveGoogleLink(user.Id, subject, email, link);
-            return true;
         }
 
         private static string GoogleEmailConflictMessage(string email) =>
@@ -353,6 +347,7 @@ namespace itexam_v2.Services.Auth
             if (!isLatestLink) return true;
 
             string normalized = email.Trim().ToLowerInvariant();
+            if (string.Equals(user.Email?.Trim(), normalized, StringComparison.OrdinalIgnoreCase)) return true;
             if (!await tryWriteEmail(normalized)) return !requireSync;
 
             user.Email = normalized;

@@ -62,6 +62,19 @@ namespace itexam_v2.Tests
             Assert.That(user.Email, Is.EqualTo("generated@synthetic.test"));
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task GoogleEmailAlreadyOnTheAccountDoesNotRequireANewClaim(bool requireSync)
+        {
+            var user = new AppUser { Email = "Legacy@synthetic.test" };
+
+            bool accepted = await AccountOrchestratorService.SyncGoogleEmailAsync(user, " legacy@synthetic.test ",
+                isLatestLink: true, requireSync: requireSync, tryWriteEmail: _ => throw new InvalidOperationException());
+
+            Assert.That(accepted, Is.True);
+            Assert.That(user.Email, Is.EqualTo("Legacy@synthetic.test"));
+        }
+
         [Test]
         public async Task SigningInWithAnOlderGoogleLinkDoesNotReplaceTheItExamEmail()
         {
