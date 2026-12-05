@@ -6,7 +6,6 @@
     var examFilters = Model?.ExamFilters ?? new List<itexam_v2.Models.Exams.WrongQuestionExamFilterItem>();
 }
 
-<link rel="stylesheet" href="@Url.Content("~/Content/matching-question.css")" />
 <style>
     .blank-dropzone {
         display: inline-flex;
@@ -199,7 +198,6 @@
 </main>
 
 @section scripts {
-    <script src="@Url.Content("~/Scripts/matching-question.js")"></script>
     <script>
     (function ($) {
         const QuestionType = {
@@ -350,15 +348,24 @@
                 });
                 $container.append($bank);
             } else if (qType === QuestionType.Matching) {
-                function withContent(item) {
-                    return { id: item.id, content: item.content || item.text || '' };
-                }
-
-                MatchingQuestion.mount($container[0], {
-                    leftColumn: (optionsData.leftColumn || []).map(withContent),
-                    rightColumn: (optionsData.rightColumn || []).map(withContent)
-                }, null, function (pairs) {
-                    answersMap[qId] = JSON.stringify({ pairs: pairs });
+                const pairs = {};
+                const rightItems = optionsData.rightColumn || [];
+                (optionsData.leftColumn || []).forEach(function (left) {
+                    const $row = $('<div class="row g-2 align-items-center mb-2"></div>');
+                    $row.append($('<div class="col-md-6 fw-medium"></div>').text(left.content || left.text || ''));
+                    const $sel = $('<select class="form-select form-select-sm"></select>');
+                    $sel.append('<option value="">-- Chọn mục tương ứng --</option>');
+                    rightItems.forEach(function (right) {
+                        $sel.append($('<option></option>').val(right.id).text(right.content || right.text || ''));
+                    });
+                    $sel.on('change', function () {
+                        const v = $(this).val();
+                        if (v) pairs[left.id] = v;
+                        else delete pairs[left.id];
+                        answersMap[qId] = JSON.stringify({ pairs: pairs });
+                    });
+                    $row.append($('<div class="col-md-6"></div>').append($sel));
+                    $container.append($row);
                 });
             } else if (qType === QuestionType.Ordering) {
                 const items = (optionsData.items || []).slice();
