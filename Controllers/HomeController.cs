@@ -38,6 +38,14 @@ namespace itexam_v2.Controllers
 
             return Content(html, "text/html; charset=utf-8");
         }
+        [HttpGet]
+        [AllowAnonymous]
+        public ActionResult Privacy()
+        {
+            ViewBag.Title = "Chính sách quyền riêng tư";
+            return View();
+        }
+
         /// <summary>
         /// Trang thông báo từ chối truy cập (HTTP 403 Forbidden) khi người dùng vào chức năng khác phân quyền.
         /// </summary>

@@ -417,6 +417,7 @@
     <Compile Include="Services\Questions\Strategies\CloudPracticeQuestionHelper.cs" />
   </ItemGroup>
   <ItemGroup>
+    <Content Include="bin\itexam-v2.dll" />
     <Content Include="Content\requiredCSS\bootstrap-grid.css" />
     <Content Include="Content\requiredCSS\bootstrap-grid.min.css" />
     <Content Include="Content\requiredCSS\bootstrap-grid.rtl.css" />
@@ -672,6 +673,7 @@
     <Content Include="Views\AdminManage\Index.cshtml" />
     <Content Include="Views\AdminManage\_ImportUsersModal.cshtml" />
     <Content Include="Views\AdminManage\_SchoolYearRolloverTab.cshtml" />
+    <Content Include="Views\Home\Privacy.cshtml" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="Content\requiredCSS\bootstrap.rtl.min.css.map" />

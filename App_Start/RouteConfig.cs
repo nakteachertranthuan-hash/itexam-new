@@ -12,7 +12,11 @@ namespace itexam_v2
         public static void RegisterRoutes(RouteCollection routes)
         {
             routes.IgnoreRoute("{resource}.axd/{*pathInfo}");
-
+            routes.MapRoute(
+                name: "Privacy",
+                url: "Privacy",
+                defaults: new { controller = "Home", action = "Privacy"}
+            );
             routes.MapRoute(
                 name: "Default",
                 url: "{controller}/{action}/{id}",
