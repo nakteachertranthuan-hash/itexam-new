@@ -13,8 +13,9 @@
             <p>Nếu đây là bạn, hãy cho phép chuyển thiết bị trên máy cũ và giữ trang này mở.</p>
             @if (Model.CanSendCode)
             {
-                <p>Mã xác nhận sẽ được gửi đến email Google đã liên kết: <strong>@Model.MaskedEmail</strong>.</p>
+                <p>Nhấn nút bên dưới để gửi mã đến email Google đã liên kết: <strong>@Model.MaskedEmail</strong>.</p>
                 <button type="button" class="btn btn-outline-primary mb-3" id="transfer-send-code">Xác minh bằng OTP qua email</button>
+                <p id="transfer-otp-status" role="status"></p>
                 <form id="transfer-code-form" class="mb-3" hidden>
                     <label for="transfer-code" class="form-label">Mã xác nhận 6 chữ số</label>
                     <div class="d-flex gap-2">
@@ -53,6 +54,7 @@
         const statusText = document.getElementById('transfer-status');
         const instructions = document.getElementById('transfer-instructions');
         const sendButton = document.getElementById('transfer-send-code');
+        const otpStatus = document.getElementById('transfer-otp-status');
         const codeForm = document.getElementById('transfer-code-form');
         const askTeacher = document.getElementById('transfer-ask-teacher');
         const teacherStatus = document.getElementById('transfer-teacher-status');
@@ -122,21 +124,31 @@
             });
         }
         if (sendButton && codeForm) {
-            function submit(button, url, fields, onSuccess) {
-                button.disabled = true;
-                post(url, fields).then(function (result) {
-                    if (stopped) return;
-                    statusText.textContent = result.Message;
-                    if (result.IsSuccess) onSuccess();
-                }).catch(function () {
-                    if (!stopped) statusText.textContent = 'Không thể kết nối. Vui lòng thử lại.';
-                }).finally(function () { button.disabled = false; });
+            function showOtpStatus(message, style) {
+                otpStatus.className = 'alert alert-' + style;
+                otpStatus.textContent = message;
             }
             sendButton.addEventListener('click', function () {
-                submit(sendButton, '@Url.Action("SendLoginTransferCode")', {}, function () {
+                const fallback = 'Không thể gửi mã OTP. Vui lòng thử lại sau hoặc liên hệ quản trị viên trường.';
+                let buttonLabel = sendButton.textContent;
+                sendButton.disabled = true;
+                sendButton.textContent = 'Đang gửi mã OTP…';
+                showOtpStatus('Đang gửi mã OTP đến email Google đã liên kết…', 'info');
+                post('@Url.Action("SendLoginTransferCode")', {}).then(function (result) {
+                    if (stopped) return;
+                    if (!result.IsSuccess) {
+                        showOtpStatus(result.Message || fallback, 'danger');
+                        return;
+                    }
+                    showOtpStatus(result.Message, 'success');
                     codeForm.hidden = false;
-                    sendButton.textContent = 'Gửi lại mã OTP';
+                    buttonLabel = 'Gửi lại mã OTP';
                     document.getElementById('transfer-code').focus();
+                }).catch(function () {
+                    if (!stopped) showOtpStatus(fallback, 'danger');
+                }).finally(function () {
+                    sendButton.disabled = false;
+                    sendButton.textContent = buttonLabel;
                 });
             });
             codeForm.addEventListener('submit', function (event) {

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Data.Entity;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Web.Configuration;
@@ -482,23 +483,62 @@ namespace itexam_v2.Services.Auth
                 return model_Result<bool>.Success(true, "Đã gửi mã đến email Google đã liên kết.");
             });
             if (!result.IsSuccess) return result;
+            var delivery = await DeliverTransferCodeAsync(destination, plainCode, emailSender, renderEmail);
+            if (delivery.IsSuccess) return result;
+            await WithBrowserRequestAsync(token, (request, user) =>
+            {
+                if (request?.CodeHash == codeHash)
+                {
+                    request.CodeHash = null;
+                    request.CodeEmail = null;
+                }
+                return Task.FromResult(model_Result<bool>.Success(true));
+            });
+            return delivery;
+        }
+
+        internal static async Task<model_Result<bool>> DeliverTransferCodeAsync(string destination, string plainCode,
+            IEmailSenderService emailSender, Func<string, string> renderEmail)
+        {
+            string htmlBody;
             try
             {
-                await emailSender.SendHtmlEmailAsync(destination, "[ITExam] Mã xác nhận chuyển thiết bị", renderEmail(plainCode));
-                return result;
+                htmlBody = renderEmail(plainCode);
             }
-            catch
+            catch (Exception ex)
             {
-                await WithBrowserRequestAsync(token, (request, user) =>
-                {
-                    if (request?.CodeHash == codeHash)
-                    {
-                        request.CodeHash = null;
-                        request.CodeEmail = null;
-                    }
-                    return Task.FromResult(model_Result<bool>.Success(true));
-                });
-                return model_Result<bool>.Fail("Không thể gửi mã lúc này. Vui lòng thử lại hoặc liên hệ quản trị viên trường.");
+                return ReportCodeDeliveryFailure(destination,
+                    new EmailDeliveryException(EmailDeliveryStage.Render, "OTP email template rendering failed", ex));
+            }
+
+            try
+            {
+                await emailSender.SendHtmlEmailAsync(destination, "[ITExam] Mã xác nhận chuyển thiết bị", htmlBody);
+                return model_Result<bool>.Success(true);
+            }
+            catch (Exception ex)
+            {
+                return ReportCodeDeliveryFailure(destination, ex as EmailDeliveryException ??
+                    new EmailDeliveryException(EmailDeliveryStage.GmailApi, "Email sender failed", ex));
+            }
+        }
+
+        private static model_Result<bool> ReportCodeDeliveryFailure(string destination, EmailDeliveryException failure)
+        {
+            Trace.TraceError("Device transfer OTP failed: stage={0}; recipient={1}; reason={2}; exception={3}",
+                failure.Stage, MaskEmail(destination), failure.Message,
+                (failure.InnerException ?? failure).GetType().Name);
+
+            switch (failure.Stage)
+            {
+                case EmailDeliveryStage.Render:
+                    return model_Result<bool>.Fail("Không thể tạo email chứa mã OTP. Vui lòng thử lại hoặc liên hệ quản trị viên trường.");
+                case EmailDeliveryStage.CredentialKeyLoad:
+                    return model_Result<bool>.Fail("Dịch vụ email OTP chưa sẵn sàng. Vui lòng liên hệ quản trị viên trường.");
+                case EmailDeliveryStage.TokenDelegation:
+                    return model_Result<bool>.Fail("Không thể xác thực dịch vụ gửi email OTP. Vui lòng thử lại sau hoặc liên hệ quản trị viên trường.");
+                default:
+                    return model_Result<bool>.Fail("Không thể gửi email chứa mã OTP. Vui lòng thử lại sau hoặc liên hệ quản trị viên trường.");
             }
         }
 
