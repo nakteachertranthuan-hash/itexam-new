@@ -24,6 +24,56 @@ namespace itexam_v2.Tests
     [TestFixture]
     public class PracticeDriveTests
     {
+        [Test]
+        public async Task LinkingGoogleUpdatesTheItExamEmailWithTheNormalizedAddress()
+        {
+            var user = new AppUser { Email = "generated@synthetic.test" };
+            string writtenEmail = null;
+
+            bool accepted = await AccountOrchestratorService.SyncGoogleEmailAsync(user, " New@synthetic.test ",
+                isLatestLink: true, requireSync: true, tryWriteEmail: email =>
+                {
+                    writtenEmail = email;
+                    return Task.FromResult(true);
+                });
+
+            Assert.That(accepted, Is.True);
+            Assert.That(writtenEmail, Is.EqualTo("new@synthetic.test"));
+            Assert.That(user.Email, Is.EqualTo(writtenEmail));
+        }
+
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public async Task GoogleEmailConflictRefusesLinkButAllowsSignIn(bool requireSync, bool expectedAccepted)
+        {
+            var user = new AppUser { Email = "generated@synthetic.test" };
+
+            bool accepted = await AccountOrchestratorService.SyncGoogleEmailAsync(user, "used@synthetic.test",
+                isLatestLink: true, requireSync: requireSync, tryWriteEmail: _ => Task.FromResult(false));
+
+            Assert.That(accepted, Is.EqualTo(expectedAccepted));
+            Assert.That(user.Email, Is.EqualTo("generated@synthetic.test"));
+        }
+
+        [Test]
+        public async Task SigningInWithAnOlderGoogleLinkDoesNotReplaceTheItExamEmail()
+        {
+            var user = new AppUser { Email = "latest@synthetic.test" };
+            var linkedAt = new DateTime(2026, 12, 5);
+            var older = new UserLogin { Id = 1, LinkedAt = linkedAt };
+            var latest = new UserLogin { Id = 2, LinkedAt = linkedAt };
+            var links = new[] { older, latest }.AsQueryable();
+
+            Assert.That(AccountOrchestratorService.NewerGoogleLinks(links, older).Single(), Is.SameAs(latest));
+            Assert.That(AccountOrchestratorService.NewerGoogleLinks(links, latest), Is.Empty);
+
+            bool accepted = await AccountOrchestratorService.SyncGoogleEmailAsync(user, "older@synthetic.test",
+                isLatestLink: false, requireSync: false, tryWriteEmail: _ => throw new InvalidOperationException());
+
+            Assert.That(accepted, Is.True);
+            Assert.That(user.Email, Is.EqualTo("latest@synthetic.test"));
+        }
+
         private const string StudentEmail = "student@example.edu";
         private const string Owner = @"{""id"":""owner"",""type"":""user"",""role"":""owner""}";
         private const string Student = @"{""id"":""student"",""type"":""user"",""role"":""writer"",""emailAddress"":""student@example.edu""}";

@@ -376,6 +376,7 @@
                     <div class="mb-2">
                         <label for="usr-email" class="form-label small fw-bold">Email đăng nhập ITExam (không bắt buộc)</label>
                         <input type="email" id="usr-email" class="form-control form-control-sm" />
+                        <div class="form-text d-none" id="usr-email-google-hint">Đồng bộ theo Google đã liên kết</div>
                     </div>
                     <div class="mb-2 d-none" id="usr-google-email-group">
                         <label for="usr-google-email" class="form-label small fw-bold">Email Google đã liên kết</label>
@@ -774,7 +775,8 @@
                     $('#usr-id').val(u.Id);
                     $('#usr-username').val(u.Username);
                     $('#usr-fullname').val(u.FullName);
-                    $('#usr-email').val(u.Email || '');
+                    $('#usr-email').val(u.Email || '').prop('readOnly', u.HasGoogleLink);
+                    $('#usr-email-google-hint').toggleClass('d-none', !u.HasGoogleLink);
                     const googleEmails = u.LinkedGoogleEmails || [];
                     $('#usr-google-email').attr('rows', Math.max(1, Math.min(googleEmails.length, 4)))
                         .val(googleEmails.join('\n') || 'Chưa liên kết');
@@ -845,6 +847,8 @@
     $('#btn-open-create-user').on('click', function () {
         $('#usr-id').val('');
         $('#usr-username, #usr-fullname, #usr-email, #usr-password').val('');
+        $('#usr-email').prop('readOnly', false);
+        $('#usr-email-google-hint').addClass('d-none');
         $('#usr-google-email-group').addClass('d-none');
         $('#usr-role').val(roleStudent).trigger('change');
         $('#user-modal-title').text('Tạo tài khoản mới');
@@ -857,7 +861,7 @@
             Id: $('#usr-id').val() || null,
             Username: $('#usr-username').val(),
             FullName: $('#usr-fullname').val(),
-            Email: $('#usr-email').val(),
+            Email: $('#usr-email').prop('readOnly') ? '' : $('#usr-email').val(),
             Role: $('#usr-role').val(),
             SchoolId: getSchoolId(),
             ClassId: $('#usr-class-id').val() || null,

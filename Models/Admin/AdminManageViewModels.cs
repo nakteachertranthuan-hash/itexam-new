@@ -115,6 +115,7 @@ namespace itexam_v2.Models.Admin
         public string Username { get; set; }
         public string FullName { get; set; }
         public string Email { get; set; }
+        public bool HasGoogleLink { get; set; }
         public string[] LinkedGoogleEmails { get; set; }
         public UserRole Role { get; set; }
         public string RoleName { get; set; }

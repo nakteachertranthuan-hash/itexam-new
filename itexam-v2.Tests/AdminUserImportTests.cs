@@ -18,6 +18,14 @@ namespace itexam_v2.Tests
     [TestFixture]
     public class AdminUserImportTests
     {
+        [TestCase(true, null)]
+        [TestCase(false, "edited@synthetic.test")]
+        public void AdminEmailEditIsIgnoredForLinkedAccounts(bool hasGoogleLink, string expectedEmail)
+        {
+            Assert.That(AdminManageService.EditableAccountEmail("edited@synthetic.test", hasGoogleLink),
+                Is.EqualTo(expectedEmail));
+        }
+
         [Test]
         public void LinkedGoogleEmailsIncludeDistinctNonblankAddresses()
         {
