@@ -245,9 +245,7 @@ namespace itexam_v2.Services.Dashboard
             var recentPracticesQuery = GetStaffPractices(currentUser).AsNoTracking();
             var openPracticeQuery = recentPracticesQuery.Where(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit);
 
-            var recentAttemptsQuery = _db.ExamAttempts
-                .AsNoTracking()
-                .Where(a => a.Status != ExamAttemptStatus.Doing);
+            var recentAttemptsQuery = ExamWorkflowService.OfficialSubmissions(_db.ExamAttempts.AsNoTracking());
 
             if (!systemAdmin)
             {
@@ -591,8 +589,7 @@ namespace itexam_v2.Services.Dashboard
 
         internal static IQueryable<ExamAttempt> SchoolExamSubmissions(IQueryable<ExamAttempt> attempts, int schoolId)
         {
-            return AccessScopeService.ExamAttemptsInSchool(attempts, schoolId)
-                .Where(a => a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted);
+            return ExamWorkflowService.OfficialSubmissions(AccessScopeService.ExamAttemptsInSchool(attempts, schoolId));
         }
 
         internal static IQueryable<StudentPractice> SchoolPracticeSubmissions(IQueryable<StudentPractice> practices, int schoolId)
@@ -759,14 +756,15 @@ namespace itexam_v2.Services.Dashboard
                 .Where(a => a.ExamId == examId &&
                             studentIds.Contains(a.StudentId) &&
                             (a.ClassId == classId || !a.ClassId.HasValue))
-                .Select(a => new
+                .Select(a => new ClassExamAttempt
                 {
-                    a.Id,
-                    a.StudentId,
-                    a.AttemptNumber,
-                    a.TotalScore,
-                    a.Status,
-                    a.SubmitTime,
+                    Id = a.Id,
+                    StudentId = a.StudentId,
+                    AttemptNumber = a.AttemptNumber,
+                    TotalScore = a.TotalScore,
+                    Status = a.Status,
+                    SubmitTime = a.SubmitTime,
+                    VoidedAtUtc = a.VoidedAtUtc,
                     HasPracticeQuestions = practiceAnswers.Any(ans => ans.AttemptId == a.Id)
                 })
                 .ToListAsync();
@@ -779,68 +777,54 @@ namespace itexam_v2.Services.Dashboard
 
             foreach (var st in studentsInClass)
             {
-                if (!attemptsByStudent.TryGetValue(st.Id, out var studentAttempts) || studentAttempts.Count == 0)
-                {
-                    rosterResult.Add(new ClassExamStudentStatusItem
-                    {
-                        StudentId = st.Id,
-                        StudentName = st.FullName,
-                        Username = st.Username,
-                        ClassName = targetClass.ClassName,
-                        StatusCode = "NotStarted",
-                        AttemptId = null,
-                        TotalScore = null,
-                        SubmitTimeText = "-"
-                    });
-                    continue;
-                }
-
-                var latestCompleted = studentAttempts
-                    .Where(a => a.Status != ExamAttemptStatus.Doing)
-                    .OrderByDescending(a => a.SubmitTime)
-                    .ThenByDescending(a => a.Id)
-                    .FirstOrDefault();
-
-                bool hasDoingAttempt = studentAttempts.Any(a => a.Status == ExamAttemptStatus.Doing);
-
-                if (latestCompleted != null)
-                {
-                    rosterResult.Add(new ClassExamStudentStatusItem
-                    {
-                        StudentId = st.Id,
-                        StudentName = st.FullName,
-                        Username = st.Username,
-                        ClassName = targetClass.ClassName,
-                        StatusCode = "Completed",
-                        AttemptId = hidePracticeScores ? (int?)null : latestCompleted.Id,
-                        AttemptNumber = latestCompleted.AttemptNumber,
-                        TotalScore = hidePracticeScores ? (decimal?)null : latestCompleted.TotalScore,
-                        HasPracticeQuestions = currentUser.IsTeacher && ExamWorkflowService.CanReviewAttempt(latestCompleted.Status) &&
-                            latestCompleted.HasPracticeQuestions,
-                        IsCurrentlyRetaking = hasDoingAttempt,
-                        SubmitTimeText = latestCompleted.SubmitTime.HasValue
-                            ? latestCompleted.SubmitTime.Value.ToString("dd/MM/yyyy HH:mm")
-                            : "-"
-                    });
-                }
-                else
-                {
-                    rosterResult.Add(new ClassExamStudentStatusItem
-                    {
-                        StudentId = st.Id,
-                        StudentName = st.FullName,
-                        Username = st.Username,
-                        ClassName = targetClass.ClassName,
-                        StatusCode = "Doing",
-                        AttemptId = null,
-                        TotalScore = null,
-                        SubmitTimeText = "Đang trong giờ làm bài"
-                    });
-                }
+                attemptsByStudent.TryGetValue(st.Id, out var studentAttempts);
+                var row = BuildExamRosterResult(studentAttempts ?? Enumerable.Empty<ClassExamAttempt>(), currentUser.IsTeacher, hidePracticeScores);
+                row.StudentId = st.Id;
+                row.StudentName = st.FullName;
+                row.Username = st.Username;
+                row.ClassName = targetClass.ClassName;
+                rosterResult.Add(row);
             }
 
             await AttachPdfLinksAsync(rosterResult, currentUser);
             return model_Result<List<ClassExamStudentStatusItem>>.Success(rosterResult);
+        }
+
+        internal sealed class ClassExamAttempt
+        {
+            public int Id { get; set; }
+            public int StudentId { get; set; }
+            public int AttemptNumber { get; set; }
+            public decimal TotalScore { get; set; }
+            public ExamAttemptStatus Status { get; set; }
+            public DateTime? SubmitTime { get; set; }
+            public DateTime? VoidedAtUtc { get; set; }
+            public bool HasPracticeQuestions { get; set; }
+        }
+
+        internal static ClassExamStudentStatusItem BuildExamRosterResult(IEnumerable<ClassExamAttempt> attempts, bool isTeacher, bool hidePracticeScores)
+        {
+            var latestCompleted = attempts.Where(a => !a.VoidedAtUtc.HasValue && ExamWorkflowService.CanReviewAttempt(a.Status))
+                .OrderByDescending(a => a.SubmitTime).ThenByDescending(a => a.Id).FirstOrDefault();
+            bool hasDoingAttempt = attempts.Any(a => a.Status == ExamAttemptStatus.Doing);
+            var row = new ClassExamStudentStatusItem
+            {
+                StatusCode = latestCompleted != null ? "Completed" : hasDoingAttempt ? "Doing" : "NotStarted",
+                AttemptId = hidePracticeScores ? null : latestCompleted?.Id,
+                AttemptNumber = latestCompleted?.AttemptNumber,
+                TotalScore = hidePracticeScores ? null : latestCompleted?.TotalScore,
+                HasPracticeQuestions = isTeacher && latestCompleted?.HasPracticeQuestions == true,
+                CanVoidAttempt = isTeacher && latestCompleted != null,
+                IsCurrentlyRetaking = latestCompleted != null && hasDoingAttempt,
+                SubmitTimeText = latestCompleted != null ? latestCompleted.SubmitTime?.ToString("dd/MM/yyyy HH:mm") ?? "-"
+                    : hasDoingAttempt ? "Đang trong giờ làm bài" : "-"
+            };
+            if (isTeacher)
+            {
+                row.VoidedAttemptIds = attempts.Where(a => a.VoidedAtUtc.HasValue)
+                    .OrderByDescending(a => a.VoidedAtUtc).ThenByDescending(a => a.Id).Select(a => a.Id).ToList();
+            }
+            return row;
         }
 
         private async Task AttachPdfLinksAsync(List<ClassExamStudentStatusItem> roster, UserSessionModel currentUser)

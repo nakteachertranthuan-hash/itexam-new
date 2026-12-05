@@ -19,7 +19,7 @@
     var currentUser = new SessionHelper().GetCurrentSession();
     bool isStudent = currentUser != null && currentUser.IsStudent;
     bool isTeacherOrAdmin = currentUser != null && (currentUser.IsTeacher || currentUser.IsAdmin);
-    bool canGradePractice = currentUser != null && currentUser.IsTeacher;
+    bool canGradePractice = currentUser != null && currentUser.IsTeacher && !Model.VoidedAtUtc.HasValue;
 
     string backUrl = ViewBag.BackUrl as string
         ?? (isTeacherOrAdmin ? Url.Action("Index", "TeacherDashboard") : Url.Action("Index", "Exam"));
@@ -35,6 +35,16 @@
             <div class="alert alert-danger alert-dismissible fade show" role="alert">
                 <strong>Không thể mở tệp bài làm:</strong> @TempData["ErrorMessage"]
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Đóng"></button>
+            </div>
+        }
+        @if (Model.VoidedAtUtc.HasValue)
+        {
+            <div class="alert alert-warning" role="status">
+                <strong>Đã hủy kết quả</strong> — Lượt thi lưu để đối chiếu, không tính điểm hoặc số lượt làm bài.
+                @if (!string.IsNullOrEmpty(Model.VoidReason))
+                {
+                    <div>Lý do: @Model.VoidReason</div>
+                }
             </div>
         }
         <div class="alert alert-success" role="status">

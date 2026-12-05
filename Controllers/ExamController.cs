@@ -312,6 +312,16 @@ namespace itexam_v2.Controllers
             return Json(await _examService.GradeAttemptAsync(input, _sessionHelper.GetCurrentSession()));
         }
 
+        [HttpPost]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> VoidAttempt(VoidExamAttemptInputModel input)
+        {
+            if (!ModelState.IsValid)
+                return Json(model_Result<int>.Fail("Thông tin hủy kết quả không hợp lệ."));
+            return Json(await _examService.VoidAttemptAsync(input, _sessionHelper.GetCurrentSession()));
+        }
+
         /// <summary>
         /// Trang xem điểm và lời giải chi tiết sau khi nộp bài (Hỗ trợ cả Học sinh và Giáo viên/Admin).
         /// Tự động xác định đường dẫn quay lại an toàn dựa trên vai trò người dùng.
@@ -330,7 +340,7 @@ namespace itexam_v2.Controllers
                 return Redirect(safeBackUrl);
             }
 
-            if (currentUser != null && !currentUser.IsStudent && !result.Data.ReceiptOnly &&
+            if (currentUser != null && !currentUser.IsStudent && !result.Data.ReceiptOnly && !result.Data.VoidedAtUtc.HasValue &&
                 result.Data.QuestionReviews.Exists(q => q.Artifact != null && q.Artifact.HasDriveFile && !q.Artifact.CapturedAt.HasValue))
             {
                 await _practiceService.CaptureAttemptArtifactsAsync(id);
