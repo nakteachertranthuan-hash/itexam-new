@@ -363,6 +363,10 @@
     <Compile Include="Migrations\202612050030000_AddExamPracticeVerification.Designer.cs">
       <DependentUpon>202612050030000_AddExamPracticeVerification.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202612050040000_AddExamAttemptVoid.cs" />
+    <Compile Include="Migrations\202612050040000_AddExamAttemptVoid.Designer.cs">
+      <DependentUpon>202612050040000_AddExamAttemptVoid.cs</DependentUpon>
+    </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -793,6 +797,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612050030000_AddExamPracticeVerification.resx">
       <DependentUpon>202612050030000_AddExamPracticeVerification.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612050040000_AddExamAttemptVoid.resx">
+      <DependentUpon>202612050040000_AddExamAttemptVoid.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

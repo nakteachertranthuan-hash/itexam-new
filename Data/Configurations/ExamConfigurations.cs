@@ -109,6 +109,7 @@ namespace itexam_v2.Data.Configurations
 
             Property(x => x.TotalScore).HasPrecision(5, 2);
             Property(x => x.TeacherFeedback).HasMaxLength(1000);
+            Property(x => x.VoidReason).HasMaxLength(1000);
 
             HasIndex(x => new { x.ExamId, x.StudentId });
             HasIndex(x => x.ClassId);

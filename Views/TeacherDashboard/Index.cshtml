@@ -862,6 +862,44 @@
             });
         }
 
+        function confirmVoidExamAttempt(item, $button) {
+            const classId = $('#exam-filter-class').val();
+            const examId = $('#exam-filter-exam').val();
+            Swal.fire({
+                icon: 'warning',
+                title: 'Hủy kết quả / Cho làm lại',
+                text: 'Hủy kết quả lượt thi của ' + item.StudentName + '? Điểm và lượt thi này sẽ không còn được tính.',
+                input: 'textarea',
+                inputLabel: 'Lý do (không bắt buộc)',
+                inputAttributes: { maxlength: 1000 },
+                showCancelButton: true,
+                confirmButtonText: 'Hủy kết quả',
+                cancelButtonText: 'Quay lại',
+                confirmButtonColor: '#dc3545'
+            }).then(function (result) {
+                if (!result.isConfirmed) return;
+                $button.prop('disabled', true);
+                $.post('@Url.Action("VoidAttempt", "Exam")', {
+                    __RequestVerificationToken: $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val(),
+                    attemptId: item.AttemptId,
+                    voidReason: result.value
+                }).done(function (res) {
+                    if (!res || !res.IsSuccess) {
+                        Swal.fire({ icon: 'error', text: (res && res.Message) || 'Không thể hủy kết quả.' });
+                        return;
+                    }
+                    if ($('#exam-filter-class').val() === classId && $('#exam-filter-exam').val() === examId) {
+                        loadClassExamRoster(classId, examId);
+                    }
+                    Swal.fire({ icon: 'success', text: res.Message });
+                }).fail(function () {
+                    Swal.fire({ icon: 'error', text: 'Lỗi kết nối máy chủ khi hủy kết quả.' });
+                }).always(function () {
+                    $button.prop('disabled', false);
+                });
+            });
+        }
+
         function renderClassExamRosterTable(fullRoster) {
             const $container = $('#exam-roster-container').empty();
 
@@ -1041,9 +1079,21 @@
                         }
                     });
                     $tdAction.append($btnDetail);
+                    if (item.CanVoidAttempt) {
+                        const $btnVoid = $('<button type="button" class="btn btn-sm btn-outline-danger rounded-pill px-3 ms-1"></button>')
+                            .text('Hủy kết quả / Cho làm lại')
+                            .on('click', function () { confirmVoidExamAttempt(item, $btnVoid); });
+                        $tdAction.append($btnVoid);
+                    }
                 } else {
                     $tdAction.append('<span class="text-muted small">-</span>');
                 }
+                (item.VoidedAttemptIds || []).forEach(function (attemptId) {
+                    const historyHref = examResultDetailBaseUrl + '/' + encodeURIComponent(attemptId) +
+                        '?returnUrl=' + encodeURIComponent(currentDashboardUrl);
+                    $tdAction.append($('<a class="btn btn-sm btn-outline-secondary rounded-pill px-3 ms-1" target="_blank" rel="noopener"></a>')
+                        .attr('href', historyHref).text('Đã hủy kết quả'));
+                });
                 $tr.append($tdAction);
 
                 $tbody.append($tr);

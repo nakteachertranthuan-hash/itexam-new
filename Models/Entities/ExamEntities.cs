@@ -146,6 +146,9 @@ namespace itexam_v2.Models.Entities
         public DateTime? TeacherGradedAt { get; set; }
         public int? TeacherGradedByUserId { get; set; }
         public string TeacherFeedback { get; set; }
+        public DateTime? VoidedAtUtc { get; set; }
+        public int? VoidedByUserId { get; set; }
+        public string VoidReason { get; set; }
         public ExamAttemptStatus Status { get; set; } = ExamAttemptStatus.Doing;
 
         // Navigation properties
