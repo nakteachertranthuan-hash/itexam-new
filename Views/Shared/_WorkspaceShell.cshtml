@@ -6,6 +6,7 @@
     string roleName = Model.IsTeacher ? "Giáo viên" : Model.IsStudent ? "Học sinh" : "Quản trị viên";
     string homeController = Model.IsTeacher ? "TeacherDashboard" : Model.IsStudent ? "StudentPortal" : "AdminDashboard";
     string pageTitle = Convert.ToString(ViewBag.Title);
+    string linkedGoogleEmail = ViewBag.TeacherLinkedGoogleEmail as string;
     string contextName = !string.IsNullOrWhiteSpace(Model.SchoolName) ? Model.SchoolName : "ITExam.online";
 }
 @helper MenuLink(string label, string icon, string actionName, string controllerName, bool active)
@@ -75,7 +76,19 @@
             aria-controls="workspace-sidebar" aria-expanded="true">
         <span class="iconify" data-icon="mdi:menu-open" aria-hidden="true"></span>
     </button>
-    <div class="workspace-page-title" title="@pageTitle">@(string.IsNullOrWhiteSpace(pageTitle) ? roleName : pageTitle)</div>
+    <div class="workspace-page-heading">
+        <div class="workspace-page-title" title="@pageTitle">@(string.IsNullOrWhiteSpace(pageTitle) ? roleName : pageTitle)</div>
+        @if (Model.IsTeacher && linkedGoogleEmail != null)
+        {
+            <div class="workspace-google-status" role="group" aria-label="Đã liên kết Google: @linkedGoogleEmail" title="Đã liên kết Google: @linkedGoogleEmail">
+                <span class="workspace-google-badge">
+                    <span class="iconify" data-icon="mdi:google" aria-hidden="true"></span>
+                    <span class="workspace-google-label">Đã liên kết Google</span>
+                </span>
+                <span class="workspace-google-email">@linkedGoogleEmail</span>
+            </div>
+        }
+    </div>
     <div class="workspace-topbar-actions">
         <button type="button" id="workspace-focus-toggle" class="workspace-icon-button" title="Chế độ tập trung" aria-label="Chế độ tập trung" aria-pressed="false">
             <span class="iconify" data-icon="mdi:arrow-expand" aria-hidden="true"></span>
