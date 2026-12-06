@@ -188,7 +188,7 @@
                     </div>
                 </div>
 
-                <fieldset id="questions-container">
+                <fieldset id="questions-container" data-expiry-jitter-ms="5000">
                     @foreach (var q in Model.Questions)
                     {
                         <div class="card shadow-sm border-0 mb-4 question-card @(q.IsFlagged ? "is-flagged-card" : "")"
@@ -338,7 +338,7 @@
         const draftKey = 'itexam:exam-draft:@Model.StudentId:@Model.AttemptId';
         const flagStorageKey = 'itexam:exam-flags:@Model.StudentId:@Model.AttemptId';
         let isSubmitting = false;
-        let timeoutTriggered = false;
+        let expirySubmission = null;
         let lastSavedAt = null;
         let storageAvailable = true;
         let selectedWordForClickFill = null;
@@ -864,7 +864,7 @@
         }
 
         function recordAndAutoSave(questionId, answerObj) {
-            if (isSubmitting) return;
+            if (isSubmitting || expirySubmission) return;
             const jsonString = JSON.stringify(answerObj);
             studentAnswersMap[questionId] = jsonString;
             if (isPreviewMode) {
@@ -916,7 +916,7 @@
 
         function saveQuestion(questionId) {
             const entry = pendingAnswers.get(questionId);
-            if (!entry || isSubmitting || savingQuestions.has(questionId)) return;
+            if (!entry || isSubmitting || expirySubmission || savingQuestions.has(questionId)) return;
             if (navigator.onLine === false) {
                 entry.failed = true;
                 updatePaletteProgress();
@@ -964,7 +964,7 @@
                     updatePaletteProgress();
                     if (pendingAnswers.get(questionId) !== entry) {
                         saveQuestion(questionId);
-                    } else if (shouldRetry && !isSubmitting && navigator.onLine !== false && entry.retries < retryDelays.length) {
+                    } else if (shouldRetry && !isSubmitting && !expirySubmission && navigator.onLine !== false && entry.retries < retryDelays.length) {
                         const delay = retryDelays[entry.retries++];
                         retryTimers.set(questionId, setTimeout(function () {
                             retryTimers.delete(questionId);
@@ -976,6 +976,7 @@
         }
 
         function retryPendingAnswers() {
+            if (expirySubmission) return;
             pendingAnswers.forEach(function (entry, questionId) {
                 cancelRetry(questionId);
                 entry.retries = 0;
@@ -1021,7 +1022,7 @@
                 : (time ? 'Đã lưu lúc ' + time : 'Tự động lưu nháp');
             const $indicator = $('#autosave-indicator');
             if ($indicator.text().trim() !== message) $indicator.text(message);
-            $('#retry-unsaved').prop('hidden', !Array.from(pendingAnswers.values()).some(function (entry) { return entry.failed; }));
+            $('#retry-unsaved').prop('hidden', !!expirySubmission || !Array.from(pendingAnswers.values()).some(function (entry) { return entry.failed; }));
         }
 
         // =====================================================================
@@ -1094,7 +1095,7 @@
         }
 
         function toggleFlagQuestion(qId) {
-            if (isSubmitting) return;
+            if (isSubmitting || expirySubmission) return;
             const nextState = !flaggedQuestions.has(qId);
             if (nextState) flaggedQuestions.add(qId);
             else flaggedQuestions.delete(qId);
@@ -1149,7 +1150,7 @@
             let syncing = false;
 
             function syncCountdown() {
-                if (syncing || isSubmitting || timeoutTriggered || navigator.onLine === false) return;
+                if (syncing || isSubmitting || expirySubmission || navigator.onLine === false) return;
                 syncing = true;
                 $.ajax({
                     url: '@Url.Action("RemainingTime", "Exam")',
@@ -1159,7 +1160,7 @@
                     timeout: 8000,
                     data: { attemptId: attemptId },
                     success: function (res) {
-                        if (res && res.IsSuccess) endAt = performance.now() + res.Data * 1000;
+                        if (!expirySubmission && res && res.IsSuccess) endAt = performance.now() + res.Data * 1000;
                     },
                     complete: function () {
                         syncing = false;
@@ -1184,9 +1185,19 @@
                 const secs = remainingSeconds % 60;
                 const display = (mins < 10 ? '0' + mins : mins) + ':' + (secs < 10 ? '0' + secs : secs);
                 $timers.text(display);
-                if (!remainingSeconds && !isSubmitting && !timeoutTriggered) {
-                    timeoutTriggered = true;
-                    submitExamNow(true);
+                if (!remainingSeconds && !expirySubmission) {
+                    const $questions = $('#questions-container');
+                    const maxDelay = Number($questions.attr('data-expiry-jitter-ms'));
+                    expirySubmission = {
+                        answers: collectFinalAnswers(),
+                        at: endAt + Math.floor(Math.random() * (maxDelay + 1)),
+                        scheduled: false
+                    };
+                    $questions.prop('disabled', true).attr('inert', '');
+                    retryTimers.forEach(clearTimeout);
+                    retryTimers.clear();
+                    $('#retry-unsaved').prop('hidden', true);
+                    if (!isSubmitting) scheduleExpirySubmission();
                 }
             }
 
@@ -1201,6 +1212,23 @@
             window.addEventListener('online', function () {
                 renderClock(true);
             });
+        }
+
+        function collectFinalAnswers() {
+            return Array.from(pendingAnswers, function ([qId, entry]) {
+                return {
+                    AttemptId: attemptId,
+                    QuestionId: parseInt(qId, 10),
+                    StudentAnswerJson: entry.json
+                };
+            });
+        }
+
+        function scheduleExpirySubmission() {
+            expirySubmission.scheduled = true;
+            $('#btn-submit-exam').prop('disabled', true).text('Đang chờ nộp bài...');
+            Swal.close();
+            setTimeout(function () { submitExamNow(true); }, Math.max(0, expirySubmission.at - performance.now()));
         }
 
         function submitExamNow(isTimeout) {
@@ -1219,14 +1247,7 @@
                 didOpen: function () { Swal.showLoading(); }
             });
 
-            const finalAnswers = [];
-            pendingAnswers.forEach(function (entry, qId) {
-                finalAnswers.push({
-                    AttemptId: attemptId,
-                    QuestionId: parseInt(qId, 10),
-                    StudentAnswerJson: entry.json
-                });
-            });
+            const finalAnswers = expirySubmission ? expirySubmission.answers : collectFinalAnswers();
 
             $.ajax({
                 url: '@Url.Action("SubmitExam", "Exam")',
@@ -1255,9 +1276,15 @@
 
         function showSubmitError(message) {
             isSubmitting = false;
-            $('#questions-container').prop('disabled', false).removeAttr('inert');
+            if (expirySubmission && !expirySubmission.scheduled) {
+                scheduleExpirySubmission();
+                return;
+            }
+            if (!expirySubmission) {
+                $('#questions-container').prop('disabled', false).removeAttr('inert');
+                retryPendingAnswers();
+            }
             $('#btn-submit-exam').prop('disabled', false).text('Nộp bài kiểm tra');
-            retryPendingAnswers();
             Swal.fire({ icon: 'error', text: message, confirmButtonText: 'Đóng' });
         }
 
@@ -1463,7 +1490,7 @@
             });
 
             $('#btn-submit-exam').on('click', function () {
-                if (isSubmitting) return;
+                if (isSubmitting || this.disabled) return;
                 const unansweredCount = @Model.Questions.Count - Object.values(studentAnswersMap).filter(hasAnswer).length;
                 const flaggedList = getFlaggedDisplayOrders();
                 const warnings = [];
@@ -1489,7 +1516,7 @@
                     confirmButtonText: 'Vẫn nộp bài',
                     cancelButtonText: flaggedList.length > 0 ? 'Quay lại xem câu gắn cờ' : 'Hủy'
                 }).then(function (result) {
-                    if (isSubmitting) return;
+                    if (isSubmitting || $('#btn-submit-exam').prop('disabled')) return;
                     if (result.isConfirmed) {
                         submitExamNow(false);
                     } else if (flaggedList.length > 0) {
