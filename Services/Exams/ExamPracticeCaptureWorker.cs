@@ -17,6 +17,7 @@ namespace itexam_v2.Services.Exams
         internal const int MaxAttempts = 5;
         private const int DriveConcurrency = 6;
         private const int LeaseSeconds = 120;
+        private static readonly TimeSpan LockRetryDelay = TimeSpan.FromMinutes(5);
         private const string CaptureFailure = "Chưa thể khóa hoặc xác minh bài làm trên Google Drive. Vui lòng thử lại.";
         private static readonly SemaphoreSlim DriveSlots = new SemaphoreSlim(DriveConcurrency, DriveConcurrency);
         private static int _running;
@@ -110,8 +111,9 @@ namespace itexam_v2.Services.Exams
     WHERE AvailableAtUtc <= SYSUTCDATETIME() AND (LeaseUntilUtc IS NULL OR LeaseUntilUtc <= SYSUTCDATETIME())
     ORDER BY AvailableAtUtc, ArtifactId
 )
-UPDATE next_job SET Attempts=Attempts+1, LeaseToken=@p0, LeaseUntilUtc=DATEADD(second, @p1, SYSUTCDATETIME())
-OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", token, LeaseSeconds)
+UPDATE next_job SET Attempts=CASE WHEN Attempts < @p2 THEN Attempts+1 ELSE @p2 END,
+    LeaseToken=@p0, LeaseUntilUtc=DATEADD(second, @p1, SYSUTCDATETIME())
+OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", token, LeaseSeconds, MaxAttempts + 1)
                     .SingleOrDefaultAsync(stopping);
                 if (claim == null)
                     return false;
@@ -121,14 +123,15 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", toke
                 return true;
 
             string error = CaptureFailure;
-            if (claim.Attempts <= MaxAttempts)
+            bool capture = claim.CaptureRequested && claim.Attempts <= MaxAttempts;
+            if (claim.Attempts <= MaxAttempts || !artifact.DriveLockedAt.HasValue)
             {
                 using (var renewing = CancellationTokenSource.CreateLinkedTokenSource(stopping))
                 {
                     Task heartbeat = RenewLeaseAsync(claim.ArtifactId, token, renewing.Token);
                     try
                     {
-                        error = await ProcessDriveAsync(storage, artifact, claim.CaptureRequested,
+                        error = await ProcessDriveAsync(storage, artifact, capture,
                             PracticeStorageSettings.AutoCapturePracticePdf, stopping);
                     }
                     catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
@@ -226,14 +229,18 @@ WHERE ArtifactId=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", 
                 job.LeaseToken = null;
                 job.LeaseUntilUtc = null;
 
-                if (claim.CaptureRequested != job.CaptureRequested)
+                if (claim.CaptureRequested != job.CaptureRequested ||
+                    (error == null && claim.CaptureRequested && claim.Attempts > MaxAttempts))
                 {
                     job.Attempts = 0;
                     job.AvailableAtUtc = now;
+                    if (artifact.DriveLockedAt.HasValue)
+                        job.FailedAtUtc = null;
                 }
                 else if (error == null)
                 {
                     job.AvailableAtUtc = null;
+                    job.FailedAtUtc = null;
                     artifact.CaptureError = null;
                     if (claim.CaptureRequested)
                     {
@@ -245,19 +252,9 @@ WHERE ArtifactId=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", 
                         artifact.ContentType = result.ContentType;
                     }
                 }
-                else if (claim.Attempts >= MaxAttempts)
-                {
-                    failed = true;
-                    job.AvailableAtUtc = null;
-                    job.FailedAtUtc = now;
-                    artifact.CaptureError = error;
-                    artifact.DriveVerifiedAtUtc = null;
-                    artifact.DriveVerifiedModifiedUtc = null;
-                    artifact.DriveVerifiedRevisionId = null;
-                }
                 else
                 {
-                    job.AvailableAtUtc = now.Add(RetryDelay(claim.Attempts));
+                    failed = ScheduleFailure(job, artifact, claim.Attempts, now, error);
                 }
 
                 await db.SaveChangesAsync(stopping);
@@ -265,6 +262,25 @@ WHERE ArtifactId=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", 
             }
             if (failed)
                 Trace.TraceError("Exam Drive capture exhausted retries: attemptId={0}; artifactId={1}", result.AttemptId, claim.ArtifactId);
+        }
+
+        internal static bool ScheduleFailure(ExamPracticeCaptureJob job, ExamPracticeArtifact artifact,
+            int attempts, DateTime now, string error)
+        {
+            if (attempts < MaxAttempts)
+            {
+                job.AvailableAtUtc = now.Add(RetryDelay(attempts));
+                return false;
+            }
+
+            bool firstFailure = !job.FailedAtUtc.HasValue;
+            job.AvailableAtUtc = artifact.DriveLockedAt.HasValue ? (DateTime?)null : now.Add(LockRetryDelay);
+            job.FailedAtUtc = job.FailedAtUtc ?? now;
+            artifact.CaptureError = error;
+            artifact.DriveVerifiedAtUtc = null;
+            artifact.DriveVerifiedModifiedUtc = null;
+            artifact.DriveVerifiedRevisionId = null;
+            return firstFailure;
         }
 
         internal static TimeSpan RetryDelay(int attempt)

@@ -440,6 +440,32 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void Outbox_ExhaustedFailuresKeepUnconfirmedLocksDueButStopVerifiedLockCaptureRetries()
+        {
+            var failedAt = DateTime.UtcNow;
+            var artifact = new ExamPracticeArtifact { AppType = WorkspaceAppType.GoogleDocs, CloudFileId = "doc", EditUrl = "editable" };
+            var job = new ExamPracticeCaptureJob();
+            int limit = ExamPracticeCaptureWorker.MaxAttempts;
+
+            Assert.That(ExamPracticeCaptureWorker.ScheduleFailure(job, artifact, limit, failedAt, "lock failed"), Is.True);
+            Assert.That(job.FailedAtUtc, Is.EqualTo(failedAt));
+            Assert.That(job.AvailableAtUtc, Is.EqualTo(failedAt.AddMinutes(5)));
+            Assert.That(artifact.CaptureError, Is.EqualTo("lock failed"));
+            Assert.That(artifact.EditUrl, Is.EqualTo("editable"));
+            Assert.That(ExamWorkflowService.ArtifactSummary.Compile()(artifact).BlocksGrading, Is.True);
+
+            Assert.That(ExamPracticeCaptureWorker.ScheduleFailure(job, artifact, limit + 1, failedAt.AddMinutes(5), "lock failed"), Is.False);
+            Assert.That(job.FailedAtUtc, Is.EqualTo(failedAt));
+            Assert.That(job.AvailableAtUtc, Is.EqualTo(failedAt.AddMinutes(10)));
+
+            artifact.DriveLockedAt = DateTime.Now;
+            var captureJob = new ExamPracticeCaptureJob();
+            Assert.That(ExamPracticeCaptureWorker.ScheduleFailure(captureJob, artifact, limit, failedAt, "verification failed"), Is.True);
+            Assert.That(artifact.CaptureError, Is.EqualTo("verification failed"));
+            Assert.That(captureJob.AvailableAtUtc, Is.Null);
+        }
+
+        [Test]
         public async Task ExamSubmission_ContinuesLockingOtherFilesWhenOneIsMissing()
         {
             var storage = new FakeDrive();
