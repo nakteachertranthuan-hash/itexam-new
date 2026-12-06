@@ -24,7 +24,7 @@ namespace itexam_v2.Controllers
     {
         private readonly ItExamDbContext _db;
         private readonly ISessionHelper _sessionHelper;
-        private readonly IExamWorkflowService _examService;
+        private readonly ExamWorkflowService _examService;
         private readonly IExamPracticeService _practiceService;
         private readonly IPracticeGradingGrantService _gradingGrantService;
         private readonly IQuestionIssueReportService _issueReportService;
@@ -107,7 +107,7 @@ namespace itexam_v2.Controllers
                 return Json(model_Result<string>.Fail("Dữ liệu câu trả lời không hợp lệ."));
             }
 
-            var result = await _examService.SaveSingleAnswerAsync(input);
+            var result = await _examService.SaveSingleAnswerAsync(input, CustomAuthAttribute.GetVerifiedStudentSession(HttpContext));
             return Json(result);
         }
 
@@ -124,7 +124,7 @@ namespace itexam_v2.Controllers
                 return Json(model_Result<bool>.Fail("Dữ liệu đánh dấu câu hỏi không hợp lệ."));
             }
 
-            var result = await _examService.ToggleFlagQuestionAsync(input);
+            var result = await _examService.ToggleFlagQuestionAsync(input, CustomAuthAttribute.GetVerifiedStudentSession(HttpContext));
             return Json(result);
         }
 
@@ -179,7 +179,7 @@ namespace itexam_v2.Controllers
                 return Json(model_Result<object>.Fail("Dữ liệu nộp bài không hợp lệ."));
             }
 
-            var result = await _examService.SubmitAndGradeExamAsync(input);
+            var result = await _examService.SubmitAndGradeExamAsync(input, CustomAuthAttribute.GetVerifiedStudentSession(HttpContext));
             if (!result.IsSuccess)
             {
                 return Json(model_Result<object>.Fail(result.Message));
