@@ -1419,24 +1419,25 @@
                 const $actions = $('<div class="d-flex flex-column gap-1 flex-shrink-0" style="min-width: 118px;"></div>');
 
                 const $topRowBtns = $('<div class="d-flex gap-1"></div>');
-
-                const $btnView = $('<button type="button" class="btn btn-sm btn-outline-secondary flex-fill" title="Xem toàn bộ chi tiết & đáp án"></button>')
-                    .html('<span class="iconify" data-icon="bi:eye"></span> Xem')
+                // button xem chi tiết
+                const $btnView = $('<button type="button" class="btn btn-sm btn-outline-secondary acction-btn" title="Xem toàn bộ chi tiết & đáp án"></button>')
+                    .html('<span class="iconify" data-icon="bi:eye"></span>')
                     .on('click', function () {
                         openQuestionDetailModal(q.Id);
                     });
-
-                const $btnEdit = $('<button type="button" class="btn btn-sm btn-outline-warning text-dark flex-fill" title="Chỉnh sửa nội dung câu hỏi"></button>')
-                    .html('<span class="iconify" data-icon="bi:pencil-square"></span> Sửa')
+                //button chỉnh sửa
+                const $btnEdit = $('<button type="button" class="btn btn-sm btn-outline-warning text-dark acction-btn" title="Chỉnh sửa nội dung câu hỏi"></button>')
+                    .html('<span class="iconify" data-icon="bi:pencil-square"></span>')
                     .on('click', function () {
                         startEditQuestion(q.Id);
                     });
-
-                $topRowBtns.append($btnView).append($btnEdit);
-
-                const $btnPick = $('<button type="button" class="btn btn-sm w-100"></button>')
+                //button chọn / bỏ chọn câu hỏi vào đề kiểm tra
+                const $btnPick = $('<button type="button" class="btn btn-sm acction-btn"></button>')
                     .addClass(isPicked ? 'btn-success' : 'btn-outline-primary')
-                    .text(isPicked ? 'Đã chọn' : '+ Chọn vào đề');
+                    .text(isPicked ? '-' : '+');
+
+                $topRowBtns.append($btnView).append($btnEdit).append($btnPick);
+                
                 if ($examSchool.length && !currentExamSchool())
                     $btnPick.prop('disabled', true).text('Chọn trường của đề trước');
 
@@ -1457,7 +1458,7 @@
                     renderSelectedExamQuestions();
                 });
 
-                $actions.append($topRowBtns).append($btnPick);
+                $actions.append($topRowBtns);//.append($btnPick);
                 $card.append($info).append($actions);
                 $list.append($card);
             });

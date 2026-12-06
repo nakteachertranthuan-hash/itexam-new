@@ -1552,6 +1552,12 @@ button { cursor: pointer; border: none; font-family: inherit; }
 .editor-card-editing {
     border: 2px solid #ffc107 !important;
 }
+.acction-btn {
+    min-width: 36px;
+    display: flex;
+    -webkit-justify-content: center;
+    justify-content: center;
+}
 
 
 /* =========================================================
@@ -2267,7 +2273,3 @@ button { cursor: pointer; border: none; font-family: inherit; }
     align-items: center;
     gap: 8px;
 }
-
-**Tùy chỉnh nhanh vị trí ghim:**
-* Nếu muốn 📌 nằm **gọn bên trong** khung tab (ngay sát phía trên chữ "hỏi"), bạn đổi `top: -12px;` thành `top: 2px;` và giảm `font-size: 0.9rem;`[cite: 9].
-* Nếu muốn áp dụng cho **mọi thanh `.nav-tabs`** trong toàn bộ trang thay vì chỉ thanh này, bạn có thể thay `#teacherExamTabs` bằng `.nav-tabs`.*/
