@@ -403,7 +403,7 @@
     <Compile Include="Models\Entities\LoginTransferRequest.cs" />
     <Compile Include="Services\Auth\AuthProviders.cs" />
     <Compile Include="Services\Auth\AuthVerificationService.cs" />
-    <Compile Include="Services\Auth\StudentProfileService.cs" />
+    <Compile Include="Services\Auth\AccountProfileService.cs" />
     <Compile Include="Services\Auth\PasswordResetService.cs" />
     <Compile Include="Services\Email\GoogleWorkspaceEmailService.cs" />
     <Compile Include="Helpers\Email\RazorViewRenderer.cs" />

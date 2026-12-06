@@ -53,6 +53,8 @@
             @MenuLink("Soạn bài giảng", "bi:journal-code", "Manage", "Lesson", controller == "lesson" && action == "manage")
             @MenuLink("Quản lý thực hành", "mdi:monitor-edit", "Manage", "Practice", controller == "practice")
             @MenuLink("Ngân hàng & đề thi", "mdi:database-outline", "Index", "TeacherExam", controller == "teacherexam")
+            <p class="workspace-menu-heading workspace-label">CÁ NHÂN</p>
+            @MenuLink("Hồ sơ giáo viên", "bi:person-circle", "TeacherProfile", "Account", controller == "account" && action == "teacherprofile")
         }
         else if (Model.IsStudent)
         {
@@ -114,15 +116,22 @@
                 </div>
             </div>
         }
-        @if (Model.IsStudent)
+        @if (Model.IsStudent || Model.IsTeacher)
         {
-            <a href="@Url.Action("Profile", "Account")" id="nav-student-profile" class="workspace-user" title="Hồ sơ của @Model.FullName">
-                <img id="nav-student-avatar-img" class="nav-avatar-img" src="@(Model.HasAvatar ? Url.Action("MyAvatar", "Account", new { v = Model.AvatarVersion }) : "")"
+            string profileAction = Model.IsTeacher ? "TeacherProfile" : "Profile";
+            string avatarAction = Model.IsTeacher ? "TeacherAvatar" : "MyAvatar";
+            string navRole = Model.IsTeacher ? "teacher" : "student";
+            <a href="@Url.Action(profileAction, "Account")" id="nav-@(navRole)-profile" class="workspace-user" title="Hồ sơ của @Model.FullName">
+                <img id="nav-@(navRole)-avatar-img" class="nav-avatar-img" src="@(Model.HasAvatar ? Url.Action(avatarAction, "Account", new { v = Model.AvatarVersion }) : "")"
                      alt="Ảnh đại diện" style="@(Model.HasAvatar ? "" : "display:none;")"
-                     onerror="this.style.display='none';document.getElementById('nav-student-avatar-initials').style.display='inline-flex';" />
-                <span id="nav-student-avatar-initials" class="nav-avatar-initials" style="@(Model.HasAvatar ? "display:none;" : "")">@AvatarImageProcessor.GetInitials(Model.FullName)</span>
+                     onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex';" />
+                <span id="nav-@(navRole)-avatar-initials" class="nav-avatar-initials" style="@(Model.HasAvatar ? "display:none;" : "")">@AvatarImageProcessor.GetInitials(Model.FullName)</span>
                 <span class="workspace-user-name">@Model.FullName</span>
-                @if (!string.IsNullOrWhiteSpace(Model.ClassName))
+                @if (Model.IsTeacher)
+                {
+                    <span class="workspace-user-tag">@roleName</span>
+                }
+                else if (!string.IsNullOrWhiteSpace(Model.ClassName))
                 {
                     <span class="workspace-user-tag">@Model.ClassName</span>
                 }
@@ -135,7 +144,7 @@
         else
         {
             <span class="workspace-user" title="@roleName: @Model.FullName">
-                <span class="iconify" data-icon="@(Model.IsTeacher ? "bi:person-workspace" : "bi:shield-lock")" aria-hidden="true"></span>
+                <span class="iconify" data-icon="bi:shield-lock" aria-hidden="true"></span>
                 <span class="workspace-user-name">@Model.FullName</span>
                 <span class="workspace-user-tag">@roleName</span>
             </span>

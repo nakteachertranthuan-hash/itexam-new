@@ -25,8 +25,8 @@ namespace itexam_v2.Services.Auth
         Task<model_Result<UserSessionModel>> SignInOrProvisionGoogleAsync(string googleIdToken, LoginDeviceAttempt attempt);
         Task<model_Result<UserSessionModel>> CompleteTransferAsync(string token, string verificationCode = null);
         Task<model_Result<bool>> LinkGoogleToCurrentAccountAsync(string googleIdToken, bool verifyExistingOnly = false);
-        Task<model_Result<bool>> SetLocalPasswordAsync(SetLocalPasswordViewModel model);
-        Task<model_Result<bool>> ChangeLocalPasswordAsync(ChangePasswordViewModel model);
+        Task<model_Result<bool>> SetLocalPasswordAsync(SetLocalPasswordViewModel model, UserRole role);
+        Task<model_Result<bool>> ChangeLocalPasswordAsync(ChangePasswordViewModel model, UserRole role);
         Task<model_Result<UserSessionModel>> CompleteStudentProfileAsync(CompleteProfileViewModel model);
         Task<model_Result<bool>> ActivateImportedAccountAsync(ActivateAccountViewModel model);
         Task SignOutAsync();
@@ -504,7 +504,7 @@ namespace itexam_v2.Services.Auth
             return model_Result<bool>.Success(true, "Kích hoạt thành công! Hãy đăng nhập bằng tên đăng nhập và mật khẩu mới.");
         }
 
-        public async Task<model_Result<bool>> SetLocalPasswordAsync(SetLocalPasswordViewModel model)
+        public async Task<model_Result<bool>> SetLocalPasswordAsync(SetLocalPasswordViewModel model, UserRole role)
         {
             if (model == null || string.IsNullOrWhiteSpace(model.NewPassword) || model.NewPassword.Length < 6)
             {
@@ -525,7 +525,7 @@ namespace itexam_v2.Services.Auth
             using (var transaction = _db.Database.BeginTransaction())
             {
                 var user = await _deviceGuard.LockCurrentUserAsync(sessionCheck.Data);
-                if (user == null)
+                if (!AccountProfileRules.CanOwnProfile(user, sessionCheck.Data, role))
                 {
                     return model_Result<bool>.Fail("Phiên đăng nhập không còn hiệu lực.");
                 }
@@ -552,7 +552,7 @@ namespace itexam_v2.Services.Auth
             }
         }
 
-        public async Task<model_Result<bool>> ChangeLocalPasswordAsync(ChangePasswordViewModel model)
+        public async Task<model_Result<bool>> ChangeLocalPasswordAsync(ChangePasswordViewModel model, UserRole role)
         {
             if (model == null || string.IsNullOrWhiteSpace(model.CurrentPassword))
             {
@@ -578,12 +578,12 @@ namespace itexam_v2.Services.Auth
             using (var transaction = _db.Database.BeginTransaction())
             {
                 var user = await _deviceGuard.LockCurrentUserAsync(sessionCheck.Data);
-                if (user == null)
+                if (!AccountProfileRules.CanOwnProfile(user, sessionCheck.Data, role))
                 {
                     return model_Result<bool>.Fail("Phiên đăng nhập không còn hiệu lực.");
                 }
 
-                var ruleResult = StudentProfileRules.ApplyLocalPasswordChange(user, model.CurrentPassword, model.NewPassword, model.ConfirmPassword);
+                var ruleResult = AccountProfileRules.ApplyLocalPasswordChange(user, model.CurrentPassword, model.NewPassword, model.ConfirmPassword);
                 if (!ruleResult.IsSuccess)
                 {
                     return ruleResult;

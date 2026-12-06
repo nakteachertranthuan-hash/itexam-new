@@ -30,7 +30,7 @@ namespace itexam_v2.Controllers
         private readonly ItExamDbContext _db;
         private readonly ISessionHelper _sessionHelper;
         private readonly IAccountOrchestratorService _accountService;
-        private readonly IStudentProfileService _profileService;
+        private readonly IAccountProfileService _profileService;
         private readonly IPasswordResetService _passwordResetService;
         private readonly LoginDeviceGuardService _deviceGuard;
         private readonly IEmailSenderService _emailSender;
@@ -42,7 +42,7 @@ namespace itexam_v2.Controllers
             var providerFactory = new AuthProviderFactory();
             var verificationService = new AuthVerificationService(_db, _sessionHelper);
             _accountService = new AccountOrchestratorService(_db, _sessionHelper, providerFactory, verificationService);
-            _profileService = new StudentProfileService(_db, _sessionHelper, verificationService);
+            _profileService = new AccountProfileService(_db, _sessionHelper, verificationService);
             _emailSender = new GoogleWorkspaceEmailService();
             _passwordResetService = new PasswordResetService(_db, _emailSender);
             _deviceGuard = new LoginDeviceGuardService(_db);
@@ -426,15 +426,21 @@ namespace itexam_v2.Controllers
         /// </summary>
         [HttpGet]
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
-        public new async Task<ActionResult> Profile()
+        public new Task<ActionResult> Profile() => RenderProfileAsync(UserRole.Student);
+
+        [HttpGet]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public Task<ActionResult> TeacherProfile() => RenderProfileAsync(UserRole.Teacher);
+
+        private async Task<ActionResult> RenderProfileAsync(UserRole role)
         {
-            var result = await _profileService.GetProfileAsync();
+            var result = await _profileService.GetProfileAsync(role);
             if (!result.IsSuccess)
             {
                 return RedirectToAction("Login", "Account");
             }
 
-            return View(result.Data);
+            return View("Profile", result.Data);
         }
 
         /// <summary>
@@ -442,13 +448,19 @@ namespace itexam_v2.Controllers
         /// </summary>
         [HttpGet]
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true, RequireCompletedProfile = false)]
-        public async Task<ActionResult> MyAvatar(string v = null)
+        public Task<ActionResult> MyAvatar(string v = null) => ReadAvatarAsync(v, UserRole.Student);
+
+        [HttpGet]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public Task<ActionResult> TeacherAvatar(string v = null) => ReadAvatarAsync(v, UserRole.Teacher);
+
+        private async Task<ActionResult> ReadAvatarAsync(string version, UserRole role)
         {
             Response.Cache.SetCacheability(HttpCacheability.NoCache);
             Response.Cache.SetNoStore();
             Response.AppendHeader("X-Content-Type-Options", "nosniff");
 
-            var result = await _profileService.GetMyAvatarAsync(v);
+            var result = await _profileService.GetMyAvatarAsync(version, role);
             if (!result.IsSuccess || result.Data == null)
             {
                 return HttpNotFound();
@@ -460,7 +472,16 @@ namespace itexam_v2.Controllers
         [HttpPost]
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> UploadAvatar(HttpPostedFileBase avatar)
+        public Task<JsonResult> UploadAvatar(HttpPostedFileBase avatar) =>
+            UploadAvatarAsync(avatar, UserRole.Student, nameof(MyAvatar));
+
+        [HttpPost]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public Task<JsonResult> UploadTeacherAvatar(HttpPostedFileBase avatar) =>
+            UploadAvatarAsync(avatar, UserRole.Teacher, nameof(TeacherAvatar));
+
+        private async Task<JsonResult> UploadAvatarAsync(HttpPostedFileBase avatar, UserRole role, string avatarAction)
         {
             if (avatar == null || avatar.ContentLength <= 0 || avatar.ContentLength > AvatarImageProcessor.MaxAvatarBytes)
             {
@@ -474,13 +495,13 @@ namespace itexam_v2.Controllers
                 content = buffer.ToArray();
             }
 
-            var result = await _profileService.UploadAvatarAsync(content);
+            var result = await _profileService.UploadAvatarAsync(content, role);
             if (!result.IsSuccess)
             {
                 return Json(model_Result<object>.Fail(result.Message));
             }
 
-            string avatarUrl = Url.Action("MyAvatar", "Account", new { v = result.Data });
+            string avatarUrl = Url.Action(avatarAction, "Account", new { v = result.Data });
             return Json(model_Result<object>.Success(new
             {
                 avatarUrl,
@@ -491,16 +512,30 @@ namespace itexam_v2.Controllers
         [HttpPost]
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> RemoveAvatar()
+        public Task<JsonResult> RemoveAvatar() => RemoveAvatarAsync(UserRole.Student);
+
+        [HttpPost]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public Task<JsonResult> RemoveTeacherAvatar() => RemoveAvatarAsync(UserRole.Teacher);
+
+        private async Task<JsonResult> RemoveAvatarAsync(UserRole role)
         {
-            var result = await _profileService.RemoveAvatarAsync();
+            var result = await _profileService.RemoveAvatarAsync(role);
             return Json(result);
         }
 
         [HttpPost]
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> ChangePassword(ChangePasswordViewModel model)
+        public Task<JsonResult> ChangePassword(ChangePasswordViewModel model) => ChangePasswordAsync(model, UserRole.Student);
+
+        [HttpPost]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public Task<JsonResult> ChangeTeacherPassword(ChangePasswordViewModel model) => ChangePasswordAsync(model, UserRole.Teacher);
+
+        private async Task<JsonResult> ChangePasswordAsync(ChangePasswordViewModel model, UserRole role)
         {
             if (!ModelState.IsValid)
             {
@@ -512,14 +547,21 @@ namespace itexam_v2.Controllers
                 return Json(model_Result<bool>.Fail(firstError));
             }
 
-            var result = await _accountService.ChangeLocalPasswordAsync(model);
+            var result = await _accountService.ChangeLocalPasswordAsync(model, role);
             return Json(result);
         }
 
         [HttpPost]
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> SetLocalPassword(SetLocalPasswordViewModel model)
+        public Task<JsonResult> SetLocalPassword(SetLocalPasswordViewModel model) => SetLocalPasswordAsync(model, UserRole.Student);
+
+        [HttpPost]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public Task<JsonResult> SetTeacherLocalPassword(SetLocalPasswordViewModel model) => SetLocalPasswordAsync(model, UserRole.Teacher);
+
+        private async Task<JsonResult> SetLocalPasswordAsync(SetLocalPasswordViewModel model, UserRole role)
         {
             if (!ModelState.IsValid)
             {
@@ -531,7 +573,7 @@ namespace itexam_v2.Controllers
                 return Json(model_Result<bool>.Fail(firstError));
             }
 
-            var result = await _accountService.SetLocalPasswordAsync(model);
+            var result = await _accountService.SetLocalPasswordAsync(model, role);
             return Json(result);
         }
 

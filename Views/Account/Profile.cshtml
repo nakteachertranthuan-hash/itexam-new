@@ -1,10 +1,22 @@
-﻿@model itexam_v2.Models.Auth.StudentProfileViewModel
+﻿@model itexam_v2.Models.Auth.AccountProfileViewModel
 @using System.Configuration
 @{
-    ViewBag.Title = "Hồ sơ của em";
+    string title = Model.IsTeacher ? "Hồ sơ giáo viên" : "Hồ sơ của em";
+    ViewBag.Title = title;
+    if (Model.IsTeacher)
+    {
+        ViewBag.TeacherLinkedGoogleEmail = Model.LinkedGoogleEmail;
+    }
     string googleClientId = ConfigurationManager.AppSettings["GoogleAuth:ClientId"];
+    string dashboard = Model.IsTeacher ? "TeacherDashboard" : "StudentPortal";
+    string avatarAction = Model.IsTeacher ? "TeacherAvatar" : "MyAvatar";
+    string uploadAvatarAction = Model.IsTeacher ? "UploadTeacherAvatar" : "UploadAvatar";
+    string removeAvatarAction = Model.IsTeacher ? "RemoveTeacherAvatar" : "RemoveAvatar";
+    string changePasswordAction = Model.IsTeacher ? "ChangeTeacherPassword" : "ChangePassword";
+    string setPasswordAction = Model.IsTeacher ? "SetTeacherLocalPassword" : "SetLocalPassword";
+    string navRole = Model.IsTeacher ? "teacher" : "student";
     string avatarUrl = Model.HasAvatar
-        ? Url.Action("MyAvatar", "Account", new { v = Model.AvatarVersion })
+        ? Url.Action(avatarAction, "Account", new { v = Model.AvatarVersion })
         : string.Empty;
 }
 
@@ -17,13 +29,13 @@
 
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
             <div>
-                <h3 class="fw-bold mb-1">Hồ sơ của em</h3>
+                <h3 class="fw-bold mb-1">@title</h3>
                 <p class="text-muted small mb-0">
-                    Xem thông tin tài khoản học sinh, thay ảnh đại diện riêng tư và quản lý mật khẩu đăng nhập ITExam.
+                    Xem thông tin tài khoản @(Model.IsTeacher ? "giáo viên" : "học sinh"), thay ảnh đại diện riêng tư và quản lý mật khẩu đăng nhập ITExam.
                 </p>
             </div>
-            <a href="@Url.Action("Index", "StudentPortal")" class="btn btn-outline-secondary btn-sm">
-                <span class="iconify me-1" data-icon="bi:arrow-left"></span>Quay lại Tổng quan
+            <a href="@Url.Action("Index", dashboard)" class="btn btn-outline-secondary btn-sm">
+                <span class="iconify me-1" data-icon="bi:arrow-left"></span>@(Model.IsTeacher ? "Quay lại Bàn làm việc" : "Quay lại Tổng quan")
             </a>
         </div>
 
@@ -46,11 +58,15 @@
 
                         <div class="fw-bold fs-6 mb-1">@Model.FullName</div>
                         <div class="text-muted small mb-3">
-                            @if (!string.IsNullOrWhiteSpace(Model.ClassName))
+                            @if (Model.IsTeacher)
+                            {
+                                <span>Giáo viên</span>
+                            }
+                            else if (!string.IsNullOrWhiteSpace(Model.ClassName))
                             {
                                 <span>Lớp @Model.ClassName</span>
                             }
-                            @if (Model.Grade.HasValue)
+                            @if (!Model.IsTeacher && Model.Grade.HasValue)
                             {
                                 <span> · Khối @((int)Model.Grade.Value)</span>
                             }
@@ -104,7 +120,7 @@
 
                         <div class="row g-3">
                             <div class="col-md-6">
-                                <div class="profile-readonly-label">Họ và tên</div>
+                                <div class="profile-readonly-label">@(Model.IsTeacher ? "Tên hiển thị" : "Họ và tên")</div>
                                 <div class="profile-readonly-value">@Model.FullName</div>
                             </div>
                             <div class="col-md-6">
@@ -116,21 +132,37 @@
                                 <div class="profile-readonly-value">@Model.Email</div>
                             </div>
                             <div class="col-md-6">
-                                <div class="profile-readonly-label">Trường học</div>
+                                <div class="profile-readonly-label">@(Model.IsTeacher ? "Trường phụ trách" : "Trường học")</div>
                                 <div class="profile-readonly-value">@(string.IsNullOrWhiteSpace(Model.SchoolName) ? "Chưa cập nhật" : Model.SchoolName)</div>
                             </div>
-                            <div class="col-md-6">
-                                <div class="profile-readonly-label">Lớp học</div>
-                                <div class="profile-readonly-value">@(string.IsNullOrWhiteSpace(Model.ClassName) ? "Chưa cập nhật" : Model.ClassName)</div>
-                            </div>
-                            <div class="col-md-6">
-                                <div class="profile-readonly-label">Khối</div>
-                                <div class="profile-readonly-value">@(Model.Grade.HasValue ? ("Khối " + (int)Model.Grade.Value) : "Chưa cập nhật")</div>
-                            </div>
+                            @if (Model.IsTeacher)
+                            {
+                                <div class="col-md-6">
+                                    <div class="profile-readonly-label">Lớp phụ trách</div>
+                                    <div class="profile-readonly-value">@(Model.AssignedClasses.Count > 0 ? string.Join(", ", Model.AssignedClasses) : "Chưa được phân công")</div>
+                                </div>
+                                <div class="col-md-6">
+                                    <div class="profile-readonly-label">Môn phụ trách</div>
+                                    <div class="profile-readonly-value">@(Model.AssignedSubjects.Count > 0 ? string.Join(", ", Model.AssignedSubjects) : "Chưa được phân công")</div>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="col-md-6">
+                                    <div class="profile-readonly-label">Lớp học</div>
+                                    <div class="profile-readonly-value">@(string.IsNullOrWhiteSpace(Model.ClassName) ? "Chưa cập nhật" : Model.ClassName)</div>
+                                </div>
+                                <div class="col-md-6">
+                                    <div class="profile-readonly-label">Khối</div>
+                                    <div class="profile-readonly-value">@(Model.Grade.HasValue ? ("Khối " + (int)Model.Grade.Value) : "Chưa cập nhật")</div>
+                                </div>
+                            }
                         </div>
 
                         <div class="text-muted small mt-3">
-                            Thông tin cá nhân và trường/lớp do nhà trường quản lý. Nếu có sai sót, em hãy báo giáo viên để cập nhật.
+                            @(Model.IsTeacher
+                                ? "Tên hiển thị và thông tin phân công do nhà trường quản lý. Nếu có sai sót, thầy/cô hãy liên hệ quản trị viên của trường."
+                                : "Thông tin cá nhân và trường/lớp do nhà trường quản lý. Nếu có sai sót, em hãy báo giáo viên để cập nhật.")
                         </div>
                     </div>
                 </div>
@@ -145,7 +177,7 @@
                                 Nhập mật khẩu ITExam hiện tại và mật khẩu mới (tối thiểu 6 ký tự). Không sử dụng mật khẩu tài khoản Google.
                             </p>
 
-                            <form id="change-password-form" method="post" action="@Url.Action("ChangePassword", "Account")" autocomplete="off">
+                            <form id="change-password-form" method="post" action="@Url.Action(changePasswordAction, "Account")" autocomplete="off">
                                 @Html.AntiForgeryToken()
                                 <div class="row g-3">
                                     <div class="col-12">
@@ -172,10 +204,12 @@
                         {
                             <h5 class="fw-bold mb-1">Thiết lập mật khẩu ITExam</h5>
                             <p class="text-muted small mb-3">
-                                Tài khoản của em được tạo qua Google nên chưa có mật khẩu ITExam. Em có thể đặt mật khẩu nội bộ (tối thiểu 8 ký tự) mà không cần nhập mật khẩu Google.
+                                @(Model.IsTeacher
+                                    ? "Tài khoản chưa có mật khẩu ITExam. Thầy/cô có thể đặt mật khẩu (tối thiểu 6 ký tự) mà không cần nhập mật khẩu Google."
+                                    : "Tài khoản của em được tạo qua Google nên chưa có mật khẩu ITExam. Em có thể đặt mật khẩu nội bộ (tối thiểu 8 ký tự) mà không cần nhập mật khẩu Google.")
                             </p>
 
-                            <form id="set-password-form" method="post" action="@Url.Action("SetLocalPassword", "Account")" autocomplete="off">
+                            <form id="set-password-form" method="post" action="@Url.Action(setPasswordAction, "Account")" autocomplete="off">
                                 @Html.AntiForgeryToken()
                                 <div class="row g-3">
                                     <div class="col-md-6">
@@ -292,8 +326,8 @@
             }
 
             function syncNavbarAvatar(imgSrc, showImage) {
-                var navImg = document.getElementById('nav-student-avatar-img');
-                var navInitials = document.getElementById('nav-student-avatar-initials');
+                var navImg = document.getElementById('nav-@(navRole)-avatar-img');
+                var navInitials = document.getElementById('nav-@(navRole)-avatar-initials');
                 if (!navImg || !navInitials) return;
                 if (showImage && imgSrc) {
                     navImg.src = imgSrc;
@@ -363,7 +397,7 @@
                 btnCancel.disabled = true;
                 btnChoose.disabled = true;
 
-                fetch('@Url.Action("UploadAvatar", "Account")', {
+                fetch('@Url.Action(uploadAvatarAction, "Account")', {
                     method: 'POST',
                     body: formData
                 })
@@ -411,7 +445,7 @@
                     var body = new URLSearchParams();
                     body.append('__RequestVerificationToken', getAntiForgeryToken());
 
-                    fetch('@Url.Action("RemoveAvatar", "Account")', {
+                    fetch('@Url.Action(removeAvatarAction, "Account")', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
                         body: body.toString()
@@ -446,7 +480,7 @@
                     }
 
                     btn.disabled = true;
-                    fetch('@Url.Action("ChangePassword", "Account")', {
+                    fetch(changeForm.action, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
                         body: body.toString()
@@ -478,7 +512,7 @@
                     }
 
                     btn.disabled = true;
-                    fetch('@Url.Action("SetLocalPassword", "Account")', {
+                    fetch(setForm.action, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
                         body: body.toString()

@@ -1,4 +1,5 @@
-﻿using System.ComponentModel.DataAnnotations;
+﻿using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using itexam_v2.Common.Enums;
 
 namespace itexam_v2.Models.Auth
@@ -158,14 +159,17 @@ namespace itexam_v2.Models.Auth
         public string ConfirmPassword { get; set; }
     }
 
-    public class StudentProfileViewModel
+    public class AccountProfileViewModel
     {
+        public bool IsTeacher { get; set; }
         public string FullName { get; set; }
         public string Username { get; set; }
         public string Email { get; set; }
         public string SchoolName { get; set; }
         public string ClassName { get; set; }
         public GradeLevel? Grade { get; set; }
+        public IReadOnlyList<string> AssignedClasses { get; set; }
+        public IReadOnlyList<string> AssignedSubjects { get; set; }
 
         public bool HasLocalPassword { get; set; }
         public bool IsGoogleLinked { get; set; }
