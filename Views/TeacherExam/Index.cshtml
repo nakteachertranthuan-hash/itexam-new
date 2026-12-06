@@ -1372,6 +1372,12 @@
             questionEditorReady.done(onOpen);
         }
 
+        function resetQuestionEditorContent(id, html) {
+            const editor = tinymce.get(id);
+            editor.setContent(html || '');
+            editor.undoManager.reset();
+        }
+
         function applyQuestionDataToEditor(q) {
             $('#q-id').val(q.Id);
             $('#q-school-field').addClass('d-none');
@@ -1379,8 +1385,8 @@
             $('#q-difficulty').val(q.Difficulty);
             $('#q-scoring-rule').val(q.ScoringRule);
             $('#q-type-selector').val(q.QuestionType);
-            tinymce.get('q-content-html').setContent(q.ContentHtml || '');
-            tinymce.get('q-explanation-html').setContent(q.ExplanationHtml || '');
+            resetQuestionEditorContent('q-content-html', q.ContentHtml);
+            resetQuestionEditorContent('q-explanation-html', q.ExplanationHtml);
 
             const optionsObj = parseJsonSafe(q.OptionsJson);
             const keyObj = parseJsonSafe(q.AnswerKeyJson);
@@ -1418,8 +1424,8 @@
             $('#q-id').val('');
             $('#q-school-id').val('');
             $('#q-school-field').removeClass('d-none');
-            tinymce.get('q-content-html').setContent('');
-            tinymce.get('q-explanation-html').setContent('');
+            resetQuestionEditorContent('q-content-html', '');
+            resetQuestionEditorContent('q-explanation-html', '');
 
             const qType = parseInt($('#q-type-selector').val(), 10);
             renderDynamicBuilder(qType, null, null);
