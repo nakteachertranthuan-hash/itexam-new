@@ -1805,11 +1805,11 @@ button { cursor: pointer; border: none; font-family: inherit; }
 }
 
 .ordering-item.is-ordering-drop-before::before {
-    top: -7px;
+    top: 1px;
 }
 
 .ordering-item.is-ordering-drop-after::after {
-    bottom: -7px;
+    bottom: 1px;
 }
 
 @media (hover: hover) {
