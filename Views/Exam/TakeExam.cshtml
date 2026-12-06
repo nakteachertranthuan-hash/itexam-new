@@ -1192,6 +1192,9 @@
                     expirySubmission = {
                         answers: collectFinalAnswers(),
                         at: endAt + Math.floor(Math.random() * (maxDelay + 1)),
+                        retryUntil: endAt + 30000,
+                        retryOnReconnect: false,
+                        retried: false,
                         scheduled: false,
                         timer: null
                     };
@@ -1215,6 +1218,12 @@
             });
             window.addEventListener('online', function () {
                 renderClock(true);
+                if (expirySubmission && expirySubmission.retryOnReconnect && !isSubmitting &&
+                    performance.now() < expirySubmission.retryUntil) {
+                    expirySubmission.retryOnReconnect = false;
+                    expirySubmission.retried = true;
+                    submitExamNow(true);
+                }
             });
         }
 
@@ -1279,7 +1288,10 @@
                 }
             }
 
-            function submitFailed() {
+            function submitFailed(networkFailure) {
+                if (networkFailure && isTimeout && expirySubmission && !expirySubmission.retried) {
+                    expirySubmission.retryOnReconnect = true;
+                }
                 showSubmitError('Lỗi kết nối mạng khi nộp bài. Vui lòng bấm Nộp bài lại.');
             }
 
@@ -1288,9 +1300,12 @@
                     method: 'POST', keepalive: true,
                     headers: { 'X-Requested-With': 'XMLHttpRequest' },
                     body: new URLSearchParams($.param(data))
-                }).then(function (response) { return response.json(); }).then(submitted, submitFailed);
+                }).then(function (response) {
+                    response.json().then(submitted, function () { submitFailed(false); });
+                }, function () { submitFailed(true); });
             } else {
-                $.ajax({ url: url, type: 'POST', dataType: 'json', data: data, success: submitted, error: submitFailed });
+                $.ajax({ url: url, type: 'POST', dataType: 'json', data: data, success: submitted,
+                    error: function (xhr) { submitFailed(xhr.status === 0); } });
             }
         }
 
