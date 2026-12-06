@@ -193,7 +193,7 @@
                                                 class="btn btn-sm btn-outline-warning btn-edit-topic"
                                                 data-id="@item.Id"
                                                 title="Chỉnh sửa bài thực hành">
-                                            <span class="iconify" data-icon="bi:pencil"></span>
+                                            <span class="iconify" data-icon="bi:pencil-square"></span>
                                         </button>
                                         <button type="button"
                                                 class="btn btn-sm btn-outline-danger btn-delete-topic"
@@ -314,15 +314,15 @@
 
                 const $actions = $('<div class="d-flex gap-1 flex-shrink-0"></div>');
                 $actions.append(
-                    $('<button type="button" class="btn btn-sm btn-outline-secondary btn-preview-topic" title="Xem trước đề bài"><span class="iconify" data-icon="bi:eye" aria-hidden="true"></span> Xem</button>')
+                    $('<button type="button" class="btn btn-sm btn-outline-secondary btn-preview-topic" title="Xem trước đề bài"><span class="iconify" data-icon="bi:eye" aria-hidden="true"></span></button>')
                         .attr('data-id', item.Id)
                 );
                 $actions.append(
-                    $('<button type="button" class="btn btn-sm btn-outline-warning text-dark btn-edit-topic" title="Chỉnh sửa"><span class="iconify" data-icon="bi:pencil-square" aria-hidden="true"></span> Sửa</button>')
+                    $('<button type="button" class="btn btn-sm btn-outline-warning btn-edit-topic" title="Chỉnh sửa"><span class="iconify" data-icon="bi:pencil-square" aria-hidden="true"></span></button>')
                         .attr('data-id', item.Id)
                 );
                 $actions.append(
-                    $('<button type="button" class="btn btn-sm btn-outline-danger btn-delete-topic" title="Xóa bài thực hành"><i class="bi bi-trash"></i></button>')
+                    $('<button type="button" class="btn btn-sm btn-outline-danger btn-delete-topic" title="Xóa bài thực hành"><span class="iconify" data-icon="bi:trash" aria-hidden="true"></span></button>')
                         .attr('data-id', item.Id)
                         .attr('data-title', item.Title)
                 );
