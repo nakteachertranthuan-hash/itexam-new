@@ -1331,8 +1331,13 @@
                 const $form = $('#question-editor-form');
                 const script = document.createElement('script');
                 script.src = '@Url.Content("~/Scripts/tinymce/tinymce.min.js")';
+                const pendingEditors = new Set(questionEditorIds);
+                let editorTimeout;
 
                 function showEditorError() {
+                    if (loading.state() !== 'pending') return;
+                    window.clearTimeout(editorTimeout);
+                    loading.reject();
                     $form.addClass('d-none');
                     if (window.tinymce) {
                         questionEditorIds.forEach(function (id) {
@@ -1343,28 +1348,29 @@
                     }
                     script.remove();
                     questionEditorReady = null;
-                    loading.reject();
                     Swal.fire({ icon: 'error', text: 'Không tải được trình soạn thảo. Vui lòng thử lại.' });
                 }
 
-                script.onload = async function () {
-                    try {
-                        $form.removeClass('d-none');
-                        await EditorHelper.init({ selector: '#question-editor-form .tinymce-editor' });
-                        if (!questionEditorIds.every(function (id) {
-                            const editor = tinymce.get(id);
-                            return editor && editor.initialized;
-                        })) {
-                            showEditorError();
-                            return;
-                        }
-                    } catch (_) {
-                        showEditorError();
-                        return;
-                    }
+                function onEditorReady(editor) {
+                    if (loading.state() !== 'pending' || !pendingEditors.delete(editor.id) || pendingEditors.size) return;
+                    window.clearTimeout(editorTimeout);
                     $('#question-editor-start').addClass('d-none');
                     $form.removeAttr('inert');
                     loading.resolve();
+                }
+
+                script.onload = function () {
+                    try {
+                        $form.removeClass('d-none');
+                        editorTimeout = window.setTimeout(showEditorError, 30000);
+                        const initialization = EditorHelper.init({
+                            selector: '#question-editor-form .tinymce-editor',
+                            init_instance_callback: onEditorReady
+                        });
+                        if (initialization) initialization.catch(showEditorError);
+                    } catch (_) {
+                        showEditorError();
+                    }
                 };
                 script.onerror = showEditorError;
                 document.head.appendChild(script);
