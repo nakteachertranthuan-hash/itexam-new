@@ -1782,6 +1782,9 @@ button { cursor: pointer; border: none; font-family: inherit; }
     background-color: #fff;
     cursor: grab;
 }
+    .question-interactive-area .ordering-item:hover {
+        background-color: var(--answer-hover-bg);
+    }
 
 .question-interactive-area .ordering-item.is-ordering-dragging {
     opacity: 0.5;
