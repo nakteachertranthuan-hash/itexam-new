@@ -243,6 +243,19 @@ namespace itexam_v2.Models.Entities
         public virtual Question Question { get; set; }
     }
 
+    public class ExamPracticeCaptureJob
+    {
+        public int ArtifactId { get; set; }
+        public bool CaptureRequested { get; set; }
+        public int Attempts { get; set; }
+        public DateTime? AvailableAtUtc { get; set; }
+        public DateTime? LeaseUntilUtc { get; set; }
+        public Guid? LeaseToken { get; set; }
+        public DateTime? FailedAtUtc { get; set; }
+
+        public virtual ExamPracticeArtifact Artifact { get; set; }
+    }
+
     /// <summary>
     /// Phản ánh lỗi câu hỏi/đáp án từ học sinh (có thể gửi ngay trong lúc đang thi hoặc sau khi nộp bài) để giáo viên xử lý.
     /// </summary>

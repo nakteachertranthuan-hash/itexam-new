@@ -446,7 +446,7 @@ namespace itexam_v2.Services.Exams
             if (model.Id.HasValue && model.Id.Value > 0)
             {
                 ExamWorkflowService workflow = null;
-                IList<int> finalizedAttemptIds = new List<int>();
+                bool queuedCapture = false;
                 using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
                 {
                     entity = await ManagedQuestions(currentUser).FirstOrDefaultAsync(q => q.Id == model.Id.Value && q.IsActive);
@@ -471,7 +471,7 @@ namespace itexam_v2.Services.Exams
                     if (changesOrderingGrading)
                     {
                         workflow = new ExamWorkflowService(_db, _authVerificationService, _questionStrategyFactory, _accessScope, _practiceService);
-                        finalizedAttemptIds = await workflow.FinalizeAbandonedAttemptsAsync(entity.Id, DateTime.Now);
+                        queuedCapture = await workflow.FinalizeAbandonedAttemptsAsync(entity.Id, DateTime.Now);
                     }
 
                     if (changesOrderingGrading &&
@@ -518,8 +518,8 @@ namespace itexam_v2.Services.Exams
                     transaction.Commit();
                 }
 
-                foreach (int attemptId in finalizedAttemptIds)
-                    await workflow.CapturePracticeArtifactsSafeAsync(attemptId);
+                if (queuedCapture)
+                    ExamPracticeCaptureWorker.Wake();
                 return model_Result<int>.Success(entity.Id, "Lưu câu hỏi vào ngân hàng thành công!");
             }
             else

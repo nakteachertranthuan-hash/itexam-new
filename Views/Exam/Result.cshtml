@@ -287,6 +287,10 @@
                                             <div class="alert alert-danger small mb-0">
                                                 Không có bản bài làm đúng giờ được xác minh.
                                                 @artifact.CaptureError
+                                                @if (!artifact.DriveLockedAt.HasValue)
+                                                {
+                                                    <span>Google Drive chưa xác nhận đã khóa quyền sửa tệp.</span>
+                                                }
                                                 @if (artifact.HasPdfSnapshot && string.IsNullOrWhiteSpace(artifact.CaptureError))
                                                 {
                                                     <span>Bản chụp PDF không dùng để chấm điểm.</span>
@@ -303,7 +307,12 @@
                                     }
                                     else if (artifact != null && artifact.HasDriveFile)
                                     {
-                                        <div class="alert alert-warning small mb-0">Bài làm đang được thu từ Google Drive. Tải lại trang sau ít phút.</div>
+                                        <div class="alert alert-warning small mb-0">
+                                            @(artifact.DriveLockedAt.HasValue
+                                                ? "Google Drive đã khóa quyền sửa tệp. Bài làm đang chờ xác minh."
+                                                : "Bài đã nộp. Google Drive chưa xác nhận đã khóa quyền sửa tệp.")
+                                            Tải lại trang sau ít phút.
+                                        </div>
                                     }
                                     else
                                     {
@@ -495,10 +504,11 @@
                     AttemptId: @Model.AttemptId,
                     QuestionId: $btn.data('question-id')
                 }).done(function (res) {
-                    if (res && res.IsSuccess) {
+                    if (res && res.IsSuccess && res.Data === true) {
                         window.location.reload();
                     } else {
                         window.alert((res && res.Message) || 'Chưa xác minh được bài làm.');
+                        if (res && res.IsSuccess) window.location.reload();
                     }
                 }).fail(function () {
                     window.alert('Mất kết nối, chưa xác minh được bài làm.');

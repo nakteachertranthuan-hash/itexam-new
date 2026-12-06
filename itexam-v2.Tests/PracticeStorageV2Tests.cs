@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Threading;
 using System.Threading.Tasks;
 using Google;
 using Google.Apis.Requests;
@@ -395,6 +396,118 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task Outbox_EarlyLockAndCaptureKeepTheOriginalDeadlineAndRejectLateEdit()
+        {
+            var deadline = new DateTime(2026, 12, 6, 10, 0, 0, DateTimeKind.Local);
+            var drive = new FakeDrive { ModifiedUtc = deadline.AddSeconds(2).ToUniversalTime() };
+            var artifact = new ExamPracticeArtifact
+            {
+                AttemptId = 0, AppType = WorkspaceAppType.GoogleDocs, CloudFileId = "doc",
+                PermissionId = StudentPractice.PrivatePermissionPrefix + "student", EditUrl = "editable"
+            };
+            Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, false, false, CancellationToken.None), Is.Null);
+            Assert.That(artifact.DriveLockedAt, Is.Not.Null);
+            Assert.That(artifact.EditUrl, Is.Null);
+            Assert.That(drive.VerificationCalls, Is.Zero);
+
+            artifact.DriveVerificationCutoff = ExamPracticeCaptureOutbox.Cutoff(deadline.AddSeconds(5), deadline);
+            string error = await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, false, CancellationToken.None);
+            Assert.That(error, Is.Not.Null);
+            Assert.That(artifact.DriveVerifiedAtUtc, Is.Null);
+            Assert.That(ExamWorkflowService.ArtifactSummary.Compile()(artifact).BlocksGrading, Is.True);
+            Assert.That(drive.EditabilityChanges.Count, Is.EqualTo(1));
+
+            drive.ModifiedUtc = deadline.AddSeconds(-1).ToUniversalTime();
+            Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, false, CancellationToken.None), Is.Null);
+            Assert.That(ExamWorkflowService.ArtifactSummary.Compile()(artifact).HasVerifiedOriginal, Is.True);
+            Assert.That(drive.EditabilityChanges.Count, Is.EqualTo(1));
+            Assert.That(ExamPracticeCaptureOutbox.Cutoff(deadline.AddMinutes(-5), deadline), Is.EqualTo(deadline.AddMinutes(-5)));
+        }
+
+        [Test]
+        public void Outbox_DoesNotClaimLockedWhenDriveFailsAndRetryBackoffIsBounded()
+        {
+            var drive = new FakeDrive();
+            drive.MissingFiles.Add("missing-doc");
+            var artifact = new ExamPracticeArtifact { CloudFileId = "missing-doc", PermissionId = "student", EditUrl = "editable" };
+            Assert.ThrowsAsync<GoogleApiException>(async () =>
+                await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, false, false, CancellationToken.None));
+            Assert.That(artifact.DriveLockedAt, Is.Null);
+            Assert.That(artifact.EditUrl, Is.EqualTo("editable"));
+            Assert.That(drive.VerificationCalls, Is.Zero);
+            Assert.That(Enumerable.Range(1, ExamPracticeCaptureWorker.MaxAttempts - 1)
+                .Select(attempt => ExamPracticeCaptureWorker.RetryDelay(attempt).TotalSeconds), Is.EqualTo(new[] { 5, 10, 20, 40 }));
+        }
+
+        [Test]
+        public void Outbox_ExhaustedFailuresKeepUnconfirmedLocksDueButStopVerifiedLockCaptureRetries()
+        {
+            var failedAt = DateTime.UtcNow;
+            var artifact = new ExamPracticeArtifact { AppType = WorkspaceAppType.GoogleDocs, CloudFileId = "doc", EditUrl = "editable" };
+            var job = new ExamPracticeCaptureJob();
+            int limit = ExamPracticeCaptureWorker.MaxAttempts;
+
+            Assert.That(ExamPracticeCaptureWorker.ScheduleFailure(job, artifact, limit, failedAt, "lock failed"), Is.True);
+            Assert.That(job.FailedAtUtc, Is.EqualTo(failedAt));
+            Assert.That(job.AvailableAtUtc, Is.EqualTo(failedAt.AddMinutes(5)));
+            Assert.That(artifact.CaptureError, Is.EqualTo("lock failed"));
+            Assert.That(artifact.EditUrl, Is.EqualTo("editable"));
+            Assert.That(ExamWorkflowService.ArtifactSummary.Compile()(artifact).BlocksGrading, Is.True);
+
+            Assert.That(ExamPracticeCaptureWorker.ScheduleFailure(job, artifact, limit + 1, failedAt.AddMinutes(5), "lock failed"), Is.False);
+            Assert.That(job.FailedAtUtc, Is.EqualTo(failedAt));
+            Assert.That(job.AvailableAtUtc, Is.EqualTo(failedAt.AddMinutes(10)));
+
+            artifact.DriveLockedAt = DateTime.Now;
+            var captureJob = new ExamPracticeCaptureJob();
+            Assert.That(ExamPracticeCaptureWorker.ScheduleFailure(captureJob, artifact, limit, failedAt, "verification failed"), Is.True);
+            Assert.That(artifact.CaptureError, Is.EqualTo("verification failed"));
+            Assert.That(captureJob.AvailableAtUtc, Is.Null);
+        }
+
+        [Test]
+        public async Task Outbox_LegacyRecheckRetainsOriginalVerificationGrace()
+        {
+            var submitted = new DateTime(2026, 12, 6, 10, 0, 0, DateTimeKind.Local);
+            var expires = submitted.AddMinutes(5);
+            var artifact = new ExamPracticeArtifact
+            {
+                AppType = WorkspaceAppType.GoogleDocs, CloudFileId = "doc",
+                PermissionId = StudentPractice.PrivatePermissionPrefix + "student",
+                DriveLockedAt = submitted.AddSeconds(2)
+            };
+            var drive = new FakeDrive { ModifiedUtc = submitted.AddSeconds(20).ToUniversalTime() };
+            Assert.That(ExamPracticeCaptureOutbox.CaptureCutoff(artifact, submitted, expires, false), Is.EqualTo(submitted));
+            artifact.DriveVerificationCutoff = ExamPracticeCaptureOutbox.CaptureCutoff(artifact, submitted, expires, true);
+            Assert.That(artifact.DriveVerificationCutoff, Is.EqualTo(submitted.AddSeconds(32)));
+            Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, false, CancellationToken.None), Is.Null);
+
+            artifact.DriveVerificationCutoff = submitted;
+            Assert.That(ExamPracticeCaptureOutbox.CaptureCutoff(artifact, submitted, expires, true), Is.EqualTo(submitted));
+            Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, false, CancellationToken.None), Is.Not.Null);
+        }
+
+        [Test]
+        public async Task Outbox_RecheckKeepsHistoricalPdfAndCaptureTime()
+        {
+            var original = new byte[] { 1, 2, 3 };
+            var captureTime = new DateTime(2026, 12, 6, 10, 0, 0, DateTimeKind.Local);
+            var drive = new FakeDrive { ModifiedUtc = captureTime.AddSeconds(-1).ToUniversalTime() };
+            var artifact = new ExamPracticeArtifact
+            {
+                CloudFileId = "doc", DriveLockedAt = captureTime, DriveVerificationCutoff = captureTime,
+                CapturedAt = captureTime, Content = original, ContentType = "application/pdf"
+            };
+
+            Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, true, CancellationToken.None), Is.Null);
+            Assert.That(drive.VerificationCalls, Is.EqualTo(1));
+            Assert.That(drive.PdfExportCalls, Is.Zero);
+            Assert.That(artifact.Content, Is.EqualTo(original));
+            Assert.That(artifact.ContentType, Is.EqualTo("application/pdf"));
+            Assert.That(artifact.CapturedAt, Is.EqualTo(captureTime));
+        }
+
+        [Test]
         public async Task ExamSubmission_ContinuesLockingOtherFilesWhenOneIsMissing()
         {
             var storage = new FakeDrive();
@@ -597,6 +710,7 @@ namespace itexam_v2.Tests
             public readonly HashSet<string> MissingFiles = new HashSet<string>();
             public DateTime? ModifiedUtc { get; set; }
             public int VerificationCalls { get; private set; }
+            public int PdfExportCalls { get; private set; }
 
             public Task<string> CreatePracticeFolderAsync(string parentFolderId, string name)
             {
@@ -647,7 +761,11 @@ namespace itexam_v2.Tests
                 => throw new NotSupportedException();
             public Task RevokePracticeViewerAsync(string cloudFileId, string drivePermissionId)
                 => throw new NotSupportedException();
-            public Task<System.IO.Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage) => throw new NotSupportedException();
+            public Task<System.IO.Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage)
+            {
+                PdfExportCalls++;
+                throw new NotSupportedException();
+            }
             public Task<PracticeFileVerification> VerifyPracticeFileAsync(string cloudFileId, DateTime cutoffLocal)
             {
                 VerificationCalls++;

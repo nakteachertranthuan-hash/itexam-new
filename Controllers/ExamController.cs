@@ -340,15 +340,6 @@ namespace itexam_v2.Controllers
                 return Redirect(safeBackUrl);
             }
 
-            if (currentUser != null && !currentUser.IsStudent && !result.Data.ReceiptOnly && !result.Data.VoidedAtUtc.HasValue &&
-                result.Data.QuestionReviews.Exists(q => q.Artifact != null && q.Artifact.HasDriveFile && !q.Artifact.CapturedAt.HasValue))
-            {
-                await _practiceService.CaptureAttemptArtifactsAsync(id);
-                result = await _examService.GetAttemptResultAsync(id, currentUser);
-                if (!result.IsSuccess)
-                    return Redirect(safeBackUrl);
-            }
-
             ViewBag.BackUrl = safeBackUrl;
             ViewBag.BackButtonText = !string.IsNullOrWhiteSpace(returnUrl) && Url.IsLocalUrl(returnUrl)
                 ? "Quay lại"

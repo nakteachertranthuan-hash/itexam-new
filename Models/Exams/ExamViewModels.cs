@@ -229,13 +229,14 @@ namespace itexam_v2.Models.Exams
         public bool HasContent { get; set; }
         public string ContentType { get; set; }
         public DateTime? CapturedAt { get; set; }
+        public DateTime? DriveLockedAt { get; set; }
         public DateTime? DriveVerifiedAtUtc { get; set; }
         public string CaptureError { get; set; }
 
         public bool HasPdfSnapshot => AppType != WorkspaceAppType.DrawIO && HasContent;
         public bool HasArchivedPdfPreview => HasPdfSnapshot && ContentType == "application/pdf" &&
             CapturedAt.HasValue && CaptureError == null;
-        public bool HasVerifiedOriginal => HasPrivateDriveFile && DriveVerifiedAtUtc.HasValue &&
+        public bool HasVerifiedOriginal => HasPrivateDriveFile && DriveLockedAt.HasValue && DriveVerifiedAtUtc.HasValue &&
             string.IsNullOrWhiteSpace(CaptureError);
 
         public string OriginalViewUrl
