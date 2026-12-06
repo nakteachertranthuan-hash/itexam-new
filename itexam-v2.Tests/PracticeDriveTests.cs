@@ -596,6 +596,17 @@ namespace itexam_v2.Tests
             }
         }
 
+        [TestCase(PracticeStatus.InProgress, WorkspaceAccessMode.AnyoneCanEdit, false)]
+        [TestCase(PracticeStatus.InProgress, WorkspaceAccessMode.AnyoneViewOnly, false)]
+        [TestCase(PracticeStatus.Submitted, WorkspaceAccessMode.AnyoneViewOnly, true)]
+        [TestCase(PracticeStatus.Graded, WorkspaceAccessMode.AnyoneViewOnly, true)]
+        public void TeacherReviewPdfKeepsLegacyExportForOpenAndPausedWork(
+            PracticeStatus status, WorkspaceAccessMode mode, bool requiresOriginalAccess)
+        {
+            var practice = new StudentPractice { PermissionId = "u:link:", Status = status, AccessMode = mode };
+            Assert.That(PracticeController.ReviewPdfRequiresOriginalAccess(practice), Is.EqualTo(requiresOriginalAccess));
+        }
+
         [TestCase(WorkspaceAppType.GoogleDocs, false, "application/zip")]
         [TestCase(WorkspaceAppType.GoogleSheets, false, "application/zip")]
         [TestCase(WorkspaceAppType.GoogleSlides, false, "application/pdf")]

@@ -3,6 +3,7 @@ using itexam_v2.Common.Models;
 using itexam_v2.Data;
 using itexam_v2.Filters;
 using itexam_v2.Helpers.Session;
+using itexam_v2.Models.Entities;
 using itexam_v2.Models.Practices;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
@@ -189,7 +190,7 @@ namespace itexam_v2.Controllers
                     return HttpNotFound();
                 }
 
-                if (review.Data.UsesPrivateStorage)
+                if (ReviewPdfRequiresOriginalAccess(review.Data))
                 {
                     return await OriginalFileContent(id, pdf: true);
                 }
@@ -208,6 +209,9 @@ namespace itexam_v2.Controllers
                 return new HttpStatusCodeResult(502, "Unable to preview this practice file.");
             }
         }
+
+        internal static bool ReviewPdfRequiresOriginalAccess(StudentPractice practice) =>
+            practice.UsesPrivateStorage && practice.Status != PracticeStatus.InProgress;
 
         [HttpGet]
         [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
