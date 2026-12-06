@@ -21,12 +21,19 @@ namespace itexam_v2.Services.Practices
         public DateTime ExpiresAtUtc { get; set; }
     }
 
+    public sealed class OriginalPracticeAccess
+    {
+        public StudentPractice Practice { get; set; }
+        public bool HasGoogleLink { get; set; }
+    }
+
     public interface IPracticeGradingGrantService
     {
         Task<model_Result<PracticeGradingAccessResult>> GrantExamArtifactAccessAsync(
             int attemptId, int questionId, UserSessionModel currentUser);
         Task<model_Result<PracticeGradingAccessResult>> GrantStudentPracticeAccessAsync(
             int practiceId, UserSessionModel currentUser);
+        Task<model_Result<OriginalPracticeAccess>> GetOriginalPracticeAsync(int practiceId, UserSessionModel currentUser);
         Task RevokeForTeacherAsync(int teacherUserId, string reason);
         Task RevokeForStudentAsync(int studentId, string reason);
         Task RevokeForStudentsAsync(IEnumerable<int> studentIds, string reason);
@@ -37,7 +44,7 @@ namespace itexam_v2.Services.Practices
 
     /// <summary>
     /// Cấp và thu hồi quyền chỉ xem (reader) tạm thời cho đúng giáo viên chấm bài trên tệp Google Drive gốc đã khóa.
-    /// Chỉ cấp khi giáo viên đang hoạt động, đúng phạm vi trường/lớp/môn, đã đăng nhập tài khoản Google đã xác minh,
+    /// Chỉ cấp khi giáo viên đang hoạt động, đúng phạm vi trường/lớp/môn, đã liên kết tài khoản Google,
     /// và bài làm đã nộp, đã khóa quyền sửa, đúng giờ.
     /// </summary>
     public class PracticeGradingGrantService : IPracticeGradingGrantService
@@ -276,6 +283,24 @@ namespace itexam_v2.Services.Practices
                 AppType = practice.AppType,
                 ExpiresAtUtc = expiresAtUtc
             });
+        }
+
+        public async Task<model_Result<OriginalPracticeAccess>> GetOriginalPracticeAsync(int practiceId, UserSessionModel currentUser)
+        {
+            var teacher = await VerifyActiveTeacherGoogleAsync(currentUser, requireGoogleLink: false);
+            if (!teacher.IsSuccess)
+            {
+                return model_Result<OriginalPracticeAccess>.Fail(teacher.Message);
+            }
+
+            var practice = await FindAuthorizedStudentPracticeAsync(practiceId, teacher.Data);
+            return practice.IsSuccess
+                ? model_Result<OriginalPracticeAccess>.Success(new OriginalPracticeAccess
+                {
+                    Practice = practice.Data,
+                    HasGoogleLink = teacher.Data.GoogleLink != null
+                })
+                : model_Result<OriginalPracticeAccess>.Fail(practice.Message);
         }
 
         public async Task RevokeForTeacherAsync(int teacherUserId, string reason)
@@ -556,7 +581,8 @@ namespace itexam_v2.Services.Practices
             public UserSessionModel Session { get; set; }
         }
 
-        private async Task<model_Result<VerifiedTeacherContext>> VerifyActiveTeacherGoogleAsync(UserSessionModel currentUser)
+        private async Task<model_Result<VerifiedTeacherContext>> VerifyActiveTeacherGoogleAsync(
+            UserSessionModel currentUser, bool requireGoogleLink = true)
         {
             if (!ExamWorkflowService.CanGradePractice(currentUser))
             {
@@ -571,13 +597,16 @@ namespace itexam_v2.Services.Practices
             if (dbUser == null || !dbUser.IsActive || dbUser.Role != UserRole.Teacher ||
                 !dbUser.SchoolId.HasValue || dbUser.SchoolId != currentUser.SchoolId)
             {
-                await RevokeForTeacherAsync(currentUser.UserId, "teacher_unauthorized");
+                if (requireGoogleLink)
+                {
+                    await RevokeForTeacherAsync(currentUser.UserId, "teacher_unauthorized");
+                }
                 return model_Result<VerifiedTeacherContext>.Fail(
                     "Tài khoản giáo viên đã thay đổi phân quyền hoặc không còn hoạt động.");
             }
 
             var googleLink = await FindTeacherGoogleLinkAsync(_db.UserLogins.AsNoTracking(), currentUser);
-            if (googleLink == null)
+            if (requireGoogleLink && googleLink == null)
             {
                 return model_Result<VerifiedTeacherContext>.Fail(GoogleLinkRequiredMessage);
             }

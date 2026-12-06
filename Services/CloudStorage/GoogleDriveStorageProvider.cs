@@ -325,6 +325,20 @@ namespace itexam_v2.Services.CloudStorage
             return ExportFileAsync(drive, cloudFileId, "application/pdf", CancellationToken.None);
         }
 
+        internal async Task<Stream> ExportLockedPracticeAsync(string cloudFileId, string studentPermissionId, string mimeType)
+        {
+            var drive = _getPracticeDrive();
+            var get = drive.Files.Get(cloudFileId);
+            get.Fields = PracticeVerificationFields;
+            if (!IsPrivatePracticeFile(await get.ExecuteAsync()))
+            {
+                throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp thực hành.");
+            }
+
+            await GetLockedPracticePermissionsAsync(drive, cloudFileId, studentPermissionId);
+            return await ExportFileAsync(drive, cloudFileId, mimeType, CancellationToken.None);
+        }
+
         private const string PracticeVerificationFields = "id,ownedByMe,writersCanShare,driveId,modifiedTime,owners(emailAddress)";
 
         public async Task<PracticeFileVerification> VerifyPracticeFileAsync(string cloudFileId, DateTime cutoffLocal)
@@ -876,29 +890,7 @@ namespace itexam_v2.Services.CloudStorage
                 }
             }
 
-            bool linkAccess = UsesLinkPermission(studentPermissionId);
-            var studentId = NamedStudentPermissionId(studentPermissionId);
-            var permissions = await ListPracticePermissionsAsync(drive, cloudFileId);
-            var owners = permissions.Where(p => p.Role == "owner").ToList();
-            var grants = permissions.Where(p => p.Role != "owner").ToList();
-            var studentGrant = grants.FirstOrDefault(p => p.Id == studentId && p.Type == "user");
-            if (!IsOwnerOnly(owners) || (!linkAccess && studentGrant == null))
-            {
-                throw new InvalidOperationException("Quyền truy cập tệp thực hành không khớp với tài khoản Google của học sinh.");
-            }
-
-            if (linkAccess ? studentGrant != null : studentGrant.Role != "reader")
-            {
-                throw new InvalidOperationException("Tệp thực hành chưa được khóa quyền chỉnh sửa của học sinh.");
-            }
-
-            bool allOtherGrantsAreUserReaders = grants
-                .Where(p => p.Id != studentId)
-                .All(p => p.Type == "user" && string.Equals(p.Role, "reader", StringComparison.OrdinalIgnoreCase));
-            if (!allOtherGrantsAreUserReaders)
-            {
-                throw new InvalidOperationException("Tệp thực hành có quyền chia sẻ không hợp lệ ngoài phạm vi chấm bài.");
-            }
+            var (grants, studentGrant) = await GetLockedPracticePermissionsAsync(drive, cloudFileId, studentPermissionId);
 
             if (string.Equals(studentGrant?.EmailAddress, trimmedTeacherEmail, StringComparison.OrdinalIgnoreCase))
             {
@@ -910,7 +902,7 @@ namespace itexam_v2.Services.CloudStorage
                 : (DateTimeOffset?)null;
 
             var existingTeacherGrant = grants.FirstOrDefault(p =>
-                p.Id != studentId &&
+                p != studentGrant &&
                 p.Type == "user" &&
                 string.Equals(p.Role, "reader", StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(p.EmailAddress, trimmedTeacherEmail, StringComparison.OrdinalIgnoreCase));
@@ -946,6 +938,34 @@ namespace itexam_v2.Services.CloudStorage
             }
 
             return created.Id;
+        }
+
+        private static async Task<(List<Permission> Grants, Permission StudentGrant)> GetLockedPracticePermissionsAsync(
+            DriveService drive, string cloudFileId, string studentPermissionId)
+        {
+            bool linkAccess = UsesLinkPermission(studentPermissionId);
+            var studentId = NamedStudentPermissionId(studentPermissionId);
+            var permissions = await ListPracticePermissionsAsync(drive, cloudFileId);
+            var owners = permissions.Where(p => p.Role == "owner").ToList();
+            var grants = permissions.Where(p => p.Role != "owner").ToList();
+            var studentGrant = grants.FirstOrDefault(p => p.Id == studentId && p.Type == "user");
+            if (!IsOwnerOnly(owners) || (!linkAccess && studentGrant == null))
+            {
+                throw new InvalidOperationException("Quyền truy cập tệp thực hành không khớp với tài khoản Google của học sinh.");
+            }
+
+            if (linkAccess ? studentGrant != null : studentGrant.Role != "reader")
+            {
+                throw new InvalidOperationException("Tệp thực hành chưa được khóa quyền chỉnh sửa của học sinh.");
+            }
+
+            if (grants.Any(p => p != studentGrant &&
+                (p.Type != "user" || !string.Equals(p.Role, "reader", StringComparison.OrdinalIgnoreCase))))
+            {
+                throw new InvalidOperationException("Tệp thực hành có quyền chia sẻ không hợp lệ ngoài phạm vi chấm bài.");
+            }
+
+            return (grants, studentGrant);
         }
 
         public async Task RevokePracticeViewerAsync(string cloudFileId, string drivePermissionId)
