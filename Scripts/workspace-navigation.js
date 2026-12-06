@@ -7,15 +7,42 @@
     const close = document.getElementById('workspace-drawer-close');
     const backdrop = document.getElementById('workspace-backdrop');
     const focusToggle = document.getElementById('workspace-focus-toggle');
+    const submenu = document.getElementById('workspace-dashboard-submenu');
+    const submenuToggle = document.getElementById('workspace-dashboard-submenu-toggle');
+    const submenuGroup = submenu && submenu.parentElement;
     const mobile = window.matchMedia('(max-width: 991.98px)');
     const storageKey = 'itexam.workspace.sidebarCollapsed';
     let collapsed = window.matchMedia('(max-width: 1199.98px)').matches;
     let drawerOpen = false;
     let focused = false;
+    let submenuPinned = false;
     try {
         const saved = localStorage.getItem(storageKey);
         if (saved !== null) collapsed = saved === 'true';
     } catch (error) { /* Navigation must also work with storage disabled. */ }
+
+    function isSubmenuMode() {
+        return submenu && collapsed && !mobile.matches && !focused;
+    }
+
+    function closeSubmenu(restoreFocus) {
+        if (!submenu) return;
+        const hadFocus = submenu.contains(document.activeElement);
+        submenuGroup.classList.remove('is-submenu-open');
+        submenuToggle.setAttribute('aria-expanded', 'false');
+        submenuPinned = false;
+        if ((restoreFocus || hadFocus) && isSubmenuMode()) submenuToggle.focus();
+    }
+
+    function openSubmenu(pin, focusFirst) {
+        if (!isSubmenuMode()) return;
+        submenuPinned = submenuPinned || pin;
+        submenuGroup.classList.add('is-submenu-open');
+        submenuToggle.setAttribute('aria-expanded', 'true');
+        const top = Math.min(submenuToggle.getBoundingClientRect().top, window.innerHeight - submenu.offsetHeight - 8);
+        submenu.style.top = Math.max(8, top) + 'px';
+        if (focusFirst) submenu.querySelector('a').focus();
+    }
 
     function render() {
         const sidebarHidden = mobile.matches ? !drawerOpen : focused;
@@ -46,6 +73,10 @@
         focusToggle.setAttribute('aria-pressed', String(focused));
         focusToggle.setAttribute('aria-label', focused ? 'Thoát chế độ tập trung' : 'Chế độ tập trung');
         focusToggle.title = focusToggle.getAttribute('aria-label');
+        closeSubmenu();
+        if (submenuToggle && document.activeElement === submenuToggle && !isSubmenuMode() && !sidebarHidden) {
+            submenuGroup.querySelector('a.workspace-link').focus();
+        }
     }
 
     function setDrawer(open, restoreFocus) {
@@ -80,7 +111,10 @@
     });
 
     document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && drawerOpen) {
+        if (event.key === 'Escape' && submenu && submenuGroup.classList.contains('is-submenu-open')) {
+            event.preventDefault();
+            closeSubmenu(true);
+        } else if (event.key === 'Escape' && drawerOpen) {
             event.preventDefault();
             setDrawer(false, true);
         } else if (event.key === 'Escape' && focused && !event.defaultPrevented) {
@@ -112,6 +146,36 @@
     if (mobile.addEventListener) mobile.addEventListener('change', resetForViewport);
     else mobile.addListener(resetForViewport);
     window.addEventListener('pageshow', resetForViewport);
+
+    if (submenu) {
+        submenuToggle.addEventListener('click', function (event) {
+            if (submenuPinned) closeSubmenu(true);
+            else openSubmenu(true, event.detail === 0);
+        });
+        submenuToggle.addEventListener('keydown', function (event) {
+            if (event.key === 'ArrowDown' && isSubmenuMode()) {
+                event.preventDefault();
+                openSubmenu(true, true);
+            }
+        });
+        submenuGroup.addEventListener('pointerenter', function (event) {
+            if (event.pointerType === 'mouse') openSubmenu(false, false);
+        });
+        submenuGroup.addEventListener('pointerleave', function () {
+            if (!submenuPinned && !submenuGroup.contains(document.activeElement)) closeSubmenu();
+        });
+        submenuGroup.addEventListener('focusout', function (event) {
+            if (!submenuGroup.contains(event.relatedTarget)) closeSubmenu();
+        });
+        submenu.querySelectorAll('a').forEach(function (link) {
+            link.addEventListener('click', function () { closeSubmenu(); });
+        });
+        document.addEventListener('pointerdown', function (event) {
+            if (!submenuGroup.contains(event.target)) closeSubmenu();
+        });
+        sidebar.querySelector('.workspace-menu').addEventListener('scroll', function () { closeSubmenu(); });
+        window.addEventListener('resize', function () { closeSubmenu(); });
+    }
 
     function updateDashboardLink() {
         const links = sidebar.querySelectorAll('[data-dashboard-tab]');

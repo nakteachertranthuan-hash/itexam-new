@@ -20,7 +20,17 @@
         const loaded = new Promise(resolve => frame.onload = resolve);
         frame.srcdoc = `<!doctype html><html><head><base href="${base}"><link rel="stylesheet" href="Content/requiredCSS/bootstrap.css"><link rel="stylesheet" href="Content/Site.css"></head>
           <body class="workspace-shell">
-          <aside id="workspace-sidebar" class="workspace-sidebar"><a id="brand" href="#home">Home</a><button id="workspace-drawer-close" class="workspace-drawer-close">Close</button><nav><a id="first-link" href="#first">First</a><button id="last-link">Last</button></nav></aside>
+          <aside id="workspace-sidebar" class="workspace-sidebar"><a id="brand" href="#home">Home</a><button id="workspace-drawer-close" class="workspace-drawer-close">Close</button><nav class="workspace-menu"><a id="first-link" href="#first">First</a>
+            <div id="dashboard-group" class="workspace-menu-group">
+              <a id="dashboard-home" class="workspace-link" href="#dashboard"><span class="workspace-label">Dashboard</span></a>
+              <button id="workspace-dashboard-submenu-toggle" class="workspace-link workspace-submenu-toggle" aria-label="Dashboard" aria-controls="workspace-dashboard-submenu" aria-expanded="false">Icon</button>
+              <div id="workspace-dashboard-submenu" class="workspace-submenu" role="group" aria-label="Teacher dashboard">
+                <span class="workspace-submenu-title" aria-hidden="true">Dashboard</span>
+                <a id="exams" href="#exams" data-dashboard-tab="exams">Exams</a>
+                <a id="practices" href="#practices" data-dashboard-tab="practices">Practices</a>
+                <a id="student-accounts" href="#student-accounts" data-dashboard-tab="student-accounts">Student accounts</a>
+              </div>
+            </div><button id="last-link">Last</button></nav></aside>
           <button id="workspace-backdrop" class="workspace-backdrop" hidden>Backdrop</button>
           <header class="workspace-topbar"><button id="workspace-menu-toggle">Menu</button><div class="workspace-topbar-actions"><button id="workspace-focus-toggle">Focus</button></div></header>
           <main id="workspace-main" class="workspace-main"><button id="content-button">Content</button></main>
@@ -31,7 +41,9 @@
         await loaded; await wait();
         const win = frame.contentWindow, doc = win.document;
         return { frame, win, doc, get: id => doc.getElementById(id), click: id => doc.getElementById(id).click(),
-            key: (value, shift) => doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: value, shiftKey: !!shift, bubbles: true, cancelable: true })) };
+            key: (value, shift) => (doc.activeElement || doc).dispatchEvent(new win.KeyboardEvent('keydown', { key: value, shiftKey: !!shift, bubbles: true, cancelable: true })),
+            pointer: (id, type, pointerType) => doc.getElementById(id).dispatchEvent(new win.PointerEvent(type, { pointerType: pointerType || 'mouse', bubbles: type === 'pointerdown' })),
+            visible: id => doc.getElementById(id).getClientRects().length > 0 };
     }
     async function check(name, run) {
         try { await run(); results.push({ name, passed: true }); }
@@ -62,6 +74,61 @@
             assert(f.doc.activeElement === f.get('workspace-focus-toggle'), 'Focus returns to focus-mode button');
             assert(localStorage.getItem(key) === 'false', 'Focus mode does not change collapse preference');
         });
+        await check('Collapsed sidebar: hover exposes all three links without widening the rail or moving content', async () => {
+            const f = await fixture(1440, 'true');
+            assert(f.visible('workspace-dashboard-submenu-toggle') && !f.visible('dashboard-home'), 'Icon is a disclosure button only when collapsed');
+            assert(!f.visible('practices'), 'Closed submenu cannot receive focus');
+            f.pointer('dashboard-group', 'pointerenter');
+            assert(['exams', 'practices', 'student-accounts'].every(f.visible), 'All three child links are visible');
+            assert(f.get('workspace-dashboard-submenu-toggle').getAttribute('aria-expanded') === 'true', 'Open state announced');
+            const rail = f.get('workspace-sidebar').getBoundingClientRect();
+            const panel = f.get('workspace-dashboard-submenu').getBoundingClientRect();
+            assert(rail.width === 64 && panel.left === rail.right, 'Flyout is to the right of the 64px rail');
+            assert(parseFloat(f.win.getComputedStyle(f.doc.body).paddingLeft) === 64, 'Content keeps its reclaimed width');
+            f.pointer('dashboard-group', 'pointerleave');
+            assert(!f.visible('practices'), 'Leaving the group dismisses an unpinned hover flyout');
+        });
+        await check('Collapsed sidebar: click/touch pins the flyout and outside click or Escape dismisses it', async () => {
+            const f = await fixture(1440, 'true');
+            f.pointer('dashboard-group', 'pointerenter', 'touch');
+            assert(!f.visible('exams'), 'Touch does not accidentally open then immediately close via hover');
+            f.click('workspace-dashboard-submenu-toggle');
+            f.pointer('dashboard-group', 'pointerleave');
+            assert(f.visible('exams'), 'Click stays open when pointer leaves');
+            f.key('Escape');
+            assert(!f.visible('exams') && f.doc.activeElement === f.get('workspace-dashboard-submenu-toggle'), 'Escape closes and restores focus');
+            f.click('workspace-dashboard-submenu-toggle');
+            f.pointer('content-button', 'pointerdown');
+            assert(!f.visible('exams'), 'Outside pointer interaction closes the flyout');
+            f.click('workspace-dashboard-submenu-toggle'); f.click('workspace-dashboard-submenu-toggle');
+            assert(!f.visible('exams'), 'Clicking the pinned trigger again closes it');
+        });
+        await check('Collapsed sidebar: keyboard enters the links, tabbing away and selecting a link close the flyout', async () => {
+            const f = await fixture(1440, 'true');
+            f.get('workspace-dashboard-submenu-toggle').focus(); f.key('ArrowDown');
+            assert(f.doc.activeElement === f.get('exams'), 'ArrowDown opens and focuses the first child');
+            f.get('practices').focus();
+            assert(f.visible('student-accounts'), 'Focus can move among the links');
+            f.get('content-button').focus();
+            assert(!f.visible('exams') && f.doc.activeElement === f.get('content-button'), 'Moving focus away closes without stealing focus');
+            f.click('workspace-dashboard-submenu-toggle');
+            f.get('practices').addEventListener('click', event => event.preventDefault());
+            f.get('practices').focus(); f.click('practices');
+            assert(!f.visible('exams') && f.doc.activeElement === f.get('workspace-dashboard-submenu-toggle'), 'Selecting a child closes and leaves focus on a visible control');
+        });
+        await check('Collapsed sidebar: short viewports constrain the flyout, expansion and focus mode clear it', async () => {
+            const f = await fixture(1440, 'true');
+            f.frame.style.height = '130px';
+            await new Promise(resolve => setTimeout(resolve, 100)); await wait();
+            f.click('workspace-dashboard-submenu-toggle');
+            const panel = f.get('workspace-dashboard-submenu').getBoundingClientRect();
+            assert(panel.top >= 8 && panel.bottom <= f.win.innerHeight - 7, 'Flyout fits the viewport and can scroll internally');
+            f.click('workspace-menu-toggle');
+            assert(f.visible('dashboard-home') && !f.visible('workspace-dashboard-submenu-toggle') && f.visible('practices'), 'Expanded navigation uses the original link and inline children');
+            assert(f.get('workspace-dashboard-submenu-toggle').getAttribute('aria-expanded') === 'false', 'Expanded sidebar clears flyout state');
+            f.click('workspace-menu-toggle'); f.click('workspace-dashboard-submenu-toggle'); f.click('workspace-focus-toggle');
+            assert(!f.visible('practices') && f.get('workspace-sidebar').inert, 'Focus mode cannot leave a floating submenu');
+        });
         await check('Mobile: drawer opens without shifting content and closes with Escape/backdrop/link', async () => {
             const f = await fixture(375, 'true');
             assert(parseFloat(f.win.getComputedStyle(f.doc.body).paddingLeft) === 0, 'Mobile content starts at viewport edge');
@@ -71,6 +138,8 @@
             assert(f.get('workspace-sidebar').getBoundingClientRect().width === 224, 'Mobile drawer keeps full labels');
             assert(f.get('workspace-main').inert, 'Page behind modal is inert');
             assert(f.doc.activeElement === f.get('workspace-drawer-close'), 'Drawer receives focus');
+            assert(f.visible('dashboard-home') && !f.visible('workspace-dashboard-submenu-toggle'), 'Mobile keeps the original dashboard link');
+            assert(['exams', 'practices', 'student-accounts'].every(f.visible), 'Mobile shows all three inline child links even with a collapsed desktop preference');
             f.key('Escape'); await wait();
             assert(f.get('workspace-backdrop').hidden && !f.get('workspace-main').inert, 'Escape restores page');
             assert(f.doc.activeElement === f.get('workspace-menu-toggle'), 'Escape restores trigger focus');
