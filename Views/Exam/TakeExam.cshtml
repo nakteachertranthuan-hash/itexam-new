@@ -649,6 +649,7 @@
                 savedOrder.every(function (id) { return byId[id]; });
             let order = restored ? savedOrder.slice() : items.map(function (item) { return item.id; });
             let dragIndex = null;
+            let dropTarget = null;
 
             const $hint = $('<div class="small text-muted mb-2"></div>')
                 .text('Dùng nút lên/xuống (hoặc kéo thả) để sắp xếp các bước theo đúng thứ tự.');
@@ -671,10 +672,24 @@
                 $list.children().eq(to).find(from > to ? '.btn-order-up' : '.btn-order-down').filter(':enabled').trigger('focus');
             }
 
+            function clearDropTarget() {
+                if (dropTarget) {
+                    dropTarget.classList.remove('is-ordering-drop-before', 'is-ordering-drop-after');
+                    dropTarget = null;
+                }
+            }
+
+            function endDrag() {
+                clearDropTarget();
+                $list.children('.is-ordering-dragging').removeClass('is-ordering-dragging');
+                dragIndex = null;
+            }
+
             function draw() {
+                endDrag();
                 $list.empty();
                 order.forEach(function (id, index) {
-                    const $li = $('<li class="d-flex align-items-center gap-2 p-2 border rounded mb-2 bg-white ordering-item" draggable="true"></li>');
+                    const $li = $('<li class="d-flex align-items-center gap-2 p-2 border rounded mb-2 ordering-item" draggable="true"></li>');
                     $li.append($('<span class="badge bg-secondary"></span>').text(index + 1));
                     $li.append($('<span class="flex-grow-1"></span>').text(byId[id].content));
                     $li.append($('<button type="button" class="btn btn-sm btn-outline-secondary btn-order-up"><span class="iconify" data-icon="bi:caret-up-fill" aria-hidden="true"></span></button>')
@@ -687,14 +702,25 @@
                         dragIndex = index;
                         e.originalEvent.dataTransfer.effectAllowed = 'move';
                         e.originalEvent.dataTransfer.setData('text/plain', id);
+                        $li.addClass('is-ordering-dragging');
                     }).on('dragover', function (e) {
-                        if (dragIndex !== null) e.preventDefault();
+                        if (dragIndex === null || dragIndex === index) return;
+                        e.preventDefault();
+                        e.originalEvent.dataTransfer.dropEffect = 'move';
+                        if (dropTarget !== this) {
+                            clearDropTarget();
+                            dropTarget = this;
+                            $li.addClass(dragIndex > index ? 'is-ordering-drop-before' : 'is-ordering-drop-after');
+                        }
+                    }).on('dragleave', function (e) {
+                        if (dropTarget === this && !this.contains(e.relatedTarget)) clearDropTarget();
                     }).on('drop', function (e) {
+                        if (dragIndex === null) return;
                         e.preventDefault();
                         const from = dragIndex;
-                        dragIndex = null;
-                        if (from !== null) move(from, index);
-                    }).on('dragend', function () { dragIndex = null; });
+                        endDrag();
+                        move(from, index);
+                    }).on('dragend', endDrag);
                     $list.append($li);
                 });
             }
