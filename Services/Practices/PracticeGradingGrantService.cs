@@ -513,13 +513,15 @@ namespace itexam_v2.Services.Practices
 
             if (practice.Student == null || practice.Student.Role != UserRole.Student ||
                 practice.Student.SchoolId != teacher.SchoolId ||
+                practice.Topic.SchoolId != teacher.SchoolId ||
                 practice.Topic.SubjectId != teacher.SubjectId)
             {
                 return model_Result<StudentPractice>.Fail(
                     "Bạn không có quyền xem hoặc chấm bài thực hành ngoài trường hoặc môn phụ trách.");
             }
 
-            bool canAccessClass = await CanTeacherAccessPracticeClassAsync(teacher.Session, practice);
+            bool canAccessClass = await AccessScopeService.CanAccessPracticeClassAsync(
+                _accessScope, teacher.Session, practice, includeArchivedClasses: true);
             if (!canAccessClass)
             {
                 return model_Result<StudentPractice>.Fail(
@@ -552,23 +554,6 @@ namespace itexam_v2.Services.Practices
             _db.PracticeGradingGrants.Add(candidate);
             await _db.SaveChangesAsync();
             return candidate;
-        }
-
-        private async Task<bool> CanTeacherAccessPracticeClassAsync(UserSessionModel teacherSession, StudentPractice practice)
-        {
-            var classIds = await _accessScope.GetAccessibleClassIdsAsync(teacherSession, includeArchivedClasses: true);
-            if (practice.ClassId.HasValue)
-            {
-                return classIds.Contains(practice.ClassId.Value);
-            }
-
-            if (practice.Student?.ClassId.HasValue == true && classIds.Contains(practice.Student.ClassId.Value))
-            {
-                return true;
-            }
-
-            return await _db.StudentClassHistories.AsNoTracking()
-                .AnyAsync(h => h.StudentId == practice.StudentId && classIds.Contains(h.ClassId));
         }
 
         private sealed class VerifiedTeacherContext

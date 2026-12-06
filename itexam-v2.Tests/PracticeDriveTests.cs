@@ -541,6 +541,22 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task PracticeClassScopeDoesNotUseClassHistoryWhenStudentScopeDeniesUnrecordedClass()
+        {
+            var teacher = new UserSessionModel { Role = UserRole.Teacher, SchoolId = 1 };
+            var practice = new StudentPractice
+            {
+                StudentId = 6,
+                Student = new AppUser { ClassId = 8, SchoolId = 1 }
+            };
+            var scope = new PracticeClassScope();
+
+            Assert.That(await AccessScopeService.CanAccessPracticeClassAsync(scope, teacher, practice, true), Is.False);
+            practice.ClassId = 7;
+            Assert.That(await AccessScopeService.CanAccessPracticeClassAsync(scope, teacher, practice, true), Is.True);
+        }
+
+        [Test]
         public async Task OriginalPracticeZeroOpensInAppAndOnlySlidesRawUsesNamedGrant()
         {
             var grants = new OriginalPracticeGrants(WorkspaceAppType.GoogleSlides);
@@ -1216,6 +1232,24 @@ namespace itexam_v2.Tests
             routes.MapRoute("Default", "{controller}/{action}/{id}", new { id = UrlParameter.Optional });
             controller.Url = new UrlHelper(request, routes);
             return controller;
+        }
+
+        private sealed class PracticeClassScope : IAccessScopeService
+        {
+            public Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel user, bool includeArchivedClasses) =>
+                throw new NotSupportedException();
+            public Task<bool> CanAccessClassAsync(UserSessionModel user, int classId, bool includeArchivedClasses) =>
+                Task.FromResult(classId == 7 && includeArchivedClasses);
+            public Task<bool> CanAccessStudentAsync(UserSessionModel user, int studentId, bool includeArchivedClasses)
+            {
+                Assert.That(studentId, Is.EqualTo(6));
+                Assert.That(includeArchivedClasses, Is.True);
+                return Task.FromResult(false);
+            }
+            public bool CanAccessTeachingMaterial(UserSessionModel user, int? schoolId, int subjectId) => throw new NotSupportedException();
+            public bool CanModifyTeachingMaterial(UserSessionModel user, int? schoolId, int subjectId) => throw new NotSupportedException();
+            public bool CanStudentAccessMaterial(UserSessionModel user, int? schoolId, GradeLevel grade, int subjectId) => throw new NotSupportedException();
+            public int GetEffectiveTeacherSubjectId(UserSessionModel user) => throw new NotSupportedException();
         }
 
         private sealed class OriginalPracticeSession : ISessionHelper
