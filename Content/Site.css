@@ -1773,6 +1773,45 @@ button { cursor: pointer; border: none; font-family: inherit; }
     font-size: 0.9rem;
 }
 
+.question-interactive-area {
+    --answer-hover-bg: #e8f5e9;
+}
+
+.question-interactive-area .ordering-item {
+    position: relative;
+    background-color: #fff;
+    cursor: grab;
+}
+
+.question-interactive-area .ordering-item.is-ordering-dragging {
+    opacity: 0.5;
+}
+
+.question-interactive-area .ordering-item.is-ordering-drop-before,
+.question-interactive-area .ordering-item.is-ordering-drop-after {
+    background-color: var(--answer-hover-bg);
+}
+
+.ordering-item.is-ordering-drop-before::before,
+.ordering-item.is-ordering-drop-after::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    height: 4px;
+    border-radius: 2px;
+    background-color: var(--answer-hover-bg);
+    box-shadow: 0 0 0 1px #81c784;
+    pointer-events: none;
+}
+
+.ordering-item.is-ordering-drop-before::before {
+    top: 1px;
+}
+
+.ordering-item.is-ordering-drop-after::after {
+    bottom: 1px;
+}
+
 @media (hover: hover) {
     .question-interactive-area > .form-check,
     .question-interactive-area td:has(> .form-check-input),
@@ -1783,7 +1822,7 @@ button { cursor: pointer; border: none; font-family: inherit; }
     .question-interactive-area > .form-check:hover:has(> .form-check-input:enabled:not(:checked)),
     .question-interactive-area td:hover:has(> .form-check-input:enabled:not(:checked)),
     .question-interactive-area .word-chip:hover:not(.selected-chip) {
-        background-color: #e8f5e9;
+        background-color: var(--answer-hover-bg);
     }
 
     .question-interactive-area .form-check-input:enabled {
