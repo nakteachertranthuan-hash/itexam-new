@@ -1093,8 +1093,11 @@
                 (item.VoidedAttemptIds || []).forEach(function (attemptId) {
                     const historyHref = examResultDetailBaseUrl + '/' + encodeURIComponent(attemptId) +
                         '?returnUrl=' + encodeURIComponent(currentDashboardUrl);
-                    $tdAction.append($('<a class="btn btn-sm btn-outline-secondary rounded-pill px-3 ms-1" target="_blank" rel="noopener"></a>')
-                        .attr('href', historyHref).text('Đã hủy kết quả'));
+                    $tdAction.append($('<a class="btn btn-sm btn-outline-warning rounded-pill px-3 ms-1" target="_blank" rel="noopener"></a>')
+                            .attr('href', historyHref)
+                            .attr('title', 'Lịch sử bài làm đã hủy')
+                            .attr('aria-label', 'Lịch sử bài làm đã hủy')
+                            .html('<span class="iconify" data-icon="cil:history" aria-hidden="true"></span>'));
                 });
                 $tr.append($tdAction);
 
