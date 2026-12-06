@@ -19,20 +19,20 @@
                 <p class="text-muted mb-0">@Model.TeacherName · Quản lý học liệu, theo dõi kiểm tra và thực hành theo lớp.</p>
             </div>
 
-            <div class="d-flex flex-wrap gap-2">
-                <a href="@Url.Action("Manage", "Lesson")" class="btn btn-outline-primary d-flex align-items-center gap-1">
-                    <span class="iconify" data-icon="mdi:book-edit-outline" data-width="18"></span>
-                    <span>Soạn Bài giảng HTML</span>
-                </a>
-                <a href="@Url.Action("Manage", "Practice")" class="btn btn-outline-success d-flex align-items-center gap-1">
-                    <span class="iconify" data-icon="mdi:file-document-edit-outline" data-width="18"></span>
-                    <span>Quản lý Bài thực hành</span>
-                </a>
-                <a href="@Url.Action("Index", "TeacherExam")" class="btn btn-primary d-flex align-items-center gap-1">
-                    <span class="iconify" data-icon="mdi:database-plus-outline" data-width="18"></span>
-                    <span>Ngân hàng Câu hỏi &amp; Tạo Đề thi</span>
-                </a>
-            </div>
+            @if (Model != null && Model.AvailableSchoolYears != null && Model.AvailableSchoolYears.Count > 0)
+            {
+                <div class="d-flex align-items-center gap-2">
+                    <label for="dashboard-school-year-filter" class="small fw-bold text-secondary mb-0">Năm học:</label>
+                    <select id="dashboard-school-year-filter" class="form-select form-select-sm" style="width: 150px;">
+                        <option value="">Tất cả năm học</option>
+                        @for (int i = 0; i < Model.AvailableSchoolYears.Count; i++)
+                        {
+                            var sy = Model.AvailableSchoolYears[i];
+                            <option value="@sy" @(i == 0 ? "selected" : "")>@sy</option>
+                        }
+                    </select>
+                </div>
+            }
         </div>
 
         <!-- Trạng thái liên kết Google cho giáo viên -->
@@ -131,49 +131,6 @@
         <!-- KHU VỰC TAB BÀN LÀM VIỆC                                        -->
         <!-- ================================================================= -->
         <div class="card border-0 shadow-sm">
-            <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
-                <div class="d-flex flex-wrap gap-2" role="tablist">
-                    <button type="button"
-                            class="dashboard-tab-btn active d-inline-flex align-items-center gap-2"
-                            id="btn-tab-exams"
-                            data-target-pane="#pane-teacher-exams">
-                        <span class="iconify" data-icon="bi:clipboard-check"></span>
-                        <span>Bài kiểm tra của Học sinh</span>
-                    </button>
-
-                    <button type="button"
-                            class="dashboard-tab-btn d-inline-flex align-items-center gap-2"
-                            id="btn-tab-practices"
-                            data-target-pane="#pane-teacher-practices">
-                        <span class="iconify" data-icon="bi:google"></span>
-                        <span>Bài thực hành (Docs, Sheets, Slides, draw.io)</span>
-                    </button>
-
-                    <button type="button"
-                            class="dashboard-tab-btn d-inline-flex align-items-center gap-2"
-                            id="btn-tab-student-accounts"
-                            data-target-pane="#pane-teacher-student-accounts">
-                        <span class="iconify" data-icon="bi:person-badge"></span>
-                        <span>Tài khoản học sinh</span>
-                    </button>
-                </div>
-
-                @if (Model != null && Model.AvailableSchoolYears != null && Model.AvailableSchoolYears.Count > 0)
-                {
-                    <div class="d-flex align-items-center gap-2">
-                        <label for="dashboard-school-year-filter" class="small fw-bold text-secondary mb-0">Năm học:</label>
-                        <select id="dashboard-school-year-filter" class="form-select form-select-sm" style="width: 150px;">
-                            <option value="">Tất cả năm học</option>
-                            @for (int i = 0; i < Model.AvailableSchoolYears.Count; i++)
-                            {
-                                var sy = Model.AvailableSchoolYears[i];
-                                <option value="@sy" @(i == 0 ? "selected" : "")>@sy</option>
-                            }
-                        </select>
-                    </div>
-                }
-            </div>
-
             <div class="card-body p-4">
                 <!-- ========================================================= -->
                 <!-- TAB 1: BÀI KIỂM TRA (CHỌN LỚP + ĐỀ + TRẠNG THÁI + RELOAD) -->
@@ -536,22 +493,16 @@
         // =====================================================================
         // 1. CHUYỂN ĐỔI TAB
         // =====================================================================
-        $('.dashboard-tab-btn').on('click', function () {
-            $('.dashboard-tab-btn').removeClass('active');
-            $(this).addClass('active');
-
-            const targetPane = $(this).data('target-pane');
+        // The workspace sidebar selects panes on first load and with browser Back/Forward.
+        function openDashboardTabFromHash() {
+            const panes = {
+                '#exams': '#pane-teacher-exams',
+                '#practices': '#pane-teacher-practices',
+                '#student-accounts': '#pane-teacher-student-accounts'
+            };
+            const targetPane = panes[window.location.hash] || panes['#exams'];
             $('.teacher-tab-pane').addClass('d-none');
             $(targetPane).removeClass('d-none');
-            const hash = '#' + this.id.replace('btn-tab-', '');
-            if (window.location.hash !== hash) window.location.hash = hash;
-        });
-
-        // Sidebar deep links also work on first load and with browser Back/Forward.
-        function openDashboardTabFromHash() {
-            const tabs = { '#exams': '#btn-tab-exams', '#practices': '#btn-tab-practices', '#student-accounts': '#btn-tab-student-accounts' };
-            const button = tabs[window.location.hash || '#exams'];
-            if (button) $(button).trigger('click');
         }
         $(window).on('hashchange', openDashboardTabFromHash);
         openDashboardTabFromHash();
