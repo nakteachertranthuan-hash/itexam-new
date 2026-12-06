@@ -1,8 +1,8 @@
-﻿@model List<itexam_v2.Models.Teacher.QuestionBankListItemViewModel>
-@using itexam_v2.Common.Enums
+﻿@using itexam_v2.Common.Enums
 @{
     ViewBag.Title = "Quản trị Ngân hàng Câu hỏi & Đề kiểm tra - ITExam";
     var examSchools = ViewBag.ExamSchools as IEnumerable<SelectListItem>;
+    var questionSubjects = ViewBag.QuestionSubjects as IEnumerable<SelectListItem>;
 }
 
 <main>
@@ -128,7 +128,10 @@
                                     </button>
                                 </div>
                             </div>
-                            <div class="card-body">
+                            <div class="card-body" id="question-editor-start">
+                                <button type="button" class="btn btn-primary" id="btn-create-question">Tạo câu hỏi mới</button>
+                            </div>
+                            <div class="card-body d-none" id="question-editor-form" inert>
                                 <!-- Lưu Id câu hỏi khi ở chế độ Chỉnh sửa (Rỗng khi Thêm mới) -->
                                 <input type="hidden" id="q-id" value="" />
                                 @if (examSchools != null)
@@ -222,8 +225,17 @@
                         <div class="card border-0 shadow-sm">
                             <div class="card-header bg-white py-3">
                                 <div class="row g-2 align-items-center">
-                                    <div class="col-md-3">
-                                        <select id="filter-grade" class="form-select form-select-sm">
+                                    <div class="col-sm-6 col-xl-3">
+                                        <select id="filter-subject" class="form-select form-select-sm" aria-label="Lọc theo môn học">
+                                            <option value="">-- Tất cả Môn học --</option>
+                                            @foreach (var subject in questionSubjects)
+                                            {
+                                                <option value="@subject.Value">@subject.Text</option>
+                                            }
+                                        </select>
+                                    </div>
+                                    <div class="col-sm-6 col-xl-3">
+                                        <select id="filter-grade" class="form-select form-select-sm" aria-label="Lọc theo khối">
                                             <option value="">-- Tất cả Khối --</option>
                                             <option value="6">Khối 6</option>
                                             <option value="7">Khối 7</option>
@@ -231,20 +243,21 @@
                                             <option value="9">Khối 9</option>
                                         </select>
                                     </div>
-                                    <div class="col-md-4">
-                                        <select id="filter-type" class="form-select form-select-sm">
+                                    <div class="col-sm-6 col-xl-3">
+                                        <select id="filter-type" class="form-select form-select-sm" aria-label="Lọc theo loại câu hỏi">
                                             <option value="">-- Tất cả Loại câu hỏi --</option>
                                             <option value="1">1 lựa chọn đúng</option>
                                             <option value="2">Nhiều lựa chọn đúng</option>
                                             <option value="3">Đúng / Sai (4 ý)</option>
                                             <option value="4">Điền từ kéo thả</option>
                                             <option value="5">Ghép nối cột A - B</option>
+                                            <option value="6">Tự luận</option>
                                             <option value="8">Sắp xếp thứ tự</option>
                                             <option value="7">Bài thực hành</option>
                                         </select>
                                     </div>
-                                    <div class="col-md-3">
-                                        <input type="text" id="filter-keyword" class="form-control form-control-sm" placeholder="Tìm nội dung..." />
+                                    <div class="col-sm-6 col-xl-3">
+                                        <input type="text" id="filter-keyword" class="form-control form-control-sm" placeholder="Tìm nội dung..." aria-label="Tìm nội dung câu hỏi" />
                                     </div>
                                     <div class="col-md-2">
                                         <button type="button" id="btn-filter-bank" class="btn btn-sm btn-primary w-100"><span class="iconify" data-icon="mdi:filter-outline"> </span> Lọc</button>
@@ -252,8 +265,22 @@
                                 </div>
                             </div>
 
-                            <div class="card-body bank-scroll-list" id="question-bank-list">
-                                <!-- Được kết xuất tự động qua hàm renderQuestionBankList -->
+                            <div class="card-body bank-scroll-list">
+                                <div class="text-center text-muted py-4" id="question-bank-loading" role="status">
+                                    <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Đang tải câu hỏi...
+                                </div>
+                                <div class="alert alert-danger d-none" id="question-bank-error" role="alert">
+                                    <span id="question-bank-error-message"></span>
+                                    <button type="button" class="btn btn-sm btn-outline-danger ms-2" id="btn-retry-question-bank">Thử lại</button>
+                                </div>
+                                <div id="question-bank-list" aria-busy="true"></div>
+                            </div>
+                            <div class="card-footer bg-white d-none d-flex flex-wrap justify-content-between align-items-center gap-2" id="question-bank-pagination">
+                                <span id="question-bank-page-status" class="small text-muted" role="status"></span>
+                                <div class="btn-group" role="group" aria-label="Phân trang ngân hàng câu hỏi">
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-question-bank-prev">Trang trước</button>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-question-bank-next">Trang sau</button>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -540,12 +567,6 @@
 </main>
 
 @section scripts{
-    <script src="~/Scripts/tinymce/tinymce.min.js"></script>
-    <script>
-        $(document).ready(function () {
-            EditorHelper.init(".tinymce-editor")
-        });
-    </script>
     <script>
     (function ($) {
         const QuestionType = {
@@ -1164,18 +1185,25 @@
         // =====================================================================
         // 2. XEM CHI TIẾT & NẠP CÂU HỎI LÊN FORM ĐỂ CHỈNH SỬA
         // =====================================================================
-        function openQuestionDetailModal(questionId) {
-            $.getJSON('@Url.Action("GetQuestionDetail", "TeacherExam")', { id: questionId }, function (res) {
-                if (!res || !res.IsSuccess || !res.Data) {
-                    Swal.fire({
-                        icon: 'error',
-                        text: (res && res.Message) ? res.Message : 'Không tải được chi tiết câu hỏi.',
-                        confirmButtonText: 'Đóng'
-                    });
-                    return;
-                }
+        function requestQuestionDetail(questionId, onSuccess) {
+            function showError(response) {
+                Swal.fire({
+                    icon: 'error',
+                    text: (response && response.Message) || 'Không tải được chi tiết câu hỏi.',
+                    confirmButtonText: 'Đóng'
+                });
+            }
+            $.getJSON('@Url.Action("GetQuestionDetail", "TeacherExam")', { id: questionId })
+                .done(function (res) {
+                    if (res && res.IsSuccess && res.Data) onSuccess(res.Data);
+                    else showError(res);
+                }).fail(function (xhr) {
+                    showError(xhr.responseJSON);
+                });
+        }
 
-                const q = res.Data;
+        function openQuestionDetailModal(questionId) {
+            requestQuestionDetail(questionId, function (q) {
                 currentModalQuestionData = q;
 
                 $('#detail-modal-title').text('Chi tiết Câu hỏi #' + q.Id);
@@ -1293,6 +1321,63 @@
             });
         }
 
+        let questionEditorReady = null;
+        const questionEditorIds = ['q-content-html', 'q-explanation-html'];
+
+        function showQuestionEditor(onOpen) {
+            if (!questionEditorReady) {
+                const loading = $.Deferred();
+                questionEditorReady = loading.promise();
+                const $form = $('#question-editor-form');
+                const script = document.createElement('script');
+                script.src = '@Url.Content("~/Scripts/tinymce/tinymce.min.js")';
+
+                function showEditorError() {
+                    $form.addClass('d-none');
+                    if (window.tinymce) {
+                        questionEditorIds.forEach(function (id) {
+                            const editor = tinymce.get(id);
+                            if (editor) editor.remove();
+                            $('#' + id).removeData('tinymce-initialized');
+                        });
+                    }
+                    script.remove();
+                    questionEditorReady = null;
+                    loading.reject();
+                    Swal.fire({ icon: 'error', text: 'Không tải được trình soạn thảo. Vui lòng thử lại.' });
+                }
+
+                script.onload = async function () {
+                    try {
+                        $form.removeClass('d-none');
+                        await EditorHelper.init({ selector: '#question-editor-form .tinymce-editor' });
+                        if (!questionEditorIds.every(function (id) {
+                            const editor = tinymce.get(id);
+                            return editor && editor.initialized;
+                        })) {
+                            showEditorError();
+                            return;
+                        }
+                    } catch (_) {
+                        showEditorError();
+                        return;
+                    }
+                    $('#question-editor-start').addClass('d-none');
+                    $form.removeAttr('inert');
+                    loading.resolve();
+                };
+                script.onerror = showEditorError;
+                document.head.appendChild(script);
+            }
+            questionEditorReady.done(onOpen);
+        }
+
+        function resetQuestionEditorContent(id, html) {
+            const editor = tinymce.get(id);
+            editor.setContent(html || '');
+            editor.undoManager.reset();
+        }
+
         function applyQuestionDataToEditor(q) {
             $('#q-id').val(q.Id);
             $('#q-school-field').addClass('d-none');
@@ -1300,8 +1385,8 @@
             $('#q-difficulty').val(q.Difficulty);
             $('#q-scoring-rule').val(q.ScoringRule);
             $('#q-type-selector').val(q.QuestionType);
-            EditorHelper.setContent('#q-content-html', q.ContentHtml || '');
-            EditorHelper.setContent('#q-explanation-html', q.ExplanationHtml || '');
+            resetQuestionEditorContent('q-content-html', q.ContentHtml);
+            resetQuestionEditorContent('q-explanation-html', q.ExplanationHtml);
 
             const optionsObj = parseJsonSafe(q.OptionsJson);
             const keyObj = parseJsonSafe(q.AnswerKeyJson);
@@ -1324,19 +1409,14 @@
             if (editorEl) {
                 editorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
+            refreshQuestionBankSelection();
         }
 
         function startEditQuestion(questionId) {
-            $.getJSON('@Url.Action("GetQuestionDetail", "TeacherExam")', { id: questionId }, function (res) {
-                if (!res || !res.IsSuccess || !res.Data) {
-                    Swal.fire({
-                        icon: 'error',
-                        text: (res && res.Message) ? res.Message : 'Không tải được dữ liệu câu hỏi để sửa.',
-                        confirmButtonText: 'Đóng'
-                    });
-                    return;
-                }
-                applyQuestionDataToEditor(res.Data);
+            requestQuestionDetail(questionId, function (q) {
+                showQuestionEditor(function () {
+                    applyQuestionDataToEditor(q);
+                });
             });
         }
 
@@ -1344,8 +1424,8 @@
             $('#q-id').val('');
             $('#q-school-id').val('');
             $('#q-school-field').removeClass('d-none');
-            EditorHelper.setContent('#q-content-html', '');
-            EditorHelper.setContent('#q-explanation-html', '');
+            resetQuestionEditorContent('q-content-html', '');
+            resetQuestionEditorContent('q-explanation-html', '');
 
             const qType = parseInt($('#q-type-selector').val(), 10);
             renderDynamicBuilder(qType, null, null);
@@ -1367,6 +1447,10 @@
         // 3. HIỂN THỊ NGÂN HÀNG CÂU HỎI & CHỌN CÂU HỎI VÀO ĐỀ KIỂM TRA
         // =====================================================================
         let bankRequest = null;
+        let bankPage = 1;
+        let bankTotalPages = 0;
+        let bankItems = [];
+        let bankFilters = {};
         let editingExamSchoolId = null;
         const $examSchool = $('#exam-school-id');
 
@@ -1374,18 +1458,56 @@
             return $('#exam-id').val() ? editingExamSchoolId : $examSchool.val();
         }
 
-        function loadBankFromServer() {
-            if (bankRequest) bankRequest.abort();
-            bankRequest = $.getJSON('@Url.Action("FilterQuestions", "TeacherExam")', {
+        function applyQuestionBankFilters() {
+            bankFilters = {
+                SubjectId: $('#filter-subject').val(),
                 Grade: $('#filter-grade').val(),
                 QuestionType: $('#filter-type').val(),
-                Keyword: $('#filter-keyword').val(),
+                Keyword: $('#filter-keyword').val()
+            };
+            loadBankFromServer(1);
+        }
+
+        function loadBankFromServer(page = bankPage) {
+            if (bankRequest) bankRequest.abort();
+            bankPage = page;
+            bankItems = [];
+            $('#question-bank-list').empty().attr('aria-busy', 'true');
+            $('#question-bank-loading').removeClass('d-none');
+            $('#question-bank-error, #question-bank-pagination').addClass('d-none');
+
+            function showBankError(response) {
+                $('#question-bank-error-message').text((response && response.Message) || 'Không tải được ngân hàng câu hỏi.');
+                $('#question-bank-error').removeClass('d-none');
+            }
+
+            bankRequest = $.getJSON('@Url.Action("FilterQuestions", "TeacherExam")', $.extend({}, bankFilters, {
+                Page: bankPage,
                 ExamSchoolId: currentExamSchool() || ''
-            }, function (res) {
-                if (res && res.IsSuccess && Array.isArray(res.Data)) {
-                    renderQuestionBankList(res.Data);
+            })).done(function (res) {
+                if (!res || !res.IsSuccess || !res.Data || !Array.isArray(res.Data.Items)) {
+                    showBankError(res);
+                    return;
                 }
+                bankPage = res.Data.Page;
+                bankTotalPages = res.Data.TotalPages;
+                bankItems = res.Data.Items;
+                renderQuestionBankList(bankItems);
+                $('#question-bank-page-status').text('Trang ' + bankPage + '/' + bankTotalPages + ' · ' + res.Data.TotalCount + ' câu hỏi');
+                $('#btn-question-bank-prev').prop('disabled', bankPage <= 1);
+                $('#btn-question-bank-next').prop('disabled', bankPage >= bankTotalPages);
+                $('#question-bank-pagination').toggleClass('d-none', bankTotalPages === 0);
+            }).fail(function (xhr, status) {
+                if (status !== 'abort') showBankError(xhr.responseJSON);
+            }).always(function () {
+                bankRequest = null;
+                $('#question-bank-loading').addClass('d-none');
+                $('#question-bank-list').attr('aria-busy', 'false');
             });
+        }
+
+        function refreshQuestionBankSelection() {
+            if (bankItems.length) renderQuestionBankList(bankItems);
         }
 
         function renderQuestionBankList(questions) {
@@ -1412,7 +1534,7 @@
                 $meta.append($('<span class="badge bg-info text-dark"></span>').text(q.QuestionTypeName));
                 $meta.append($('<span class="text-muted small ms-1"></span>').text('(Đã dùng trong ' + q.UsageCount + ' đề)'));
 
-                const $stem = $('<div class="small text-dark"></div>').html(q.ContentHtml);
+                const $stem = $('<div class="small text-dark"></div>').text(q.Summary || 'Mở chi tiết để xem nội dung câu hỏi.');
                 $info.append($meta).append($stem);
 
                 // Nhóm 3 nút thao tác: Xem chi tiết | Sửa | Chọn vào đề
@@ -1452,11 +1574,11 @@
                             grade: q.Grade,
                             typeName: q.QuestionTypeName,
                             questionType: q.QuestionType,
-                            contentHtml: q.ContentHtml,
+                            summary: q.Summary || 'Mở chi tiết để xem nội dung câu hỏi.',
                             score: 2.0
                         };
                     }
-                    loadBankFromServer();
+                    refreshQuestionBankSelection();
                     renderSelectedExamQuestions();
                 });
 
@@ -1489,7 +1611,10 @@
                 const $row = $('<div class="selected-exam-question-row d-flex justify-content-between align-items-center gap-3"></div>');
                 const $left = $('<div class="flex-grow-1"></div>');
                 $left.append($('<div class="fw-bold small text-primary"></div>').text('Câu ' + (idx + 1) + ' (Mã #' + item.id + ' - ' + item.typeName + ')'));
-                $left.append($('<div class="small text-muted"></div>').html(item.contentHtml));
+                const $content = $('<div class="small text-muted"></div>');
+                if (item.summary != null) $content.text(item.summary);
+                else $content.html(item.contentHtml);
+                $left.append($content);
 
                 const $right = $('<div class="d-flex align-items-center gap-2"></div>');
                 const $scoreInput = $('<input type="number" step="0.25" min="0.25" max="10" class="form-control form-control-sm" style="width:80px;" />')
@@ -1499,14 +1624,18 @@
                         renderSelectedExamQuestions();
                     });
 
+                const $btnView = $('<button type="button" class="btn btn-sm btn-outline-secondary" aria-label="Xem chi tiết câu hỏi" title="Xem chi tiết câu hỏi"><span class="iconify" data-icon="bi:eye" aria-hidden="true"></span></button>')
+                    .on('click', function () {
+                        openQuestionDetailModal(item.id);
+                    });
                 const $btnRemove = $('<button type="button" class="btn btn-sm btn-outline-danger" aria-label="Bỏ câu hỏi khỏi đề"><span class="iconify" data-icon="bi:x-lg" aria-hidden="true"></span></button>')
                     .on('click', function () {
                         delete pickedExamQuestions[qId];
                         renderSelectedExamQuestions();
-                        loadBankFromServer();
+                        refreshQuestionBankSelection();
                     });
 
-                $right.append('<span class="small">Điểm:</span>').append($scoreInput).append($btnRemove);
+                $right.append('<span class="small">Điểm:</span>').append($scoreInput).append($btnView).append($btnRemove);
                 $row.append($left).append($right);
                 $container.append($row);
             });
@@ -1637,6 +1766,7 @@
                             pickedExamQuestions[editingId].grade = parseInt($('#q-grade').val(), 10);
                             pickedExamQuestions[editingId].typeName = QuestionTypeLabels[qType] || '';
                             pickedExamQuestions[editingId].questionType = qType;
+                            delete pickedExamQuestions[editingId].summary;
                             pickedExamQuestions[editingId].contentHtml = contentHtml;
                             renderSelectedExamQuestions();
                         }
@@ -1656,17 +1786,20 @@
 
         $('#btn-cancel-edit-question').on('click', function () {
             resetQuestionEditorToCreateMode();
-            loadBankFromServer();
+            refreshQuestionBankSelection();
         });
 
         $('#btn-modal-switch-to-edit').on('click', function () {
             if (!currentModalQuestionData) return;
             const modalEl = document.getElementById('questionDetailModal');
-            if (modalEl && window.bootstrap) {
-                bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            if (window.bootstrap) {
+                if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                bootstrap.Tab.getOrCreateInstance(document.getElementById('tab-question-bank')).show();
             }
-            applyQuestionDataToEditor(currentModalQuestionData);
-            loadBankFromServer();
+            const question = currentModalQuestionData;
+            showQuestionEditor(function () {
+                applyQuestionDataToEditor(question);
+            });
         });
 
         // Cập nhật sự kiện lưu đề kiểm tra (Hỗ trợ cả Tạo mới và Cập nhật đề cũ + Mã kỳ thi)
@@ -1942,8 +2075,7 @@
                 }
                 $('#exam-use-matrix').prop('checked', hasMatrix);
                 renderSelectedExamQuestions();
-                $('#question-bank-list').empty();
-                loadBankFromServer();
+                loadBankFromServer(1);
 
                 $('#exam-builder-title').text('Chỉnh sửa Kỳ kiểm tra #' + d.Id);
                 $('#btn-cancel-edit-exam').removeClass('d-none');
@@ -1960,8 +2092,7 @@
         $examSchool.on('change', function () {
             Object.keys(pickedExamQuestions).forEach(function (k) { delete pickedExamQuestions[k]; });
             renderSelectedExamQuestions();
-            $('#question-bank-list').empty();
-            loadBankFromServer();
+            loadBankFromServer(1);
         });
 
         $('#btn-cancel-edit-exam').on('click', function () {
@@ -1975,8 +2106,7 @@
             Object.keys(pickedExamQuestions).forEach(function (k) { delete pickedExamQuestions[k]; });
             $('#exam-use-matrix').prop('checked', false);
             renderSelectedExamQuestions();
-            $('#question-bank-list').empty();
-            loadBankFromServer();
+            loadBankFromServer(1);
 
             $('#exam-builder-title').text('Thông tin chung Đề kiểm tra');
             $('#btn-cancel-edit-exam').addClass('d-none');
@@ -2300,13 +2430,28 @@
         $(function () {
             $('#q-type-selector').on('change', function () {
                 renderDynamicBuilder(parseInt($(this).val(), 10), null, null);
-            }).trigger('change');
+            });
+            $('#btn-create-question').on('click', function () {
+                showQuestionEditor(resetQuestionEditorToCreateMode);
+            });
 
-            $('#btn-filter-bank').on('click', loadBankFromServer);
+            $('#btn-filter-bank').on('click', applyQuestionBankFilters);
+            $('#filter-keyword').on('keydown', function (event) {
+                if (event.key === 'Enter') applyQuestionBankFilters();
+            });
+            $('#btn-question-bank-prev').on('click', function () {
+                if (bankPage > 1) loadBankFromServer(bankPage - 1);
+            });
+            $('#btn-question-bank-next').on('click', function () {
+                if (bankPage < bankTotalPages) loadBankFromServer(bankPage + 1);
+            });
+            $('#btn-retry-question-bank').on('click', function () {
+                loadBankFromServer();
+            });
             $('#issue-status-filter').on('change', loadQuestionIssueReports);
             $('#btn-refresh-issues').on('click', loadQuestionIssueReports);
             $('#tab-question-issues').on('shown.bs.tab', loadQuestionIssueReports);
-            loadBankFromServer();
+            applyQuestionBankFilters();
             loadQuestionIssueReports();
         });
     })(jQuery);

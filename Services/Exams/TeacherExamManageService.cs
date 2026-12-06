@@ -4,7 +4,9 @@ using System.Data;
 using System.Data.Entity;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -20,7 +22,7 @@ namespace itexam_v2.Services.Exams
 {
     public interface ITeacherExamManageService
     {
-        Task<model_Result<List<QuestionBankListItemViewModel>>> GetQuestionBankAsync(QuestionFilterInputModel filter, UserSessionModel currentUser = null);
+        Task<model_Result<QuestionBankPageViewModel>> GetQuestionBankAsync(QuestionFilterInputModel filter, UserSessionModel currentUser = null);
         Task<model_Result<int>> SaveQuestionAsync(QuestionUpsertViewModel model);
         Task<model_Result<int>> SaveExamWithQuestionsAsync(ExamUpsertViewModel model);
         Task<model_Result<QuestionUpsertViewModel>> GetQuestionDetailAsync(int questionId, UserSessionModel currentUser = null);
@@ -35,6 +37,9 @@ namespace itexam_v2.Services.Exams
     public class TeacherExamManageService : ITeacherExamManageService
     {
         private const int SchoolAssignmentBatchLimit = 200;
+        private const int QuestionBankPageSize = 20;
+        private const int QuestionPreviewSourceLength = 2048;
+        private const int QuestionSummaryLength = 180;
         private readonly ItExamDbContext _db;
         private readonly IAuthVerificationService _authVerificationService;
         private readonly IQuestionStrategyFactory _questionStrategyFactory;
@@ -305,16 +310,45 @@ namespace itexam_v2.Services.Exams
             }
         }
 
-        public async Task<model_Result<List<QuestionBankListItemViewModel>>> GetQuestionBankAsync(
+        public async Task<model_Result<QuestionBankPageViewModel>> GetQuestionBankAsync(
             QuestionFilterInputModel filter,
             UserSessionModel currentUser = null)
         {
-            var query = ManagedQuestions(currentUser).AsNoTracking().Where(q => q.IsActive);
+            var query = FilterQuestionBank(ManagedQuestions(currentUser).AsNoTracking(), filter);
+            int totalCount = await query.CountAsync();
+            int totalPages = (int)Math.Ceiling((double)totalCount / QuestionBankPageSize);
+            int page = Math.Max(1, Math.Min(filter?.Page ?? 1, totalPages));
+            var items = await ProjectQuestionBank(SelectQuestionBankPage(query, page), currentUser).ToListAsync();
+
+            foreach (var item in items)
+            {
+                item.QuestionTypeName = GetQuestionTypeFriendlyName(item.QuestionType);
+                item.Summary = FormatQuestionSummary(item.Summary);
+            }
+
+            return model_Result<QuestionBankPageViewModel>.Success(new QuestionBankPageViewModel
+            {
+                Items = items,
+                Page = page,
+                TotalPages = totalPages,
+                TotalCount = totalCount
+            });
+        }
+
+        internal static IQueryable<Question> FilterQuestionBank(IQueryable<Question> query, QuestionFilterInputModel filter)
+        {
+            query = query.Where(q => q.IsActive);
 
             if (filter != null)
             {
                 if (filter.ExamSchoolId.HasValue)
                     query = QuestionsForExamSchool(query, filter.ExamSchoolId);
+
+                if (filter.SubjectId.HasValue)
+                {
+                    int subjectId = filter.SubjectId.Value;
+                    query = query.Where(q => q.SubjectId == subjectId);
+                }
 
                 if (filter.Grade.HasValue)
                 {
@@ -341,17 +375,24 @@ namespace itexam_v2.Services.Exams
                 }
             }
 
-            var items = await ProjectQuestionBank(query
-                .OrderByDescending(q => q.Id)
-                .Take(200), currentUser)
-                .ToListAsync();
+            return query;
+        }
 
-            foreach (var item in items)
-            {
-                item.QuestionTypeName = GetQuestionTypeFriendlyName(item.QuestionType);
-            }
+        internal static IQueryable<Question> SelectQuestionBankPage(IQueryable<Question> query, int page)
+        {
+            return query.OrderByDescending(q => q.Id).Skip((page - 1) * QuestionBankPageSize).Take(QuestionBankPageSize);
+        }
 
-            return model_Result<List<QuestionBankListItemViewModel>>.Success(items);
+        internal static string FormatQuestionSummary(string htmlPrefix)
+        {
+            if (string.IsNullOrWhiteSpace(htmlPrefix)) return string.Empty;
+            string text = WebUtility.HtmlDecode(Regex.Replace(htmlPrefix, "<[^>]*(?:>|$)", " "));
+            text = Regex.Replace(text, "\\s+", " ").Trim();
+            if (text.Length < QuestionSummaryLength && htmlPrefix.Length < QuestionPreviewSourceLength) return text;
+            if (text.Length == 0) return string.Empty;
+            int length = Math.Min(text.Length, QuestionSummaryLength - 1);
+            if (char.IsHighSurrogate(text[length - 1])) length--;
+            return text.Substring(0, length).TrimEnd() + "…";
         }
 
         internal static IQueryable<QuestionBankListItemViewModel> ProjectQuestionBank(IQueryable<Question> query, UserSessionModel currentUser)
@@ -363,12 +404,10 @@ namespace itexam_v2.Services.Exams
                 Id = q.Id,
                 Grade = q.Grade,
                 QuestionType = q.QuestionType,
-                Difficulty = q.Difficulty,
-                ScoringRule = q.ScoringRule,
-                ContentHtml = q.ContentHtml,
+                Summary = q.ContentHtml == null ? null : q.ContentHtml.Substring(0,
+                    q.ContentHtml.Length < QuestionPreviewSourceLength ? q.ContentHtml.Length : QuestionPreviewSourceLength),
                 UsageCount = q.ExamQuestions.Count(eq =>
-                    systemAdmin || (schoolId.HasValue && eq.Exam.SchoolId == schoolId)),
-                CreatedAt = q.CreatedAt
+                    systemAdmin || (schoolId.HasValue && eq.Exam.SchoolId == schoolId))
             });
         }
 
