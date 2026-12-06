@@ -64,7 +64,7 @@
                 </div>
 
                 <button type="submit" class="submit-btn">Đăng nhập ngay</button>
-
+                <a class="btn pt-2 d-flex justify-content-center" href="@Url.Action("Activate", "Account")">Kích hoạt tài khoản</a>
                 <!-- Nút Đăng nhập bằng Google (Kết hợp tài khoản hệ thống) -->
                 <div class="google-auth-section" style="margin-top: 14px; text-align: center;">
                     <div style="font-size: 0.82rem; color: #666; margin-bottom: 8px;">— Hoặc đăng nhập nhanh bằng —</div>
@@ -88,8 +88,8 @@
 
                 <div class="forgot-pass">
                     <a href="@Url.Action("ForgotPassword", "Account")">Quên mật khẩu?</a>
-                    &middot;
-                    <a href="@Url.Action("Activate", "Account")">Kích hoạt tài khoản</a>
+                    @*&middot;*@
+
                 </div>
             </form>
 
