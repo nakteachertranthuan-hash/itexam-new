@@ -481,7 +481,7 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamAttemptResultViewModel>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
             }
 
-            bool finalizedNow = false;
+            bool queuedCapture = false;
             using (var transaction = _db.Database.BeginTransaction())
             {
                 try
@@ -527,8 +527,7 @@ namespace itexam_v2.Services.Exams
                             }
                         }
 
-                        await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, hasExpired, now);
-                        finalizedNow = true;
+                        queuedCapture = await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, hasExpired, now);
                     }
                     transaction.Commit();
                 }
@@ -539,26 +538,9 @@ namespace itexam_v2.Services.Exams
                 }
             }
 
-            if (finalizedNow)
-                await CapturePracticeArtifactsSafeAsync(input.AttemptId.Value);
+            if (queuedCapture)
+                ExamPracticeCaptureWorker.Wake();
             return await GetAttemptResultAsync(input.AttemptId.Value, verifySession.Data);
-        }
-
-        /// <summary>
-        /// Thu bài thực hành sau khi điểm đã chốt; lỗi đã được ghi vào bài làm để giáo viên xem xét.
-        /// </summary>
-        internal async Task CapturePracticeArtifactsSafeAsync(int attemptId)
-        {
-            if (_practiceService == null)
-                return;
-            try
-            {
-                await _practiceService.CaptureAttemptArtifactsAsync(attemptId);
-            }
-            catch (Exception)
-            {
-                // Điểm đã được lưu; bài làm chưa thu được vẫn hiện cảnh báo cho giáo viên.
-            }
         }
 
         public async Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser)
@@ -688,7 +670,7 @@ namespace itexam_v2.Services.Exams
 
         public async Task<model_Result<bool>> RecheckPracticeAsync(int attemptId, int questionId, UserSessionModel currentUser)
         {
-            if (!CanGradePractice(currentUser) || _practiceService == null)
+            if (!CanGradePractice(currentUser))
                 return model_Result<bool>.Fail("Chỉ giáo viên phụ trách lớp và môn của bài thi mới được xác minh lại.");
 
             var scoped = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking().Where(a => a.Id == attemptId), currentUser);
@@ -696,7 +678,7 @@ namespace itexam_v2.Services.Exams
             {
                 await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", attemptId)
                     .ToListAsync();
-                var attempt = await scoped.Where(a => CanReviewStatuses.Contains(a.Status))
+                var attempt = await scoped.Where(a => !a.VoidedAtUtc.HasValue && CanReviewStatuses.Contains(a.Status))
                     .Select(a => new { a.SubmitTime, a.ExpiresAt, a.Exam.SchoolId, a.StudentId })
                     .FirstOrDefaultAsync();
                 if (attempt == null)
@@ -706,17 +688,19 @@ namespace itexam_v2.Services.Exams
                     a.QuestionId == questionId && a.SchoolId == attempt.SchoolId && a.StudentId == attempt.StudentId &&
                     a.AppType != WorkspaceAppType.DrawIO && a.CloudFileId != null &&
                     a.PermissionId.StartsWith(StudentPractice.PrivatePermissionPrefix));
-                if (artifact == null || (!artifact.CapturedAt.HasValue && string.IsNullOrWhiteSpace(artifact.CaptureError)))
+                if (artifact == null)
                     return model_Result<bool>.Fail("Không tìm thấy tệp Google Drive cần xác minh lại.");
 
-                if (artifact.DriveVerifiedAtUtc.HasValue && string.IsNullOrWhiteSpace(artifact.CaptureError))
+                if (artifact.DriveLockedAt.HasValue && artifact.DriveVerifiedAtUtc.HasValue && string.IsNullOrWhiteSpace(artifact.CaptureError))
                     return model_Result<bool>.Success(true);
 
-                bool verified = await _practiceService.RecheckDriveArtifactAsync(artifact, attempt.SubmitTime, attempt.ExpiresAt);
+                await ExamPracticeCaptureOutbox.EnqueueAsync(_db, artifact, attempt.SubmitTime, attempt.ExpiresAt,
+                    capture: true, retryFailed: true);
                 await _db.SaveChangesAsync();
                 transaction.Commit();
-                return verified ? model_Result<bool>.Success(true) : model_Result<bool>.Fail(artifact.CaptureError);
             }
+            ExamPracticeCaptureWorker.Wake();
+            return model_Result<bool>.Success(false, "Đã yêu cầu xác minh. Vui lòng tải lại trang sau ít phút.");
         }
 
         public async Task<model_Result<decimal>> GradePracticeAnswerAsync(PracticeGradeInputModel input, UserSessionModel currentUser)
@@ -909,7 +893,6 @@ namespace itexam_v2.Services.Exams
                     continue;
                 }
                 finalized++;
-                await CapturePracticeArtifactsSafeAsync(id);
             }
             return finalized;
         }
@@ -926,8 +909,10 @@ namespace itexam_v2.Services.Exams
                 await _db.Entry(attempt).Collection(a => a.Answers).LoadAsync();
                 var examQuestions = await _db.ExamQuestions.Include(eq => eq.Question).AsNoTracking()
                     .Where(eq => eq.ExamId == attempt.ExamId).ToListAsync();
-                await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, true, attempt.ExpiresAt);
+                bool queuedCapture = await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, true, attempt.ExpiresAt);
                 transaction.Commit();
+                if (queuedCapture)
+                    ExamPracticeCaptureWorker.Wake();
                 return true;
             }
         }
@@ -1107,6 +1092,7 @@ namespace itexam_v2.Services.Exams
                 HasContent = a.Content != null || a.DrawingFileId != null,
                 ContentType = a.ContentType,
                 CapturedAt = a.CapturedAt,
+                DriveLockedAt = a.DriveLockedAt,
                 DriveVerifiedAtUtc = a.DriveVerifiedAtUtc,
                 CaptureError = a.CaptureError
             };
@@ -1211,38 +1197,39 @@ namespace itexam_v2.Services.Exams
         /// Giống lượt quét hết giờ: chờ hết thời gian ân hạn, giờ nộp là giờ hết hạn, câu thực hành giữ trạng thái chờ chấm.
         /// Trả về các lượt đã chốt để thu bài thực hành sau khi giao dịch hoàn tất.
         /// </summary>
-        internal async Task<IList<int>> FinalizeAbandonedAttemptsAsync(int questionId, DateTime now)
+        internal async Task<bool> FinalizeAbandonedAttemptsAsync(int questionId, DateTime now)
         {
             DateTime cutoff = now.AddSeconds(-NetworkGracePeriodSeconds);
-            var abandoned = await _db.ExamAttempts
-                .Include(a => a.Answers)
+            var abandoned = await _db.ExamAttempts.AsNoTracking()
                 .Where(a => a.Status == ExamAttemptStatus.Doing && a.ExpiresAt < cutoff &&
                     a.Answers.Any(ans => ans.QuestionId == questionId))
+                .OrderBy(a => a.Id).Select(a => a.Id)
                 .ToListAsync();
 
-            var finalized = new List<int>();
-            foreach (var attempt in abandoned.Where(a => CanSweepExpired(a, now)))
+            bool queuedCapture = false;
+            foreach (int attemptId in abandoned)
             {
+                await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", attemptId)
+                    .ToListAsync();
+                var attempt = await _db.ExamAttempts.Include(a => a.Answers).FirstOrDefaultAsync(a => a.Id == attemptId);
+                if (attempt == null || !CanSweepExpired(attempt, now))
+                    continue;
                 var examQuestions = await _db.ExamQuestions
                     .Include(eq => eq.Question)
                     .AsNoTracking()
                     .Where(eq => eq.ExamId == attempt.ExamId)
                     .ToListAsync();
-                await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, true, attempt.ExpiresAt);
-                finalized.Add(attempt.Id);
+                queuedCapture |= await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, true, attempt.ExpiresAt);
             }
-            return finalized;
+            return queuedCapture;
         }
 
-        private async Task GradeAndFinalizeAttemptInternalAsync(
+        private async Task<bool> GradeAndFinalizeAttemptInternalAsync(
             ExamAttempt attempt,
             IList<ExamQuestion> examQuestions,
             bool isTimeout,
             DateTime submittedAt)
         {
-            if (_practiceService != null)
-                await _practiceService.LockAttemptArtifactsAsync(attempt.Id);
-
             var questionLookup = examQuestions.ToDictionary(eq => eq.QuestionId, eq => eq);
             var answerIds = attempt.Answers.Select(a => a.QuestionId).ToList();
             var practiceAnswerIds = new HashSet<int>(await _db.Questions.AsNoTracking()
@@ -1260,7 +1247,17 @@ namespace itexam_v2.Services.Exams
             attempt.SubmitTime = submittedAt;
             attempt.Status = isTimeout ? ExamAttemptStatus.TimeoutSubmitted : ExamAttemptStatus.Submitted;
 
+            bool queuedCapture = false;
+            if (practiceAnswerIds.Count != 0 || attempt.Answers.Any(a => a.RequiresManualGrading))
+            {
+                var artifacts = await ExamPracticeCaptureOutbox.DriveArtifacts(_db, attempt.Id)
+                    .OrderBy(a => a.Id).ToListAsync();
+                foreach (var artifact in artifacts)
+                    queuedCapture |= await ExamPracticeCaptureOutbox.EnqueueAsync(_db, artifact, submittedAt,
+                        attempt.ExpiresAt, capture: true);
+            }
             await _db.SaveChangesAsync();
+            return queuedCapture;
         }
 
         /// <summary>

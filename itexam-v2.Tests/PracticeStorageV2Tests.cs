@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Threading;
 using System.Threading.Tasks;
 using Google;
 using Google.Apis.Requests;
@@ -392,6 +393,50 @@ namespace itexam_v2.Tests
             {
                 ("doc", "doc-student", false), ("slide", "slide-student", false)
             }));
+        }
+
+        [Test]
+        public async Task Outbox_EarlyLockAndCaptureKeepTheOriginalDeadlineAndRejectLateEdit()
+        {
+            var deadline = new DateTime(2026, 12, 6, 10, 0, 0, DateTimeKind.Local);
+            var drive = new FakeDrive { ModifiedUtc = deadline.AddSeconds(2).ToUniversalTime() };
+            var artifact = new ExamPracticeArtifact
+            {
+                AttemptId = 0, AppType = WorkspaceAppType.GoogleDocs, CloudFileId = "doc",
+                PermissionId = StudentPractice.PrivatePermissionPrefix + "student", EditUrl = "editable"
+            };
+            Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, false, false, CancellationToken.None), Is.Null);
+            Assert.That(artifact.DriveLockedAt, Is.Not.Null);
+            Assert.That(artifact.EditUrl, Is.Null);
+            Assert.That(drive.VerificationCalls, Is.Zero);
+
+            artifact.DriveVerificationCutoff = ExamPracticeCaptureOutbox.Cutoff(deadline.AddSeconds(5), deadline);
+            string error = await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, false, CancellationToken.None);
+            Assert.That(error, Is.Not.Null);
+            Assert.That(artifact.DriveVerifiedAtUtc, Is.Null);
+            Assert.That(ExamWorkflowService.ArtifactSummary.Compile()(artifact).BlocksGrading, Is.True);
+            Assert.That(drive.EditabilityChanges.Count, Is.EqualTo(1));
+
+            drive.ModifiedUtc = deadline.AddSeconds(-1).ToUniversalTime();
+            Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, false, CancellationToken.None), Is.Null);
+            Assert.That(ExamWorkflowService.ArtifactSummary.Compile()(artifact).HasVerifiedOriginal, Is.True);
+            Assert.That(drive.EditabilityChanges.Count, Is.EqualTo(1));
+            Assert.That(ExamPracticeCaptureOutbox.Cutoff(deadline.AddMinutes(-5), deadline), Is.EqualTo(deadline.AddMinutes(-5)));
+        }
+
+        [Test]
+        public void Outbox_DoesNotClaimLockedWhenDriveFailsAndRetryBackoffIsBounded()
+        {
+            var drive = new FakeDrive();
+            drive.MissingFiles.Add("missing-doc");
+            var artifact = new ExamPracticeArtifact { CloudFileId = "missing-doc", PermissionId = "student", EditUrl = "editable" };
+            Assert.ThrowsAsync<GoogleApiException>(async () =>
+                await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, false, false, CancellationToken.None));
+            Assert.That(artifact.DriveLockedAt, Is.Null);
+            Assert.That(artifact.EditUrl, Is.EqualTo("editable"));
+            Assert.That(drive.VerificationCalls, Is.Zero);
+            Assert.That(Enumerable.Range(1, ExamPracticeCaptureWorker.MaxAttempts - 1)
+                .Select(attempt => ExamPracticeCaptureWorker.RetryDelay(attempt).TotalSeconds), Is.EqualTo(new[] { 5, 10, 20, 40 }));
         }
 
         [Test]

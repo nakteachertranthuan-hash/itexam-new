@@ -26,6 +26,7 @@ namespace itexam_v2
         {
             GlobalHost.HubPipeline.AddModule(new RevalidateLoginAlertGroups());
             app.MapSignalR(new HubConfiguration { EnableJavaScriptProxies = false });
+            ExamPracticeCaptureWorker.Start();
             HostingEnvironment.QueueBackgroundWorkItem(ExpirePracticeLinksAsync);
         }
 
@@ -43,20 +44,10 @@ namespace itexam_v2
                             .Where(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && p.EditExpiresAt <= now &&
                                 p.PermissionId.StartsWith(StudentPractice.LinkPermissionPrefix))
                             .OrderBy(p => p.Id).Select(p => p.Id).ToListAsync(stopping);
-                        var examAttempts = await db.ExamPracticeArtifacts
-                            .Where(a => a.EditUrl != null && a.PermissionId.StartsWith(StudentPractice.LinkPermissionPrefix) &&
-                                (a.Attempt.Status != ExamAttemptStatus.Doing || a.Attempt.ExpiresAt <= now))
-                            .Select(a => new { a.AttemptId, a.StudentId }).Distinct().ToListAsync(stopping);
-
                         foreach (int id in practiceIds)
                         {
                             stopping.ThrowIfCancellationRequested();
                             await TryExpirePracticeLinkAsync(() => ExpireStandalonePracticeAsync(drive, id));
-                        }
-                        foreach (var attempt in examAttempts)
-                        {
-                            stopping.ThrowIfCancellationRequested();
-                            await TryExpirePracticeLinkAsync(() => ExpireExamPracticeAsync(drive, attempt.AttemptId, attempt.StudentId));
                         }
                     }
                 }
@@ -111,28 +102,5 @@ namespace itexam_v2
             }
         }
 
-        private static async Task ExpireExamPracticeAsync(IPracticeFileStorage drive, int attemptId, int studentId)
-        {
-            using (var db = new ItExamDbContext())
-            using (var transaction = db.Database.BeginTransaction())
-            {
-                if (!(await ExamWorkflowService.LockStudentAttemptIdAsync(db, attemptId, studentId)).HasValue)
-                    return;
-
-                DateTime now = DateTime.Now;
-                var artifacts = await db.ExamPracticeArtifacts.Where(a => a.AttemptId == attemptId &&
-                    a.EditUrl != null && a.PermissionId.StartsWith(StudentPractice.LinkPermissionPrefix) &&
-                    (a.Attempt.Status != ExamAttemptStatus.Doing || a.Attempt.ExpiresAt <= now)).ToListAsync();
-                foreach (var artifact in artifacts)
-                {
-                    await TryExpirePracticeLinkAsync(async () =>
-                    {
-                        await ExamPracticeService.LockDriveArtifactAsync(drive, artifact);
-                    });
-                }
-                await db.SaveChangesAsync();
-                transaction.Commit();
-            }
-        }
     }
 }

@@ -513,6 +513,7 @@ namespace ItExam.Tests
                 AppType = WorkspaceAppType.GoogleSlides,
                 HasDriveFile = true,
                 HasPrivateDriveFile = true,
+                DriveLockedAt = DateTime.Now,
                 DriveVerifiedAtUtc = DateTime.UtcNow
             };
             var answer = new ExamAttemptAnswer { RequiresManualGrading = true, MaxScoreAtStart = 2m };
@@ -584,7 +585,7 @@ namespace ItExam.Tests
             Func<string, bool, DateTime?, ExamPracticeArtifactSummary> drive = (error, content, at) => new ExamPracticeArtifactSummary
             {
                 AppType = WorkspaceAppType.GoogleDocs, HasDriveFile = true, HasContent = content, CapturedAt = at,
-                CaptureError = error, HasPrivateDriveFile = true, DriveVerifiedAtUtc = at
+                CaptureError = error, HasPrivateDriveFile = true, DriveVerifiedAtUtc = at, DriveLockedAt = at
             };
 
             foreach (var unverified in new[]

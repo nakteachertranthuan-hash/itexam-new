@@ -193,6 +193,20 @@ namespace itexam_v2.Data.Configurations
         }
     }
 
+    public class ExamPracticeCaptureJobConfiguration : EntityTypeConfiguration<ExamPracticeCaptureJob>
+    {
+        public ExamPracticeCaptureJobConfiguration()
+        {
+            ToTable("ExamPracticeCaptureJobs");
+            HasKey(x => x.ArtifactId);
+            Property(x => x.AvailableAtUtc).HasColumnType("datetime2");
+            Property(x => x.LeaseUntilUtc).HasColumnType("datetime2");
+            Property(x => x.FailedAtUtc).HasColumnType("datetime2");
+            HasIndex(x => new { x.AvailableAtUtc, x.LeaseUntilUtc });
+            HasRequired(x => x.Artifact).WithOptional().WillCascadeOnDelete(true);
+        }
+    }
+
     public class QuestionIssueReportConfiguration : EntityTypeConfiguration<QuestionIssueReport>
     {
         public QuestionIssueReportConfiguration()

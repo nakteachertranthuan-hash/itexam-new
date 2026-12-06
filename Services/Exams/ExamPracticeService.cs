@@ -22,9 +22,6 @@ namespace itexam_v2.Services.Exams
     {
         Task<model_Result<ExamPracticeWorkspaceViewModel>> OpenWorkspaceAsync(int attemptId, int questionId);
         Task<model_Result<ExamPracticeWorkspaceViewModel>> UploadDrawingAsync(int attemptId, int questionId, byte[] content);
-        Task LockAttemptArtifactsAsync(int attemptId);
-        Task CaptureAttemptArtifactsAsync(int attemptId);
-        Task<bool> RecheckDriveArtifactAsync(ExamPracticeArtifact artifact, DateTime? submitTime, DateTime expiresAt);
         Task<byte[]> DownloadDrawingAsync(string drawingFileId);
     }
 
@@ -228,12 +225,6 @@ namespace itexam_v2.Services.Exams
             }
         }
 
-        public async Task LockAttemptArtifactsAsync(int attemptId)
-        {
-            var artifacts = await DriveArtifacts(attemptId).Where(a => a.DriveLockedAt == null).ToListAsync();
-            await LockDriveArtifactsAsync(_storage, artifacts);
-        }
-
         internal static async Task LockDriveArtifactsAsync(IPracticeFileStorage storage, IEnumerable<ExamPracticeArtifact> artifacts)
         {
             foreach (var artifact in artifacts)
@@ -255,35 +246,6 @@ namespace itexam_v2.Services.Exams
             await storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
             artifact.DriveLockedAt = artifact.DriveLockedAt ?? DateTime.Now;
             artifact.EditUrl = null;
-        }
-
-        private IQueryable<ExamPracticeArtifact> DriveArtifacts(int attemptId)
-        {
-            return _db.ExamPracticeArtifacts.Where(a => a.AttemptId == attemptId &&
-                a.AppType != WorkspaceAppType.DrawIO && a.CloudFileId != null);
-        }
-
-        /// <summary>
-        /// Thu tệp Google sau khi lượt thi đã chốt điểm, thử khóa lại quyền sửa trước khi xác minh tệp.
-        /// Lỗi được ghi vào CaptureError để giáo viên xem xét, không bao giờ làm thay đổi điểm.
-        /// </summary>
-        public async Task CaptureAttemptArtifactsAsync(int attemptId)
-        {
-            using (var transaction = _db.Database.BeginTransaction())
-            {
-                await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", attemptId)
-                    .ToListAsync();
-                var attempt = await _db.ExamAttempts.AsNoTracking().Where(a => a.Id == attemptId &&
-                        (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted))
-                    .Select(a => new { a.SubmitTime, a.ExpiresAt }).FirstOrDefaultAsync();
-                if (attempt == null)
-                    return;
-                var pending = await DriveArtifacts(attemptId).Where(a => a.CapturedAt == null).ToListAsync();
-                foreach (var artifact in pending)
-                    await CaptureArtifactAsync(_storage, artifact, attempt.SubmitTime, attempt.ExpiresAt, PracticeStorageSettings.AutoCapturePracticePdf);
-                await _db.SaveChangesAsync();
-                transaction.Commit();
-            }
         }
 
         internal static async Task CaptureArtifactAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact,
@@ -309,7 +271,7 @@ namespace itexam_v2.Services.Exams
             artifact.UpdatedAt = DateTime.Now;
         }
 
-        private static async Task CapturePdfArchiveAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact)
+        internal static async Task CapturePdfArchiveAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact)
         {
             try
             {
@@ -326,11 +288,6 @@ namespace itexam_v2.Services.Exams
                 Trace.TraceWarning("Exam practice PDF archive failed: questionId={0}; exception={1}",
                     artifact.QuestionId, ex.GetType().Name);
             }
-        }
-
-        public Task<bool> RecheckDriveArtifactAsync(ExamPracticeArtifact artifact, DateTime? submitTime, DateTime expiresAt)
-        {
-            return RecheckDriveArtifactAsync(_storage, artifact, submitTime, expiresAt);
         }
 
         internal static async Task<bool> RecheckDriveArtifactAsync(IPracticeFileStorage storage,
@@ -362,7 +319,7 @@ namespace itexam_v2.Services.Exams
             }
         }
 
-        private static void StoreDriveVerification(ExamPracticeArtifact artifact, PracticeFileVerification verification)
+        internal static void StoreDriveVerification(ExamPracticeArtifact artifact, PracticeFileVerification verification)
         {
             string error = verification.Error;
             if (error == null && !verification.ModifiedUtc.HasValue)
