@@ -1433,8 +1433,10 @@
                     });
                 //button chọn / bỏ chọn câu hỏi vào đề kiểm tra
                 const $btnPick = $('<button type="button" class="btn btn-sm acction-btn"></button>')
-                    .addClass(isPicked ? 'btn-success' : 'btn-outline-primary')
-                    .text(isPicked ? '-' : '+');
+                    .addClass(isPicked ? 'btn-outline-danger' : 'btn-outline-primary')
+                    .attr('title','Thêm hoặc xóa câu hỏi khỏi kỳ kiểm tra')
+                    .html(!isPicked ? '<span class="iconify" data-icon="akar-icons:circle-plus"></span>' : '<span class="iconify" data-icon="akar-icons:circle-minus"></span>');
+                    //.text(isPicked ? '-' : '+');
 
                 $topRowBtns.append($btnView).append($btnEdit).append($btnPick);
                 
