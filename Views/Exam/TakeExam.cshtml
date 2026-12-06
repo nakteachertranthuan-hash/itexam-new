@@ -2,6 +2,7 @@
 @using Newtonsoft.Json
 @{
     ViewBag.Title = (Model.IsPreviewMode ? "[Xem thử] " : "Làm bài: ") + Model.ExamTitle;
+    var expiryJitterMs = Model.Questions.Any(q => q.QuestionType == itexam_v2.Common.Enums.QuestionType.CloudPractice) ? 0 : 5000;
 }
 
 <link rel="stylesheet" href="@Url.Content("~/Content/matching-question.css")" />
@@ -188,7 +189,7 @@
                     </div>
                 </div>
 
-                <fieldset id="questions-container">
+                <fieldset id="questions-container" data-expiry-jitter-ms="@expiryJitterMs">
                     @foreach (var q in Model.Questions)
                     {
                         <div class="card shadow-sm border-0 mb-4 question-card @(q.IsFlagged ? "is-flagged-card" : "")"
@@ -338,7 +339,7 @@
         const draftKey = 'itexam:exam-draft:@Model.StudentId:@Model.AttemptId';
         const flagStorageKey = 'itexam:exam-flags:@Model.StudentId:@Model.AttemptId';
         let isSubmitting = false;
-        let timeoutTriggered = false;
+        let expirySubmission = null;
         let lastSavedAt = null;
         let storageAvailable = true;
         let selectedWordForClickFill = null;
@@ -864,7 +865,7 @@
         }
 
         function recordAndAutoSave(questionId, answerObj) {
-            if (isSubmitting) return;
+            if (isSubmitting || expirySubmission) return;
             const jsonString = JSON.stringify(answerObj);
             studentAnswersMap[questionId] = jsonString;
             if (isPreviewMode) {
@@ -916,7 +917,7 @@
 
         function saveQuestion(questionId) {
             const entry = pendingAnswers.get(questionId);
-            if (!entry || isSubmitting || savingQuestions.has(questionId)) return;
+            if (!entry || isSubmitting || expirySubmission || savingQuestions.has(questionId)) return;
             if (navigator.onLine === false) {
                 entry.failed = true;
                 updatePaletteProgress();
@@ -964,7 +965,7 @@
                     updatePaletteProgress();
                     if (pendingAnswers.get(questionId) !== entry) {
                         saveQuestion(questionId);
-                    } else if (shouldRetry && !isSubmitting && navigator.onLine !== false && entry.retries < retryDelays.length) {
+                    } else if (shouldRetry && !isSubmitting && !expirySubmission && navigator.onLine !== false && entry.retries < retryDelays.length) {
                         const delay = retryDelays[entry.retries++];
                         retryTimers.set(questionId, setTimeout(function () {
                             retryTimers.delete(questionId);
@@ -976,6 +977,7 @@
         }
 
         function retryPendingAnswers() {
+            if (expirySubmission) return;
             pendingAnswers.forEach(function (entry, questionId) {
                 cancelRetry(questionId);
                 entry.retries = 0;
@@ -1021,7 +1023,7 @@
                 : (time ? 'Đã lưu lúc ' + time : 'Tự động lưu nháp');
             const $indicator = $('#autosave-indicator');
             if ($indicator.text().trim() !== message) $indicator.text(message);
-            $('#retry-unsaved').prop('hidden', !Array.from(pendingAnswers.values()).some(function (entry) { return entry.failed; }));
+            $('#retry-unsaved').prop('hidden', !!expirySubmission || !Array.from(pendingAnswers.values()).some(function (entry) { return entry.failed; }));
         }
 
         // =====================================================================
@@ -1094,7 +1096,7 @@
         }
 
         function toggleFlagQuestion(qId) {
-            if (isSubmitting) return;
+            if (isSubmitting || expirySubmission) return;
             const nextState = !flaggedQuestions.has(qId);
             if (nextState) flaggedQuestions.add(qId);
             else flaggedQuestions.delete(qId);
@@ -1149,7 +1151,7 @@
             let syncing = false;
 
             function syncCountdown() {
-                if (syncing || isSubmitting || timeoutTriggered || navigator.onLine === false) return;
+                if (syncing || isSubmitting || expirySubmission || navigator.onLine === false) return;
                 syncing = true;
                 $.ajax({
                     url: '@Url.Action("RemainingTime", "Exam")',
@@ -1159,7 +1161,7 @@
                     timeout: 8000,
                     data: { attemptId: attemptId },
                     success: function (res) {
-                        if (res && res.IsSuccess) endAt = performance.now() + res.Data * 1000;
+                        if (!expirySubmission && res && res.IsSuccess) endAt = performance.now() + res.Data * 1000;
                     },
                     complete: function () {
                         syncing = false;
@@ -1184,26 +1186,74 @@
                 const secs = remainingSeconds % 60;
                 const display = (mins < 10 ? '0' + mins : mins) + ':' + (secs < 10 ? '0' + secs : secs);
                 $timers.text(display);
-                if (!remainingSeconds && !isSubmitting && !timeoutTriggered) {
-                    timeoutTriggered = true;
-                    submitExamNow(true);
+                if (!remainingSeconds && !expirySubmission) {
+                    const $questions = $('#questions-container');
+                    const maxDelay = Number($questions.attr('data-expiry-jitter-ms'));
+                    expirySubmission = {
+                        answers: collectFinalAnswers(),
+                        at: endAt + Math.floor(Math.random() * (maxDelay + 1)),
+                        retryUntil: endAt + 30000,
+                        retryOnReconnect: false,
+                        retried: false,
+                        scheduled: false,
+                        timer: null
+                    };
+                    $questions.prop('disabled', true).attr('inert', '');
+                    retryTimers.forEach(clearTimeout);
+                    retryTimers.clear();
+                    $('#retry-unsaved').prop('hidden', true);
+                    if (!isSubmitting) scheduleExpirySubmission();
                 }
             }
 
             renderClock();
             setInterval(renderClock, 1000);
             document.addEventListener('visibilitychange', function () {
-                if (!document.hidden) renderClock(true);
+                if (document.hidden) flushExpirySubmission(true);
+                else renderClock(true);
             });
+            window.addEventListener('pagehide', function () { flushExpirySubmission(true); });
             window.addEventListener('pageshow', function (event) {
                 if (event.persisted) renderClock(true);
             });
             window.addEventListener('online', function () {
                 renderClock(true);
+                if (expirySubmission && expirySubmission.retryOnReconnect && !isSubmitting &&
+                    performance.now() < expirySubmission.retryUntil) {
+                    expirySubmission.retryOnReconnect = false;
+                    expirySubmission.retried = true;
+                    submitExamNow(true);
+                }
             });
         }
 
-        function submitExamNow(isTimeout) {
+        function collectFinalAnswers() {
+            return Array.from(pendingAnswers, function ([qId, entry]) {
+                return {
+                    AttemptId: attemptId,
+                    QuestionId: parseInt(qId, 10),
+                    StudentAnswerJson: entry.json
+                };
+            });
+        }
+
+        function scheduleExpirySubmission() {
+            expirySubmission.scheduled = true;
+            $('#btn-submit-exam').prop('disabled', true).text('Đang chờ nộp bài...');
+            Swal.close();
+            const delay = expirySubmission.at - performance.now();
+            if (delay > 0) expirySubmission.timer = setTimeout(function () { flushExpirySubmission(false); }, delay);
+            else submitExamNow(true);
+        }
+
+        function flushExpirySubmission(keepalive) {
+            if (!expirySubmission || expirySubmission.timer === null) return;
+            clearTimeout(expirySubmission.timer);
+            expirySubmission.timer = null;
+            submitExamNow(true, keepalive);
+        }
+
+        function submitExamNow(isTimeout, keepalive) {
             if (isSubmitting) return;
             isSubmitting = true;
 
@@ -1219,45 +1269,57 @@
                 didOpen: function () { Swal.showLoading(); }
             });
 
-            const finalAnswers = [];
-            pendingAnswers.forEach(function (entry, qId) {
-                finalAnswers.push({
-                    AttemptId: attemptId,
-                    QuestionId: parseInt(qId, 10),
-                    StudentAnswerJson: entry.json
-                });
-            });
+            const finalAnswers = expirySubmission ? expirySubmission.answers : collectFinalAnswers();
+            const url = '@Url.Action("SubmitExam", "Exam")';
+            const data = {
+                __RequestVerificationToken: getAntiForgeryToken(),
+                AttemptId: attemptId,
+                IsTimeoutAutoSubmit: isTimeout,
+                FinalAnswers: finalAnswers
+            };
 
-            $.ajax({
-                url: '@Url.Action("SubmitExam", "Exam")',
-                type: 'POST',
-                dataType: 'json',
-                data: {
-                    __RequestVerificationToken: getAntiForgeryToken(),
-                    AttemptId: attemptId,
-                    IsTimeoutAutoSubmit: isTimeout,
-                    FinalAnswers: finalAnswers
-                },
-                success: function (res) {
-                    if (res && res.IsSuccess && res.Data && res.Data.redirectUrl) {
-                        // Bài đã nộp (ảnh PNG đã lưu); gỡ draw.io để khung không hỏi "Leave site?" khi chuyển trang.
-                        $('iframe.drawio-frame').remove();
-                        window.location.href = res.Data.redirectUrl;
-                    } else {
-                        showSubmitError((res && res.Message) ? res.Message : 'Không thể nộp bài. Vui lòng thử lại.');
-                    }
-                },
-                error: function () {
-                    showSubmitError('Lỗi kết nối mạng khi nộp bài. Vui lòng bấm Nộp bài lại.');
+            function submitted(res) {
+                if (res && res.IsSuccess && res.Data && res.Data.redirectUrl) {
+                    // Bài đã nộp (ảnh PNG đã lưu); gỡ draw.io để khung không hỏi "Leave site?" khi chuyển trang.
+                    $('iframe.drawio-frame').remove();
+                    window.location.href = res.Data.redirectUrl;
+                } else {
+                    showSubmitError((res && res.Message) ? res.Message : 'Không thể nộp bài. Vui lòng thử lại.');
                 }
-            });
+            }
+
+            function submitFailed(networkFailure) {
+                if (networkFailure && isTimeout && expirySubmission && !expirySubmission.retried) {
+                    expirySubmission.retryOnReconnect = true;
+                }
+                showSubmitError('Lỗi kết nối mạng khi nộp bài. Vui lòng bấm Nộp bài lại.');
+            }
+
+            if (keepalive) {
+                fetch(url, {
+                    method: 'POST', keepalive: true,
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                    body: new URLSearchParams($.param(data))
+                }).then(function (response) {
+                    response.json().then(submitted, function () { submitFailed(false); });
+                }, function () { submitFailed(true); });
+            } else {
+                $.ajax({ url: url, type: 'POST', dataType: 'json', data: data, success: submitted,
+                    error: function (xhr) { submitFailed(xhr.status === 0); } });
+            }
         }
 
         function showSubmitError(message) {
             isSubmitting = false;
-            $('#questions-container').prop('disabled', false).removeAttr('inert');
+            if (expirySubmission && !expirySubmission.scheduled) {
+                scheduleExpirySubmission();
+                return;
+            }
+            if (!expirySubmission) {
+                $('#questions-container').prop('disabled', false).removeAttr('inert');
+                retryPendingAnswers();
+            }
             $('#btn-submit-exam').prop('disabled', false).text('Nộp bài kiểm tra');
-            retryPendingAnswers();
             Swal.fire({ icon: 'error', text: message, confirmButtonText: 'Đóng' });
         }
 
@@ -1463,7 +1525,7 @@
             });
 
             $('#btn-submit-exam').on('click', function () {
-                if (isSubmitting) return;
+                if (isSubmitting || this.disabled) return;
                 const unansweredCount = @Model.Questions.Count - Object.values(studentAnswersMap).filter(hasAnswer).length;
                 const flaggedList = getFlaggedDisplayOrders();
                 const warnings = [];
@@ -1489,7 +1551,7 @@
                     confirmButtonText: 'Vẫn nộp bài',
                     cancelButtonText: flaggedList.length > 0 ? 'Quay lại xem câu gắn cờ' : 'Hủy'
                 }).then(function (result) {
-                    if (isSubmitting) return;
+                    if (isSubmitting || $('#btn-submit-exam').prop('disabled')) return;
                     if (result.isConfirmed) {
                         submitExamNow(false);
                     } else if (flaggedList.length > 0) {
