@@ -157,6 +157,14 @@ namespace itexam_v2.Services.Auth
                 .Where(p => p.Topic.SubjectId == teacherSubjectId);
         }
 
+        internal static Task<bool> CanAccessPracticeClassAsync(IAccessScopeService scope, UserSessionModel teacher,
+            StudentPractice practice, bool includeArchivedClasses)
+        {
+            return practice.ClassId.HasValue
+                ? scope.CanAccessClassAsync(teacher, practice.ClassId.Value, includeArchivedClasses)
+                : scope.CanAccessStudentAsync(teacher, practice.StudentId, includeArchivedClasses);
+        }
+
         public async Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser, bool includeArchivedClasses = false)
         {
             if (currentUser == null)

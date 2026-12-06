@@ -3,6 +3,7 @@ using itexam_v2.Common.Models;
 using itexam_v2.Data;
 using itexam_v2.Filters;
 using itexam_v2.Helpers.Session;
+using itexam_v2.Models.Entities;
 using itexam_v2.Models.Practices;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
@@ -12,6 +13,7 @@ using System;
 using System.Data.Entity;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using System.Web;
 using System.Web.Mvc;
@@ -26,15 +28,24 @@ namespace itexam_v2.Controllers
         private readonly IAuthVerificationService _authVerificationService;
         private readonly IPracticeWorkspaceService _practiceService;
         private readonly IPracticeGradingGrantService _gradingGrantService;
+        private readonly GoogleDriveStorageProvider _cloudProvider;
 
         public PracticeController()
         {
             _db = new ItExamDbContext();
             _sessionHelper = new SessionHelper();
             _authVerificationService = new AuthVerificationService(_db, _sessionHelper);
-            var cloudProvider = new GoogleDriveStorageProvider();
-            _practiceService = new PracticeWorkspaceService(_db, cloudProvider);
-            _gradingGrantService = new PracticeGradingGrantService(_db, cloudProvider);
+            _cloudProvider = new GoogleDriveStorageProvider();
+            _practiceService = new PracticeWorkspaceService(_db, _cloudProvider);
+            _gradingGrantService = new PracticeGradingGrantService(_db, _cloudProvider);
+        }
+
+        internal PracticeController(ISessionHelper sessionHelper, IPracticeGradingGrantService gradingGrantService,
+            GoogleDriveStorageProvider cloudProvider)
+        {
+            _sessionHelper = sessionHelper;
+            _gradingGrantService = gradingGrantService;
+            _cloudProvider = cloudProvider;
         }
 
         [HttpGet]
@@ -170,12 +181,27 @@ namespace itexam_v2.Controllers
         [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
         public async Task<ActionResult> ReviewFile(int id)
         {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            if (currentUser?.IsTeacher == true)
+            {
+                var review = await _practiceService.GetPracticeForReviewAsync(id, currentUser);
+                if (!review.IsSuccess)
+                {
+                    return HttpNotFound();
+                }
+
+                if (ReviewPdfRequiresOriginalAccess(review.Data))
+                {
+                    return await OriginalFileContent(id, pdf: true);
+                }
+            }
+
             Response.Cache.SetCacheability(HttpCacheability.NoCache);
             Response.Cache.SetNoStore();
             Response.AppendHeader("X-Content-Type-Options", "nosniff");
             try
             {
-                var result = await _practiceService.ExportPracticePdfAsync(id, _sessionHelper.GetCurrentSession());
+                var result = await _practiceService.ExportPracticePdfAsync(id, currentUser);
                 return result.IsSuccess ? (ActionResult)File(result.Data, "application/pdf") : HttpNotFound();
             }
             catch (IOException)
@@ -184,23 +210,102 @@ namespace itexam_v2.Controllers
             }
         }
 
-        /// <summary>
-        /// Cấp quyền chỉ xem tạm thời trên tệp Google Drive gốc đã khóa cho đúng giáo viên phụ trách để chấm bài thực hành.
-        /// </summary>
+        internal static bool ReviewPdfRequiresOriginalAccess(StudentPractice practice) =>
+            practice.UsesPrivateStorage && practice.Status != PracticeStatus.InProgress;
+
         [HttpGet]
         [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
-        public async Task<ActionResult> OpenOriginalFile(int id)
+        public async Task<ActionResult> OpenOriginalFile(int? id, bool raw = false, string returnUrl = null)
         {
             Response.Cache.SetCacheability(HttpCacheability.NoCache);
             Response.Cache.SetNoStore();
-            var result = await _gradingGrantService.GrantStudentPracticeAccessAsync(id, _sessionHelper.GetCurrentSession());
-            if (!result.IsSuccess)
+            if (!id.HasValue)
             {
-                TempData["ErrorMessage"] = result.Message;
-                return RedirectToAction("Review", new { id });
+                return HttpNotFound();
             }
 
-            return Redirect(result.Data.ViewUrl);
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var access = await _gradingGrantService.GetOriginalPracticeAsync(id.Value, currentUser);
+            if (!access.IsSuccess)
+            {
+                TempData["ErrorMessage"] = access.Message;
+                return RedirectToAction("Review", new { id, returnUrl });
+            }
+
+            if (raw && access.Data.HasGoogleLink)
+            {
+                if (!PracticeOriginalPreview.CanOpenInGoogle(access.Data.Practice.AppType))
+                {
+                    return HttpNotFound();
+                }
+
+                var grant = await _gradingGrantService.GrantStudentPracticeAccessAsync(id.Value, currentUser);
+                if (grant.IsSuccess)
+                {
+                    return Redirect(grant.Data.ViewUrl);
+                }
+
+                TempData["ErrorMessage"] = grant.Message;
+                return RedirectToAction("OpenOriginalFile", new { id, returnUrl });
+            }
+
+            ViewBag.IsOriginalPreview = true;
+            ViewBag.HasGoogleLink = access.Data.HasGoogleLink;
+            ViewBag.BackUrl = ResolveSafeBackUrl(currentUser, returnUrl);
+            return View("Review", access.Data.Practice);
+        }
+
+        [HttpGet]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public async Task<ActionResult> OriginalFileContent(int? id, bool pdf = false)
+        {
+            Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            Response.Cache.SetNoStore();
+            Response.AppendHeader("X-Content-Type-Options", "nosniff");
+            if (!id.HasValue)
+            {
+                return HttpNotFound();
+            }
+
+            var access = await _gradingGrantService.GetOriginalPracticeAsync(id.Value, _sessionHelper.GetCurrentSession());
+            if (!access.IsSuccess || !access.Data.HasGoogleLink)
+            {
+                return HttpNotFound();
+            }
+
+            var practice = access.Data.Practice;
+            string mimeType = PracticeOriginalPreview.GetExportMimeType(practice.AppType, pdf);
+            if (mimeType == null)
+            {
+                return HttpNotFound();
+            }
+
+            try
+            {
+                var source = await _cloudProvider.ExportLockedPracticeAsync(practice.CloudFileId, practice.PermissionId, mimeType);
+                if (mimeType == PracticeOriginalPreview.PdfMimeType)
+                {
+                    return File(source, mimeType);
+                }
+
+                using (source)
+                {
+                    string html = PracticeOriginalPreview.RenderArchive(source);
+                    Response.AppendHeader("Content-Security-Policy",
+                        "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'");
+                    return Content(html, "text/html", Encoding.UTF8);
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is InvalidDataException ||
+                ex is ArgumentException || ex is InvalidOperationException || ex is Google.GoogleApiException ||
+                ex is System.Configuration.ConfigurationErrorsException)
+            {
+                Response.StatusCode = 502;
+                Response.TrySkipIisCustomErrors = true;
+                return Content(
+                    "Không thể tải bản xem. Hãy tải lại trang hoặc chọn PDF dự phòng.",
+                    "text/plain", Encoding.UTF8);
+            }
         }
 
         private string ResolveSafeBackUrl(UserSessionModel currentUser, string returnUrl)

@@ -16,6 +16,9 @@
 
     bool isDrawIo = Model.AppType == WorkspaceAppType.DrawIO;
     bool hasDrawing = ViewBag.HasDrawing == true;
+    bool isOriginalPreview = ViewBag.IsOriginalPreview == true;
+    bool hasGoogleLink = ViewBag.HasGoogleLink == true;
+    bool isSlides = Model.AppType == WorkspaceAppType.GoogleSlides;
 
     string scoreInputValue = Model.Score.HasValue
         ? Model.Score.Value.ToString("0.##", CultureInfo.InvariantCulture)
@@ -44,7 +47,7 @@
                 </h5>
                 <div class="text-muted small">
                     Học sinh: <strong>@(Model.Student?.FullName ?? "Học sinh")</strong> |
-                    Cập nhật lần cuối: @(Model.ClosedOrSubmittedAt?.ToString("dd/MM/yyyy HH:mm") ?? Model.CreatedAt.ToString("dd/MM/yyyy HH:mm"))
+                    @(isOriginalPreview ? "Nộp lúc:" : "Cập nhật lần cuối:") @(Model.ClosedOrSubmittedAt?.ToString("dd/MM/yyyy HH:mm") ?? Model.CreatedAt.ToString("dd/MM/yyyy HH:mm"))
                 </div>
             </div>
 
@@ -58,7 +61,22 @@
                 <span class="badge bg-success px-3 py-2">
                     Chế độ Chỉ xem (View-Only)
                 </span>
-                @if (isTeacherOrAdmin)
+                @if (isOriginalPreview)
+                {
+                    <span class="badge bg-light text-dark border px-3 py-2">Tệp gốc đã khóa</span>
+                    if (hasGoogleLink && isSlides)
+                    {
+                        <a href="@Url.Action("OpenOriginalFile", "Practice", new { id = Model.Id, raw = true, returnUrl = backUrl })"
+                           target="_blank" rel="noopener" class="btn btn-primary">Mở trong Google</a>
+                    }
+                    if (hasGoogleLink && !isSlides)
+                    {
+                        <a href="@Url.Action("OriginalFileContent", "Practice", new { id = Model.Id, pdf = true })"
+                           target="_blank" rel="noopener" class="btn btn-outline-secondary">PDF dự phòng</a>
+                    }
+                    <a href="@backUrl" class="btn btn-secondary">@backText</a>
+                }
+                else if (isTeacherOrAdmin)
                 {
                     <a href="#practice-review-grading" class="btn btn-primary d-lg-none">
                         Đến phần chấm điểm
@@ -100,7 +118,35 @@
                     </div>
                 }
 
-                @if (isDrawIo)
+                @if (isOriginalPreview)
+                {
+                    if (!hasGoogleLink)
+                    {
+                        <div class="alert alert-warning" role="alert">
+                            <h6 class="alert-heading fw-bold">Cần liên kết Google</h6>
+                            <p class="mb-2">Hãy liên kết tài khoản Google tại Bàn làm việc Giáo viên để mở tệp bài làm gốc của học sinh.</p>
+                            <a href="@Url.Action("Index", "TeacherDashboard")" class="btn btn-primary btn-sm">Đến Bàn làm việc để liên kết</a>
+                        </div>
+                    }
+                    else
+                    {
+                        if (isSlides)
+                        {
+                            <div class="alert alert-info py-2 small">
+                                Bản xem PDF không có hiệu ứng trình chiếu. Chọn <strong>Mở trong Google</strong> để xem hiệu ứng;
+                                chỉ thao tác mở ngoài này có thể cần đăng nhập Google bằng tài khoản đã liên kết.
+                            </div>
+                        }
+                        <div class="card border-0 shadow-sm overflow-hidden practice-review-preview">
+                            <iframe src="@Url.Action("OriginalFileContent", "Practice", new { id = Model.Id })"
+                                    title="Bản xem từ tệp gốc"
+                                    sandbox="@(!isSlides ? "" : null)"
+                                    style="width: 100%; height: 100%; border: 0;">
+                            </iframe>
+                        </div>
+                    }
+                }
+                else if (isDrawIo)
                 {
                     <div class="card border-0 shadow-sm p-3 text-center">
                         @if (hasDrawing)
@@ -126,20 +172,12 @@
                         <div class="card border-0 shadow-sm p-4">
                             <h6 class="fw-bold mb-2">Chấm trực tiếp trên tệp Google Drive gốc đã khóa</h6>
                             <p class="text-secondary small mb-3">
-                                Hệ thống cấp quyền <strong>Chỉ xem</strong> tạm thời cho tài khoản Google đã xác minh của giáo viên trên đúng tệp bài làm này, giữ nguyên đầy đủ hiệu ứng Slides và định dạng Docs/Sheets. Quyền sẽ tự thu hồi khi hết hạn, khi đăng xuất hoặc thay đổi phân công.
+                                Giáo viên đã liên kết Google có thể <strong>chỉ xem</strong> tệp bài làm ngay trong ITExam mà không cần đăng nhập Google.
                             </p>
                             <div class="d-flex flex-wrap gap-2">
-                                <a href="@Url.Action("OpenOriginalFile", "Practice", new { id = Model.Id })"
-                                   target="_blank"
-                                   rel="noopener"
+                                <a href="@Url.Action("OpenOriginalFile", "Practice", new { id = Model.Id, returnUrl = backUrl })"
                                    class="btn btn-primary fw-semibold">
                                     Mở tệp gốc (Chỉ xem)
-                                </a>
-                                <a href="@Url.Action("ReviewFile", "Practice", new { id = Model.Id })"
-                                   target="_blank"
-                                   rel="noopener"
-                                   class="btn btn-outline-secondary">
-                                    Xem bản PDF (dự phòng)
                                 </a>
                             </div>
                         </div>

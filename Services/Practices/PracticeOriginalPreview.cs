@@ -1,0 +1,292 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Web;
+using HtmlAgilityPack;
+using itexam_v2.Common.Enums;
+
+namespace itexam_v2.Services.Practices
+{
+    internal static class PracticeOriginalPreview
+    {
+        internal const string PdfMimeType = "application/pdf";
+        internal const string HtmlArchiveMimeType = "application/zip";
+
+        private const int MaxArchiveBytes = 10 * 1024 * 1024;
+        private const int MaxHtmlBytes = 3 * 1024 * 1024;
+        private const int MaxImageBytes = 1024 * 1024;
+        private const int MaxInlineImageBytes = 6 * 1024 * 1024;
+        private const int MaxEntries = 128;
+        private const int MaxDepth = 96;
+
+        private static readonly HashSet<string> Elements = new HashSet<string>
+        {
+            "article", "section", "div", "span", "p", "br", "hr", "h1", "h2", "h3",
+            "h4", "h5", "h6", "b", "strong", "em", "i", "u", "s", "sub", "sup", "ol",
+            "ul", "li", "dl", "dt", "dd", "blockquote", "pre", "code", "table", "caption",
+            "thead", "tbody", "tfoot", "tr", "td", "th"
+        };
+
+        private static readonly HashSet<string> DropSubtree = new HashSet<string>
+        {
+            "head", "script", "style", "iframe", "object", "embed", "svg", "math",
+            "template", "noscript", "form", "button", "textarea", "select", "frame",
+            "frameset", "audio", "video", "canvas"
+        };
+
+        internal static string GetExportMimeType(WorkspaceAppType appType, bool pdf)
+        {
+            switch (appType)
+            {
+                case WorkspaceAppType.GoogleDocs:
+                case WorkspaceAppType.GoogleSheets:
+                    return pdf ? PdfMimeType : HtmlArchiveMimeType;
+                case WorkspaceAppType.GoogleSlides:
+                    return PdfMimeType;
+                default:
+                    return null;
+            }
+        }
+
+        internal static bool CanOpenInGoogle(WorkspaceAppType appType) => appType == WorkspaceAppType.GoogleSlides;
+
+        internal static string RenderArchive(Stream source)
+        {
+            if (!source.CanSeek || source.Length > MaxArchiveBytes)
+            {
+                throw new InvalidDataException("Invalid preview archive size.");
+            }
+
+            using (var archive = new ZipArchive(source, ZipArchiveMode.Read, leaveOpen: true))
+            {
+                if (archive.Entries.Count > MaxEntries)
+                {
+                    throw new InvalidDataException("Too many preview archive entries.");
+                }
+
+                var entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
+                foreach (var entry in archive.Entries)
+                {
+                    if (!TryResolvePath("", entry.FullName, out var path) || entry.Name.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    if (entries.ContainsKey(path))
+                    {
+                        throw new InvalidDataException("Duplicate preview archive entry.");
+                    }
+
+                    entries.Add(path, entry);
+                }
+
+                var pages = entries.Where(pair => pair.Key.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ||
+                    pair.Key.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)).ToList();
+                if (pages.Count == 0)
+                {
+                    throw new InvalidDataException("Missing HTML page in preview archive.");
+                }
+
+                var output = new StringBuilder("<!doctype html><html lang=\"vi\"><head><meta charset=\"utf-8\">" +
+                    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
+                    "<title>Bản xem bài thực hành</title><style>body{font:16px/1.55 system-ui,sans-serif;" +
+                    "margin:24px;color:#172033;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto}" +
+                    "table{border-collapse:collapse}td,th{border:1px solid #ced5df;padding:4px 8px}" +
+                    "h2.sheet{border-bottom:1px solid #ced5df;padding-bottom:8px}pre{white-space:pre-wrap}</style></head><body>");
+                int remainingHtml = MaxHtmlBytes;
+                int remainingImages = MaxInlineImageBytes;
+                foreach (var page in pages)
+                {
+                    var bytes = ReadEntry(page.Value, remainingHtml);
+                    remainingHtml -= bytes.Length;
+                    var document = new HtmlDocument { OptionMaxNestedChildNodes = MaxDepth };
+                    document.LoadHtml(Encoding.UTF8.GetString(bytes));
+                    if (pages.Count > 1)
+                    {
+                        output.Append("<h2 class=\"sheet\">").Append(HttpUtility.HtmlEncode(
+                            Path.GetFileNameWithoutExtension(page.Key))).Append("</h2>");
+                    }
+
+                    var body = document.DocumentNode.SelectSingleNode("//body") ?? document.DocumentNode;
+                    AppendChildren(body, output, entries, page.Key, 0, ref remainingImages);
+                }
+
+                return output.Append("</body></html>").ToString();
+            }
+        }
+
+        private static void AppendChildren(HtmlNode parent, StringBuilder output,
+            IDictionary<string, ZipArchiveEntry> entries, string page, int depth, ref int remainingImages)
+        {
+            if (depth >= MaxDepth)
+            {
+                throw new InvalidDataException("Preview markup is nested too deeply.");
+            }
+
+            foreach (var child in parent.ChildNodes)
+            {
+                if (child.NodeType == HtmlNodeType.Text)
+                {
+                    output.Append(HttpUtility.HtmlEncode(HtmlEntity.DeEntitize(child.InnerText)));
+                    continue;
+                }
+
+                if (child.NodeType != HtmlNodeType.Element || DropSubtree.Contains(child.Name))
+                {
+                    continue;
+                }
+
+                if (child.Name == "img")
+                {
+                    AppendImage(child, output, entries, page, ref remainingImages);
+                    continue;
+                }
+
+                bool allowed = Elements.Contains(child.Name);
+                if (allowed)
+                {
+                    output.Append('<').Append(child.Name);
+                    if (child.Name == "td" || child.Name == "th")
+                    {
+                        AppendSpan(child, "colspan", output);
+                        AppendSpan(child, "rowspan", output);
+                    }
+
+                    output.Append('>');
+                }
+
+                if (child.Name != "br" && child.Name != "hr")
+                {
+                    AppendChildren(child, output, entries, page, depth + 1, ref remainingImages);
+                    if (allowed)
+                    {
+                        output.Append("</").Append(child.Name).Append('>');
+                    }
+                }
+            }
+        }
+
+        private static void AppendSpan(HtmlNode cell, string attribute, StringBuilder output)
+        {
+            if (int.TryParse(cell.GetAttributeValue(attribute, ""), NumberStyles.None,
+                CultureInfo.InvariantCulture, out int value) && value > 1 && value <= 1000)
+            {
+                output.Append(' ').Append(attribute).Append("=\"").Append(value).Append('"');
+            }
+        }
+
+        private static void AppendImage(HtmlNode node, StringBuilder output,
+            IDictionary<string, ZipArchiveEntry> entries, string page, ref int remainingImages)
+        {
+            string src = HtmlEntity.DeEntitize(node.GetAttributeValue("src", ""));
+            int limit = Math.Min(MaxImageBytes, remainingImages);
+            byte[] bytes = null;
+            if (src.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+            {
+                int comma = src.IndexOf(',');
+                if (comma >= 0 && src.Substring(0, comma).EndsWith(";base64", StringComparison.OrdinalIgnoreCase) &&
+                    src.Length - comma - 1 <= ((limit + 2) / 3) * 4)
+                {
+                    try { bytes = Convert.FromBase64String(src.Substring(comma + 1)); }
+                    catch (FormatException) { }
+                }
+            }
+            else if (TryResolvePath(page, src, out var path) &&
+                entries.TryGetValue(path, out var image) && image.Length <= limit)
+            {
+                bytes = ReadEntry(image, limit);
+            }
+
+            if (bytes == null || bytes.Length > limit)
+            {
+                return;
+            }
+
+            string mimeType = GetImageMimeType(bytes);
+            if (mimeType != null)
+            {
+                remainingImages -= bytes.Length;
+                output.Append("<img alt=\"").Append(HttpUtility.HtmlAttributeEncode(
+                    HtmlEntity.DeEntitize(node.GetAttributeValue("alt", "")))).Append("\" src=\"data:")
+                    .Append(mimeType).Append(";base64,").Append(Convert.ToBase64String(bytes)).Append("\">");
+            }
+        }
+
+        private static string GetImageMimeType(byte[] bytes)
+        {
+            if (bytes.Length < 12) return null;
+            if (bytes[0] == 137 && Encoding.ASCII.GetString(bytes, 1, 3) == "PNG" &&
+                bytes[4] == 13 && bytes[5] == 10 && bytes[6] == 26 && bytes[7] == 10) return "image/png";
+            if (bytes[0] == 255 && bytes[1] == 216 && bytes[2] == 255) return "image/jpeg";
+            string signature = Encoding.ASCII.GetString(bytes, 0, 6);
+            if (signature == "GIF87a" || signature == "GIF89a") return "image/gif";
+            if (Encoding.ASCII.GetString(bytes, 0, 4) == "RIFF" &&
+                Encoding.ASCII.GetString(bytes, 8, 4) == "WEBP") return "image/webp";
+            return null;
+        }
+
+        private static bool TryResolvePath(string page, string relative, out string path)
+        {
+            path = null;
+            if (string.IsNullOrEmpty(relative) || relative.Length > 1024)
+            {
+                return false;
+            }
+
+            relative = Uri.UnescapeDataString(relative);
+            if (relative.StartsWith("/", StringComparison.Ordinal) || Regex.IsMatch(relative, @"[:\\?#\x00-\x1f]"))
+            {
+                return false;
+            }
+
+            var parts = page.Split('/').TakeWhile((_, index) => index < page.Count(c => c == '/')).ToList();
+            foreach (string part in relative.Split('/'))
+            {
+                if (part == "." || part.Length == 0) continue;
+                if (part == "..")
+                {
+                    if (parts.Count == 0) return false;
+                    parts.RemoveAt(parts.Count - 1);
+                }
+                else
+                {
+                    parts.Add(part);
+                }
+            }
+
+            path = string.Join("/", parts);
+            return path.Length != 0;
+        }
+
+        private static byte[] ReadEntry(ZipArchiveEntry entry, int limit)
+        {
+            if (entry.Length > limit)
+            {
+                throw new InvalidDataException("Preview archive entry exceeds the size limit.");
+            }
+
+            using (var input = entry.Open())
+            using (var buffer = new MemoryStream())
+            {
+                var chunk = new byte[8192];
+                int count;
+                while ((count = input.Read(chunk, 0, chunk.Length)) != 0)
+                {
+                    if (buffer.Length + count > limit)
+                    {
+                        throw new InvalidDataException("Preview archive entry exceeds the size limit.");
+                    }
+
+                    buffer.Write(chunk, 0, count);
+                }
+
+                return buffer.ToArray();
+            }
+        }
+    }
+}

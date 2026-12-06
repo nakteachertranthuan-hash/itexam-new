@@ -5,13 +5,19 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web;
+using System.Web.Mvc;
+using System.Web.Routing;
 using Google.Apis.Drive.v3;
 using Google.Apis.Http;
 using Google.Apis.Services;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
+using itexam_v2.Controllers;
+using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
@@ -532,6 +538,154 @@ namespace itexam_v2.Tests
             var summary = ExamWorkflowService.ArtifactSummary.Compile()(artifact);
             Assert.That(ExamPracticeRules.ValidatePracticeGrade(PracticeAnswer(), summary, 0m),
                 Is.EqualTo(ExamPracticeRules.NoVerifiedCopyMessage));
+        }
+
+        [Test]
+        public async Task PracticeClassScopeDoesNotUseClassHistoryWhenStudentScopeDeniesUnrecordedClass()
+        {
+            var teacher = new UserSessionModel { Role = UserRole.Teacher, SchoolId = 1 };
+            var practice = new StudentPractice
+            {
+                StudentId = 6,
+                Student = new AppUser { ClassId = 8, SchoolId = 1 }
+            };
+            var scope = new PracticeClassScope();
+
+            Assert.That(await AccessScopeService.CanAccessPracticeClassAsync(scope, teacher, practice, true), Is.False);
+            practice.ClassId = 7;
+            Assert.That(await AccessScopeService.CanAccessPracticeClassAsync(scope, teacher, practice, true), Is.True);
+        }
+
+        [Test]
+        public async Task OriginalPracticeZeroOpensInAppAndOnlySlidesRawUsesNamedGrant()
+        {
+            var grants = new OriginalPracticeGrants(WorkspaceAppType.GoogleSlides);
+            using (var controller = NewOriginalController(grants))
+            {
+                var page = (ViewResult)await controller.OpenOriginalFile(0, returnUrl: "/TeacherDashboard");
+                Assert.That(page.ViewName, Is.EqualTo("Review"));
+                Assert.That(((StudentPractice)page.Model).Id, Is.Zero);
+                Assert.That(page.ViewData["HasGoogleLink"], Is.True);
+                Assert.That(grants.NamedGrants, Is.Zero);
+
+                var redirect = (RedirectResult)await controller.OpenOriginalFile(0, raw: true);
+                Assert.That(redirect.Url, Is.EqualTo("https://docs.google.com/presentation/d/workspace/view"));
+                Assert.That(grants.NamedGrants, Is.EqualTo(1));
+
+                grants.Access.Data.Practice.AppType = WorkspaceAppType.GoogleDocs;
+                Assert.That(await controller.OpenOriginalFile(0, raw: true), Is.TypeOf<HttpNotFoundResult>());
+                Assert.That(grants.NamedGrants, Is.EqualTo(1));
+                Assert.That(await controller.OpenOriginalFile(null), Is.TypeOf<HttpNotFoundResult>());
+            }
+        }
+
+        [Test]
+        public async Task OriginalPracticeLinkGateAppliesToPageAndEveryContentFormat()
+        {
+            var grants = new OriginalPracticeGrants(WorkspaceAppType.GoogleDocs);
+            grants.Access.Data.HasGoogleLink = false;
+            using (var controller = NewOriginalController(grants))
+            {
+                var page = (ViewResult)await controller.OpenOriginalFile(0, returnUrl: "/TeacherDashboard");
+                Assert.That(page.ViewData["HasGoogleLink"], Is.False);
+                Assert.That(await controller.OriginalFileContent(0), Is.TypeOf<HttpNotFoundResult>());
+                Assert.That(await controller.OriginalFileContent(0, pdf: true), Is.TypeOf<HttpNotFoundResult>());
+                grants.Access = model_Result<OriginalPracticeAccess>.Fail("Out of scope");
+                Assert.That(await controller.OriginalFileContent(0), Is.TypeOf<HttpNotFoundResult>());
+                Assert.That(grants.NamedGrants, Is.Zero);
+            }
+        }
+
+        [TestCase(PracticeStatus.InProgress, WorkspaceAccessMode.AnyoneCanEdit, false)]
+        [TestCase(PracticeStatus.InProgress, WorkspaceAccessMode.AnyoneViewOnly, false)]
+        [TestCase(PracticeStatus.Submitted, WorkspaceAccessMode.AnyoneViewOnly, true)]
+        [TestCase(PracticeStatus.Graded, WorkspaceAccessMode.AnyoneViewOnly, true)]
+        public void TeacherReviewPdfKeepsLegacyExportForOpenAndPausedWork(
+            PracticeStatus status, WorkspaceAccessMode mode, bool requiresOriginalAccess)
+        {
+            var practice = new StudentPractice { PermissionId = "u:link:", Status = status, AccessMode = mode };
+            Assert.That(PracticeController.ReviewPdfRequiresOriginalAccess(practice), Is.EqualTo(requiresOriginalAccess));
+        }
+
+        [TestCase(WorkspaceAppType.GoogleDocs, false, "application/zip")]
+        [TestCase(WorkspaceAppType.GoogleSheets, false, "application/zip")]
+        [TestCase(WorkspaceAppType.GoogleSlides, false, "application/pdf")]
+        [TestCase(WorkspaceAppType.GoogleDocs, true, "application/pdf")]
+        [TestCase(WorkspaceAppType.DrawIO, false, null)]
+        public void OriginalPreviewSelectsExportByType(WorkspaceAppType appType, bool pdf, string mimeType)
+        {
+            Assert.That(PracticeOriginalPreview.GetExportMimeType(appType, pdf), Is.EqualTo(mimeType));
+        }
+
+        [Test]
+        public async Task OriginalPdfReadsPrivateLockedFileWithoutWritingDrivePermissions()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", PrivateFile("workspace", "presentation"));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner));
+            http.Expect("GET", "/files/workspace/export", "%PDF-1.4", query: "application%2Fpdf");
+            using (var drive = NewDrive(http))
+            using (var controller = NewOriginalController(new OriginalPracticeGrants(WorkspaceAppType.GoogleSlides),
+                new GoogleDriveStorageProvider(() => drive)))
+            {
+                var result = (FileStreamResult)await controller.OriginalFileContent(0);
+                using (var reader = new StreamReader(result.FileStream))
+                {
+                    Assert.That(reader.ReadToEnd(), Is.EqualTo("%PDF-1.4"));
+                }
+                Assert.That(result.ContentType, Is.EqualTo("application/pdf"));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public void OriginalPreviewDoesNotExportAnUnlockedLinkSharedFile()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", PrivateFile("workspace"));
+            http.Expect("GET", "/files/workspace/permissions",
+                Permissions(Owner, @"{""id"":""anyoneWithLink"",""type"":""anyone"",""role"":""writer""}"));
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                Assert.ThrowsAsync<InvalidOperationException>(() => provider.ExportLockedPracticeAsync(
+                    "workspace", "u:link:", PracticeOriginalPreview.HtmlArchiveMimeType));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public void OriginalHtmlPreviewRetainsSafeContentAndInlinesOnlyLocalRasterImages()
+        {
+            const string png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mMAAQAABQABDQottAAAAABJRU5ErkJggg==";
+            using (var archive = MakeOriginalArchive(
+                ("pages/first.html", Encoding.UTF8.GetBytes(
+                    "<html><head><meta http-equiv=refresh content='0;url=https://example.test'>" +
+                    "<style>@import 'https://example.test';</style></head><body><h1 onclick='evil()'>Bài tập</h1>" +
+                    "<script>evil()</script><a href='https://example.test'>Link text</a><svg><script>evil()</script></svg>" +
+                    "<table><tr><td colspan='2'>A &amp; B</td></tr></table>" +
+                    "<img src='../images/one.png' onerror='evil()'><img src='//example.test/1.png' srcset='https://example.test'>" +
+                    "<img src='../images/not-an-image.png'><iframe src='https://example.test'></iframe></body></html>")),
+                ("images/one.png", Convert.FromBase64String(png)),
+                ("images/not-an-image.png", Encoding.UTF8.GetBytes("<svg/>"))))
+            {
+                string html = PracticeOriginalPreview.RenderArchive(archive);
+                Assert.That(HttpUtility.HtmlDecode(html), Does.Contain("<h1>Bài tập</h1>"));
+                Assert.That(html, Does.Contain("Link text")
+                    .And.Contain("<td colspan=\"2\">A &amp; B</td>").And.Contain("data:image/png;base64," + png));
+                Assert.That(html, Does.Not.Contain("example.test").And.Not.Contain("evil()")
+                    .And.Not.Contain("<script").And.Not.Contain("<svg").And.Not.Contain("<iframe"));
+                Assert.That(html.Split(new[] { "<img" }, StringSplitOptions.None).Length, Is.EqualTo(2));
+            }
+        }
+
+        [Test]
+        public void OriginalHtmlPreviewRejectsOversizedInflatedMarkup()
+        {
+            using (var archive = MakeOriginalArchive(("sheet.html", new byte[3 * 1024 * 1024 + 1])))
+            {
+                Assert.Throws<InvalidDataException>(() => PracticeOriginalPreview.RenderArchive(archive));
+            }
         }
 
         [Test]
@@ -1060,6 +1214,108 @@ namespace itexam_v2.Tests
                 Assert.That(body, Does.Contain(@"""role"":""" + role + @""""));
                 Assert.That(body, Does.Not.Contain("anyone"));
             });
+        }
+
+        private static MemoryStream MakeOriginalArchive(params (string Path, byte[] Body)[] entries)
+        {
+            var stream = new MemoryStream();
+            using (var archive = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                foreach (var entry in entries)
+                {
+                    using (var writer = archive.CreateEntry(entry.Path).Open())
+                    {
+                        writer.Write(entry.Body, 0, entry.Body.Length);
+                    }
+                }
+            }
+            stream.Position = 0;
+            return stream;
+        }
+
+        private static PracticeController NewOriginalController(OriginalPracticeGrants grants, GoogleDriveStorageProvider storage = null)
+        {
+            var controller = new PracticeController(new OriginalPracticeSession(), grants, storage);
+            var context = new OriginalPracticeHttpContext();
+            var request = new RequestContext(context, new RouteData());
+            controller.ControllerContext = new ControllerContext(request, controller);
+            var routes = new RouteCollection();
+            routes.MapRoute("Default", "{controller}/{action}/{id}", new { id = UrlParameter.Optional });
+            controller.Url = new UrlHelper(request, routes);
+            return controller;
+        }
+
+        private sealed class PracticeClassScope : IAccessScopeService
+        {
+            public Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel user, bool includeArchivedClasses) =>
+                throw new NotSupportedException();
+            public Task<bool> CanAccessClassAsync(UserSessionModel user, int classId, bool includeArchivedClasses) =>
+                Task.FromResult(classId == 7 && includeArchivedClasses);
+            public Task<bool> CanAccessStudentAsync(UserSessionModel user, int studentId, bool includeArchivedClasses)
+            {
+                Assert.That(studentId, Is.EqualTo(6));
+                Assert.That(includeArchivedClasses, Is.True);
+                return Task.FromResult(false);
+            }
+            public bool CanAccessTeachingMaterial(UserSessionModel user, int? schoolId, int subjectId) => throw new NotSupportedException();
+            public bool CanModifyTeachingMaterial(UserSessionModel user, int? schoolId, int subjectId) => throw new NotSupportedException();
+            public bool CanStudentAccessMaterial(UserSessionModel user, int? schoolId, GradeLevel grade, GradeLevel studentGrade) => throw new NotSupportedException();
+            public int GetEffectiveTeacherSubjectId(UserSessionModel user) => throw new NotSupportedException();
+        }
+
+        private sealed class OriginalPracticeSession : ISessionHelper
+        {
+            public UserSessionModel GetCurrentSession() => new UserSessionModel { Role = UserRole.Teacher, AuthProvider = AuthProviderType.Local };
+            public void SetSession(UserSessionModel sessionModel) => throw new NotSupportedException();
+            public void SetAuthCookie(string username) => throw new NotSupportedException();
+            public void RenewAuthCookie(string username, TimeSpan minimumLifetime) => throw new NotSupportedException();
+            public void ClearSession() => throw new NotSupportedException();
+        }
+
+        private sealed class OriginalPracticeHttpContext : HttpContextBase
+        {
+            private readonly HttpContextBase _context = new HttpContextWrapper(new HttpContext(
+                new HttpRequest("", "http://localhost/Practice/OpenOriginalFile/0", ""), new HttpResponse(TextWriter.Null)));
+            public override HttpResponseBase Response => _context.Response;
+            public override HttpRequestBase Request => _context.Request;
+            public override System.Collections.IDictionary Items => _context.Items;
+        }
+
+        private sealed class OriginalPracticeGrants : IPracticeGradingGrantService
+        {
+            internal model_Result<OriginalPracticeAccess> Access;
+            internal int NamedGrants;
+
+            internal OriginalPracticeGrants(WorkspaceAppType type)
+            {
+                Access = model_Result<OriginalPracticeAccess>.Success(new OriginalPracticeAccess
+                {
+                    HasGoogleLink = true,
+                    Practice = new StudentPractice { Id = 0, AppType = type, CloudFileId = "workspace", PermissionId = "u:link:" }
+                });
+            }
+
+            public Task<model_Result<OriginalPracticeAccess>> GetOriginalPracticeAsync(int practiceId, UserSessionModel currentUser)
+            {
+                Assert.That(practiceId, Is.Zero);
+                Assert.That(currentUser.AuthProvider, Is.EqualTo(AuthProviderType.Local));
+                return Task.FromResult(Access);
+            }
+            public Task<model_Result<PracticeGradingAccessResult>> GrantStudentPracticeAccessAsync(int practiceId, UserSessionModel currentUser)
+            {
+                NamedGrants++;
+                return Task.FromResult(model_Result<PracticeGradingAccessResult>.Success(new PracticeGradingAccessResult
+                {
+                    ViewUrl = PracticeGradingGrantService.BuildViewOnlyUrl(Access.Data.Practice.AppType, Access.Data.Practice.CloudFileId)
+                }));
+            }
+            public Task<model_Result<PracticeGradingAccessResult>> GrantExamArtifactAccessAsync(int attemptId, int questionId, UserSessionModel currentUser) => throw new NotSupportedException();
+            public Task RevokeForTeacherAsync(int teacherUserId, string reason) => throw new NotSupportedException();
+            public Task RevokeForStudentAsync(int studentId, string reason) => throw new NotSupportedException();
+            public Task RevokeForStudentsAsync(IEnumerable<int> studentIds, string reason) => throw new NotSupportedException();
+            public Task RevokeForSchoolAsync(int schoolId, string reason) => throw new NotSupportedException();
+            public Task RevokeForClassAsync(int classId, string reason) => throw new NotSupportedException();
+            public Task RevokeExpiredGrantsAsync() => throw new NotSupportedException();
         }
 
         private static DriveService NewDrive(FakeDriveHandler handler)

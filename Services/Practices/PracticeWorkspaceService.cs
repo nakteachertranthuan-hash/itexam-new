@@ -482,12 +482,7 @@ namespace itexam_v2.Services.Practices
                 return Task.FromResult(practice.StudentId == currentUser.UserId);
             }
 
-            if (practice.ClassId.HasValue)
-            {
-                return _accessScope.CanAccessClassAsync(currentUser, practice.ClassId.Value, includeArchivedClasses);
-            }
-
-            return _accessScope.CanAccessStudentAsync(currentUser, practice.StudentId, includeArchivedClasses);
+            return AccessScopeService.CanAccessPracticeClassAsync(_accessScope, currentUser, practice, includeArchivedClasses);
         }
 
         private IQueryable<StudentPractice> GetAccessiblePracticeQuery(UserSessionModel currentUser)
