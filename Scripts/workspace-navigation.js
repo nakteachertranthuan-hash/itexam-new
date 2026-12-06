@@ -39,7 +39,11 @@
         submenuPinned = submenuPinned || pin;
         submenuGroup.classList.add('is-submenu-open');
         submenuToggle.setAttribute('aria-expanded', 'true');
-        const top = Math.min(submenuToggle.getBoundingClientRect().top, window.innerHeight - submenu.offsetHeight - 8);
+        const anchor = submenuToggle.getBoundingClientRect();
+        submenuGroup.style.setProperty('--workspace-submenu-trigger-top', anchor.top + 'px');
+        submenuGroup.style.setProperty('--workspace-submenu-trigger-right', anchor.right + 'px');
+        submenuGroup.style.setProperty('--workspace-submenu-trigger-height', anchor.height + 'px');
+        const top = Math.min(anchor.top, window.innerHeight - submenu.offsetHeight - 8);
         submenu.style.top = Math.max(8, top) + 'px';
         if (focusFirst) submenu.querySelector('a').focus();
     }

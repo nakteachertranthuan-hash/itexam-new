@@ -84,6 +84,9 @@
             const rail = f.get('workspace-sidebar').getBoundingClientRect();
             const panel = f.get('workspace-dashboard-submenu').getBoundingClientRect();
             assert(rail.width === 64 && panel.left === rail.right, 'Flyout is to the right of the 64px rail');
+            const anchor = f.get('workspace-dashboard-submenu-toggle').getBoundingClientRect();
+            const bridge = f.win.getComputedStyle(f.get('dashboard-group'), '::after');
+            assert(bridge.position === 'fixed' && parseFloat(bridge.left) <= anchor.right && parseFloat(bridge.left) + parseFloat(bridge.width) >= panel.left, 'Hover bridge escapes scroll clipping and spans the entire gap including the sidebar border');
             assert(parseFloat(f.win.getComputedStyle(f.doc.body).paddingLeft) === 64, 'Content keeps its reclaimed width');
             f.pointer('dashboard-group', 'pointerleave');
             assert(!f.visible('practices'), 'Leaving the group dismisses an unpinned hover flyout');

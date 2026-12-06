@@ -2330,17 +2330,16 @@ body.workspace-shell {
         background: #fff;
         box-shadow: 0 8px 24px rgba(15, 23, 42, .14);
     }
-    /* Bridge the sidebar's padding so the pointer can reach the flyout. */
+    /* Escape nav overflow and bridge padding, scrollbar and sidebar border. */
     .workspace-collapsed .workspace-menu-group::after {
         content: "";
         display: none;
-        position: absolute;
-        left: 100%;
-        top: 0;
-        width: 10px;
-        height: 100%;
+        position: fixed;
+        left: var(--workspace-submenu-trigger-right);
+        top: var(--workspace-submenu-trigger-top);
+        width: calc(var(--workspace-sidebar-width) - var(--workspace-submenu-trigger-right));
+        height: var(--workspace-submenu-trigger-height);
     }
-    .workspace-collapsed .workspace-menu-group { position: relative; }
     .workspace-collapsed .workspace-menu-group.is-submenu-open::after,
     .workspace-collapsed .workspace-menu-group.is-submenu-open .workspace-submenu { display: block; }
     .workspace-collapsed .workspace-submenu-title { display: block; padding: 5px 9px 8px; color: #33485e; font-size: .8rem; font-weight: 700; }
