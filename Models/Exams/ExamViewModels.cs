@@ -159,6 +159,13 @@ namespace itexam_v2.Models.Exams
         public List<TeacherPreviewQuestionGradeViewModel> Details { get; set; } = new List<TeacherPreviewQuestionGradeViewModel>();
     }
 
+    public class ExamSubmissionReceipt
+    {
+        public int AttemptId { get; set; }
+        public decimal TotalScore { get; set; }
+        public decimal? MaxPossibleScore { get; set; }
+    }
+
     /// <summary>
     /// Dữ liệu gửi lên khi học sinh bấm nút "Nộp bài" hoặc khi hết giờ làm bài.
     /// </summary>
