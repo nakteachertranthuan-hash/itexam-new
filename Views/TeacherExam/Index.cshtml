@@ -131,7 +131,7 @@
                             <div class="card-body" id="question-editor-start">
                                 <button type="button" class="btn btn-primary" id="btn-create-question">Tạo câu hỏi mới</button>
                             </div>
-                            <div class="card-body d-none" id="question-editor-form">
+                            <div class="card-body d-none" id="question-editor-form" inert>
                                 <!-- Lưu Id câu hỏi khi ở chế độ Chỉnh sửa (Rỗng khi Thêm mới) -->
                                 <input type="hidden" id="q-id" value="" />
                                 @if (examSchools != null)
@@ -1321,32 +1321,55 @@
             });
         }
 
-        let questionEditorScript = null;
-        let questionEditorsStarted = false;
+        let questionEditorReady = null;
+        const questionEditorIds = ['q-content-html', 'q-explanation-html'];
 
         function showQuestionEditor(onOpen) {
-            if (!questionEditorScript) {
+            if (!questionEditorReady) {
                 const loading = $.Deferred();
-                questionEditorScript = loading.promise();
+                questionEditorReady = loading.promise();
+                const $form = $('#question-editor-form');
                 const script = document.createElement('script');
                 script.src = '@Url.Content("~/Scripts/tinymce/tinymce.min.js")';
-                script.onload = function () { loading.resolve(); };
-                script.onerror = function () {
+
+                function showEditorError() {
+                    $form.addClass('d-none');
+                    if (window.tinymce) {
+                        questionEditorIds.forEach(function (id) {
+                            const editor = tinymce.get(id);
+                            if (editor) editor.remove();
+                            $('#' + id).removeData('tinymce-initialized');
+                        });
+                    }
                     script.remove();
-                    questionEditorScript = null;
+                    questionEditorReady = null;
+                    loading.reject();
                     Swal.fire({ icon: 'error', text: 'Không tải được trình soạn thảo. Vui lòng thử lại.' });
+                }
+
+                script.onload = async function () {
+                    try {
+                        $form.removeClass('d-none');
+                        await EditorHelper.init({ selector: '#question-editor-form .tinymce-editor' });
+                        if (!questionEditorIds.every(function (id) {
+                            const editor = tinymce.get(id);
+                            return editor && editor.initialized;
+                        })) {
+                            showEditorError();
+                            return;
+                        }
+                    } catch (_) {
+                        showEditorError();
+                        return;
+                    }
+                    $('#question-editor-start').addClass('d-none');
+                    $form.removeAttr('inert');
+                    loading.resolve();
                 };
+                script.onerror = showEditorError;
                 document.head.appendChild(script);
             }
-            questionEditorScript.done(function () {
-                $('#question-editor-start').addClass('d-none');
-                $('#question-editor-form').removeClass('d-none');
-                onOpen();
-                if (!questionEditorsStarted) {
-                    EditorHelper.init({ selector: '#question-editor-form .tinymce-editor' });
-                    questionEditorsStarted = true;
-                }
-            });
+            questionEditorReady.done(onOpen);
         }
 
         function applyQuestionDataToEditor(q) {
@@ -1356,8 +1379,8 @@
             $('#q-difficulty').val(q.Difficulty);
             $('#q-scoring-rule').val(q.ScoringRule);
             $('#q-type-selector').val(q.QuestionType);
-            EditorHelper.setContent('#q-content-html', q.ContentHtml || '');
-            EditorHelper.setContent('#q-explanation-html', q.ExplanationHtml || '');
+            tinymce.get('q-content-html').setContent(q.ContentHtml || '');
+            tinymce.get('q-explanation-html').setContent(q.ExplanationHtml || '');
 
             const optionsObj = parseJsonSafe(q.OptionsJson);
             const keyObj = parseJsonSafe(q.AnswerKeyJson);
@@ -1395,8 +1418,8 @@
             $('#q-id').val('');
             $('#q-school-id').val('');
             $('#q-school-field').removeClass('d-none');
-            EditorHelper.setContent('#q-content-html', '');
-            EditorHelper.setContent('#q-explanation-html', '');
+            tinymce.get('q-content-html').setContent('');
+            tinymce.get('q-explanation-html').setContent('');
 
             const qType = parseInt($('#q-type-selector').val(), 10);
             renderDynamicBuilder(qType, null, null);
