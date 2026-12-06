@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Questions;
@@ -111,6 +112,44 @@ namespace ItExam.Tests
             Assert.That(review.ExplanationHtml, Is.EqualTo("Chuột là thiết bị vào."));
             Assert.That(review.IsCorrect, Is.True);
             Assert.That(review.EarnedScore, Is.EqualTo(2m));
+        }
+
+        [Test]
+        public void ResultProjectionPreservesLegacyReviewAndRedactsPracticeKeysForStudentAndTeacher()
+        {
+            var eq = ExamQuestionV1();
+            var attempt = Attempt(eq);
+            var practice = attempt.Answers.Single();
+            practice.Id = 2;
+            practice.QuestionTypeAtStart = QuestionType.CloudPractice;
+            practice.RequiresManualGrading = true;
+            practice.TeacherFeedback = "Practice feedback";
+            attempt.Answers.Add(new ExamAttemptAnswer
+            {
+                Id = 1, QuestionId = 999, Question = eq.Question, StudentAnswerJson = KeyB,
+                MaxScoreAtStart = 3m, IsCorrect = true, EarnedScore = 3m
+            });
+            EditToV2(eq);
+
+            foreach (var role in new[] { UserRole.Student, UserRole.Teacher })
+            {
+                var result = ExamWorkflowService.BuildAttemptResult(attempt, new UserSessionModel { Role = role });
+                var legacyReview = result.QuestionReviews[0];
+                Assert.That(legacyReview.DisplayOrder, Is.EqualTo(1));
+                Assert.That(legacyReview.OptionsJson, Is.EqualTo(OptionsV2));
+                Assert.That(legacyReview.AnswerKeyJson, Is.EqualTo(KeyB));
+                Assert.That(legacyReview.StudentAnswerJson, Is.EqualTo(KeyB));
+                Assert.That(legacyReview.EarnedScore, Is.EqualTo(3m));
+
+                var practiceReview = result.QuestionReviews[1];
+                Assert.That(practiceReview.DisplayOrder, Is.EqualTo(2));
+                Assert.That(practiceReview.QuestionType, Is.EqualTo(QuestionType.CloudPractice));
+                Assert.That(practiceReview.OptionsJson, Is.Null);
+                Assert.That(practiceReview.AnswerKeyJson, Is.Null);
+                Assert.That(practiceReview.TeacherFeedback, Is.EqualTo("Practice feedback"));
+                Assert.That(result.PendingManualCount, Is.EqualTo(1));
+                Assert.That(result.MaxPossibleScore, Is.EqualTo(5m));
+            }
         }
 
         [Test]
