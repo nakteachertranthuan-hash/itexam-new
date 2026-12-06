@@ -1618,6 +1618,10 @@
                         renderSelectedExamQuestions();
                     });
 
+                const $btnView = $('<button type="button" class="btn btn-sm btn-outline-secondary" aria-label="Xem chi tiết câu hỏi" title="Xem chi tiết câu hỏi"><span class="iconify" data-icon="bi:eye" aria-hidden="true"></span></button>')
+                    .on('click', function () {
+                        openQuestionDetailModal(item.id);
+                    });
                 const $btnRemove = $('<button type="button" class="btn btn-sm btn-outline-danger" aria-label="Bỏ câu hỏi khỏi đề"><span class="iconify" data-icon="bi:x-lg" aria-hidden="true"></span></button>')
                     .on('click', function () {
                         delete pickedExamQuestions[qId];
@@ -1625,7 +1629,7 @@
                         refreshQuestionBankSelection();
                     });
 
-                $right.append('<span class="small">Điểm:</span>').append($scoreInput).append($btnRemove);
+                $right.append('<span class="small">Điểm:</span>').append($scoreInput).append($btnView).append($btnRemove);
                 $row.append($left).append($right);
                 $container.append($row);
             });
@@ -1782,8 +1786,9 @@
         $('#btn-modal-switch-to-edit').on('click', function () {
             if (!currentModalQuestionData) return;
             const modalEl = document.getElementById('questionDetailModal');
-            if (modalEl && window.bootstrap) {
-                bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            if (window.bootstrap) {
+                if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+                bootstrap.Tab.getOrCreateInstance(document.getElementById('tab-question-bank')).show();
             }
             const question = currentModalQuestionData;
             showQuestionEditor(function () {
