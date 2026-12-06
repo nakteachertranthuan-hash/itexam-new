@@ -1,13 +1,16 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Serialization;
 using System.Text;
 using System.Threading.Tasks;
+using System.Web;
 using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -21,6 +24,7 @@ using itexam_v2.Services.Admin;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
 using NUnit.Framework;
+using StudentProfileRules = itexam_v2.Services.Auth.AccountProfileRules;
 
 namespace itexam_v2.Tests
 {
@@ -515,6 +519,151 @@ namespace itexam_v2.Tests
         #endregion
 
         #region Controller Security Attribute Tests
+
+        [TestCase(nameof(AccountController.TeacherProfile), typeof(HttpGetAttribute))]
+        [TestCase(nameof(AccountController.TeacherAvatar), typeof(HttpGetAttribute))]
+        [TestCase(nameof(AccountController.UploadTeacherAvatar), typeof(HttpPostAttribute))]
+        [TestCase(nameof(AccountController.RemoveTeacherAvatar), typeof(HttpPostAttribute))]
+        [TestCase(nameof(AccountController.ChangeTeacherPassword), typeof(HttpPostAttribute))]
+        [TestCase(nameof(AccountController.SetTeacherLocalPassword), typeof(HttpPostAttribute))]
+        public void TeacherProfileActions_AreTeacherOnlyAndProtectPosts(string actionName, Type httpVerb)
+        {
+            var method = typeof(AccountController).GetMethod(actionName);
+            Assert.That(method.GetCustomAttribute(httpVerb), Is.Not.Null);
+            var auth = method.GetCustomAttribute<CustomAuthAttribute>();
+            var roles = typeof(CustomAuthAttribute).GetField("_allowedRoles", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.That(roles.GetValue(auth), Is.EqualTo(new[] { UserRole.Teacher }));
+            Assert.That(auth.VerifyWithDatabase, Is.True);
+            Assert.That(method.GetCustomAttribute<AllowAnonymousAttribute>(), Is.Null);
+            if (httpVerb == typeof(HttpPostAttribute))
+            {
+                Assert.That(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>(), Is.Not.Null);
+            }
+        }
+
+        [TestCase(UserRole.Teacher, 7, true, true)]
+        [TestCase(UserRole.Teacher, 8, true, false)]
+        [TestCase(UserRole.Teacher, 7, false, false)]
+        [TestCase(UserRole.Student, 7, true, false)]
+        [TestCase(UserRole.Admin, 7, true, false)]
+        public void TeacherProfileOwnership_RequiresMatchingActiveTeacher(UserRole role, int id, bool active, bool allowed)
+        {
+            var user = new AppUser { Id = 7, Role = UserRole.Teacher, IsActive = active };
+            var session = new UserSessionModel { UserId = id, Role = role };
+            Assert.That(AccountProfileRules.CanOwnProfile(user, session, UserRole.Teacher), Is.EqualTo(allowed));
+        }
+
+        private static AppUser CreateTeacher()
+        {
+            return new AppUser
+            {
+                Id = 7,
+                Role = UserRole.Teacher,
+                FullName = "Cô Thu",
+                SchoolId = 1,
+                School = new School { Id = 1, SchoolName = "Trường THCS A" },
+                SubjectId = 1,
+                Subject = new Subject { Id = 1, SubjectName = "Tin học" }
+            };
+        }
+
+        [Test]
+        public void TeacherProfile_DisplaysDisplayNameSchoolAndActiveAssignments()
+        {
+            var teacher = CreateTeacher();
+            var assignments = new[]
+            {
+                new TeacherClassAssignment { TeacherId = 7, SchoolClass = new SchoolClass { SchoolId = 1, ClassName = "7A" }, Subject = teacher.Subject },
+                new TeacherClassAssignment { TeacherId = 7, SchoolClass = new SchoolClass { SchoolId = 1, ClassName = "7A" }, Subject = new Subject { SubjectName = "Toán" } },
+                new TeacherClassAssignment { TeacherId = 7, SchoolClass = new SchoolClass { SchoolId = 1, ClassName = "6A" }, Subject = teacher.Subject },
+                new TeacherClassAssignment { TeacherId = 7, SchoolClass = new SchoolClass { SchoolId = 2, ClassName = "7B" }, Subject = new Subject { SubjectName = "Lý" } },
+                new TeacherClassAssignment { TeacherId = 8, SchoolClass = new SchoolClass { SchoolId = 1, ClassName = "7C" } },
+                new TeacherClassAssignment { TeacherId = 7, SchoolClass = new SchoolClass { SchoolId = 1, ClassName = "7D", IsActive = false } },
+                new TeacherClassAssignment { TeacherId = 7, SchoolClass = new SchoolClass { SchoolId = 1, ClassName = "7E" }, IsActive = false }
+            };
+
+            var activeAssignments = AccountProfileRules.ActiveTeacherAssignments(assignments.AsQueryable(), teacher.Id, teacher.SchoolId.Value);
+            var profile = AccountProfileRules.BuildProfile(teacher, activeAssignments);
+
+            Assert.That(profile.IsTeacher, Is.True);
+            Assert.That(profile.FullName, Is.EqualTo("Cô Thu"));
+            Assert.That(profile.SchoolName, Is.EqualTo("Trường THCS A"));
+            Assert.That(profile.AssignedClasses, Is.EqualTo(new[] { "6A", "7A" }));
+            Assert.That(profile.AssignedSubjects, Is.EquivalentTo(new[] { "Tin học", "Toán" }));
+        }
+
+        [TestCase("OldPass123", true)]
+        [TestCase("WrongPassword", false)]
+        public void TeacherPasswordPost_ChangesOnlyPasswordWithValidCurrentPassword(string currentPassword, bool succeeds)
+        {
+            var teacher = CreateTeacher();
+            teacher.PasswordHash = PasswordHasherHelper.HashPassword("OldPass123");
+            var oldStamp = teacher.SecurityStamp;
+            var form = new NameValueCollection
+            {
+                { "CurrentPassword", currentPassword },
+                { "NewPassword", "NewPass456" },
+                { "ConfirmPassword", "NewPass456" },
+                { "FullName", "Tên bị sửa" },
+                { "SchoolId", "55" },
+                { "ClassId", "56" },
+                { "SubjectId", "57" },
+                { "TeacherAssignments[0].ClassId", "58" },
+                { "TeacherAssignments[0].SubjectId", "59" }
+            };
+            var inputType = typeof(AccountController).GetMethod(nameof(AccountController.ChangeTeacherPassword)).GetParameters().Single().ParameterType;
+            var binding = new ModelBindingContext
+            {
+                ModelMetadata = ModelMetadataProviders.Current.GetMetadataForType(null, inputType),
+                ValueProvider = new NameValueCollectionValueProvider(form, CultureInfo.InvariantCulture)
+            };
+            var model = (ChangePasswordViewModel)new DefaultModelBinder().BindModel(new ControllerContext(), binding);
+
+            var result = AccountProfileRules.ApplyLocalPasswordChange(teacher, model.CurrentPassword, model.NewPassword, model.ConfirmPassword);
+
+            Assert.That(result.IsSuccess, Is.EqualTo(succeeds));
+            Assert.That(PasswordHasherHelper.VerifyPassword(succeeds ? "NewPass456" : "OldPass123", teacher.PasswordHash), Is.True);
+            Assert.That(teacher.SecurityStamp != oldStamp, Is.EqualTo(succeeds));
+            Assert.That(teacher.FullName, Is.EqualTo("Cô Thu"));
+            Assert.That(teacher.SchoolId, Is.EqualTo(1));
+            Assert.That(teacher.ClassId, Is.Null);
+            Assert.That(teacher.SubjectId, Is.EqualTo(1));
+            Assert.That(teacher.TeacherAssignments, Is.Empty);
+        }
+
+        [Test]
+        public async Task TeacherAvatarPost_ReplacesAndRemovesOnlyTheTeachersAvatar()
+        {
+            Assert.That(typeof(AccountController).GetMethod(nameof(AccountController.UploadTeacherAvatar)).GetParameters()
+                .Select(p => p.ParameterType), Is.EqualTo(new[] { typeof(HttpPostedFileBase) }));
+            Assert.That(typeof(AccountController).GetMethod(nameof(AccountController.RemoveTeacherAvatar)).GetParameters(), Is.Empty);
+            Assert.That(typeof(AccountController).GetMethod(nameof(AccountController.SetTeacherLocalPassword)).GetParameters()
+                .Select(p => p.ParameterType), Is.EqualTo(new[] { typeof(SetLocalPasswordViewModel) }));
+
+            var teacher = CreateTeacher();
+            var storage = new FakeR2StorageService();
+            var previousKey = teacher.AvatarKey = "avatars/teachers/7/old.jpg";
+            var persistedKeys = new List<string>();
+            Func<Task> persist = () => { persistedKeys.Add(teacher.AvatarKey); return Task.CompletedTask; };
+            var jpeg = CreateTestImageBytes(300, 300, ImageFormat.Jpeg);
+
+            var replaced = await AccountProfileRules.ReplaceAvatarCoreAsync(teacher, jpeg, storage, persist, UserRole.Teacher);
+            Assert.That(replaced.IsSuccess, Is.True);
+            Assert.That(storage.UploadedFolders, Is.EqualTo(new[] { "avatars/teachers/7" }));
+            Assert.That(teacher.AvatarKey, Is.EqualTo(storage.UploadedKeys.Single()));
+            Assert.That(AccountProfileRules.IsAllowedAvatarVersion(teacher.AvatarKey, AccountProfileRules.AvatarVersionFor(previousKey)), Is.False);
+            var removed = await AccountProfileRules.RemoveAvatarCoreAsync(teacher, storage, persist, UserRole.Teacher);
+
+            Assert.That(removed.IsSuccess, Is.True);
+            Assert.That(teacher.AvatarKey, Is.Null);
+            Assert.That(persistedKeys, Is.EqualTo(new[] { storage.UploadedKeys.Single(), null }));
+            Assert.That(storage.DeletedKeys, Is.EqualTo(new[] { previousKey, storage.UploadedKeys.Single() }));
+            Assert.That(teacher.FullName, Is.EqualTo("Cô Thu"));
+            Assert.That(teacher.SchoolId, Is.EqualTo(1));
+            Assert.That(teacher.ClassId, Is.Null);
+            Assert.That(teacher.SubjectId, Is.EqualTo(1));
+            Assert.That(teacher.TeacherAssignments, Is.Empty);
+        }
 
         [TestCase(nameof(AccountController.Profile), typeof(HttpGetAttribute), false)]
         [TestCase(nameof(AccountController.MyAvatar), typeof(HttpGetAttribute), false)]

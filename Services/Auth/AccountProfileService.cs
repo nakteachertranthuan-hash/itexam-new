@@ -15,18 +15,18 @@ using itexam_v2.Services.CloudStorage;
 
 namespace itexam_v2.Services.Auth
 {
-    public interface IStudentProfileService
+    public interface IAccountProfileService
     {
-        Task<model_Result<StudentProfileViewModel>> GetProfileAsync();
-        Task<model_Result<string>> UploadAvatarAsync(byte[] rawBytes);
-        Task<model_Result<bool>> RemoveAvatarAsync();
-        Task<model_Result<AvatarFileResult>> GetMyAvatarAsync(string expectedVersion = null);
+        Task<model_Result<AccountProfileViewModel>> GetProfileAsync(UserRole role);
+        Task<model_Result<string>> UploadAvatarAsync(byte[] rawBytes, UserRole role);
+        Task<model_Result<bool>> RemoveAvatarAsync(UserRole role);
+        Task<model_Result<AvatarFileResult>> GetMyAvatarAsync(string expectedVersion, UserRole role);
     }
 
     /// <summary>
-    /// Quy tắc thuần túy cho hồ sơ học sinh, đổi mật khẩu và ảnh đại diện riêng tư (dễ kiểm thử đơn vị).
+    /// Quy tắc cho hồ sơ, đổi mật khẩu và ảnh đại diện riêng tư.
     /// </summary>
-    public static class StudentProfileRules
+    public static class AccountProfileRules
     {
         public static string AvatarCacheKey(string objectKey) => $"AvatarBytes_{objectKey}";
 
@@ -37,19 +37,64 @@ namespace itexam_v2.Services.Auth
                 : ((uint)objectKey.GetHashCode()).ToString("x");
         }
 
-        public static string BuildAvatarFolderForStudent(int studentId)
+        private static bool IsProfileRole(UserRole role)
         {
-            return $"avatars/students/{studentId}";
+            return role == UserRole.Student || role == UserRole.Teacher;
         }
 
-        public static bool CanOwnProfile(AppUser user, UserSessionModel session)
+        public static bool CanOwnProfile(AppUser user, UserSessionModel session, UserRole role = UserRole.Student)
         {
-            return user != null &&
+            return IsProfileRole(role) &&
+                   user != null &&
                    session != null &&
                    user.IsActive &&
-                   user.Role == UserRole.Student &&
-                   session.IsStudent &&
+                   user.Role == role &&
+                   session.Role == role &&
                    user.Id == session.UserId;
+        }
+
+        internal static IQueryable<TeacherClassAssignment> ActiveTeacherAssignments(
+            IQueryable<TeacherClassAssignment> assignments, int teacherId, int schoolId)
+        {
+            return assignments.Where(a => a.TeacherId == teacherId && a.IsActive &&
+                                          a.SchoolClass.IsActive && a.SchoolClass.SchoolId == schoolId);
+        }
+
+        internal static AccountProfileViewModel BuildProfile(AppUser user, IEnumerable<TeacherClassAssignment> assignments)
+        {
+            var googleLogin = user.UserLogins
+                .Where(l => l.Provider == AuthProviderType.Google)
+                .OrderByDescending(l => l.LinkedAt)
+                .ThenByDescending(l => l.Id)
+                .FirstOrDefault();
+
+            var classes = assignments.Select(a => a.SchoolClass.ClassName);
+            var subjects = assignments.Select(a => a.Subject?.SubjectName)
+                .Append(user.Subject?.SubjectName);
+
+            return new AccountProfileViewModel
+            {
+                IsTeacher = user.Role == UserRole.Teacher,
+                FullName = user.FullName,
+                Username = user.Username,
+                Email = user.Email,
+                SchoolName = user.School?.SchoolName,
+                ClassName = user.SchoolClass?.ClassName,
+                Grade = user.SchoolClass?.Grade,
+                AssignedClasses = OrderedNames(classes),
+                AssignedSubjects = OrderedNames(subjects),
+                HasLocalPassword = !string.IsNullOrWhiteSpace(user.PasswordHash),
+                IsGoogleLinked = googleLogin != null,
+                LinkedGoogleEmail = googleLogin?.ProviderEmail,
+                HasAvatar = !string.IsNullOrWhiteSpace(user.AvatarKey),
+                AvatarVersion = AvatarVersionFor(user.AvatarKey),
+                AvatarInitials = AvatarImageProcessor.GetInitials(user.FullName, user.Username)
+            };
+        }
+
+        private static IReadOnlyList<string> OrderedNames(IEnumerable<string> names)
+        {
+            return names.Where(name => !string.IsNullOrWhiteSpace(name)).Distinct().OrderBy(name => name).ToArray();
         }
 
         public static bool IsAllowedAvatarVersion(string storedAvatarKey, string expectedVersion)
@@ -152,11 +197,12 @@ namespace itexam_v2.Services.Auth
             AppUser user,
             byte[] rawBytes,
             IR2StorageService r2Storage,
-            Func<Task> persistUserAsync)
+            Func<Task> persistUserAsync,
+            UserRole role = UserRole.Student)
         {
-            if (user == null || !user.IsActive || user.Role != UserRole.Student)
+            if (user == null || !user.IsActive || user.Role != role || !IsProfileRole(role))
             {
-                return model_Result<string>.Fail("Chỉ học sinh đang hoạt động mới được đổi ảnh đại diện.");
+                return model_Result<string>.Fail("Tài khoản không hợp lệ hoặc đã bị khóa.");
             }
 
             var processed = AvatarImageProcessor.ValidateAndProcess(rawBytes);
@@ -166,14 +212,15 @@ namespace itexam_v2.Services.Auth
             }
 
             string newKey;
+            string ownerType = role == UserRole.Teacher ? "teacher" : "student";
             try
             {
                 newKey = await r2Storage.UploadBytesAsync(
                     processed.Data.Content,
                     processed.Data.ContentType,
                     processed.Data.Extension,
-                    BuildAvatarFolderForStudent(user.Id),
-                    $"student-{user.Id}");
+                    $"avatars/{ownerType}s/{user.Id}",
+                    $"{ownerType}-{user.Id}");
             }
             catch
             {
@@ -223,11 +270,12 @@ namespace itexam_v2.Services.Auth
         public static async Task<model_Result<bool>> RemoveAvatarCoreAsync(
             AppUser user,
             IR2StorageService r2Storage,
-            Func<Task> persistUserAsync)
+            Func<Task> persistUserAsync,
+            UserRole role = UserRole.Student)
         {
-            if (user == null || !user.IsActive || user.Role != UserRole.Student)
+            if (user == null || !user.IsActive || user.Role != role || !IsProfileRole(role))
             {
-                return model_Result<bool>.Fail("Chỉ học sinh đang hoạt động mới được gỡ ảnh đại diện.");
+                return model_Result<bool>.Fail("Tài khoản không hợp lệ hoặc đã bị khóa.");
             }
 
             string oldKey = user.AvatarKey;
@@ -274,14 +322,14 @@ namespace itexam_v2.Services.Auth
         }
     }
 
-    public class StudentProfileService : IStudentProfileService
+    public class AccountProfileService : IAccountProfileService
     {
         private readonly ItExamDbContext _db;
         private readonly ISessionHelper _sessionHelper;
         private readonly IAuthVerificationService _verificationService;
         private readonly Func<IR2StorageService> _r2Factory;
 
-        public StudentProfileService(
+        public AccountProfileService(
             ItExamDbContext db,
             ISessionHelper sessionHelper,
             IAuthVerificationService verificationService,
@@ -295,54 +343,50 @@ namespace itexam_v2.Services.Auth
                 : () => R2UploadService.Instance;
         }
 
-        public async Task<model_Result<StudentProfileViewModel>> GetProfileAsync()
+        public async Task<model_Result<AccountProfileViewModel>> GetProfileAsync(UserRole role)
         {
             var sessionCheck = await _verificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: true);
             if (!sessionCheck.IsSuccess)
             {
-                return model_Result<StudentProfileViewModel>.SessionFail(sessionCheck.VerifyStatus, sessionCheck.Message);
+                return model_Result<AccountProfileViewModel>.SessionFail(sessionCheck.VerifyStatus, sessionCheck.Message);
             }
 
-            if (!sessionCheck.Data.IsStudent)
+            if (sessionCheck.Data.Role != role)
             {
-                return model_Result<StudentProfileViewModel>.Fail("Trang hồ sơ này chỉ dành cho học sinh.");
+                return model_Result<AccountProfileViewModel>.Fail("Không có quyền truy cập hồ sơ này.");
             }
 
-            var user = await _db.Users
+            var query = _db.Users
                 .Include(u => u.School)
                 .Include(u => u.SchoolClass)
                 .Include(u => u.UserLogins)
-                .AsNoTracking()
-                .FirstOrDefaultAsync(u => u.Id == sessionCheck.Data.UserId);
-
-            if (!StudentProfileRules.CanOwnProfile(user, sessionCheck.Data))
+                .AsNoTracking();
+            if (role == UserRole.Teacher)
             {
-                return model_Result<StudentProfileViewModel>.Fail("Không tìm thấy hồ sơ học sinh.");
+                query = query.Include(u => u.Subject);
             }
 
-            var googleLogin = user.UserLogins
-                .FirstOrDefault(l => l.Provider == AuthProviderType.Google);
-
-            var vm = new StudentProfileViewModel
+            var user = await query.FirstOrDefaultAsync(u => u.Id == sessionCheck.Data.UserId);
+            if (!AccountProfileRules.CanOwnProfile(user, sessionCheck.Data, role))
             {
-                FullName = user.FullName,
-                Username = user.Username,
-                Email = user.Email,
-                SchoolName = user.School?.SchoolName,
-                ClassName = user.SchoolClass?.ClassName,
-                Grade = user.SchoolClass?.Grade,
-                HasLocalPassword = !string.IsNullOrWhiteSpace(user.PasswordHash),
-                IsGoogleLinked = googleLogin != null,
-                LinkedGoogleEmail = googleLogin?.ProviderEmail,
-                HasAvatar = !string.IsNullOrWhiteSpace(user.AvatarKey),
-                AvatarVersion = StudentProfileRules.AvatarVersionFor(user.AvatarKey),
-                AvatarInitials = AvatarImageProcessor.GetInitials(user.FullName, user.Username)
-            };
+                return model_Result<AccountProfileViewModel>.Fail("Không tìm thấy hồ sơ tài khoản.");
+            }
 
-            return model_Result<StudentProfileViewModel>.Success(vm);
+            var assignments = new List<TeacherClassAssignment>();
+            if (role == UserRole.Teacher && user.SchoolId.HasValue)
+            {
+                int schoolId = user.SchoolId.Value;
+                assignments = await AccountProfileRules.ActiveTeacherAssignments(
+                        _db.TeacherClassAssignments.AsNoTracking(), user.Id, schoolId)
+                    .Include(a => a.SchoolClass)
+                    .Include(a => a.Subject)
+                    .ToListAsync();
+            }
+
+            return model_Result<AccountProfileViewModel>.Success(AccountProfileRules.BuildProfile(user, assignments));
         }
 
-        public async Task<model_Result<string>> UploadAvatarAsync(byte[] rawBytes)
+        public async Task<model_Result<string>> UploadAvatarAsync(byte[] rawBytes, UserRole role)
         {
             var sessionCheck = await _verificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: true);
             if (!sessionCheck.IsSuccess)
@@ -350,15 +394,15 @@ namespace itexam_v2.Services.Auth
                 return model_Result<string>.SessionFail(sessionCheck.VerifyStatus, sessionCheck.Message);
             }
 
-            if (!sessionCheck.Data.IsStudent)
+            if (sessionCheck.Data.Role != role)
             {
-                return model_Result<string>.Fail("Chỉ học sinh mới có thể thay đổi ảnh đại diện tại đây.");
+                return model_Result<string>.Fail("Không có quyền thay đổi ảnh đại diện.");
             }
 
             var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == sessionCheck.Data.UserId);
-            if (!StudentProfileRules.CanOwnProfile(user, sessionCheck.Data))
+            if (!AccountProfileRules.CanOwnProfile(user, sessionCheck.Data, role))
             {
-                return model_Result<string>.Fail("Không tìm thấy tài khoản học sinh hợp lệ.");
+                return model_Result<string>.Fail("Không tìm thấy tài khoản hợp lệ.");
             }
 
             IR2StorageService r2;
@@ -371,11 +415,12 @@ namespace itexam_v2.Services.Auth
                 return model_Result<string>.Fail("Dịch vụ lưu trữ ảnh Cloudflare R2 chưa sẵn sàng. Ảnh cũ vẫn được giữ nguyên.");
             }
 
-            var result = await StudentProfileRules.ReplaceAvatarCoreAsync(
+            var result = await AccountProfileRules.ReplaceAvatarCoreAsync(
                 user,
                 rawBytes,
                 r2,
-                () => _db.SaveChangesAsync());
+                () => _db.SaveChangesAsync(),
+                role);
 
             if (!result.IsSuccess)
             {
@@ -387,11 +432,11 @@ namespace itexam_v2.Services.Auth
             _sessionHelper.SetSession(session);
 
             return model_Result<string>.Success(
-                StudentProfileRules.AvatarVersionFor(user.AvatarKey),
+                AccountProfileRules.AvatarVersionFor(user.AvatarKey),
                 result.Message);
         }
 
-        public async Task<model_Result<bool>> RemoveAvatarAsync()
+        public async Task<model_Result<bool>> RemoveAvatarAsync(UserRole role)
         {
             var sessionCheck = await _verificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: true);
             if (!sessionCheck.IsSuccess)
@@ -399,15 +444,15 @@ namespace itexam_v2.Services.Auth
                 return model_Result<bool>.SessionFail(sessionCheck.VerifyStatus, sessionCheck.Message);
             }
 
-            if (!sessionCheck.Data.IsStudent)
+            if (sessionCheck.Data.Role != role)
             {
-                return model_Result<bool>.Fail("Chỉ học sinh mới có thể gỡ ảnh đại diện tại đây.");
+                return model_Result<bool>.Fail("Không có quyền gỡ ảnh đại diện.");
             }
 
             var user = await _db.Users.FirstOrDefaultAsync(u => u.Id == sessionCheck.Data.UserId);
-            if (!StudentProfileRules.CanOwnProfile(user, sessionCheck.Data))
+            if (!AccountProfileRules.CanOwnProfile(user, sessionCheck.Data, role))
             {
-                return model_Result<bool>.Fail("Không tìm thấy tài khoản học sinh hợp lệ.");
+                return model_Result<bool>.Fail("Không tìm thấy tài khoản hợp lệ.");
             }
 
             IR2StorageService r2 = null;
@@ -420,10 +465,11 @@ namespace itexam_v2.Services.Auth
                 // Vẫn cho phép gỡ khỏi hồ sơ ngay cả khi R2 tạm thời không cấu hình
             }
 
-            var result = await StudentProfileRules.RemoveAvatarCoreAsync(
+            var result = await AccountProfileRules.RemoveAvatarCoreAsync(
                 user,
                 r2,
-                () => _db.SaveChangesAsync());
+                () => _db.SaveChangesAsync(),
+                role);
 
             if (!result.IsSuccess)
             {
@@ -437,7 +483,7 @@ namespace itexam_v2.Services.Auth
             return result;
         }
 
-        public async Task<model_Result<AvatarFileResult>> GetMyAvatarAsync(string expectedVersion = null)
+        public async Task<model_Result<AvatarFileResult>> GetMyAvatarAsync(string expectedVersion, UserRole role)
         {
             var sessionCheck = await _verificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: false);
             if (!sessionCheck.IsSuccess)
@@ -445,7 +491,7 @@ namespace itexam_v2.Services.Auth
                 return model_Result<AvatarFileResult>.SessionFail(sessionCheck.VerifyStatus, sessionCheck.Message);
             }
 
-            if (!sessionCheck.Data.IsStudent)
+            if (sessionCheck.Data.Role != role)
             {
                 return model_Result<AvatarFileResult>.Fail("Không có quyền truy cập ảnh đại diện.");
             }
@@ -454,13 +500,13 @@ namespace itexam_v2.Services.Auth
                 .AsNoTracking()
                 .FirstOrDefaultAsync(u => u.Id == sessionCheck.Data.UserId);
 
-            if (!StudentProfileRules.CanOwnProfile(user, sessionCheck.Data) ||
-                !StudentProfileRules.IsAllowedAvatarVersion(user.AvatarKey, expectedVersion))
+            if (!AccountProfileRules.CanOwnProfile(user, sessionCheck.Data, role) ||
+                !AccountProfileRules.IsAllowedAvatarVersion(user.AvatarKey, expectedVersion))
             {
                 return model_Result<AvatarFileResult>.Fail("Không tìm thấy ảnh đại diện.");
             }
 
-            string cacheKey = StudentProfileRules.AvatarCacheKey(user.AvatarKey);
+            string cacheKey = AccountProfileRules.AvatarCacheKey(user.AvatarKey);
             var cached = MemoryCache.Default.Get(cacheKey) as AvatarFileResult;
             if (cached != null && cached.Content != null && cached.Content.Length > 0)
             {
