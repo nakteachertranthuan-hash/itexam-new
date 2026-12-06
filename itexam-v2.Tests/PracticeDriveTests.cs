@@ -1259,7 +1259,7 @@ namespace itexam_v2.Tests
             }
             public bool CanAccessTeachingMaterial(UserSessionModel user, int? schoolId, int subjectId) => throw new NotSupportedException();
             public bool CanModifyTeachingMaterial(UserSessionModel user, int? schoolId, int subjectId) => throw new NotSupportedException();
-            public bool CanStudentAccessMaterial(UserSessionModel user, int? schoolId, GradeLevel grade, int subjectId) => throw new NotSupportedException();
+            public bool CanStudentAccessMaterial(UserSessionModel user, int? schoolId, GradeLevel grade, GradeLevel studentGrade) => throw new NotSupportedException();
             public int GetEffectiveTeacherSubjectId(UserSessionModel user) => throw new NotSupportedException();
         }
 
