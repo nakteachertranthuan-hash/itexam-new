@@ -1192,7 +1192,8 @@
                     expirySubmission = {
                         answers: collectFinalAnswers(),
                         at: endAt + Math.floor(Math.random() * (maxDelay + 1)),
-                        scheduled: false
+                        scheduled: false,
+                        timer: null
                     };
                     $questions.prop('disabled', true).attr('inert', '');
                     retryTimers.forEach(clearTimeout);
@@ -1205,8 +1206,10 @@
             renderClock();
             setInterval(renderClock, 1000);
             document.addEventListener('visibilitychange', function () {
-                if (!document.hidden) renderClock(true);
+                if (document.hidden) flushExpirySubmission(true);
+                else renderClock(true);
             });
+            window.addEventListener('pagehide', function () { flushExpirySubmission(true); });
             window.addEventListener('pageshow', function (event) {
                 if (event.persisted) renderClock(true);
             });
@@ -1230,11 +1233,18 @@
             $('#btn-submit-exam').prop('disabled', true).text('Đang chờ nộp bài...');
             Swal.close();
             const delay = expirySubmission.at - performance.now();
-            if (delay > 0) setTimeout(function () { submitExamNow(true); }, delay);
+            if (delay > 0) expirySubmission.timer = setTimeout(function () { flushExpirySubmission(false); }, delay);
             else submitExamNow(true);
         }
 
-        function submitExamNow(isTimeout) {
+        function flushExpirySubmission(keepalive) {
+            if (!expirySubmission || expirySubmission.timer === null) return;
+            clearTimeout(expirySubmission.timer);
+            expirySubmission.timer = null;
+            submitExamNow(true, keepalive);
+        }
+
+        function submitExamNow(isTimeout, keepalive) {
             if (isSubmitting) return;
             isSubmitting = true;
 
@@ -1251,30 +1261,37 @@
             });
 
             const finalAnswers = expirySubmission ? expirySubmission.answers : collectFinalAnswers();
+            const url = '@Url.Action("SubmitExam", "Exam")';
+            const data = {
+                __RequestVerificationToken: getAntiForgeryToken(),
+                AttemptId: attemptId,
+                IsTimeoutAutoSubmit: isTimeout,
+                FinalAnswers: finalAnswers
+            };
 
-            $.ajax({
-                url: '@Url.Action("SubmitExam", "Exam")',
-                type: 'POST',
-                dataType: 'json',
-                data: {
-                    __RequestVerificationToken: getAntiForgeryToken(),
-                    AttemptId: attemptId,
-                    IsTimeoutAutoSubmit: isTimeout,
-                    FinalAnswers: finalAnswers
-                },
-                success: function (res) {
-                    if (res && res.IsSuccess && res.Data && res.Data.redirectUrl) {
-                        // Bài đã nộp (ảnh PNG đã lưu); gỡ draw.io để khung không hỏi "Leave site?" khi chuyển trang.
-                        $('iframe.drawio-frame').remove();
-                        window.location.href = res.Data.redirectUrl;
-                    } else {
-                        showSubmitError((res && res.Message) ? res.Message : 'Không thể nộp bài. Vui lòng thử lại.');
-                    }
-                },
-                error: function () {
-                    showSubmitError('Lỗi kết nối mạng khi nộp bài. Vui lòng bấm Nộp bài lại.');
+            function submitted(res) {
+                if (res && res.IsSuccess && res.Data && res.Data.redirectUrl) {
+                    // Bài đã nộp (ảnh PNG đã lưu); gỡ draw.io để khung không hỏi "Leave site?" khi chuyển trang.
+                    $('iframe.drawio-frame').remove();
+                    window.location.href = res.Data.redirectUrl;
+                } else {
+                    showSubmitError((res && res.Message) ? res.Message : 'Không thể nộp bài. Vui lòng thử lại.');
                 }
-            });
+            }
+
+            function submitFailed() {
+                showSubmitError('Lỗi kết nối mạng khi nộp bài. Vui lòng bấm Nộp bài lại.');
+            }
+
+            if (keepalive) {
+                fetch(url, {
+                    method: 'POST', keepalive: true,
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                    body: new URLSearchParams($.param(data))
+                }).then(function (response) { return response.json(); }).then(submitted, submitFailed);
+            } else {
+                $.ajax({ url: url, type: 'POST', dataType: 'json', data: data, success: submitted, error: submitFailed });
+            }
         }
 
         function showSubmitError(message) {
