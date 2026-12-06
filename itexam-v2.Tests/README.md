@@ -19,6 +19,7 @@ decisions. It does not verify SQL transactions or Razor rendering.
 
 Open `WorkspaceNavigationTests.html` directly in a modern browser for the
 package-free client-side navigation regression checks (desktop collapse and
-persistence, focus mode, mobile drawer, keyboard focus, resize and blocked
-storage). The page loads the production CSS and script in isolated frames;
+persistence, collapsed dashboard flyout with hover/click/keyboard access,
+focus mode, mobile drawer, keyboard focus, resize and blocked storage).
+The page loads the production CSS and script in isolated frames;
 it does not replace signed-in Razor/role checks against the running app.

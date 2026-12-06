@@ -2239,6 +2239,7 @@ body.workspace-shell {
 .workspace-submenu a { display: block; font-size: .77rem; padding: 8px 9px; border-radius: 5px; color: #667a8f; text-decoration: none; }
 .workspace-submenu a:hover { background: #f2f7fc; }
 .workspace-submenu a.is-active { color: #0284c1; background: #eff8fe; font-weight: 700; }
+.workspace-submenu-toggle, .workspace-submenu-title { display: none; }
 .workspace-sidebar-bottom { flex-shrink: 0; border-top: 1px solid #e8edf3; padding: 10px; }
 .workspace-sidebar-caption { display: block; padding: 7px 11px 0; font-size: .68rem; color: #8d9aab; }
 .workspace-topbar {
@@ -2312,6 +2313,36 @@ body.workspace-shell {
     .workspace-collapsed .workspace-brand-row { padding: 0 16px; }
     .workspace-collapsed .workspace-menu { padding-top: 14px; }
     .workspace-collapsed .workspace-link { justify-content: center; padding: 10px 0; }
+    .workspace-collapsed .workspace-menu-group > a.workspace-link { display: none; }
+    .workspace-collapsed .workspace-submenu-toggle { display: flex; }
+    .workspace-collapsed .workspace-submenu {
+        display: none;
+        position: fixed;
+        left: var(--workspace-sidebar-width);
+        width: 224px;
+        max-height: calc(100vh - 16px);
+        max-height: calc(100dvh - 16px);
+        overflow-y: auto;
+        margin: 0;
+        padding: 8px;
+        border: 1px solid #e1e8ef;
+        border-radius: 8px;
+        background: #fff;
+        box-shadow: 0 8px 24px rgba(15, 23, 42, .14);
+    }
+    /* Escape nav overflow and bridge padding, scrollbar and sidebar border. */
+    .workspace-collapsed .workspace-menu-group::after {
+        content: "";
+        display: none;
+        position: fixed;
+        left: var(--workspace-submenu-trigger-right);
+        top: var(--workspace-submenu-trigger-top);
+        width: calc(var(--workspace-sidebar-width) - var(--workspace-submenu-trigger-right));
+        height: var(--workspace-submenu-trigger-height);
+    }
+    .workspace-collapsed .workspace-menu-group.is-submenu-open::after,
+    .workspace-collapsed .workspace-menu-group.is-submenu-open .workspace-submenu { display: block; }
+    .workspace-collapsed .workspace-submenu-title { display: block; padding: 5px 9px 8px; color: #33485e; font-size: .8rem; font-weight: 700; }
     body.workspace-shell.workspace-focus { --workspace-sidebar-width: 0px; }
     .workspace-focus .workspace-sidebar { transform: translateX(-100%); visibility: hidden; }
 }

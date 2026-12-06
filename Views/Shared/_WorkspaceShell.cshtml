@@ -36,11 +36,18 @@
         <p class="workspace-menu-heading workspace-label">@(Model.IsAdmin ? "QUẢN TRỊ" : "LÀM VIỆC")</p>
         @if (Model.IsTeacher)
         {
-            @MenuLink("Bàn làm việc", "bi:grid-1x2", "Index", "TeacherDashboard", controller == "teacherdashboard")
-            <div class="workspace-submenu workspace-label" aria-label="Bàn làm việc giáo viên">
-                <a href="@Url.Action("Index", "TeacherDashboard")#exams" data-dashboard-tab="exams">Bài kiểm tra</a>
-                <a href="@Url.Action("Index", "TeacherDashboard")#practices" data-dashboard-tab="practices">Bài thực hành</a>
-                <a href="@Url.Action("Index", "TeacherDashboard")#student-accounts" data-dashboard-tab="student-accounts">Tài khoản học sinh</a>
+            <div class="workspace-menu-group">
+                @MenuLink("Bàn làm việc", "bi:grid-1x2", "Index", "TeacherDashboard", controller == "teacherdashboard")
+                <button type="button" id="workspace-dashboard-submenu-toggle" class="workspace-link workspace-submenu-toggle @(controller == "teacherdashboard" ? "is-active" : "")"
+                        aria-label="Bàn làm việc" title="Bàn làm việc" aria-controls="workspace-dashboard-submenu" aria-expanded="false">
+                    <span class="iconify" data-icon="bi:grid-1x2" aria-hidden="true"></span>
+                </button>
+                <div id="workspace-dashboard-submenu" class="workspace-submenu" role="group" aria-label="Bàn làm việc giáo viên">
+                    <span class="workspace-submenu-title" aria-hidden="true">Bàn làm việc</span>
+                    <a href="@Url.Action("Index", "TeacherDashboard")#exams" data-dashboard-tab="exams">Bài kiểm tra</a>
+                    <a href="@Url.Action("Index", "TeacherDashboard")#practices" data-dashboard-tab="practices">Bài thực hành</a>
+                    <a href="@Url.Action("Index", "TeacherDashboard")#student-accounts" data-dashboard-tab="student-accounts">Tài khoản học sinh</a>
+                </div>
             </div>
             <p class="workspace-menu-heading workspace-label">HỌC LIỆU &amp; KIỂM TRA</p>
             @MenuLink("Soạn bài giảng", "bi:journal-code", "Manage", "Lesson", controller == "lesson" && action == "manage")
