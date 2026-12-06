@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Workspace navigation regression checks</title>
+<h1>Workspace navigation regression checks</h1>
+<p>Runs the production script and stylesheet in isolated desktop/mobile frames. No server, packages, accounts, or database required.</p>
+<pre id="results">Running…</pre>
+<script>
+(async function () {
+    const results = [];
+    const key = 'itexam.workspace.sidebarCollapsed';
+    const original = localStorage.getItem(key);
+    const base = new URL('../', location.href).href;
+    const wait = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    function assert(condition, message) { if (!condition) throw new Error(message); }
+    async function fixture(width, saved, denyStorage) {
+        if (saved === null) localStorage.removeItem(key); else localStorage.setItem(key, saved);
+        const frame = document.createElement('iframe');
+        frame.style.cssText = 'position:absolute;left:-10000px;height:850px;border:0;width:' + width + 'px';
+        const loaded = new Promise(resolve => frame.onload = resolve);
+        frame.srcdoc = `<!doctype html><html><head><base href="${base}"><link rel="stylesheet" href="Content/requiredCSS/bootstrap.css"><link rel="stylesheet" href="Content/Site.css"></head>
+          <body class="workspace-shell">
+          <aside id="workspace-sidebar" class="workspace-sidebar"><a id="brand" href="#home">Home</a><button id="workspace-drawer-close" class="workspace-drawer-close">Close</button><nav><a id="first-link" href="#first">First</a><button id="last-link">Last</button></nav></aside>
+          <button id="workspace-backdrop" class="workspace-backdrop" hidden>Backdrop</button>
+          <header class="workspace-topbar"><button id="workspace-menu-toggle">Menu</button><div class="workspace-topbar-actions"><button id="workspace-focus-toggle">Focus</button></div></header>
+          <main id="workspace-main" class="workspace-main"><button id="content-button">Content</button></main>
+          <div id="login-owner-alerts"></div><footer class="workspace-footer"></footer>
+          ${denyStorage ? '<script>Object.defineProperty(window,"localStorage",{get(){throw new Error("denied")}})<\/script>' : ''}
+          <script src="Scripts/workspace-navigation.js"><\/script></body></html>`;
+        document.body.appendChild(frame);
+        await loaded; await wait();
+        const win = frame.contentWindow, doc = win.document;
+        return { frame, win, doc, get: id => doc.getElementById(id), click: id => doc.getElementById(id).click(),
+            key: (value, shift) => doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: value, shiftKey: !!shift, bubbles: true, cancelable: true })) };
+    }
+    async function check(name, run) {
+        try { await run(); results.push({ name, passed: true }); }
+        catch (error) { results.push({ name, passed: false, error: error.message }); }
+        document.querySelectorAll('iframe').forEach(frame => frame.remove());
+    }
+    try {
+        await check('Desktop: full-width content, compact header, collapse and persisted preference', async () => {
+            const f = await fixture(1440, 'false');
+            assert(f.get('workspace-sidebar').getBoundingClientRect().width === 224, 'Expanded sidebar is 224px');
+            assert(f.doc.querySelector('header').getBoundingClientRect().height === 56, 'Header is 56px');
+            assert(parseFloat(f.win.getComputedStyle(f.doc.body).paddingLeft) === 224, 'Content clears expanded sidebar');
+            f.click('workspace-menu-toggle'); await wait();
+            assert(f.get('workspace-sidebar').getBoundingClientRect().width === 64, 'Collapsed sidebar is 64px');
+            assert(f.get('workspace-menu-toggle').getAttribute('aria-expanded') === 'false', 'Collapsed toggle announces state');
+            assert(localStorage.getItem(key) === 'true', 'Collapse preference persisted');
+            const reloaded = await fixture(1440, localStorage.getItem(key));
+            assert(reloaded.get('workspace-sidebar').getBoundingClientRect().width === 64, 'Preference restored on next page');
+        });
+        await check('Desktop: focus mode reclaims sidebar width and Escape restores navigation', async () => {
+            const f = await fixture(1440, 'false');
+            f.click('workspace-focus-toggle'); await wait();
+            assert(parseFloat(f.win.getComputedStyle(f.doc.body).paddingLeft) === 0, 'Focus mode uses full width');
+            assert(f.get('workspace-sidebar').inert, 'Hidden sidebar cannot receive keyboard focus');
+            assert(f.get('workspace-focus-toggle').getAttribute('aria-pressed') === 'true', 'Focus state announced');
+            f.key('Escape'); await wait();
+            assert(!f.get('workspace-sidebar').inert, 'Navigation restored');
+            assert(f.doc.activeElement === f.get('workspace-focus-toggle'), 'Focus returns to focus-mode button');
+            assert(localStorage.getItem(key) === 'false', 'Focus mode does not change collapse preference');
+        });
+        await check('Mobile: drawer opens without shifting content and closes with Escape/backdrop/link', async () => {
+            const f = await fixture(375, 'true');
+            assert(parseFloat(f.win.getComputedStyle(f.doc.body).paddingLeft) === 0, 'Mobile content starts at viewport edge');
+            assert(f.get('workspace-sidebar').inert, 'Closed drawer not focusable');
+            f.click('workspace-menu-toggle'); await wait();
+            assert(f.get('workspace-sidebar').getAttribute('aria-modal') === 'true', 'Drawer announced as modal');
+            assert(f.get('workspace-sidebar').getBoundingClientRect().width === 224, 'Mobile drawer keeps full labels');
+            assert(f.get('workspace-main').inert, 'Page behind modal is inert');
+            assert(f.doc.activeElement === f.get('workspace-drawer-close'), 'Drawer receives focus');
+            f.key('Escape'); await wait();
+            assert(f.get('workspace-backdrop').hidden && !f.get('workspace-main').inert, 'Escape restores page');
+            assert(f.doc.activeElement === f.get('workspace-menu-toggle'), 'Escape restores trigger focus');
+            f.click('workspace-menu-toggle'); f.click('workspace-backdrop');
+            assert(f.get('workspace-backdrop').hidden, 'Backdrop closes drawer');
+            f.click('workspace-menu-toggle'); f.click('first-link');
+            assert(f.get('workspace-backdrop').hidden, 'Navigation closes drawer');
+        });
+        await check('Mobile: Tab and Shift+Tab stay inside drawer', async () => {
+            const f = await fixture(375, 'false');
+            f.click('workspace-menu-toggle');
+            f.get('last-link').focus(); f.key('Tab');
+            assert(f.doc.activeElement === f.get('brand'), 'Tab wraps to first drawer control');
+            f.key('Tab', true);
+            assert(f.doc.activeElement === f.get('last-link'), 'Shift+Tab wraps to last drawer control');
+            f.get('content-button').focus();
+            assert(f.get('workspace-sidebar').contains(f.doc.activeElement), 'Focus cannot move to page behind drawer');
+        });
+        await check('Resize: an open mobile drawer cannot leave desktop inert or scroll-locked', async () => {
+            const f = await fixture(375, 'false');
+            f.click('workspace-menu-toggle'); f.frame.style.width = '1440px';
+            await new Promise(resolve => setTimeout(resolve, 100)); await wait();
+            assert(!f.get('workspace-main').inert, 'Desktop content interactive');
+            assert(!f.doc.body.classList.contains('workspace-drawer-open'), 'Drawer scroll lock removed');
+            assert(!f.get('workspace-sidebar').inert, 'Desktop navigation interactive');
+            assert(!f.get('workspace-sidebar').hasAttribute('aria-modal'), 'Desktop sidebar not modal');
+        });
+        await check('Restricted browser: navigation still works when localStorage throws', async () => {
+            const f = await fixture(1440, 'false', true);
+            f.click('workspace-menu-toggle');
+            assert(f.get('workspace-menu-toggle').getAttribute('aria-expanded') === 'false', 'Collapse still works');
+            f.click('workspace-menu-toggle');
+            assert(f.get('workspace-menu-toggle').getAttribute('aria-expanded') === 'true', 'Expand still works');
+        });
+    } finally {
+        if (original === null) localStorage.removeItem(key); else localStorage.setItem(key, original);
+    }
+    window.workspaceTestResults = { passed: results.filter(result => result.passed).length, total: results.length, results };
+    document.getElementById('results').textContent = JSON.stringify(window.workspaceTestResults, null, 2);
+    document.title = `${window.workspaceTestResults.passed}/${results.length} workspace navigation checks passed`;
+}());
+</script>
+</html>
