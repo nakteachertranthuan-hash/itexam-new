@@ -2,6 +2,7 @@
 @using Newtonsoft.Json
 @{
     ViewBag.Title = (Model.IsPreviewMode ? "[Xem thử] " : "Làm bài: ") + Model.ExamTitle;
+    var expiryJitterMs = Model.Questions.Any(q => q.QuestionType == itexam_v2.Common.Enums.QuestionType.CloudPractice) ? 0 : 5000;
 }
 
 <link rel="stylesheet" href="@Url.Content("~/Content/matching-question.css")" />
@@ -188,7 +189,7 @@
                     </div>
                 </div>
 
-                <fieldset id="questions-container" data-expiry-jitter-ms="5000">
+                <fieldset id="questions-container" data-expiry-jitter-ms="@expiryJitterMs">
                     @foreach (var q in Model.Questions)
                     {
                         <div class="card shadow-sm border-0 mb-4 question-card @(q.IsFlagged ? "is-flagged-card" : "")"
@@ -1228,7 +1229,9 @@
             expirySubmission.scheduled = true;
             $('#btn-submit-exam').prop('disabled', true).text('Đang chờ nộp bài...');
             Swal.close();
-            setTimeout(function () { submitExamNow(true); }, Math.max(0, expirySubmission.at - performance.now()));
+            const delay = expirySubmission.at - performance.now();
+            if (delay > 0) setTimeout(function () { submitExamNow(true); }, delay);
+            else submitExamNow(true);
         }
 
         function submitExamNow(isTimeout) {
