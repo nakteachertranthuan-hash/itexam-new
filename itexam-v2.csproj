@@ -465,6 +465,7 @@
     <Content Include="Scripts\customFetch.js" />
     <Content Include="Scripts\activation-codes.js" />
     <Content Include="Scripts\main_js.js" />
+    <Content Include="Scripts\workspace-navigation.js" />
     <Content Include="Scripts\password-strength.js" />
     <Content Include="Scripts\requiredJS\bootstrap.bundle.js" />
     <Content Include="Scripts\requiredJS\bootstrap.bundle.min.js" />
@@ -632,6 +633,7 @@
     <Content Include="Views\_ViewStart.cshtml" />
     <Content Include="Views\Shared\Error.cshtml" />
     <Content Include="Views\Shared\_Layout.cshtml" />
+    <Content Include="Views\Shared\_WorkspaceShell.cshtml" />
     <Content Include="Views\Home\About.cshtml" />
     <Content Include="Views\Home\Contact.cshtml" />
     <Content Include="Views\Home\Index.cshtml" />

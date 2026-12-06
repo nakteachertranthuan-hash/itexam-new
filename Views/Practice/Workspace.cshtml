@@ -326,12 +326,14 @@
         $guideToggle.on('click', function () { setGuideVisible($guide.prop('hidden')); });
         // 2.1 Ẩn nav, thanh toolbar và hướng dẫn để mở rộng không gian
         $('#btn-expand-workspace').on('click', function () {
-            // Giả sử thanh navbar có class là '.navbar' hoặc thẻ <nav>
-            const navbar = document.querySelector('.navbar') || document.querySelector('nav');
+            // The authenticated shell and the public navbar have separate layouts.
+            const hasWorkspaceShell = document.body.classList.contains('workspace-shell');
+            const navbar = hasWorkspaceShell ? null : document.querySelector('#nav');
 
             if (!isWorkspaceExpanded) {
                 // Mở rộng
                 if (navbar) navbar.style.display = 'none';
+                document.body.classList.toggle('workspace-editor-expanded', hasWorkspaceShell);
                 // Bỏ khoảng trống margin-top 70px của thẻ main
                 $('main').css('margin-top', '0');
 
@@ -346,11 +348,12 @@
             } else {
                 // Thu nhỏ về bình thường
                 if (navbar) navbar.style.display = '';
+                document.body.classList.remove('workspace-editor-expanded');
                 // Xóa style margin-top nội tuyến để thẻ main nhận lại 70px từ file CSS
                 $('main').css('margin-top', '');
 
-                $('#guide-panel').removeClass('collapsed');
-                $('.workspace-wrapper').css('height', 'calc(100vh - 64px)');
+                setGuideVisible(guideWasVisible);
+                $('.workspace-wrapper').removeClass('is-expanded').css('height', '');
 
                 $('#expand-workspace-icon').attr('data-icon', 'bi:arrows-fullscreen');
                 $(this).find('span.d-none').text('Mở rộng không gian');

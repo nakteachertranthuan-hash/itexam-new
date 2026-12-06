@@ -6,7 +6,7 @@
     string googleClientId = ConfigurationManager.AppSettings["GoogleAuth:ClientId"];
 }
 
-<main>
+<main class="teacher-dashboard-page">
     <div class="container-fluid py-4 px-lg-5">
         @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "teacher-dash-token-form", style = "display:none;" }))
         {
@@ -15,8 +15,8 @@
 
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
             <div>
-                <h3 class="fw-bold mb-1">Bàn làm việc Giáo viên: @Model.TeacherName</h3>
-                <p class="text-muted mb-0">Quản lý học liệu theo Khối, theo dõi điểm kiểm tra theo lớp và xem bài thực hành của học sinh.</p>
+                <h3 class="fw-bold mb-1">Bàn làm việc giáo viên</h3>
+                <p class="text-muted mb-0">@Model.TeacherName · Quản lý học liệu, theo dõi kiểm tra và thực hành theo lớp.</p>
             </div>
 
             <div class="d-flex flex-wrap gap-2">
@@ -543,7 +543,18 @@
             const targetPane = $(this).data('target-pane');
             $('.teacher-tab-pane').addClass('d-none');
             $(targetPane).removeClass('d-none');
+            const hash = '#' + this.id.replace('btn-tab-', '');
+            if (window.location.hash !== hash) window.location.hash = hash;
         });
+
+        // Sidebar deep links also work on first load and with browser Back/Forward.
+        function openDashboardTabFromHash() {
+            const tabs = { '#exams': '#btn-tab-exams', '#practices': '#btn-tab-practices', '#student-accounts': '#btn-tab-student-accounts' };
+            const button = tabs[window.location.hash || '#exams'];
+            if (button) $(button).trigger('click');
+        }
+        $(window).on('hashchange', openDashboardTabFromHash);
+        openDashboardTabFromHash();
 
         // =====================================================================
         // 2. TAB 1: CHỌN LỚP + CHỌN ĐỀ KIỂM TRA + LỌC TRẠNG THÁI + RELOAD

@@ -1,0 +1,130 @@
+﻿(function () {
+    'use strict';
+    const sidebar = document.getElementById('workspace-sidebar');
+    if (!sidebar) return;
+    const body = document.body;
+    const toggle = document.getElementById('workspace-menu-toggle');
+    const close = document.getElementById('workspace-drawer-close');
+    const backdrop = document.getElementById('workspace-backdrop');
+    const focusToggle = document.getElementById('workspace-focus-toggle');
+    const mobile = window.matchMedia('(max-width: 991.98px)');
+    const storageKey = 'itexam.workspace.sidebarCollapsed';
+    let collapsed = window.matchMedia('(max-width: 1199.98px)').matches;
+    let drawerOpen = false;
+    let focused = false;
+    try {
+        const saved = localStorage.getItem(storageKey);
+        if (saved !== null) collapsed = saved === 'true';
+    } catch (error) { /* Navigation must also work with storage disabled. */ }
+
+    function render() {
+        const sidebarHidden = mobile.matches ? !drawerOpen : focused;
+        body.classList.toggle('workspace-collapsed', collapsed);
+        body.classList.toggle('workspace-drawer-open', mobile.matches && drawerOpen);
+        body.classList.toggle('workspace-focus', !mobile.matches && focused);
+        sidebar.inert = sidebarHidden;
+        sidebar.setAttribute('aria-hidden', String(sidebarHidden));
+        if (mobile.matches && drawerOpen) {
+            sidebar.setAttribute('role', 'dialog');
+            sidebar.setAttribute('aria-modal', 'true');
+        } else {
+            sidebar.removeAttribute('role');
+            sidebar.removeAttribute('aria-modal');
+        }
+        backdrop.hidden = !(mobile.matches && drawerOpen);
+        ['workspace-main', 'login-owner-alerts'].forEach(function (id) {
+            const element = document.getElementById(id);
+            if (element) element.inert = mobile.matches && drawerOpen;
+        });
+        document.querySelectorAll('.workspace-topbar-actions, .workspace-footer, .workspace-notice').forEach(function (element) {
+            element.inert = mobile.matches && drawerOpen;
+        });
+        toggle.setAttribute('aria-expanded', String(mobile.matches ? drawerOpen : !collapsed && !focused));
+        const label = mobile.matches ? (drawerOpen ? 'Đóng menu' : 'Mở menu') : focused || collapsed ? 'Mở rộng menu' : 'Thu gọn menu';
+        toggle.setAttribute('aria-label', label);
+        toggle.title = label;
+        focusToggle.setAttribute('aria-pressed', String(focused));
+        focusToggle.setAttribute('aria-label', focused ? 'Thoát chế độ tập trung' : 'Chế độ tập trung');
+        focusToggle.title = focusToggle.getAttribute('aria-label');
+    }
+
+    function setDrawer(open, restoreFocus) {
+        drawerOpen = open;
+        render();
+        if (open) close.focus();
+        else if (restoreFocus) toggle.focus();
+    }
+
+    toggle.addEventListener('click', function () {
+        if (mobile.matches) {
+            setDrawer(!drawerOpen, false);
+        } else {
+            if (focused) { focused = false; collapsed = false; }
+            else collapsed = !collapsed;
+            try { localStorage.setItem(storageKey, String(collapsed)); } catch (error) {}
+            render();
+            window.dispatchEvent(new Event('resize'));
+        }
+    });
+    close.addEventListener('click', function () { setDrawer(false, true); });
+    backdrop.addEventListener('click', function () { setDrawer(false, true); });
+    focusToggle.addEventListener('click', function () {
+        focused = !focused;
+        render();
+        window.dispatchEvent(new Event('resize'));
+    });
+    sidebar.querySelectorAll('a').forEach(function (link) {
+        link.addEventListener('click', function () {
+            if (mobile.matches) setDrawer(false, true);
+        });
+    });
+
+    document.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && drawerOpen) {
+            event.preventDefault();
+            setDrawer(false, true);
+        } else if (event.key === 'Escape' && focused && !event.defaultPrevented) {
+            focused = false;
+            render();
+            focusToggle.focus();
+        } else if (event.key === 'Tab' && mobile.matches && drawerOpen) {
+            const elements = Array.from(sidebar.querySelectorAll('a[href], button:not([disabled])'))
+                .filter(function (element) { return element.getClientRects().length > 0; });
+            const first = elements[0];
+            const last = elements[elements.length - 1];
+            if (event.shiftKey && (document.activeElement === first || !sidebar.contains(document.activeElement))) {
+                event.preventDefault(); last.focus();
+            } else if (!event.shiftKey && (document.activeElement === last || !sidebar.contains(document.activeElement))) {
+                event.preventDefault(); first.focus();
+            }
+        }
+    });
+    document.addEventListener('focusin', function (event) {
+        if (mobile.matches && drawerOpen && !sidebar.contains(event.target)) close.focus();
+    });
+    function resetForViewport() {
+        const restoreFocus = sidebar.contains(document.activeElement) && mobile.matches;
+        drawerOpen = false;
+        focused = false;
+        render();
+        if (restoreFocus) toggle.focus();
+    }
+    if (mobile.addEventListener) mobile.addEventListener('change', resetForViewport);
+    else mobile.addListener(resetForViewport);
+    window.addEventListener('pageshow', resetForViewport);
+
+    function updateDashboardLink() {
+        const links = sidebar.querySelectorAll('[data-dashboard-tab]');
+        const dashboard = document.querySelector('.teacher-dashboard-page');
+        const tab = window.location.hash.slice(1) || 'exams';
+        links.forEach(function (link) {
+            const active = !!dashboard && link.dataset.dashboardTab === tab;
+            link.classList.toggle('is-active', active);
+            if (active) link.setAttribute('aria-current', 'page');
+            else link.removeAttribute('aria-current');
+        });
+    }
+    window.addEventListener('hashchange', updateDashboardLink);
+    updateDashboardLink();
+    render();
+}());

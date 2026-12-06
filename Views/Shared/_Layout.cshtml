@@ -133,8 +133,14 @@
         }
     </style>
 </head>
-<body>
-    <!-- NAV -->
+<body class="@(currentUser != null ? "workspace-shell" : "")">
+    @if (currentUser != null)
+    {
+        @Html.Partial("_WorkspaceShell", currentUser)
+    }
+    else
+    {
+    <!-- Public navigation stays separate from the signed-in workspace. -->
     <nav class="nav" id="nav">
         <div class="nav-inner">
             <!-- Logo & Tên thương hiệu ITExam -->
@@ -170,158 +176,11 @@
                         </a>
                     </li>
                 }
-                else if (currentUser.IsStudent)
-                {
-                    <!-- 2. MENU HỌC SINH (HỌC TẬP - THỰC HÀNH CLOUD - KIỂM TRA) -->
-                    <li>
-                        <a href="@Url.Action("Index", "StudentPortal")"
-                           class="@(currentController == "studentportal" ? "active-nav-link" : "")">
-                            <span class="iconify me-1" data-icon="bi:grid-1x2"></span>Tổng quan
-                        </a>
-                    </li>
-                    <li>
-                        <a href="@Url.Action("Index", "Lesson")"
-                           class="@(currentController == "lesson" ? "active-nav-link" : "")">
-                            <span class="iconify me-1" data-icon="bi:book"></span>Học lý thuyết
-                        </a>
-                    </li>
-                    <li>
-                        <a href="@Url.Action("Index", "Practice")"
-                           class="@(currentController == "practice" ? "active-nav-link" : "")">
-                            <span class="iconify me-1" data-icon="bi:google"></span>Thực hành Cloud
-                        </a>
-                    </li>
-                    <li>
-                        <a href="@Url.Action("Index", "Exam")"
-                           class="@(currentController == "exam" ? "active-nav-link" : "")">
-                            <span class="iconify me-1" data-icon="bi:patch-check"></span>Kiểm tra
-                        </a>
-                    </li>
-                    <li>
-                        @{
-                            string studentInitials = AvatarImageProcessor.GetInitials(currentUser.FullName, currentUser.Username);
-                            bool isProfileActive = currentController == "account" && currentAction == "profile";
-                        }
-                        <a href="@Url.Action("Profile", "Account")"
-                           id="nav-student-profile-link"
-                           class="nav-user-pill nav-user-pill-link @(isProfileActive ? "active-profile-pill" : "")"
-                           title="Hồ sơ của em — @currentUser.SchoolName">
-                            <img id="nav-student-avatar-img"
-                                 class="nav-avatar-img"
-                                 src="@(currentUser.HasAvatar ? Url.Action("MyAvatar", "Account", new { v = currentUser.AvatarVersion }) : "")"
-                                 alt="Ảnh đại diện"
-                                 style="@(currentUser.HasAvatar ? "" : "display:none;")"
-                                 onerror="this.style.display='none';document.getElementById('nav-student-avatar-initials').style.display='inline-flex';" />
-                            <span id="nav-student-avatar-initials"
-                                  class="nav-avatar-initials"
-                                  style="@(currentUser.HasAvatar ? "display:none;" : "")">@studentInitials</span>
-                            <span>@currentUser.FullName</span>
-                            @if (!string.IsNullOrWhiteSpace(currentUser.ClassName))
-                            {
-                                <span class="badge bg-primary rounded-pill">@currentUser.ClassName</span>
-                            }
-                            else if (currentUser.Grade.HasValue)
-                            {
-                                <span class="badge bg-primary rounded-pill">Khối @((int)currentUser.Grade.Value)</span>
-                            }
-                        </a>
-                    </li>
-                    <li>
-                        <a href="javascript:void(0);"
-                           onclick="document.getElementById('global-logout-form').submit();"
-                           class="nav-cta animate-blue-green nav-logout-btn">
-                            <span class="iconify" data-icon="bi:box-arrow-left"></span> Đăng xuất
-                        </a>
-                    </li>
-                }
-                else if (currentUser.IsTeacher)
-                {
-                    <!-- 3. MENU GIÁO VIÊN -->
-                    <li>
-                        <a href="@Url.Action("Index", "TeacherDashboard")"
-                           class="@(currentController == "teacherdashboard" ? "active-nav-link" : "")">
-                            <span class="iconify me-1" data-icon="bi:speedometer2"></span>Bàn làm việc GV
-                        </a>
-                    </li>
-                    <li>
-                        <a href="@Url.Action("Manage", "Lesson")"
-                           class="@(currentController == "lesson" && currentAction == "manage" ? "active-nav-link" : "")">
-                            <span class="iconify me-1" data-icon="bi:journal-code"></span>Soạn bài giảng
-                        </a>
-                    </li>
-                    <li class="nav-item">
-                        <a class="nav-link d-flex align-items-center gap-1 @(ViewContext.RouteData.Values["controller"]?.ToString() == "Practice" && ViewContext.RouteData.Values["action"]?.ToString() == "Manage" ? "active fw-bold text-primary" : "")"
-                           href="@Url.Action("Manage", "Practice")">
-                            <span class="iconify" data-icon="mdi:google-drive" data-width="18"></span>
-                            <span>QL Thực hành</span>
-                        </a>
-                    </li>
-                    <li>
-                        <a href="@Url.Action("Index", "TeacherExam")"
-                           class="@(currentController == "teacherexam" ? "active-nav-link" : "")">
-                            <span class="iconify me-1" data-icon="bi:collection-play"></span>Ngân hàng - Đề thi
-                        </a>
-                    </li>
-                    <li class="dropdown">
-                        <button type="button" id="teacher-login-bell" class="btn btn-sm btn-outline-primary position-relative"
-                                data-bs-toggle="dropdown" aria-expanded="false" aria-label="Thông báo yêu cầu hủy phiên">
-                            <span class="iconify" data-icon="bi:bell" aria-hidden="true"></span>
-                            <span id="teacher-login-unread" class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" hidden></span>
-                        </button>
-                        <div class="dropdown-menu dropdown-menu-end shadow" aria-labelledby="teacher-login-bell">
-                            <h2 class="dropdown-header">Yêu cầu hủy phiên đăng nhập</h2>
-                            <div id="teacher-login-requests" style="max-height: 50vh; overflow-y: auto;">
-                                <p class="dropdown-item-text mb-0">Không có yêu cầu đang chờ.</p>
-                            </div>
-                        </div>
-                    </li>
-                    <li>
-                        <span class="nav-user-pill">
-                            <span class="iconify text-success" data-icon="bi:person-workspace"></span>
-                            <span>GV: @currentUser.FullName</span>
-                        </span>
-                    </li>
-                    <li>
-                        <a href="javascript:void(0);"
-                           onclick="document.getElementById('global-logout-form').submit();"
-                           class="nav-cta animate-blue-green nav-logout-btn">
-                            <span class="iconify" data-icon="bi:box-arrow-left"></span> Đăng xuất
-                        </a>
-                    </li>
-                }
-                else if (currentUser.IsAdmin)
-                {
-                    <!-- 4. MENU QUẢN TRỊ VIÊN (ADMIN) -->
-                    <li>
-                        <a href="@Url.Action("Index", "AdminManage")" class="btn btn-primary d-inline-flex align-items-center gap-1">
-                            <span class="iconify" data-icon="mdi:cog-outline" data-width="18"></span>
-                            <span>Quản trị Trường, Lớp &amp; Tài khoản</span>
-                        </a>
-                    </li>
-                    <li>
-                        <a href="@Url.Action("Index", "AdminDashboard")"
-                           class="@(currentController == "admindashboard" ? "active-nav-link" : "")">
-                            <span class="iconify me-1" data-icon="bi:shield-lock"></span>Quản trị Hệ thống
-                        </a>
-                    </li>
-                    <li>
-                        <span class="nav-user-pill">
-                            <span class="iconify text-danger" data-icon="bi:award-fill"></span>
-                            <span>Admin: @currentUser.FullName</span>
-                        </span>
-                    </li>
-                    <li>
-                        <a href="javascript:void(0);"
-                           onclick="document.getElementById('global-logout-form').submit();"
-                           class="nav-cta animate-blue-green nav-logout-btn">
-                            <span class="iconify" data-icon="bi:box-arrow-left"></span> Đăng xuất
-                        </a>
-                    </li>
-                }
             </ul>
         </div>
         <hr />
     </nav>
+    }
 
     @if (currentUser != null)
     {
@@ -345,14 +204,16 @@
     @{ var expiredFormNotice = TempData["ITExam_ExpiredFormNotice"] as string; }
     @if (!string.IsNullOrEmpty(expiredFormNotice))
     {
-        <div class="container mt-3">
+        <div class="container mt-3 workspace-notice">
             <div class="alert alert-warning" role="alert">@expiredFormNotice</div>
         </div>
     }
-    @RenderBody()
+    <div id="workspace-main" class="@(currentUser != null ? "workspace-main" : "public-main")" tabindex="-1">
+        @RenderBody()
+    </div>
 
     <!-- FOOTER -->
-    <div>
+    <div class="@(currentUser != null ? "workspace-footer" : "")">
         <footer class="footer bg-blue-to-green">
             <div class="container">
                 <div class="footer-socials">
@@ -371,6 +232,10 @@
     @Scripts.Render("~/bundles/bootstrap")
     <script src="https://code.iconify.design/3/3.1.1/iconify.min.js"></script>
     <script src="~/Scripts/main_js.js"></script>
+    @if (currentUser != null)
+    {
+        <script src="@Url.Content("~/Scripts/workspace-navigation.js")"></script>
+    }
     <!-- Nạp js và css của Sweetalert2 -->
     <!--<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11.7.12/dist/sweetalert2.min.css">
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.7.12/dist/sweetalert2.all.min.js"></script>-->

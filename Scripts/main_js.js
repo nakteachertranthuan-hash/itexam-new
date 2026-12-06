@@ -20,6 +20,7 @@ function observeMediaChange(mediaQuery, callback) {
 const nav = document.getElementById('nav');
 const navToggle = document.getElementById('navToggle');
 const navLinks = document.getElementById('navLinks');
+if (nav && navToggle && navLinks) {
 window.addEventListener('scroll', () => nav.classList.toggle('scrolled', window.scrollY > 40));
 const compactNav = window.matchMedia('(max-width: 991.98px)');
 function setNavOpen(open) {
@@ -43,6 +44,7 @@ nav.addEventListener('keydown', event => {
     navToggle.focus();
   }
 });
+}
 
 // ===== SCROLL REVEAL =====
 const observer = new IntersectionObserver((entries) => {
