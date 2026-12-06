@@ -122,6 +122,52 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void QuestionBankPaginatesTheFilteredSchoolResultsInDescendingIdOrder()
+        {
+            var viewer = new UserSessionModel { Role = UserRole.Admin, SchoolId = OwnSchool };
+            var matching = Enumerable.Range(1, 45).Select(id => new Question
+            {
+                Id = id, SchoolId = OwnSchool, SubjectId = 3, Grade = GradeLevel.Grade7,
+                QuestionType = QuestionType.SingleChoice, ContentHtml = "Question with keyword"
+            });
+            var other = new[]
+            {
+                new Question { Id = 46, SchoolId = OtherSchool, SubjectId = 3, Grade = GradeLevel.Grade7, QuestionType = QuestionType.SingleChoice, ContentHtml = "keyword" },
+                new Question { Id = 47, SchoolId = OwnSchool, SubjectId = 4, Grade = GradeLevel.Grade7, QuestionType = QuestionType.SingleChoice, ContentHtml = "keyword" },
+                new Question { Id = 48, SchoolId = OwnSchool, SubjectId = 3, Grade = GradeLevel.Grade8, QuestionType = QuestionType.SingleChoice, ContentHtml = "keyword" },
+                new Question { Id = 49, SchoolId = OwnSchool, SubjectId = 3, Grade = GradeLevel.Grade7, QuestionType = QuestionType.Ordering, ContentHtml = "keyword" },
+                new Question { Id = 50, SchoolId = OwnSchool, SubjectId = 3, Grade = GradeLevel.Grade7, QuestionType = QuestionType.SingleChoice, ContentHtml = "unrelated" },
+                new Question { Id = 51, SchoolId = OwnSchool, SubjectId = 3, Grade = GradeLevel.Grade7, QuestionType = QuestionType.SingleChoice, ContentHtml = "keyword", IsActive = false }
+            };
+            var scoped = TeacherExamManageService.QuestionsInBankScope(matching.Concat(other).AsQueryable(), viewer);
+            var filter = new QuestionFilterInputModel
+            {
+                SubjectId = 3, Grade = GradeLevel.Grade7, QuestionType = QuestionType.SingleChoice, Keyword = " keyword "
+            };
+            var filtered = TeacherExamManageService.FilterQuestionBank(scoped, filter);
+            Assert.That(filtered.Count(), Is.EqualTo(45));
+            Assert.That(TeacherExamManageService.SelectQuestionBankPage(filtered, 1).Select(q => q.Id), Is.EqualTo(Enumerable.Range(26, 20).Reverse()));
+            Assert.That(TeacherExamManageService.SelectQuestionBankPage(filtered, 2).Select(q => q.Id), Is.EqualTo(Enumerable.Range(6, 20).Reverse()));
+            Assert.That(TeacherExamManageService.SelectQuestionBankPage(filtered, 3).Select(q => q.Id), Is.EqualTo(new[] { 5, 4, 3, 2, 1 }));
+            filter.ExamSchoolId = OtherSchool;
+            Assert.That(TeacherExamManageService.FilterQuestionBank(scoped, filter), Is.Empty);
+        }
+
+        [Test]
+        public void QuestionBankSummaryOmitsInlineImagesAndBoundsText()
+        {
+            var questions = new[]
+            {
+                new Question { ContentHtml = "<p>A &amp; B</p><img src=\"data:image/png;base64," + new string('A', 5000) + "\" />" },
+                new Question { ContentHtml = "<p>" + new string('T', 250) + "</p>" }
+            }.AsQueryable();
+            var previews = TeacherExamManageService.ProjectQuestionBank(questions, null).ToList();
+            Assert.That(previews[0].Summary.Length, Is.LessThan(questions.First().ContentHtml.Length));
+            Assert.That(TeacherExamManageService.FormatQuestionSummary(previews[0].Summary), Is.EqualTo("A & B…"));
+            Assert.That(TeacherExamManageService.FormatQuestionSummary(previews[1].Summary), Is.EqualTo(new string('T', 179) + "…"));
+        }
+
+        [Test]
         public void SchoolAdminCannotReplaceAnExamPoolWithHiddenQuestions()
         {
             var admin = new UserSessionModel { Role = UserRole.Admin, SchoolId = OwnSchool };

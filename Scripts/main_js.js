@@ -122,12 +122,13 @@ const EditorHelper = {
         this.injectStyles();
         let config = $.extend(true, {}, this.defaultOptions, customOptions || {});
         this.currentSelector = config.selector;
-        this.bindNewElements(config);
+        return this.bindNewElements(config);
     },
 
     bindNewElements: function (customConfig) {
         let config = customConfig || $.extend(true, {}, this.defaultOptions, { selector: this.currentSelector });
         let targetSelector = this.currentSelector;
+        const pendingEditors = [];
 
         $(targetSelector).each(function () {
             let $el = $(this);
@@ -152,7 +153,7 @@ const EditorHelper = {
             localConfig.width = currentWidth;
 
             // Đăng ký sự kiện cập nhật lại độ rộng khi người dùng thay đổi kích thước cửa sổ (Responsive)
-            $(window).on('resize.tinymce_' + elementId, function () {
+            $(window).off('resize.tinymce_' + elementId).on('resize.tinymce_' + elementId, function () {
                 let editor = tinymce.get(elementId);
                 if (editor && editor.inline) {
                     let newWidth = $el.outerWidth();
@@ -161,9 +162,10 @@ const EditorHelper = {
                 }
             });
 
-            tinymce.init(localConfig);
+            pendingEditors.push(tinymce.init(localConfig));
             $el.data('tinymce-initialized', true);
         });
+        return Promise.all(pendingEditors);
     },
 
     setContent: function (id, htmlContent) {

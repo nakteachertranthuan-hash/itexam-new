@@ -56,8 +56,15 @@ namespace itexam_v2.Controllers
                         Text = s.SchoolName
                     }).ToListAsync();
             }
-            var initialBank = await _teacherExamService.GetQuestionBankAsync(new QuestionFilterInputModel(), currentUser);
-            return View(initialBank.Data);
+            var subjects = _db.Subjects.AsNoTracking().AsQueryable();
+            if (currentUser?.IsTeacher == true)
+            {
+                int subjectId = new AccessScopeService(_db).GetEffectiveTeacherSubjectId(currentUser);
+                subjects = subjects.Where(s => s.Id == subjectId);
+            }
+            ViewBag.QuestionSubjects = await subjects.OrderBy(s => s.SubjectName)
+                .Select(s => new SelectListItem { Value = s.Id.ToString(), Text = s.SubjectName }).ToListAsync();
+            return View();
         }
 
         [HttpPost]
