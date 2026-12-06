@@ -12,10 +12,20 @@ namespace itexam_v2.Models.Teacher
     public class QuestionFilterInputModel
     {
         public int? ExamSchoolId { get; set; }
+        public int? SubjectId { get; set; }
+        public int Page { get; set; } = 1;
         public GradeLevel? Grade { get; set; }
         public QuestionType? QuestionType { get; set; }
         public QuestionDifficulty? Difficulty { get; set; }
         public string Keyword { get; set; }
+    }
+
+    public class QuestionBankPageViewModel
+    {
+        public List<QuestionBankListItemViewModel> Items { get; set; }
+        public int Page { get; set; }
+        public int TotalPages { get; set; }
+        public int TotalCount { get; set; }
     }
 
     /// <summary>
@@ -27,11 +37,8 @@ namespace itexam_v2.Models.Teacher
         public GradeLevel Grade { get; set; }
         public QuestionType QuestionType { get; set; }
         public string QuestionTypeName { get; set; }
-        public QuestionDifficulty Difficulty { get; set; }
-        public QuestionScoringRule ScoringRule { get; set; }
-        public string ContentHtml { get; set; }
+        public string Summary { get; set; }
         public int UsageCount { get; set; }
-        public DateTime CreatedAt { get; set; }
     }
 
     /// <summary>
