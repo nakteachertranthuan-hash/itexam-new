@@ -167,8 +167,9 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", toke
                 if (artifact.CaptureError != null)
                     return artifact.CaptureError;
 
-                artifact.CapturedAt = DateTime.Now;
-                if (archivePdf)
+                artifact.CapturedAt = artifact.CapturedAt ?? DateTime.Now;
+                if (archivePdf && !(artifact.Content?.Length > 0 &&
+                    string.Equals(artifact.ContentType, "application/pdf", StringComparison.OrdinalIgnoreCase)))
                     await ExamPracticeService.CapturePdfArchiveAsync(storage, artifact);
                 return null;
             }

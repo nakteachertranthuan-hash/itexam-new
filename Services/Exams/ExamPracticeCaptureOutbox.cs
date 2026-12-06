@@ -53,8 +53,6 @@ namespace itexam_v2.Services.Exams
             if (capture)
             {
                 artifact.DriveVerificationCutoff = CaptureCutoff(artifact, submitTime, expiresAt, useLegacyCutoff);
-                artifact.CaptureError = null;
-                artifact.CapturedAt = null;
                 artifact.DriveVerifiedAtUtc = null;
                 artifact.DriveVerifiedModifiedUtc = null;
                 artifact.DriveVerifiedRevisionId = null;

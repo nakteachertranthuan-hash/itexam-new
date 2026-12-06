@@ -488,6 +488,26 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task Outbox_RecheckKeepsHistoricalPdfAndCaptureTime()
+        {
+            var original = new byte[] { 1, 2, 3 };
+            var captureTime = new DateTime(2026, 12, 6, 10, 0, 0, DateTimeKind.Local);
+            var drive = new FakeDrive { ModifiedUtc = captureTime.AddSeconds(-1).ToUniversalTime() };
+            var artifact = new ExamPracticeArtifact
+            {
+                CloudFileId = "doc", DriveLockedAt = captureTime, DriveVerificationCutoff = captureTime,
+                CapturedAt = captureTime, Content = original, ContentType = "application/pdf"
+            };
+
+            Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, true, CancellationToken.None), Is.Null);
+            Assert.That(drive.VerificationCalls, Is.EqualTo(1));
+            Assert.That(drive.PdfExportCalls, Is.Zero);
+            Assert.That(artifact.Content, Is.EqualTo(original));
+            Assert.That(artifact.ContentType, Is.EqualTo("application/pdf"));
+            Assert.That(artifact.CapturedAt, Is.EqualTo(captureTime));
+        }
+
+        [Test]
         public async Task ExamSubmission_ContinuesLockingOtherFilesWhenOneIsMissing()
         {
             var storage = new FakeDrive();
@@ -690,6 +710,7 @@ namespace itexam_v2.Tests
             public readonly HashSet<string> MissingFiles = new HashSet<string>();
             public DateTime? ModifiedUtc { get; set; }
             public int VerificationCalls { get; private set; }
+            public int PdfExportCalls { get; private set; }
 
             public Task<string> CreatePracticeFolderAsync(string parentFolderId, string name)
             {
@@ -740,7 +761,11 @@ namespace itexam_v2.Tests
                 => throw new NotSupportedException();
             public Task RevokePracticeViewerAsync(string cloudFileId, string drivePermissionId)
                 => throw new NotSupportedException();
-            public Task<System.IO.Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage) => throw new NotSupportedException();
+            public Task<System.IO.Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage)
+            {
+                PdfExportCalls++;
+                throw new NotSupportedException();
+            }
             public Task<PracticeFileVerification> VerifyPracticeFileAsync(string cloudFileId, DateTime cutoffLocal)
             {
                 VerificationCalls++;
