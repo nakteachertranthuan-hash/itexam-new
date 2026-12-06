@@ -27,8 +27,16 @@ namespace itexam_v2.Services.Exams
             return submitTime.HasValue && submitTime.Value < expiresAt ? submitTime.Value : expiresAt;
         }
 
+        internal static DateTime CaptureCutoff(ExamPracticeArtifact artifact, DateTime? submitTime, DateTime expiresAt,
+            bool useLegacyCutoff)
+        {
+            return artifact.DriveVerificationCutoff ?? (useLegacyCutoff
+                ? ExamPracticeRules.SubmissionCutoff(submitTime, expiresAt, artifact.DriveLockedAt, artifact.CapturedAt)
+                : Cutoff(submitTime, expiresAt));
+        }
+
         internal static async Task<bool> EnqueueAsync(ItExamDbContext db, ExamPracticeArtifact artifact,
-            DateTime? submitTime, DateTime expiresAt, bool capture, bool retryFailed = false)
+            DateTime? submitTime, DateTime expiresAt, bool capture, bool retryFailed = false, bool useLegacyCutoff = false)
         {
             await db.Database.SqlQuery<int>("SELECT ArtifactId FROM dbo.ExamPracticeCaptureJobs WITH (UPDLOCK) WHERE ArtifactId = @p0", artifact.Id)
                 .ToListAsync();
@@ -44,7 +52,7 @@ namespace itexam_v2.Services.Exams
 
             if (capture)
             {
-                artifact.DriveVerificationCutoff = artifact.DriveVerificationCutoff ?? Cutoff(submitTime, expiresAt);
+                artifact.DriveVerificationCutoff = CaptureCutoff(artifact, submitTime, expiresAt, useLegacyCutoff);
                 artifact.CaptureError = null;
                 artifact.CapturedAt = null;
                 artifact.DriveVerifiedAtUtc = null;
@@ -93,7 +101,8 @@ namespace itexam_v2.Services.Exams
                             artifact.CapturedAt == null && artifact.CaptureError == null;
                         bool expiryLock = attempt.Status == ExamAttemptStatus.Doing && attempt.ExpiresAt <= DateTime.Now &&
                             artifact.DriveLockedAt == null;
-                        if ((capture || expiryLock) && await EnqueueAsync(work, artifact, attempt.SubmitTime, attempt.ExpiresAt, capture))
+                        if ((capture || expiryLock) && await EnqueueAsync(work, artifact, attempt.SubmitTime, attempt.ExpiresAt,
+                            capture, useLegacyCutoff: capture))
                             await work.SaveChangesAsync(stopping);
                         transaction.Commit();
                     }

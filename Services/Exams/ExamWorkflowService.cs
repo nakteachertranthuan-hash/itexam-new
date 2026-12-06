@@ -695,7 +695,7 @@ namespace itexam_v2.Services.Exams
                     return model_Result<bool>.Success(true);
 
                 await ExamPracticeCaptureOutbox.EnqueueAsync(_db, artifact, attempt.SubmitTime, attempt.ExpiresAt,
-                    capture: true, retryFailed: true);
+                    capture: true, retryFailed: true, useLegacyCutoff: true);
                 await _db.SaveChangesAsync();
                 transaction.Commit();
             }

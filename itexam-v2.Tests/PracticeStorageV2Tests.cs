@@ -466,6 +466,28 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task Outbox_LegacyRecheckRetainsOriginalVerificationGrace()
+        {
+            var submitted = new DateTime(2026, 12, 6, 10, 0, 0, DateTimeKind.Local);
+            var expires = submitted.AddMinutes(5);
+            var artifact = new ExamPracticeArtifact
+            {
+                AppType = WorkspaceAppType.GoogleDocs, CloudFileId = "doc",
+                PermissionId = StudentPractice.PrivatePermissionPrefix + "student",
+                DriveLockedAt = submitted.AddSeconds(2)
+            };
+            var drive = new FakeDrive { ModifiedUtc = submitted.AddSeconds(20).ToUniversalTime() };
+            Assert.That(ExamPracticeCaptureOutbox.CaptureCutoff(artifact, submitted, expires, false), Is.EqualTo(submitted));
+            artifact.DriveVerificationCutoff = ExamPracticeCaptureOutbox.CaptureCutoff(artifact, submitted, expires, true);
+            Assert.That(artifact.DriveVerificationCutoff, Is.EqualTo(submitted.AddSeconds(32)));
+            Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, false, CancellationToken.None), Is.Null);
+
+            artifact.DriveVerificationCutoff = submitted;
+            Assert.That(ExamPracticeCaptureOutbox.CaptureCutoff(artifact, submitted, expires, true), Is.EqualTo(submitted));
+            Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, false, CancellationToken.None), Is.Not.Null);
+        }
+
+        [Test]
         public async Task ExamSubmission_ContinuesLockingOtherFilesWhenOneIsMissing()
         {
             var storage = new FakeDrive();
