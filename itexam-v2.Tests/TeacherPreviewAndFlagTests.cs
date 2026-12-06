@@ -23,6 +23,9 @@ namespace itexam_v2.Tests
         private class StubAuthVerificationService : IAuthVerificationService
         {
             private readonly model_Result<UserSessionModel> _result;
+            public int CallCount { get; private set; }
+            public bool ForceDbCheck { get; private set; }
+            public bool RequireCompletedProfile { get; private set; }
 
             public StubAuthVerificationService(model_Result<UserSessionModel> result)
             {
@@ -33,6 +36,9 @@ namespace itexam_v2.Tests
                 bool forceDbCheck = false,
                 bool requireCompletedProfile = true)
             {
+                CallCount++;
+                ForceDbCheck = forceDbCheck;
+                RequireCompletedProfile = requireCompletedProfile;
                 return Task.FromResult(_result);
             }
         }
@@ -325,6 +331,48 @@ namespace itexam_v2.Tests
 
             Assert.That(result.IsSuccess, Is.False);
             Assert.That(result.VerifyStatus, Is.EqualTo(SessionVerifyStatus.SessionExpired));
+        }
+
+        [Test]
+        public async Task WriteSession_ReusesRequestPrincipalWithoutReverifying()
+        {
+            var auth = new StubAuthVerificationService(model_Result<UserSessionModel>.SessionFail(SessionVerifyStatus.SessionExpired, "expired"));
+            var service = new ExamWorkflowService(CreateDummyDbContext(), auth, new QuestionStrategyFactory());
+            var verified = new UserSessionModel { UserId = 123, Role = UserRole.Student, IsProfileCompleted = true };
+
+            var result = await service.ResolveWriteSessionAsync(verified, forceDbCheck: true);
+
+            Assert.That(result.Data, Is.SameAs(verified));
+            Assert.That(auth.CallCount, Is.Zero);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task WriteSession_WithoutRequestPrincipalVerifiesCompletedProfile(bool forceDbCheck)
+        {
+            var auth = new StubAuthVerificationService(model_Result<UserSessionModel>.SessionFail(SessionVerifyStatus.SessionExpired, "expired"));
+            var service = new ExamWorkflowService(CreateDummyDbContext(), auth, new QuestionStrategyFactory());
+
+            var result = await service.ResolveWriteSessionAsync(null, forceDbCheck);
+
+            Assert.That(result.VerifyStatus, Is.EqualTo(SessionVerifyStatus.SessionExpired));
+            Assert.That(auth.CallCount, Is.EqualTo(1));
+            Assert.That(auth.ForceDbCheck, Is.EqualTo(forceDbCheck));
+            Assert.That(auth.RequireCompletedProfile, Is.True);
+        }
+
+        [Test]
+        public void SubmissionReceipt_PreservesAttemptZeroAndSnapshotScoreSemantics()
+        {
+            var attempt = new ExamAttempt { Id = 0, TotalScore = 2.50m };
+
+            var receipt = ExamWorkflowService.BuildSubmissionReceipt(attempt, new decimal?[] { 1.25m, 2.50m });
+
+            Assert.That(receipt.AttemptId, Is.Zero);
+            Assert.That(receipt.TotalScore, Is.EqualTo(2.50m));
+            Assert.That(receipt.MaxPossibleScore, Is.EqualTo(3.75m));
+            Assert.That(ExamWorkflowService.BuildSubmissionReceipt(attempt, new decimal?[] { 1m, null }).MaxPossibleScore, Is.Null);
+            Assert.That(ExamWorkflowService.BuildSubmissionReceipt(attempt, new decimal?[0]).MaxPossibleScore, Is.Null);
         }
 
         [Test]

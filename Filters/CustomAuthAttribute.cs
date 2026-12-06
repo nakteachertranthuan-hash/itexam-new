@@ -19,7 +19,14 @@ namespace itexam_v2.Filters
     [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, Inherited = true, AllowMultiple = true)]
     public class CustomAuthAttribute : AuthorizeAttribute
     {
+        private static readonly object VerifiedSessionKey = new object();
         private readonly UserRole[] _allowedRoles;
+
+        internal static UserSessionModel GetVerifiedStudentSession(HttpContextBase context)
+        {
+            var session = context?.Items[VerifiedSessionKey] as UserSessionModel;
+            return session != null && session.IsStudent && session.IsProfileCompleted ? session : null;
+        }
 
         /// <summary>
         /// Làm mới hồ sơ từ cơ sở dữ liệu trên mỗi yêu cầu. Hạn phiên luôn được kiểm tra.
@@ -42,6 +49,8 @@ namespace itexam_v2.Filters
             {
                 throw new ArgumentNullException(nameof(filterContext));
             }
+
+            filterContext.HttpContext.Items.Remove(VerifiedSessionKey);
 
             // 1. Cho phép bỏ qua nếu Action/Controller có gắn [AllowAnonymous]
             if (filterContext.ActionDescriptor.IsDefined(typeof(AllowAnonymousAttribute), true) ||
@@ -85,7 +94,10 @@ namespace itexam_v2.Filters
             if (_allowedRoles.Length > 0 && !_allowedRoles.Contains(currentSession.Role))
             {
                 HandleForbiddenRequest(filterContext);
+                return;
             }
+
+            filterContext.HttpContext.Items[VerifiedSessionKey] = currentSession;
         }
 
         private static void HandleUnauthenticatedRequest(AuthorizationContext filterContext, string message)
