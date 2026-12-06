@@ -6,6 +6,7 @@ using System.Data.SqlClient;
 using System.Data.SqlTypes;
 using System.Globalization;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -652,13 +653,12 @@ ELSE
 
             var attempt = await query.Where(a => a.Status == ExamAttemptStatus.Submitted ||
                     a.Status == ExamAttemptStatus.TimeoutSubmitted)
-                .Include(a => a.Exam).Include(a => a.Student.SchoolClass)
-                .Include(a => a.Answers.Select(answer => answer.Question))
+                .Select(AttemptResultProjection)
                 .FirstOrDefaultAsync();
 
             if (attempt == null)
                 return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy kết quả đã nộp hoặc bạn không có quyền xem.");
-            var artifacts = await ArtifactSummaries(attempt.Id).ToListAsync();
+            var artifacts = await ArtifactSummaries(attempt.Result.AttemptId).ToListAsync();
             return model_Result<ExamAttemptResultViewModel>.Success(BuildAttemptResult(attempt, currentUser, artifacts));
         }
 
@@ -1207,69 +1207,109 @@ ELSE
             return status == ExamAttemptStatus.Submitted || status == ExamAttemptStatus.TimeoutSubmitted;
         }
 
+        private sealed class AttemptResultRow
+        {
+            public ExamAttemptResultViewModel Result { get; set; }
+            public int? ClassSchoolId { get; set; }
+            public IEnumerable<ResultAnswerRow> Answers { get; set; }
+        }
+
+        private sealed class ResultAnswerRow
+        {
+            public int Id { get; set; }
+            public int? SchoolId { get; set; }
+            public bool HasQuestion { get; set; }
+            public ExamQuestionReviewViewModel Review { get; set; }
+        }
+
+        private static readonly Expression<Func<ExamAttempt, AttemptResultRow>> AttemptResultProjection = attempt =>
+            new AttemptResultRow
+            {
+                ClassSchoolId = attempt.Student == null || attempt.Student.SchoolClass == null
+                    ? (int?)null : attempt.Student.SchoolClass.SchoolId,
+                Result = new ExamAttemptResultViewModel
+                {
+                    AttemptId = attempt.Id,
+                    ExamId = attempt.ExamId,
+                    ExamTitle = attempt.Exam == null ? null : attempt.Exam.Title,
+                    StudentFullName = attempt.Student == null ? null : attempt.Student.FullName,
+                    ClassName = attempt.Student == null || attempt.Student.SchoolClass == null
+                        ? null : attempt.Student.SchoolClass.ClassName,
+                    AttemptNumber = attempt.AttemptNumber,
+                    StartTime = attempt.StartTime,
+                    SubmittedAt = attempt.SubmitTime,
+                    TotalScore = attempt.TotalScore,
+                    Status = attempt.Status,
+                    TeacherFeedback = attempt.TeacherFeedback,
+                    TeacherGradedAt = attempt.TeacherGradedAt,
+                    VoidedAtUtc = attempt.VoidedAtUtc,
+                    VoidReason = attempt.VoidReason
+                },
+                Answers = from ans in attempt.Answers
+                          let pinned = ans.QuestionTypeAtStart.HasValue
+                          let questionType = pinned ? ans.QuestionTypeAtStart.Value
+                              : ans.Question == null ? default(QuestionType) : ans.Question.QuestionType
+                          select new ResultAnswerRow
+                          {
+                              Id = ans.Id,
+                              SchoolId = ans.Question == null ? null : ans.Question.SchoolId,
+                              HasQuestion = pinned || ans.Question != null,
+                              Review = new ExamQuestionReviewViewModel
+                              {
+                                  QuestionId = ans.QuestionId,
+                                  QuestionType = questionType,
+                                  ContentHtml = pinned ? ans.ContentHtmlAtStart : ans.Question == null ? null : ans.Question.ContentHtml,
+                                  OptionsJson = questionType == QuestionType.CloudPractice ? null
+                                      : pinned ? ans.OptionsJsonAtStart : ans.Question == null ? null : ans.Question.OptionsJson,
+                                  AnswerKeyJson = questionType == QuestionType.CloudPractice ? null
+                                      : pinned ? ans.AnswerKeyJsonAtStart : ans.Question == null ? null : ans.Question.AnswerKeyJson,
+                                  StudentAnswerJson = ans.StudentAnswerJson,
+                                  IsCorrect = ans.IsCorrect,
+                                  EarnedScore = ans.EarnedScore,
+                                  MaxScore = ans.MaxScoreAtStart,
+                                  ExplanationHtml = pinned ? ans.ExplanationHtmlAtStart
+                                      : ans.Question == null ? null : ans.Question.ExplanationHtml,
+                                  RequiresManualGrading = ans.RequiresManualGrading,
+                                  IsManuallyGraded = ans.ManualGradedAt.HasValue,
+                                  TeacherFeedback = ans.TeacherFeedback
+                              }
+                          }
+            };
+
+        private static readonly Func<ExamAttempt, AttemptResultRow> ProjectAttemptResult = AttemptResultProjection.Compile();
+
         internal static ExamAttemptResultViewModel BuildAttemptResult(ExamAttempt attempt, UserSessionModel currentUser = null,
-            IList<ExamPracticeArtifactSummary> artifacts = null)
+            IList<ExamPracticeArtifactSummary> artifacts = null) =>
+            BuildAttemptResult(ProjectAttemptResult(attempt), currentUser, artifacts);
+
+        private static ExamAttemptResultViewModel BuildAttemptResult(AttemptResultRow attempt, UserSessionModel currentUser,
+            IList<ExamPracticeArtifactSummary> artifacts)
         {
             var artifactLookup = (artifacts ?? new List<ExamPracticeArtifactSummary>()).ToDictionary(a => a.QuestionId);
             var answers = attempt.Answers
-                .Where(a => AccessScopeService.CanSchoolAdminReadMaterial(currentUser, a.Question?.SchoolId))
+                .Where(a => AccessScopeService.CanSchoolAdminReadMaterial(currentUser, a.SchoolId))
                 .OrderBy(a => a.Id)
                 .ToList();
-            var result = new ExamAttemptResultViewModel
-            {
-                AttemptId = attempt.Id,
-                ExamId = attempt.ExamId,
-                ExamTitle = attempt.Exam?.Title,
-                StudentFullName = attempt.Student?.FullName,
-                ClassName = AccessScopeService.CanSchoolAdminReadMaterial(currentUser, attempt.Student?.SchoolClass?.SchoolId)
-                    ? attempt.Student?.SchoolClass?.ClassName : null,
-                AttemptNumber = attempt.AttemptNumber,
-                StartTime = attempt.StartTime,
-                SubmittedAt = attempt.SubmitTime,
-                TotalScore = attempt.TotalScore,
-                Status = attempt.Status,
-                TotalQuestions = answers.Count,
-                FullyCorrectCount = answers.Count(a => a.IsCorrect),
-                MaxPossibleScore = GetAttemptMaxScore(attempt),
-                TeacherFeedback = attempt.TeacherFeedback,
-                TeacherGradedAt = attempt.TeacherGradedAt,
-                VoidedAtUtc = attempt.VoidedAtUtc,
-                VoidReason = attempt.VoidReason
-            };
+            var result = attempt.Result;
+            if (!AccessScopeService.CanSchoolAdminReadMaterial(currentUser, attempt.ClassSchoolId))
+                result.ClassName = null;
+            result.TotalQuestions = answers.Count;
+            result.MaxPossibleScore = SumMaxScores(attempt.Answers.Select(a => a.Review.MaxScore));
 
             int order = 1;
-            foreach (var ans in answers)
+            foreach (var answer in answers.Where(a => a.HasQuestion))
             {
-                if (ans.Question == null && !HasPinnedQuestion(ans))
-                {
-                    continue;
-                }
-                var question = PinnedQuestion(ans);
-
-                result.QuestionReviews.Add(new ExamQuestionReviewViewModel
-                {
-                    QuestionId = ans.QuestionId,
-                    DisplayOrder = order++,
-                    QuestionType = question.QuestionType,
-                    ContentHtml = question.ContentHtml,
-                    OptionsJson = question.QuestionType == QuestionType.CloudPractice ? null : question.OptionsJson,
-                    AnswerKeyJson = question.QuestionType == QuestionType.CloudPractice ? null : question.AnswerKeyJson,
-                    StudentAnswerJson = ans.StudentAnswerJson,
-                    IsCorrect = ans.IsCorrect,
-                    EarnedScore = ans.EarnedScore,
-                    MaxScore = ans.MaxScoreAtStart,
-                    ExplanationHtml = question.ExplanationHtml,
-                    RequiresManualGrading = ans.RequiresManualGrading,
-                    IsManuallyGraded = ans.ManualGradedAt.HasValue,
-                    TeacherFeedback = ans.TeacherFeedback,
-                    Artifact = artifactLookup.TryGetValue(ans.QuestionId, out var artifact) ? artifact : null
-                });
+                var review = answer.Review;
+                review.DisplayOrder = order++;
+                review.Artifact = artifactLookup.TryGetValue(review.QuestionId, out var artifact) ? artifact : null;
+                result.QuestionReviews.Add(review);
             }
 
-            var pending = answers.Where(ExamPracticeRules.IsPendingManualGrade).ToList();
+            var reviews = answers.Select(a => a.Review);
+            var pending = reviews.Where(r => r.IsPendingManualGrade).ToList();
             result.PendingManualCount = pending.Count;
-            result.PendingManualMaxScore = pending.Sum(a => a.MaxScoreAtStart ?? 0m);
-            result.FullyCorrectCount = answers.Count(a => a.IsCorrect && !a.RequiresManualGrading);
+            result.PendingManualMaxScore = pending.Sum(r => r.MaxScore ?? 0m);
+            result.FullyCorrectCount = reviews.Count(r => r.IsCorrect && !r.RequiresManualGrading);
             return result;
         }
 
