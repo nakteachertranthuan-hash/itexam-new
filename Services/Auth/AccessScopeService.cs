@@ -172,7 +172,8 @@ namespace itexam_v2.Services.Auth
                 return new List<int>();
             }
 
-            return await ClassAssignmentsForTeacher(_db.TeacherClassAssignments.AsNoTracking(), currentUser, includeArchivedClasses)
+            return await SubjectClassAssignmentsForTeacher(
+                    _db.TeacherClassAssignments.AsNoTracking(), currentUser, includeArchivedClasses)
                 .Select(a => a.ClassId)
                 .Distinct()
                 .ToListAsync();
@@ -185,7 +186,28 @@ namespace itexam_v2.Services.Auth
                 return false;
             }
 
-            return await ClassAssignmentsForTeacher(_db.TeacherClassAssignments.AsNoTracking(), currentUser, includeArchivedClasses)
+            return await SubjectClassAssignmentsForTeacher(
+                    _db.TeacherClassAssignments.AsNoTracking(), currentUser, includeArchivedClasses)
+                .AnyAsync(a => a.ClassId == classId);
+        }
+
+        internal async Task<List<int>> GetStudentAccountClassIdsAsync(UserSessionModel teacher)
+        {
+            if (teacher == null || !teacher.IsTeacher || !teacher.SchoolId.HasValue)
+                return new List<int>();
+
+            return await ClassAssignmentsForTeacher(
+                    _db.TeacherClassAssignments.AsNoTracking(), teacher, includeArchivedClasses: false)
+                .Select(a => a.ClassId).Distinct().ToListAsync();
+        }
+
+        internal async Task<bool> CanManageStudentAccountsInClassAsync(UserSessionModel teacher, int classId)
+        {
+            if (teacher == null || !teacher.IsTeacher || !teacher.SchoolId.HasValue || classId <= 0)
+                return false;
+
+            return await ClassAssignmentsForTeacher(
+                    _db.TeacherClassAssignments.AsNoTracking(), teacher, includeArchivedClasses: false)
                 .AnyAsync(a => a.ClassId == classId);
         }
 
@@ -202,6 +224,14 @@ namespace itexam_v2.Services.Auth
         {
             return ClassAssignmentsInSchool(assignments, teacher.SchoolId, includeArchivedClasses)
                 .Where(a => a.TeacherId == teacher.UserId);
+        }
+
+        internal IQueryable<TeacherClassAssignment> SubjectClassAssignmentsForTeacher(
+            IQueryable<TeacherClassAssignment> assignments, UserSessionModel teacher, bool includeArchivedClasses)
+        {
+            int subjectId = GetEffectiveTeacherSubjectId(teacher);
+            return ClassAssignmentsForTeacher(assignments, teacher, includeArchivedClasses)
+                .Where(a => a.SubjectId == subjectId);
         }
 
         public async Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId, bool includeArchivedClasses = false)

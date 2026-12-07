@@ -98,6 +98,7 @@ namespace itexam_v2.Models.Dashboard
 
         // Danh sách phục vụ các Dropdown bộ lọc trên giao diện
         public List<DashboardClassOption> Classes { get; set; } = new List<DashboardClassOption>();
+        public List<DashboardClassOption> StudentAccountClasses { get; set; } = new List<DashboardClassOption>();
         public List<DashboardExamOption> Exams { get; set; } = new List<DashboardExamOption>();
         public List<DashboardPracticeTopicOption> PracticeTopics { get; set; } = new List<DashboardPracticeTopicOption>();
 

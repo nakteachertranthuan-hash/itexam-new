@@ -41,6 +41,24 @@ namespace itexam_v2.Tests
             Assert.That(ActivationReissueService.CanManage(User(UserRole.Student, cls: 61), teacher, classIds), Is.True);
         }
 
+        [TestCase(false, new[] { 62 })]
+        [TestCase(true, new[] { 62, 63 })]
+        public void AssessmentClassScopeStillRequiresPrimarySubjectAssignment(bool includeArchived, int[] expected)
+        {
+            var teacher = new UserSessionModel { UserId = 10, Role = UserRole.Teacher, SchoolId = 1, SubjectId = 1 };
+            var assignments = new[]
+            {
+                new TeacherClassAssignment { TeacherId = 10, ClassId = 61, SubjectId = 2, SchoolClass = new SchoolClass { SchoolId = 1 } },
+                new TeacherClassAssignment { TeacherId = 10, ClassId = 62, SubjectId = 1, SchoolClass = new SchoolClass { SchoolId = 1 } },
+                new TeacherClassAssignment { TeacherId = 10, ClassId = 63, SubjectId = 1, SchoolClass = new SchoolClass { SchoolId = 1, IsActive = false } }
+            }.AsQueryable();
+            var scope = new AccessScopeService(null);
+
+            Assert.That(scope.CanAccessTeachingMaterial(teacher, 1, 1), Is.True);
+            Assert.That(scope.SubjectClassAssignmentsForTeacher(assignments, teacher, includeArchived).Select(a => a.ClassId),
+                Is.EqualTo(expected));
+        }
+
         private static AppUser User(UserRole role, int? school = 1, int? cls = 61, bool pending = true, bool active = true)
         {
             return new AppUser

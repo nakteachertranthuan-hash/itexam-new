@@ -272,7 +272,7 @@ namespace itexam_v2.Services.Auth
 
         private async Task<TeacherLoginHelpNotice[]> ListTeacherHelpAsync(UserSessionModel teacher, DateTime now)
         {
-            var classIds = await new AccessScopeService(_db).GetAccessibleClassIdsAsync(teacher);
+            var classIds = await new AccessScopeService(_db).GetStudentAccountClassIdsAsync(teacher);
             if (classIds.Count == 0) return Array.Empty<TeacherLoginHelpNotice>();
             var cutoff = now - IdleTimeout;
             return await _db.LoginTransferRequests.AsNoTracking().Where(r => r.TeacherHelpRequestedAt.HasValue &&
@@ -302,7 +302,8 @@ namespace itexam_v2.Services.Auth
                 var scope = ToScopeSession(teacherUser);
                 var user = await LockUserAsync(studentId);
                 if (user == null || !user.ClassId.HasValue ||
-                    !CanTeacherEndSession(user, scope, await new AccessScopeService(_db).CanAccessClassAsync(scope, user.ClassId.Value)))
+                    !CanTeacherEndSession(user, scope, await new AccessScopeService(_db)
+                        .CanManageStudentAccountsInClassAsync(scope, user.ClassId.Value)))
                     return model_Result<bool>.Fail("Bạn không có quyền kết thúc phiên đăng nhập của tài khoản này.");
 
                 var now = DateTime.UtcNow;
