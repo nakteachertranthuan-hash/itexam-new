@@ -13,6 +13,69 @@ namespace ItExam.Tests
     [TestFixture]
     public class ExamMatrixTests
     {
+        [Test]
+        public void CopyPreservesQuestionLinksAndDrawSettingsButStartsAsANewDraft()
+        {
+            var source = new Exam
+            {
+                Id = 12,
+                Title = "Ôn tập",
+                Grade = GradeLevel.Grade7,
+                SchoolId = 4,
+                SubjectId = 2,
+                CreatedByUserId = 10,
+                MaxAttempts = 10,
+                AccessCode = "practice",
+                IsPublished = true,
+                ShuffleQuestions = false,
+                ShuffleOptions = false,
+                QuestionMatrixJson = "{\"1\":1}",
+                ExamQuestions = new List<ExamQuestion>
+                {
+                    new ExamQuestion { ExamId = 12, QuestionId = 42, Score = 0.5m, OrderIndex = 2, Question = new Question { Id = 42 } },
+                    new ExamQuestion { ExamId = 12, QuestionId = 9, Score = 1.25m, OrderIndex = 7, Question = new Question { Id = 9 } }
+                },
+                ExamAttempts = new List<ExamAttempt> { new ExamAttempt { ExamId = 12, TotalScore = 1.25m } }
+            };
+
+            var copy = TeacherExamManageService.CreateExamQuestionCopy(source, 11);
+
+            Assert.That(copy.Id, Is.Zero);
+            Assert.That(copy.Title, Is.EqualTo("Ôn tập (bản sao)"));
+            Assert.That(copy.Grade, Is.EqualTo(source.Grade));
+            Assert.That(copy.SchoolId, Is.EqualTo(source.SchoolId));
+            Assert.That(copy.SubjectId, Is.EqualTo(source.SubjectId));
+            Assert.That(copy.CreatedByUserId, Is.EqualTo(11));
+            Assert.That(copy.IsPublished, Is.False);
+            Assert.That(copy.AccessCode, Is.Null);
+            Assert.That(copy.MaxAttempts, Is.EqualTo(1));
+            Assert.That(copy.ExamAttempts, Is.Empty);
+            Assert.That(copy.QuestionMatrixJson, Is.EqualTo(source.QuestionMatrixJson));
+            Assert.That(copy.ShuffleQuestions, Is.False);
+            Assert.That(copy.ShuffleOptions, Is.False);
+            Assert.That(copy.ExamQuestions.OrderBy(link => link.OrderIndex)
+                .Select(link => (link.QuestionId, link.Score, link.OrderIndex)),
+                Is.EqualTo(new[] { (42, 0.5m, 2), (9, 1.25m, 7) }));
+            Assert.That(copy.ExamQuestions.All(link => link.ExamId == 0 && link.Question == null), Is.True);
+            copy.ExamQuestions.First(link => link.QuestionId == 42).Score = 2m;
+            Assert.That(source.ExamQuestions.First(link => link.QuestionId == 42).Score, Is.EqualTo(0.5m));
+        }
+
+        [TestCase(UserRole.Teacher, 4, 2, true)]
+        [TestCase(UserRole.Teacher, 5, 2, false)]
+        [TestCase(UserRole.Teacher, 4, 3, false)]
+        [TestCase(UserRole.Teacher, null, 2, false)]
+        [TestCase(UserRole.Admin, 4, 2, false)]
+        [TestCase(UserRole.Admin, null, 2, false)]
+        public void CopyUsesTheSameSchoolAndSubjectScopeAsEditing(UserRole role, int? schoolId, int subjectId, bool allowed)
+        {
+            var exam = new Exam { SchoolId = 4, SubjectId = 2 };
+            var user = new UserSessionModel { Role = role, SchoolId = schoolId, SubjectId = subjectId };
+            var scope = new AccessScopeService(null);
+
+            Assert.That(TeacherExamManageService.CanEditExam(exam, user, scope), Is.EqualTo(allowed));
+        }
+
         [TestCase("{}")]
         [TestCase("[]")]
         [TestCase("null")]

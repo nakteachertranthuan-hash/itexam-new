@@ -178,6 +178,14 @@ namespace itexam_v2.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
+        public async Task<JsonResult> CopyExamQuestions(int examId)
+        {
+            var result = await _teacherExamService.CopyExamQuestionsAsync(examId);
+            return Json(result);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<JsonResult> ToggleExamStatus(int examId)
         {
             var result = await _teacherExamService.ToggleExamPublishStatusAsync(examId);
