@@ -500,6 +500,15 @@
         $('#btn-save-topic').on('click', function () {
             const $btn = $(this);
             const editId = $('#topic-id').val();
+            const file = document.getElementById('topic-instruction-file').files[0];
+            const template = document.getElementById('topic-template-file').files[0];
+            const maxFileBytes = 20 * 1024 * 1024;
+            if ((file && file.size > maxFileBytes) || (template && template.size > maxFileBytes)) {
+                const message = template && template.size > maxFileBytes
+                    ? 'Tệp mẫu không được vượt quá 20 MB.' : 'Tệp đề bài không được vượt quá 20 MB.';
+                Swal.fire({ icon: 'warning', text: message });
+                return;
+            }
             const instructions = getInstructionsHtml();
             const data = new FormData();
             data.append('__RequestVerificationToken', getAntiForgeryToken());
@@ -511,9 +520,7 @@
             data.append('Title', $('#topic-title').val());
             data.append('DefaultDurationMinutes', $('#topic-duration').val());
             data.append('InstructionsHtml', instructions || '');
-            const file = document.getElementById('topic-instruction-file').files[0];
             if (file) data.append('instructionFile', file);
-            const template = document.getElementById('topic-template-file').files[0];
             if (template) data.append('templateFile', template);
             if ($('#topic-template-remove').prop('checked')) data.append('RemoveTemplate', 'true');
 
@@ -543,8 +550,15 @@
                     });
                 }
             })
-            .fail(function () {
-                Swal.fire({ icon: 'error', text: 'Lỗi kết nối máy chủ khi lưu bài thực hành.', confirmButtonText: 'Đóng' });
+            .fail(function (xhr) {
+                const uploadRejected = xhr.status === 413 || (xhr.status === 404 && (file || template));
+                Swal.fire({
+                    icon: 'error',
+                    text: uploadRejected
+                        ? 'Máy chủ từ chối yêu cầu tải tệp. Vui lòng chọn tệp không quá 20 MB mỗi tệp rồi thử lại.'
+                        : ((xhr.responseJSON && xhr.responseJSON.Message) || 'Không thể lưu bài thực hành. Vui lòng thử lại.'),
+                    confirmButtonText: 'Đóng'
+                });
             })
             .always(function () {
                 $btn.prop('disabled', false);
