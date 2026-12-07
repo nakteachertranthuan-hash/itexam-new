@@ -1,5 +1,6 @@
 ﻿@model itexam_v2.Models.Exams.ExamPaperViewModel
 @using Newtonsoft.Json
+@using itexam_v2.Helpers
 @{
     ViewBag.Title = (Model.IsPreviewMode ? "[Xem thử] " : "Làm bài: ") + Model.ExamTitle;
     var expiryJitterMs = Model.Questions.Any(q => q.QuestionType == itexam_v2.Common.Enums.QuestionType.CloudPractice) ? 0 : 5000;
@@ -238,7 +239,7 @@
 
                                 <!-- Lưu trữ JSON an toàn để script khởi tạo giao diện -->
                                 <script type="application/json" id="options-json-@q.QuestionId">
-                                @Html.Raw(q.ClientOptionsJson ?? "{}")
+                                @Html.Raw(ExamOptionDisplay.FormatJson(q.QuestionType, q.ClientOptionsJson))
                                 </script>
                                 <script type="application/json" id="saved-ans-@q.QuestionId">
                                 @Html.Raw(string.IsNullOrWhiteSpace(q.SavedStudentAnswerJson) ? "null" : q.SavedStudentAnswerJson)
@@ -456,7 +457,7 @@
 
                 const $label = $('<label class="form-check-label ms-2 w-100" style="cursor:pointer;"></label>')
                     .attr('for', inputId)
-                    .text(opt.id + '. ' + opt.text);
+                    .text(opt.text);
 
                 $input.on('change', function () {
                     const payload = { selectedId: $(this).val() };
@@ -490,7 +491,7 @@
 
                 const $label = $('<label class="form-check-label ms-2 w-100" style="cursor:pointer;"></label>')
                     .attr('for', inputId)
-                    .text(opt.id + '. ' + opt.text);
+                    .text(opt.text);
 
                 $input.on('change', function () {
                     const picked = [];
@@ -518,14 +519,15 @@
             const $table = $('<table class="table table-bordered align-middle mb-0"></table>');
             $table.append('<thead class="table-light"><tr><th>Phát biểu / Nhận định</th><th class="text-center" style="width:90px;">Đúng</th><th class="text-center" style="width:90px;">Sai</th></tr></thead>');
             const $tbody = $('<tbody></tbody>');
+            const $answerCell = $('<td class="position-relative"><label class="position-absolute top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center" style="cursor:pointer;"></label></td>');
 
             statements.forEach(function (stmt) {
                 const $tr = $('<tr></tr>');
-                const $tdText = $('<td></td>').text(stmt.id + ') ' + stmt.content);
+                const $tdText = $('<td></td>').text(stmt.content);
 
                 const nameAttr = 'tf_' + qId + '_' + stmt.id;
-                const $radioTrue = $('<input type="radio" class="form-check-input" />').attr('name', nameAttr).val('true');
-                const $radioFalse = $('<input type="radio" class="form-check-input" />').attr('name', nameAttr).val('false');
+                const $radioTrue = $('<input type="radio" class="form-check-input m-0" aria-label="Đúng" />').attr('name', nameAttr).val('true');
+                const $radioFalse = $('<input type="radio" class="form-check-input m-0" aria-label="Sai" />').attr('name', nameAttr).val('false');
 
                 if (Object.prototype.hasOwnProperty.call(currentMap, stmt.id)) {
                     if (currentMap[stmt.id] === true) $radioTrue.prop('checked', true);
@@ -541,8 +543,8 @@
                 $radioFalse.on('change', function () { onTfChange(false); });
 
                 $tr.append($tdText)
-                   .append($('<td class="text-center"></td>').append($radioTrue))
-                   .append($('<td class="text-center"></td>').append($radioFalse));
+                   .append($answerCell.clone().find('label').append($radioTrue).end())
+                   .append($answerCell.clone().find('label').append($radioFalse).end());
                 $tbody.append($tr);
             });
 

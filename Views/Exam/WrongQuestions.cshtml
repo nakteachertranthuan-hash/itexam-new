@@ -1,5 +1,6 @@
 ﻿@model itexam_v2.Models.Exams.WrongQuestionPracticePageViewModel
 @using itexam_v2.Common.Enums
+@using itexam_v2.Helpers
 @{
     ViewBag.Title = "Ôn tập câu làm sai - ITExam";
     var items = Model?.Items ?? new List<itexam_v2.Models.Exams.WrongQuestionPracticeItemViewModel>();
@@ -189,7 +190,7 @@
                         <div class="practice-feedback d-none mt-3 p-3 rounded" id="feedback-@q.QuestionId"></div>
 
                         <script type="application/json" id="options-json-@q.QuestionId">
-                            @Html.Raw(q.ClientOptionsJson ?? "{}")
+                            @Html.Raw(ExamOptionDisplay.FormatJson(q.QuestionType, q.ClientOptionsJson))
                         </script>
                     </div>
                 </div>
@@ -291,19 +292,20 @@
                 const state = {};
                 const $table = $('<table class="table table-bordered align-middle mb-0"><thead class="table-light"><tr><th>Phát biểu</th><th class="text-center" style="width:90px;">Đúng</th><th class="text-center" style="width:90px;">Sai</th></tr></thead><tbody></tbody></table>');
                 const $tbody = $table.find('tbody');
+                const $answerCell = $('<td class="position-relative"><label class="position-absolute top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center" style="cursor:pointer;"></label></td>');
                 (optionsData.statements || []).forEach(function (st) {
                     const $tr = $('<tr></tr>');
-                    $tr.append($('<td></td>').text(st.content || st.text || ''));
-                    const $rTrue = $('<input type="radio" class="form-check-input">').attr({ name: 'wp_tf_' + qId + '_' + st.id, value: 'true' });
-                    const $rFalse = $('<input type="radio" class="form-check-input">').attr({ name: 'wp_tf_' + qId + '_' + st.id, value: 'false' });
+                    $tr.append($('<td></td>').text(st.content));
+                    const $rTrue = $('<input type="radio" class="form-check-input m-0" aria-label="Đúng">').attr({ name: 'wp_tf_' + qId + '_' + st.id, value: 'true' });
+                    const $rFalse = $('<input type="radio" class="form-check-input m-0" aria-label="Sai">').attr({ name: 'wp_tf_' + qId + '_' + st.id, value: 'false' });
                     const onChange = function () {
                         state[st.id] = ($(this).val() === 'true');
                         answersMap[qId] = JSON.stringify({ answers: state });
                     };
                     $rTrue.on('change', onChange);
                     $rFalse.on('change', onChange);
-                    $tr.append($('<td class="text-center"></td>').append($rTrue));
-                    $tr.append($('<td class="text-center"></td>').append($rFalse));
+                    $tr.append($answerCell.clone().find('label').append($rTrue).end());
+                    $tr.append($answerCell.clone().find('label').append($rFalse).end());
                     $tbody.append($tr);
                 });
                 $container.append($('<div class="table-responsive"></div>').append($table));
