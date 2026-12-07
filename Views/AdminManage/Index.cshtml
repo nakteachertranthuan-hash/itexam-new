@@ -568,7 +568,8 @@
                 $tr.append($('<td class="text-center"></td>').html(c.IsActive ? '<span class="badge bg-success">Hoạt động</span>' : '<span class="badge bg-secondary">Đã khóa</span>'));
 
                 const $act = $('<td class="text-end"></td>');
-                $('<button class="btn btn-sm btn-outline-warning text-dark me-1">Sửa</button>').on('click', function () {
+                // 1. Nút Sửa
+                $('<button type="button" class="btn btn-sm btn-outline-warning me-1 d-inline-flex align-items-center justify-content-center" title="Sửa" aria-label="Sửa"><span class="iconify" data-icon="mdi:pencil-outline" data-width="16" data-height="16"></span></button>').on('click', function () {
                     $('#cls-id').val(c.Id);
                     $('#cls-name').val(c.ClassName);
                     $('#cls-grade').val(c.Grade);
@@ -577,11 +578,20 @@
                     bootstrap.Modal.getOrCreateInstance(document.getElementById('classModal')).show();
                 }).appendTo($act);
 
-                $('<button class="btn btn-sm btn-outline-secondary"></button>').text(c.IsActive ? 'Khóa' : 'Mở').on('click', function () {
-                    $.post('@Url.Action("ToggleClassStatus", "AdminManage")', { __RequestVerificationToken: getToken(), classId: c.Id })
-                        .done(function (r) { Swal.fire({ icon: r.IsSuccess ? 'success' : 'error', text: r.Message, timer: 1400, showConfirmButton: false }); loadClasses(); });
-                }).appendTo($act);
-                $('<button class="btn btn-sm btn-outline-danger ms-1">Xóa</button>').on('click', function () {
+                // 2. Nút Khóa / Mở
+                const lockTitle = c.IsActive ? 'Khóa' : 'Mở khóa';
+                const lockIcon = c.IsActive ? 'mdi:lock-outline' : 'mdi:lock-open-variant-outline';
+
+                $('<button type="button" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center justify-content-center"></button>')
+                    .attr({ title: lockTitle, 'aria-label': lockTitle })
+                    .html(`<span class="iconify" data-icon="${lockIcon}" data-width="16" data-height="16"></span>`)
+                    .on('click', function () {
+                        $.post('@Url.Action("ToggleClassStatus", "AdminManage")', { __RequestVerificationToken: getToken(), classId: c.Id })
+                            .done(function (r) { Swal.fire({ icon: r.IsSuccess ? 'success' : 'error', text: r.Message, timer: 1400, showConfirmButton: false }); loadClasses(); });
+                    }).appendTo($act);
+
+                // 3. Nút Xóa
+                $('<button type="button" class="btn btn-sm btn-outline-danger ms-1 d-inline-flex align-items-center justify-content-center" title="Xóa" aria-label="Xóa"><span class="iconify" data-icon="mdi:trash-can-outline" data-width="16" data-height="16"></span></button>').on('click', function () {
                     deleteOrLock('Xác nhận xóa lớp ' + c.ClassName + '?', '@Url.Action("DeleteClass", "AdminManage")',
                         '@Url.Action("ToggleClassStatus", "AdminManage")', { classId: c.Id }, loadClasses);
                 }).appendTo($act);
@@ -771,7 +781,8 @@
                 $tr.append($('<td class="text-center"></td>').html((u.IsActive ? '<span class="badge bg-success">Hoạt động</span>' : '<span class="badge bg-danger">Đã khóa</span>') + (u.IsPendingActivation ? ' <span class="badge bg-secondary">Chờ kích hoạt</span>' : '')));
 
                 const $act = $('<td class="text-end"></td>');
-                $('<button class="btn btn-sm btn-outline-warning text-dark me-1">Sửa</button>').on('click', function () {
+                // 1. Nút Sửa
+                $('<button type="button" class="btn btn-sm btn-outline-warning me-1 d-inline-flex align-items-center justify-content-center" title="Sửa" aria-label="Sửa"><span class="iconify" data-icon="mdi:pencil-outline" data-width="16" data-height="16"></span></button>').on('click', function () {
                     $('#usr-id').val(u.Id);
                     $('#usr-username').val(u.Username);
                     $('#usr-fullname').val(u.FullName);
@@ -789,8 +800,9 @@
                     bootstrap.Modal.getOrCreateInstance(document.getElementById('userModal')).show();
                 }).appendTo($act);
 
+                // 2. Nút Cấp lại mã
                 if (canReissue && u.IsPendingActivation && u.Role !== roleAdmin) {
-                    $('<button class="btn btn-sm btn-outline-secondary me-1">Cấp lại mã</button>').on('click', function () {
+                    $('<button type="button" class="btn btn-sm btn-outline-secondary me-1 d-inline-flex align-items-center justify-content-center" title="Cấp lại mã kích hoạt" aria-label="Cấp lại mã kích hoạt"><span class="iconify" data-icon="mdi:shield-refresh-outline" data-width="16" data-height="16"></span></button>').on('click', function () {
                         Swal.fire({
                             title: 'Cấp lại mã kích hoạt?',
                             html: 'Mã cũ của <b>' + ActivationCodes.esc(u.Username) + '</b> sẽ hết hiệu lực.',
@@ -804,7 +816,8 @@
                     }).appendTo($act);
                 }
 
-                $('<button class="btn btn-sm btn-outline-primary me-1">Đổi MK</button>').on('click', function () {
+                // 3. Nút Đổi MK
+                $('<button type="button" class="btn btn-sm btn-outline-primary me-1 d-inline-flex align-items-center justify-content-center" title="Đổi mật khẩu" aria-label="Đổi mật khẩu"><span class="iconify" data-icon="mdi:key-outline" data-width="16" data-height="16"></span></button>').on('click', function () {
                     Swal.fire({
                         title: 'Đặt lại mật khẩu cho ' + u.Username,
                         input: 'password',
@@ -821,12 +834,21 @@
                     });
                 }).appendTo($act);
 
-                $('<button class="btn btn-sm btn-outline-secondary"></button>').text(u.IsActive ? 'Khóa' : 'Mở').on('click', function () {
-                    $.post('@Url.Action("ToggleUserStatus", "AdminManage")', { __RequestVerificationToken: getToken(), userId: u.Id })
-                        .done(function (r) { Swal.fire({ icon: r.IsSuccess ? 'success' : 'error', text: r.Message, timer: 1400, showConfirmButton: false }); loadUsers(); });
-                }).appendTo($act);
+                // 4. Nút Khóa / Mở
+                const lockTitle = u.IsActive ? 'Khóa tài khoản' : 'Mở khóa tài khoản';
+                const lockIcon = u.IsActive ? 'mdi:lock-outline' : 'mdi:lock-open-variant-outline';
+
+                $('<button type="button" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center justify-content-center"></button>')
+                    .attr({ title: lockTitle, 'aria-label': lockTitle })
+                    .html(`<span class="iconify" data-icon="${lockIcon}" data-width="16" data-height="16"></span>`)
+                    .on('click', function () {
+                        $.post('@Url.Action("ToggleUserStatus", "AdminManage")', { __RequestVerificationToken: getToken(), userId: u.Id })
+                            .done(function (r) { Swal.fire({ icon: r.IsSuccess ? 'success' : 'error', text: r.Message, timer: 1400, showConfirmButton: false }); loadUsers(); });
+                    }).appendTo($act);
+
+                // 5. Nút Xóa
                 if (u.Role === roleStudent || u.Role === roleTeacher) {
-                    $('<button class="btn btn-sm btn-outline-danger ms-1">Xóa</button>').on('click', function () {
+                    $('<button type="button" class="btn btn-sm btn-outline-danger ms-1 d-inline-flex align-items-center justify-content-center" title="Xóa" aria-label="Xóa"><span class="iconify" data-icon="mdi:trash-can-outline" data-width="16" data-height="16"></span></button>').on('click', function () {
                         deleteOrLock('Xác nhận xóa tài khoản ' + u.Username + '?', '@Url.Action("DeleteUser", "AdminManage")',
                             '@Url.Action("ToggleUserStatus", "AdminManage")', { userId: u.Id }, loadUsers);
                     }).appendTo($act);
@@ -975,7 +997,8 @@
                 $tr.append($('<td class="text-center"></td>').html(s.IsActive ? '<span class="badge bg-success">Hoạt động</span>' : '<span class="badge bg-secondary">Đã khóa</span>'));
 
                 const $act = $('<td class="text-end"></td>');
-                $('<button class="btn btn-sm btn-outline-warning text-dark me-1">Sửa</button>').on('click', function () {
+                // 1. Nút Sửa
+                $('<button type="button" class="btn btn-sm btn-outline-warning me-1 d-inline-flex align-items-center justify-content-center" title="Sửa" aria-label="Sửa"><span class="iconify" data-icon="mdi:pencil-outline" data-width="16" data-height="16"></span></button>').on('click', function () {
                     $('#sch-id').val(s.Id);
                     $('#sch-code').val(s.SchoolCode);
                     $('#sch-name').val(s.SchoolName);
@@ -984,11 +1007,18 @@
                     bootstrap.Modal.getOrCreateInstance(document.getElementById('schoolModal')).show();
                 }).appendTo($act);
 
+                // 2. Nút Khóa / Mở
                 if (isSuperAdmin) {
-                    $('<button class="btn btn-sm btn-outline-secondary"></button>').text(s.IsActive ? 'Khóa' : 'Mở').on('click', function () {
-                        $.post('@Url.Action("ToggleSchoolStatus", "AdminManage")', { __RequestVerificationToken: getToken(), schoolId: s.Id })
-                            .done(function (r) { Swal.fire({ icon: r.IsSuccess ? 'success' : 'error', text: r.Message }); loadSchools(); });
-                    }).appendTo($act);
+                    const lockTitle = s.IsActive ? 'Khóa trường' : 'Mở khóa trường';
+                    const lockIcon = s.IsActive ? 'mdi:lock-outline' : 'mdi:lock-open-variant-outline';
+
+                    $('<button type="button" class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center justify-content-center"></button>')
+                        .attr({ title: lockTitle, 'aria-label': lockTitle })
+                        .html(`<span class="iconify" data-icon="${lockIcon}" data-width="16" data-height="16"></span>`)
+                        .on('click', function () {
+                            $.post('@Url.Action("ToggleSchoolStatus", "AdminManage")', { __RequestVerificationToken: getToken(), schoolId: s.Id })
+                                .done(function (r) { Swal.fire({ icon: r.IsSuccess ? 'success' : 'error', text: r.Message }); loadSchools(); });
+                        }).appendTo($act);
                 }
                 $tr.append($act);
                 $tb.append($tr);

@@ -87,6 +87,7 @@
 </aside>
 @if (Model.IsAdmin)
 {
+<script src="~/Scripts/password-strength.js"></script>
     @Html.Partial("_AdminChangePasswordModal")
 }
 <button type="button" id="workspace-backdrop" class="workspace-backdrop" aria-label="Đóng menu" tabindex="-1" hidden></button>
