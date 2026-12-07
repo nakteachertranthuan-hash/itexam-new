@@ -408,10 +408,27 @@
                                 <div id="exam-matrix-body" class="table-responsive mt-2 d-none"></div>
                             </div>
                             <div class="card-body border-bottom py-3 d-none" id="exam-type-scores"></div>
+                            <div class="card-body border-bottom py-2" id="selected-question-filters">
+                                <div class="row g-2 align-items-center">
+                                    <div class="col-sm-5">
+                                        <select id="selected-question-type-filter" class="form-select form-select-sm" aria-label="Lọc theo loại câu hỏi đã chọn">
+                                            <option value="">Tất cả loại câu hỏi</option>
+                                        </select>
+                                    </div>
+                                    <div class="col">
+                                        <input type="search" id="selected-question-content-filter" class="form-control form-control-sm"
+                                               placeholder="Tìm nội dung..." aria-label="Tìm nội dung câu hỏi đã chọn" />
+                                    </div>
+                                    <div class="col-auto text-muted small text-nowrap" id="selected-question-filter-count" role="status">0/0 câu</div>
+                                </div>
+                            </div>
                             <div class="card-body" id="selected-questions-container">
                                 <div class="text-muted text-center py-4">
                                     Hãy tích chọn câu hỏi ở tab <strong>Ngân hàng câu hỏi</strong> để đưa vào đề kiểm tra.
                                 </div>
+                            </div>
+                            <div class="card-body text-center text-muted py-4 d-none" id="selected-question-filter-empty">
+                                Không tìm thấy câu hỏi nào khớp với bộ lọc.
                             </div>
                             <div class="small fw-semibold px-3 pb-3 d-none" id="exam-practice-score-summary"></div>
                         </div>
@@ -1589,14 +1606,20 @@
                     if (pickedExamQuestions[q.Id]) {
                         delete pickedExamQuestions[q.Id];
                     } else {
-                        pickedExamQuestions[q.Id] = {
+                        const item = pickedExamQuestions[q.Id] = {
                             id: q.Id,
                             grade: q.Grade,
                             typeName: q.QuestionTypeName,
                             questionType: q.QuestionType,
                             summary: q.Summary || 'Mở chi tiết để xem nội dung câu hỏi.',
+                            searchText: normalizeQuestionSearch(q.Summary),
                             score: 2.0
                         };
+                        requestQuestionDetail(q.Id, function (detail) {
+                            if (pickedExamQuestions[q.Id] !== item || item.contentHtml !== undefined) return;
+                            item.searchText = getQuestionSearchText(detail.ContentHtml);
+                            filterSelectedQuestionRows();
+                        });
                     }
                     refreshQuestionBankSelection();
                     renderSelectedExamQuestions();
@@ -1679,17 +1702,72 @@
             });
         }
 
+        function normalizeQuestionSearch(value) {
+            return (value || '').toLowerCase().normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').trim().replace(/\s+/g, ' ');
+        }
+
+        function getQuestionSearchText(html) {
+            const template = document.createElement('template');
+            template.innerHTML = html || '';
+            template.content.querySelectorAll('script, style').forEach(function (node) { node.remove(); });
+            template.content.querySelectorAll('br, p, div, li, td, th, h1, h2, h3, h4, h5, h6').forEach(function (node) {
+                node.before(' ');
+                node.after(' ');
+            });
+            return normalizeQuestionSearch(template.content.textContent);
+        }
+
+        function updateSelectedQuestionTypeFilter() {
+            const $filter = $('#selected-question-type-filter');
+            const current = $filter.val();
+            const used = new Map(Object.values(pickedExamQuestions).map(function (item) {
+                return [String(item.questionType), item.typeName];
+            }));
+
+            $filter.find('option[value!=""]').remove();
+            $('#filter-type option').each(function () {
+                if (used.delete(this.value)) $filter.append($(this).clone());
+            });
+            used.forEach(function (label, type) {
+                $filter.append($('<option></option>').val(type).text(label));
+            });
+            $filter.val(current);
+            if ($filter.val() === null) $filter.val('');
+        }
+
+        function filterSelectedQuestionRows() {
+            const type = $('#selected-question-type-filter').val();
+            const keyword = normalizeQuestionSearch($('#selected-question-content-filter').val());
+            const $rows = $('#selected-questions-container .selected-exam-question-row');
+            let visible = 0;
+            $rows.each(function () {
+                const $row = $(this);
+                const item = pickedExamQuestions[$row.attr('data-question-id')];
+                const matches = (!type || String(item.questionType) === type) && item.searchText.includes(keyword);
+                $row.toggleClass('d-none', !matches);
+                if (matches) visible++;
+            });
+            $('#selected-question-filter-count').text(visible + '/' + $rows.length + ' câu');
+            $('#selected-question-filter-empty').toggleClass('d-none', $rows.length === 0 || visible > 0);
+        }
+
+        $('#selected-question-type-filter').on('change', filterSelectedQuestionRows);
+        $('#selected-question-content-filter').on('input', filterSelectedQuestionRows);
+
         function renderSelectedExamQuestions() {
             const keys = getPickedExamQuestionIdsInOrder();
             $('#selected-count-badge').text(keys.length + ' câu');
 
             const $container = $('#selected-questions-container');
             $container.empty();
+            updateSelectedQuestionTypeFilter();
             renderExamTypeScores();
 
             if (keys.length === 0) {
                 $container.append('<div class="text-muted text-center py-4">Hãy tích chọn câu hỏi ở tab <strong>Ngân hàng câu hỏi</strong> để đưa vào đề kiểm tra.</div>');
                 matrixDrawCounts = {};
+                filterSelectedQuestionRows();
                 updateExamScoreSummary();
                 return;
             }
@@ -1697,7 +1775,8 @@
             keys.forEach(function (qId, idx) {
                 const item = pickedExamQuestions[qId];
 
-                const $row = $('<div class="selected-exam-question-row d-flex justify-content-between align-items-center gap-3"></div>');
+                const $row = $('<div class="selected-exam-question-row d-flex justify-content-between align-items-center gap-3"></div>')
+                    .attr('data-question-id', qId);
                 const $left = $('<div class="flex-grow-1"></div>');
                 $left.append($('<div class="fw-bold small text-primary"></div>').text('Câu ' + (idx + 1) + ' (Mã #' + item.id + ' - ' + item.typeName + ')'));
                 const $content = $('<div class="small text-muted"></div>');
@@ -1736,6 +1815,7 @@
                 $row.append($left).append($right);
                 $container.append($row);
             });
+            filterSelectedQuestionRows();
             updateExamScoreSummary();
         }
 
@@ -1869,6 +1949,7 @@
                             pickedExamQuestions[editingId].questionType = qType;
                             delete pickedExamQuestions[editingId].summary;
                             pickedExamQuestions[editingId].contentHtml = contentHtml;
+                            pickedExamQuestions[editingId].searchText = getQuestionSearchText(contentHtml);
                             renderSelectedExamQuestions();
                         }
 
@@ -1993,7 +2074,7 @@
         // 5. QUẢN LÝ KỲ KIỂM TRA (DANH SÁCH, BẬT/TẮT, MÃ THI & SỬA ĐỀ)
         // =====================================================================
         function getExamBuilderState() {
-            const fields = $('#pane-exam-builder').find('input, select, textarea').map(function () {
+            const fields = $('#pane-exam-builder').find('input, select, textarea').not('#selected-question-filters :input').map(function () {
                 return this.type === 'checkbox' ? this.checked : this.value;
             }).get();
             return JSON.stringify([fields, getPickedExamQuestionIdsInOrder()]);
@@ -2210,6 +2291,7 @@
                         typeName: q.QuestionTypeName,
                         questionType: q.QuestionType,
                         contentHtml: q.ContentHtml,
+                        searchText: getQuestionSearchText(q.ContentHtml),
                         score: q.Score,
                         orderIndex: q.OrderIndex
                     };
@@ -2224,6 +2306,7 @@
                     });
                 }
                 $('#exam-use-matrix').prop('checked', hasMatrix);
+                $('#selected-question-type-filter, #selected-question-content-filter').val('');
                 renderSelectedExamQuestions();
                 savedExamBuilderState = getExamBuilderState();
                 loadBankFromServer(1);
@@ -2259,6 +2342,7 @@
             $('#exam-description').val('');
             Object.keys(pickedExamQuestions).forEach(function (k) { delete pickedExamQuestions[k]; });
             $('#exam-use-matrix').prop('checked', false);
+            $('#selected-question-type-filter, #selected-question-content-filter').val('');
             renderSelectedExamQuestions();
             savedExamBuilderState = getExamBuilderState();
             loadBankFromServer(1);
