@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<title>Teacher practice roster filter regression check</title>
+<title>Teacher roster filter regression checks</title>
 <link rel="stylesheet" href="../Content/requiredCSS/bootstrap.css">
-<h1>Teacher practice roster filter regression check</h1>
+<h1>Teacher roster filter regression checks</h1>
 <pre id="results">Running…</pre>
 <div id="fixture"></div>
 <script src="../Scripts/requiredJS/jquery-3.7.1.min.js"></script>
@@ -26,6 +26,10 @@
         const start = source.indexOf("        $('#practice-filter-class').on('change'");
         const end = source.indexOf('        function createGradeButton()', start);
         assert(start >= 0 && end > start, 'Practice roster script found');
+        const helperStart = source.indexOf('        function bindRosterStatusBadges(');
+        const helperEnd = source.indexOf('        const allExamOptions', helperStart);
+        assert(helperStart >= 0 && helperEnd > helperStart, 'Shared roster badge helpers found');
+        const helpers = source.slice(helperStart, helperEnd);
         const roster = [
             { StudentName: 'An', Username: 'an', StatusCode: 'NotStarted' },
             { StudentName: 'Bình', Username: 'binh', StatusCode: 'Open' },
@@ -40,6 +44,7 @@
         new Function('$', `
             let currentPracticeRosterData = [], lastPracticeUpdatedTime = '', practiceRequestVersion = 0;
             let openPracticeCount = null, practiceLockPending = false;
+            ${helpers}
             ${source.slice(start, end)}
         `)($);
 
@@ -82,6 +87,72 @@
         $('#practice-filter-topic').trigger('change');
         assertStatus('all', 'An,Bình,Lan,Mai,Minh,Vy');
         results.textContent = 'PASS: Practice badges and dropdown stay in sync, keep focus, and combine with search.';
+
+        ['exam-filter-status', 'exam-filter-score', 'exam-roster-summary', 'exam-roster-container', 'btn-reload-exam-roster']
+            .forEach(id => fixture.append(view.getElementById(id)));
+        fixture.insertAdjacentHTML('afterbegin', '<select id="exam-filter-class"><option value="1">Class</option></select>' +
+            '<select id="exam-filter-exam"><option value="1">Exam</option></select>');
+        const examEventsStart = source.indexOf("        $('#exam-filter-exam').on('change'");
+        const examEventsEnd = source.indexOf('        const exportExamResultsUrl', examEventsStart);
+        const examRosterStart = source.indexOf("        $('#btn-reload-exam-roster').on('click'");
+        assert(examEventsStart >= 0 && examEventsEnd > examEventsStart && examRosterStart >= 0 && start > examRosterStart, 'Exam roster script found');
+        const examRoster = [
+            { StudentName: 'An', StatusCode: 'Completed', TotalScore: 9 },
+            { StudentName: 'Bình', StatusCode: 'Completed', TotalScore: 7 },
+            { StudentName: 'Lan', StatusCode: 'Doing' },
+            { StudentName: 'Mai', StatusCode: 'NotStarted' }
+        ];
+        let examRequest;
+        $.getJSON = function () {
+            examRequest = $.Deferred();
+            return examRequest.promise();
+        };
+        new Function('$', `
+            let currentExamRosterData = [], lastExamUpdatedTime = '', currentExamScoreSort = 'none';
+            ${helpers}
+            ${source.slice(examEventsStart, examEventsEnd)}
+            ${source.slice(examRosterStart, start)}
+        `)($);
+
+        const $examStatus = $('#exam-filter-status');
+        const examBadge = code => document.querySelector(`#exam-roster-summary button[data-status="${code}"]`);
+        function assertExamStatus(code, expectedNames) {
+            assert($examStatus.val() === code, `Exam dropdown selects ${code}`);
+            const pressed = document.querySelectorAll('#exam-roster-summary [aria-pressed="true"]');
+            assert(code === 'all' ? pressed.length === 0 : pressed.length === 1 && pressed[0] === examBadge(code), `Exam active badge matches ${code}`);
+            if (code !== 'all') assert(examBadge(code).classList.contains('text-decoration-underline'), 'Exam active badge is visibly distinct');
+            const names = $('#exam-roster-container tbody td:nth-child(2) .fw-semibold').map(function () {
+                return this.textContent;
+            }).get().join(',');
+            assert(names === expectedNames, `Exam filter ${code} lists ${expectedNames}`);
+        }
+        $('#exam-filter-exam').trigger('change');
+        examRequest.resolve({ IsSuccess: true, Data: examRoster });
+        assertExamStatus('all', 'An,Bình,Lan,Mai');
+        for (const [code, names] of [['Completed', 'An,Bình'], ['Doing', 'Lan'], ['NotStarted', 'Mai']]) {
+            const button = examBadge(code);
+            assert(button.type === 'button' && button.tabIndex === 0, `${code} is a keyboard-focusable exam button`);
+            assert(getComputedStyle(button).cursor === 'pointer', `${code} shows a pointer cursor`);
+            button.focus();
+            button.click();
+            assertExamStatus(code, names);
+            assert(document.activeElement === button, 'Exam filtering preserves keyboard focus');
+        }
+        $examStatus.val('Completed').trigger('change');
+        assertExamStatus('Completed', 'An,Bình');
+        $('#exam-filter-score').val('excellent').trigger('change');
+        assertExamStatus('Completed', 'An');
+        assert(examBadge('Completed').textContent === 'Đã nộp: 2/4', 'Exam score filter does not change full-roster counts');
+        examBadge('Doing').click();
+        assertExamStatus('Doing', '');
+        $examStatus.val('all').trigger('change');
+        assertExamStatus('all', 'An');
+        $('#btn-reload-exam-roster').trigger('click');
+        assert(!examBadge('Completed'), 'Previous exam badges are not clickable during reload');
+        examRequest.resolve({ IsSuccess: true, Data: examRoster });
+        assertExamStatus('all', 'An');
+        assertStatus('all', 'An,Bình,Lan,Mai,Minh,Vy');
+        results.textContent += '\nPASS: Exam badges and dropdown stay in sync, keep focus, and combine with score filters.';
     } catch (error) {
         results.textContent = 'FAIL: ' + error.message;
     }
