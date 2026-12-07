@@ -695,6 +695,34 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void InstructionExportSizeLimitSuggestsManualPdfAndDeletesTemporaryOfficeFile()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/folder", PrivateFile("folder", "folder"));
+            http.Expect("GET", "/files/folder/permissions", Permissions(Owner));
+            http.Expect("POST", "/upload/drive/v3/files", "", query: "uploadType=resumable",
+                location: "https://www.googleapis.com/instruction-upload");
+            http.Expect("PUT", "/instruction-upload", PrivateFile("temporary"));
+            http.Expect("GET", "/files/temporary/permissions", Permissions(Owner));
+            http.Expect("GET", "/files/temporary/export",
+                @"{""error"":{""code"":403,""message"":""Too large"",""errors"":[{""reason"":""exportSizeLimitExceeded""}]}}",
+                query: "application%2Fpdf", status: HttpStatusCode.Forbidden);
+            http.Expect("GET", "/files/temporary", PrivateFile("temporary"));
+            http.Expect("GET", "/files/temporary/permissions", Permissions(Owner));
+            http.Expect("DELETE", "/files/temporary", null);
+
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                var error = Assert.ThrowsAsync<PracticeInstructionExportTooLargeException>(() => provider.SaveInstructionPdfAsync(
+                    "folder", "De.pdf", new byte[] { 1 }, "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "application/vnd.google-apps.document"));
+                Assert.That(error.Message, Does.Contain("10 MB").And.Contain("lưu tệp Office thành PDF"));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
         public void OriginalPreviewDoesNotExportAnUnlockedLinkSharedFile()
         {
             var http = new FakeDriveHandler();
@@ -1406,7 +1434,7 @@ namespace itexam_v2.Tests
                 new Queue<Func<HttpRequestMessage, Task<HttpResponseMessage>>>();
 
             internal void Expect(string method, string path, string response, string query = null, Action<string> verifyBody = null,
-                HttpStatusCode status = HttpStatusCode.OK)
+                HttpStatusCode status = HttpStatusCode.OK, string location = null)
             {
                 _requests.Enqueue(async request =>
                 {
@@ -1428,9 +1456,11 @@ namespace itexam_v2.Tests
                             verifyBody(await request.Content.ReadAsStringAsync());
                         }
                     }
-                    return response == null
+                    var result = response == null
                         ? new HttpResponseMessage(HttpStatusCode.NoContent) { Content = new StringContent("") }
                         : new HttpResponseMessage(status) { Content = new StringContent(response) };
+                    if (location != null) result.Headers.Location = new Uri(location);
+                    return result;
                 });
             }
 

@@ -1072,7 +1072,8 @@ namespace itexam_v2.Services.Practices
         private static model_Result<int> InstructionStorageFailure(Exception ex)
         {
             Trace.TraceWarning("Không lưu được tệp đề thực hành trên Google Drive ({0}).", ex.GetType().Name);
-            return model_Result<int>.Fail("Không thể lưu hoặc chuyển tệp đề thực hành sang PDF. Vui lòng thử lại hoặc tải lên bản PDF.");
+            return model_Result<int>.Fail(ex is PracticeInstructionExportTooLargeException ? ex.Message :
+                "Không thể lưu hoặc chuyển tệp đề thực hành sang PDF. Vui lòng thử lại hoặc tải lên bản PDF.");
         }
 
         internal static int? ResolveTopicSchoolId(UserSessionModel user, int? existingSchoolId, int? selectedSchoolId)

@@ -727,11 +727,21 @@ namespace itexam_v2.Services.CloudStorage
                             PracticeInstructionUpload.PdfMimeType, PracticeInstructionUpload.PdfMimeType);
                     }
                 }
+                catch (Exception ex) when (IsDriveExportSizeLimit(ex))
+                {
+                    throw new PracticeInstructionExportTooLargeException(ex);
+                }
                 finally
                 {
                     await PracticeInstructionFileChanges.DeleteAsync(temporaryId, DeletePrivateItemAsync);
                 }
             }
+        }
+
+        private static bool IsDriveExportSizeLimit(Exception ex)
+        {
+            var driveError = ex as Google.GoogleApiException ?? ex.InnerException as Google.GoogleApiException;
+            return driveError?.Error?.Errors?.Any(e => e.Reason == "exportSizeLimitExceeded") == true;
         }
 
         private static async Task<string> UploadPrivateInstructionAsync(DriveService drive, string folderId, string name, Stream source,

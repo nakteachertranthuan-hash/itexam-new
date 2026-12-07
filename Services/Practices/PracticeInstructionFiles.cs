@@ -15,6 +15,14 @@ namespace itexam_v2.Services.Practices
         Task<Stream> OpenInstructionPdfAsync(string fileId);
     }
 
+    internal sealed class PracticeInstructionExportTooLargeException : IOException
+    {
+        internal PracticeInstructionExportTooLargeException(Exception innerException)
+            : base("Bản PDF chuyển đổi vượt giới hạn 10 MB của Google Drive. Vui lòng lưu tệp Office thành PDF trên máy rồi tải bản PDF lên.", innerException)
+        {
+        }
+    }
+
     internal sealed class PracticeInstructionUpload
     {
         internal const int MaxBytes = 20 * 1024 * 1024;
