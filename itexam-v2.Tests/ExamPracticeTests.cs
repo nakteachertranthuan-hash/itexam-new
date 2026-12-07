@@ -283,6 +283,28 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void ArchivedSecondaryClassKeepsExamHistorySeparateFromActiveTeachingScope()
+        {
+            var teacher = new UserSessionModel { UserId = 9, Role = UserRole.Teacher, SchoolId = 1, SubjectId = 1 };
+            var archived = new SchoolClass { SchoolId = 1, IsActive = false };
+            var assignments = new[]
+            {
+                new TeacherClassAssignment { TeacherId = 9, SubjectId = 2, ClassId = 3, SchoolClass = archived },
+                new TeacherClassAssignment { TeacherId = 9, SubjectId = 2, ClassId = 4, SchoolClass = archived, IsActive = false },
+                new TeacherClassAssignment { TeacherId = 9, SubjectId = 2, ClassId = 5, SchoolClass = new SchoolClass { SchoolId = 2 } },
+                new TeacherClassAssignment { TeacherId = 10, SubjectId = 2, ClassId = 6, SchoolClass = archived }
+            }.AsQueryable();
+            var attempts = Enumerable.Range(3, 4).Select(c => ScopedAttempt(c, 1, 1, 2, c)).AsQueryable();
+            var histories = Enumerable.Empty<StudentClassHistory>().AsQueryable();
+
+            Assert.That(AccessScopeService.TeachingSubjectIds(assignments, teacher, 1), Is.EqualTo(new[] { 1 }));
+            Assert.That(AccessScopeService.TeachingAssignments(assignments, teacher, 1, includeArchivedClasses: true), Is.Empty);
+            Assert.That(ExamWorkflowService.TeacherReviewableAttempts(attempts, histories, 1,
+                AccessScopeService.HistoricalTeachingAssignments(assignments, teacher)).Select(a => a.Id),
+                Is.EqualTo(new[] { 3 }));
+        }
+
+        [Test]
         public void SecondarySubjectResultsRequireAnAssignmentInThatSubjectAndClass()
         {
             var teacher = new UserSessionModel { UserId = 9, Role = UserRole.Teacher, SchoolId = 1, SubjectId = 1 };

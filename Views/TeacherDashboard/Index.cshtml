@@ -252,6 +252,7 @@
                                     {
                                         foreach (var cls in Model.Classes)
                                         {
+                                            if (!cls.PracticeSubjectIds.Any()) { continue; }
                                             int gradeNumber = (int)cls.Grade;
                                             string schoolSuffix = string.IsNullOrWhiteSpace(cls.SchoolName)
                                                 ? string.Empty
@@ -267,7 +268,7 @@
                                                 schoolSuffix,
                                                 archivedTag);
 
-                                            <option value="@cls.Id" data-grade="@gradeNumber" data-subject-ids="@string.Join(",", cls.SubjectIds)" data-school-year="@(cls.SchoolYear ?? string.Empty)">@optionText</option>
+                                            <option value="@cls.Id" data-grade="@gradeNumber" data-subject-ids="@string.Join(",", cls.PracticeSubjectIds)" data-school-year="@(cls.SchoolYear ?? string.Empty)">@optionText</option>
                                         }
                                     }
                                 </select>

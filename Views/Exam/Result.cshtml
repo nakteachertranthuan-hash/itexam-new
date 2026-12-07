@@ -19,7 +19,7 @@
     var currentUser = new SessionHelper().GetCurrentSession();
     bool isStudent = currentUser != null && currentUser.IsStudent;
     bool isTeacherOrAdmin = currentUser != null && (currentUser.IsTeacher || currentUser.IsAdmin);
-    bool canGradePractice = currentUser != null && currentUser.IsTeacher && !Model.VoidedAtUtc.HasValue;
+    bool canGradePractice = currentUser != null && currentUser.IsTeacher && !Model.VoidedAtUtc.HasValue && !Model.HistoricalReadOnly;
 
     string backUrl = ViewBag.BackUrl as string
         ?? (isTeacherOrAdmin ? Url.Action("Index", "TeacherDashboard") : Url.Action("Index", "Exam"));
@@ -228,7 +228,7 @@
                                 var artifact = item.Artifact;
                                 string artifactUrl = Url.Action("PracticeArtifact", "Exam", new { attemptId = Model.AttemptId, questionId = item.QuestionId });
                                 string originalPracticeUrl = Url.Action("OpenOriginalPractice", "Exam", new { attemptId = Model.AttemptId, questionId = item.QuestionId });
-                                bool isTeacher = currentUser != null && currentUser.IsTeacher;
+                                bool isTeacher = currentUser != null && currentUser.IsTeacher && !Model.HistoricalReadOnly;
                                 <div class="practice-review mb-3">
                                     @if (isStudent && artifact != null && artifact.HasArchivedPdfPreview)
                                     {

@@ -626,7 +626,7 @@ ELSE
             }
             else
             {
-                query = await StaffReviewableAttemptsAsync(query, currentUser);
+                query = await StaffReviewableAttemptsAsync(query, currentUser, allowHistoricalSubjects: true);
                 if (query == null)
                     return model_Result<ExamAttemptResultViewModel>.Fail("Bạn không có quyền xem kết quả bài kiểm tra này.");
                 if (IsSchoolAdmin(currentUser) && await query.AnyAsync(a => a.Answers.Any(ans =>
@@ -643,13 +643,21 @@ ELSE
             if (attempt == null)
                 return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy kết quả đã nộp hoặc bạn không có quyền xem.");
             var artifacts = await ArtifactSummaries(attempt.Result.AttemptId).ToListAsync();
-            return model_Result<ExamAttemptResultViewModel>.Success(BuildAttemptResult(attempt, currentUser, artifacts));
+            var result = BuildAttemptResult(attempt, currentUser, artifacts);
+            if (currentUser.IsTeacher)
+            {
+                var manageable = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking()
+                    .Where(a => a.Id == attemptId), currentUser);
+                result.HistoricalReadOnly = !await manageable.AnyAsync();
+            }
+            return model_Result<ExamAttemptResultViewModel>.Success(result);
         }
 
         /// <summary>
         /// Phạm vi lượt thi giáo viên/quản trị được xem và chấm (cùng quy tắc với trang kết quả). Null nếu không có quyền.
         /// </summary>
-        private Task<IQueryable<ExamAttempt>> StaffReviewableAttemptsAsync(IQueryable<ExamAttempt> query, UserSessionModel currentUser)
+        private Task<IQueryable<ExamAttempt>> StaffReviewableAttemptsAsync(IQueryable<ExamAttempt> query,
+            UserSessionModel currentUser, bool allowHistoricalSubjects = false)
         {
             if (AccessScopeService.IsSystemAdmin(currentUser))
                 return Task.FromResult(query);
@@ -657,8 +665,11 @@ ELSE
                 return Task.FromResult<IQueryable<ExamAttempt>>(null);
             if (currentUser.IsTeacher)
             {
-                var assignments = AccessScopeService.TeachingAssignments(_db.TeacherClassAssignments.AsNoTracking(),
-                    currentUser, _accessScope.GetEffectiveTeacherSubjectId(currentUser), includeArchivedClasses: true);
+                var rows = _db.TeacherClassAssignments.AsNoTracking();
+                var assignments = allowHistoricalSubjects
+                    ? AccessScopeService.HistoricalTeachingAssignments(rows, currentUser)
+                    : AccessScopeService.TeachingAssignments(rows, currentUser,
+                        _accessScope.GetEffectiveTeacherSubjectId(currentUser), includeArchivedClasses: true);
                 return Task.FromResult(TeacherReviewableAttempts(query, _db.StudentClassHistories,
                     currentUser.SchoolId.Value, assignments));
             }
@@ -694,7 +705,7 @@ ELSE
             }
             else
             {
-                query = await StaffReviewableAttemptsAsync(query, currentUser);
+                query = await StaffReviewableAttemptsAsync(query, currentUser, allowHistoricalSubjects: true);
                 if (query == null)
                     return model_Result<ExamPracticeArtifactFile>.Fail("Bạn không có quyền xem bài làm này.");
             }

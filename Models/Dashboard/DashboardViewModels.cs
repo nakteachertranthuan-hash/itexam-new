@@ -130,6 +130,7 @@ namespace itexam_v2.Models.Dashboard
     {
         public int Id { get; set; }
         public IEnumerable<int> SubjectIds { get; set; } = Array.Empty<int>();
+        public IEnumerable<int> PracticeSubjectIds { get; set; } = Array.Empty<int>();
         public string ClassName { get; set; }
         public GradeLevel Grade { get; set; }
         public string SchoolYear { get; set; }

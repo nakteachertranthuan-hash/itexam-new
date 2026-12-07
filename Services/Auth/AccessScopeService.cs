@@ -254,6 +254,15 @@ namespace itexam_v2.Services.Auth
             return rows.Where(a => a.SubjectId == primary || activeSubjects.Contains(a.SubjectId));
         }
 
+        internal static IQueryable<TeacherClassAssignment> HistoricalTeachingAssignments(
+            IQueryable<TeacherClassAssignment> assignments, UserSessionModel teacher)
+        {
+            if (teacher == null || !teacher.IsTeacher || !teacher.SchoolId.HasValue)
+                return assignments.Where(a => false);
+
+            return ClassAssignmentsForTeacher(assignments, teacher, includeArchivedClasses: true);
+        }
+
         public async Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId, bool includeArchivedClasses = false,
             int? subjectId = null)
         {

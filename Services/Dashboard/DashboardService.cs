@@ -315,9 +315,11 @@ namespace itexam_v2.Services.Dashboard
                 })
                 .ToListAsync();
 
-            var classSubjects = await TeacherAssignments(currentUser, includeArchivedClasses: true)
+            var classSubjects = await HistoricalExamAssignments(currentUser)
                 .Select(a => new { a.ClassId, a.SubjectId }).Distinct().ToListAsync();
             var subjectsByClass = classSubjects.ToLookup(a => a.ClassId, a => a.SubjectId);
+            var practiceSubjectsByClass = classSubjects.Where(a => teacherSubjects.Contains(a.SubjectId))
+                .ToLookup(a => a.ClassId, a => a.SubjectId);
             var allAssignedClassIds = subjectsByClass.Select(g => g.Key).ToList();
             var classQuery = _db.Classes.AsNoTracking().Where(c => allAssignedClassIds.Contains(c.Id));
 
@@ -348,6 +350,7 @@ namespace itexam_v2.Services.Dashboard
                 {
                     Id = c.Id,
                     SubjectIds = subjectsByClass[c.Id],
+                    PracticeSubjectIds = practiceSubjectsByClass[c.Id],
                     ClassName = c.ClassName,
                     Grade = c.Grade,
                     SchoolYear = c.SchoolYear,
@@ -381,7 +384,9 @@ namespace itexam_v2.Services.Dashboard
                 .OrderByDescending(y => y)
                 .ToList();
 
-            vm.Exams = await examQuery
+            var resultSubjects = teacherSubjects.Concat(classSubjects.Select(a => a.SubjectId)).Distinct().ToList();
+            vm.Exams = await AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), currentUser)
+                .Where(e => resultSubjects.Contains(e.SubjectId))
                 .OrderBy(e => e.Grade)
                 .ThenByDescending(e => e.CreatedAt)
                 .Select(e => new DashboardExamOption { Id = e.Id, Title = e.Title, Grade = e.Grade, SubjectId = e.SubjectId })
@@ -609,6 +614,11 @@ namespace itexam_v2.Services.Dashboard
                 _accessScope.GetEffectiveTeacherSubjectId(teacher), includeArchivedClasses);
         }
 
+        private IQueryable<TeacherClassAssignment> HistoricalExamAssignments(UserSessionModel teacher)
+        {
+            return AccessScopeService.HistoricalTeachingAssignments(_db.TeacherClassAssignments.AsNoTracking(), teacher);
+        }
+
         private static IQueryable<StudentPractice> PracticesInAssignedClasses(IQueryable<StudentPractice> practices,
             IQueryable<TeacherClassAssignment> assignments)
         {
@@ -720,16 +730,17 @@ namespace itexam_v2.Services.Dashboard
 
             var examScope = await AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), currentUser)
                 .Where(e => e.Id == examId)
-                .Select(e => new { e.SchoolId, e.SubjectId })
+                .Select(e => new { e.SubjectId })
                 .FirstOrDefaultAsync();
 
-            if (examScope == null ||
-                !_accessScope.CanAccessTeachingMaterial(currentUser, examScope.SchoolId, examScope.SubjectId))
+            if (examScope == null)
             {
                 return model_Result<List<ClassExamStudentStatusItem>>.Fail("Bạn không có quyền xem kết quả của đề kiểm tra này.");
             }
-            if (!await _accessScope.CanAccessClassAsync(currentUser, classId, includeArchivedClasses: true, subjectId: examScope.SubjectId))
+            if (!await HistoricalExamAssignments(currentUser).AnyAsync(a => a.ClassId == classId && a.SubjectId == examScope.SubjectId))
                 return model_Result<List<ClassExamStudentStatusItem>>.Fail("Bạn không được phân công phụ trách lớp học này.");
+            bool canManageAttempts = await _accessScope.CanAccessClassAsync(currentUser, classId,
+                includeArchivedClasses: true, subjectId: examScope.SubjectId);
 
             var targetClass = await _db.Classes
                 .AsNoTracking()
@@ -783,7 +794,7 @@ namespace itexam_v2.Services.Dashboard
             foreach (var st in studentsInClass)
             {
                 attemptsByStudent.TryGetValue(st.Id, out var studentAttempts);
-                var row = BuildExamRosterResult(studentAttempts ?? Enumerable.Empty<ClassExamAttempt>(), currentUser.IsTeacher, hidePracticeScores);
+                var row = BuildExamRosterResult(studentAttempts ?? Enumerable.Empty<ClassExamAttempt>(), canManageAttempts, hidePracticeScores);
                 row.StudentId = st.Id;
                 row.StudentName = st.FullName;
                 row.Username = st.Username;
@@ -888,13 +899,16 @@ namespace itexam_v2.Services.Dashboard
                 .Where(e => e.Id == examId)
                 .Select(e => new { e.Title, e.Grade, e.SchoolId, e.SubjectId })
                 .FirstOrDefaultAsync();
-            if (exam == null || !_accessScope.CanAccessTeachingMaterial(currentUser, exam.SchoolId, exam.SubjectId))
+            if (exam == null)
             {
                 return model_Result<ExamResultsExportFile>.Fail("Bạn không có quyền xuất kết quả của đề kiểm tra này.");
             }
 
             bool filterByYear = !string.IsNullOrWhiteSpace(schoolYear);
-            var classIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: true, subjectId: exam.SubjectId);
+            var classIds = await HistoricalExamAssignments(currentUser).Where(a => a.SubjectId == exam.SubjectId)
+                .Select(a => a.ClassId).Distinct().ToListAsync();
+            if (classIds.Count == 0 && !_accessScope.CanAccessTeachingMaterial(currentUser, exam.SchoolId, exam.SubjectId))
+                return model_Result<ExamResultsExportFile>.Fail("Bạn không có quyền xuất kết quả của đề kiểm tra này.");
             var classesQuery = _db.Classes.AsNoTracking()
                 .Where(c => classIds.Contains(c.Id) && c.Grade == exam.Grade);
             if (filterByYear)
