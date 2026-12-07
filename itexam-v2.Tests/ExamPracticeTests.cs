@@ -226,6 +226,16 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void QuestionTemplateReplacementRejectsAStaleEditorWithoutBlockingManualIds()
+        {
+            Assert.That(TeacherExamManageService.IsStaleTemplateEdit("id:deleted-starter", "new-starter", "Mau.docx", true), Is.True);
+            Assert.That(TeacherExamManageService.IsStaleTemplateEdit("id:new-starter", "new-starter", "Mau.docx", true), Is.False);
+            Assert.That(TeacherExamManageService.IsStaleTemplateEdit(null, "new-starter", "Mau.docx", true), Is.True);
+            Assert.That(TeacherExamManageService.IsStaleTemplateEdit(null, "manual-id", null, true), Is.False);
+            Assert.That(TeacherExamManageService.IsStaleTemplateEdit("id:new-starter", null, null, true), Is.True);
+        }
+
+        [Test]
         public void ClientOptionsHideTemplateAndPracticeIsRegistered()
         {
             var helper = new CloudPracticeQuestionHelper();

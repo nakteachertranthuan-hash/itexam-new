@@ -1423,7 +1423,7 @@
         }
 
         function applyQuestionDataToEditor(q) {
-            $('#q-id').val(q.Id);
+            $('#q-id').val(q.Id).data('template-revision', q.TemplateRevision);
             $('#q-subject-id').val(q.SubjectId).prop('disabled', true);
             $('#q-school-field').addClass('d-none');
             $('#q-grade').val(q.Grade);
@@ -1466,7 +1466,7 @@
         }
 
         function resetQuestionEditorToCreateMode() {
-            $('#q-id').val('');
+            $('#q-id').val('').removeData('template-revision');
             $('#q-subject-id').prop('selectedIndex', 0).prop('disabled', false);
             $('#q-school-id').val('');
             $('#q-school-field').removeClass('d-none');
@@ -1930,6 +1930,7 @@
             const fields = {
                 __RequestVerificationToken: getAntiForgeryToken(),
                 Id: editingId || '',
+                TemplateRevision: editingId ? $('#q-id').data('template-revision') : '',
                 SchoolId: editingId ? '' : $school.val(),
                 SubjectId: $('#q-subject-id').val(),
                 Grade: $('#q-grade').val(),

@@ -495,6 +495,8 @@ namespace itexam_v2.Services.Exams
 
                     string oldTemplateId = oldPractice?.TemplateFileId?.Trim();
                     bool changesTemplate = template != null || !string.Equals(oldTemplateId, practiceOptions?.TemplateFileId?.Trim(), StringComparison.Ordinal);
+                    if (IsStaleTemplateEdit(model.TemplateRevision, oldTemplateId, entity.UploadedTemplateName, changesTemplate))
+                        return model_Result<int>.Fail("Tệp mẫu đã được thay đổi. Vui lòng mở lại câu hỏi trước khi lưu.");
                     if (changesTemplate)
                         previousTemplateId = PracticeTemplateFiles.OwnedId(oldTemplateId, entity.UploadedTemplateName);
                     else if (entity.UploadedTemplateName != null && oldPractice?.AppType != practiceOptions?.AppType)
@@ -633,6 +635,13 @@ namespace itexam_v2.Services.Exams
 
         private static CloudPracticeOptionsPayload ReadPracticeOptions(QuestionType type, string optionsJson) =>
             ExamPracticeRules.IsPractice(type) && CloudPracticeQuestionHelper.TryReadOptions(optionsJson, out var options) ? options : null;
+
+        private static string TemplateRevision(string templateId) => "id:" + (templateId?.Trim() ?? string.Empty);
+
+        internal static bool IsStaleTemplateEdit(string revision, string currentTemplateId, string uploadedName, bool changesTemplate) =>
+            string.IsNullOrEmpty(revision)
+                ? changesTemplate && PracticeTemplateFiles.OwnedId(currentTemplateId, uploadedName) != null
+                : !string.Equals(revision, TemplateRevision(currentTemplateId), StringComparison.Ordinal);
 
         private async Task SaveUploadedQuestionTemplateAsync(Question question, CloudPracticeOptionsPayload options,
             PracticeInstructionUpload template, Func<Task> save)
@@ -1335,6 +1344,7 @@ namespace itexam_v2.Services.Exams
                 ContentHtml = question.ContentHtml,
                 OptionsJson = question.OptionsJson,
                 TemplateFileName = question.UploadedTemplateName,
+                TemplateRevision = TemplateRevision(ReadPracticeOptions(question.QuestionType, question.OptionsJson)?.TemplateFileId),
                 AnswerKeyJson = question.AnswerKeyJson,
                 ExplanationHtml = question.ExplanationHtml
             });

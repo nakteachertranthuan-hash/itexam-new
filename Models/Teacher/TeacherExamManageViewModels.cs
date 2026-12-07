@@ -73,6 +73,7 @@ namespace itexam_v2.Models.Teacher
         [Required(ErrorMessage = "Thiếu cấu trúc phương án lựa chọn (OptionsJson).")]
         public string OptionsJson { get; set; }
         public string TemplateFileName { get; set; }
+        public string TemplateRevision { get; set; }
 
         [Required(ErrorMessage = "Thiếu dữ liệu đáp án đúng (AnswerKeyJson).")]
         public string AnswerKeyJson { get; set; }
