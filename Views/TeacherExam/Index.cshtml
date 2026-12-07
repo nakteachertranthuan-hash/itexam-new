@@ -1608,6 +1608,13 @@
             });
         }
 
+        function getPickedExamQuestionIdsInOrder() {
+            return Object.keys(pickedExamQuestions).sort(function (left, right) {
+                return (pickedExamQuestions[left].orderIndex ?? Number.MAX_SAFE_INTEGER) -
+                    (pickedExamQuestions[right].orderIndex ?? Number.MAX_SAFE_INTEGER);
+            });
+        }
+
         const invalidExamScoreMessage = 'Điểm mỗi câu phải từ 0,01 đến 10 và có tối đa 2 chữ số thập phân.';
 
         function parseExamScoreCents(raw) {
@@ -1673,7 +1680,7 @@
         }
 
         function renderSelectedExamQuestions() {
-            const keys = Object.keys(pickedExamQuestions);
+            const keys = getPickedExamQuestionIdsInOrder();
             $('#selected-count-badge').text(keys.length + ' câu');
 
             const $container = $('#selected-questions-container');
@@ -1898,7 +1905,7 @@
 
         // Cập nhật sự kiện lưu đề kiểm tra (Hỗ trợ cả Tạo mới và Cập nhật đề cũ + Mã kỳ thi)
         $('#btn-save-exam').on('click', function () {
-            const keys = Object.keys(pickedExamQuestions);
+            const keys = getPickedExamQuestionIdsInOrder();
             if (keys.length === 0) {
                 Swal.fire({
                     icon: 'warning',
@@ -1985,6 +1992,20 @@
         // =====================================================================
         // 5. QUẢN LÝ KỲ KIỂM TRA (DANH SÁCH, BẬT/TẮT, MÃ THI & SỬA ĐỀ)
         // =====================================================================
+        function getExamBuilderState() {
+            const fields = $('#pane-exam-builder').find('input, select, textarea').map(function () {
+                return this.type === 'checkbox' ? this.checked : this.value;
+            }).get();
+            return JSON.stringify([fields, getPickedExamQuestionIdsInOrder()]);
+        }
+
+        let savedExamBuilderState = getExamBuilderState();
+
+        function confirmDiscardExamBuilderChanges(state) {
+            return state === savedExamBuilderState ||
+                window.confirm('Đề đang chỉnh sửa có thay đổi chưa lưu. Bạn có muốn bỏ các thay đổi này để mở đề mới không?');
+        }
+
         function loadExamsManagerList() {
             $.getJSON('@Url.Action("FilterExams", "TeacherExam")', {
                 Grade: $('#mgr-filter-grade').val(),
@@ -2114,22 +2135,42 @@
                 $tdToggle.append($switchWrap);
                 $tr.append($tdToggle);
 
-                // Cột 5: Nút Xem thử & Sửa đề
                 const $tdActions = $('<td class="text-end text-nowrap"></td>');
                 const $btnPreviewExam = $('<a target="_blank" class="btn btn-sm btn-outline-info me-1"><span class="iconify me-1" data-icon="bi:eye"></span>Xem thử</a>')
                     .attr('href', '@Url.Action("PreviewExam", "TeacherExam")?id=' + encodeURIComponent(ex.Id));
-                const $btnEditExam = $('<button type="button" class="btn btn-sm btn-outline-primary"><span class="iconify me-1" data-icon="bi:pencil-square"></span>Sửa đề</button>')
+                const $btnEditExam = $('<button type="button" class="btn btn-sm btn-outline-primary me-1"><span class="iconify me-1" data-icon="bi:pencil-square"></span>Sửa đề</button>')
                     .on('click', function () {
                         loadExamIntoBuilderForEdit(ex.Id);
                     });
-                $tdActions.append($btnPreviewExam, $btnEditExam);
+                const $btnCopyQuestions = $('<button type="button" class="btn btn-sm btn-outline-secondary"><span class="iconify me-1" data-icon="bi:files"></span>Sao chép câu hỏi</button>')
+                    .on('click', function () {
+                        const builderState = getExamBuilderState();
+                        if (!confirmDiscardExamBuilderChanges(builderState)) return;
+
+                        $btnCopyQuestions.prop('disabled', true);
+                        $.post('@Url.Action("CopyExamQuestions", "TeacherExam")', {
+                            __RequestVerificationToken: getAntiForgeryToken(),
+                            examId: ex.Id
+                        }).done(function (res) {
+                            if (res && res.IsSuccess) {
+                                loadExamIntoBuilderForEdit(res.Data, builderState);
+                            } else {
+                                Swal.fire({ icon: 'error', text: (res && res.Message) || 'Không thể sao chép câu hỏi.' });
+                            }
+                        }).fail(function () {
+                            Swal.fire({ icon: 'error', text: 'Không thể sao chép câu hỏi.' });
+                        }).always(function () {
+                            $btnCopyQuestions.prop('disabled', false);
+                        });
+                    });
+                $tdActions.append($btnPreviewExam, $btnEditExam, $btnCopyQuestions);
                 $tr.append($tdActions);
 
                 $tbody.append($tr);
             });
         }
 
-        function loadExamIntoBuilderForEdit(examId) {
+        function loadExamIntoBuilderForEdit(examId, approvedBuilderState) {
             $.getJSON('@Url.Action("GetExamDetail", "TeacherExam")', { id: examId }, function (res) {
                 if (!res || !res.IsSuccess || !res.Data) {
                     Swal.fire({
@@ -2138,6 +2179,11 @@
                         confirmButtonText: 'Đóng'
                     });
                     return;
+                }
+
+                if (approvedBuilderState !== undefined) {
+                    const builderState = getExamBuilderState();
+                    if (builderState !== approvedBuilderState && !confirmDiscardExamBuilderChanges(builderState)) return;
                 }
 
                 const d = res.Data;
@@ -2164,7 +2210,8 @@
                         typeName: q.QuestionTypeName,
                         questionType: q.QuestionType,
                         contentHtml: q.ContentHtml,
-                        score: q.Score
+                        score: q.Score,
+                        orderIndex: q.OrderIndex
                     };
                 });
 
@@ -2178,6 +2225,7 @@
                 }
                 $('#exam-use-matrix').prop('checked', hasMatrix);
                 renderSelectedExamQuestions();
+                savedExamBuilderState = getExamBuilderState();
                 loadBankFromServer(1);
 
                 $('#exam-builder-title').text('Chỉnh sửa Kỳ kiểm tra #' + d.Id);
@@ -2189,6 +2237,8 @@
                 if (tabBtn && window.bootstrap) {
                     bootstrap.Tab.getOrCreateInstance(tabBtn).show();
                 }
+            }).fail(function () {
+                Swal.fire({ icon: 'error', text: 'Không tải được thông tin đề thi.' });
             });
         }
 
@@ -2210,6 +2260,7 @@
             Object.keys(pickedExamQuestions).forEach(function (k) { delete pickedExamQuestions[k]; });
             $('#exam-use-matrix').prop('checked', false);
             renderSelectedExamQuestions();
+            savedExamBuilderState = getExamBuilderState();
             loadBankFromServer(1);
 
             $('#exam-builder-title').text('Thông tin chung Đề kiểm tra');

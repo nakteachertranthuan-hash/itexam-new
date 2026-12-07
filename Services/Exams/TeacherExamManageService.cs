@@ -25,6 +25,7 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<QuestionBankPageViewModel>> GetQuestionBankAsync(QuestionFilterInputModel filter, UserSessionModel currentUser = null);
         Task<model_Result<int>> SaveQuestionAsync(QuestionUpsertViewModel model);
         Task<model_Result<int>> SaveExamWithQuestionsAsync(ExamUpsertViewModel model);
+        Task<model_Result<int>> CopyExamQuestionsAsync(int examId);
         Task<model_Result<QuestionUpsertViewModel>> GetQuestionDetailAsync(int questionId, UserSessionModel currentUser = null);
         Task<model_Result<List<ExamManageListItemViewModel>>> GetTeacherExamsAsync(ExamFilterInputModel filter, UserSessionModel currentUser = null);
         Task<model_Result<ExamDetailForEditViewModel>> GetExamDetailForEditAsync(int examId, UserSessionModel currentUser = null);
@@ -615,8 +616,7 @@ namespace itexam_v2.Services.Exams
             {
                 examEntity = await ManagedExams(currentUser).Include(e => e.ExamQuestions.Select(eq => eq.Question))
                     .FirstOrDefaultAsync(e => e.Id == model.Id.Value);
-                if (examEntity == null || !AccessScopeService.CanAccessExamSchool(currentUser, examEntity.SchoolId) ||
-                    !_accessScope.CanModifyTeachingMaterial(currentUser, examEntity.SchoolId, examEntity.SubjectId))
+                if (!CanEditExam(examEntity, currentUser, _accessScope))
                 {
                     return model_Result<int>.Fail("Không tìm thấy đề kiểm tra hoặc bạn không có quyền chỉnh sửa.");
                 }
@@ -630,7 +630,7 @@ namespace itexam_v2.Services.Exams
             else
             {
                 targetSchoolId = GetAuthoredSchoolId(currentUser, model.SchoolId);
-                if (!targetSchoolId.HasValue || !await _db.Schools.AnyAsync(s => s.Id == targetSchoolId && s.IsActive))
+                if (!await IsActiveExamSchoolAsync(targetSchoolId))
                 {
                     return model_Result<int>.Fail("Vui lòng chọn một trường đang hoạt động cho đề kiểm tra.");
                 }
@@ -767,6 +767,84 @@ namespace itexam_v2.Services.Exams
                     return model_Result<int>.Fail($"Lỗi hệ thống khi lưu đề kiểm tra: {ex.Message}");
                 }
             }
+        }
+
+        public async Task<model_Result<int>> CopyExamQuestionsAsync(int examId)
+        {
+            var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: false);
+            if (!verifySession.IsSuccess)
+            {
+                return model_Result<int>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
+            }
+
+            var currentUser = verifySession.Data;
+            const string notAllowed = "Không tìm thấy đề kiểm tra hoặc bạn không có quyền sao chép.";
+            if (currentUser?.IsTeacher != true)
+            {
+                return model_Result<int>.Fail(notAllowed);
+            }
+
+            var source = await ManagedExams(currentUser)
+                .Include(e => e.ExamQuestions)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(e => e.Id == examId);
+            if (!CanEditExam(source, currentUser, _accessScope))
+            {
+                return model_Result<int>.Fail(notAllowed);
+            }
+
+            if (!await IsActiveExamSchoolAsync(source.SchoolId))
+            {
+                return model_Result<int>.Fail("Vui lòng chọn một trường đang hoạt động cho đề kiểm tra.");
+            }
+
+            var copy = CreateExamQuestionCopy(source, currentUser.UserId);
+            _db.Exams.Add(copy);
+            await _db.SaveChangesAsync();
+            return model_Result<int>.Success(copy.Id, "Đã sao chép câu hỏi sang đề kiểm tra mới.");
+        }
+
+        private Task<bool> IsActiveExamSchoolAsync(int? schoolId)
+        {
+            return schoolId.HasValue ? ActiveExamSchool(_db.Schools, schoolId).AnyAsync() : Task.FromResult(false);
+        }
+
+        internal static IQueryable<School> ActiveExamSchool(IQueryable<School> schools, int? schoolId)
+        {
+            return schools.Where(s => s.Id == schoolId && s.IsActive);
+        }
+
+        internal static bool CanEditExam(Exam exam, UserSessionModel user, IAccessScopeService accessScope)
+        {
+            return exam != null && AccessScopeService.CanAccessExamSchool(user, exam.SchoolId) &&
+                accessScope.CanModifyTeachingMaterial(user, exam.SchoolId, exam.SubjectId);
+        }
+
+        internal static Exam CreateExamQuestionCopy(Exam source, int teacherId)
+        {
+            const string copySuffix = " (bản sao)";
+            const int maxTitleLength = 300;
+            int titleLength = Math.Min(source.Title.Length, maxTitleLength - copySuffix.Length);
+            if (titleLength > 0 && char.IsHighSurrogate(source.Title[titleLength - 1]))
+                titleLength--;
+
+            return new Exam
+            {
+                Title = source.Title.Substring(0, titleLength).TrimEnd() + copySuffix,
+                Grade = source.Grade,
+                SchoolId = source.SchoolId,
+                SubjectId = source.SubjectId,
+                CreatedByUserId = teacherId,
+                QuestionMatrixJson = source.QuestionMatrixJson,
+                ShuffleQuestions = source.ShuffleQuestions,
+                ShuffleOptions = source.ShuffleOptions,
+                ExamQuestions = source.ExamQuestions.Select(link => new ExamQuestion
+                {
+                    QuestionId = link.QuestionId,
+                    Score = link.Score,
+                    OrderIndex = link.OrderIndex
+                }).ToList()
+            };
         }
 
         internal static List<int> NewExamQuestionIds(IEnumerable<int> pickedIds, IEnumerable<int> savedIds)
