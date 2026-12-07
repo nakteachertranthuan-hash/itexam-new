@@ -2228,7 +2228,7 @@
                     .on('click', function () {
                         loadExamIntoBuilderForEdit(ex.Id);
                     });
-                const $btnCopyQuestions = $('<button type="button" class="btn btn-sm btn-outline-secondary"><span class="iconify me-1" data-icon="bi:files"></span>Sao chép câu hỏi</button>')
+                const $btnCopyQuestions = $('<button type="button" class="btn btn-sm btn-outline-secondary me-1"><span class="iconify me-1" data-icon="bi:files"></span>Sao chép câu hỏi</button>')
                     .on('click', function () {
                         const builderState = getExamBuilderState();
                         if (!confirmDiscardExamBuilderChanges(builderState)) return;
@@ -2249,7 +2249,42 @@
                             $btnCopyQuestions.prop('disabled', false);
                         });
                     });
-                $tdActions.append($btnPreviewExam, $btnEditExam, $btnCopyQuestions);
+                const $btnDeleteExam = $('<button type="button" class="btn btn-sm btn-outline-danger"><span class="iconify me-1" data-icon="bi:trash"></span>Xóa</button>')
+                    .on('click', function () {
+                        Swal.fire({
+                            icon: 'warning',
+                            title: 'Xóa kỳ kiểm tra?',
+                            text: 'Bạn có chắc muốn xóa "' + ex.Title + '"? Không thể hoàn tác. Câu hỏi trong ngân hàng vẫn được giữ lại.',
+                            showCancelButton: true,
+                            confirmButtonText: 'Xóa kỳ kiểm tra',
+                            cancelButtonText: 'Hủy',
+                            confirmButtonColor: '#dc3545',
+                            focusCancel: true
+                        }).then(function (result) {
+                            if (!result.isConfirmed) return;
+
+                            $btnDeleteExam.prop('disabled', true);
+                            $.post('@Url.Action("DeleteExam", "TeacherExam")', {
+                                __RequestVerificationToken: getAntiForgeryToken(),
+                                examId: ex.Id
+                            }).done(function (res) {
+                                if (res && res.IsSuccess) {
+                                    if ($('#exam-id').val() === String(ex.Id)) {
+                                        $('#btn-cancel-edit-exam').trigger('click');
+                                    }
+                                    loadExamsManagerList();
+                                    Swal.fire({ icon: 'success', text: res.Message });
+                                } else {
+                                    Swal.fire({ icon: 'error', text: (res && res.Message) || 'Không thể xóa kỳ kiểm tra.' });
+                                }
+                            }).fail(function (xhr) {
+                                Swal.fire({ icon: 'error', text: (xhr.responseJSON && xhr.responseJSON.Message) || 'Không thể xóa kỳ kiểm tra.' });
+                            }).always(function () {
+                                $btnDeleteExam.prop('disabled', false);
+                            });
+                        });
+                    });
+                $tdActions.append($btnPreviewExam, $btnEditExam, $btnCopyQuestions, $btnDeleteExam);
                 $tr.append($tdActions);
 
                 $tbody.append($tr);

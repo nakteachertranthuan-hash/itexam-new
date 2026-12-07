@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
+using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
+using itexam_v2.Controllers;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Exams;
@@ -74,6 +77,53 @@ namespace ItExam.Tests
             var scope = new AccessScopeService(null);
 
             Assert.That(TeacherExamManageService.CanEditExam(exam, user, scope), Is.EqualTo(allowed));
+        }
+
+        [Test]
+        public void DeleteExamRequiresPostAndAntiForgery()
+        {
+            var action = typeof(TeacherExamController).GetMethod(nameof(TeacherExamController.DeleteExam));
+
+            Assert.That(action.IsDefined(typeof(HttpPostAttribute), false), Is.True);
+            Assert.That(action.IsDefined(typeof(ValidateAntiForgeryTokenAttribute), false), Is.True);
+        }
+
+        [TestCase(UserRole.Teacher, 5, 2)]
+        [TestCase(UserRole.Teacher, 4, 3)]
+        [TestCase(UserRole.Teacher, null, 2)]
+        [TestCase(UserRole.Admin, 4, 2)]
+        [TestCase(UserRole.Admin, null, 2)]
+        public async Task DeleteRejectsOutOfScopeUsersBeforeCheckingAttempts(UserRole role, int? schoolId, int subjectId)
+        {
+            var exam = new Exam { SchoolId = 4, SubjectId = 2 };
+            var user = new UserSessionModel { Role = role, SchoolId = schoolId, SubjectId = subjectId };
+
+            var failure = await TeacherExamManageService.GetExamDeletionFailureAsync(exam, user,
+                new AccessScopeService(null), () => throw new InvalidOperationException("Out of scope"));
+
+            Assert.That(failure.IsSuccess, Is.False);
+            Assert.That(failure.Message, Does.Contain("không có quyền xóa"));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DeleteAllowsAnInScopeExamOnlyWhenItHasNoAttempts(bool hasAttempts)
+        {
+            var exam = new Exam { SchoolId = 4, SubjectId = 2 };
+            var teacher = new UserSessionModel { Role = UserRole.Teacher, SchoolId = 4, SubjectId = 2 };
+
+            var failure = await TeacherExamManageService.GetExamDeletionFailureAsync(exam, teacher,
+                new AccessScopeService(null), () => Task.FromResult(hasAttempts));
+
+            if (hasAttempts)
+            {
+                Assert.That(failure.IsSuccess, Is.False);
+                Assert.That(failure.Message, Does.Contain("đã có lượt làm bài"));
+            }
+            else
+            {
+                Assert.That(failure, Is.Null);
+            }
         }
 
         [TestCase(4, true)]
