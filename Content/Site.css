@@ -1711,13 +1711,13 @@ button { cursor: pointer; border: none; font-family: inherit; }
 
 @media (hover: hover) {
     .question-interactive-area > .form-check,
-    .question-interactive-area td:has(> .form-check-input),
+    .question-interactive-area td:has(> label > .form-check-input),
     .question-interactive-area .word-chip {
         transition: background-color 0.15s ease;
     }
 
     .question-interactive-area > .form-check:hover:has(> .form-check-input:enabled:not(:checked)),
-    .question-interactive-area td:hover:has(> .form-check-input:enabled:not(:checked)),
+    .question-interactive-area td:hover:has(> label > .form-check-input:enabled:not(:checked)),
     .question-interactive-area .word-chip:hover:not(.selected-chip) {
         background-color: var(--answer-hover-bg);
     }
