@@ -451,13 +451,14 @@ namespace itexam_v2.Services.Exams
             }
 
             IQuestionStrategy strategy = _questionStrategyFactory.GetStrategy(model.QuestionType);
-            var payloadValidation = strategy.ValidatePayload(model.OptionsJson, model.AnswerKeyJson);
+            string optionsJson = OptionsForQuestionSave(model, templateFile != null);
+            var payloadValidation = strategy.ValidatePayload(optionsJson, model.AnswerKeyJson);
             if (!payloadValidation.IsSuccess)
             {
                 return model_Result<int>.Fail(payloadValidation.Message);
             }
 
-            CloudPracticeOptionsPayload practiceOptions = ReadPracticeOptions(model.QuestionType, model.OptionsJson);
+            CloudPracticeOptionsPayload practiceOptions = ReadPracticeOptions(model.QuestionType, optionsJson);
             PracticeInstructionUpload template = null;
             if (templateFile != null)
             {
@@ -544,7 +545,7 @@ namespace itexam_v2.Services.Exams
                     entity.Difficulty = model.Difficulty;
                     entity.ScoringRule = model.ScoringRule;
                     entity.ContentHtml = model.ContentHtml.Trim();
-                    entity.OptionsJson = model.OptionsJson.Trim();
+                    entity.OptionsJson = optionsJson.Trim();
                     entity.AnswerKeyJson = model.AnswerKeyJson.Trim();
                     entity.ExplanationHtml = model.ExplanationHtml?.Trim();
                     entity.UpdatedAt = DateTime.Now;
@@ -599,7 +600,7 @@ namespace itexam_v2.Services.Exams
                     Difficulty = model.Difficulty,
                     ScoringRule = model.ScoringRule,
                     ContentHtml = model.ContentHtml.Trim(),
-                    OptionsJson = model.OptionsJson.Trim(),
+                    OptionsJson = optionsJson.Trim(),
                     AnswerKeyJson = model.AnswerKeyJson.Trim(),
                     ExplanationHtml = model.ExplanationHtml?.Trim(),
                     IsActive = true,
@@ -635,6 +636,16 @@ namespace itexam_v2.Services.Exams
 
         private static CloudPracticeOptionsPayload ReadPracticeOptions(QuestionType type, string optionsJson) =>
             ExamPracticeRules.IsPractice(type) && CloudPracticeQuestionHelper.TryReadOptions(optionsJson, out var options) ? options : null;
+
+        internal static string OptionsForQuestionSave(QuestionUpsertViewModel model, bool hasTemplateUpload)
+        {
+            var options = hasTemplateUpload ? ReadPracticeOptions(model.QuestionType, model.OptionsJson) : null;
+            if (options == null)
+                return model.OptionsJson;
+
+            options.TemplateFileId = null;
+            return JsonConvert.SerializeObject(options);
+        }
 
         private static string TemplateRevision(string templateId) => "id:" + (templateId?.Trim() ?? string.Empty);
 

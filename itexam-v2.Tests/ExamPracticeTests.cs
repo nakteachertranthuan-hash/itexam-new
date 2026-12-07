@@ -236,6 +236,20 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void OfficeUploadTakesPrecedenceOverAnInvalidManualLink()
+        {
+            var model = new QuestionUpsertViewModel { QuestionType = QuestionType.CloudPractice,
+                OptionsJson = "{\"appType\":1,\"templateFileId\":\"https://drive.google.com/open?id=invalid\"}" };
+            var strategy = new CloudPracticeQuestionHelper();
+            string withoutUpload = TeacherExamManageService.OptionsForQuestionSave(model, false);
+            string withUpload = TeacherExamManageService.OptionsForQuestionSave(model, true);
+
+            Assert.That(strategy.ValidatePayload(withoutUpload, "{}").IsSuccess, Is.False);
+            Assert.That(strategy.ValidatePayload(withUpload, "{}").IsSuccess, Is.True);
+            Assert.That(strategy.ValidatePayload(withUpload, "{\"rubric\":").IsSuccess, Is.False);
+        }
+
+        [Test]
         public void ClientOptionsHideTemplateAndPracticeIsRegistered()
         {
             var helper = new CloudPracticeQuestionHelper();
