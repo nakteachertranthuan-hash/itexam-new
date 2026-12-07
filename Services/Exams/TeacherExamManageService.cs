@@ -555,8 +555,6 @@ namespace itexam_v2.Services.Exams
                         if (changesTemplate && oldPractice != null && await _db.ExamAttemptAnswers.AnyAsync(a => a.QuestionId == entity.Id &&
                             !a.QuestionTypeAtStart.HasValue && a.Attempt.Status == ExamAttemptStatus.Doing && a.Attempt.ExpiresAt > now))
                             throw new LegacyAttemptTemplateChangeException();
-                        if (previousTemplateId != null && await HasActiveTemplateReferenceAsync(entity.Id, previousTemplateId))
-                            previousTemplateId = null;
                         transaction.Commit();
                     }
 
@@ -577,7 +575,7 @@ namespace itexam_v2.Services.Exams
                     }
                 }
 
-                await PracticeInstructionFileChanges.DeleteAsync(previousTemplateId, _practiceStorage.DeletePrivateItemAsync);
+                await PracticeTemplateFiles.DeleteUnreferencedAsync(_db, previousTemplateId, _practiceStorage.DeletePrivateItemAsync);
                 if (queuedCapture)
                     ExamPracticeCaptureWorker.Wake();
                 return model_Result<int>.Success(entity.Id, "Lưu câu hỏi vào ngân hàng thành công!");
@@ -653,15 +651,6 @@ namespace itexam_v2.Services.Exams
                     question.UploadedTemplateName = template.FileName;
                     await save();
                 }, _practiceStorage.DeletePrivateItemAsync);
-        }
-
-        private async Task<bool> HasActiveTemplateReferenceAsync(int questionId, string templateId)
-        {
-            var pinnedOptions = await _db.ExamAttemptAnswers.AsNoTracking()
-                .Where(a => a.QuestionId == questionId && a.QuestionTypeAtStart == QuestionType.CloudPractice &&
-                    a.Attempt.Status == ExamAttemptStatus.Doing)
-                .Select(a => a.OptionsJsonAtStart).Distinct().ToListAsync();
-            return pinnedOptions.Any(json => ReadPracticeOptions(QuestionType.CloudPractice, json)?.TemplateFileId?.Trim() == templateId);
         }
 
         /// <summary>

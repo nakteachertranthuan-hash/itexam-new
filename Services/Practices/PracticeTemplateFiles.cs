@@ -1,7 +1,12 @@
 using System;
+using System.Data.Entity;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
+using itexam_v2.Data;
+using itexam_v2.Models.Entities;
+using itexam_v2.Services.Questions.Strategies;
 
 namespace itexam_v2.Services.Practices
 {
@@ -57,5 +62,35 @@ namespace itexam_v2.Services.Practices
         {
             return string.IsNullOrWhiteSpace(uploadedName) ? null : templateId;
         }
+
+        internal static Task DeleteUnreferencedAsync(ItExamDbContext db, string templateId, Func<string, Task> delete)
+        {
+            return PracticeInstructionFileChanges.DeleteAsync(templateId, async id =>
+            {
+                if (await TopicsReferencing(db.PracticeTopics.AsNoTracking(), id).AnyAsync())
+                    return;
+
+                var options = await QuestionReferenceCandidates(db.Questions.AsNoTracking(), db.ExamAttemptAnswers.AsNoTracking(), id)
+                    .Distinct().ToListAsync();
+                if (!options.Any(json => OptionsReference(json, id)))
+                    await delete(id);
+            });
+        }
+
+        internal static IQueryable<PracticeTopic> TopicsReferencing(IQueryable<PracticeTopic> topics, string id) =>
+            topics.Where(topic => topic.TemplateFileId != null && topic.TemplateFileId.Trim() == id);
+
+        internal static IQueryable<string> QuestionReferenceCandidates(IQueryable<Question> questions, IQueryable<ExamAttemptAnswer> answers, string id)
+        {
+            var questionOptions = questions.Where(question => question.QuestionType == QuestionType.CloudPractice).Select(question => question.OptionsJson);
+            var pinnedOptions = answers.Where(answer => answer.QuestionTypeAtStart == QuestionType.CloudPractice &&
+                answer.Attempt.Status == ExamAttemptStatus.Doing).Select(answer => answer.OptionsJsonAtStart);
+            return questionOptions.Concat(pinnedOptions)
+                .Where(json => json != null && (json.Contains(id) || json.Contains("\\u")));
+        }
+
+        internal static bool OptionsReference(string json, string id) =>
+            CloudPracticeQuestionHelper.TryReadOptions(json, out var options) &&
+            string.Equals(options.TemplateFileId?.Trim(), id, StringComparison.Ordinal);
     }
 }

@@ -61,6 +61,29 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void StarterCleanupFindsReferencesFromOtherTopicsQuestionsAndActiveAttempts()
+        {
+            const string id = "shared-starter-id";
+            const string options = "{\"appType\":1,\"templateFileId\":\"shared-starter-id\"}";
+            const string escapedOptions = "{\"appType\":1,\"templateFileId\":\"\\u0073hared-starter-id\"}";
+            const string unrelated = "{\"appType\":1,\"templateFileId\":\"another-id\",\"note\":\"shared-starter-id\"}";
+            var questions = new[] { new Question { Id = 22, QuestionType = QuestionType.CloudPractice, OptionsJson = options },
+                new Question { Id = 23, QuestionType = QuestionType.CloudPractice, OptionsJson = unrelated } };
+            var answers = new[]
+            {
+                new ExamAttemptAnswer { QuestionId = 33, QuestionTypeAtStart = QuestionType.CloudPractice,
+                    OptionsJsonAtStart = escapedOptions, Attempt = new ExamAttempt { Status = ExamAttemptStatus.Doing } },
+                new ExamAttemptAnswer { QuestionId = 44, QuestionTypeAtStart = QuestionType.CloudPractice,
+                    OptionsJsonAtStart = options, Attempt = new ExamAttempt { Status = ExamAttemptStatus.Submitted } }
+            };
+            var topics = new[] { new PracticeTopic { Id = 55, TemplateFileId = id } };
+
+            Assert.That(PracticeTemplateFiles.TopicsReferencing(topics.AsQueryable(), id).Single().Id, Is.EqualTo(55));
+            Assert.That(PracticeTemplateFiles.QuestionReferenceCandidates(questions.AsQueryable(), answers.AsQueryable(), id)
+                .Where(json => PracticeTemplateFiles.OptionsReference(json, id)), Is.EquivalentTo(new[] { options, escapedOptions }));
+        }
+
+        [Test]
         public void PdfIsNotConvertedAndEmptyOversizedOrMislabeledFilesAreRejected()
         {
             byte[] data = Encoding.ASCII.GetBytes("%PDF-1.7\n%%EOF");

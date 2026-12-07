@@ -1086,7 +1086,7 @@ namespace itexam_v2.Services.Practices
                 throw;
             }
 
-            await PracticeInstructionFileChanges.DeleteAsync(previousTemplateId, delete);
+            await PracticeTemplateFiles.DeleteUnreferencedAsync(_db, previousTemplateId, delete);
             return model_Result<int>.Success(topic.Id, existing == null ? "Đã thêm bài thực hành mới thành công!" : "Cập nhật bài thực hành thành công!");
         }
 
@@ -1145,7 +1145,7 @@ namespace itexam_v2.Services.Practices
             _db.PracticeTopics.Remove(topic);
             await _db.SaveChangesAsync();
             await PracticeInstructionFileChanges.DeleteAsync(topic.InstructionFileId, _cloudProvider.DeletePrivateItemAsync);
-            await PracticeInstructionFileChanges.DeleteAsync(PracticeTemplateFiles.OwnedId(topic.TemplateFileId, topic.UploadedTemplateName),
+            await PracticeTemplateFiles.DeleteUnreferencedAsync(_db, PracticeTemplateFiles.OwnedId(topic.TemplateFileId, topic.UploadedTemplateName),
                 _cloudProvider.DeletePrivateItemAsync);
 
             return model_Result<bool>.Success(true, "Đã xóa bài thực hành khỏi hệ thống.");
