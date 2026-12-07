@@ -35,6 +35,19 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void PreviewableLessonDoesNotExposeInstructionWhenTeacherLacksTheTopicSubject()
+        {
+            var teacher = new UserSessionModel { UserId = 9, Role = UserRole.Teacher, SchoolId = 1 };
+            var topic = new PracticeTopic { SchoolId = 1, SubjectId = 1, InstructionFileId = "private-pdf" };
+            var lesson = new Lesson { SchoolId = 1, SubjectId = 1, CreatedByUserId = 9, PracticeTopic = topic };
+            var otherSubjects = new[] { 2 };
+
+            Assert.That(LessonScope.ForTeacher(new[] { lesson }.AsQueryable(), teacher, otherSubjects).Single(), Is.SameAs(lesson));
+            Assert.That(LessonScope.CanPreviewPracticeInstruction(topic, teacher, otherSubjects), Is.False);
+            Assert.That(LessonScope.CanPreviewPracticeInstruction(topic, teacher, new[] { 1 }), Is.True);
+        }
+
+        [Test]
         public void ExistingPracticeTopicMayBeKeptWithoutOpeningOtherUnassignedTopics()
         {
             var topics = new[]

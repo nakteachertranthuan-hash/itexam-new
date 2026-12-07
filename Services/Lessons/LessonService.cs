@@ -9,6 +9,7 @@ using itexam_v2.Data;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Lessons;
 using itexam_v2.Services.Auth;
+using itexam_v2.Services.Practices;
 using Newtonsoft.Json;
 
 namespace itexam_v2.Services.Lessons
@@ -20,6 +21,12 @@ namespace itexam_v2.Services.Lessons
         {
             return topics.Where(p => p.IsPublished && p.SchoolId.HasValue && p.SchoolId == schoolId &&
                 (p.Id == existingTopicId || subjectIds.Contains(p.SubjectId)));
+        }
+
+        internal static bool CanPreviewPracticeInstruction(PracticeTopic topic, UserSessionModel viewer, IEnumerable<int> subjectIds)
+        {
+            return !string.IsNullOrWhiteSpace(topic?.InstructionFileId) && PracticeWorkspaceService.InstructionTopicsForViewer(
+                new[] { topic }.AsQueryable(), viewer, subjectIds).Any();
         }
 
         internal static bool CanCreate(UserSessionModel user)
@@ -206,10 +213,11 @@ namespace itexam_v2.Services.Lessons
                 return model_Result<LessonDetailViewModel>.SessionFail(SessionVerifyStatus.SessionExpired, "Vui lòng đăng nhập.");
             }
 
+            IEnumerable<int> subjectIds = currentUser.IsStudent ? Array.Empty<int>() :
+                new AccessScopeService(_db).GetTeachingSubjectIds(currentUser).AsEnumerable();
             var lessons = currentUser.IsStudent
                 ? LessonScope.ForStudent(_db.Lessons.AsNoTracking(), currentUser)
-                : LessonScope.ForTeacher(_db.Lessons.AsNoTracking(), currentUser,
-                    new AccessScopeService(_db).GetTeachingSubjectIds(currentUser));
+                : LessonScope.ForTeacher(_db.Lessons.AsNoTracking(), currentUser, subjectIds);
             var lesson = await lessons
                 .Include(l => l.PracticeTopic)
                 .FirstOrDefaultAsync(l => l.Id == lessonId);
@@ -346,7 +354,7 @@ namespace itexam_v2.Services.Lessons
                 PracticeTopicId = hasPractice ? lesson.PracticeTopicId : null,
                 PracticeTopicTitle = hasPractice ? lesson.PracticeTopic.Title : null,
                 PracticeInstructionsHtml = hasPractice ? LessonLearningPath.SanitizePracticeHtml(lesson.PracticeTopic.InstructionsHtml) : null,
-                HasPracticeInstructionFile = hasPractice && !string.IsNullOrWhiteSpace(lesson.PracticeTopic.InstructionFileId),
+                HasPracticeInstructionFile = hasPractice && LessonScope.CanPreviewPracticeInstruction(lesson.PracticeTopic, currentUser, subjectIds),
                 PracticeAppType = hasPractice ? (WorkspaceAppType?)lesson.PracticeTopic.AppType : null,
                 StudentPracticeId = studentPracticeId,
                 StudentPracticeIsLocked = studentPracticeIsLocked,
