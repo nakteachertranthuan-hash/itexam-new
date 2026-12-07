@@ -239,7 +239,9 @@
     if (!exam) {
         ['keydown', 'click', 'wheel', 'touchmove', 'scroll', 'input'].forEach(function (name) {
             document.addEventListener(name, function (event) {
-                if (event.isTrusted && !document.hidden) activityVersion++;
+                if (!event.isTrusted || document.hidden) return;
+                activityVersion++;
+                if (performance.now() - lastActivityPing >= activityIntervalMs) refresh();
             }, { capture: true, passive: true });
         });
     }
