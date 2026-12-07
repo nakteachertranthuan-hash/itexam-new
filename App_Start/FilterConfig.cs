@@ -4,6 +4,7 @@ using System.Web;
 using System.Web.Mvc;
 using System.Web.Routing;
 using itexam_v2.Common.Models;
+using itexam_v2.Services.Auth;
 
 namespace itexam_v2
 {
@@ -25,6 +26,7 @@ namespace itexam_v2
         {
             if (context.ExceptionHandled || !(context.Exception is HttpAntiForgeryException)) return;
 
+            LoginDeviceGuardService.LogRejection("ExpiredFormFilter", "AntiForgery");
             var request = context.HttpContext.Request;
             var url = new UrlHelper(context.RequestContext);
             bool isLogin = string.Equals(context.RouteData.Values["controller"] as string, "Account", StringComparison.OrdinalIgnoreCase)

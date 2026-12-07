@@ -6,6 +6,11 @@
     const unreadBadge = document.getElementById('teacher-login-unread');
     const readKey = 'itexam.loginHelp.read.' + container.dataset.userId;
     const clock = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
+    const exam = document.querySelector('[data-session-resume]:not([data-session-resume=""])');
+    const activityIntervalMs = 60000;
+    let activityVersion = 0;
+    let reportedActivity = 0;
+    let lastActivityPing = -Infinity;
     let currentId = null;
     let pendingFetch = null;
     let refreshQueued = false;
@@ -19,7 +24,7 @@
     function post(url, fields) {
         const body = new URLSearchParams(fields);
         body.set('__RequestVerificationToken', token.value);
-        return fetch(url, { method: 'POST', body: body }).then(function (response) {
+        return fetch(url, { method: 'POST', body: body, headers: { Accept: 'application/json' } }).then(function (response) {
             if (!response.ok) throw new Error('Request failed');
             return response.json();
         });
@@ -156,14 +161,26 @@
             refreshQueued = true;
             return pendingFetch;
         }
-        pendingFetch = post(container.dataset.ping).then(function (data) {
-            if (!data.active) {
+        let fields;
+        const version = activityVersion;
+        const now = performance.now();
+        if (now - lastActivityPing >= activityIntervalMs && (exam || version !== reportedActivity)) {
+            fields = exam ? { examAttemptId: exam.dataset.sessionExamAttempt } : { userActivity: 'true' };
+            lastActivityPing = now;
+        }
+        pendingFetch = post(container.dataset.ping, fields).then(function (data) {
+            if (data.active === false) {
                 signedOut = true;
                 if (connection) connection.stop();
                 render(null);
-                window.location.replace(container.dataset.login);
+                const login = new URL(container.dataset.login, window.location.href);
+                login.searchParams.set('returnUrl', exam ? exam.dataset.sessionResume :
+                    window.location.pathname + window.location.search + window.location.hash);
+                window.location.replace(login.href);
                 return null;
             }
+            if (data.active !== true) return null;
+            if (fields) reportedActivity = version;
             render(data.notices[0]);
             renderTeacherNotices(data.teacherNotices);
             return data.ticket;
@@ -219,6 +236,18 @@
         if (!document.hidden) onResume();
     });
     window.addEventListener('online', onResume);
+    if (!exam) {
+        ['keydown', 'click', 'wheel', 'touchmove', 'scroll', 'input'].forEach(function (name) {
+            document.addEventListener(name, function (event) {
+                if (!event.isTrusted || document.hidden) return;
+                activityVersion++;
+                if (performance.now() - lastActivityPing >= activityIntervalMs) refresh();
+            }, { capture: true, passive: true });
+        });
+    }
+    setInterval(function () {
+        if (!signedOut && (exam || (!document.hidden && activityVersion !== reportedActivity))) refresh();
+    }, activityIntervalMs);
     connect(container.dataset.ticket);
     refresh();
 })();

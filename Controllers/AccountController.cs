@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Web;
 using System.Web.Mvc;
+using System.Web.Security;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
@@ -52,10 +53,14 @@ namespace itexam_v2.Controllers
         [AllowAnonymous]
         public async Task<ActionResult> Login(string returnUrl)
         {
-            if (_sessionHelper.GetCurrentSession() != null &&
-                (await new AuthVerificationService(_db, _sessionHelper).VerifyActiveSessionAsync(requireCompletedProfile: false)).IsSuccess)
+            if (_sessionHelper.GetCurrentSession() != null)
             {
-                return RedirectToDefaultDashboard();
+                if ((await new AuthVerificationService(_db, _sessionHelper).VerifyActiveSessionAsync(requireCompletedProfile: false)).IsSuccess)
+                    return RedirectToDefaultDashboard();
+            }
+            else if (User?.Identity is FormsIdentity)
+            {
+                _sessionHelper.ClearSession();
             }
 
             await PopulateSchoolsForViewAsync();
@@ -301,9 +306,11 @@ namespace itexam_v2.Controllers
 
         private async Task<string> GetTransferDestinationAsync(UserSessionModel user, string returnUrl)
         {
+            if (user.IsStudent && !user.IsProfileCompleted) return Url.Action("CompleteProfile");
+            if (Url.IsLocalUrl(returnUrl)) return returnUrl;
+
             if (user.IsStudent)
             {
-                if (!user.IsProfileCompleted) return Url.Action("CompleteProfile");
                 var now = System.DateTime.Now;
                 var scopedExams = AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), user);
                 int examId = await _db.ExamAttempts.AsNoTracking().Where(a => a.StudentId == user.UserId &&
@@ -312,7 +319,7 @@ namespace itexam_v2.Controllers
                     .OrderBy(a => a.ExpiresAt).ThenBy(a => a.Id).Select(a => a.ExamId).FirstOrDefaultAsync();
                 if (examId != 0) return Url.Action("TakeExam", "Exam", new { id = examId, resumeOnly = true });
             }
-            return Url.IsLocalUrl(returnUrl) ? returnUrl : GetDashboardUrlByRole(user.Role);
+            return GetDashboardUrlByRole(user.Role);
         }
 
         [HttpPost]

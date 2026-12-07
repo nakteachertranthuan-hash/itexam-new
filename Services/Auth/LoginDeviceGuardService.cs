@@ -52,6 +52,7 @@ namespace itexam_v2.Services.Auth
 
     public sealed class LoginAlertState
     {
+        internal bool RenewAuthCookie { get; set; }
         public LoginTransferNotice[] Owner { get; set; }
         public TeacherLoginHelpNotice[] Teacher { get; set; }
     }
@@ -203,14 +204,28 @@ namespace itexam_v2.Services.Auth
                 string.Equals(request.ExpectedStamp, user.SecurityStamp, StringComparison.Ordinal);
         }
 
-        public async Task<LoginAlertState> PingAsync(UserSessionModel session)
+        public async Task<LoginAlertState> PingAsync(UserSessionModel session, bool userActivity = false, int? examAttemptId = null)
         {
-            if (session == null) return null;
+            if (session == null || session.UserId <= 0)
+            {
+                LogRejection("LoginAlerts", "MissingAspNetSession");
+                return null;
+            }
             using (var transaction = _db.Database.BeginTransaction())
             {
                 var user = await LockUserAsync(session.UserId);
                 var now = DateTime.UtcNow;
-                if (!RecordPresence(user, session, now, IdleTimeout)) return null;
+                var rejection = GetRejectionReason(user, session, now, IdleTimeout);
+                if (rejection != null)
+                {
+                    LogRejection("LoginAlerts", rejection, session);
+                    return null;
+                }
+
+                bool renew = examAttemptId.HasValue
+                    ? await LiveExamAttempts(_db.ExamAttempts, user, examAttemptId.Value, now.ToLocalTime()).AnyAsync()
+                    : userActivity;
+                RecordPresence(user, session, now, IdleTimeout, renew);
                 var requests = await Pending(user, now).ToListAsync();
                 foreach (var request in requests)
                 {
@@ -223,6 +238,7 @@ namespace itexam_v2.Services.Auth
                 transaction.Commit();
                 return new LoginAlertState
                 {
+                    RenewAuthCookie = renew,
                     Teacher = teacherNotices,
                     Owner = requests.Select(r => new LoginTransferNotice
                     {
@@ -232,10 +248,37 @@ namespace itexam_v2.Services.Auth
             }
         }
 
-        internal static bool RecordPresence(AppUser user, UserSessionModel session, DateTime now, TimeSpan timeout)
+        internal static IQueryable<ExamAttempt> LiveExamAttempts(
+            IQueryable<ExamAttempt> attempts, AppUser user, int attemptId, DateTime now)
+        {
+            if (user.Role != UserRole.Student || !user.SchoolId.HasValue) return attempts.Where(a => false);
+            return attempts.Where(a => a.Id == attemptId && a.StudentId == user.Id &&
+                a.Exam.SchoolId == user.SchoolId && a.Status == ExamAttemptStatus.Doing && a.ExpiresAt > now);
+        }
+
+        internal static string GetRejectionReason(AppUser user, UserSessionModel session, DateTime now, TimeSpan timeout)
+        {
+            if (session == null || session.UserId <= 0) return "MissingAspNetSession";
+            if (user == null || !user.IsActive || user.Id != session.UserId) return "AccountUnavailable";
+            if (user.Role != session.Role) return "RoleChanged";
+            if (string.IsNullOrEmpty(user.SecurityStamp) || user.SecurityStamp != session.SecurityStamp ||
+                user.ActiveSessionStamp != user.SecurityStamp) return "StampRevoked";
+            return HasValidSession(user, now, timeout) ? null : "IdleExpired";
+        }
+
+        internal static void LogRejection(string source, string reason, UserSessionModel session = null)
+        {
+            Trace.TraceWarning("Session rejected: source={0}; reason={1}; userId={2}; role={3}",
+                source, reason, session?.UserId, session?.Role);
+        }
+
+        internal static bool RecordPresence(AppUser user, UserSessionModel session, DateTime now, TimeSpan timeout,
+            bool renewActivity = false)
         {
             if (!MatchesSession(user, session, now, timeout)) return false;
             user.LastSeenAt = now;
+            if (renewActivity && user.ActiveSessionLastActivityAt.Value < now)
+                user.ActiveSessionLastActivityAt = now;
             return true;
         }
 

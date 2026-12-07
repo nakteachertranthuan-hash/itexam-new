@@ -4,6 +4,7 @@
 @{
     ViewBag.Title = (Model.IsPreviewMode ? "[Xem thử] " : "Làm bài: ") + Model.ExamTitle;
     var expiryJitterMs = Model.Questions.Any(q => q.QuestionType == itexam_v2.Common.Enums.QuestionType.CloudPractice) ? 0 : 5000;
+    var resumeUrl = Model.IsPreviewMode ? null : Url.Action("TakeExam", "Exam", new { id = Model.ExamId, resumeOnly = true });
 }
 
 <link rel="stylesheet" href="@Url.Content("~/Content/matching-question.css")" />
@@ -190,7 +191,9 @@
                     </div>
                 </div>
 
-                <fieldset id="questions-container" data-expiry-jitter-ms="@expiryJitterMs">
+                <fieldset id="questions-container" data-expiry-jitter-ms="@expiryJitterMs"
+                          data-session-exam-attempt="@(Model.IsPreviewMode ? null : (int?)Model.AttemptId)"
+                          data-session-resume="@resumeUrl">
                     @foreach (var q in Model.Questions)
                     {
                         <div class="card shadow-sm border-0 mb-4 question-card @(q.IsFlagged ? "is-flagged-card" : "")"
