@@ -520,6 +520,26 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void ReadOnlyRosterExcludesVoidedAttemptsTheTeacherCannotReview()
+        {
+            var attempts = new[]
+            {
+                ScopedAttempt(1, 1, 1, 2, 3),
+                ScopedAttempt(2, 1, 2, 2, 3),
+                ScopedAttempt(3, 1, 2, 2, 3),
+                ScopedAttempt(4, 1, 1, 2, 3)
+            };
+            attempts[0].VoidedAtUtc = attempts[1].VoidedAtUtc = attempts[3].VoidedAtUtc = DateTime.UtcNow;
+            attempts[3].Status = ExamAttemptStatus.Doing;
+            var assignments = new[] { new TeacherClassAssignment { ClassId = 3, SubjectId = 2 } }.AsQueryable();
+            var histories = new[] { new StudentClassHistory { ClassId = 3, StudentId = 2, SchoolId = 1 } }.AsQueryable();
+
+            var eligible = DashboardService.ReadOnlyExamRosterAttempts(attempts.AsQueryable(), histories, 1, assignments);
+
+            Assert.That(eligible.Select(a => a.Id), Is.EqualTo(new[] { 1, 3 }));
+        }
+
+        [Test]
         public void AttemptPracticeGradeDetailsRequiresVerifiedTeacher()
         {
             var method = typeof(itexam_v2.Controllers.ExamController).GetMethod("AttemptPracticeGradeDetails");

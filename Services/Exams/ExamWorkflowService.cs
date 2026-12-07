@@ -635,8 +635,7 @@ ELSE
                     return model_Result<ExamAttemptResultViewModel>.Fail(SchoolAdminPracticeMessage);
             }
 
-            var attempt = await query.Where(a => a.Status == ExamAttemptStatus.Submitted ||
-                    a.Status == ExamAttemptStatus.TimeoutSubmitted)
+            var attempt = await FinalizedResultAttempts(query)
                 .Select(AttemptResultProjection)
                 .FirstOrDefaultAsync();
 
@@ -686,6 +685,11 @@ ELSE
                         ? x.ClassId == a.ClassId.Value
                         : x.ClassId == a.Student.ClassId ||
                           histories.Any(h => h.StudentId == a.StudentId && h.ClassId == x.ClassId))));
+        }
+
+        internal static IQueryable<ExamAttempt> FinalizedResultAttempts(IQueryable<ExamAttempt> attempts)
+        {
+            return attempts.Where(a => CanReviewStatuses.Contains(a.Status));
         }
 
         public async Task<model_Result<ExamPracticeArtifactFile>> GetPracticeArtifactAsync(int attemptId, int questionId,

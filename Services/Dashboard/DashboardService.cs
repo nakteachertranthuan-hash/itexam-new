@@ -766,11 +766,18 @@ namespace itexam_v2.Services.Dashboard
                      ans.QuestionTypeAtStart == itexam_v2.Common.Enums.QuestionType.CloudPractice));
 
             var practiceAnswers = ExamPracticeRules.PracticeAnswers(_db.ExamAttemptAnswers);
-            var attempts = await _db.ExamAttempts
+            var rosterAttempts = _db.ExamAttempts
                 .AsNoTracking()
                 .Where(a => a.ExamId == examId &&
                             studentIds.Contains(a.StudentId) &&
-                            (a.ClassId == classId || !a.ClassId.HasValue))
+                            (a.ClassId == classId || !a.ClassId.HasValue));
+            if (!canManageAttempts && currentUser.IsTeacher)
+            {
+                rosterAttempts = ReadOnlyExamRosterAttempts(rosterAttempts, _db.StudentClassHistories,
+                    currentUser.SchoolId.Value, HistoricalExamAssignments(currentUser));
+            }
+
+            var attempts = await rosterAttempts
                 .Select(a => new ClassExamAttempt
                 {
                     Id = a.Id,
@@ -804,6 +811,14 @@ namespace itexam_v2.Services.Dashboard
 
             await AttachPdfLinksAsync(rosterResult, currentUser, allowOriginalDrive: canManageAttempts);
             return model_Result<List<ClassExamStudentStatusItem>>.Success(rosterResult);
+        }
+
+        internal static IQueryable<ExamAttempt> ReadOnlyExamRosterAttempts(IQueryable<ExamAttempt> rosterAttempts,
+            IQueryable<StudentClassHistory> histories, int schoolId, IQueryable<TeacherClassAssignment> assignments)
+        {
+            var reviewable = ExamWorkflowService.FinalizedResultAttempts(
+                ExamWorkflowService.TeacherReviewableAttempts(rosterAttempts, histories, schoolId, assignments));
+            return rosterAttempts.Where(a => !a.VoidedAtUtc.HasValue || reviewable.Any(r => r.Id == a.Id));
         }
 
         internal sealed class ClassExamAttempt
