@@ -553,6 +553,57 @@ namespace itexam_v2.Tests
             Assert.That(AccountProfileRules.CanOwnProfile(user, session, UserRole.Teacher), Is.EqualTo(allowed));
         }
 
+        [TestCase(UserRole.Admin, null, 7, true, true)]
+        [TestCase(UserRole.Admin, 3, 7, true, true)]
+        [TestCase(UserRole.Admin, null, 8, true, false)]
+        [TestCase(UserRole.Admin, 3, 7, false, false)]
+        [TestCase(UserRole.Teacher, 3, 7, true, false)]
+        public void AdminPasswordChange_RequiresMatchingActiveAdmin(UserRole sessionRole, int? schoolId, int sessionUserId, bool active, bool allowed)
+        {
+            var admin = new AppUser { Id = 7, Role = UserRole.Admin, SchoolId = schoolId, IsActive = active };
+            var session = new UserSessionModel { UserId = sessionUserId, Role = sessionRole, SchoolId = schoolId };
+
+            Assert.That(AccountProfileRules.CanChangeOwnPassword(admin, session, UserRole.Admin), Is.EqualTo(allowed));
+            Assert.That(AccountProfileRules.CanOwnProfile(admin, session, UserRole.Admin), Is.False);
+        }
+
+        [Test]
+        public void ChangeAdminPassword_IsAdminOnlyPostWithCsrfAndChangesOnlyThePassword()
+        {
+            var method = typeof(AccountController).GetMethod(nameof(AccountController.ChangeAdminPassword));
+            Assert.That(method.GetParameters().Select(p => p.ParameterType), Is.EqualTo(new[] { typeof(ChangePasswordViewModel) }));
+            Assert.That(method.GetCustomAttribute<HttpPostAttribute>(), Is.Not.Null);
+            Assert.That(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>(), Is.Not.Null);
+            var auth = method.GetCustomAttribute<CustomAuthAttribute>();
+            var roles = typeof(CustomAuthAttribute).GetField("_allowedRoles", BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.That(roles.GetValue(auth), Is.EqualTo(new[] { UserRole.Admin }));
+            Assert.That(auth.VerifyWithDatabase, Is.True);
+
+            var admin = new AppUser
+            {
+                Id = 7,
+                Role = UserRole.Admin,
+                Username = "admin_truong",
+                FullName = "Admin Trường",
+                SchoolId = 3,
+                IsActive = true,
+                PasswordHash = PasswordHasherHelper.HashPassword("OldPass123")
+            };
+            var oldStamp = admin.SecurityStamp;
+
+            var wrong = AccountProfileRules.ApplyLocalPasswordChange(admin, "Sai123", "NewPass456", "NewPass456");
+            Assert.That(wrong.IsSuccess, Is.False);
+            Assert.That(PasswordHasherHelper.VerifyPassword("OldPass123", admin.PasswordHash), Is.True);
+
+            var changed = AccountProfileRules.ApplyLocalPasswordChange(admin, "OldPass123", "NewPass456", "NewPass456");
+            Assert.That(changed.IsSuccess, Is.True);
+            Assert.That(PasswordHasherHelper.VerifyPassword("NewPass456", admin.PasswordHash), Is.True);
+            Assert.That(admin.SecurityStamp, Is.Not.EqualTo(oldStamp));
+            Assert.That(admin.Username, Is.EqualTo("admin_truong"));
+            Assert.That(admin.FullName, Is.EqualTo("Admin Trường"));
+            Assert.That(admin.SchoolId, Is.EqualTo(3));
+        }
+
         private static AppUser CreateTeacher()
         {
             return new AppUser

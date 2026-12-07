@@ -69,6 +69,12 @@
         {
             @MenuLink("Trường, lớp & tài khoản", "mdi:school-outline", "Index", "AdminManage", controller == "adminmanage")
             @MenuLink("Quản trị hệ thống", "bi:shield-lock", "Index", "AdminDashboard", controller == "admindashboard")
+            <p class="workspace-menu-heading workspace-label">CÁ NHÂN</p>
+            <button type="button" class="workspace-link" data-bs-toggle="modal" data-bs-target="#admin-change-password-modal"
+                    title="Đổi mật khẩu" aria-label="Đổi mật khẩu">
+                <span class="iconify" data-icon="bi:key" aria-hidden="true"></span>
+                <span class="workspace-label">Đổi mật khẩu</span>
+            </button>
         }
     </nav>
     <div class="workspace-sidebar-bottom">
@@ -79,6 +85,10 @@
         <span class="workspace-sidebar-caption workspace-label">ITExam.online</span>
     </div>
 </aside>
+@if (Model.IsAdmin)
+{
+    @Html.Partial("_AdminChangePasswordModal")
+}
 <button type="button" id="workspace-backdrop" class="workspace-backdrop" aria-label="Đóng menu" tabindex="-1" hidden></button>
 <header class="workspace-topbar">
     <button type="button" id="workspace-menu-toggle" class="workspace-icon-button" aria-label="Thu gọn menu" title="Thu gọn menu"
