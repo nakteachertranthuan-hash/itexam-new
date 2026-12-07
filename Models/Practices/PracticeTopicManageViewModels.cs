@@ -10,6 +10,7 @@ namespace itexam_v2.Models.Practices
     public class PracticeTopicUpsertViewModel
     {
         public int? SchoolId { get; set; }
+        public int? SubjectId { get; set; }
 
         public int? Id { get; set; }
         

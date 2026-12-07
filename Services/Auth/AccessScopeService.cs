@@ -19,17 +19,17 @@ namespace itexam_v2.Services.Auth
         /// Trả về danh sách ClassId được phân công (IsActive = true) nếu là Giáo viên.
         /// Trả về danh sách rỗng nếu không có quyền hoặc chưa được phân công lớp nào.
         /// </summary>
-        Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser, bool includeArchivedClasses = false);
+        Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser, bool includeArchivedClasses = false, int? subjectId = null);
 
         /// <summary>
         /// Kiểm tra người dùng có quyền xem/chấm bài/khóa tệp của một lớp cụ thể hay không.
         /// </summary>
-        Task<bool> CanAccessClassAsync(UserSessionModel currentUser, int classId, bool includeArchivedClasses = false);
+        Task<bool> CanAccessClassAsync(UserSessionModel currentUser, int classId, bool includeArchivedClasses = false, int? subjectId = null);
 
         /// <summary>
         /// Kiểm tra người dùng có quyền xem/chấm bài của một học sinh cụ thể hay không (chống IDOR).
         /// </summary>
-        Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId, bool includeArchivedClasses = false);
+        Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId, bool includeArchivedClasses = false, int? subjectId = null);
 
         /// <summary>
         /// Kiểm tra Giáo viên/Admin có quyền xem & dùng chung học liệu (Bài giảng, Thực hành, Câu hỏi, Đề thi) hay không.
@@ -49,6 +49,8 @@ namespace itexam_v2.Services.Auth
         /// Lấy SubjectId hiệu lực của Giáo viên (mặc định trả về 1 - Tin học nếu dữ liệu cũ chưa gán).
         /// </summary>
         int GetEffectiveTeacherSubjectId(UserSessionModel currentUser);
+
+        List<int> GetTeachingSubjectIds(UserSessionModel currentUser);
     }
 
     public class AccessScopeService : IAccessScopeService
@@ -130,14 +132,14 @@ namespace itexam_v2.Services.Auth
         }
 
         internal static IQueryable<PracticeTopic> PracticeTopicsForStaff(
-            IQueryable<PracticeTopic> topics, UserSessionModel user, int teacherSubjectId)
+            IQueryable<PracticeTopic> topics, UserSessionModel user, IEnumerable<int> subjectIds)
         {
             if (user == null || !user.IsTeacher || !user.SchoolId.HasValue)
             {
                 return topics.Where(t => false);
             }
 
-            return PracticeTopicsInSchool(topics, user.SchoolId).Where(t => t.SubjectId == teacherSubjectId);
+            return PracticeTopicsInSchool(topics, user.SchoolId).Where(t => subjectIds.Contains(t.SubjectId));
         }
 
         internal static IQueryable<PracticeTopic> PracticeTopicsInSchool(IQueryable<PracticeTopic> topics, int? schoolId)
@@ -146,7 +148,7 @@ namespace itexam_v2.Services.Auth
         }
 
         internal static IQueryable<StudentPractice> StudentPracticesForStaff(
-            IQueryable<StudentPractice> practices, UserSessionModel user, int teacherSubjectId)
+            IQueryable<StudentPractice> practices, UserSessionModel user, IEnumerable<int> subjectIds)
         {
             if (user == null || !user.IsTeacher || !user.SchoolId.HasValue)
             {
@@ -154,18 +156,19 @@ namespace itexam_v2.Services.Auth
             }
 
             return StudentPracticesInSchool(practices, user.SchoolId.Value)
-                .Where(p => p.Topic.SubjectId == teacherSubjectId);
+                .Where(p => subjectIds.Contains(p.Topic.SubjectId));
         }
 
         internal static Task<bool> CanAccessPracticeClassAsync(IAccessScopeService scope, UserSessionModel teacher,
-            StudentPractice practice, bool includeArchivedClasses)
+            StudentPractice practice, bool includeArchivedClasses, int? subjectId = null)
         {
             return practice.ClassId.HasValue
-                ? scope.CanAccessClassAsync(teacher, practice.ClassId.Value, includeArchivedClasses)
-                : scope.CanAccessStudentAsync(teacher, practice.StudentId, includeArchivedClasses);
+                ? scope.CanAccessClassAsync(teacher, practice.ClassId.Value, includeArchivedClasses, subjectId)
+                : scope.CanAccessStudentAsync(teacher, practice.StudentId, includeArchivedClasses, subjectId);
         }
 
-        public async Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser, bool includeArchivedClasses = false)
+        public async Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser, bool includeArchivedClasses = false,
+            int? subjectId = null)
         {
             if (currentUser == null || !currentUser.IsTeacher)
             {
@@ -173,13 +176,14 @@ namespace itexam_v2.Services.Auth
             }
 
             return await SubjectClassAssignmentsForTeacher(
-                    _db.TeacherClassAssignments.AsNoTracking(), currentUser, includeArchivedClasses)
+                    _db.TeacherClassAssignments.AsNoTracking(), currentUser, includeArchivedClasses, subjectId)
                 .Select(a => a.ClassId)
                 .Distinct()
                 .ToListAsync();
         }
 
-        public async Task<bool> CanAccessClassAsync(UserSessionModel currentUser, int classId, bool includeArchivedClasses = false)
+        public async Task<bool> CanAccessClassAsync(UserSessionModel currentUser, int classId, bool includeArchivedClasses = false,
+            int? subjectId = null)
         {
             if (currentUser == null || !currentUser.IsTeacher || classId <= 0)
             {
@@ -187,7 +191,7 @@ namespace itexam_v2.Services.Auth
             }
 
             return await SubjectClassAssignmentsForTeacher(
-                    _db.TeacherClassAssignments.AsNoTracking(), currentUser, includeArchivedClasses)
+                    _db.TeacherClassAssignments.AsNoTracking(), currentUser, includeArchivedClasses, subjectId)
                 .AnyAsync(a => a.ClassId == classId);
         }
 
@@ -227,14 +231,40 @@ namespace itexam_v2.Services.Auth
         }
 
         internal IQueryable<TeacherClassAssignment> SubjectClassAssignmentsForTeacher(
-            IQueryable<TeacherClassAssignment> assignments, UserSessionModel teacher, bool includeArchivedClasses)
+            IQueryable<TeacherClassAssignment> assignments, UserSessionModel teacher, bool includeArchivedClasses, int? subjectId = null)
         {
-            int subjectId = GetEffectiveTeacherSubjectId(teacher);
-            return ClassAssignmentsForTeacher(assignments, teacher, includeArchivedClasses)
-                .Where(a => a.SubjectId == subjectId);
+            int primary = GetEffectiveTeacherSubjectId(teacher);
+            int target = subjectId ?? primary;
+            return TeachingAssignments(assignments, teacher, primary, includeArchivedClasses)
+                .Where(a => a.SubjectId == target);
         }
 
-        public async Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId, bool includeArchivedClasses = false)
+        internal static IQueryable<TeacherClassAssignment> TeachingAssignments(
+            IQueryable<TeacherClassAssignment> assignments, UserSessionModel teacher, int primary, bool includeArchivedClasses)
+        {
+            if (teacher == null || !teacher.IsTeacher)
+                return assignments.Where(a => false);
+
+            var rows = ClassAssignmentsForTeacher(assignments, teacher, includeArchivedClasses);
+            if (!teacher.SchoolId.HasValue)
+                return rows.Where(a => a.SubjectId == primary);
+
+            var activeSubjects = ClassAssignmentsForTeacher(assignments, teacher, includeArchivedClasses: false)
+                .Select(a => a.SubjectId);
+            return rows.Where(a => a.SubjectId == primary || activeSubjects.Contains(a.SubjectId));
+        }
+
+        internal static IQueryable<TeacherClassAssignment> HistoricalTeachingAssignments(
+            IQueryable<TeacherClassAssignment> assignments, UserSessionModel teacher)
+        {
+            if (teacher == null || !teacher.IsTeacher || !teacher.SchoolId.HasValue)
+                return assignments.Where(a => false);
+
+            return ClassAssignmentsForTeacher(assignments, teacher, includeArchivedClasses: true);
+        }
+
+        public async Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId, bool includeArchivedClasses = false,
+            int? subjectId = null)
         {
             if (currentUser == null || studentId <= 0)
             {
@@ -270,7 +300,7 @@ namespace itexam_v2.Services.Auth
 
             if (studentInfo.ClassId.HasValue)
             {
-                return await CanAccessClassAsync(currentUser, studentInfo.ClassId.Value, includeArchivedClasses);
+                return await CanAccessClassAsync(currentUser, studentInfo.ClassId.Value, includeArchivedClasses, subjectId);
             }
 
             if (!includeArchivedClasses)
@@ -278,7 +308,7 @@ namespace itexam_v2.Services.Auth
                 return false;
             }
 
-            var accessibleClassIds = await GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: true);
+            var accessibleClassIds = await GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: true, subjectId: subjectId);
             if (accessibleClassIds.Count == 0)
             {
                 return false;
@@ -291,6 +321,13 @@ namespace itexam_v2.Services.Auth
 
         public bool CanAccessTeachingMaterial(UserSessionModel currentUser, int? resourceSchoolId, int resourceSubjectId)
         {
+            return CanAccessTeachingMaterial(currentUser, resourceSchoolId, resourceSubjectId,
+                () => GetTeachingSubjectIds(currentUser));
+        }
+
+        internal static bool CanAccessTeachingMaterial(UserSessionModel currentUser, int? resourceSchoolId,
+            int resourceSubjectId, System.Func<IEnumerable<int>> getSubjectIds)
+        {
             if (currentUser == null)
             {
                 return false;
@@ -301,18 +338,24 @@ namespace itexam_v2.Services.Auth
                 return false;
             }
 
-            int teacherSubjectId = GetEffectiveTeacherSubjectId(currentUser);
-            bool subjectMatched = (resourceSubjectId == teacherSubjectId);
             bool schoolMatched = (!resourceSchoolId.HasValue)
                                  || (currentUser.SchoolId.HasValue && resourceSchoolId.Value == currentUser.SchoolId.Value);
 
-            return subjectMatched && schoolMatched;
+            return schoolMatched && (resourceSubjectId == PrimarySubjectId(currentUser) ||
+                getSubjectIds().Contains(resourceSubjectId));
         }
 
         public bool CanModifyTeachingMaterial(UserSessionModel currentUser, int? resourceSchoolId, int resourceSubjectId)
         {
+            return CanModifyTeachingMaterial(currentUser, resourceSchoolId, resourceSubjectId,
+                () => GetTeachingSubjectIds(currentUser));
+        }
+
+        internal static bool CanModifyTeachingMaterial(UserSessionModel currentUser, int? resourceSchoolId,
+            int resourceSubjectId, System.Func<IEnumerable<int>> getSubjectIds)
+        {
             return CanSchoolAdminModifyMaterial(currentUser, resourceSchoolId) &&
-                CanAccessTeachingMaterial(currentUser, resourceSchoolId, resourceSubjectId);
+                CanAccessTeachingMaterial(currentUser, resourceSchoolId, resourceSubjectId, getSubjectIds);
         }
 
         public bool CanStudentAccessMaterial(
@@ -337,9 +380,34 @@ namespace itexam_v2.Services.Auth
 
         public int GetEffectiveTeacherSubjectId(UserSessionModel currentUser)
         {
+            return PrimarySubjectId(currentUser);
+        }
+
+        private static int PrimarySubjectId(UserSessionModel currentUser)
+        {
             return (currentUser != null && currentUser.SubjectId.HasValue && currentUser.SubjectId.Value > 0)
                 ? currentUser.SubjectId.Value
                 : 1; // Mặc định 1 = Môn Tin học
+        }
+
+        public List<int> GetTeachingSubjectIds(UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsTeacher)
+                return new List<int>();
+
+            int primary = GetEffectiveTeacherSubjectId(currentUser);
+            var assignments = _db?.TeacherClassAssignments;
+            if (assignments == null || !currentUser.SchoolId.HasValue)
+                return new List<int> { primary };
+
+            return TeachingSubjectIds(assignments.AsNoTracking(), currentUser, primary).ToList();
+        }
+
+        internal static IEnumerable<int> TeachingSubjectIds(
+            IQueryable<TeacherClassAssignment> assignments, UserSessionModel teacher, int primary)
+        {
+            return ClassAssignmentsForTeacher(assignments, teacher, includeArchivedClasses: false)
+                .Select(a => a.SubjectId).Distinct().AsEnumerable().Union(new[] { primary });
         }
     }
 }

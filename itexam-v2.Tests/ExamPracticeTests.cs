@@ -5,6 +5,7 @@ using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
+using itexam_v2.Services.Auth;
 using itexam_v2.Services.Dashboard;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Questions;
@@ -277,8 +278,55 @@ namespace ItExam.Tests
             };
             var histories = new[] { new StudentClassHistory { StudentId = 6, ClassId = 3 } };
             var eligible = ExamWorkflowService.TeacherReviewableAttempts(attempts.AsQueryable(),
-                histories.AsQueryable(), 1, 2, new List<int> { 3 });
+                histories.AsQueryable(), 1, new[] { new TeacherClassAssignment { SubjectId = 2, ClassId = 3 } }.AsQueryable());
             Assert.That(eligible.Select(a => a.Id), Is.EquivalentTo(new[] { 0, 5, 6 }));
+        }
+
+        [Test]
+        public void ArchivedSecondaryClassKeepsExamHistorySeparateFromActiveTeachingScope()
+        {
+            var teacher = new UserSessionModel { UserId = 9, Role = UserRole.Teacher, SchoolId = 1, SubjectId = 1 };
+            var archived = new SchoolClass { SchoolId = 1, IsActive = false };
+            var assignments = new[]
+            {
+                new TeacherClassAssignment { TeacherId = 9, SubjectId = 2, ClassId = 3, SchoolClass = archived },
+                new TeacherClassAssignment { TeacherId = 9, SubjectId = 2, ClassId = 4, SchoolClass = archived, IsActive = false },
+                new TeacherClassAssignment { TeacherId = 9, SubjectId = 2, ClassId = 5, SchoolClass = new SchoolClass { SchoolId = 2 } },
+                new TeacherClassAssignment { TeacherId = 10, SubjectId = 2, ClassId = 6, SchoolClass = archived }
+            }.AsQueryable();
+            var attempts = Enumerable.Range(3, 4).Select(c => ScopedAttempt(c, 1, 1, 2, c)).AsQueryable();
+            var histories = Enumerable.Empty<StudentClassHistory>().AsQueryable();
+
+            Assert.That(AccessScopeService.TeachingSubjectIds(assignments, teacher, 1), Is.EqualTo(new[] { 1 }));
+            Assert.That(AccessScopeService.TeachingAssignments(assignments, teacher, 1, includeArchivedClasses: true), Is.Empty);
+            Assert.That(ExamWorkflowService.TeacherReviewableAttempts(attempts, histories, 1,
+                AccessScopeService.HistoricalTeachingAssignments(assignments, teacher)).Select(a => a.Id),
+                Is.EqualTo(new[] { 3 }));
+        }
+
+        [Test]
+        public void SecondarySubjectResultsRequireAnAssignmentInThatSubjectAndClass()
+        {
+            var teacher = new UserSessionModel { UserId = 9, Role = UserRole.Teacher, SchoolId = 1, SubjectId = 1 };
+            var schoolClass = new SchoolClass { SchoolId = 1 };
+            var assignments = new[]
+            {
+                new TeacherClassAssignment { TeacherId = 9, SubjectId = 1, ClassId = 3, SchoolClass = schoolClass },
+                new TeacherClassAssignment { TeacherId = 9, SubjectId = 2, ClassId = 4, SchoolClass = schoolClass }
+            }.AsQueryable();
+            var attempts = new[]
+            {
+                ScopedAttempt(0, 1, 1, 1, 3),
+                ScopedAttempt(1, 1, 1, 1, 4),
+                ScopedAttempt(2, 1, 1, 2, 3),
+                ScopedAttempt(3, 1, 1, 2, 4),
+                ScopedAttempt(4, 1, 1, 3, 4)
+            }.AsQueryable();
+            var scoped = AccessScopeService.TeachingAssignments(assignments, teacher, 1, includeArchivedClasses: true);
+
+            Assert.That(ExamWorkflowService.TeacherReviewableAttempts(attempts,
+                Enumerable.Empty<StudentClassHistory>().AsQueryable(), 1, scoped).Select(a => a.Id),
+                Is.EquivalentTo(new[] { 0, 3 }));
         }
 
         [TestCase("6.5")]
@@ -446,6 +494,49 @@ namespace ItExam.Tests
             row = DashboardService.BuildExamRosterResult(new[] { voided, valid }, false, false);
             Assert.That(row.CanVoidAttempt, Is.False);
             Assert.That(row.VoidedAttemptIds, Is.Empty);
+        }
+
+        [Test]
+        public void ReadOnlyRosterIncludesVoidedAttemptsWithoutGrantingManagement()
+        {
+            var now = DateTime.UtcNow;
+            var attempts = new[]
+            {
+                new DashboardService.ClassExamAttempt
+                {
+                    Id = 3, Status = ExamAttemptStatus.TimeoutSubmitted, VoidedAtUtc = now, SubmitTime = now
+                },
+                new DashboardService.ClassExamAttempt
+                {
+                    Id = 4, Status = ExamAttemptStatus.Submitted, HasPracticeQuestions = true, SubmitTime = now.AddDays(-1)
+                }
+            };
+
+            var row = DashboardService.BuildExamRosterResult(attempts, false, false, canViewVoidedAttempts: true);
+            Assert.That(row.VoidedAttemptIds, Is.EqualTo(new[] { 3 }));
+            Assert.That(row.AttemptId, Is.EqualTo(4));
+            Assert.That(row.CanVoidAttempt, Is.False);
+            Assert.That(row.HasPracticeQuestions, Is.False);
+        }
+
+        [Test]
+        public void ReadOnlyRosterExcludesVoidedAttemptsTheTeacherCannotReview()
+        {
+            var attempts = new[]
+            {
+                ScopedAttempt(1, 1, 1, 2, 3),
+                ScopedAttempt(2, 1, 2, 2, 3),
+                ScopedAttempt(3, 1, 2, 2, 3),
+                ScopedAttempt(4, 1, 1, 2, 3)
+            };
+            attempts[0].VoidedAtUtc = attempts[1].VoidedAtUtc = attempts[3].VoidedAtUtc = DateTime.UtcNow;
+            attempts[3].Status = ExamAttemptStatus.Doing;
+            var assignments = new[] { new TeacherClassAssignment { ClassId = 3, SubjectId = 2 } }.AsQueryable();
+            var histories = new[] { new StudentClassHistory { ClassId = 3, StudentId = 2, SchoolId = 1 } }.AsQueryable();
+
+            var eligible = DashboardService.ReadOnlyExamRosterAttempts(attempts.AsQueryable(), histories, 1, assignments);
+
+            Assert.That(eligible.Select(a => a.Id), Is.EqualTo(new[] { 1, 3 }));
         }
 
         [Test]

@@ -134,6 +134,10 @@
                             <div class="card-body d-none" id="question-editor-form" inert>
                                 <!-- Lưu Id câu hỏi khi ở chế độ Chỉnh sửa (Rỗng khi Thêm mới) -->
                                 <input type="hidden" id="q-id" value="" />
+                                <div class="mb-3">
+                                    <label for="q-subject-id" class="form-label small fw-bold">Môn học</label>
+                                    @Html.DropDownList("QuestionSubjectId", questionSubjects, new { id = "q-subject-id", @class = "form-select" })
+                                </div>
                                 @if (examSchools != null)
                                 {
                                     <div class="mb-3" id="q-school-field">
@@ -302,6 +306,10 @@
                             </div>
                             <div class="card-body">
                                 <input type="hidden" id="exam-id" value="" />
+                                <div class="mb-3">
+                                    <label for="exam-subject-id" class="form-label small fw-bold">Môn học</label>
+                                    @Html.DropDownList("ExamSubjectId", questionSubjects, new { id = "exam-subject-id", @class = "form-select" })
+                                </div>
                                 @if (examSchools != null)
                                 {
                                     <div class="mb-3" id="exam-school-field">
@@ -1386,6 +1394,7 @@
 
         function applyQuestionDataToEditor(q) {
             $('#q-id').val(q.Id);
+            $('#q-subject-id').val(q.SubjectId).prop('disabled', true);
             $('#q-school-field').addClass('d-none');
             $('#q-grade').val(q.Grade);
             $('#q-difficulty').val(q.Difficulty);
@@ -1428,6 +1437,7 @@
 
         function resetQuestionEditorToCreateMode() {
             $('#q-id').val('');
+            $('#q-subject-id').prop('selectedIndex', 0).prop('disabled', false);
             $('#q-school-id').val('');
             $('#q-school-field').removeClass('d-none');
             resetQuestionEditorContent('q-content-html', '');
@@ -1570,6 +1580,8 @@
                 
                 if ($examSchool.length && !currentExamSchool())
                     $btnPick.prop('disabled', true).text('Chọn trường của đề trước');
+                else if (!isPicked && String(q.SubjectId) !== String($('#exam-subject-id').val()))
+                    $btnPick.prop('disabled', true).text('Khác môn của đề');
 
                 $btnPick.on('click', function () {
                     if (pickedExamQuestions[q.Id]) {
@@ -1750,6 +1762,7 @@
                     __RequestVerificationToken: getAntiForgeryToken(),
                     Id: editingId ? parseInt(editingId, 10) : null,
                     SchoolId: editingId ? null : $school.val(),
+                    SubjectId: $('#q-subject-id').val(),
                     Grade: $('#q-grade').val(),
                     QuestionType: qType,
                     Difficulty: $('#q-difficulty').val(),
@@ -1854,6 +1867,7 @@
                     __RequestVerificationToken: getAntiForgeryToken(),
                     Id: editingExamId ? parseInt(editingExamId, 10) : null,
                     SchoolId: editingExamId ? null : schoolId,
+                    SubjectId: $('#exam-subject-id').val(),
                     Grade: $('#exam-grade').val(),
                     Title: $('#exam-title').val(),
                     AccessCode: $('#exam-access-code').val(),
@@ -2046,6 +2060,7 @@
 
                 const d = res.Data;
                 $('#exam-id').val(d.Id);
+                $('#exam-subject-id').val(d.SubjectId).prop('disabled', true);
                 editingExamSchoolId = d.SchoolId;
                 $('#exam-school-field').addClass('d-none');
                 $('#exam-title').val(d.Title);
@@ -2095,7 +2110,7 @@
             });
         }
 
-        $examSchool.on('change', function () {
+        $examSchool.add('#exam-subject-id').on('change', function () {
             Object.keys(pickedExamQuestions).forEach(function (k) { delete pickedExamQuestions[k]; });
             renderSelectedExamQuestions();
             loadBankFromServer(1);
@@ -2103,6 +2118,7 @@
 
         $('#btn-cancel-edit-exam').on('click', function () {
             $('#exam-id').val('');
+            $('#exam-subject-id').prop('selectedIndex', 0).prop('disabled', false);
             editingExamSchoolId = null;
             $('#exam-school-id').val('');
             $('#exam-school-field').removeClass('d-none');
@@ -2260,6 +2276,7 @@
             fd.append('__RequestVerificationToken', getAntiForgeryToken());
             fd.append('file', wordImportPreviewedFile);
             fd.append('grade', gradeVal);
+            fd.append('subjectId', $('#import-q-subject').val() || '');
             fd.append('difficulty', $('#import-q-difficulty').val());
             fd.append('scoringRule', $('#import-q-scoring').val());
 

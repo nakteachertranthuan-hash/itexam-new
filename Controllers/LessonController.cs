@@ -80,14 +80,20 @@ namespace itexam_v2.Controllers
         public async Task<ActionResult> Manage()
         {
             var currentUser = _sessionHelper.GetCurrentSession();
-            var allLessons = await LessonScope.ForUser(_db.Lessons.AsNoTracking(), currentUser)
+            var scope = new AccessScopeService(_db);
+            var subjectIds = scope.GetTeachingSubjectIds(currentUser);
+            int primary = scope.GetEffectiveTeacherSubjectId(currentUser);
+            ViewBag.TeachingSubjects = await _db.Subjects.AsNoTracking().Where(s => subjectIds.Contains(s.Id))
+                .OrderByDescending(s => s.Id == primary).ThenBy(s => s.SubjectName)
+                .Select(s => new SelectListItem { Value = s.Id.ToString(), Text = s.SubjectName }).ToListAsync();
+            var allLessons = await LessonScope.ForTeacher(_db.Lessons.AsNoTracking(), currentUser, subjectIds)
                 .Include(l => l.PracticeTopic)
                 .OrderBy(l => l.Grade)
                 .ThenBy(l => l.OrderIndex)
                 .ToListAsync();
 
-            var practiceTopics = await _db.PracticeTopics.AsNoTracking()
-                .Where(p => p.IsPublished && (!p.SchoolId.HasValue || p.SchoolId == currentUser.SchoolId))
+            var practiceTopics = await LessonScope.SelectablePracticeTopics(_db.PracticeTopics.AsNoTracking(),
+                    currentUser.SchoolId, subjectIds)
                 .OrderBy(p => p.Grade)
                 .ThenBy(p => p.Title)
                 .Select(p => new LessonPracticeOptionViewModel

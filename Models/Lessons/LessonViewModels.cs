@@ -89,6 +89,7 @@ namespace itexam_v2.Models.Lessons
     public class LessonUpsertViewModel
     {
         public int? Id { get; set; }
+        public int? SubjectId { get; set; }
 
         [Required(ErrorMessage = "Vui lòng chọn Khối lớp cho bài học.")]
         public GradeLevel Grade { get; set; }

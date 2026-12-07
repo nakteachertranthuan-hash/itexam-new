@@ -15,6 +15,13 @@ namespace itexam_v2.Services.Lessons
 {
     internal static class LessonScope
     {
+        internal static IQueryable<PracticeTopic> SelectablePracticeTopics(IQueryable<PracticeTopic> topics,
+            int? schoolId, IEnumerable<int> subjectIds, int? existingTopicId = null)
+        {
+            return topics.Where(p => p.IsPublished && p.SchoolId.HasValue && p.SchoolId == schoolId &&
+                (p.Id == existingTopicId || subjectIds.Contains(p.SubjectId)));
+        }
+
         internal static bool CanCreate(UserSessionModel user)
         {
             return user != null && user.IsTeacher && user.SchoolId > 0;
@@ -36,6 +43,16 @@ namespace itexam_v2.Services.Lessons
 
             var grade = student.Grade.Value;
             return ForUser(lessons, student).Where(l => l.Grade == grade && l.IsPublished);
+        }
+
+        internal static IQueryable<Lesson> ForTeacher(IQueryable<Lesson> lessons, UserSessionModel teacher,
+            IEnumerable<int> subjectIds)
+        {
+            if (!CanCreate(teacher))
+                return lessons.Where(l => false);
+
+            int teacherId = teacher.UserId;
+            return ForUser(lessons, teacher).Where(l => l.CreatedByUserId == teacherId || subjectIds.Contains(l.SubjectId));
         }
     }
 
@@ -191,7 +208,8 @@ namespace itexam_v2.Services.Lessons
 
             var lessons = currentUser.IsStudent
                 ? LessonScope.ForStudent(_db.Lessons.AsNoTracking(), currentUser)
-                : LessonScope.ForUser(_db.Lessons.AsNoTracking(), currentUser);
+                : LessonScope.ForTeacher(_db.Lessons.AsNoTracking(), currentUser,
+                    new AccessScopeService(_db).GetTeachingSubjectIds(currentUser));
             var lesson = await lessons
                 .Include(l => l.PracticeTopic)
                 .FirstOrDefaultAsync(l => l.Id == lessonId);
@@ -484,18 +502,30 @@ namespace itexam_v2.Services.Lessons
                 return model_Result<int>.Fail("Bạn không có quyền biên soạn bài học.");
             }
 
+            var scope = new AccessScopeService(_db);
+            var subjects = scope.GetTeachingSubjectIds(currentUser);
+            Lesson entity = null;
+            if (model.Id > 0)
+            {
+                entity = await LessonScope.ForTeacher(_db.Lessons, currentUser, subjects)
+                    .FirstOrDefaultAsync(l => l.Id == model.Id.Value);
+                if (entity == null)
+                    return model_Result<int>.Fail("Không tìm thấy bài học cần chỉnh sửa.");
+            }
+
+            int subjectId = entity?.SubjectId ?? model.SubjectId ?? scope.GetEffectiveTeacherSubjectId(currentUser);
+            if (entity == null && !subjects.Contains(subjectId))
+                return model_Result<int>.Fail("Bạn không có quyền soạn bài học cho môn học này.");
+
             // Kiểm tra bài thực hành gắn kèm (nếu có)
             int? practiceTopicId = model.PracticeTopicId.HasValue && model.PracticeTopicId.Value > 0
                 ? model.PracticeTopicId
                 : null;
             if (practiceTopicId.HasValue)
             {
-                var topic = await _db.PracticeTopics.AsNoTracking()
-                    .FirstOrDefaultAsync(p => p.Id == practiceTopicId.Value
-                        && p.IsPublished
-                        && p.SchoolId.HasValue
-                        && currentUser.SchoolId.HasValue
-                        && p.SchoolId.Value == currentUser.SchoolId.Value);
+                var topic = await LessonScope.SelectablePracticeTopics(_db.PracticeTopics.AsNoTracking(),
+                        currentUser.SchoolId, subjects, entity?.PracticeTopicId)
+                    .FirstOrDefaultAsync(p => p.Id == practiceTopicId.Value);
                 if (topic == null)
                 {
                     return model_Result<int>.Fail("Bài thực hành được chọn không tồn tại hoặc không thuộc trường của bạn.");
@@ -520,16 +550,8 @@ namespace itexam_v2.Services.Lessons
                 ? Math.Round(model.QuizPassScore, 2)
                 : LessonLearningPath.DefaultPassScore;
 
-            Lesson entity;
-            if (model.Id.HasValue && model.Id.Value > 0)
+            if (entity != null)
             {
-                entity = await LessonScope.ForUser(_db.Lessons, currentUser)
-                    .FirstOrDefaultAsync(l => l.Id == model.Id.Value);
-                if (entity == null)
-                {
-                    return model_Result<int>.Fail("Không tìm thấy bài học cần chỉnh sửa.");
-                }
-
                 bool quizChanged = !string.Equals(
                     entity.QuizQuestionsJson ?? string.Empty,
                     normalizedQuizJson ?? string.Empty,
@@ -571,6 +593,7 @@ namespace itexam_v2.Services.Lessons
                     QuizQuestionsJson = normalizedQuizJson,
                     QuizPassScore = passScore,
                     SchoolId = currentUser.SchoolId,
+                    SubjectId = subjectId,
                     CreatedByUserId = currentUser.UserId,
                     CreatedAt = DateTime.Now
                 };

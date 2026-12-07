@@ -471,19 +471,14 @@ namespace itexam_v2.Services.Practices
 
         private async Task<ExamAttempt> FindAuthorizedExamAttemptAsync(int attemptId, VerifiedTeacherContext teacher)
         {
-            var classIds = await _accessScope.GetAccessibleClassIdsAsync(teacher.Session, includeArchivedClasses: true);
-            int subjectId = teacher.SubjectId;
-
-            return await AccessScopeService.ExamAttemptsInSchool(_db.ExamAttempts.AsNoTracking(), teacher.SchoolId)
+            var assignments = AccessScopeService.TeachingAssignments(_db.TeacherClassAssignments.AsNoTracking(),
+                teacher.Session, _accessScope.GetEffectiveTeacherSubjectId(teacher.Session), includeArchivedClasses: true);
+            return await ExamWorkflowService.TeacherReviewableAttempts(_db.ExamAttempts.AsNoTracking(),
+                    _db.StudentClassHistories, teacher.SchoolId, assignments)
                 .Include(a => a.Exam)
                 .Include(a => a.Student)
                 .Where(a => a.Id == attemptId &&
-                    a.Student.Role == UserRole.Student &&
-                    (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted) &&
-                    a.Exam.SubjectId == subjectId &&
-                    ((a.ClassId.HasValue && classIds.Contains(a.ClassId.Value)) ||
-                     (!a.ClassId.HasValue && a.Student.ClassId.HasValue && classIds.Contains(a.Student.ClassId.Value)) ||
-                     (!a.ClassId.HasValue && _db.StudentClassHistories.Any(h => h.StudentId == a.StudentId && classIds.Contains(h.ClassId)))))
+                    (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted))
                 .FirstOrDefaultAsync();
         }
 
@@ -514,14 +509,14 @@ namespace itexam_v2.Services.Practices
             if (practice.Student == null || practice.Student.Role != UserRole.Student ||
                 practice.Student.SchoolId != teacher.SchoolId ||
                 practice.Topic.SchoolId != teacher.SchoolId ||
-                practice.Topic.SubjectId != teacher.SubjectId)
+                !_accessScope.CanAccessTeachingMaterial(teacher.Session, practice.Topic.SchoolId, practice.Topic.SubjectId))
             {
                 return model_Result<StudentPractice>.Fail(
                     "Bạn không có quyền xem hoặc chấm bài thực hành ngoài trường hoặc môn phụ trách.");
             }
 
             bool canAccessClass = await AccessScopeService.CanAccessPracticeClassAsync(
-                _accessScope, teacher.Session, practice, includeArchivedClasses: true);
+                _accessScope, teacher.Session, practice, includeArchivedClasses: true, subjectId: practice.Topic.SubjectId);
             if (!canAccessClass)
             {
                 return model_Result<StudentPractice>.Fail(
@@ -560,7 +555,6 @@ namespace itexam_v2.Services.Practices
         {
             public int UserId { get; set; }
             public int SchoolId { get; set; }
-            public int SubjectId { get; set; }
             public UserLogin GoogleLink { get; set; }
             public string GoogleEmail => GoogleLink.ProviderEmail.Trim();
             public UserSessionModel Session { get; set; }
@@ -601,7 +595,6 @@ namespace itexam_v2.Services.Practices
             {
                 UserId = dbUser.Id,
                 SchoolId = dbUser.SchoolId.Value,
-                SubjectId = subjectId,
                 GoogleLink = googleLink,
                 Session = new UserSessionModel
                 {

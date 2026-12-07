@@ -366,8 +366,8 @@ namespace itexam_v2.Tests
 
                 var teacher = new UserSessionModel { Role = UserRole.Teacher, SchoolId = 1, UserId = 30 };
                 var other = new UserSessionModel { Role = UserRole.Teacher, SchoolId = 2, UserId = 31 };
-                Assert.That(AccessScopeService.StudentPracticesForStaff(rows, other, 7), Is.Empty);
-                var review = AccessScopeService.StudentPracticesForStaff(rows, teacher, 7).Single();
+                Assert.That(AccessScopeService.StudentPracticesForStaff(rows, other, new[] { 7 }), Is.Empty);
+                var review = AccessScopeService.StudentPracticesForStaff(rows, teacher, new[] { 7 }).Single();
                 using (var stream = await provider.ExportPracticePdfAsync(review.CloudFileId, review.UsesPrivateStorage))
                 using (var reader = new StreamReader(stream))
                 {
@@ -1305,11 +1305,11 @@ namespace itexam_v2.Tests
 
         private sealed class PracticeClassScope : IAccessScopeService
         {
-            public Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel user, bool includeArchivedClasses) =>
+            public Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel user, bool includeArchivedClasses, int? subjectId = null) =>
                 throw new NotSupportedException();
-            public Task<bool> CanAccessClassAsync(UserSessionModel user, int classId, bool includeArchivedClasses) =>
+            public Task<bool> CanAccessClassAsync(UserSessionModel user, int classId, bool includeArchivedClasses, int? subjectId = null) =>
                 Task.FromResult(classId == 7 && includeArchivedClasses);
-            public Task<bool> CanAccessStudentAsync(UserSessionModel user, int studentId, bool includeArchivedClasses)
+            public Task<bool> CanAccessStudentAsync(UserSessionModel user, int studentId, bool includeArchivedClasses, int? subjectId = null)
             {
                 Assert.That(studentId, Is.EqualTo(6));
                 Assert.That(includeArchivedClasses, Is.True);
@@ -1319,6 +1319,7 @@ namespace itexam_v2.Tests
             public bool CanModifyTeachingMaterial(UserSessionModel user, int? schoolId, int subjectId) => throw new NotSupportedException();
             public bool CanStudentAccessMaterial(UserSessionModel user, int? schoolId, GradeLevel grade, GradeLevel studentGrade) => throw new NotSupportedException();
             public int GetEffectiveTeacherSubjectId(UserSessionModel user) => throw new NotSupportedException();
+            public List<int> GetTeachingSubjectIds(UserSessionModel user) => throw new NotSupportedException();
         }
 
         private sealed class OriginalPracticeSession : ISessionHelper

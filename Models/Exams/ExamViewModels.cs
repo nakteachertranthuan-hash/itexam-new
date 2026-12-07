@@ -341,6 +341,7 @@ namespace itexam_v2.Models.Exams
     public class ExamAttemptResultViewModel
     {
         public bool ReceiptOnly { get; set; }
+        public bool HistoricalReadOnly { get; set; }
         public DateTime? VoidedAtUtc { get; set; }
         public string VoidReason { get; set; }
         public int AttemptId { get; set; }

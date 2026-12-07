@@ -20,6 +20,18 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void ReadOnlyHistoryShowsPdfSnapshotsButNotDriveOriginalLinks()
+        {
+            var answers = new[] { (9, 1, 201), (9, 2, 202) };
+            var artifacts = new[] { (9, 201, true, true, false), (9, 202, true, true, true) };
+
+            var links = ExamPdfLinks.Build(answers, artifacts, allowOriginalDrive: false)[9];
+
+            Assert.That(links.Select(l => (l.QuestionId, l.DisplayOrder, l.Available, l.HasOriginalDrive, l.HasPdfSnapshot)),
+                Is.EqualTo(new[] { (202, 2, true, false, true) }));
+        }
+
+        [Test]
         public void Build_KeepsAttemptsSeparateAndSkipsAttemptsWithoutPdf()
         {
             var answers = new[] { (1, 1, 50), (1, 2, 51), (2, 3, 51), (2, 4, 50), (3, 5, 50) };

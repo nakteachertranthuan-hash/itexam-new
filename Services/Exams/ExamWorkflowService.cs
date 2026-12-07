@@ -626,7 +626,7 @@ ELSE
             }
             else
             {
-                query = await StaffReviewableAttemptsAsync(query, currentUser);
+                query = await StaffReviewableAttemptsAsync(query, currentUser, allowHistoricalSubjects: true);
                 if (query == null)
                     return model_Result<ExamAttemptResultViewModel>.Fail("Bạn không có quyền xem kết quả bài kiểm tra này.");
                 if (IsSchoolAdmin(currentUser) && await query.AnyAsync(a => a.Answers.Any(ans =>
@@ -635,44 +635,61 @@ ELSE
                     return model_Result<ExamAttemptResultViewModel>.Fail(SchoolAdminPracticeMessage);
             }
 
-            var attempt = await query.Where(a => a.Status == ExamAttemptStatus.Submitted ||
-                    a.Status == ExamAttemptStatus.TimeoutSubmitted)
+            var attempt = await FinalizedResultAttempts(query)
                 .Select(AttemptResultProjection)
                 .FirstOrDefaultAsync();
 
             if (attempt == null)
                 return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy kết quả đã nộp hoặc bạn không có quyền xem.");
             var artifacts = await ArtifactSummaries(attempt.Result.AttemptId).ToListAsync();
-            return model_Result<ExamAttemptResultViewModel>.Success(BuildAttemptResult(attempt, currentUser, artifacts));
+            var result = BuildAttemptResult(attempt, currentUser, artifacts);
+            if (currentUser.IsTeacher)
+            {
+                var manageable = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking()
+                    .Where(a => a.Id == attemptId), currentUser);
+                result.HistoricalReadOnly = !await manageable.AnyAsync();
+            }
+            return model_Result<ExamAttemptResultViewModel>.Success(result);
         }
 
         /// <summary>
         /// Phạm vi lượt thi giáo viên/quản trị được xem và chấm (cùng quy tắc với trang kết quả). Null nếu không có quyền.
         /// </summary>
-        private async Task<IQueryable<ExamAttempt>> StaffReviewableAttemptsAsync(IQueryable<ExamAttempt> query, UserSessionModel currentUser)
+        private Task<IQueryable<ExamAttempt>> StaffReviewableAttemptsAsync(IQueryable<ExamAttempt> query,
+            UserSessionModel currentUser, bool allowHistoricalSubjects = false)
         {
             if (AccessScopeService.IsSystemAdmin(currentUser))
-                return query;
+                return Task.FromResult(query);
             if (!currentUser.SchoolId.HasValue || (!currentUser.IsAdmin && !currentUser.IsTeacher))
-                return null;
+                return Task.FromResult<IQueryable<ExamAttempt>>(null);
             if (currentUser.IsTeacher)
             {
-                var classIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: true);
-                int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
-                return TeacherReviewableAttempts(query, _db.StudentClassHistories, currentUser.SchoolId.Value, subjectId, classIds);
+                var rows = _db.TeacherClassAssignments.AsNoTracking();
+                var assignments = allowHistoricalSubjects
+                    ? AccessScopeService.HistoricalTeachingAssignments(rows, currentUser)
+                    : AccessScopeService.TeachingAssignments(rows, currentUser,
+                        _accessScope.GetEffectiveTeacherSubjectId(currentUser), includeArchivedClasses: true);
+                return Task.FromResult(TeacherReviewableAttempts(query, _db.StudentClassHistories,
+                    currentUser.SchoolId.Value, assignments));
             }
-            return AccessScopeService.ExamAttemptsInSchool(query, currentUser.SchoolId.Value)
-                .Where(a => a.Student.Role == UserRole.Student);
+            return Task.FromResult(AccessScopeService.ExamAttemptsInSchool(query, currentUser.SchoolId.Value)
+                .Where(a => a.Student.Role == UserRole.Student));
         }
 
         internal static IQueryable<ExamAttempt> TeacherReviewableAttempts(IQueryable<ExamAttempt> attempts,
-            IQueryable<StudentClassHistory> histories, int schoolId, int subjectId, List<int> classIds)
+            IQueryable<StudentClassHistory> histories, int schoolId, IQueryable<TeacherClassAssignment> assignments)
         {
             return AccessScopeService.ExamAttemptsInSchool(attempts, schoolId)
-                .Where(a => a.Student.Role == UserRole.Student && a.Exam.SubjectId == subjectId &&
-                    ((a.ClassId.HasValue && classIds.Contains(a.ClassId.Value)) ||
-                     (!a.ClassId.HasValue && a.Student.ClassId.HasValue && classIds.Contains(a.Student.ClassId.Value)) ||
-                     (!a.ClassId.HasValue && histories.Any(h => h.StudentId == a.StudentId && classIds.Contains(h.ClassId)))));
+                .Where(a => a.Student.Role == UserRole.Student && assignments.Any(x => x.SubjectId == a.Exam.SubjectId &&
+                    (a.ClassId.HasValue
+                        ? x.ClassId == a.ClassId.Value
+                        : x.ClassId == a.Student.ClassId ||
+                          histories.Any(h => h.StudentId == a.StudentId && h.ClassId == x.ClassId))));
+        }
+
+        internal static IQueryable<ExamAttempt> FinalizedResultAttempts(IQueryable<ExamAttempt> attempts)
+        {
+            return attempts.Where(a => CanReviewStatuses.Contains(a.Status));
         }
 
         public async Task<model_Result<ExamPracticeArtifactFile>> GetPracticeArtifactAsync(int attemptId, int questionId,
@@ -692,7 +709,7 @@ ELSE
             }
             else
             {
-                query = await StaffReviewableAttemptsAsync(query, currentUser);
+                query = await StaffReviewableAttemptsAsync(query, currentUser, allowHistoricalSubjects: true);
                 if (query == null)
                     return model_Result<ExamPracticeArtifactFile>.Fail("Bạn không có quyền xem bài làm này.");
             }

@@ -45,7 +45,7 @@ namespace itexam_v2.Tests
             var teacher = new UserSessionModel { Role = UserRole.Teacher, SchoolId = schoolId };
             var scoped = AccessScopeService.StudentPracticesForStaff(
                 new[] { superseded, displayed, legacy, crossSchool, wrongClass, newClassPractice, supersededInNewClass }.AsQueryable(),
-                teacher, subjectId);
+                teacher, new[] { subjectId });
 
             var original = DashboardService.PracticeRosterSubmissions(scoped, users, histories,
                 originalClassId, topicId, schoolId, systemAdmin: false);

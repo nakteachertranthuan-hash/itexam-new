@@ -482,15 +482,18 @@ namespace itexam_v2.Services.Practices
                 return Task.FromResult(practice.StudentId == currentUser.UserId);
             }
 
-            return AccessScopeService.CanAccessPracticeClassAsync(_accessScope, currentUser, practice, includeArchivedClasses);
+            return practice.Topic == null
+                ? Task.FromResult(false)
+                : AccessScopeService.CanAccessPracticeClassAsync(
+                    _accessScope, currentUser, practice, includeArchivedClasses, practice.Topic.SubjectId);
         }
 
         private IQueryable<StudentPractice> GetAccessiblePracticeQuery(UserSessionModel currentUser)
         {
             return currentUser.IsStudent
                 ? AccessScopeService.PracticesOwnedByStudent(_db.StudentPractices, currentUser.UserId)
-                : AccessScopeService.StudentPracticesForStaff(_db.StudentPractices, currentUser,
-                    _accessScope.GetEffectiveTeacherSubjectId(currentUser));
+                : AccessScopeService.StudentPracticesForStaff(_db.StudentPractices.Include(p => p.Topic), currentUser,
+                    _accessScope.GetTeachingSubjectIds(currentUser));
         }
 
         internal static bool IsCurrentPracticeGoogleEmail(UserSessionModel user, string storedEmail)
@@ -554,7 +557,7 @@ namespace itexam_v2.Services.Practices
         private IQueryable<PracticeTopic> GetAccessibleTopicQuery(UserSessionModel currentUser)
         {
             return AccessScopeService.PracticeTopicsForStaff(_db.PracticeTopics, currentUser,
-                _accessScope.GetEffectiveTeacherSubjectId(currentUser));
+                _accessScope.GetTeachingSubjectIds(currentUser));
         }
 
         public async Task<model_Result<bool>> CloseAndDowngradePracticeAsync(int practiceId, UserSessionModel currentUser, bool markAsSubmitted = true,
@@ -805,7 +808,10 @@ namespace itexam_v2.Services.Practices
             }
 
             var query = GetAccessibleTopicQuery(currentUser).AsNoTracking();
-            var submissions = GetAccessiblePracticeQuery(currentUser);
+            var assignments = AccessScopeService.TeachingAssignments(_db.TeacherClassAssignments.AsNoTracking(), currentUser,
+                _accessScope.GetEffectiveTeacherSubjectId(currentUser), includeArchivedClasses: true);
+            var submissions = GetAccessiblePracticeQuery(currentUser).Where(p =>
+                assignments.Any(a => a.ClassId == (p.ClassId ?? p.Student.ClassId) && a.SubjectId == p.Topic.SubjectId));
 
             if (filter != null)
             {
@@ -878,7 +884,8 @@ namespace itexam_v2.Services.Practices
                     t.Title,
                     t.DefaultDurationMinutes,
                     t.InstructionsHtml,
-                    t.SchoolId
+                    t.SchoolId,
+                    t.SubjectId
                 })
                 .FirstOrDefaultAsync();
 
@@ -895,7 +902,8 @@ namespace itexam_v2.Services.Practices
                 Title = topic.Title,
                 DefaultDurationMinutes = topic.DefaultDurationMinutes,
                 InstructionsHtml = topic.InstructionsHtml,
-                SchoolId = topic.SchoolId
+                SchoolId = topic.SchoolId,
+                SubjectId = topic.SubjectId
             });
         }
 
@@ -957,6 +965,10 @@ namespace itexam_v2.Services.Practices
                 return model_Result<int>.Success(existing.Id, "Cập nhật bài thực hành thành công!");
             }
 
+            int subjectId = model.SubjectId ?? _accessScope.GetEffectiveTeacherSubjectId(currentUser);
+            if (!_accessScope.CanModifyTeachingMaterial(currentUser, schoolId, subjectId))
+                return model_Result<int>.Fail("Bạn không có quyền tạo bài thực hành cho môn học này.");
+
             var newTopic = new PracticeTopic
             {
                 Grade = model.Grade,
@@ -967,7 +979,7 @@ namespace itexam_v2.Services.Practices
                 CreatedByUserId = currentUser.UserId,
                 CreatedAt = DateTime.Now,
                 SchoolId = schoolId,
-                SubjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser)
+                SubjectId = subjectId
             };
 
             _db.PracticeTopics.Add(newTopic);

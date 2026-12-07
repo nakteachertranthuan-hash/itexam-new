@@ -57,12 +57,15 @@ namespace itexam_v2.Controllers
                     }).ToListAsync();
             }
             var subjects = _db.Subjects.AsNoTracking().AsQueryable();
+            int primary = 0;
             if (currentUser?.IsTeacher == true)
             {
-                int subjectId = new AccessScopeService(_db).GetEffectiveTeacherSubjectId(currentUser);
-                subjects = subjects.Where(s => s.Id == subjectId);
+                var scope = new AccessScopeService(_db);
+                var subjectIds = scope.GetTeachingSubjectIds(currentUser);
+                subjects = subjects.Where(s => subjectIds.Contains(s.Id));
+                primary = scope.GetEffectiveTeacherSubjectId(currentUser);
             }
-            ViewBag.QuestionSubjects = await subjects.OrderBy(s => s.SubjectName)
+            ViewBag.QuestionSubjects = await subjects.OrderByDescending(s => s.Id == primary).ThenBy(s => s.SubjectName)
                 .Select(s => new SelectListItem { Value = s.Id.ToString(), Text = s.SubjectName }).ToListAsync();
             return View();
         }
@@ -219,14 +222,16 @@ namespace itexam_v2.Controllers
             HttpPostedFileBase file,
             GradeLevel? grade,
             QuestionDifficulty? difficulty,
-            QuestionScoringRule? scoringRule)
+            QuestionScoringRule? scoringRule,
+            int? subjectId)
         {
             var res = await _wordImportService.ExecuteAsync(
                 file?.InputStream,
                 file?.FileName,
                 grade,
                 difficulty ?? QuestionDifficulty.Medium,
-                scoringRule ?? QuestionScoringRule.AllOrNothing);
+                scoringRule ?? QuestionScoringRule.AllOrNothing,
+                subjectId);
             var json = Json(res);
             json.MaxJsonLength = int.MaxValue;
             return json;
