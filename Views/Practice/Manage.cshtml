@@ -114,6 +114,13 @@
                                       placeholder="Nhập yêu cầu chi tiết từng bước để học sinh thực hiện trên khung hướng dẫn bên cạnh bài làm..."></div>
                         </div>
 
+                        <div class="mb-3">
+                            <label for="topic-instruction-file" class="form-label small fw-bold">Tệp đề thực hành</label>
+                            <input id="topic-instruction-file" type="file" accept=".pdf,.docx,.xlsx,.pptx" class="form-control" aria-describedby="topic-instruction-file-help" />
+                            <div id="topic-instruction-file-help" class="form-text">Tối đa 20 MB. Có thể dùng cùng hoặc thay phần hướng dẫn bên trên. Tệp Office được chuyển sang PDF để học sinh xem.</div>
+                            <div id="topic-current-instruction-file" class="form-text"></div>
+                        </div>
+
                         <button type="button"
                                 id="btn-save-topic"
                                 class="btn btn-success w-100 fw-bold py-2 d-flex align-items-center justify-content-center gap-2">
@@ -228,6 +235,7 @@
                 <div class="modal-body p-4">
                     <div class="d-flex flex-wrap gap-2 mb-3" id="preview-topic-badges"></div>
                     <div class="p-3 bg-light rounded border" id="preview-topic-instructions"></div>
+                    <div class="mt-2" id="preview-topic-instruction-file"></div>
                 </div>
                 <div class="modal-footer bg-light">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Đóng</button>
@@ -349,6 +357,8 @@
             $('#topic-duration').val(t.DefaultDurationMinutes);
             $('#topic-title').val(t.Title);
             setInstructionsHtml(t.InstructionsHtml);
+            $('#topic-instruction-file').val('');
+            $('#topic-current-instruction-file').text(t.InstructionFileName ? 'Tệp hiện tại: ' + t.InstructionFileName : '');
 
             $('#topic-editor-card').addClass('editor-card-editing');
             $('#topic-editor-title')
@@ -374,6 +384,8 @@
             $('#topic-title').val('');
             $('#topic-duration').val(45);
             setInstructionsHtml('');
+            $('#topic-instruction-file').val('');
+            $('#topic-current-instruction-file').empty();
 
             $('#topic-editor-card').removeClass('editor-card-editing');
             $('#topic-editor-title')
@@ -407,7 +419,14 @@
                 $badges.append($('<span class="badge"></span>').addClass(AppBadgeClasses[t.AppType] || 'bg-secondary').text(AppNames[t.AppType] || ''));
                 $badges.append($('<span class="badge bg-light text-dark border"></span>').text('Thời lượng: ' + t.DefaultDurationMinutes + ' phút'));
 
-                $('#preview-topic-instructions').html(t.InstructionsHtml || '<em class="text-muted">Chưa có nội dung hướng dẫn.</em>');
+                $('#preview-topic-instructions').toggleClass('d-none', !t.InstructionsHtml && !!t.InstructionFileName)
+                    .html(t.InstructionsHtml || '<em class="text-muted">Chưa có nội dung hướng dẫn.</em>');
+                const $filePreview = $('#preview-topic-instruction-file').empty();
+                if (t.InstructionFileName) {
+                    $filePreview.append($('<a class="btn btn-sm btn-outline-primary" target="_blank" rel="noopener"></a>')
+                        .attr('href', '@Url.Action("InstructionFileContent", "Practice")' + '?id=' + encodeURIComponent(t.Id))
+                        .text('Xem đề (PDF): ' + t.InstructionFileName));
+                }
 
                 const modalEl = document.getElementById('previewTopicModal');
                 if (modalEl && window.bootstrap) {
@@ -445,23 +464,27 @@
             const $btn = $(this);
             const editId = $('#topic-id').val();
             const instructions = getInstructionsHtml();
+            const data = new FormData();
+            data.append('__RequestVerificationToken', getAntiForgeryToken());
+            if (editId) data.append('Id', editId);
+            data.append('SchoolId', $('#topic-school').val() || '');
+            data.append('Grade', $('#topic-grade').val());
+            data.append('SubjectId', $('#topic-subject').val() || '');
+            data.append('AppType', $('#topic-app-type').val());
+            data.append('Title', $('#topic-title').val());
+            data.append('DefaultDurationMinutes', $('#topic-duration').val());
+            data.append('InstructionsHtml', instructions || '');
+            const file = document.getElementById('topic-instruction-file').files[0];
+            if (file) data.append('instructionFile', file);
 
             $btn.prop('disabled', true);
 
             $.ajax({
                 url: '@Url.Action("SaveTopic", "Practice")',
                 type: 'POST',
-                data: {
-                    __RequestVerificationToken: getAntiForgeryToken(),
-                    Id: editId ? parseInt(editId, 10) : null,
-                    SchoolId: $('#topic-school').val() || null,
-                    Grade: $('#topic-grade').val(),
-                    SubjectId: $('#topic-subject').val(),
-                    AppType: $('#topic-app-type').val(),
-                    Title: $('#topic-title').val(),
-                    DefaultDurationMinutes: $('#topic-duration').val(),
-                    InstructionsHtml: instructions
-                }
+                data: data,
+                processData: false,
+                contentType: false
             })
             .done(function (res) {
                 if (res && res.IsSuccess) {

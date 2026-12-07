@@ -346,6 +346,7 @@ namespace itexam_v2.Services.Lessons
                 PracticeTopicId = hasPractice ? lesson.PracticeTopicId : null,
                 PracticeTopicTitle = hasPractice ? lesson.PracticeTopic.Title : null,
                 PracticeInstructionsHtml = hasPractice ? LessonLearningPath.SanitizePracticeHtml(lesson.PracticeTopic.InstructionsHtml) : null,
+                HasPracticeInstructionFile = hasPractice && !string.IsNullOrWhiteSpace(lesson.PracticeTopic.InstructionFileId),
                 PracticeAppType = hasPractice ? (WorkspaceAppType?)lesson.PracticeTopic.AppType : null,
                 StudentPracticeId = studentPracticeId,
                 StudentPracticeIsLocked = studentPracticeIsLocked,

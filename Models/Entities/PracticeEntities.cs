@@ -13,6 +13,8 @@ namespace itexam_v2.Models.Entities
         public GradeLevel Grade { get; set; }
         public string Title { get; set; }
         public string InstructionsHtml { get; set; }
+        public string InstructionFileId { get; set; }
+        public string InstructionFileName { get; set; }
         public WorkspaceAppType AppType { get; set; }
 
         /// <summary>

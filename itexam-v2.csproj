@@ -379,6 +379,10 @@
     <Compile Include="Migrations\202612061913297_AddExamPracticeCaptureOutbox.Designer.cs">
       <DependentUpon>202612061913297_AddExamPracticeCaptureOutbox.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202612071745000_AddPracticeInstructionFile.cs" />
+    <Compile Include="Migrations\202612071745000_AddPracticeInstructionFile.Designer.cs">
+      <DependentUpon>202612071745000_AddPracticeInstructionFile.cs</DependentUpon>
+    </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -438,6 +442,7 @@
     <Compile Include="Services\Practices\PracticeGradingGrantService.cs" />
     <Compile Include="Services\Practices\PracticeOriginalPreview.cs" />
     <Compile Include="Services\Practices\PracticeWorkspaceService.cs" />
+    <Compile Include="Services\Practices\PracticeInstructionFiles.cs" />
     <Compile Include="Services\Questions\IQuestionStrategy.cs" />
     <Compile Include="Services\Questions\QuestionStrategyBase.cs" />
     <Compile Include="Services\Questions\QuestionStrategyFactory.cs" />
@@ -805,6 +810,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612061913297_AddExamPracticeCaptureOutbox.resx">
       <DependentUpon>202612061913297_AddExamPracticeCaptureOutbox.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612071745000_AddPracticeInstructionFile.resx">
+      <DependentUpon>202612071745000_AddPracticeInstructionFile.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

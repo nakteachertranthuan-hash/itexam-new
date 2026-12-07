@@ -10,6 +10,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data.Entity;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -30,7 +31,9 @@ namespace itexam_v2.Services.Practices
         Task<model_Result<object>> GradePracticeAsync(int? practiceId, string scoreRaw, string teacherFeedback, UserSessionModel currentUser);
         Task<model_Result<List<PracticeTopicListItemViewModel>>> GetPracticeTopicsForManageAsync(PracticeTopicFilterInputModel filter, UserSessionModel currentUser);
         Task<model_Result<PracticeTopicUpsertViewModel>> GetPracticeTopicDetailAsync(int topicId, UserSessionModel currentUser);
-        Task<model_Result<int>> SavePracticeTopicAsync(PracticeTopicUpsertViewModel model, UserSessionModel currentUser);
+        Task<model_Result<int>> SavePracticeTopicAsync(PracticeTopicUpsertViewModel model, UserSessionModel currentUser,
+            Stream instructionFile = null, string instructionFileName = null);
+        Task<Stream> OpenInstructionPdfAsync(int topicId, UserSessionModel currentUser);
         Task<model_Result<bool>> DeletePracticeTopicAsync(int topicId, UserSessionModel currentUser);
     }
 
@@ -50,15 +53,17 @@ namespace itexam_v2.Services.Practices
         private readonly IPracticeFileStorage _cloudProvider;
         private readonly IAccessScopeService _accessScope;
         private readonly PracticeFolderResolver _folders;
+        private readonly IPracticeInstructionStorage _instructionStorage;
         private readonly Func<int> _storageVersion;
 
         public PracticeWorkspaceService(ItExamDbContext db, IPracticeFileStorage cloudProvider, IAccessScopeService accessScope = null,
-            IPracticeFolderStore folderStore = null, Func<int> storageVersion = null)
+            IPracticeFolderStore folderStore = null, Func<int> storageVersion = null, IPracticeInstructionStorage instructionStorage = null)
         {
             _db = db ?? throw new ArgumentNullException(nameof(db));
             _cloudProvider = cloudProvider ?? throw new ArgumentNullException(nameof(cloudProvider));
             _accessScope = accessScope ?? new AccessScopeService(_db);
             _folders = new PracticeFolderResolver(folderStore ?? new SqlPracticeFolderStore(), _cloudProvider);
+            _instructionStorage = instructionStorage ?? cloudProvider as IPracticeInstructionStorage;
             _storageVersion = storageVersion ?? (() => PracticeStorageSettings.CurrentVersion);
         }
 
@@ -884,6 +889,7 @@ namespace itexam_v2.Services.Practices
                     t.Title,
                     t.DefaultDurationMinutes,
                     t.InstructionsHtml,
+                    t.InstructionFileName,
                     t.SchoolId,
                     t.SubjectId
                 })
@@ -902,12 +908,34 @@ namespace itexam_v2.Services.Practices
                 Title = topic.Title,
                 DefaultDurationMinutes = topic.DefaultDurationMinutes,
                 InstructionsHtml = topic.InstructionsHtml,
+                InstructionFileName = topic.InstructionFileName,
                 SchoolId = topic.SchoolId,
                 SubjectId = topic.SubjectId
             });
         }
 
-        public async Task<model_Result<int>> SavePracticeTopicAsync(PracticeTopicUpsertViewModel model, UserSessionModel currentUser)
+        internal static IQueryable<PracticeTopic> InstructionTopicsForViewer(IQueryable<PracticeTopic> topics,
+            UserSessionModel currentUser, IEnumerable<int> subjectIds)
+        {
+            if (currentUser?.IsStudent == true && currentUser.Grade.HasValue)
+            {
+                var grade = currentUser.Grade.Value;
+                return AccessScopeService.PracticeTopicsInSchool(topics, currentUser.SchoolId)
+                    .Where(t => t.IsPublished && t.Grade == grade);
+            }
+            return AccessScopeService.PracticeTopicsForStaff(topics, currentUser, subjectIds);
+        }
+
+        public async Task<Stream> OpenInstructionPdfAsync(int topicId, UserSessionModel currentUser)
+        {
+            var subjectIds = currentUser?.IsTeacher == true ? (IEnumerable<int>)_accessScope.GetTeachingSubjectIds(currentUser) : Array.Empty<int>();
+            string fileId = await InstructionTopicsForViewer(_db.PracticeTopics.AsNoTracking(), currentUser, subjectIds)
+                .Where(t => t.Id == topicId).Select(t => t.InstructionFileId).FirstOrDefaultAsync();
+            return string.IsNullOrWhiteSpace(fileId) ? null : await _instructionStorage.OpenInstructionPdfAsync(fileId);
+        }
+
+        public async Task<model_Result<int>> SavePracticeTopicAsync(PracticeTopicUpsertViewModel model, UserSessionModel currentUser,
+            Stream instructionFile = null, string instructionFileName = null)
         {
             if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin) ||
                 (currentUser.IsTeacher && !currentUser.SchoolId.HasValue))
@@ -918,11 +946,6 @@ namespace itexam_v2.Services.Practices
             if (model == null || string.IsNullOrWhiteSpace(model.Title))
             {
                 return model_Result<int>.Fail("Vui lòng nhập đầy đủ tiêu đề bài thực hành.");
-            }
-
-            if (string.IsNullOrWhiteSpace(model.InstructionsHtml))
-            {
-                return model_Result<int>.Fail("Vui lòng nhập nội dung hướng dẫn thực hành.");
             }
 
             if (!Enum.IsDefined(typeof(WorkspaceAppType), model.AppType))
@@ -952,6 +975,31 @@ namespace itexam_v2.Services.Practices
                 return model_Result<int>.Fail("Vui lòng chọn một trường hợp lệ. Không thể chuyển bài đã gán trường sang trường khác.");
             }
 
+            int subjectId = existing?.SubjectId ?? model.SubjectId ?? _accessScope.GetEffectiveTeacherSubjectId(currentUser);
+            if (existing == null && !_accessScope.CanModifyTeachingMaterial(currentUser, schoolId, subjectId))
+                return model_Result<int>.Fail("Bạn không có quyền tạo bài thực hành cho môn học này.");
+
+            if (instructionFile == null && string.IsNullOrWhiteSpace(existing?.InstructionFileId) && string.IsNullOrWhiteSpace(model.InstructionsHtml))
+                return model_Result<int>.Fail("Vui lòng nhập nội dung hướng dẫn hoặc chọn tệp đề thực hành.");
+
+            PracticeInstructionUpload upload = null;
+            string folderId = null;
+            if (instructionFile != null)
+            {
+                try { upload = PracticeInstructionUpload.Read(instructionFileName, instructionFile); }
+                catch (InvalidDataException ex) { return model_Result<int>.Fail(ex.Message); }
+                try
+                {
+                    string schoolCode = await _db.Schools.AsNoTracking().Where(s => s.Id == schoolId.Value)
+                        .Select(s => s.SchoolCode).FirstOrDefaultAsync();
+                    folderId = await _folders.ResolveAsync(PracticeFolderPaths.ForTemplate(schoolId.Value, schoolCode));
+                }
+                catch (Exception ex) when (IsInstructionStorageError(ex))
+                {
+                    return InstructionStorageFailure(ex);
+                }
+            }
+
             if (existing != null)
             {
                 existing.Grade = model.Grade;
@@ -961,13 +1009,10 @@ namespace itexam_v2.Services.Practices
                 existing.InstructionsHtml = model.InstructionsHtml;
                 existing.SchoolId = schoolId;
 
-                await _db.SaveChangesAsync();
+                try { await SaveTopicInstructionAsync(existing, upload, folderId); }
+                catch (Exception ex) when (upload != null && IsInstructionStorageError(ex)) { return InstructionStorageFailure(ex); }
                 return model_Result<int>.Success(existing.Id, "Cập nhật bài thực hành thành công!");
             }
-
-            int subjectId = model.SubjectId ?? _accessScope.GetEffectiveTeacherSubjectId(currentUser);
-            if (!_accessScope.CanModifyTeachingMaterial(currentUser, schoolId, subjectId))
-                return model_Result<int>.Fail("Bạn không có quyền tạo bài thực hành cho môn học này.");
 
             var newTopic = new PracticeTopic
             {
@@ -982,10 +1027,52 @@ namespace itexam_v2.Services.Practices
                 SubjectId = subjectId
             };
 
-            _db.PracticeTopics.Add(newTopic);
-            await _db.SaveChangesAsync();
+            if (upload == null)
+            {
+                _db.PracticeTopics.Add(newTopic);
+                await _db.SaveChangesAsync();
+            }
+            else
+            {
+                using (var transaction = _db.Database.BeginTransaction())
+                {
+                    _db.PracticeTopics.Add(newTopic);
+                    await _db.SaveChangesAsync();
+                    try { await SaveTopicInstructionAsync(newTopic, upload, folderId, transaction.Commit); }
+                    catch (Exception ex) when (IsInstructionStorageError(ex)) { return InstructionStorageFailure(ex); }
+                }
+            }
 
             return model_Result<int>.Success(newTopic.Id, "Đã thêm bài thực hành mới thành công!");
+        }
+
+        private async Task SaveTopicInstructionAsync(PracticeTopic topic, PracticeInstructionUpload upload, string folderId, Action commit = null)
+        {
+            if (upload == null)
+            {
+                await _db.SaveChangesAsync();
+                return;
+            }
+
+            await PracticeInstructionFileChanges.ReplaceAsync(topic.InstructionFileId,
+                () => _instructionStorage.SaveInstructionPdfAsync(folderId, upload.PdfName(topic.Id), upload.Bytes,
+                    upload.SourceMimeType, upload.ConversionMimeType),
+                async fileId =>
+                {
+                    topic.InstructionFileId = fileId;
+                    topic.InstructionFileName = upload.FileName;
+                    await _db.SaveChangesAsync();
+                    commit?.Invoke();
+                }, _cloudProvider.DeletePrivateItemAsync);
+        }
+
+        internal static bool IsInstructionStorageError(Exception ex) => ex is IOException || ex is InvalidOperationException ||
+            ex is Google.GoogleApiException || ex is System.Configuration.ConfigurationErrorsException || ex is System.Net.Http.HttpRequestException;
+
+        private static model_Result<int> InstructionStorageFailure(Exception ex)
+        {
+            Trace.TraceWarning("Không lưu được tệp đề thực hành trên Google Drive ({0}).", ex.GetType().Name);
+            return model_Result<int>.Fail("Không thể lưu hoặc chuyển tệp đề thực hành sang PDF. Vui lòng thử lại hoặc tải lên bản PDF.");
         }
 
         internal static int? ResolveTopicSchoolId(UserSessionModel user, int? existingSchoolId, int? selectedSchoolId)
@@ -1026,6 +1113,7 @@ namespace itexam_v2.Services.Practices
 
             _db.PracticeTopics.Remove(topic);
             await _db.SaveChangesAsync();
+            await PracticeInstructionFileChanges.DeleteAsync(topic.InstructionFileId, _cloudProvider.DeletePrivateItemAsync);
 
             return model_Result<bool>.Success(true, "Đã xóa bài thực hành khỏi hệ thống.");
         }
