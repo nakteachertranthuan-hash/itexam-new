@@ -793,7 +793,8 @@ namespace itexam_v2.Services.Dashboard
             foreach (var st in studentsInClass)
             {
                 attemptsByStudent.TryGetValue(st.Id, out var studentAttempts);
-                var row = BuildExamRosterResult(studentAttempts ?? Enumerable.Empty<ClassExamAttempt>(), canManageAttempts, hidePracticeScores);
+                var row = BuildExamRosterResult(studentAttempts ?? Enumerable.Empty<ClassExamAttempt>(), canManageAttempts,
+                    hidePracticeScores, canViewVoidedAttempts: currentUser.IsTeacher);
                 row.StudentId = st.Id;
                 row.StudentName = st.FullName;
                 row.Username = st.Username;
@@ -817,7 +818,8 @@ namespace itexam_v2.Services.Dashboard
             public bool HasPracticeQuestions { get; set; }
         }
 
-        internal static ClassExamStudentStatusItem BuildExamRosterResult(IEnumerable<ClassExamAttempt> attempts, bool isTeacher, bool hidePracticeScores)
+        internal static ClassExamStudentStatusItem BuildExamRosterResult(IEnumerable<ClassExamAttempt> attempts,
+            bool canManageAttempts, bool hidePracticeScores, bool canViewVoidedAttempts = false)
         {
             var latestCompleted = attempts.Where(a => !a.VoidedAtUtc.HasValue && ExamWorkflowService.CanReviewAttempt(a.Status))
                 .OrderByDescending(a => a.SubmitTime).ThenByDescending(a => a.Id).FirstOrDefault();
@@ -828,13 +830,13 @@ namespace itexam_v2.Services.Dashboard
                 AttemptId = hidePracticeScores ? null : latestCompleted?.Id,
                 AttemptNumber = latestCompleted?.AttemptNumber,
                 TotalScore = hidePracticeScores ? null : latestCompleted?.TotalScore,
-                HasPracticeQuestions = isTeacher && latestCompleted?.HasPracticeQuestions == true,
-                CanVoidAttempt = isTeacher && latestCompleted != null,
+                HasPracticeQuestions = canManageAttempts && latestCompleted?.HasPracticeQuestions == true,
+                CanVoidAttempt = canManageAttempts && latestCompleted != null,
                 IsCurrentlyRetaking = latestCompleted != null && hasDoingAttempt,
                 SubmitTimeText = latestCompleted != null ? latestCompleted.SubmitTime?.ToString("dd/MM/yyyy HH:mm") ?? "-"
                     : hasDoingAttempt ? "Đang trong giờ làm bài" : "-"
             };
-            if (isTeacher)
+            if (canManageAttempts || canViewVoidedAttempts)
             {
                 row.VoidedAttemptIds = attempts.Where(a => a.VoidedAtUtc.HasValue)
                     .OrderByDescending(a => a.VoidedAtUtc).ThenByDescending(a => a.Id).Select(a => a.Id).ToList();

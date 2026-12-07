@@ -497,6 +497,29 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void ReadOnlyRosterIncludesVoidedAttemptsWithoutGrantingManagement()
+        {
+            var now = DateTime.UtcNow;
+            var attempts = new[]
+            {
+                new DashboardService.ClassExamAttempt
+                {
+                    Id = 3, Status = ExamAttemptStatus.TimeoutSubmitted, VoidedAtUtc = now, SubmitTime = now
+                },
+                new DashboardService.ClassExamAttempt
+                {
+                    Id = 4, Status = ExamAttemptStatus.Submitted, HasPracticeQuestions = true, SubmitTime = now.AddDays(-1)
+                }
+            };
+
+            var row = DashboardService.BuildExamRosterResult(attempts, false, false, canViewVoidedAttempts: true);
+            Assert.That(row.VoidedAttemptIds, Is.EqualTo(new[] { 3 }));
+            Assert.That(row.AttemptId, Is.EqualTo(4));
+            Assert.That(row.CanVoidAttempt, Is.False);
+            Assert.That(row.HasPracticeQuestions, Is.False);
+        }
+
+        [Test]
         public void AttemptPracticeGradeDetailsRequiresVerifiedTeacher()
         {
             var method = typeof(itexam_v2.Controllers.ExamController).GetMethod("AttemptPracticeGradeDetails");
