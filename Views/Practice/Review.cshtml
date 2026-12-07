@@ -3,14 +3,14 @@
 @using itexam_v2.Helpers.Session
 @using System.Globalization
 @{
-    ViewBag.Title = "Xem bài thực hành: " + Model.PracticeTitle;
+    ViewBag.Title = "Bài thực hành: " + Model.PracticeTitle;
 
     var currentUser = new SessionHelper().GetCurrentSession();
     bool isTeacherOrAdmin = currentUser != null && (currentUser.IsTeacher || currentUser.IsAdmin);
 
-    string backUrl = ViewBag.BackUrl as string
+    string backUrl =  ViewBag.BackUrl as string
         ?? (isTeacherOrAdmin ? "javascript:window.close();" : Url.Action("Index", "Practice"));
-
+    backUrl = backUrl == "/TeacherDashboard" ? "javascript:window.close();" : backUrl;
     string backText = ViewBag.BackButtonText as string
         ?? (isTeacherOrAdmin ? "Quay lại" : "Quay lại danh sách");
 
