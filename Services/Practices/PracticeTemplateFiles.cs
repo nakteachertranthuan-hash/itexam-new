@@ -71,7 +71,7 @@ namespace itexam_v2.Services.Practices
                     return;
 
                 var options = await QuestionReferenceCandidates(db.Questions.AsNoTracking(), db.ExamAttemptAnswers.AsNoTracking(), id)
-                    .Distinct().ToListAsync();
+                    .ToListAsync();
                 if (!options.Any(json => OptionsReference(json, id)))
                     await delete(id);
             });
