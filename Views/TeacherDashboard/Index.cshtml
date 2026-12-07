@@ -460,6 +460,26 @@
         let openPracticeCount = null;
         let practiceLockPending = false;
 
+        function bindRosterStatusBadges(summarySelector, filterSelector) {
+            $(summarySelector).on('click', 'button[data-status]', function () {
+                $(filterSelector).val(this.dataset.status).trigger('change');
+            });
+        }
+
+        function createRosterStatusBadge(rosterId, code, label, count, color) {
+            return $('<button type="button" class="badge border-0 me-1 mb-1 focus-ring"></button>')
+                .addClass(color)
+                .attr({ 'aria-controls': rosterId, 'data-status': code })
+                .text(label + ': ' + count);
+        }
+
+        function syncRosterStatusBadges(summarySelector, status) {
+            $(summarySelector).find('button[data-status]').each(function () {
+                const selected = this.dataset.status === status;
+                $(this).attr('aria-pressed', String(selected)).toggleClass('text-decoration-underline', selected);
+            });
+        }
+
         const allExamOptions = [];
         $('#exam-filter-exam option').each(function () {
             if ($(this).val()) {
@@ -555,6 +575,8 @@
                 renderClassExamRosterTable(currentExamRosterData);
             }
         });
+
+        bindRosterStatusBadges('#exam-roster-summary', '#exam-filter-status');
 
         const exportExamResultsUrl = '@Url.Action("ExportExamResults", "TeacherDashboard")';
 
@@ -779,6 +801,8 @@
             const $reloadBtn = $('#btn-reload-exam-roster');
             $reloadBtn.prop('disabled', true);
             $reloadBtn.find('.btn-reload-text').text('Đang tải...');
+            currentExamRosterData = [];
+            $('#exam-roster-summary').text('Đang tải dữ liệu...');
 
             $('#exam-roster-container').html(
                 '<div class="text-center py-5 text-muted">' +
@@ -795,6 +819,7 @@
             .done(function (res) {
                 if (!res || !res.IsSuccess || !Array.isArray(res.Data)) {
                     currentExamRosterData = [];
+                    $('#exam-roster-summary').text('Không tải được dữ liệu.');
                     $('#exam-roster-container').html(
                         '<div class="alert alert-danger mb-0">' +
                         ((res && res.Message) ? res.Message : 'Không thể tải dữ liệu bài kiểm tra.') +
@@ -805,10 +830,12 @@
 
                 currentExamRosterData = res.Data;
                 lastExamUpdatedTime = new Date().toTimeString().split(' ')[0];
+                renderClassExamRosterSummary(currentExamRosterData);
                 renderClassExamRosterTable(currentExamRosterData);
             })
             .fail(function () {
                 currentExamRosterData = [];
+                $('#exam-roster-summary').text('Không tải được dữ liệu.');
                 $('#exam-roster-container').html(
                     '<div class="alert alert-danger mb-0">Lỗi kết nối máy chủ khi tải lại dữ liệu. Vui lòng thử lại.</div>'
                 );
@@ -857,6 +884,25 @@
             });
         }
 
+        function renderClassExamRosterSummary(fullRoster) {
+            const $summary = $('#exam-roster-summary').empty();
+            if (fullRoster.length === 0) return;
+            // 1. Thống kê tổng quan trên sĩ số cả lớp
+            const totalStudents = fullRoster.length;
+            const completedCount = fullRoster.filter(function (x) { return x.StatusCode === 'Completed'; }).length;
+            const doingCount = fullRoster.filter(function (x) { return x.StatusCode === 'Doing'; }).length;
+            const notStartedCount = fullRoster.filter(function (x) { return x.StatusCode === 'NotStarted'; }).length;
+
+            $summary.append(
+                createRosterStatusBadge('exam-roster-container', 'Completed', 'Đã nộp', completedCount + '/' + totalStudents, 'bg-success'),
+                createRosterStatusBadge('exam-roster-container', 'Doing', 'Đang làm', doingCount, 'bg-warning text-dark'),
+                createRosterStatusBadge('exam-roster-container', 'NotStarted', 'Chưa làm', notStartedCount, 'bg-secondary')
+            );
+            if (lastExamUpdatedTime) {
+                $summary.append($('<span class="text-muted small"></span>').text('• Cập nhật lúc: ' + lastExamUpdatedTime));
+            }
+        }
+
         function renderClassExamRosterTable(fullRoster) {
             const $container = $('#exam-roster-container').empty();
 
@@ -866,22 +912,10 @@
                 return;
             }
 
-            // 1. Thống kê tổng quan trên sĩ số cả lớp
-            const totalStudents = fullRoster.length;
-            const completedCount = fullRoster.filter(function (x) { return x.StatusCode === 'Completed'; }).length;
-            const doingCount = fullRoster.filter(function (x) { return x.StatusCode === 'Doing'; }).length;
-            const notStartedCount = fullRoster.filter(function (x) { return x.StatusCode === 'NotStarted'; }).length;
-
-            $('#exam-roster-summary').html(
-                '<span class="badge bg-success me-1">Đã nộp: ' + completedCount + '/' + totalStudents + '</span>' +
-                '<span class="badge bg-warning text-dark me-1">Đang làm: ' + doingCount + '</span>' +
-                '<span class="badge bg-secondary me-2">Chưa làm: ' + notStartedCount + '</span>' +
-                (lastExamUpdatedTime ? '<span class="text-muted small">• Cập nhật lúc: ' + lastExamUpdatedTime + '</span>' : '')
-            );
-
             // 2. Lọc đồng thời theo Trạng thái và Mức điểm
             const selectedStatusFilter = $('#exam-filter-status').val() || 'all';
             const selectedScoreFilter = $('#exam-filter-score').val() || 'all';
+            syncRosterStatusBadges('#exam-roster-summary', selectedStatusFilter);
 
             let processedRoster = fullRoster.filter(function (item) {
                 const statusOk = (selectedStatusFilter === 'all' || item.StatusCode === selectedStatusFilter);
@@ -1117,9 +1151,7 @@
             renderClassPracticeRosterTable(currentPracticeRosterData);
         });
 
-        $('#practice-roster-summary').on('click', 'button[data-status]', function () {
-            $('#practice-filter-status').val(this.dataset.status).trigger('change');
-        });
+        bindRosterStatusBadges('#practice-roster-summary', '#practice-filter-status');
 
         $('#btn-reload-practices').on('click', function () {
             const classId = $('#practice-filter-class').val();
@@ -1211,10 +1243,7 @@
 
             const countStatus = function (code) { return fullRoster.filter(function (x) { return x.StatusCode === code; }).length; };
             function addBadge(code, label, count, color) {
-                $summary.append($('<button type="button" class="badge border-0 me-1 mb-1 focus-ring" aria-controls="practice-list-container"></button>')
-                    .addClass(color)
-                    .attr('data-status', code)
-                    .text(label + ': ' + count));
+                $summary.append(createRosterStatusBadge('practice-list-container', code, label, count, color));
             }
 
             addBadge('all', 'Tổng', fullRoster.length, 'bg-light text-dark');
@@ -1237,10 +1266,7 @@
                 .attr('title', openPracticeCount === null ? 'Không thể thu bài đối với lớp hoặc chủ đề này.' : 'Thu bài và khóa quyền sửa các tệp đang mở của lớp đang chọn');
 
             const selectedStatusFilter = $('#practice-filter-status').val() || 'all';
-            $('#practice-roster-summary button[data-status]').each(function () {
-                const selected = this.dataset.status === selectedStatusFilter;
-                $(this).attr('aria-pressed', String(selected)).toggleClass('text-decoration-underline', selected);
-            });
+            syncRosterStatusBadges('#practice-roster-summary', selectedStatusFilter);
 
             if (!fullRoster || fullRoster.length === 0) {
                 $('#practice-roster-summary').text('Lớp này hiện chưa có học sinh nào.');
@@ -1505,6 +1531,7 @@
                 if (item && totalScore != null) {
                     item.TotalScore = totalScore;
                     lastExamUpdatedTime = new Date().toTimeString().split(' ')[0];
+                    renderClassExamRosterSummary(currentExamRosterData);
                     renderClassExamRosterTable(currentExamRosterData);
                 }
             } finally {
