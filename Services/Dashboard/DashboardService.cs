@@ -411,15 +411,6 @@ namespace itexam_v2.Services.Dashboard
                 return model_Result<PracticeCollectionResult>.Fail("Vui lòng chọn đầy đủ Lớp học và Bài thực hành cần khóa.");
             }
 
-            var targetClass = await _db.Classes
-                .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == classId && c.IsActive);
-
-            if (targetClass == null)
-            {
-                return model_Result<PracticeCollectionResult>.Fail("Không tìm thấy lớp học được chọn.");
-            }
-
             var targetTopic = await AccessScopeService.PracticeTopicsForStaff(_db.PracticeTopics.AsNoTracking(), currentUser,
                     _accessScope.GetTeachingSubjectIds(currentUser))
                 .FirstOrDefaultAsync(t => t.Id == topicId);
@@ -429,6 +420,10 @@ namespace itexam_v2.Services.Dashboard
                 return model_Result<PracticeCollectionResult>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
             }
             if (!await _accessScope.CanAccessClassAsync(currentUser, classId, subjectId: targetTopic.SubjectId))
+                return model_Result<PracticeCollectionResult>.Fail("Bạn không được phân công phụ trách lớp học này.");
+
+            var targetClass = await _db.Classes.AsNoTracking().FirstOrDefaultAsync(c => c.Id == classId && c.IsActive);
+            if (targetClass == null)
                 return model_Result<PracticeCollectionResult>.Fail("Bạn không được phân công phụ trách lớp học này.");
 
             PracticeCollectionResult result;
@@ -971,15 +966,6 @@ namespace itexam_v2.Services.Dashboard
             int targetClassId = classId.Value;
             int targetTopicId = topicId.Value;
 
-            var targetClass = await _db.Classes
-                .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == targetClassId);
-
-            if (targetClass == null)
-            {
-                return model_Result<List<TeacherPracticeFilterItem>>.Fail("Không tìm thấy lớp học được chọn.");
-            }
-
             var targetTopic = await AccessScopeService.PracticeTopicsForStaff(_db.PracticeTopics.AsNoTracking(), currentUser,
                     _accessScope.GetTeachingSubjectIds(currentUser))
                 .FirstOrDefaultAsync(t => t.Id == targetTopicId);
@@ -989,6 +975,10 @@ namespace itexam_v2.Services.Dashboard
                 return model_Result<List<TeacherPracticeFilterItem>>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
             }
             if (!await _accessScope.CanAccessClassAsync(currentUser, targetClassId, includeArchivedClasses: true, subjectId: targetTopic.SubjectId))
+                return model_Result<List<TeacherPracticeFilterItem>>.Fail("Bạn không được phân công phụ trách lớp học này.");
+
+            var targetClass = await _db.Classes.AsNoTracking().FirstOrDefaultAsync(c => c.Id == targetClassId);
+            if (targetClass == null)
                 return model_Result<List<TeacherPracticeFilterItem>>.Fail("Bạn không được phân công phụ trách lớp học này.");
 
             int? schoolId = currentUser.SchoolId;
