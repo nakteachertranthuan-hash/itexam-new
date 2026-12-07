@@ -120,6 +120,17 @@
                             <div id="topic-instruction-file-help" class="form-text">Tối đa 20 MB. Có thể dùng cùng hoặc thay phần hướng dẫn bên trên. Tệp Office được chuyển sang PDF để học sinh xem.</div>
                             <div id="topic-current-instruction-file" class="form-text"></div>
                         </div>
+                        <div class="mb-3" id="topic-template-field">
+                            <label for="topic-template-file" class="form-label small fw-bold">Tệp mẫu</label>
+                            <input id="topic-template-file" type="file" class="form-control" aria-describedby="topic-template-help" />
+                            <div id="topic-template-help" class="form-text"></div>
+                        </div>
+                        <div id="topic-template-current" class="mb-3 d-none">
+                            <div id="topic-template-name" class="form-text"></div>
+                            <label class="form-check-label">
+                                <input id="topic-template-remove" type="checkbox" class="form-check-input" /> Gỡ tệp mẫu khi lưu
+                            </label>
+                        </div>
 
                         <button type="button"
                                 id="btn-save-topic"
@@ -348,6 +359,30 @@
         // =====================================================================
         // 2. XEM TRƯỚC & NẠP DỮ LIỆU CHỈNH SỬA LÊN FORM
         // =====================================================================
+        function syncTopicTemplate() {
+            const extensions = { 1: '.docx', 2: '.xlsx', 3: '.pptx' };
+            const extension = extensions[$('#topic-app-type').val()];
+            $('#topic-template-field').toggleClass('d-none', !extension);
+            $('#topic-template-file').val('').prop('disabled', !extension).attr('accept', extension || '');
+            $('#topic-template-help').text('Chọn tệp ' + extension + ' (tối đa 20 MB) để học sinh bắt đầu từ bản sao.');
+        }
+
+        function showTopicTemplate(name) {
+            $('#topic-template-current').toggleClass('d-none', !name);
+            $('#topic-template-name').text(name ? 'Tệp mẫu hiện tại: ' + name : '');
+            $('#topic-template-remove').prop('checked', false);
+            syncTopicTemplate();
+        }
+
+        $('#topic-app-type').on('change', syncTopicTemplate);
+        $('#topic-template-remove').on('change', function () {
+            if (this.checked) $('#topic-template-file').val('');
+        });
+        $('#topic-template-file').on('change', function () {
+            if (this.files.length) $('#topic-template-remove').prop('checked', false);
+        });
+        syncTopicTemplate();
+
         function applyTopicToEditor(t) {
             $('#topic-id').val(t.Id);
             $('#topic-subject').val(t.SubjectId).prop('disabled', true);
@@ -359,6 +394,7 @@
             setInstructionsHtml(t.InstructionsHtml);
             $('#topic-instruction-file').val('');
             $('#topic-current-instruction-file').text(t.InstructionFileName ? 'Tệp hiện tại: ' + t.InstructionFileName : '');
+            showTopicTemplate(t.TemplateFileName);
 
             $('#topic-editor-card').addClass('editor-card-editing');
             $('#topic-editor-title')
@@ -386,6 +422,7 @@
             setInstructionsHtml('');
             $('#topic-instruction-file').val('');
             $('#topic-current-instruction-file').empty();
+            showTopicTemplate(null);
 
             $('#topic-editor-card').removeClass('editor-card-editing');
             $('#topic-editor-title')
@@ -463,6 +500,15 @@
         $('#btn-save-topic').on('click', function () {
             const $btn = $(this);
             const editId = $('#topic-id').val();
+            const file = document.getElementById('topic-instruction-file').files[0];
+            const template = document.getElementById('topic-template-file').files[0];
+            const maxFileBytes = 20 * 1024 * 1024;
+            if ((file && file.size > maxFileBytes) || (template && template.size > maxFileBytes)) {
+                const message = template && template.size > maxFileBytes
+                    ? 'Tệp mẫu không được vượt quá 20 MB.' : 'Tệp đề bài không được vượt quá 20 MB.';
+                Swal.fire({ icon: 'warning', text: message });
+                return;
+            }
             const instructions = getInstructionsHtml();
             const data = new FormData();
             data.append('__RequestVerificationToken', getAntiForgeryToken());
@@ -474,8 +520,9 @@
             data.append('Title', $('#topic-title').val());
             data.append('DefaultDurationMinutes', $('#topic-duration').val());
             data.append('InstructionsHtml', instructions || '');
-            const file = document.getElementById('topic-instruction-file').files[0];
             if (file) data.append('instructionFile', file);
+            if (template) data.append('templateFile', template);
+            if ($('#topic-template-remove').prop('checked')) data.append('RemoveTemplate', 'true');
 
             $btn.prop('disabled', true);
 
@@ -503,8 +550,15 @@
                     });
                 }
             })
-            .fail(function () {
-                Swal.fire({ icon: 'error', text: 'Lỗi kết nối máy chủ khi lưu bài thực hành.', confirmButtonText: 'Đóng' });
+            .fail(function (xhr) {
+                const uploadRejected = xhr.status === 413 || (xhr.status === 404 && (file || template));
+                Swal.fire({
+                    icon: 'error',
+                    text: uploadRejected
+                        ? 'Máy chủ từ chối yêu cầu tải tệp. Vui lòng chọn tệp không quá 20 MB mỗi tệp rồi thử lại.'
+                        : ((xhr.responseJSON && xhr.responseJSON.Message) || 'Không thể lưu bài thực hành. Vui lòng thử lại.'),
+                    confirmButtonText: 'Đóng'
+                });
             })
             .always(function () {
                 $btn.prop('disabled', false);

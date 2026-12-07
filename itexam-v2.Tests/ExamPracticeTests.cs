@@ -226,6 +226,30 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void QuestionTemplateReplacementRejectsAStaleEditorWithoutBlockingManualIds()
+        {
+            Assert.That(TeacherExamManageService.IsStaleTemplateEdit("id:deleted-starter", "new-starter", "Mau.docx", true), Is.True);
+            Assert.That(TeacherExamManageService.IsStaleTemplateEdit("id:new-starter", "new-starter", "Mau.docx", true), Is.False);
+            Assert.That(TeacherExamManageService.IsStaleTemplateEdit(null, "new-starter", "Mau.docx", true), Is.True);
+            Assert.That(TeacherExamManageService.IsStaleTemplateEdit(null, "manual-id", null, true), Is.False);
+            Assert.That(TeacherExamManageService.IsStaleTemplateEdit("id:new-starter", null, null, true), Is.True);
+        }
+
+        [Test]
+        public void OfficeUploadTakesPrecedenceOverAnInvalidManualLink()
+        {
+            var model = new QuestionUpsertViewModel { QuestionType = QuestionType.CloudPractice,
+                OptionsJson = "{\"appType\":1,\"templateFileId\":\"https://drive.google.com/open?id=invalid\"}" };
+            var strategy = new CloudPracticeQuestionHelper();
+            string withoutUpload = TeacherExamManageService.OptionsForQuestionSave(model, false);
+            string withUpload = TeacherExamManageService.OptionsForQuestionSave(model, true);
+
+            Assert.That(strategy.ValidatePayload(withoutUpload, "{}").IsSuccess, Is.False);
+            Assert.That(strategy.ValidatePayload(withUpload, "{}").IsSuccess, Is.True);
+            Assert.That(strategy.ValidatePayload(withUpload, "{\"rubric\":").IsSuccess, Is.False);
+        }
+
+        [Test]
         public void ClientOptionsHideTemplateAndPracticeIsRegistered()
         {
             var helper = new CloudPracticeQuestionHelper();

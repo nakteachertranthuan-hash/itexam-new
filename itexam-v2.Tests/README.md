@@ -28,3 +28,6 @@ Serve the repository locally (for example, `python3 -m http.server --bind 127.0.
 and open `/itexam-v2.Tests/TeacherRosterFilterTests.html` for the exam and
 practice status badge regression checks. The page reads the dashboard view
 and uses fixture rosters without starting the app or connecting to a database.
+
+Run `node itexam-v2.Tests/TemplateUploadFeedbackTests.js` from the repo root
+to check the exam and practice editor upload warnings without a web server.

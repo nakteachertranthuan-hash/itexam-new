@@ -30,6 +30,8 @@ namespace itexam_v2.Models.Practices
         [AllowHtml]
         public string InstructionsHtml { get; set; }
         public string InstructionFileName { get; set; }
+        public string TemplateFileName { get; set; }
+        public bool RemoveTemplate { get; set; }
     }
 
     /// <summary>

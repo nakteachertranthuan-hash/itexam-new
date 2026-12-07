@@ -35,7 +35,7 @@ namespace itexam_v2.Services.Practices
 
         internal string PdfName(int topicId) => "[p" + topicId + "] " + Path.GetFileNameWithoutExtension(FileName) + ".pdf";
 
-        internal static PracticeInstructionUpload Read(string rawName, Stream source)
+        internal static PracticeInstructionUpload Read(string rawName, Stream source, string sizeError = "Tệp đề bài không được vượt quá 20 MB.")
         {
             if (string.IsNullOrWhiteSpace(rawName) || rawName.Any(char.IsControl)) throw InvalidFile();
             string name;
@@ -83,7 +83,7 @@ namespace itexam_v2.Services.Practices
                 while ((count = source.Read(buffer, 0, buffer.Length)) > 0)
                 {
                     if (content.Length + count > MaxBytes)
-                        throw new InvalidDataException("Tệp đề bài không được vượt quá 20 MB.");
+                        throw new InvalidDataException(sizeError);
                     content.Write(buffer, 0, count);
                 }
 

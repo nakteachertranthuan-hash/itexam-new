@@ -30,7 +30,7 @@ namespace itexam_v2.Services.CloudStorage
     /// <summary>
     /// Triển khai lưu trữ và điều khiển tài liệu thực hành trên Google Drive v3 thông qua Service Account.
     /// </summary>
-    public class GoogleDriveStorageProvider : ICloudStorageProvider, IPracticeFileStorage, IPracticeInstructionStorage
+    public class GoogleDriveStorageProvider : ICloudStorageProvider, IPracticeFileStorage, IPracticeInstructionStorage, IPracticeTemplateStorage
     {
         private static readonly Lazy<GoogleCredential> _credential = CachedOnceLoaded(LoadCredentialSync);
         private static readonly Lazy<DriveService> _driveService = CachedOnceLoaded(CreateDriveService);
@@ -715,15 +715,15 @@ namespace itexam_v2.Services.CloudStorage
             using (var source = new MemoryStream(bytes, false))
             {
                 if (conversionMimeType == null)
-                    return await UploadPrivateInstructionAsync(drive, folderId, pdfName, source, sourceMimeType, sourceMimeType);
+                    return await UploadPrivateResourceAsync(drive, folderId, pdfName, source, sourceMimeType, sourceMimeType);
 
-                string temporaryId = await UploadPrivateInstructionAsync(drive, folderId, Path.GetFileNameWithoutExtension(pdfName),
+                string temporaryId = await UploadPrivateResourceAsync(drive, folderId, Path.GetFileNameWithoutExtension(pdfName),
                     source, sourceMimeType, conversionMimeType);
                 try
                 {
                     using (var pdf = await ExportFileAsync(drive, temporaryId, PracticeInstructionUpload.PdfMimeType, CancellationToken.None))
                     {
-                        return await UploadPrivateInstructionAsync(drive, folderId, pdfName, pdf,
+                        return await UploadPrivateResourceAsync(drive, folderId, pdfName, pdf,
                             PracticeInstructionUpload.PdfMimeType, PracticeInstructionUpload.PdfMimeType);
                     }
                 }
@@ -744,7 +744,15 @@ namespace itexam_v2.Services.CloudStorage
             return driveError?.Error?.Errors?.Any(e => e.Reason == "exportSizeLimitExceeded") == true;
         }
 
-        private static async Task<string> UploadPrivateInstructionAsync(DriveService drive, string folderId, string name, Stream source,
+        public async Task<string> SaveTemplateAsync(string folderId, string name, byte[] bytes, string sourceMimeType, string conversionMimeType)
+        {
+            var drive = _getPracticeDrive();
+            await EnsurePrivateItemAsync(drive, folderId);
+            using (var source = new MemoryStream(bytes, false))
+                return await UploadPrivateResourceAsync(drive, folderId, name, source, sourceMimeType, conversionMimeType);
+        }
+
+        private static async Task<string> UploadPrivateResourceAsync(DriveService drive, string folderId, string name, Stream source,
             string sourceMimeType, string driveMimeType)
         {
             var upload = drive.Files.Create(new Google.Apis.Drive.v3.Data.File
@@ -759,15 +767,15 @@ namespace itexam_v2.Services.CloudStorage
 
             var progress = await upload.UploadAsync();
             if (progress.Status != UploadStatus.Completed)
-                throw new IOException("Google Drive chưa nhận đủ tệp đề thực hành.", progress.Exception);
+                throw new IOException("Google Drive chưa nhận đủ tệp thực hành.", progress.Exception);
 
             var created = upload.ResponseBody;
-            if (string.IsNullOrWhiteSpace(created?.Id)) throw new IOException("Google Drive không trả về mã tệp đề thực hành.");
+            if (string.IsNullOrWhiteSpace(created?.Id)) throw new IOException("Google Drive không trả về mã tệp thực hành.");
             try
             {
                 if (created.MimeType != driveMimeType || !IsPrivatePracticeFile(created) ||
                     !IsOwnerOnly(await ListPracticePermissionsAsync(drive, created.Id)))
-                    throw new InvalidOperationException("Không thể xác minh định dạng hoặc quyền riêng tư của tệp đề thực hành.");
+                    throw new InvalidOperationException("Không thể xác minh định dạng hoặc quyền riêng tư của tệp thực hành.");
                 return created.Id;
             }
             catch

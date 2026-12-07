@@ -383,6 +383,10 @@
     <Compile Include="Migrations\202612071745000_AddPracticeInstructionFile.Designer.cs">
       <DependentUpon>202612071745000_AddPracticeInstructionFile.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202612071746000_AddUploadedStarterTemplates.cs" />
+    <Compile Include="Migrations\202612071746000_AddUploadedStarterTemplates.Designer.cs">
+      <DependentUpon>202612071746000_AddUploadedStarterTemplates.cs</DependentUpon>
+    </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -443,6 +447,7 @@
     <Compile Include="Services\Practices\PracticeOriginalPreview.cs" />
     <Compile Include="Services\Practices\PracticeWorkspaceService.cs" />
     <Compile Include="Services\Practices\PracticeInstructionFiles.cs" />
+    <Compile Include="Services\Practices\PracticeTemplateFiles.cs" />
     <Compile Include="Services\Questions\IQuestionStrategy.cs" />
     <Compile Include="Services\Questions\QuestionStrategyBase.cs" />
     <Compile Include="Services\Questions\QuestionStrategyFactory.cs" />
@@ -813,6 +818,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612071745000_AddPracticeInstructionFile.resx">
       <DependentUpon>202612071745000_AddPracticeInstructionFile.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612071746000_AddUploadedStarterTemplates.resx">
+      <DependentUpon>202612071746000_AddUploadedStarterTemplates.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

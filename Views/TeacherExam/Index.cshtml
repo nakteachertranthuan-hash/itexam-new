@@ -719,7 +719,7 @@
         // =====================================================================
         // 1. TRÌNH THIẾT KẾ PHƯƠNG ÁN ĐA HÌNH (HỖ TRỢ CẢ TẠO MỚI VÀ NẠP DỮ LIỆU SỬA)
         // =====================================================================
-        function renderDynamicBuilder(qType, prefillOptions, prefillAnswerKey) {
+        function renderDynamicBuilder(qType, prefillOptions, prefillAnswerKey, templateFileName) {
             const $box = $('#dynamic-options-builder');
             $box.empty();
 
@@ -730,13 +730,24 @@
                 $app.val(String(opts.appType || 1));
                 const $template = $('<input type="text" id="practice-template-id" class="form-control form-control-sm" placeholder="Mã tệp mẫu Google Drive (không bắt buộc)" />')
                     .val(opts.templateFileId || '');
+                const $upload = $('<input type="file" id="practice-template-file" class="form-control form-control-sm" aria-describedby="practice-template-help" />');
+                const $uploadLabel = $('<label for="practice-template-file" class="form-label small fw-bold mt-2">Hoặc tải tệp mẫu</label>');
+                const $help = $('<div id="practice-template-help" class="form-text"></div>');
                 const $rubric = $('<textarea id="practice-rubric" rows="3" maxlength="4000" class="form-control form-control-sm" placeholder="Tiêu chí chấm cho giáo viên (học sinh không thấy)"></textarea>')
                     .val((prefillAnswerKey && prefillAnswerKey.rubric) || '');
-                function syncTemplate() { $template.prop('disabled', $app.val() === '4'); }
+                function syncTemplate() {
+                    const extension = { 1: '.docx', 2: '.xlsx', 3: '.pptx' }[$app.val()];
+                    $template.prop('disabled', !extension);
+                    $upload.val('').prop('disabled', !extension).attr('accept', extension || '').toggleClass('d-none', !extension);
+                    $uploadLabel.toggleClass('d-none', !extension);
+                    $help.toggleClass('d-none', !extension).text('Chọn tệp ' + extension + ' (tối đa 20 MB). Tệp tải lên sẽ thay mã Drive ở trên.');
+                }
                 $app.on('change', syncTemplate);
                 syncTemplate();
                 $box.append($('<label class="form-label small fw-bold">Ứng dụng thực hành</label>'), $app,
-                    $('<label class="form-label small fw-bold mt-2">Tệp mẫu</label>'), $template,
+                    $('<label for="practice-template-id" class="form-label small fw-bold mt-2">Mã tệp mẫu Google Drive</label>'), $template,
+                    templateFileName ? $('<div class="form-text"></div>').text('Tệp mẫu hiện tại: ' + templateFileName) : null,
+                    $uploadLabel, $upload, $help,
                     $('<label class="form-label small fw-bold mt-2">Tiêu chí chấm</label>'), $rubric,
                     $('<div class="small text-muted mt-2"></div>').text('Câu thực hành do giáo viên chấm tay. Đề có câu thực hành phải gồm đúng 7 điểm câu tự chấm và 3 điểm thực hành.'));
                 return;
@@ -1412,7 +1423,7 @@
         }
 
         function applyQuestionDataToEditor(q) {
-            $('#q-id').val(q.Id);
+            $('#q-id').val(q.Id).data('template-revision', q.TemplateRevision);
             $('#q-subject-id').val(q.SubjectId).prop('disabled', true);
             $('#q-school-field').addClass('d-none');
             $('#q-grade').val(q.Grade);
@@ -1424,7 +1435,7 @@
 
             const optionsObj = parseJsonSafe(q.OptionsJson);
             const keyObj = parseJsonSafe(q.AnswerKeyJson);
-            renderDynamicBuilder(q.QuestionType, optionsObj, keyObj);
+            renderDynamicBuilder(q.QuestionType, optionsObj, keyObj, q.TemplateFileName);
 
             // Chuyển giao diện khung biên soạn sang trạng thái Chỉnh sửa
             $('#question-editor-card').addClass('editor-card-editing');
@@ -1455,7 +1466,7 @@
         }
 
         function resetQuestionEditorToCreateMode() {
-            $('#q-id').val('');
+            $('#q-id').val('').removeData('template-revision');
             $('#q-subject-id').prop('selectedIndex', 0).prop('disabled', false);
             $('#q-school-id').val('');
             $('#q-school-field').removeClass('d-none');
@@ -1914,26 +1925,39 @@
                 return;
             }
             const qType = parseInt($('#q-type-selector').val(), 10);
+            const upload = document.getElementById('practice-template-file');
+            const template = upload && !upload.disabled ? upload.files[0] : null;
+            if (template && template.size > 20 * 1024 * 1024) {
+                Swal.fire({ icon: 'warning', text: 'Tệp mẫu không được vượt quá 20 MB.' });
+                return;
+            }
             const contentHtml = EditorHelper.getContent('#q-content-html');//$('#q-content-html').val();
             const payloads = buildQuestionPayloads(qType);
+            const fields = {
+                __RequestVerificationToken: getAntiForgeryToken(),
+                Id: editingId || '',
+                TemplateRevision: editingId ? $('#q-id').data('template-revision') : '',
+                SchoolId: editingId ? '' : $school.val(),
+                SubjectId: $('#q-subject-id').val(),
+                Grade: $('#q-grade').val(),
+                QuestionType: qType,
+                Difficulty: $('#q-difficulty').val(),
+                ScoringRule: $('#q-scoring-rule').val(),
+                ContentHtml: contentHtml,
+                OptionsJson: payloads.optionsJson,
+                AnswerKeyJson: payloads.answerKeyJson,
+                ExplanationHtml: EditorHelper.getContent('#q-explanation-html')
+            };
+            const data = new FormData();
+            Object.keys(fields).forEach(function (key) { data.append(key, fields[key] == null ? '' : fields[key]); });
+            if (template) data.append('templateFile', template);
 
             $.ajax({
                 url: '@Url.Action("SaveQuestion", "TeacherExam")',
                 type: 'POST',
-                data: {
-                    __RequestVerificationToken: getAntiForgeryToken(),
-                    Id: editingId ? parseInt(editingId, 10) : null,
-                    SchoolId: editingId ? null : $school.val(),
-                    SubjectId: $('#q-subject-id').val(),
-                    Grade: $('#q-grade').val(),
-                    QuestionType: qType,
-                    Difficulty: $('#q-difficulty').val(),
-                    ScoringRule: $('#q-scoring-rule').val(),
-                    ContentHtml: contentHtml,
-                    OptionsJson: payloads.optionsJson,
-                    AnswerKeyJson: payloads.answerKeyJson,
-                    ExplanationHtml: EditorHelper.getContent('#q-explanation-html')
-                },
+                data: data,
+                processData: false,
+                contentType: false,
                 success: function (res) {
                     if (res && res.IsSuccess) {
                         Swal.fire({
@@ -1962,6 +1986,16 @@
                             confirmButtonText: 'Đóng'
                         });
                     }
+                },
+                error: function (xhr) {
+                    const uploadRejected = xhr.status === 413 || (xhr.status === 404 && template);
+                    Swal.fire({
+                        icon: 'error',
+                        text: uploadRejected
+                            ? 'Máy chủ từ chối yêu cầu tải tệp. Vui lòng chọn tệp mẫu không quá 20 MB rồi thử lại.'
+                            : ((xhr.responseJSON && xhr.responseJSON.Message) || 'Không thể lưu câu hỏi. Vui lòng thử lại.'),
+                        confirmButtonText: 'Đóng'
+                    });
                 }
             });
         });

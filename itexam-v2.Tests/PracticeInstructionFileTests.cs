@@ -37,6 +37,53 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void StarterTemplateRejectsPdfWrongApplicationSpoofedContentAndOversize()
+        {
+            var pdf = new MemoryStream(Encoding.ASCII.GetBytes("%PDF-1.7\n%%EOF"));
+            Assert.That(Assert.Throws<InvalidDataException>(() => PracticeTemplateFiles.Read(WorkspaceAppType.GoogleDocs, "De.pdf", pdf)).Message,
+                Does.Contain("Không hỗ trợ PDF"));
+            Assert.That(Assert.Throws<InvalidDataException>(() => PracticeTemplateFiles.Read(WorkspaceAppType.GoogleSlides, "De.docx", pdf)).Message,
+                Does.Contain(".pptx"));
+            Assert.Throws<InvalidDataException>(() => PracticeTemplateFiles.Read(WorkspaceAppType.GoogleDocs, "De.docx", pdf));
+            Assert.Throws<InvalidDataException>(() => PracticeTemplateFiles.Read(WorkspaceAppType.DrawIO, "De.docx", pdf));
+            Assert.That(Assert.Throws<InvalidDataException>(() => PracticeTemplateFiles.Read(WorkspaceAppType.GoogleDocs, "De.docx",
+                new MemoryStream(new byte[PracticeInstructionUpload.MaxBytes + 1]))).Message, Is.EqualTo(PracticeTemplateFiles.TooLarge));
+        }
+
+        [Test]
+        public async Task TemplateCleanupDoesNotTouchManualDriveIds()
+        {
+            var deleted = new List<string>();
+            Func<string, Task> delete = id => { deleted.Add(id); return Task.CompletedTask; };
+            await PracticeInstructionFileChanges.DeleteAsync(PracticeTemplateFiles.OwnedId("manual-id", null), delete);
+            await PracticeInstructionFileChanges.DeleteAsync(PracticeTemplateFiles.OwnedId("uploaded-id", "Mau.docx"), delete);
+            Assert.That(deleted, Is.EqualTo(new[] { "uploaded-id" }));
+        }
+
+        [Test]
+        public void StarterCleanupFindsReferencesFromOtherTopicsQuestionsAndActiveAttempts()
+        {
+            const string id = "shared-starter-id";
+            const string options = "{\"appType\":1,\"templateFileId\":\"shared-starter-id\"}";
+            const string escapedOptions = "{\"appType\":1,\"templateFileId\":\"\\u0073hared-starter-id\"}";
+            const string unrelated = "{\"appType\":1,\"templateFileId\":\"another-id\",\"note\":\"shared-starter-id\"}";
+            var questions = new[] { new Question { Id = 22, QuestionType = QuestionType.CloudPractice, OptionsJson = options },
+                new Question { Id = 23, QuestionType = QuestionType.CloudPractice, OptionsJson = unrelated } };
+            var answers = new[]
+            {
+                new ExamAttemptAnswer { QuestionId = 33, QuestionTypeAtStart = QuestionType.CloudPractice,
+                    OptionsJsonAtStart = escapedOptions, Attempt = new ExamAttempt { Status = ExamAttemptStatus.Doing } },
+                new ExamAttemptAnswer { QuestionId = 44, QuestionTypeAtStart = QuestionType.CloudPractice,
+                    OptionsJsonAtStart = options, Attempt = new ExamAttempt { Status = ExamAttemptStatus.Submitted } }
+            };
+            var topics = new[] { new PracticeTopic { Id = 55, TemplateFileId = id } };
+
+            Assert.That(PracticeTemplateFiles.TopicsReferencing(topics.AsQueryable(), id).Single().Id, Is.EqualTo(55));
+            Assert.That(PracticeTemplateFiles.QuestionReferenceCandidates(questions.AsQueryable(), answers.AsQueryable(), id)
+                .Where(json => PracticeTemplateFiles.OptionsReference(json, id)), Is.EquivalentTo(new[] { options, escapedOptions }));
+        }
+
+        [Test]
         public void PdfIsNotConvertedAndEmptyOversizedOrMislabeledFilesAreRejected()
         {
             byte[] data = Encoding.ASCII.GetBytes("%PDF-1.7\n%%EOF");
@@ -113,7 +160,7 @@ namespace itexam_v2.Tests
             Assert.That(steps, Is.EqualTo(new[] { "upload", "save new", failSave ? "delete new" : "delete old" }));
         }
 
-        private static MemoryStream OfficePackage(string part, string type)
+        internal static MemoryStream OfficePackage(string part, string type)
         {
             var stream = new MemoryStream();
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, true))

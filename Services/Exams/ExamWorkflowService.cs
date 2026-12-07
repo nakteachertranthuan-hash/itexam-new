@@ -232,10 +232,20 @@ namespace itexam_v2.Services.Exams
             if (orderedExamQuestions.Count == 0)
                 return model_Result<ExamPaperViewModel>.Fail("Không còn câu hỏi khả dụng theo ma trận của đề kiểm tra.");
 
-            using (var transaction = _db.Database.BeginTransaction())
+            var practiceQuestionIds = orderedExamQuestions.Where(eq => ExamPracticeRules.IsPractice(eq.Question.QuestionType))
+                .Select(eq => eq.QuestionId).ToList();
+            var isolationLevel = practiceQuestionIds.Count > 0 ? IsolationLevel.RepeatableRead : IsolationLevel.ReadCommitted;
+            using (var transaction = _db.Database.BeginTransaction(isolationLevel))
             {
                 try
                 {
+                    if (practiceQuestionIds.Count > 0)
+                    {
+                        var latestQuestions = await _db.Questions.AsNoTracking().Where(q => practiceQuestionIds.Contains(q.Id))
+                            .ToDictionaryAsync(q => q.Id);
+                        RefreshPracticeQuestionSnapshots(orderedExamQuestions, latestQuestions);
+                    }
+
                     int lastAttemptNumber = await attempts.MaxAsync(a => (int?)a.AttemptNumber) ?? 0;
                     var newAttempt = new ExamAttempt
                     {
@@ -1408,6 +1418,16 @@ ELSE
                 ExplanationHtmlAtStart = question.ExplanationHtml,
                 UpdatedAt = now
             };
+        }
+
+        internal static void RefreshPracticeQuestionSnapshots(IEnumerable<ExamQuestion> selectedQuestions,
+            IReadOnlyDictionary<int, Question> latestQuestions)
+        {
+            foreach (var selected in selectedQuestions)
+            {
+                if (latestQuestions.TryGetValue(selected.QuestionId, out var latest))
+                    selected.Question = latest;
+            }
         }
 
         internal static bool HasPinnedQuestion(ExamAttemptAnswer answer)

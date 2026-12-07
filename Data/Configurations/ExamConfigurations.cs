@@ -24,6 +24,7 @@ namespace itexam_v2.Data.Configurations
 
             Property(x => x.ContentHtml).IsRequired().IsMaxLength();
             Property(x => x.OptionsJson).IsRequired().IsMaxLength();
+            Property(x => x.UploadedTemplateName).HasMaxLength(200);
             Property(x => x.AnswerKeyJson).IsRequired().IsMaxLength();
             Property(x => x.ExplanationHtml).IsMaxLength();
 
