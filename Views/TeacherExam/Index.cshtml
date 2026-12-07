@@ -1999,6 +1999,11 @@
             const invalidInput = $('#selected-questions-container .exam-question-score').toArray()
                 .find(function (input) { return validateExamScoreInput(input) === null; });
             if (invalidInput) {
+                if ($(invalidInput).closest('.selected-exam-question-row').hasClass('d-none')) {
+                    $('#selected-question-type-filter, #selected-question-content-filter').val('');
+                    filterSelectedQuestionRows();
+                }
+                invalidInput.focus();
                 invalidInput.reportValidity();
                 return;
             }
