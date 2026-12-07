@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Teacher practice roster filter regression check</title>
+<link rel="stylesheet" href="../Content/requiredCSS/bootstrap.css">
+<h1>Teacher practice roster filter regression check</h1>
+<pre id="results">Running…</pre>
+<div id="fixture"></div>
+<script src="../Scripts/requiredJS/jquery-3.7.1.min.js"></script>
+<script>
+(async function ($) {
+    const results = document.getElementById('results');
+    function assert(condition, message) { if (!condition) throw new Error(message); }
+
+    try {
+        const response = await fetch('../Views/TeacherDashboard/Index.cshtml');
+        assert(response.ok, 'Dashboard view loaded');
+        const source = await response.text();
+        const view = new DOMParser().parseFromString(source, 'text/html');
+        const fixture = document.getElementById('fixture');
+        ['practice-filter-status', 'practice-filter-search', 'practice-roster-summary', 'practice-list-container']
+            .forEach(id => fixture.append(view.getElementById(id)));
+        fixture.insertAdjacentHTML('afterbegin', '<select id="practice-filter-class"><option value="1">Class</option></select>' +
+            '<select id="practice-filter-topic"><option value="1">Topic</option></select><button id="btn-reload-practices">Reload</button>');
+
+        const start = source.indexOf("        $('#practice-filter-class').on('change'");
+        const end = source.indexOf('        function createGradeButton()', start);
+        assert(start >= 0 && end > start, 'Practice roster script found');
+        const roster = [
+            { StudentName: 'An', Username: 'an', StatusCode: 'NotStarted' },
+            { StudentName: 'Bình', Username: 'binh', StatusCode: 'Open' },
+            { StudentName: 'Lan', Username: 'lan', StatusCode: 'Locked' },
+            { StudentName: 'Mai', Username: 'mai', StatusCode: 'Submitted' },
+            { StudentName: 'Minh', Username: 'minh', StatusCode: 'Reviewed' },
+            { StudentName: 'Vy', Username: 'vy', StatusCode: 'NotStarted' }
+        ];
+        $.getJSON = function () {
+            return $.Deferred().resolve({ IsSuccess: true, Data: roster, OpenPracticeCount: 1 }).promise();
+        };
+        new Function('$', `
+            let currentPracticeRosterData = [], lastPracticeUpdatedTime = '', practiceRequestVersion = 0;
+            let openPracticeCount = null, practiceLockPending = false;
+            ${source.slice(start, end)}
+        `)($);
+
+        const $status = $('#practice-filter-status');
+        const $search = $('#practice-filter-search');
+        const badge = code => document.querySelector(`#practice-roster-summary button[data-status="${code}"]`);
+        const rowNames = () => $('#practice-list-container tbody td:nth-child(2) .fw-semibold').map(function () {
+            return this.textContent;
+        }).get().join(',');
+        function assertStatus(code, expectedNames) {
+            assert($status.val() === code, `Dropdown selects ${code}`);
+            const pressed = document.querySelectorAll('#practice-roster-summary [aria-pressed="true"]');
+            assert(pressed.length === 1 && pressed[0] === badge(code), `Only ${code} is pressed`);
+            assert(badge(code).classList.contains('text-decoration-underline'), `${code} is visibly active`);
+            assert(rowNames() === expectedNames, `${code} filters to ${expectedNames}`);
+        }
+
+        $('#practice-filter-topic').trigger('change');
+        assertStatus('all', 'An,Bình,Lan,Mai,Minh,Vy');
+        for (const [code, names] of [['Open', 'Bình'], ['Locked', 'Lan'], ['Submitted', 'Mai'], ['Reviewed', 'Minh'], ['NotStarted', 'An,Vy'], ['Graded', '']]) {
+            const button = badge(code);
+            assert(button.type === 'button' && button.tabIndex === 0, `${code} is a keyboard-focusable button`);
+            assert(getComputedStyle(button).cursor === 'pointer', `${code} shows a pointer cursor`);
+            button.focus();
+            button.click();
+            assertStatus(code, names);
+            assert(document.activeElement === button, 'Filtering preserves keyboard focus');
+        }
+        assert($('#practice-list-container').text().includes('Không có học sinh nào phù hợp'), 'Zero-count badge shows the existing empty-filter result');
+        $status.val('Open').trigger('change');
+        assertStatus('Open', 'Bình');
+        $('#btn-reload-practices').trigger('click');
+        assertStatus('Open', 'Bình');
+        $search.val('vy').trigger('input');
+        badge('NotStarted').click();
+        assertStatus('NotStarted', 'Vy');
+        assert(badge('NotStarted').textContent === 'Chưa bắt đầu: 2', 'Search does not change full-roster counts');
+        badge('all').click();
+        assertStatus('all', 'Vy');
+        $('#practice-filter-topic').trigger('change');
+        assertStatus('all', 'An,Bình,Lan,Mai,Minh,Vy');
+        results.textContent = 'PASS: Practice badges and dropdown stay in sync, keep focus, and combine with search.';
+    } catch (error) {
+        results.textContent = 'FAIL: ' + error.message;
+    }
+})(jQuery);
+</script>

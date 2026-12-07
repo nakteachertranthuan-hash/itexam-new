@@ -1117,6 +1117,10 @@
             renderClassPracticeRosterTable(currentPracticeRosterData);
         });
 
+        $('#practice-roster-summary').on('click', 'button[data-status]', function () {
+            $('#practice-filter-status').val(this.dataset.status).trigger('change');
+        });
+
         $('#btn-reload-practices').on('click', function () {
             const classId = $('#practice-filter-class').val();
             const topicId = $('#practice-filter-topic').val();
@@ -1182,6 +1186,7 @@
                 currentPracticeRosterData = res.Data;
                 openPracticeCount = res.OpenPracticeCount;
                 lastPracticeUpdatedTime = new Date().toTimeString().split(' ')[0];
+                renderClassPracticeRosterSummary(currentPracticeRosterData);
                 renderClassPracticeRosterTable(currentPracticeRosterData);
             })
             .fail(function () {
@@ -1200,6 +1205,30 @@
             });
         }
 
+        function renderClassPracticeRosterSummary(fullRoster) {
+            const $summary = $('#practice-roster-summary').empty();
+            if (fullRoster.length === 0) return;
+
+            const countStatus = function (code) { return fullRoster.filter(function (x) { return x.StatusCode === code; }).length; };
+            function addBadge(code, label, count, color) {
+                $summary.append($('<button type="button" class="badge border-0 me-1 mb-1 focus-ring" aria-controls="practice-list-container"></button>')
+                    .addClass(color)
+                    .attr('data-status', code)
+                    .text(label + ': ' + count));
+            }
+
+            addBadge('all', 'Tổng', fullRoster.length, 'bg-light text-dark');
+            addBadge('NotStarted', 'Chưa bắt đầu', countStatus('NotStarted'), 'bg-secondary');
+            addBadge('Open', 'Mở quyền sửa', countStatus('Open'), 'bg-warning text-dark');
+            addBadge('Locked', 'Tạm khóa', countStatus('Locked'), 'bg-dark');
+            addBadge('Submitted', 'Đã nộp', countStatus('Submitted'), 'bg-success');
+            addBadge('Reviewed', 'Đã xem', countStatus('Reviewed'), 'bg-info text-dark');
+            addBadge('Graded', 'Đã chấm', countStatus('Graded'), 'bg-primary');
+            if (lastPracticeUpdatedTime) {
+                $summary.append($('<span class="text-muted small"></span>').text('• Cập nhật lúc: ' + lastPracticeUpdatedTime));
+            }
+        }
+
         function renderClassPracticeRosterTable(fullRoster) {
             const $container = $('#practice-list-container').empty();
             $('#open-class-practices-count').text(openPracticeCount === null ? '–' : openPracticeCount);
@@ -1207,27 +1236,18 @@
                 .prop('disabled', practiceLockPending || openPracticeCount === null || openPracticeCount === 0)
                 .attr('title', openPracticeCount === null ? 'Không thể thu bài đối với lớp hoặc chủ đề này.' : 'Thu bài và khóa quyền sửa các tệp đang mở của lớp đang chọn');
 
+            const selectedStatusFilter = $('#practice-filter-status').val() || 'all';
+            $('#practice-roster-summary button[data-status]').each(function () {
+                const selected = this.dataset.status === selectedStatusFilter;
+                $(this).attr('aria-pressed', String(selected)).toggleClass('text-decoration-underline', selected);
+            });
+
             if (!fullRoster || fullRoster.length === 0) {
                 $('#practice-roster-summary').text('Lớp này hiện chưa có học sinh nào.');
                 $container.append('<div class="text-center py-4 text-muted">Lớp học này chưa có tài khoản học sinh nào.</div>');
                 return;
             }
 
-            const totalStudents = fullRoster.length;
-            const countStatus = function (code) { return fullRoster.filter(function (x) { return x.StatusCode === code; }).length; };
-
-            $('#practice-roster-summary').html(
-                '<span class="me-2">Tổng: ' + totalStudents + '</span>' +
-                '<span class="badge bg-secondary me-1">Chưa bắt đầu: ' + countStatus('NotStarted') + '</span>' +
-                '<span class="badge bg-warning text-dark me-1">Mở quyền sửa: ' + countStatus('Open') + '</span>' +
-                '<span class="badge bg-dark me-1">Tạm khóa: ' + countStatus('Locked') + '</span>' +
-                '<span class="badge bg-success me-1">Đã nộp: ' + countStatus('Submitted') + '</span>' +
-                '<span class="badge bg-info text-dark me-1">Đã xem: ' + countStatus('Reviewed') + '</span>' +
-                '<span class="badge bg-primary me-2">Đã chấm: ' + countStatus('Graded') + '</span>' +
-                (lastPracticeUpdatedTime ? '<span class="text-muted small">• Cập nhật lúc: ' + lastPracticeUpdatedTime + '</span>' : '')
-            );
-
-            const selectedStatusFilter = $('#practice-filter-status').val() || 'all';
             const search = ($('#practice-filter-search').val() || '').trim().toLocaleLowerCase();
             const filteredRoster = fullRoster.filter(function (item) {
                 return (selectedStatusFilter === 'all' || item.StatusCode === selectedStatusFilter) &&
