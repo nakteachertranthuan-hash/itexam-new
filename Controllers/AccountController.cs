@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Web;
 using System.Web.Mvc;
+using System.Web.Security;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
@@ -52,10 +53,14 @@ namespace itexam_v2.Controllers
         [AllowAnonymous]
         public async Task<ActionResult> Login(string returnUrl)
         {
-            if (_sessionHelper.GetCurrentSession() != null &&
-                (await new AuthVerificationService(_db, _sessionHelper).VerifyActiveSessionAsync(requireCompletedProfile: false)).IsSuccess)
+            if (_sessionHelper.GetCurrentSession() != null)
             {
-                return RedirectToDefaultDashboard();
+                if ((await new AuthVerificationService(_db, _sessionHelper).VerifyActiveSessionAsync(requireCompletedProfile: false)).IsSuccess)
+                    return RedirectToDefaultDashboard();
+            }
+            else if (User?.Identity is FormsIdentity)
+            {
+                _sessionHelper.ClearSession();
             }
 
             await PopulateSchoolsForViewAsync();

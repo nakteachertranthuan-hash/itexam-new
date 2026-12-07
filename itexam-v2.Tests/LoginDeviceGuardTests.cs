@@ -1,7 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Security.Principal;
+using System.Threading;
 using System.Threading.Tasks;
+using System.Web;
 using System.Web.Security;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -396,6 +400,34 @@ namespace itexam_v2.Tests
             Assert.That(SessionHelper.NeedsAuthCookieRenewal(expired, "student", now, IdleTimeout), Is.True);
             Assert.That(SessionHelper.NeedsAuthCookieRenewal(null, "student", now, IdleTimeout), Is.True);
             Assert.That(SessionHelper.NeedsAuthCookieRenewal(healthy, "other-student", now, IdleTimeout), Is.True);
+        }
+
+        [Test]
+        public void SigningOutResetsBothPrincipalsForTokensRenderedInTheSameRequest()
+        {
+            var threadPrincipal = Thread.CurrentPrincipal;
+            using (var writer = new StringWriter())
+            {
+                var context = new HttpContext(new HttpRequest("", "http://localhost/Account/Login", ""), new HttpResponse(writer));
+                var now = DateTime.Now;
+                var ticket = new FormsAuthenticationTicket(1, "student", now, now.AddMinutes(30), false, "");
+                var signedIn = new GenericPrincipal(new FormsIdentity(ticket), new[] { "Student" });
+                context.User = signedIn;
+                Thread.CurrentPrincipal = signedIn;
+                try
+                {
+                    SessionHelper.ResetRequestPrincipal(context);
+
+                    Assert.That(context.User.Identity.IsAuthenticated, Is.False);
+                    Assert.That(context.User.Identity.Name, Is.Empty);
+                    Assert.That(context.User.IsInRole("Student"), Is.False);
+                    Assert.That(Thread.CurrentPrincipal, Is.SameAs(context.User));
+                }
+                finally
+                {
+                    Thread.CurrentPrincipal = threadPrincipal;
+                }
+            }
         }
 
         [Test]

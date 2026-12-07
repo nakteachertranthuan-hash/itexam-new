@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Threading;
 using System.Web;
 using System.Web.Security;
 using itexam_v2.Common.Models;
@@ -106,6 +108,14 @@ namespace itexam_v2.Helpers.Session
             }
             // 2. Thu hồi Cookie trên trình duyệt
             FormsAuthentication.SignOut();
+            ResetRequestPrincipal(context);
+        }
+
+        internal static void ResetRequestPrincipal(HttpContext context)
+        {
+            var anonymous = new GenericPrincipal(new GenericIdentity(string.Empty), Array.Empty<string>());
+            context.User = anonymous;
+            Thread.CurrentPrincipal = anonymous;
         }
     }
 }
