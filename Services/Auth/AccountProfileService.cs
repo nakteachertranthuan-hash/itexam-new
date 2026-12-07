@@ -53,6 +53,17 @@ namespace itexam_v2.Services.Auth
                    user.Id == session.UserId;
         }
 
+        public static bool CanChangeOwnPassword(AppUser user, UserSessionModel session, UserRole role)
+        {
+            return (IsProfileRole(role) || role == UserRole.Admin) &&
+                   user != null &&
+                   session != null &&
+                   user.IsActive &&
+                   user.Role == role &&
+                   session.Role == role &&
+                   user.Id == session.UserId;
+        }
+
         internal static IQueryable<TeacherClassAssignment> ActiveTeacherAssignments(
             IQueryable<TeacherClassAssignment> assignments, int teacherId, int schoolId)
         {

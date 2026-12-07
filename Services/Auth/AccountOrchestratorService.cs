@@ -578,7 +578,7 @@ namespace itexam_v2.Services.Auth
             using (var transaction = _db.Database.BeginTransaction())
             {
                 var user = await _deviceGuard.LockCurrentUserAsync(sessionCheck.Data);
-                if (!AccountProfileRules.CanOwnProfile(user, sessionCheck.Data, role))
+                if (!AccountProfileRules.CanChangeOwnPassword(user, sessionCheck.Data, role))
                 {
                     return model_Result<bool>.Fail("Phiên đăng nhập không còn hiệu lực.");
                 }

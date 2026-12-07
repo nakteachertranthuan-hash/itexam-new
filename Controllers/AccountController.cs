@@ -535,6 +535,11 @@ namespace itexam_v2.Controllers
         [ValidateAntiForgeryToken]
         public Task<JsonResult> ChangeTeacherPassword(ChangePasswordViewModel model) => ChangePasswordAsync(model, UserRole.Teacher);
 
+        [HttpPost]
+        [CustomAuth(UserRole.Admin, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public Task<JsonResult> ChangeAdminPassword(ChangePasswordViewModel model) => ChangePasswordAsync(model, UserRole.Admin);
+
         private async Task<JsonResult> ChangePasswordAsync(ChangePasswordViewModel model, UserRole role)
         {
             if (!ModelState.IsValid)
