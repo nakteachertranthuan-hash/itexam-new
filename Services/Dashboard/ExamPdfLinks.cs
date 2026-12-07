@@ -20,9 +20,11 @@ namespace itexam_v2.Services.Dashboard
 
         public static Dictionary<int, List<ExamPdfLinkItem>> Build(
             IEnumerable<(int AttemptId, int AnswerId, int QuestionId)> answers,
-            IEnumerable<(int AttemptId, int QuestionId, bool Available, bool HasOriginalDrive, bool HasPdfSnapshot)> practiceArtifacts)
+            IEnumerable<(int AttemptId, int QuestionId, bool Available, bool HasOriginalDrive, bool HasPdfSnapshot)> practiceArtifacts,
+            bool allowOriginalDrive = true)
         {
             var pdfByAttempt = practiceArtifacts
+                .Where(a => allowOriginalDrive || !a.HasOriginalDrive || a.HasPdfSnapshot)
                 .GroupBy(a => a.AttemptId)
                 .ToDictionary(
                     g => g.Key,
@@ -30,7 +32,7 @@ namespace itexam_v2.Services.Dashboard
                         q => q.Key,
                         q => (
                             Available: q.Any(a => a.Available),
-                            HasOriginalDrive: q.Any(a => a.HasOriginalDrive),
+                            HasOriginalDrive: allowOriginalDrive && q.Any(a => a.HasOriginalDrive),
                             HasPdfSnapshot: q.Any(a => a.HasPdfSnapshot))));
 
             var result = new Dictionary<int, List<ExamPdfLinkItem>>();

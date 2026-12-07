@@ -801,7 +801,7 @@ namespace itexam_v2.Services.Dashboard
                 rosterResult.Add(row);
             }
 
-            await AttachPdfLinksAsync(rosterResult, currentUser);
+            await AttachPdfLinksAsync(rosterResult, currentUser, allowOriginalDrive: canManageAttempts);
             return model_Result<List<ClassExamStudentStatusItem>>.Success(rosterResult);
         }
 
@@ -842,7 +842,8 @@ namespace itexam_v2.Services.Dashboard
             return row;
         }
 
-        private async Task AttachPdfLinksAsync(List<ClassExamStudentStatusItem> roster, UserSessionModel currentUser)
+        private async Task AttachPdfLinksAsync(List<ClassExamStudentStatusItem> roster, UserSessionModel currentUser,
+            bool allowOriginalDrive)
         {
             var attemptIds = roster.Where(r => r.AttemptId.HasValue).Select(r => r.AttemptId.Value).ToList();
             bool systemAdmin = AccessScopeService.IsSystemAdmin(currentUser);
@@ -879,7 +880,8 @@ namespace itexam_v2.Services.Dashboard
 
             var links = ExamPdfLinks.Build(
                 answers.Select(a => (a.AttemptId, a.Id, a.QuestionId)),
-                pdfArtifacts.Select(f => (f.AttemptId, f.QuestionId, f.HasOriginalDrive || f.HasPdfSnapshot, f.HasOriginalDrive, f.HasPdfSnapshot)));
+                pdfArtifacts.Select(f => (f.AttemptId, f.QuestionId, f.HasOriginalDrive || f.HasPdfSnapshot, f.HasOriginalDrive, f.HasPdfSnapshot)),
+                allowOriginalDrive);
             foreach (var item in roster)
             {
                 if (item.AttemptId.HasValue && links.TryGetValue(item.AttemptId.Value, out var attemptLinks))
