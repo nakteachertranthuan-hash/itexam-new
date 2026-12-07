@@ -11,6 +11,7 @@ using itexam_v2.Services.Exams;
 using itexam_v2.Services.Practices;
 using System;
 using System.Data.Entity;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -390,7 +391,7 @@ namespace itexam_v2.Controllers
         [HttpPost]
         [ValidateAntiForgeryToken]
         [CustomAuth(UserRole.Teacher)]
-        public async Task<JsonResult> SaveTopic(PracticeTopicUpsertViewModel model)
+        public async Task<JsonResult> SaveTopic(PracticeTopicUpsertViewModel model, HttpPostedFileBase instructionFile)
         {
             if (!ModelState.IsValid)
             {
@@ -407,8 +408,35 @@ namespace itexam_v2.Controllers
             }
 
             var currentUser = _sessionHelper.GetCurrentSession();
-            var result = await _practiceService.SavePracticeTopicAsync(model, currentUser);
+            if (instructionFile != null && instructionFile.ContentLength > PracticeInstructionUpload.MaxBytes)
+                return Json(model_Result<int>.Fail("Tệp đề bài không được vượt quá 20 MB."));
+
+            var result = await _practiceService.SavePracticeTopicAsync(model, currentUser, instructionFile?.InputStream, instructionFile?.FileName);
             return Json(result);
+        }
+
+        [HttpGet]
+        [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
+        public async Task<ActionResult> InstructionFileContent(int id)
+        {
+            Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            Response.Cache.SetNoStore();
+            Response.AppendHeader("X-Content-Type-Options", "nosniff");
+            Response.AppendHeader("Content-Security-Policy", "frame-ancestors 'self'");
+            try
+            {
+                var pdf = await _practiceService.OpenInstructionPdfAsync(id, _sessionHelper.GetCurrentSession());
+                return pdf == null ? (ActionResult)HttpNotFound() : File(pdf, PracticeInstructionUpload.PdfMimeType);
+            }
+            catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                return HttpNotFound();
+            }
+            catch (Exception ex) when (PracticeWorkspaceService.IsInstructionStorageError(ex))
+            {
+                Trace.TraceWarning("Không mở được tệp đề thực hành ({0}).", ex.GetType().Name);
+                return new HttpStatusCodeResult(502);
+            }
         }
 
         [HttpPost]

@@ -63,6 +63,7 @@ namespace itexam_v2.Models.Lessons
         public int? PracticeTopicId { get; set; }
         public string PracticeTopicTitle { get; set; }
         public string PracticeInstructionsHtml { get; set; }
+        public bool HasPracticeInstructionFile { get; set; }
         public WorkspaceAppType? PracticeAppType { get; set; }
         public int? StudentPracticeId { get; set; }
         public bool StudentPracticeIsLocked { get; set; }

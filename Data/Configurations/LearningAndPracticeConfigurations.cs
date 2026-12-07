@@ -123,6 +123,8 @@ namespace itexam_v2.Data.Configurations
 
             Property(x => x.Title).IsRequired().HasMaxLength(300);
             Property(x => x.InstructionsHtml).IsMaxLength();
+            Property(x => x.InstructionFileId).HasMaxLength(128).IsUnicode(false);
+            Property(x => x.InstructionFileName).HasMaxLength(200);
             Property(x => x.TemplateFileId).HasMaxLength(128).IsUnicode(false);
 
             HasIndex(x => x.Grade);
