@@ -2270,7 +2270,7 @@
                             }).done(function (res) {
                                 if (res && res.IsSuccess) {
                                     if ($('#exam-id').val() === String(ex.Id)) {
-                                        $('#btn-cancel-edit-exam').trigger('click');
+                                        resetExamBuilder();
                                     }
                                     loadExamsManagerList();
                                     Swal.fire({ icon: 'success', text: res.Message });
@@ -2371,17 +2371,19 @@
             loadBankFromServer(1);
         });
 
-        $('#btn-cancel-edit-exam').on('click', function () {
+        function resetExamBuilder() {
             $('#exam-id').val('');
             $('#exam-subject-id').prop('selectedIndex', 0).prop('disabled', false);
+            $('#exam-grade').prop('selectedIndex', 0);
             editingExamSchoolId = null;
             $('#exam-school-id').val('');
             $('#exam-school-field').removeClass('d-none');
             $('#exam-title').val('');
             $('#exam-access-code').val('');
             $('#exam-description').val('');
+            $('#exam-duration, #exam-max-attempts').val(function () { return this.defaultValue; });
+            $('#exam-shuffle-q, #exam-shuffle-opt, #exam-published, #exam-use-matrix').prop('checked', function () { return this.defaultChecked; });
             Object.keys(pickedExamQuestions).forEach(function (k) { delete pickedExamQuestions[k]; });
-            $('#exam-use-matrix').prop('checked', false);
             $('#selected-question-type-filter, #selected-question-content-filter').val('');
             renderSelectedExamQuestions();
             savedExamBuilderState = getExamBuilderState();
@@ -2390,7 +2392,9 @@
             $('#exam-builder-title').text('Thông tin chung Đề kiểm tra');
             $('#btn-cancel-edit-exam').addClass('d-none');
             $('#btn-save-exam span:last').text('Tạo & Xuất bản Đề kiểm tra');
-        });
+        }
+
+        $('#btn-cancel-edit-exam').on('click', resetExamBuilder);
 
         $('#btn-filter-exams').on('click', loadExamsManagerList);
         $('#tab-exam-manager').on('shown.bs.tab', loadExamsManagerList);
