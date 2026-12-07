@@ -137,6 +137,11 @@ namespace itexam_v2.Services.Exams
                 _db.QuestionIssueReports.AsNoTracking(),
                 currentUser,
                 _accessScope);
+            if (currentUser.IsTeacher)
+            {
+                var attempts = ReviewableAttempts(currentUser);
+                scopedQuery = scopedQuery.Where(r => r.AttemptId.HasValue && attempts.Any(a => a.Id == r.AttemptId.Value));
+            }
 
             var statusCounts = await scopedQuery
                 .GroupBy(r => r.Status)
@@ -209,10 +214,8 @@ namespace itexam_v2.Services.Exams
                 return query.Where(r => false);
             }
 
-            int subjectId = accessScope.GetEffectiveTeacherSubjectId(currentUser);
-            return subjectId > 0
-                ? query.Where(r => r.Question != null && r.Question.SubjectId == subjectId)
-                : query.Where(r => false);
+            var subjectIds = accessScope.GetTeachingSubjectIds(currentUser);
+            return query.Where(r => r.Question != null && subjectIds.Contains(r.Question.SubjectId));
         }
 
         public async Task<model_Result<QuestionIssueReportItemViewModel>> UpdateReportStatusAsync(
@@ -253,7 +256,9 @@ namespace itexam_v2.Services.Exams
                 return model_Result<QuestionIssueReportItemViewModel>.Fail("Không tìm thấy báo lỗi câu hỏi.");
             }
 
-            if (!CanTeacherManageReport(currentUser, report.SchoolId, report.Question != null ? report.Question.SubjectId : 0, _accessScope))
+            if (!CanTeacherManageReport(currentUser, report.SchoolId, report.Question != null ? report.Question.SubjectId : 0, _accessScope) ||
+                (currentUser.IsTeacher && (!report.AttemptId.HasValue ||
+                    !await ReviewableAttempts(currentUser).AnyAsync(a => a.Id == report.AttemptId.Value))))
             {
                 return model_Result<QuestionIssueReportItemViewModel>.Fail("Bạn không có quyền xử lý báo lỗi thuộc trường hoặc môn học khác.");
             }
@@ -267,6 +272,14 @@ namespace itexam_v2.Services.Exams
             var pinnedAnswers = await LoadPinnedReportAnswersAsync(new[] { report });
             var item = MapReportItem(report, fallbackResolverName, PinnedAnswerFor(report, pinnedAnswers));
             return model_Result<QuestionIssueReportItemViewModel>.Success(item, "Đã cập nhật trạng thái xử lý báo lỗi.");
+        }
+
+        private IQueryable<ExamAttempt> ReviewableAttempts(UserSessionModel teacher)
+        {
+            var assignments = AccessScopeService.TeachingAssignments(_db.TeacherClassAssignments.AsNoTracking(),
+                teacher, _accessScope.GetEffectiveTeacherSubjectId(teacher), includeArchivedClasses: true);
+            return ExamWorkflowService.TeacherReviewableAttempts(_db.ExamAttempts.AsNoTracking(),
+                _db.StudentClassHistories, teacher.SchoolId.Value, assignments);
         }
 
         internal static bool CanTeacherManageReport(

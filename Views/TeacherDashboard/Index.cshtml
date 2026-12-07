@@ -154,7 +154,7 @@
                                                 schoolSuffix,
                                                 archivedTag);
 
-                                            <option value="@cls.Id" data-grade="@gradeNumber" data-school-year="@(cls.SchoolYear ?? string.Empty)">@optionText</option>
+                                            <option value="@cls.Id" data-grade="@gradeNumber" data-subject-ids="@string.Join(",", cls.SubjectIds)" data-school-year="@(cls.SchoolYear ?? string.Empty)">@optionText</option>
                                         }
                                     }
                                 </select>
@@ -170,7 +170,7 @@
                                     {
                                         foreach (var ex in Model.Exams)
                                         {
-                                            <option value="@ex.Id" data-grade="@((int)ex.Grade)">
+                                            <option value="@ex.Id" data-grade="@((int)ex.Grade)" data-subject-id="@ex.SubjectId">
                                                 [Khối @((int)ex.Grade)] @ex.Title
                                             </option>
                                         }
@@ -267,7 +267,7 @@
                                                 schoolSuffix,
                                                 archivedTag);
 
-                                            <option value="@cls.Id" data-grade="@gradeNumber" data-school-year="@(cls.SchoolYear ?? string.Empty)">@optionText</option>
+                                            <option value="@cls.Id" data-grade="@gradeNumber" data-subject-ids="@string.Join(",", cls.SubjectIds)" data-school-year="@(cls.SchoolYear ?? string.Empty)">@optionText</option>
                                         }
                                     }
                                 </select>
@@ -283,7 +283,7 @@
                                     {
                                         foreach (var tp in Model.PracticeTopics)
                                         {
-                                            <option value="@tp.Id" data-grade="@((int)tp.Grade)">
+                                            <option value="@tp.Id" data-grade="@((int)tp.Grade)" data-subject-id="@tp.SubjectId">
                                                 [Khối @((int)tp.Grade)] @tp.Title
                                             </option>
                                         }
@@ -465,6 +465,7 @@
                 allExamOptions.push({
                     id: $(this).val(),
                     grade: String($(this).data('grade')),
+                    subjectId: String($(this).data('subject-id')),
                     text: $(this).text().trim()
                 });
             }
@@ -476,6 +477,7 @@
                 allTopicOptions.push({
                     id: $(this).val(),
                     grade: String($(this).data('grade')),
+                    subjectId: String($(this).data('subject-id')),
                     text: $(this).text().trim()
                 });
             }
@@ -504,6 +506,7 @@
         $('#exam-filter-class').on('change', function () {
             const selectedClassId = $(this).val();
             const selectedGrade = String($(this).find(':selected').data('grade') || '');
+            const subjects = ($(this).find(':selected').attr('data-subject-ids') || '').split(',');
             const $examSelect = $('#exam-filter-exam');
 
             $examSelect.empty();
@@ -516,7 +519,7 @@
             }
 
             const matchingExams = allExamOptions.filter(function (ex) {
-                return ex.grade === selectedGrade;
+                return ex.grade === selectedGrade && subjects.includes(ex.subjectId);
             });
 
             $examSelect.prop('disabled', false);
@@ -1068,6 +1071,7 @@
         $('#practice-filter-class').on('change', function () {
             const selectedClassId = $(this).val();
             const selectedGrade = String($(this).find(':selected').data('grade') || '');
+            const subjects = ($(this).find(':selected').attr('data-subject-ids') || '').split(',');
             const $topicSelect = $('#practice-filter-topic');
 
             $topicSelect.empty();
@@ -1080,7 +1084,7 @@
             }
 
             const matchingTopics = allTopicOptions.filter(function (tp) {
-                return tp.grade === selectedGrade;
+                return tp.grade === selectedGrade && subjects.includes(tp.subjectId);
             });
 
             $topicSelect.prop('disabled', false);

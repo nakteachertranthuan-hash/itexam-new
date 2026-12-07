@@ -402,6 +402,7 @@ namespace itexam_v2.Services.Exams
             return query.Select(q => new QuestionBankListItemViewModel
             {
                 Id = q.Id,
+                SubjectId = q.SubjectId,
                 Grade = q.Grade,
                 QuestionType = q.QuestionType,
                 Summary = q.ContentHtml == null ? null : q.ContentHtml.Substring(0,
@@ -528,6 +529,10 @@ namespace itexam_v2.Services.Exams
                 if (!schoolId.HasValue || !await _db.Schools.AnyAsync(s => s.Id == schoolId && s.IsActive))
                     return model_Result<int>.Fail("Vui lòng chọn một trường đang hoạt động cho câu hỏi.");
 
+                int subjectId = model.SubjectId ?? _accessScope.GetEffectiveTeacherSubjectId(currentUser);
+                if (!_accessScope.CanModifyTeachingMaterial(currentUser, schoolId, subjectId))
+                    return model_Result<int>.Fail("Bạn không có quyền tạo câu hỏi cho môn học này.");
+
                 entity = new Question
                 {
                     Grade = model.Grade,
@@ -540,7 +545,7 @@ namespace itexam_v2.Services.Exams
                     ExplanationHtml = model.ExplanationHtml?.Trim(),
                     IsActive = true,
                     SchoolId = schoolId,
-                    SubjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser),
+                    SubjectId = subjectId,
                     CreatedByUserId = currentUser.UserId,
                     CreatedAt = DateTime.Now
                 };
@@ -631,6 +636,10 @@ namespace itexam_v2.Services.Exams
                 }
             }
 
+            int targetSubjectId = examEntity?.SubjectId ?? model.SubjectId ?? _accessScope.GetEffectiveTeacherSubjectId(currentUser);
+            if (!_accessScope.CanModifyTeachingMaterial(currentUser, targetSchoolId, targetSubjectId))
+                return model_Result<int>.Fail("Bạn không có quyền lưu đề kiểm tra cho môn học này.");
+
             var distinctPicked = model.SelectedQuestions
                 .GroupBy(x => x.QuestionId)
                 .Select(g => g.First())
@@ -650,11 +659,7 @@ namespace itexam_v2.Services.Exams
                 {
                     var validQuestionQuery = QuestionsForExamSchool(_db.Questions.AsNoTracking(), targetSchoolId)
                         .Where(q => newIds.Contains(q.Id) && q.IsActive);
-                    if (currentUser.IsTeacher)
-                    {
-                        int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
-                        validQuestionQuery = validQuestionQuery.Where(q => q.SubjectId == subjectId);
-                    }
+                    validQuestionQuery = validQuestionQuery.Where(q => q.SubjectId == targetSubjectId);
 
                     var validQuestions = await validQuestionQuery.Select(q => new { q.Id, q.QuestionType }).ToListAsync();
                     var invalidIds = newIds.Except(validQuestions.Select(q => q.Id)).ToList();
@@ -728,7 +733,7 @@ namespace itexam_v2.Services.Exams
                             ShuffleOptions = model.ShuffleOptions,
                             IsPublished = model.IsPublished,
                             SchoolId = targetSchoolId,
-                            SubjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser),
+                            SubjectId = targetSubjectId,
                             CreatedByUserId = currentUser.UserId,
                             CreatedAt = DateTime.Now
                         };
@@ -794,8 +799,8 @@ namespace itexam_v2.Services.Exams
             var questions = QuestionsInBankScope(_db.Questions, user);
             if (user != null && user.IsTeacher)
             {
-                int subjectId = _accessScope.GetEffectiveTeacherSubjectId(user);
-                return questions.Where(q => q.SubjectId == subjectId);
+                var subjectIds = _accessScope.GetTeachingSubjectIds(user);
+                return questions.Where(q => subjectIds.Contains(q.SubjectId));
             }
             return questions;
         }
@@ -810,8 +815,8 @@ namespace itexam_v2.Services.Exams
             var exams = AccessScopeService.ExamsInScope(_db.Exams, user);
             if (user != null && user.IsTeacher)
             {
-                int subjectId = _accessScope.GetEffectiveTeacherSubjectId(user);
-                exams = exams.Where(e => e.SubjectId == subjectId);
+                var subjectIds = _accessScope.GetTeachingSubjectIds(user);
+                exams = exams.Where(e => subjectIds.Contains(e.SubjectId));
             }
             return exams;
         }
@@ -921,6 +926,7 @@ namespace itexam_v2.Services.Exams
             {
                 Id = exam.Id,
                 SchoolId = exam.SchoolId,
+                SubjectId = exam.SubjectId,
                 Grade = exam.Grade,
                 Title = exam.Title,
                 Description = exam.Description,
@@ -1092,6 +1098,7 @@ namespace itexam_v2.Services.Exams
             return model_Result<QuestionUpsertViewModel>.Success(new QuestionUpsertViewModel
             {
                 Id = question.Id,
+                SubjectId = question.SubjectId,
                 Grade = question.Grade,
                 QuestionType = question.QuestionType,
                 Difficulty = question.Difficulty,

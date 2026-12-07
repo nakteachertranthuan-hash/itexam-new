@@ -649,30 +649,32 @@ ELSE
         /// <summary>
         /// Phạm vi lượt thi giáo viên/quản trị được xem và chấm (cùng quy tắc với trang kết quả). Null nếu không có quyền.
         /// </summary>
-        private async Task<IQueryable<ExamAttempt>> StaffReviewableAttemptsAsync(IQueryable<ExamAttempt> query, UserSessionModel currentUser)
+        private Task<IQueryable<ExamAttempt>> StaffReviewableAttemptsAsync(IQueryable<ExamAttempt> query, UserSessionModel currentUser)
         {
             if (AccessScopeService.IsSystemAdmin(currentUser))
-                return query;
+                return Task.FromResult(query);
             if (!currentUser.SchoolId.HasValue || (!currentUser.IsAdmin && !currentUser.IsTeacher))
-                return null;
+                return Task.FromResult<IQueryable<ExamAttempt>>(null);
             if (currentUser.IsTeacher)
             {
-                var classIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: true);
-                int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
-                return TeacherReviewableAttempts(query, _db.StudentClassHistories, currentUser.SchoolId.Value, subjectId, classIds);
+                var assignments = AccessScopeService.TeachingAssignments(_db.TeacherClassAssignments.AsNoTracking(),
+                    currentUser, _accessScope.GetEffectiveTeacherSubjectId(currentUser), includeArchivedClasses: true);
+                return Task.FromResult(TeacherReviewableAttempts(query, _db.StudentClassHistories,
+                    currentUser.SchoolId.Value, assignments));
             }
-            return AccessScopeService.ExamAttemptsInSchool(query, currentUser.SchoolId.Value)
-                .Where(a => a.Student.Role == UserRole.Student);
+            return Task.FromResult(AccessScopeService.ExamAttemptsInSchool(query, currentUser.SchoolId.Value)
+                .Where(a => a.Student.Role == UserRole.Student));
         }
 
         internal static IQueryable<ExamAttempt> TeacherReviewableAttempts(IQueryable<ExamAttempt> attempts,
-            IQueryable<StudentClassHistory> histories, int schoolId, int subjectId, List<int> classIds)
+            IQueryable<StudentClassHistory> histories, int schoolId, IQueryable<TeacherClassAssignment> assignments)
         {
             return AccessScopeService.ExamAttemptsInSchool(attempts, schoolId)
-                .Where(a => a.Student.Role == UserRole.Student && a.Exam.SubjectId == subjectId &&
-                    ((a.ClassId.HasValue && classIds.Contains(a.ClassId.Value)) ||
-                     (!a.ClassId.HasValue && a.Student.ClassId.HasValue && classIds.Contains(a.Student.ClassId.Value)) ||
-                     (!a.ClassId.HasValue && histories.Any(h => h.StudentId == a.StudentId && classIds.Contains(h.ClassId)))));
+                .Where(a => a.Student.Role == UserRole.Student && assignments.Any(x => x.SubjectId == a.Exam.SubjectId &&
+                    (a.ClassId.HasValue
+                        ? x.ClassId == a.ClassId.Value
+                        : x.ClassId == a.Student.ClassId ||
+                          histories.Any(h => h.StudentId == a.StudentId && h.ClassId == x.ClassId))));
         }
 
         public async Task<model_Result<ExamPracticeArtifactFile>> GetPracticeArtifactAsync(int attemptId, int questionId,

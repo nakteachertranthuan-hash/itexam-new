@@ -24,6 +24,11 @@
                     </div>
                     <div class="card-body">
                         <input type="hidden" id="lesson-id" value="" />
+                        <div class="mb-3">
+                            <label for="lesson-subject" class="form-label small fw-bold">Môn học</label>
+                            @Html.DropDownList("SubjectId", (IEnumerable<SelectListItem>)ViewBag.TeachingSubjects,
+                                new { id = "lesson-subject", @class = "form-select" })
+                        </div>
 
                         <div class="row g-2 mb-3">
                             <div class="col-md-4">
@@ -163,6 +168,7 @@
                                         <script type="application/json" id="raw-lesson-@item.Id">
                                         @Html.Raw(Newtonsoft.Json.JsonConvert.SerializeObject(new {
                                             item.Id,
+                                            item.SubjectId,
                                             Grade = (int)item.Grade,
                                             item.OrderIndex,
                                             item.Title,
@@ -411,6 +417,7 @@
             try {
                 const raw = JSON.parse($('#raw-lesson-' + id).text());
                 $('#lesson-id').val(raw.Id);
+                $('#lesson-subject').val(raw.SubjectId).prop('disabled', true);
                 $('#lesson-grade').val(raw.Grade);
                 filterPracticeTopicsByGrade();
                 $('#lesson-order').val(raw.OrderIndex);
@@ -436,6 +443,7 @@
 
         $('#btn-reset-lesson').on('click', function () {
             $('#lesson-id').val('');
+            $('#lesson-subject').prop('selectedIndex', 0).prop('disabled', false);
             $('#lesson-practice-topic').val('');
             $('#lesson-quiz-pass-score').val('6.5');
             $('#editor-form-title').text('Soạn Bài học & Lộ trình mới');
@@ -461,6 +469,7 @@
                     __RequestVerificationToken: getAntiForgeryToken(),
                     Id: $('#lesson-id').val() || null,
                     Grade: $('#lesson-grade').val(),
+                    SubjectId: $('#lesson-subject').val(),
                     OrderIndex: $('#lesson-order').val(),
                     Title: readEditorPlainText('lesson-title'),
                     Summary: readEditorPlainText('lesson-summary'),

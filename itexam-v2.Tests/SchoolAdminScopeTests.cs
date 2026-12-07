@@ -233,10 +233,31 @@ namespace itexam_v2.Tests
                 Student = new AppUser { SchoolId = OwnSchool }
             }).AsQueryable();
 
-            Assert.That(AccessScopeService.PracticeTopicsForStaff(topics.AsQueryable(), user, 7).Select(t => t.Id),
+            Assert.That(AccessScopeService.PracticeTopicsForStaff(topics.AsQueryable(), user, new[] { 7 }).Select(t => t.Id),
                 Is.EqualTo(expectedIds));
-            Assert.That(AccessScopeService.StudentPracticesForStaff(practices, user, 7).Select(p => p.Id),
+            Assert.That(AccessScopeService.StudentPracticesForStaff(practices, user, new[] { 7 }).Select(p => p.Id),
                 Is.EqualTo(expectedIds));
+        }
+
+        [Test]
+        public void ActiveSameSchoolAssignmentsGrantReadAndWriteAccessToSecondarySubjectMaterials()
+        {
+            var teacher = new UserSessionModel { UserId = 9, Role = UserRole.Teacher, SchoolId = OwnSchool, SubjectId = 7 };
+            var ownClass = new SchoolClass { SchoolId = OwnSchool };
+            var assignments = new[]
+            {
+                new TeacherClassAssignment { TeacherId = 9, SubjectId = 8, SchoolClass = ownClass },
+                new TeacherClassAssignment { TeacherId = 9, SubjectId = 9, SchoolClass = ownClass, IsActive = false },
+                new TeacherClassAssignment { TeacherId = 9, SubjectId = 10, SchoolClass = new SchoolClass { SchoolId = OtherSchool } },
+                new TeacherClassAssignment { TeacherId = 9, SubjectId = 11, SchoolClass = new SchoolClass { SchoolId = OwnSchool, IsActive = false } },
+                new TeacherClassAssignment { TeacherId = 10, SubjectId = 12, SchoolClass = ownClass }
+            }.AsQueryable();
+            var subjectIds = AccessScopeService.TeachingSubjectIds(assignments, teacher, 7).ToList();
+            Assert.That(subjectIds, Is.EquivalentTo(new[] { 7, 8 }));
+            Assert.That(AccessScopeService.CanAccessTeachingMaterial(teacher, OwnSchool, 8, () => subjectIds), Is.True);
+            Assert.That(AccessScopeService.CanModifyTeachingMaterial(teacher, OwnSchool, 8, () => subjectIds), Is.True);
+            Assert.That(AccessScopeService.CanAccessTeachingMaterial(teacher, OwnSchool, 9, () => subjectIds), Is.False);
+            Assert.That(AccessScopeService.CanModifyTeachingMaterial(teacher, OtherSchool, 8, () => subjectIds), Is.False);
         }
 
         [Test]

@@ -347,6 +347,12 @@ namespace itexam_v2.Controllers
         public async Task<ActionResult> Manage()
         {
             var currentUser = _sessionHelper.GetCurrentSession();
+            var scope = new AccessScopeService(_db);
+            var subjectIds = scope.GetTeachingSubjectIds(currentUser);
+            int primary = scope.GetEffectiveTeacherSubjectId(currentUser);
+            ViewBag.TeachingSubjects = await _db.Subjects.AsNoTracking().Where(s => subjectIds.Contains(s.Id))
+                .OrderByDescending(s => s.Id == primary).ThenBy(s => s.SubjectName)
+                .Select(s => new SelectListItem { Value = s.Id.ToString(), Text = s.SubjectName }).ToListAsync();
             if (currentUser.IsAdmin && !currentUser.SchoolId.HasValue)
             {
                 ViewBag.SchoolOptions = await _db.Schools.AsNoTracking()

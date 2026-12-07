@@ -32,13 +32,13 @@ namespace itexam_v2.Tests
                 _allowedSubjectId = allowedSubjectId;
             }
 
-            public Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser, bool includeInactive = false)
+            public Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser, bool includeInactive = false, int? subjectId = null)
                 => Task.FromResult(new List<int>());
 
-            public Task<bool> CanAccessClassAsync(UserSessionModel currentUser, int classId, bool includeInactive = false)
+            public Task<bool> CanAccessClassAsync(UserSessionModel currentUser, int classId, bool includeInactive = false, int? subjectId = null)
                 => Task.FromResult(false);
 
-            public Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId, bool includeInactive = false)
+            public Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId, bool includeInactive = false, int? subjectId = null)
                 => Task.FromResult(false);
 
             public bool CanAccessTeachingMaterial(UserSessionModel currentUser, int? materialSchoolId, int materialSubjectId)
@@ -52,6 +52,9 @@ namespace itexam_v2.Tests
 
             public int GetEffectiveTeacherSubjectId(UserSessionModel currentUser)
                 => _allowedSubjectId;
+
+            public List<int> GetTeachingSubjectIds(UserSessionModel currentUser)
+                => new List<int> { _allowedSubjectId };
         }
 
         private static QuestionIssueReportService CreateServiceWithUninitializedDb()

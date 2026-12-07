@@ -25,7 +25,8 @@ namespace itexam_v2.Services.Questions
             string fileName,
             GradeLevel? grade,
             QuestionDifficulty defaultDifficulty,
-            QuestionScoringRule defaultScoringRule);
+            QuestionScoringRule defaultScoringRule,
+            int? requestedSubjectId = null);
     }
 
     /// <summary>
@@ -100,7 +101,8 @@ namespace itexam_v2.Services.Questions
             string fileName,
             GradeLevel? grade,
             QuestionDifficulty defaultDifficulty,
-            QuestionScoringRule defaultScoringRule)
+            QuestionScoringRule defaultScoringRule,
+            int? requestedSubjectId = null)
         {
             if (!IsValidGrade(grade))
                 return model_Result<QuestionWordImportResultViewModel>.Fail("Vui lòng chọn Khối lớp cho bộ câu hỏi trước khi lưu vào cơ sở dữ liệu.");
@@ -114,7 +116,9 @@ namespace itexam_v2.Services.Questions
             if (!schoolId.HasValue || !await _db.Schools.AnyAsync(s => s.Id == schoolId && s.IsActive))
                 return model_Result<QuestionWordImportResultViewModel>.Fail("Tài khoản giáo viên chưa gắn trường đang hoạt động.");
 
-            int subjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
+            int subjectId = requestedSubjectId ?? _accessScope.GetEffectiveTeacherSubjectId(currentUser);
+            if (!_accessScope.CanModifyTeachingMaterial(currentUser, schoolId, subjectId))
+                return model_Result<QuestionWordImportResultViewModel>.Fail("Bạn không có quyền nhập câu hỏi cho môn học này.");
             var vm = BuildSummary(prepared.Data.Items);
 
             var validPairs = new List<Tuple<QuestionWordImportRowResult, Question>>();

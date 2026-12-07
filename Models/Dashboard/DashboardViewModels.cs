@@ -129,6 +129,7 @@ namespace itexam_v2.Models.Dashboard
     public class DashboardClassOption
     {
         public int Id { get; set; }
+        public IEnumerable<int> SubjectIds { get; set; } = Array.Empty<int>();
         public string ClassName { get; set; }
         public GradeLevel Grade { get; set; }
         public string SchoolYear { get; set; }
@@ -143,6 +144,7 @@ namespace itexam_v2.Models.Dashboard
     public class DashboardExamOption
     {
         public int Id { get; set; }
+        public int SubjectId { get; set; }
         public string Title { get; set; }
         public GradeLevel Grade { get; set; }
     }
@@ -153,6 +155,7 @@ namespace itexam_v2.Models.Dashboard
     public class DashboardPracticeTopicOption
     {
         public int Id { get; set; }
+        public int SubjectId { get; set; }
         public string Title { get; set; }
         public GradeLevel Grade { get; set; }
     }

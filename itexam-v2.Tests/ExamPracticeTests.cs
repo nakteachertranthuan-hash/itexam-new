@@ -5,6 +5,7 @@ using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
+using itexam_v2.Services.Auth;
 using itexam_v2.Services.Dashboard;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Questions;
@@ -277,8 +278,33 @@ namespace ItExam.Tests
             };
             var histories = new[] { new StudentClassHistory { StudentId = 6, ClassId = 3 } };
             var eligible = ExamWorkflowService.TeacherReviewableAttempts(attempts.AsQueryable(),
-                histories.AsQueryable(), 1, 2, new List<int> { 3 });
+                histories.AsQueryable(), 1, new[] { new TeacherClassAssignment { SubjectId = 2, ClassId = 3 } }.AsQueryable());
             Assert.That(eligible.Select(a => a.Id), Is.EquivalentTo(new[] { 0, 5, 6 }));
+        }
+
+        [Test]
+        public void SecondarySubjectResultsRequireAnAssignmentInThatSubjectAndClass()
+        {
+            var teacher = new UserSessionModel { UserId = 9, Role = UserRole.Teacher, SchoolId = 1, SubjectId = 1 };
+            var schoolClass = new SchoolClass { SchoolId = 1 };
+            var assignments = new[]
+            {
+                new TeacherClassAssignment { TeacherId = 9, SubjectId = 1, ClassId = 3, SchoolClass = schoolClass },
+                new TeacherClassAssignment { TeacherId = 9, SubjectId = 2, ClassId = 4, SchoolClass = schoolClass }
+            }.AsQueryable();
+            var attempts = new[]
+            {
+                ScopedAttempt(0, 1, 1, 1, 3),
+                ScopedAttempt(1, 1, 1, 1, 4),
+                ScopedAttempt(2, 1, 1, 2, 3),
+                ScopedAttempt(3, 1, 1, 2, 4),
+                ScopedAttempt(4, 1, 1, 3, 4)
+            }.AsQueryable();
+            var scoped = AccessScopeService.TeachingAssignments(assignments, teacher, 1, includeArchivedClasses: true);
+
+            Assert.That(ExamWorkflowService.TeacherReviewableAttempts(attempts,
+                Enumerable.Empty<StudentClassHistory>().AsQueryable(), 1, scoped).Select(a => a.Id),
+                Is.EquivalentTo(new[] { 0, 3 }));
         }
 
         [TestCase("6.5")]

@@ -223,26 +223,26 @@ namespace itexam_v2.Services.Dashboard
                 return model_Result<TeacherDashboardViewModel>.Fail("Bạn không có quyền truy cập bàn làm việc của Giáo viên.");
             }
 
-            var accessibleClassIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser);
-            int teacherSubjectId = _accessScope.GetEffectiveTeacherSubjectId(currentUser);
+            var teacherSubjects = _accessScope.GetTeachingSubjectIds(currentUser);
+            var activeAssignments = TeacherAssignments(currentUser, includeArchivedClasses: false);
             int? teacherSchoolId = currentUser.SchoolId;
             int? adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
             bool systemAdmin = AccessScopeService.IsSystemAdmin(currentUser);
 
             var lessonQuery = LessonScope.ForUser(_db.Lessons.AsNoTracking(), currentUser);
-            var topicQuery = AccessScopeService.PracticeTopicsForStaff(_db.PracticeTopics.AsNoTracking(), currentUser, teacherSubjectId);
+            var topicQuery = AccessScopeService.PracticeTopicsForStaff(_db.PracticeTopics.AsNoTracking(), currentUser, teacherSubjects);
             var questionQuery = TeacherExamManageService.QuestionsInBankScope(_db.Questions.AsNoTracking(), currentUser)
                 .Where(q => q.IsActive);
             var examQuery = AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), currentUser);
 
             if (!currentUser.IsAdmin)
             {
-                lessonQuery = lessonQuery.Where(l => l.SubjectId == teacherSubjectId);
-                questionQuery = questionQuery.Where(q => q.SubjectId == teacherSubjectId);
-                examQuery = examQuery.Where(e => e.SubjectId == teacherSubjectId);
+                lessonQuery = lessonQuery.Where(l => teacherSubjects.Contains(l.SubjectId));
+                questionQuery = questionQuery.Where(q => teacherSubjects.Contains(q.SubjectId));
+                examQuery = examQuery.Where(e => teacherSubjects.Contains(e.SubjectId));
             }
 
-            var recentPracticesQuery = GetStaffPractices(currentUser).AsNoTracking();
+            var recentPracticesQuery = PracticesInAssignedClasses(GetStaffPractices(currentUser), activeAssignments).AsNoTracking();
             var openPracticeQuery = recentPracticesQuery.Where(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit);
 
             var recentAttemptsQuery = ExamWorkflowService.OfficialSubmissions(_db.ExamAttempts.AsNoTracking());
@@ -254,18 +254,15 @@ namespace itexam_v2.Services.Dashboard
                     : recentAttemptsQuery.Where(a => false);
             }
             if (currentUser.IsTeacher)
-                recentAttemptsQuery = recentAttemptsQuery.Where(a => a.Exam.SubjectId == teacherSubjectId);
+                recentAttemptsQuery = recentAttemptsQuery.Where(a => activeAssignments.Any(x =>
+                    x.ClassId == (a.ClassId ?? a.Student.ClassId) && x.SubjectId == a.Exam.SubjectId));
             if (ExamWorkflowService.IsSchoolAdmin(currentUser))
                 recentAttemptsQuery = recentAttemptsQuery.Where(a => !a.Answers.Any(ans =>
                     ans.Question.QuestionType == itexam_v2.Common.Enums.QuestionType.CloudPractice ||
                     ans.QuestionTypeAtStart == itexam_v2.Common.Enums.QuestionType.CloudPractice));
 
-            if (accessibleClassIds != null)
-            {
-                openPracticeQuery = openPracticeQuery.Where(p => p.Student.ClassId.HasValue && accessibleClassIds.Contains(p.Student.ClassId.Value));
-                recentAttemptsQuery = recentAttemptsQuery.Where(a => a.Student.ClassId.HasValue && accessibleClassIds.Contains(a.Student.ClassId.Value));
-                recentPracticesQuery = recentPracticesQuery.Where(p => p.Student.ClassId.HasValue && accessibleClassIds.Contains(p.Student.ClassId.Value));
-            }
+            if (!currentUser.IsTeacher)
+                recentAttemptsQuery = recentAttemptsQuery.Where(a => false);
 
             var googleLink = await PracticeGradingGrantService.FindTeacherGoogleLinkAsync(_db.UserLogins.AsNoTracking(), currentUser);
 
@@ -291,8 +288,9 @@ namespace itexam_v2.Services.Dashboard
                     ExamId = a.ExamId,
                     ExamTitle = a.Exam.Title,
                     StudentName = a.Student.FullName,
-                    ClassName = systemAdmin || a.Student.SchoolClass.SchoolId == teacherSchoolId
-                        ? a.Student.SchoolClass.ClassName : null,
+                    ClassName = a.ClassId.HasValue
+                        ? (a.SchoolClass.SchoolId == teacherSchoolId ? a.SchoolClass.ClassName : null)
+                        : (a.Student.SchoolClass.SchoolId == teacherSchoolId ? a.Student.SchoolClass.ClassName : null),
                     TotalScore = a.TotalScore,
                     Status = a.Status,
                     StartTime = a.StartTime,
@@ -317,19 +315,11 @@ namespace itexam_v2.Services.Dashboard
                 })
                 .ToListAsync();
 
-            var allAssignedClassIds = currentUser.IsTeacher
-                ? await _accessScope.GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: true)
-                : accessibleClassIds;
-
-            IQueryable<SchoolClass> classQuery = _db.Classes.AsNoTracking();
-            if (allAssignedClassIds != null)
-            {
-                classQuery = classQuery.Where(c => allAssignedClassIds.Contains(c.Id));
-            }
-            else if (adminSchoolId.HasValue)
-            {
-                classQuery = classQuery.Where(c => c.SchoolId == adminSchoolId.Value);
-            }
+            var classSubjects = await TeacherAssignments(currentUser, includeArchivedClasses: true)
+                .Select(a => new { a.ClassId, a.SubjectId }).Distinct().ToListAsync();
+            var subjectsByClass = classSubjects.ToLookup(a => a.ClassId, a => a.SubjectId);
+            var allAssignedClassIds = subjectsByClass.Select(g => g.Key).ToList();
+            var classQuery = _db.Classes.AsNoTracking().Where(c => allAssignedClassIds.Contains(c.Id));
 
             var rawClasses = await classQuery
                 .OrderByDescending(c => c.SchoolYear)
@@ -357,6 +347,7 @@ namespace itexam_v2.Services.Dashboard
                 .Select(c => new DashboardClassOption
                 {
                     Id = c.Id,
+                    SubjectIds = subjectsByClass[c.Id],
                     ClassName = c.ClassName,
                     Grade = c.Grade,
                     SchoolYear = c.SchoolYear,
@@ -393,13 +384,13 @@ namespace itexam_v2.Services.Dashboard
             vm.Exams = await examQuery
                 .OrderBy(e => e.Grade)
                 .ThenByDescending(e => e.CreatedAt)
-                .Select(e => new DashboardExamOption { Id = e.Id, Title = e.Title, Grade = e.Grade })
+                .Select(e => new DashboardExamOption { Id = e.Id, Title = e.Title, Grade = e.Grade, SubjectId = e.SubjectId })
                 .ToListAsync();
 
             vm.PracticeTopics = await topicQuery
                 .OrderBy(t => t.Grade)
                 .ThenByDescending(t => t.CreatedAt)
-                .Select(t => new DashboardPracticeTopicOption { Id = t.Id, Title = t.Title, Grade = t.Grade })
+                .Select(t => new DashboardPracticeTopicOption { Id = t.Id, Title = t.Title, Grade = t.Grade, SubjectId = t.SubjectId })
                 .ToListAsync();
 
             return model_Result<TeacherDashboardViewModel>.Success(vm);
@@ -420,11 +411,6 @@ namespace itexam_v2.Services.Dashboard
                 return model_Result<PracticeCollectionResult>.Fail("Vui lòng chọn đầy đủ Lớp học và Bài thực hành cần khóa.");
             }
 
-            if (!await _accessScope.CanAccessClassAsync(currentUser, classId))
-            {
-                return model_Result<PracticeCollectionResult>.Fail("Bạn không được phân công phụ trách lớp học này.");
-            }
-
             var targetClass = await _db.Classes
                 .AsNoTracking()
                 .FirstOrDefaultAsync(c => c.Id == classId && c.IsActive);
@@ -435,13 +421,15 @@ namespace itexam_v2.Services.Dashboard
             }
 
             var targetTopic = await AccessScopeService.PracticeTopicsForStaff(_db.PracticeTopics.AsNoTracking(), currentUser,
-                    _accessScope.GetEffectiveTeacherSubjectId(currentUser))
+                    _accessScope.GetTeachingSubjectIds(currentUser))
                 .FirstOrDefaultAsync(t => t.Id == topicId);
 
             if (targetTopic == null)
             {
                 return model_Result<PracticeCollectionResult>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
             }
+            if (!await _accessScope.CanAccessClassAsync(currentUser, classId, subjectId: targetTopic.SubjectId))
+                return model_Result<PracticeCollectionResult>.Fail("Bạn không được phân công phụ trách lớp học này.");
 
             PracticeCollectionResult result;
             using (var transaction = _db.Database.BeginTransaction())
@@ -544,15 +532,14 @@ namespace itexam_v2.Services.Dashboard
 
         public async Task<model_Result<int>> CountOpenPracticesAsync(int classId, int topicId, UserSessionModel currentUser)
         {
-            if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin) || classId <= 0 || topicId <= 0 ||
-                !await _accessScope.CanAccessClassAsync(currentUser, classId))
+            if (currentUser == null || !currentUser.IsTeacher || classId <= 0 || topicId <= 0)
             {
                 return model_Result<int>.Fail("Không có quyền thu bài của lớp này.");
             }
 
-            if (!await _db.Classes.AsNoTracking().AnyAsync(c => c.Id == classId && c.IsActive) ||
-                !await AccessScopeService.PracticeTopicsForStaff(_db.PracticeTopics.AsNoTracking(), currentUser,
-                    _accessScope.GetEffectiveTeacherSubjectId(currentUser)).AnyAsync(t => t.Id == topicId))
+            var topic = await AccessScopeService.PracticeTopicsForStaff(_db.PracticeTopics.AsNoTracking(), currentUser,
+                _accessScope.GetTeachingSubjectIds(currentUser)).FirstOrDefaultAsync(t => t.Id == topicId);
+            if (topic == null || !await _accessScope.CanAccessClassAsync(currentUser, classId, subjectId: topic.SubjectId))
             {
                 return model_Result<int>.Fail("Không thể thu bài của lớp hoặc chủ đề này.");
             }
@@ -618,7 +605,20 @@ namespace itexam_v2.Services.Dashboard
         private IQueryable<StudentPractice> GetStaffPractices(UserSessionModel currentUser)
         {
             return AccessScopeService.StudentPracticesForStaff(_db.StudentPractices, currentUser,
-                _accessScope.GetEffectiveTeacherSubjectId(currentUser));
+                _accessScope.GetTeachingSubjectIds(currentUser));
+        }
+
+        private IQueryable<TeacherClassAssignment> TeacherAssignments(UserSessionModel teacher, bool includeArchivedClasses)
+        {
+            return AccessScopeService.TeachingAssignments(_db.TeacherClassAssignments.AsNoTracking(), teacher,
+                _accessScope.GetEffectiveTeacherSubjectId(teacher), includeArchivedClasses);
+        }
+
+        private static IQueryable<StudentPractice> PracticesInAssignedClasses(IQueryable<StudentPractice> practices,
+            IQueryable<TeacherClassAssignment> assignments)
+        {
+            return practices.Where(p => assignments.Any(a => a.ClassId == (p.ClassId ?? p.Student.ClassId) &&
+                a.SubjectId == p.Topic.SubjectId));
         }
 
         /// <summary>
@@ -658,13 +658,9 @@ namespace itexam_v2.Services.Dashboard
                 return model_Result<int>.Fail("Chỉ Giáo viên hoặc Quản trị viên mới được phép khóa tệp thực hành.");
             }
 
-            var accessibleClassIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser);
-            var query = GetStaffPractices(currentUser).Where(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit);
-
-            if (accessibleClassIds != null)
-            {
-                query = query.Where(p => p.Student.ClassId.HasValue && accessibleClassIds.Contains(p.Student.ClassId.Value));
-            }
+            var assignments = TeacherAssignments(currentUser, includeArchivedClasses: false);
+            var query = PracticesInAssignedClasses(GetStaffPractices(currentUser), assignments)
+                .Where(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit);
 
             int lockedCount = 0;
             using (var transaction = _db.Database.BeginTransaction())
@@ -727,11 +723,6 @@ namespace itexam_v2.Services.Dashboard
                 return model_Result<List<ClassExamStudentStatusItem>>.Fail("Vui lòng chọn đầy đủ Lớp học và Đề kiểm tra.");
             }
 
-            if (!await _accessScope.CanAccessClassAsync(currentUser, classId, includeArchivedClasses: true))
-            {
-                return model_Result<List<ClassExamStudentStatusItem>>.Fail("Bạn không được phân công phụ trách lớp học này.");
-            }
-
             var examScope = await AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), currentUser)
                 .Where(e => e.Id == examId)
                 .Select(e => new { e.SchoolId, e.SubjectId })
@@ -742,6 +733,8 @@ namespace itexam_v2.Services.Dashboard
             {
                 return model_Result<List<ClassExamStudentStatusItem>>.Fail("Bạn không có quyền xem kết quả của đề kiểm tra này.");
             }
+            if (!await _accessScope.CanAccessClassAsync(currentUser, classId, includeArchivedClasses: true, subjectId: examScope.SubjectId))
+                return model_Result<List<ClassExamStudentStatusItem>>.Fail("Bạn không được phân công phụ trách lớp học này.");
 
             var targetClass = await _db.Classes
                 .AsNoTracking()
@@ -906,7 +899,7 @@ namespace itexam_v2.Services.Dashboard
             }
 
             bool filterByYear = !string.IsNullOrWhiteSpace(schoolYear);
-            var classIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: true);
+            var classIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser, includeArchivedClasses: true, subjectId: exam.SubjectId);
             var classesQuery = _db.Classes.AsNoTracking()
                 .Where(c => classIds.Contains(c.Id) && c.Grade == exam.Grade);
             if (filterByYear)
@@ -978,11 +971,6 @@ namespace itexam_v2.Services.Dashboard
             int targetClassId = classId.Value;
             int targetTopicId = topicId.Value;
 
-            if (!await _accessScope.CanAccessClassAsync(currentUser, targetClassId, includeArchivedClasses: true))
-            {
-                return model_Result<List<TeacherPracticeFilterItem>>.Fail("Bạn không được phân công phụ trách lớp học này.");
-            }
-
             var targetClass = await _db.Classes
                 .AsNoTracking()
                 .FirstOrDefaultAsync(c => c.Id == targetClassId);
@@ -993,13 +981,15 @@ namespace itexam_v2.Services.Dashboard
             }
 
             var targetTopic = await AccessScopeService.PracticeTopicsForStaff(_db.PracticeTopics.AsNoTracking(), currentUser,
-                    _accessScope.GetEffectiveTeacherSubjectId(currentUser))
+                    _accessScope.GetTeachingSubjectIds(currentUser))
                 .FirstOrDefaultAsync(t => t.Id == targetTopicId);
 
             if (targetTopic == null)
             {
                 return model_Result<List<TeacherPracticeFilterItem>>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
             }
+            if (!await _accessScope.CanAccessClassAsync(currentUser, targetClassId, includeArchivedClasses: true, subjectId: targetTopic.SubjectId))
+                return model_Result<List<TeacherPracticeFilterItem>>.Fail("Bạn không được phân công phụ trách lớp học này.");
 
             int? schoolId = currentUser.SchoolId;
             bool systemAdmin = AccessScopeService.IsSystemAdmin(currentUser);

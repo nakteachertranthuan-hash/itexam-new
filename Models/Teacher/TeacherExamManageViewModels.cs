@@ -34,6 +34,7 @@ namespace itexam_v2.Models.Teacher
     public class QuestionBankListItemViewModel
     {
         public int Id { get; set; }
+        public int SubjectId { get; set; }
         public GradeLevel Grade { get; set; }
         public QuestionType QuestionType { get; set; }
         public string QuestionTypeName { get; set; }
@@ -48,6 +49,7 @@ namespace itexam_v2.Models.Teacher
     {
         public int? Id { get; set; }
         public int? SchoolId { get; set; }
+        public int? SubjectId { get; set; }
 
         [Required(ErrorMessage = "Vui lòng chọn Khối lớp.")]
         public GradeLevel Grade { get; set; }
@@ -96,6 +98,7 @@ namespace itexam_v2.Models.Teacher
     {
         public int? Id { get; set; }
         public int? SchoolId { get; set; }
+        public int? SubjectId { get; set; }
 
         [Required(ErrorMessage = "Vui lòng chọn Khối lớp cho đề kiểm tra.")]
         public GradeLevel Grade { get; set; }
@@ -181,6 +184,7 @@ namespace itexam_v2.Models.Teacher
     {
         public int Id { get; set; }
         public int? SchoolId { get; set; }
+        public int SubjectId { get; set; }
         public GradeLevel Grade { get; set; }
         public string Title { get; set; }
         public string Description { get; set; }
