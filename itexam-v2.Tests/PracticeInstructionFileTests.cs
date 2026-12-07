@@ -60,6 +60,16 @@ namespace itexam_v2.Tests
             Assert.That(folders.Select(f => f.Name), Is.EqualTo(new[] { "THCS_NAK", "TEMPLATE" }));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PdfWithValidHeaderButNoEndMarkerNearTheEndIsRejected(bool earlierMarker)
+        {
+            string data = "%PDF-1.7\n" + (earlierMarker ? "%%EOF\n" : "") + new string('x', 2048);
+            var error = Assert.Throws<InvalidDataException>(() => PracticeInstructionUpload.Read("De.pdf",
+                new MemoryStream(Encoding.ASCII.GetBytes(data))));
+            Assert.That(error.Message, Does.Contain("thiếu phần kết thúc"));
+        }
+
         [Test]
         public void ViewerScopeMatchesStudentRosterAndStaffTopicManagement()
         {

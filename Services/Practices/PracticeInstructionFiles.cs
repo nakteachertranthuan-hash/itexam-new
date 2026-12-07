@@ -83,6 +83,10 @@ namespace itexam_v2.Services.Practices
                 if (part == null)
                 {
                     if (content.Length < 8 || Encoding.ASCII.GetString(bytes, 0, 5) != "%PDF-") throw InvalidFile();
+                    int tailLength = (int)Math.Min(content.Length, 2048);
+                    string tail = Encoding.ASCII.GetString(bytes, (int)content.Length - tailLength, tailLength);
+                    if (tail.IndexOf("%%EOF", StringComparison.Ordinal) < 0)
+                        throw new InvalidDataException("Tệp PDF bị thiếu phần kết thúc. Vui lòng lưu lại tệp PDF rồi tải lên lại.");
                 }
                 else
                 {
