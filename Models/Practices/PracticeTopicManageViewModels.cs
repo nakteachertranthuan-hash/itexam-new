@@ -28,8 +28,8 @@ namespace itexam_v2.Models.Practices
         public int DefaultDurationMinutes { get; set; } = 45;
 
         [AllowHtml]
-        [Required(ErrorMessage = "Vui lòng nhập nội dung hướng dẫn thực hành cho học sinh.")]
         public string InstructionsHtml { get; set; }
+        public string InstructionFileName { get; set; }
     }
 
     /// <summary>

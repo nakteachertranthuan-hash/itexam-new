@@ -105,9 +105,15 @@
                     {
                         @Html.Raw(Model.Topic.InstructionsHtml)
                     }
-                    else
+                    else if (Model.Topic == null || string.IsNullOrWhiteSpace(Model.Topic.InstructionFileId))
                     {
                         <p class="text-muted">Thực hiện bài thực hành theo hướng dẫn của giáo viên trên lớp.</p>
+                    }
+                    @if (Model.Topic != null && !string.IsNullOrWhiteSpace(Model.Topic.InstructionFileId))
+                    {
+                        var instructionUrl = Url.Action("InstructionFileContent", "Practice", new { id = Model.Topic.Id });
+                        <a class="d-inline-block mb-2" href="@instructionUrl" target="_blank" rel="noopener">Mở đề PDF trong tab mới</a>
+                        <iframe class="w-100 rounded border" height="360" src="@instructionUrl" title="Đề thực hành (PDF)" loading="lazy"></iframe>
                     }
                 </div>
                 @if (isDrawIo)

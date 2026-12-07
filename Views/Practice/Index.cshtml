@@ -76,6 +76,13 @@
 
                                 <div class="text-muted small mb-3 flex-grow-1">
                                     @Html.Raw(topic.InstructionsHtml)
+                                    @if (!string.IsNullOrWhiteSpace(topic.InstructionFileId))
+                                    {
+                                        <div class="mt-2">
+                                            <a class="btn btn-sm btn-outline-primary" target="_blank" rel="noopener"
+                                               href="@Url.Action("InstructionFileContent", "Practice", new { id = topic.Id })">Xem đề (PDF)</a>
+                                        </div>
+                                    }
                                 </div>
 
                                 @* --- 1. KHỐI HIỂN THỊ ĐIỂM SỐ & LỜI NHẬN XÉT CỦA GIÁO VIÊN (NẾU ĐÃ CHẤM) --- *@

@@ -22,6 +22,7 @@ using itexam_v2.Common.Enums;
 using itexam_v2.Models.Cloud;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.Exams;
+using itexam_v2.Services.Practices;
 using Newtonsoft.Json;
 
 namespace itexam_v2.Services.CloudStorage
@@ -29,7 +30,7 @@ namespace itexam_v2.Services.CloudStorage
     /// <summary>
     /// Triển khai lưu trữ và điều khiển tài liệu thực hành trên Google Drive v3 thông qua Service Account.
     /// </summary>
-    public class GoogleDriveStorageProvider : ICloudStorageProvider, IPracticeFileStorage
+    public class GoogleDriveStorageProvider : ICloudStorageProvider, IPracticeFileStorage, IPracticeInstructionStorage
     {
         private static readonly Lazy<GoogleCredential> _credential = CachedOnceLoaded(LoadCredentialSync);
         private static readonly Lazy<DriveService> _driveService = CachedOnceLoaded(CreateDriveService);
@@ -703,6 +704,98 @@ namespace itexam_v2.Services.CloudStorage
                     if (progress.Status != DownloadStatus.Completed)
                         throw progress.Exception ?? new IOException("Không tải được ảnh sơ đồ từ Google Drive.");
                     return buffer.ToArray();
+                }
+            });
+        }
+
+        public async Task<string> SaveInstructionPdfAsync(string folderId, string pdfName, byte[] bytes, string sourceMimeType, string conversionMimeType)
+        {
+            var drive = _getPracticeDrive();
+            await EnsurePrivateItemAsync(drive, folderId);
+            using (var source = new MemoryStream(bytes, false))
+            {
+                if (conversionMimeType == null)
+                    return await UploadPrivateInstructionAsync(drive, folderId, pdfName, source, sourceMimeType, sourceMimeType);
+
+                string temporaryId = await UploadPrivateInstructionAsync(drive, folderId, Path.GetFileNameWithoutExtension(pdfName),
+                    source, sourceMimeType, conversionMimeType);
+                try
+                {
+                    using (var pdf = await ExportFileAsync(drive, temporaryId, PracticeInstructionUpload.PdfMimeType, CancellationToken.None))
+                    {
+                        return await UploadPrivateInstructionAsync(drive, folderId, pdfName, pdf,
+                            PracticeInstructionUpload.PdfMimeType, PracticeInstructionUpload.PdfMimeType);
+                    }
+                }
+                catch (Exception ex) when (IsDriveExportSizeLimit(ex))
+                {
+                    throw new PracticeInstructionExportTooLargeException(ex);
+                }
+                finally
+                {
+                    await PracticeInstructionFileChanges.DeleteAsync(temporaryId, DeletePrivateItemAsync);
+                }
+            }
+        }
+
+        private static bool IsDriveExportSizeLimit(Exception ex)
+        {
+            var driveError = ex as Google.GoogleApiException ?? ex.InnerException as Google.GoogleApiException;
+            return driveError?.Error?.Errors?.Any(e => e.Reason == "exportSizeLimitExceeded") == true;
+        }
+
+        private static async Task<string> UploadPrivateInstructionAsync(DriveService drive, string folderId, string name, Stream source,
+            string sourceMimeType, string driveMimeType)
+        {
+            var upload = drive.Files.Create(new Google.Apis.Drive.v3.Data.File
+            {
+                Name = name,
+                MimeType = driveMimeType,
+                Parents = new[] { PrivateParent(folderId) },
+                WritersCanShare = false
+            }, source, sourceMimeType);
+            upload.IgnoreDefaultVisibility = true;
+            upload.Fields = "id,mimeType,ownedByMe,writersCanShare,driveId";
+
+            var progress = await upload.UploadAsync();
+            if (progress.Status != UploadStatus.Completed)
+                throw new IOException("Google Drive chưa nhận đủ tệp đề thực hành.", progress.Exception);
+
+            var created = upload.ResponseBody;
+            if (string.IsNullOrWhiteSpace(created?.Id)) throw new IOException("Google Drive không trả về mã tệp đề thực hành.");
+            try
+            {
+                if (created.MimeType != driveMimeType || !IsPrivatePracticeFile(created) ||
+                    !IsOwnerOnly(await ListPracticePermissionsAsync(drive, created.Id)))
+                    throw new InvalidOperationException("Không thể xác minh định dạng hoặc quyền riêng tư của tệp đề thực hành.");
+                return created.Id;
+            }
+            catch
+            {
+                await PracticeInstructionFileChanges.DeleteAsync(created.Id, id => drive.Files.Delete(id).ExecuteAsync());
+                throw;
+            }
+        }
+
+        public async Task<Stream> OpenInstructionPdfAsync(string fileId)
+        {
+            var drive = _getPracticeDrive();
+            await EnsurePrivateItemAsync(drive, fileId);
+            return await DriveRetry.RunAsync(async () =>
+            {
+                var buffer = new MemoryStream();
+                try
+                {
+                    var progress = await drive.Files.Get(fileId).DownloadAsync(buffer);
+                    if (progress.Status != DownloadStatus.Completed)
+                        throw new IOException("Không tải được tệp đề thực hành từ Google Drive.", progress.Exception);
+                    buffer.Position = 0;
+                    return (Stream)buffer;
+                }
+                catch
+                {
+                    buffer.Dispose();
+                    throw;
                 }
             });
         }

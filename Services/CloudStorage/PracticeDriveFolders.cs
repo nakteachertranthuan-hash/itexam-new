@@ -75,6 +75,16 @@ namespace itexam_v2.Services.CloudStorage
     /// </summary>
     public static class PracticeFolderPaths
     {
+        public static List<PracticeFolderSegment> ForTemplate(int schoolId, string schoolCode)
+        {
+            string schoolKey = "s" + schoolId;
+            return new List<PracticeFolderSegment>
+            {
+                new PracticeFolderSegment(schoolKey, Clean(schoolCode, "Truong-" + schoolId)),
+                new PracticeFolderSegment(schoolKey + "/template", "TEMPLATE")
+            };
+        }
+
         public static List<PracticeFolderSegment> ForPractice(int? schoolId, string schoolCode, string schoolYear, int topicId,
             string topicTitle, int? classId, string className, GradeLevel grade)
         {
