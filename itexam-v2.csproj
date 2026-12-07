@@ -254,6 +254,7 @@
       <DependentUpon>Global.asax</DependentUpon>
     </Compile>
     <Compile Include="Helpers\Encryption.cs" />
+    <Compile Include="Helpers\ExamOptionDisplay.cs" />
     <Compile Include="Helpers\Security\AccountActivation.cs" />
     <Compile Include="Helpers\Security\PasswordHasherHelper.cs" />
     <Compile Include="Helpers\Session\SessionHelper.cs" />

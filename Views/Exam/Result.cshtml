@@ -1,5 +1,6 @@
 ﻿@model itexam_v2.Models.Exams.ExamAttemptResultViewModel
 @using itexam_v2.Common.Enums
+@using itexam_v2.Helpers
 @using itexam_v2.Helpers.Session
 @{
     ViewBag.Title = "Kết quả kiểm tra: " + Model.ExamTitle;
@@ -369,7 +370,7 @@
 
                             <!-- Dữ liệu JSON an toàn phục vụ script hiển thị -->
                             <script type="application/json" id="rev-options-@item.QuestionId">
-                            @Html.Raw(item.OptionsJson ?? "{}")
+                            @Html.Raw(ExamOptionDisplay.FormatJson(item.QuestionType, item.OptionsJson))
                             </script>
                             <script type="application/json" id="rev-key-@item.QuestionId">
                             @Html.Raw(item.AnswerKeyJson ?? "{}")
@@ -614,7 +615,7 @@
                     if (isCorrect) $row.addClass('correct-answer');
                     else if (isPicked && !isCorrect) $row.addClass('wrong-selected');
 
-                    const $text = $('<div class="fw-medium"></div>').text(opt.id + '. ' + opt.text);
+                    const $text = $('<div class="fw-medium"></div>').text(opt.text);
                     const $badges = $('<div class="d-flex gap-1"></div>');
 
                     if (isPicked) {
@@ -646,7 +647,7 @@
                     if (isCorrect) $row.addClass('correct-answer');
                     else if (isPicked && !isCorrect) $row.addClass('wrong-selected');
 
-                    const $text = $('<div class="fw-medium"></div>').text(opt.id + '. ' + opt.text);
+                    const $text = $('<div class="fw-medium"></div>').text(opt.text);
                     const $badges = $('<div class="d-flex gap-1"></div>');
 
                     if (isPicked) {
@@ -678,7 +679,7 @@
                     const isMatch = hasPicked && (pickedVal === correctVal);
 
                     const $tr = $('<tr></tr>');
-                    $tr.append($('<td></td>').text(stmt.id + ') ' + stmt.content));
+                    $tr.append($('<td></td>').text(stmt.content));
                     $tr.append($('<td class="text-center fw-semibold"></td>').text(hasPicked ? (pickedVal ? 'Đúng' : 'Sai') : 'Chưa chọn'));
                     $tr.append($('<td class="text-center fw-bold text-success"></td>').text(correctVal ? 'Đúng' : 'Sai'));
                     $tr.append($('<td class="text-center"></td>').html(
