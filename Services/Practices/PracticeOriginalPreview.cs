@@ -55,6 +55,9 @@ namespace itexam_v2.Services.Practices
 
         internal static bool CanOpenInGoogle(WorkspaceAppType appType) => appType == WorkspaceAppType.GoogleSlides;
 
+        internal const string ContentPolicy =
+            "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
+
         internal static string RenderArchive(Stream source)
         {
             if (!source.CanSeek || source.Length > MaxArchiveBytes)
@@ -93,6 +96,7 @@ namespace itexam_v2.Services.Practices
                 }
 
                 var output = new StringBuilder("<!doctype html><html lang=\"vi\"><head><meta charset=\"utf-8\">" +
+                    "<meta http-equiv=\"Content-Security-Policy\" content=\"" + ContentPolicy + "\">" +
                     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
                     "<title>Bản xem bài thực hành</title><style>body{font:16px/1.55 system-ui,sans-serif;" +
                     "margin:24px;color:#172033;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto}" +

@@ -19,6 +19,7 @@
     bool isOriginalPreview = ViewBag.IsOriginalPreview == true;
     bool hasGoogleLink = ViewBag.HasGoogleLink == true;
     bool isSlides = Model.AppType == WorkspaceAppType.GoogleSlides;
+    string originalPreviewError = ViewBag.OriginalPreviewError as string;
 
     string scoreInputValue = Model.Score.HasValue
         ? Model.Score.Value.ToString("0.##", CultureInfo.InvariantCulture)
@@ -120,7 +121,11 @@
 
                 @if (isOriginalPreview)
                 {
-                    if (!hasGoogleLink)
+                    if (!string.IsNullOrEmpty(originalPreviewError))
+                    {
+                        <div class="alert alert-warning" role="alert">@originalPreviewError</div>
+                    }
+                    else if (!hasGoogleLink)
                     {
                         <div class="alert alert-warning" role="alert">
                             <h6 class="alert-heading fw-bold">Cần liên kết Google</h6>
@@ -137,11 +142,23 @@
                                 chỉ thao tác mở ngoài này có thể cần đăng nhập Google bằng tài khoản đã liên kết.
                             </div>
                         }
+                        <div id="original-preview-loading" class="alert alert-info" role="status">
+                            <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Đang tải tệp bài làm...
+                        </div>
+                        <div id="original-preview-error" class="alert alert-warning" role="alert" hidden>
+                            Không thể tải bản xem. Hãy thử tải lại trang.
+                            @if (!isSlides)
+                            {
+                                <text> Bạn cũng có thể chọn PDF dự phòng.</text>
+                            }
+                        </div>
                         <div class="card border-0 shadow-sm overflow-hidden practice-review-preview">
-                            <iframe src="@Url.Action("OriginalFileContent", "Practice", new { id = Model.Id })"
+                            <iframe id="original-preview-frame"
+                                    data-preview-url="@Url.Action("OriginalFileContent", "Practice", new { id = Model.Id })"
+                                    data-preview-type="@(isSlides ? "application/pdf" : "text/html")"
                                     title="Bản xem từ tệp gốc"
                                     sandbox="@(!isSlides ? "" : null)"
-                                    style="width: 100%; height: 100%; border: 0;">
+                                    style="display: none; width: 100%; height: 100%; border: 0;">
                             </iframe>
                         </div>
                     }
@@ -163,35 +180,13 @@
                 }
                 else
                 {
-                    bool canTeacherOpenOriginal = currentUser != null && currentUser.IsTeacher &&
-                        Model.UsesPrivateStorage &&
-                        (Model.Status == PracticeStatus.Submitted || Model.Status == PracticeStatus.Graded) &&
-                        Model.AccessMode == WorkspaceAccessMode.AnyoneViewOnly;
-                    if (canTeacherOpenOriginal)
-                    {
-                        <div class="card border-0 shadow-sm p-4">
-                            <h6 class="fw-bold mb-2">Chấm trực tiếp trên tệp Google Drive gốc đã khóa</h6>
-                            <p class="text-secondary small mb-3">
-                                Giáo viên đã liên kết Google có thể <strong>chỉ xem</strong> tệp bài làm ngay trong ITExam mà không cần đăng nhập Google.
-                            </p>
-                            <div class="d-flex flex-wrap gap-2">
-                                <a href="@Url.Action("OpenOriginalFile", "Practice", new { id = Model.Id, returnUrl = backUrl })"
-                                   class="btn btn-primary fw-semibold">
-                                    Mở tệp gốc (Chỉ xem)
-                                </a>
-                            </div>
-                        </div>
-                    }
-                    else
-                    {
-                        <div class="card border-0 shadow-sm overflow-hidden practice-review-preview">
-                            <iframe src="@Url.Action("ReviewFile", "Practice", new { id = Model.Id })"
-                                    title="Bản xem trước bài thực hành"
-                                    style="width: 100%; height: 100%; border: 0;"
-                                    allowfullscreen>
-                            </iframe>
-                        </div>
-                    }
+                    <div class="card border-0 shadow-sm overflow-hidden practice-review-preview">
+                        <iframe src="@Url.Action("ReviewFile", "Practice", new { id = Model.Id })"
+                                title="Bản xem trước bài thực hành"
+                                style="width: 100%; height: 100%; border: 0;"
+                                allowfullscreen>
+                        </iframe>
+                    </div>
                 }
             </div>
 
@@ -263,6 +258,36 @@
 {
     @section scripts {
         <script>
+        window.addEventListener('load', async function () {
+            const frame = document.getElementById('original-preview-frame');
+            if (!frame) return;
+
+            const loading = document.getElementById('original-preview-loading');
+            const error = document.getElementById('original-preview-error');
+            const expectedType = frame.dataset.previewType;
+            try {
+                const response = await fetch(frame.dataset.previewUrl);
+                const contentType = (response.headers.get('Content-Type') || '').split(';')[0].trim();
+                if (!response.ok || response.redirected || contentType !== expectedType) {
+                    throw new Error('Preview unavailable');
+                }
+
+                if (expectedType === 'text/html') {
+                    if (!(response.headers.get('Content-Security-Policy') || '').startsWith('sandbox;')) {
+                        throw new Error('Preview unavailable');
+                    }
+                    frame.srcdoc = await response.text();
+                } else {
+                    frame.src = URL.createObjectURL(await response.blob());
+                }
+                frame.style.display = 'block';
+            } catch {
+                error.hidden = false;
+            } finally {
+                loading.hidden = true;
+            }
+        });
+
         (function ($) {
             $('#btn-save-review-grade').on('click', function () {
                 const $btn = $(this);

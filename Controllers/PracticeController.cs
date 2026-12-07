@@ -174,8 +174,21 @@ namespace itexam_v2.Controllers
                 ? "Quay lại Bàn làm việc GV"
                 : "Quay lại danh sách";
 
+            if (CanAutoOpenOriginal(result.Data, currentUser))
+            {
+                var original = await _gradingGrantService.GetOriginalPracticeAsync(id, currentUser);
+                ViewBag.IsOriginalPreview = true;
+                ViewBag.HasGoogleLink = original.IsSuccess && original.Data.HasGoogleLink;
+                ViewBag.OriginalPreviewError = original.IsSuccess ? null : original.Message;
+            }
+
             return View(result.Data);
         }
+
+        internal static bool CanAutoOpenOriginal(StudentPractice practice, UserSessionModel user) =>
+            user?.IsTeacher == true && practice.UsesPrivateStorage &&
+            PracticeOriginalPreview.GetExportMimeType(practice.AppType, pdf: false) != null &&
+            PracticeGradingGrantService.IsSubmittedAndLockedPractice(practice);
 
         [HttpGet]
         [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
@@ -280,6 +293,7 @@ namespace itexam_v2.Controllers
                 return HttpNotFound();
             }
 
+            string stage = "export";
             try
             {
                 var source = await _cloudProvider.ExportLockedPracticeAsync(practice.CloudFileId, practice.PermissionId, mimeType);
@@ -290,9 +304,10 @@ namespace itexam_v2.Controllers
 
                 using (source)
                 {
+                    stage = "render";
                     string html = PracticeOriginalPreview.RenderArchive(source);
                     Response.AppendHeader("Content-Security-Policy",
-                        "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'");
+                        "sandbox; frame-ancestors 'self'; " + PracticeOriginalPreview.ContentPolicy);
                     return Content(html, "text/html", Encoding.UTF8);
                 }
             }
@@ -300,6 +315,10 @@ namespace itexam_v2.Controllers
                 ex is ArgumentException || ex is InvalidOperationException || ex is Google.GoogleApiException ||
                 ex is System.Configuration.ConfigurationErrorsException)
             {
+                var upstream = ex as Google.GoogleApiException ?? ex.InnerException as Google.GoogleApiException;
+                System.Diagnostics.Trace.TraceWarning(
+                    "Original practice preview failed: practice={0}, type={1}, stage={2}, exception={3}, upstream HTTP={4}",
+                    id.Value, mimeType, stage, ex.GetType().Name, (int?)upstream?.HttpStatusCode);
                 Response.StatusCode = 502;
                 Response.TrySkipIisCustomErrors = true;
                 return Content(
