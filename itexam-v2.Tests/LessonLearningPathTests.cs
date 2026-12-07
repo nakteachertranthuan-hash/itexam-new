@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Globalization;
+using System.Linq;
 using System.Reflection;
 using System.Web.Mvc;
 using itexam_v2.Common.Enums;
@@ -15,6 +16,24 @@ namespace itexam_v2.Tests
     [TestFixture]
     public class LessonLearningPathTests
     {
+        [Test]
+        public void ExistingPracticeTopicMayBeKeptWithoutOpeningOtherUnassignedTopics()
+        {
+            var topics = new[]
+            {
+                new PracticeTopic { Id = 1, SchoolId = 1, SubjectId = 2, IsPublished = true },
+                new PracticeTopic { Id = 2, SchoolId = 1, SubjectId = 2, IsPublished = true },
+                new PracticeTopic { Id = 3, SchoolId = 1, SubjectId = 1, IsPublished = true },
+                new PracticeTopic { Id = 4, SchoolId = 2, SubjectId = 2, IsPublished = true }
+            }.AsQueryable();
+            Assert.That(LessonScope.SelectablePracticeTopics(topics, 1, new[] { 1 }).Select(p => p.Id),
+                Is.EqualTo(new[] { 3 }));
+            Assert.That(LessonScope.SelectablePracticeTopics(topics, 1, new[] { 1 }, 1).Select(p => p.Id),
+                Is.EqualTo(new[] { 1, 3 }));
+            Assert.That(LessonScope.SelectablePracticeTopics(topics, 1, new[] { 1 }, 4).Select(p => p.Id),
+                Is.EqualTo(new[] { 3 }));
+        }
+
         [Test]
         public void ValidateAndNormalizeQuiz_AcceptsValidQ1AndQ2AndNormalizesIds()
         {

@@ -419,6 +419,16 @@
                 $('#lesson-id').val(raw.Id);
                 $('#lesson-subject').val(raw.SubjectId).prop('disabled', true);
                 $('#lesson-grade').val(raw.Grade);
+                const $practice = $('#lesson-practice-topic');
+                $practice.find('[data-existing-topic]').remove();
+                if (raw.PracticeTopicId && !$practice.find('option').filter(function () {
+                    return this.value === String(raw.PracticeTopicId);
+                }).length) {
+                    $practice.append($('<option>').val(raw.PracticeTopicId).attr({
+                        'data-existing-topic': 'true',
+                        'data-grade': raw.Grade
+                    }).text('Bài thực hành đã gắn'));
+                }
                 filterPracticeTopicsByGrade();
                 $('#lesson-order').val(raw.OrderIndex);
                 $('#lesson-published').prop('checked', raw.IsPublished);
@@ -444,6 +454,7 @@
         $('#btn-reset-lesson').on('click', function () {
             $('#lesson-id').val('');
             $('#lesson-subject').prop('selectedIndex', 0).prop('disabled', false);
+            $('#lesson-practice-topic [data-existing-topic]').remove();
             $('#lesson-practice-topic').val('');
             $('#lesson-quiz-pass-score').val('6.5');
             $('#editor-form-title').text('Soạn Bài học & Lộ trình mới');

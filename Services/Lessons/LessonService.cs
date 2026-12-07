@@ -15,6 +15,13 @@ namespace itexam_v2.Services.Lessons
 {
     internal static class LessonScope
     {
+        internal static IQueryable<PracticeTopic> SelectablePracticeTopics(IQueryable<PracticeTopic> topics,
+            int? schoolId, IEnumerable<int> subjectIds, int? existingTopicId = null)
+        {
+            return topics.Where(p => p.IsPublished && p.SchoolId.HasValue && p.SchoolId == schoolId &&
+                (p.Id == existingTopicId || subjectIds.Contains(p.SubjectId)));
+        }
+
         internal static bool CanCreate(UserSessionModel user)
         {
             return user != null && user.IsTeacher && user.SchoolId > 0;
@@ -510,13 +517,9 @@ namespace itexam_v2.Services.Lessons
                 : null;
             if (practiceTopicId.HasValue)
             {
-                var topic = await _db.PracticeTopics.AsNoTracking()
-                    .FirstOrDefaultAsync(p => p.Id == practiceTopicId.Value
-                        && p.IsPublished
-                        && subjects.Contains(p.SubjectId)
-                        && p.SchoolId.HasValue
-                        && currentUser.SchoolId.HasValue
-                        && p.SchoolId.Value == currentUser.SchoolId.Value);
+                var topic = await LessonScope.SelectablePracticeTopics(_db.PracticeTopics.AsNoTracking(),
+                        currentUser.SchoolId, subjects, entity?.PracticeTopicId)
+                    .FirstOrDefaultAsync(p => p.Id == practiceTopicId.Value);
                 if (topic == null)
                 {
                     return model_Result<int>.Fail("Bài thực hành được chọn không tồn tại hoặc không thuộc trường của bạn.");

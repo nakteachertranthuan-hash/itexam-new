@@ -93,8 +93,8 @@ namespace itexam_v2.Controllers
                 .ThenBy(l => l.OrderIndex)
                 .ToListAsync();
 
-            var practiceTopics = await _db.PracticeTopics.AsNoTracking()
-                .Where(p => p.IsPublished && p.SchoolId == currentUser.SchoolId && subjectIds.Contains(p.SubjectId))
+            var practiceTopics = await LessonScope.SelectablePracticeTopics(_db.PracticeTopics.AsNoTracking(),
+                    currentUser.SchoolId, subjectIds)
                 .OrderBy(p => p.Grade)
                 .ThenBy(p => p.Title)
                 .Select(p => new LessonPracticeOptionViewModel
