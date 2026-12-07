@@ -65,6 +65,7 @@ namespace itexam_v2.Filters
             // 2. Chưa đăng nhập
             if (currentSession == null)
             {
+                LoginDeviceGuardService.LogRejection("CustomAuth", "MissingAspNetSession");
                 HandleUnauthenticatedRequest(filterContext, "Vui lòng đăng nhập để tiếp tục.");
                 return;
             }

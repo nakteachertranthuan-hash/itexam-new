@@ -70,6 +70,7 @@ namespace itexam_v2.Services.Auth
         {
             if (currentSession == null || currentSession.UserId <= 0)
             {
+                LoginDeviceGuardService.LogRejection("AuthVerification", "MissingAspNetSession", currentSession);
                 return model_Result<UserSessionModel>.SessionFail(
                     SessionVerifyStatus.SessionExpired,
                     "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
@@ -78,7 +79,7 @@ namespace itexam_v2.Services.Auth
             if (!reloadProfile)
             {
                 if (!await new LoginDeviceGuardService(_db).TouchAsync(currentSession, DateTime.UtcNow).ConfigureAwait(false))
-                    return ExpireSession();
+                    return await ExpireSessionAsync(currentSession).ConfigureAwait(false);
                 if (requireCompletedProfile && currentSession.IsStudent && !currentSession.IsProfileCompleted)
                 {
                     return model_Result<UserSessionModel>.SessionFail(
@@ -97,6 +98,7 @@ namespace itexam_v2.Services.Auth
 
             if (dbUser == null || !dbUser.IsActive)
             {
+                LoginDeviceGuardService.LogRejection("AuthVerification", "AccountUnavailable", currentSession);
                 return model_Result<UserSessionModel>.SessionFail(
                     SessionVerifyStatus.AccountLocked,
                     "Tài khoản của bạn đã bị khóa hoặc không còn tồn tại trong hệ thống.");
@@ -104,6 +106,7 @@ namespace itexam_v2.Services.Auth
 
             if (!string.Equals(dbUser.SecurityStamp, currentSession.SecurityStamp, StringComparison.Ordinal))
             {
+                LoginDeviceGuardService.LogRejection("AuthVerification", "StampRevoked", currentSession);
                 return model_Result<UserSessionModel>.SessionFail(
                     SessionVerifyStatus.SecurityStampMismatch,
                     "Phiên làm việc không còn hiệu lực do tài khoản vừa đăng nhập ở thiết bị khác hoặc thay đổi thông tin bảo mật.");
@@ -111,13 +114,14 @@ namespace itexam_v2.Services.Auth
 
             if (dbUser.Role != currentSession.Role)
             {
+                LoginDeviceGuardService.LogRejection("AuthVerification", "RoleChanged", currentSession);
                 return model_Result<UserSessionModel>.SessionFail(
                     SessionVerifyStatus.RoleOrGradeChanged,
                     "Quyền hạn tài khoản của bạn vừa thay đổi. Vui lòng đăng nhập lại.");
             }
 
             if (!await new LoginDeviceGuardService(_db).TouchAsync(currentSession, DateTime.UtcNow).ConfigureAwait(false))
-                return ExpireSession();
+                return await ExpireSessionAsync(currentSession).ConfigureAwait(false);
 
             // Đồng bộ lại thông tin Trường/Lớp/Khối/Môn học mới nhất từ Database vào Session
             currentSession.FullName = dbUser.FullName;
@@ -143,8 +147,11 @@ namespace itexam_v2.Services.Auth
             return model_Result<UserSessionModel>.Success(currentSession);
         }
 
-        private static model_Result<UserSessionModel> ExpireSession()
+        private async Task<model_Result<UserSessionModel>> ExpireSessionAsync(UserSessionModel session)
         {
+            var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == session.UserId).ConfigureAwait(false);
+            var reason = LoginDeviceGuardService.GetRejectionReason(user, session, DateTime.UtcNow, LoginDeviceGuardService.IdleTimeout);
+            LoginDeviceGuardService.LogRejection("AuthVerification", reason ?? "SessionChanged", session);
             return model_Result<UserSessionModel>.SessionFail(SessionVerifyStatus.SessionExpired,
                 "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
         }

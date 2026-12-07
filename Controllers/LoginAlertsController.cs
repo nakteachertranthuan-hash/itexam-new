@@ -13,12 +13,15 @@ namespace itexam_v2.Controllers
     {
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> SessionPing()
+        public async Task<JsonResult> SessionPing(bool userActivity = false, int? examAttemptId = null)
         {
             using (var db = new ItExamDbContext())
             {
-                var session = new SessionHelper().GetCurrentSession();
-                var state = await new LoginDeviceGuardService(db).PingAsync(session);
+                var sessionHelper = new SessionHelper();
+                var session = sessionHelper.GetCurrentSession();
+                var state = await new LoginDeviceGuardService(db).PingAsync(session, userActivity, examAttemptId);
+                if (state?.RenewAuthCookie == true)
+                    sessionHelper.RenewAuthCookie(session.Username, LoginDeviceGuardService.IdleTimeout);
                 return Json(new
                 {
                     active = state != null,

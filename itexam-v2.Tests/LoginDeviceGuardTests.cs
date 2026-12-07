@@ -62,6 +62,70 @@ namespace itexam_v2.Tests
             Assert.That(LoginDeviceGuardService.MatchesSession(user, SessionFor(user), Now, IdleTimeout), Is.True);
         }
 
+        [TestCase(UserRole.Student)]
+        [TestCase(UserRole.Teacher)]
+        public void WorkspaceActivityExtendsOnlyTheCurrentUnexpiredSession(UserRole role)
+        {
+            var user = ActiveStudent();
+            user.Role = role;
+            var session = SessionFor(user);
+
+            Assert.That(LoginDeviceGuardService.RecordPresence(user, session, Now, IdleTimeout, renewActivity: true), Is.True);
+            Assert.That(user.ActiveSessionLastActivityAt, Is.EqualTo(Now));
+            Assert.That(user.SecurityStamp, Is.EqualTo(session.SecurityStamp));
+            Assert.That(LoginDeviceGuardService.RecordPresence(user, session, Now + IdleTimeout, IdleTimeout, renewActivity: true), Is.False);
+            Assert.That(user.ActiveSessionLastActivityAt, Is.EqualTo(Now));
+
+            LoginDeviceGuardService.StartSession(user, Now.AddMinutes(21));
+            Assert.That(LoginDeviceGuardService.RecordPresence(user, session, Now.AddMinutes(22), IdleTimeout, renewActivity: true), Is.False);
+            Assert.That(user.ActiveSessionLastActivityAt, Is.EqualTo(Now.AddMinutes(21)));
+        }
+
+        [Test]
+        public void AutomaticActivityRequiresAnOwnedLiveExamInTheStudentsSchool()
+        {
+            var student = ActiveStudent();
+            var attempt = new ExamAttempt
+            {
+                Id = 0,
+                StudentId = student.Id,
+                Exam = new Exam { SchoolId = student.SchoolId },
+                Status = ExamAttemptStatus.Doing,
+                ExpiresAt = Now.AddMinutes(1)
+            };
+            var attempts = new[] { attempt }.AsQueryable();
+
+            Assert.That(LoginDeviceGuardService.LiveExamAttempts(attempts, student, 0, Now).Single(), Is.SameAs(attempt));
+            Assert.That(LoginDeviceGuardService.LiveExamAttempts(attempts, student, 1, Now).Any(), Is.False);
+            Assert.That(LoginDeviceGuardService.LiveExamAttempts(attempts, student, 0, attempt.ExpiresAt).Any(), Is.False);
+            attempt.StudentId++;
+            Assert.That(LoginDeviceGuardService.LiveExamAttempts(attempts, student, 0, Now).Any(), Is.False);
+            attempt.StudentId = student.Id;
+            attempt.Exam.SchoolId = student.SchoolId + 1;
+            Assert.That(LoginDeviceGuardService.LiveExamAttempts(attempts, student, 0, Now).Any(), Is.False);
+            attempt.Exam.SchoolId = student.SchoolId;
+            attempt.Status = ExamAttemptStatus.Submitted;
+            Assert.That(LoginDeviceGuardService.LiveExamAttempts(attempts, student, 0, Now).Any(), Is.False);
+            attempt.Status = ExamAttemptStatus.Doing;
+            student.Role = UserRole.Teacher;
+            Assert.That(LoginDeviceGuardService.LiveExamAttempts(attempts, student, 0, Now).Any(), Is.False);
+        }
+
+        [Test]
+        public void RejectionDiagnosticsDistinguishMissingIdleAndRevokedSessions()
+        {
+            var user = ActiveStudent();
+            var session = SessionFor(user);
+            Assert.That(LoginDeviceGuardService.GetRejectionReason(user, session, Now, IdleTimeout), Is.Null);
+            Assert.That(LoginDeviceGuardService.GetRejectionReason(user, null, Now, IdleTimeout), Is.EqualTo("MissingAspNetSession"));
+            Assert.That(LoginDeviceGuardService.GetRejectionReason(user, session, Now + IdleTimeout, IdleTimeout), Is.EqualTo("IdleExpired"));
+            user.Role = UserRole.Teacher;
+            Assert.That(LoginDeviceGuardService.GetRejectionReason(user, session, Now, IdleTimeout), Is.EqualTo("RoleChanged"));
+            user.Role = UserRole.Student;
+            LoginDeviceGuardService.EndSession(user);
+            Assert.That(LoginDeviceGuardService.GetRejectionReason(user, session, Now, IdleTimeout), Is.EqualTo("StampRevoked"));
+        }
+
         [Test]
         public void PasswordResetRevokesTheOldSessionAndDoesNotBlockFreshLogin()
         {
