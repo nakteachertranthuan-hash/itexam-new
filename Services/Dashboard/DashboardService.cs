@@ -229,7 +229,7 @@ namespace itexam_v2.Services.Dashboard
             int? adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
             bool systemAdmin = AccessScopeService.IsSystemAdmin(currentUser);
 
-            var lessonQuery = LessonScope.ForUser(_db.Lessons.AsNoTracking(), currentUser);
+            var lessonQuery = LessonScope.ForTeacher(_db.Lessons.AsNoTracking(), currentUser, teacherSubjects);
             var topicQuery = AccessScopeService.PracticeTopicsForStaff(_db.PracticeTopics.AsNoTracking(), currentUser, teacherSubjects);
             var questionQuery = TeacherExamManageService.QuestionsInBankScope(_db.Questions.AsNoTracking(), currentUser)
                 .Where(q => q.IsActive);
@@ -237,7 +237,6 @@ namespace itexam_v2.Services.Dashboard
 
             if (!currentUser.IsAdmin)
             {
-                lessonQuery = lessonQuery.Where(l => teacherSubjects.Contains(l.SubjectId));
                 questionQuery = questionQuery.Where(q => teacherSubjects.Contains(q.SubjectId));
                 examQuery = examQuery.Where(e => teacherSubjects.Contains(e.SubjectId));
             }

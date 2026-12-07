@@ -44,6 +44,16 @@ namespace itexam_v2.Services.Lessons
             var grade = student.Grade.Value;
             return ForUser(lessons, student).Where(l => l.Grade == grade && l.IsPublished);
         }
+
+        internal static IQueryable<Lesson> ForTeacher(IQueryable<Lesson> lessons, UserSessionModel teacher,
+            IEnumerable<int> subjectIds)
+        {
+            if (!CanCreate(teacher))
+                return lessons.Where(l => false);
+
+            int teacherId = teacher.UserId;
+            return ForUser(lessons, teacher).Where(l => l.CreatedByUserId == teacherId || subjectIds.Contains(l.SubjectId));
+        }
     }
 
     /// <summary>
@@ -198,12 +208,8 @@ namespace itexam_v2.Services.Lessons
 
             var lessons = currentUser.IsStudent
                 ? LessonScope.ForStudent(_db.Lessons.AsNoTracking(), currentUser)
-                : LessonScope.ForUser(_db.Lessons.AsNoTracking(), currentUser);
-            if (currentUser.IsTeacher)
-            {
-                var subjects = new AccessScopeService(_db).GetTeachingSubjectIds(currentUser);
-                lessons = lessons.Where(l => subjects.Contains(l.SubjectId));
-            }
+                : LessonScope.ForTeacher(_db.Lessons.AsNoTracking(), currentUser,
+                    new AccessScopeService(_db).GetTeachingSubjectIds(currentUser));
             var lesson = await lessons
                 .Include(l => l.PracticeTopic)
                 .FirstOrDefaultAsync(l => l.Id == lessonId);
@@ -501,14 +507,14 @@ namespace itexam_v2.Services.Lessons
             Lesson entity = null;
             if (model.Id > 0)
             {
-                entity = await LessonScope.ForUser(_db.Lessons, currentUser)
-                    .FirstOrDefaultAsync(l => l.Id == model.Id.Value && subjects.Contains(l.SubjectId));
+                entity = await LessonScope.ForTeacher(_db.Lessons, currentUser, subjects)
+                    .FirstOrDefaultAsync(l => l.Id == model.Id.Value);
                 if (entity == null)
                     return model_Result<int>.Fail("Không tìm thấy bài học cần chỉnh sửa.");
             }
 
             int subjectId = entity?.SubjectId ?? model.SubjectId ?? scope.GetEffectiveTeacherSubjectId(currentUser);
-            if (!subjects.Contains(subjectId))
+            if (entity == null && !subjects.Contains(subjectId))
                 return model_Result<int>.Fail("Bạn không có quyền soạn bài học cho môn học này.");
 
             // Kiểm tra bài thực hành gắn kèm (nếu có)

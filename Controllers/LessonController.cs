@@ -86,8 +86,7 @@ namespace itexam_v2.Controllers
             ViewBag.TeachingSubjects = await _db.Subjects.AsNoTracking().Where(s => subjectIds.Contains(s.Id))
                 .OrderByDescending(s => s.Id == primary).ThenBy(s => s.SubjectName)
                 .Select(s => new SelectListItem { Value = s.Id.ToString(), Text = s.SubjectName }).ToListAsync();
-            var allLessons = await LessonScope.ForUser(_db.Lessons.AsNoTracking(), currentUser)
-                .Where(l => subjectIds.Contains(l.SubjectId))
+            var allLessons = await LessonScope.ForTeacher(_db.Lessons.AsNoTracking(), currentUser, subjectIds)
                 .Include(l => l.PracticeTopic)
                 .OrderBy(l => l.Grade)
                 .ThenBy(l => l.OrderIndex)
