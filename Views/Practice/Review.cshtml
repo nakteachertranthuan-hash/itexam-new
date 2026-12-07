@@ -9,10 +9,10 @@
     bool isTeacherOrAdmin = currentUser != null && (currentUser.IsTeacher || currentUser.IsAdmin);
 
     string backUrl = ViewBag.BackUrl as string
-        ?? (isTeacherOrAdmin ? Url.Action("Index", "TeacherDashboard") : Url.Action("Index", "Practice"));
+        ?? (isTeacherOrAdmin ? "javascript:window.close();" : Url.Action("Index", "Practice"));
 
     string backText = ViewBag.BackButtonText as string
-        ?? (isTeacherOrAdmin ? "Quay lại Bàn làm việc GV" : "Quay lại danh sách");
+        ?? (isTeacherOrAdmin ? "Quay lại" : "Quay lại danh sách");
 
     bool isDrawIo = Model.AppType == WorkspaceAppType.DrawIO;
     bool hasDrawing = ViewBag.HasDrawing == true;

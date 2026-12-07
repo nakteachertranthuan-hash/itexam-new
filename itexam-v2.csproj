@@ -448,6 +448,7 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="bin\itexam-v2.dll" />
+    <Content Include="bin\itexam-v2.pdb" />
     <Content Include="Content\requiredCSS\bootstrap-grid.css" />
     <Content Include="Content\requiredCSS\bootstrap-grid.min.css" />
     <Content Include="Content\requiredCSS\bootstrap-grid.rtl.css" />
