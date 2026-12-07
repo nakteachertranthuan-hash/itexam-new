@@ -44,12 +44,12 @@ namespace itexam_v2.Services.Admin
         public const int MaxUsersPerRequest = 1000;
 
         private readonly ItExamDbContext _db;
-        private readonly IAccessScopeService _accessScope;
+        private readonly AccessScopeService _accessScope;
 
-        public ActivationReissueService(ItExamDbContext db, IAccessScopeService accessScope = null)
+        public ActivationReissueService(ItExamDbContext db)
         {
             _db = db ?? throw new ArgumentNullException(nameof(db));
-            _accessScope = accessScope ?? new AccessScopeService(_db);
+            _accessScope = new AccessScopeService(_db);
         }
 
         public static bool CanManage(AppUser user, UserSessionModel currentUser, ICollection<int> teacherClassIds)
@@ -67,7 +67,7 @@ namespace itexam_v2.Services.Admin
         public async Task<model_Result<List<StudentAccountItem>>> ListStudentAccountsAsync(int classId, UserSessionModel currentUser)
         {
             if (currentUser == null || !currentUser.IsTeacher || !currentUser.SchoolId.HasValue ||
-                !await _accessScope.CanAccessClassAsync(currentUser, classId))
+                !await _accessScope.CanManageStudentAccountsInClassAsync(currentUser, classId))
             {
                 return model_Result<List<StudentAccountItem>>.Fail("Bạn không được phân công phụ trách lớp học này.");
             }
@@ -94,7 +94,7 @@ namespace itexam_v2.Services.Admin
             if (currentUser == null || !currentUser.IsTeacher || !currentUser.SchoolId.HasValue || studentId <= 0)
                 return model_Result<bool>.Fail(unavailable);
 
-            var teacherClassIds = await _accessScope.GetAccessibleClassIdsAsync(currentUser);
+            var teacherClassIds = await _accessScope.GetStudentAccountClassIdsAsync(currentUser);
             var student = await _db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == studentId);
             if (!TryResetStudentPassword(student, currentUser, teacherClassIds))
                 return model_Result<bool>.Fail(unavailable);
@@ -139,7 +139,7 @@ namespace itexam_v2.Services.Admin
             }
 
             ICollection<int> teacherClassIds = currentUser.IsTeacher
-                ? new HashSet<int>(await _accessScope.GetAccessibleClassIdsAsync(currentUser))
+                ? new HashSet<int>(await _accessScope.GetStudentAccountClassIdsAsync(currentUser))
                 : null;
 
             var users = await _db.Users.AsNoTracking()

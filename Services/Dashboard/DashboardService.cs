@@ -366,7 +366,24 @@ namespace itexam_v2.Services.Dashboard
                 })
                 .ToList();
 
-            vm.AvailableSchoolYears = vm.Classes
+            var studentAccountClassIds = await new AccessScopeService(_db).GetStudentAccountClassIdsAsync(currentUser);
+            if (studentAccountClassIds.Count > 0)
+            {
+                vm.StudentAccountClasses = await _db.Classes.AsNoTracking()
+                    .Where(c => c.IsActive && studentAccountClassIds.Contains(c.Id))
+                    .OrderByDescending(c => c.SchoolYear)
+                    .ThenBy(c => c.Grade)
+                    .ThenBy(c => c.ClassName)
+                    .Select(c => new DashboardClassOption
+                    {
+                        Id = c.Id,
+                        ClassName = c.ClassName,
+                        SchoolYear = c.SchoolYear
+                    })
+                    .ToListAsync();
+            }
+
+            vm.AvailableSchoolYears = vm.Classes.Concat(vm.StudentAccountClasses)
                 .Where(c => !string.IsNullOrWhiteSpace(c.SchoolYear))
                 .Select(c => c.SchoolYear.Trim())
                 .Distinct(StringComparer.OrdinalIgnoreCase)
