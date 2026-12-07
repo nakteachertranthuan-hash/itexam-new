@@ -607,6 +607,28 @@ namespace itexam_v2.Tests
             Assert.That(PracticeController.ReviewPdfRequiresOriginalAccess(practice), Is.EqualTo(requiresOriginalAccess));
         }
 
+        [TestCase(UserRole.Teacher, WorkspaceAppType.GoogleDocs, true, PracticeStatus.Submitted, true, true)]
+        [TestCase(UserRole.Teacher, WorkspaceAppType.GoogleSlides, true, PracticeStatus.Graded, true, true)]
+        [TestCase(UserRole.Student, WorkspaceAppType.GoogleDocs, true, PracticeStatus.Submitted, true, false)]
+        [TestCase(UserRole.Teacher, WorkspaceAppType.DrawIO, true, PracticeStatus.Submitted, true, false)]
+        [TestCase(UserRole.Teacher, WorkspaceAppType.GoogleDocs, false, PracticeStatus.Submitted, true, false)]
+        [TestCase(UserRole.Teacher, WorkspaceAppType.GoogleDocs, true, PracticeStatus.InProgress, true, false)]
+        [TestCase(UserRole.Teacher, WorkspaceAppType.GoogleDocs, true, PracticeStatus.Submitted, false, false)]
+        public void ReviewOnlyAutoOpensTeacherPrivateLockedGoogleFiles(
+            UserRole role, WorkspaceAppType appType, bool privateStorage, PracticeStatus status, bool locked, bool autoOpens)
+        {
+            var practice = new StudentPractice
+            {
+                AppType = appType,
+                PermissionId = privateStorage ? "u:link:" : null,
+                Status = status,
+                AccessMode = locked ? WorkspaceAccessMode.AnyoneViewOnly : WorkspaceAccessMode.AnyoneCanEdit,
+                ClosedOrSubmittedAt = DateTime.Now
+            };
+            Assert.That(PracticeController.CanAutoOpenOriginal(practice, new UserSessionModel { Role = role }),
+                Is.EqualTo(autoOpens));
+        }
+
         [TestCase(WorkspaceAppType.GoogleDocs, false, "application/zip")]
         [TestCase(WorkspaceAppType.GoogleSheets, false, "application/zip")]
         [TestCase(WorkspaceAppType.GoogleSlides, false, "application/pdf")]
@@ -634,6 +656,40 @@ namespace itexam_v2.Tests
                     Assert.That(reader.ReadToEnd(), Is.EqualTo("%PDF-1.4"));
                 }
                 Assert.That(result.ContentType, Is.EqualTo("application/pdf"));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public async Task OriginalHtmlExportFailureReturnsPlainText502AndPdfRemainsAvailable()
+        {
+            var http = new FakeDriveHandler();
+            for (int i = 0; i < 2; i++)
+            {
+                http.Expect("GET", "/files/workspace", PrivateFile("workspace"));
+                http.Expect("GET", "/files/workspace/permissions", Permissions(Owner));
+                if (i == 0)
+                {
+                    http.Expect("GET", "/files/workspace/export", @"{""error"":{""message"":""Export failed""}}",
+                        query: "application%2Fzip", status: HttpStatusCode.BadRequest);
+                }
+                else
+                {
+                    http.Expect("GET", "/files/workspace/export", "%PDF-1.4", query: "application%2Fpdf");
+                }
+            }
+            using (var drive = NewDrive(http))
+            using (var controller = NewOriginalController(new OriginalPracticeGrants(WorkspaceAppType.GoogleDocs),
+                new GoogleDriveStorageProvider(() => drive)))
+            {
+                var failed = (ContentResult)await controller.OriginalFileContent(0);
+                Assert.That(controller.Response.StatusCode, Is.EqualTo(502));
+                Assert.That(failed.ContentType, Is.EqualTo("text/plain"));
+                Assert.That(failed.Content, Does.Contain("PDF dự phòng").And.Not.Contain("Export failed"));
+
+                var pdf = (FileStreamResult)await controller.OriginalFileContent(0, pdf: true);
+                using (pdf.FileStream)
+                    Assert.That(pdf.ContentType, Is.EqualTo("application/pdf"));
                 http.AssertDone();
             }
         }
@@ -670,6 +726,8 @@ namespace itexam_v2.Tests
                 ("images/not-an-image.png", Encoding.UTF8.GetBytes("<svg/>"))))
             {
                 string html = PracticeOriginalPreview.RenderArchive(archive);
+                Assert.That(html, Does.Contain("http-equiv=\"Content-Security-Policy\" content=\"" +
+                    PracticeOriginalPreview.ContentPolicy + "\""));
                 Assert.That(HttpUtility.HtmlDecode(html), Does.Contain("<h1>Bài tập</h1>"));
                 Assert.That(html, Does.Contain("Link text")
                     .And.Contain("<td colspan=\"2\">A &amp; B</td>").And.Contain("data:image/png;base64," + png));
