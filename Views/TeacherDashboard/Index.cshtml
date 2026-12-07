@@ -354,9 +354,9 @@
                                 <label for="account-filter-class" class="form-label small fw-bold text-secondary mb-1">Chọn lớp học</label>
                                 <select id="account-filter-class" class="form-select form-select-sm">
                                     <option value="">-- Chọn lớp học --</option>
-                                    @if (Model != null && Model.Classes != null)
+                                    @if (Model != null)
                                     {
-                                        foreach (var cls in Model.Classes.Where(c => c.IsActive))
+                                        foreach (var cls in Model.StudentAccountClasses)
                                         {
                                             <option value="@cls.Id" data-school-year="@cls.SchoolYear">Lớp @cls.ClassName (@cls.SchoolYear)</option>
                                         }
