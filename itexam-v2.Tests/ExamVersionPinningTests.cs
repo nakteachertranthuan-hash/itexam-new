@@ -214,6 +214,28 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void StartingPracticePinsTemplatePromptAndRubricFromTheSameRevision()
+        {
+            var oldQuestion = new Question { Id = 7, QuestionType = QuestionType.CloudPractice, ContentHtml = "Old prompt",
+                OptionsJson = "{\"appType\":1,\"templateFileId\":\"previous-drive-id\"}", AnswerKeyJson = "{\"rubric\":\"Old rubric\"}" };
+            var latest = new Question { Id = 7, QuestionType = QuestionType.CloudPractice, ContentHtml = "New prompt",
+                OptionsJson = "{\"appType\":1,\"templateFileId\":\"replacement-drive-id\"}", AnswerKeyJson = "{\"rubric\":\"New rubric\"}" };
+            var selected = new ExamQuestion { QuestionId = 7, Question = oldQuestion, Score = 3m };
+            var previous = ExamWorkflowService.NewPinnedAnswer(10, selected, Now);
+
+            ExamWorkflowService.RefreshPracticeQuestionSnapshots(new[] { selected }, new Dictionary<int, Question> { { 7, latest } });
+            var current = ExamWorkflowService.NewPinnedAnswer(11, selected, Now.AddMinutes(1));
+
+            Assert.That(previous.ContentHtmlAtStart, Is.EqualTo(oldQuestion.ContentHtml));
+            Assert.That(previous.OptionsJsonAtStart, Is.EqualTo(oldQuestion.OptionsJson));
+            Assert.That(previous.AnswerKeyJsonAtStart, Is.EqualTo(oldQuestion.AnswerKeyJson));
+            Assert.That(current.ContentHtmlAtStart, Is.EqualTo(latest.ContentHtml));
+            Assert.That(current.OptionsJsonAtStart, Is.EqualTo(latest.OptionsJson));
+            Assert.That(current.AnswerKeyJsonAtStart, Is.EqualTo(latest.AnswerKeyJson));
+            Assert.That(current.MaxScoreAtStart, Is.EqualTo(3m));
+        }
+
+        [Test]
         public void QuestionReportShowsVersionTheStudentSaw()
         {
             var eq = ExamQuestionV1();

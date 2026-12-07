@@ -241,10 +241,9 @@ namespace itexam_v2.Services.Exams
                 {
                     if (practiceQuestionIds.Count > 0)
                     {
-                        var latestOptions = await _db.Questions.AsNoTracking().Where(q => practiceQuestionIds.Contains(q.Id))
-                            .Select(q => new { q.Id, q.OptionsJson }).ToDictionaryAsync(q => q.Id, q => q.OptionsJson);
-                        foreach (var eq in orderedExamQuestions.Where(eq => latestOptions.ContainsKey(eq.QuestionId)))
-                            eq.Question.OptionsJson = latestOptions[eq.QuestionId];
+                        var latestQuestions = await _db.Questions.AsNoTracking().Where(q => practiceQuestionIds.Contains(q.Id))
+                            .ToDictionaryAsync(q => q.Id);
+                        RefreshPracticeQuestionSnapshots(orderedExamQuestions, latestQuestions);
                     }
 
                     int lastAttemptNumber = await attempts.MaxAsync(a => (int?)a.AttemptNumber) ?? 0;
@@ -1419,6 +1418,16 @@ ELSE
                 ExplanationHtmlAtStart = question.ExplanationHtml,
                 UpdatedAt = now
             };
+        }
+
+        internal static void RefreshPracticeQuestionSnapshots(IEnumerable<ExamQuestion> selectedQuestions,
+            IReadOnlyDictionary<int, Question> latestQuestions)
+        {
+            foreach (var selected in selectedQuestions)
+            {
+                if (latestQuestions.TryGetValue(selected.QuestionId, out var latest))
+                    selected.Question = latest;
+            }
         }
 
         internal static bool HasPinnedQuestion(ExamAttemptAnswer answer)
