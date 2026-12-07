@@ -630,7 +630,7 @@ namespace itexam_v2.Services.Exams
             else
             {
                 targetSchoolId = GetAuthoredSchoolId(currentUser, model.SchoolId);
-                if (!targetSchoolId.HasValue || !await _db.Schools.AnyAsync(s => s.Id == targetSchoolId && s.IsActive))
+                if (!await IsActiveExamSchoolAsync(targetSchoolId))
                 {
                     return model_Result<int>.Fail("Vui lòng chọn một trường đang hoạt động cho đề kiểm tra.");
                 }
@@ -790,10 +790,25 @@ namespace itexam_v2.Services.Exams
                 return model_Result<int>.Fail(notAllowed);
             }
 
+            if (!await IsActiveExamSchoolAsync(source.SchoolId))
+            {
+                return model_Result<int>.Fail("Vui lòng chọn một trường đang hoạt động cho đề kiểm tra.");
+            }
+
             var copy = CreateExamQuestionCopy(source, currentUser.UserId);
             _db.Exams.Add(copy);
             await _db.SaveChangesAsync();
             return model_Result<int>.Success(copy.Id, "Đã sao chép câu hỏi sang đề kiểm tra mới.");
+        }
+
+        private Task<bool> IsActiveExamSchoolAsync(int? schoolId)
+        {
+            return schoolId.HasValue ? ActiveExamSchool(_db.Schools, schoolId).AnyAsync() : Task.FromResult(false);
+        }
+
+        internal static IQueryable<School> ActiveExamSchool(IQueryable<School> schools, int? schoolId)
+        {
+            return schools.Where(s => s.Id == schoolId && s.IsActive);
         }
 
         internal static bool CanEditExam(Exam exam, UserSessionModel user, IAccessScopeService accessScope)

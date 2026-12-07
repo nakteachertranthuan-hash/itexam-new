@@ -76,6 +76,21 @@ namespace ItExam.Tests
             Assert.That(TeacherExamManageService.CanEditExam(exam, user, scope), Is.EqualTo(allowed));
         }
 
+        [TestCase(4, true)]
+        [TestCase(5, false)]
+        [TestCase(6, false)]
+        [TestCase(null, false)]
+        public void CreatingOrCopyingRequiresAnActiveSchool(int? schoolId, bool allowed)
+        {
+            var schools = new[]
+            {
+                new School { Id = 4, IsActive = true },
+                new School { Id = 5, IsActive = false }
+            }.AsQueryable();
+
+            Assert.That(TeacherExamManageService.ActiveExamSchool(schools, schoolId).Any(), Is.EqualTo(allowed));
+        }
+
         [TestCase("{}")]
         [TestCase("[]")]
         [TestCase("null")]
