@@ -28,11 +28,6 @@ namespace itexam_v2.Services.Exams
             return type == QuestionType.CloudPractice;
         }
 
-        internal static decimal EffectiveScore(decimal requestedScore)
-        {
-            return requestedScore > 0 ? Math.Round(requestedScore, 2, MidpointRounding.AwayFromZero) : 1.0m;
-        }
-
         /// <summary>
         /// Đề có câu thực hành (được rút vào đề) phải có đúng 7 điểm tự chấm và 3 điểm thực hành.
         /// Với ma trận, mỗi loại được rút phải cùng một mức điểm để tổng điểm mọi đề phát ra đều như nhau.

@@ -53,6 +53,34 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void TwentyUpdatedHalfPointQuestionsGradeToTenWithoutChangingStartedAttempts()
+        {
+            var links = Enumerable.Range(1, 20).Select(id =>
+            {
+                var link = ExamQuestionV1();
+                link.Question.Id = link.QuestionId = id;
+                return link;
+            }).ToArray();
+            var started = links.Select(link => ExamWorkflowService.NewPinnedAnswer(10, link, Now)).ToArray();
+
+            foreach (var link in links)
+                link.Score = 0.5m;
+
+            var newer = links.Select(link => ExamWorkflowService.NewPinnedAnswer(11, link, Now.AddMinutes(1))).ToArray();
+            var strategies = new QuestionStrategyFactory();
+            decimal startedTotal = 0m, newerTotal = 0m;
+            for (int i = 0; i < links.Length; i++)
+            {
+                started[i].StudentAnswerJson = newer[i].StudentAnswerJson = KeyA;
+                startedTotal += ExamWorkflowService.GradeAnswer(started[i], links[i], false, strategies);
+                newerTotal += ExamWorkflowService.GradeAnswer(newer[i], links[i], false, strategies);
+            }
+
+            Assert.That(startedTotal, Is.EqualTo(40m));
+            Assert.That(newerTotal, Is.EqualTo(10m));
+        }
+
+        [Test]
         public void PinnedQuestionRemovedFromExamIsStillGraded()
         {
             var eq = ExamQuestionV1();

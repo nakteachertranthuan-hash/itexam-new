@@ -1,10 +1,17 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Text;
+using System.Web;
+using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
+using itexam_v2.Models.Teacher;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Dashboard;
 using itexam_v2.Services.Exams;
@@ -17,6 +24,92 @@ namespace ItExam.Tests
     [TestFixture]
     public class ExamPracticeTests
     {
+        [TestCase("0.5", 50)]
+        [TestCase("0,5", 50)]
+        [TestCase("0,01", 1)]
+        [TestCase("10.00", 1000)]
+        [TestCase(null, 0)]
+        [TestCase("", 0)]
+        [TestCase("-0,5", 0)]
+        [TestCase("0", 0)]
+        [TestCase("0.501", 0)]
+        [TestCase("0,500", 0)]
+        [TestCase("foo", 0)]
+        [TestCase("1e0", 0)]
+        [TestCase("1,000.00", 0)]
+        [TestCase("10.01", 0)]
+        [TestCase("1000", 0)]
+        [TestCase("100000000000000000000000000000", 0)]
+        public void ExamQuestionScoreBindsFromVietnameseForm(string text, int expectedCents)
+        {
+            var values = new NameValueCollection { { "SelectedQuestions[0].QuestionId", "123" } };
+            if (text != null)
+                values.Add("SelectedQuestions[0].Score", text);
+            AssertExamQuestionScoreBinding(
+                new NameValueCollectionValueProvider(values, CultureInfo.GetCultureInfo("vi-VN")),
+                new ControllerContext(), expectedCents);
+        }
+
+        [TestCase("0.5", 50)]
+        [TestCase("\"0.5\"", 50)]
+        [TestCase("\"0,5\"", 50)]
+        [TestCase("0.501", 0)]
+        [TestCase("\"1,2,3\"", 0)]
+        [TestCase("null", 0)]
+        public void ExamQuestionScoreBindsFromJson(string jsonScore, int expectedCents)
+        {
+            using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(
+                "{\"SelectedQuestions\":[{\"QuestionId\":123,\"Score\":" + jsonScore + "}]}")))
+            {
+                var controller = new ControllerContext { HttpContext = new JsonContext(stream) };
+                var provider = new JsonValueProviderFactory().GetValueProvider(controller);
+                AssertExamQuestionScoreBinding(provider, controller, expectedCents);
+            }
+        }
+
+        private static void AssertExamQuestionScoreBinding(IValueProvider provider, ControllerContext controller, int expectedCents)
+        {
+            var context = new ModelBindingContext
+            {
+                ModelMetadata = ModelMetadataProviders.Current.GetMetadataForType(null, typeof(ExamUpsertViewModel)),
+                ValueProvider = provider
+            };
+            var exam = (ExamUpsertViewModel)new DefaultModelBinder().BindModel(controller, context);
+
+            Assert.That(exam.SelectedQuestions.Single().QuestionId, Is.EqualTo(123));
+            if (expectedCents > 0)
+            {
+                Assert.That(context.ModelState.IsValidField("SelectedQuestions[0].Score"), Is.True);
+                Assert.That(exam.SelectedQuestions.Single().Score, Is.EqualTo(expectedCents / 100m));
+            }
+            else
+            {
+                Assert.That(context.ModelState["SelectedQuestions[0].Score"].Errors.Select(error => error.ErrorMessage),
+                    Does.Contain(ExamQuestionPickItem.InvalidScoreMessage));
+            }
+        }
+
+        private sealed class JsonContext : HttpContextBase
+        {
+            public JsonContext(Stream stream)
+            {
+                Request = new JsonRequest(stream);
+            }
+
+            public override HttpRequestBase Request { get; }
+        }
+
+        private sealed class JsonRequest : HttpRequestBase
+        {
+            public JsonRequest(Stream stream)
+            {
+                InputStream = stream;
+            }
+
+            public override string ContentType => "application/json";
+            public override Stream InputStream { get; }
+        }
+
         [Test]
         public void ExamsWithoutPracticeKeepFreeScores()
         {
@@ -32,6 +125,18 @@ namespace ItExam.Tests
 
             var invalid = new[] { (QuestionType.SingleChoice, 8m), (QuestionType.CloudPractice, 2m) };
             Assert.That(ExamPracticeRules.ValidateMixedScore(invalid, null), Does.Contain("8 điểm tự chấm").And.Contain("2 điểm thực hành"));
+        }
+
+        [Test]
+        public void MixedExamPreservesSevenAndThreeWithFractionalQuestionScores()
+        {
+            var picked = Enumerable.Repeat((QuestionType.SingleChoice, 0.5m), 14)
+                .Concat(Enumerable.Repeat((QuestionType.CloudPractice, 1.5m), 2)).ToArray();
+            var matrix = new Dictionary<QuestionType, int> { [QuestionType.SingleChoice] = 14, [QuestionType.CloudPractice] = 2 };
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, null), Is.Null);
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, matrix), Is.Null);
+            matrix[QuestionType.SingleChoice] = 13;
+            Assert.That(ExamPracticeRules.ValidateMixedScore(picked, matrix), Is.Not.Null);
         }
 
         [Test]
@@ -190,10 +295,10 @@ namespace ItExam.Tests
         }
 
         [Test]
-        public void ScoresAreRoundedToStoredPrecisionBeforeTheSevenThreeCheck()
+        public void SevenThreeCheckRejectsTheoryTotalOneCentShort()
         {
-            var picked = new[] { 2.333m, 2.333m, 2.334m }
-                .Select(score => (QuestionType.SingleChoice, ExamPracticeRules.EffectiveScore(score)))
+            var picked = new[] { 2.33m, 2.33m, 2.33m }
+                .Select(score => (QuestionType.SingleChoice, score))
                 .Concat(new[] { (QuestionType.CloudPractice, 3m) });
             Assert.That(ExamPracticeRules.ValidateMixedScore(picked, null), Does.Contain("6.99 điểm tự chấm"));
         }
