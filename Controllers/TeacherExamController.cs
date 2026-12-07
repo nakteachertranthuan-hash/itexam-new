@@ -186,6 +186,13 @@ namespace itexam_v2.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
+        public async Task<JsonResult> DeleteExam(int examId)
+        {
+            return Json(await _teacherExamService.DeleteExamAsync(examId));
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<JsonResult> ToggleExamStatus(int examId)
         {
             var result = await _teacherExamService.ToggleExamPublishStatusAsync(examId);

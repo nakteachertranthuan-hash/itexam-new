@@ -26,6 +26,7 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<int>> SaveQuestionAsync(QuestionUpsertViewModel model);
         Task<model_Result<int>> SaveExamWithQuestionsAsync(ExamUpsertViewModel model);
         Task<model_Result<int>> CopyExamQuestionsAsync(int examId);
+        Task<model_Result<int>> DeleteExamAsync(int examId);
         Task<model_Result<QuestionUpsertViewModel>> GetQuestionDetailAsync(int questionId, UserSessionModel currentUser = null);
         Task<model_Result<List<ExamManageListItemViewModel>>> GetTeacherExamsAsync(ExamFilterInputModel filter, UserSessionModel currentUser = null);
         Task<model_Result<ExamDetailForEditViewModel>> GetExamDetailForEditAsync(int examId, UserSessionModel currentUser = null);
@@ -41,6 +42,7 @@ namespace itexam_v2.Services.Exams
         private const int QuestionBankPageSize = 20;
         private const int QuestionPreviewSourceLength = 2048;
         private const int QuestionSummaryLength = 180;
+        private const string ExamDeletionNotAllowed = "Không tìm thấy kỳ kiểm tra hoặc bạn không có quyền xóa.";
         private readonly ItExamDbContext _db;
         private readonly IAuthVerificationService _authVerificationService;
         private readonly IQuestionStrategyFactory _questionStrategyFactory;
@@ -802,6 +804,57 @@ namespace itexam_v2.Services.Exams
             _db.Exams.Add(copy);
             await _db.SaveChangesAsync();
             return model_Result<int>.Success(copy.Id, "Đã sao chép câu hỏi sang đề kiểm tra mới.");
+        }
+
+        public async Task<model_Result<int>> DeleteExamAsync(int examId)
+        {
+            var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: false);
+            if (!verifySession.IsSuccess)
+            {
+                return model_Result<int>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
+            }
+
+            var currentUser = verifySession.Data;
+            if (currentUser?.IsTeacher != true)
+            {
+                return model_Result<int>.Fail(ExamDeletionNotAllowed);
+            }
+
+            using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
+            {
+                var exam = await ManagedExams(currentUser).SingleOrDefaultAsync(e => e.Id == examId);
+                var failure = await GetExamDeletionFailureAsync(exam, currentUser, _accessScope,
+                    () => _db.ExamAttempts.AnyAsync(a => a.ExamId == examId));
+                if (failure != null)
+                {
+                    return failure;
+                }
+
+                var reports = await _db.QuestionIssueReports.Where(r => r.ExamId == examId).ToListAsync();
+                foreach (var report in reports)
+                {
+                    report.ExamId = null;
+                }
+
+                _db.Exams.Remove(exam);
+                await _db.SaveChangesAsync();
+                transaction.Commit();
+            }
+
+            return model_Result<int>.Success(examId, "Đã xóa kỳ kiểm tra.");
+        }
+
+        internal static async Task<model_Result<int>> GetExamDeletionFailureAsync(Exam exam, UserSessionModel user,
+            IAccessScopeService accessScope, Func<Task<bool>> hasAttempts)
+        {
+            if (!CanEditExam(exam, user, accessScope))
+            {
+                return model_Result<int>.Fail(ExamDeletionNotAllowed);
+            }
+
+            return await hasAttempts()
+                ? model_Result<int>.Fail("Không thể xóa kỳ kiểm tra vì đã có lượt làm bài của học sinh.")
+                : null;
         }
 
         private Task<bool> IsActiveExamSchoolAsync(int? schoolId)
