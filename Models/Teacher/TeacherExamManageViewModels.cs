@@ -1,6 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 
@@ -80,15 +83,54 @@ namespace itexam_v2.Models.Teacher
     /// <summary>
     /// Thông tin một câu hỏi được Giáo viên chọn đưa vào Đề kiểm tra kèm điểm số riêng.
     /// </summary>
+    [ModelBinder(typeof(ExamQuestionPickItemBinder))]
     public class ExamQuestionPickItem
     {
+        internal const string InvalidScoreMessage = "Điểm mỗi câu phải từ 0,01 đến 10 và có tối đa 2 chữ số thập phân.";
+
         [Required]
         public int QuestionId { get; set; }
 
-        [Range(0.1, 10.0, ErrorMessage = "Điểm mỗi câu phải từ 0.1 đến 10.")]
+        [Range(0.01, 10.0, ErrorMessage = InvalidScoreMessage)]
         public decimal Score { get; set; }
 
         public int OrderIndex { get; set; }
+
+        internal static bool IsValidScore(decimal score)
+        {
+            return score > 0m && score <= 10m && decimal.Round(score, 2) == score;
+        }
+    }
+
+    internal sealed class ExamQuestionPickItemBinder : DefaultModelBinder
+    {
+        protected override object GetPropertyValue(ControllerContext controllerContext, ModelBindingContext bindingContext,
+            PropertyDescriptor propertyDescriptor, IModelBinder propertyBinder)
+        {
+            if (propertyDescriptor.Name != nameof(ExamQuestionPickItem.Score))
+                return base.GetPropertyValue(controllerContext, bindingContext, propertyDescriptor, propertyBinder);
+
+            var value = bindingContext.ValueProvider.GetValue(bindingContext.ModelName);
+            if (value != null)
+            {
+                bindingContext.ModelState.SetModelValue(bindingContext.ModelName, value);
+                // Form values are arrays; MVC's JSON provider exposes numbers as CLR values.
+                var raw = value.RawValue is string[] formValues
+                    ? (formValues.Length == 1 ? formValues[0] : null)
+                    : Convert.ToString(value.RawValue, CultureInfo.InvariantCulture);
+
+                raw = raw?.Trim();
+                if (raw != null && Regex.IsMatch(raw, @"\A(?:[0-9]+(?:[.,][0-9]{1,2})?|[.,][0-9]{1,2})\z") &&
+                    decimal.TryParse(raw.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var score) &&
+                    ExamQuestionPickItem.IsValidScore(score))
+                {
+                    return score;
+                }
+            }
+
+            bindingContext.ModelState.AddModelError(bindingContext.ModelName, ExamQuestionPickItem.InvalidScoreMessage);
+            return 0m;
+        }
     }
 
     /// <summary>

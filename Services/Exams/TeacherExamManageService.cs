@@ -645,6 +645,9 @@ namespace itexam_v2.Services.Exams
                 .Select(g => g.First())
                 .ToList();
 
+            if (distinctPicked.Any(item => !ExamQuestionPickItem.IsValidScore(item.Score)))
+                return model_Result<int>.Fail(ExamQuestionPickItem.InvalidScoreMessage);
+
             var pickedIds = distinctPicked.Select(x => x.QuestionId).ToList();
             var existingLinks = examEntity?.ExamQuestions.ToDictionary(q => q.QuestionId) ??
                 new Dictionary<int, ExamQuestion>();
@@ -673,7 +676,7 @@ namespace itexam_v2.Services.Exams
                         .Select(q => new { q.Id, q.QuestionType }).ToDictionaryAsync(q => q.Id, q => q.QuestionType);
                     string scoreError = ExamPracticeRules.ValidateMixedScore(distinctPicked
                         .Where(item => pickedTypes.ContainsKey(item.QuestionId))
-                        .Select(item => (pickedTypes[item.QuestionId], ExamPracticeRules.EffectiveScore(item.Score))), matrix);
+                        .Select(item => (pickedTypes[item.QuestionId], item.Score)), matrix);
                     if (scoreError != null)
                         return model_Result<int>.Fail(scoreError);
 
@@ -749,7 +752,7 @@ namespace itexam_v2.Services.Exams
                             link = new ExamQuestion { ExamId = examEntity.Id, QuestionId = item.QuestionId };
                             _db.ExamQuestions.Add(link);
                         }
-                        link.Score = ExamPracticeRules.EffectiveScore(item.Score);
+                        link.Score = item.Score;
                         link.OrderIndex = item.OrderIndex > 0 ? item.OrderIndex : orderIdx++;
                     }
 

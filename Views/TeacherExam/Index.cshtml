@@ -394,7 +394,7 @@
                             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                                 <h5 class="fw-bold mb-0">Danh sách câu hỏi đã chọn vào đề</h5>
                                 <div class="fw-bold text-primary">
-                                    Tổng điểm đề thi: <span id="exam-total-score">0.0</span> điểm
+                                    Tổng điểm đề thi: <span id="exam-total-score">0.00</span> điểm
                                 </div>
                             </div>
                             <div class="card-body border-bottom bg-light py-3" id="exam-matrix-panel">
@@ -407,11 +407,13 @@
                                 <div class="small fw-semibold text-success mt-2 d-none" id="exam-matrix-summary"></div>
                                 <div id="exam-matrix-body" class="table-responsive mt-2 d-none"></div>
                             </div>
+                            <div class="card-body border-bottom py-3 d-none" id="exam-type-scores"></div>
                             <div class="card-body" id="selected-questions-container">
                                 <div class="text-muted text-center py-4">
                                     Hãy tích chọn câu hỏi ở tab <strong>Ngân hàng câu hỏi</strong> để đưa vào đề kiểm tra.
                                 </div>
                             </div>
+                            <div class="small fw-semibold px-3 pb-3 d-none" id="exam-practice-score-summary"></div>
                         </div>
                     </div>
                 </div>
@@ -1613,25 +1615,87 @@
             });
         }
 
+        const invalidExamScoreMessage = 'Điểm mỗi câu phải từ 0,01 đến 10 và có tối đa 2 chữ số thập phân.';
+
+        function parseExamScoreCents(raw) {
+            const text = String(raw).trim();
+            if (!/^(?:[0-9]+(?:[.,][0-9]{1,2})?|[.,][0-9]{1,2})$/.test(text)) return null;
+            const parts = text.replace(',', '.').split('.');
+            const cents = Number(parts[0]) * 100 + Number((parts[1] || '').padEnd(2, '0'));
+            return cents >= 1 && cents <= 1000 ? cents : null;
+        }
+
+        function formatExamScore(cents) {
+            return (cents / 100).toFixed(2);
+        }
+
+        function validateExamScoreInput(input) {
+            const cents = parseExamScoreCents(input.value);
+            input.setCustomValidity(cents === null ? invalidExamScoreMessage : '');
+            $(input).toggleClass('is-invalid', cents === null);
+            return cents;
+        }
+
+        function renderExamTypeScores() {
+            const groups = getExamMatrixGroups();
+            const $panel = $('#exam-type-scores').empty();
+            const types = Object.keys(groups);
+            $panel.toggleClass('d-none', types.length === 0);
+            if (!types.length) return;
+
+            $panel.append('<h6 class="fw-bold mb-2">Đặt điểm chung theo loại câu hỏi</h6>');
+            types.forEach(function (type) {
+                const items = groups[type];
+                const typeName = QuestionTypeLabels[type] || items[0].typeName;
+                const inputId = 'exam-type-score-' + type;
+                const $row = $('<div class="d-flex flex-wrap align-items-center gap-2 my-2"></div>').appendTo($panel);
+                const $input = $('<input type="text" inputmode="decimal" class="form-control form-control-sm" style="width:80px;" placeholder="0,5" />')
+                    .attr('id', inputId)
+                    .on('input', function () {
+                        this.setCustomValidity('');
+                        $(this).removeClass('is-invalid');
+                    });
+                $row.append($('<label class="small mb-0"></label>').attr('for', inputId)
+                    .text('Điểm mỗi câu — ' + typeName + ' (' + items.length + ' câu)'));
+                $row.append($input);
+                $row.append($('<button type="button" class="btn btn-sm btn-outline-primary">Áp dụng</button>')
+                    .attr('aria-label', 'Áp dụng điểm cho loại ' + typeName)
+                    .on('click', function () {
+                        const input = $input[0];
+                        const cents = validateExamScoreInput(input);
+                        if (cents === null) {
+                            input.reportValidity();
+                            return;
+                        }
+                        items.forEach(function (item) {
+                            item.score = cents / 100;
+                            delete item.scoreDraft;
+                            $('#exam-question-score-' + item.id).val(item.score).each(function () {
+                                validateExamScoreInput(this);
+                            });
+                        });
+                        updateExamScoreSummary();
+                    }));
+            });
+        }
+
         function renderSelectedExamQuestions() {
             const keys = getPickedExamQuestionIdsInOrder();
             $('#selected-count-badge').text(keys.length + ' câu');
 
             const $container = $('#selected-questions-container');
             $container.empty();
+            renderExamTypeScores();
 
             if (keys.length === 0) {
                 $container.append('<div class="text-muted text-center py-4">Hãy tích chọn câu hỏi ở tab <strong>Ngân hàng câu hỏi</strong> để đưa vào đề kiểm tra.</div>');
-                $('#exam-total-score').text('0.0');
                 matrixDrawCounts = {};
-                renderExamMatrixBuilder();
+                updateExamScoreSummary();
                 return;
             }
 
-            let totalScore = 0;
             keys.forEach(function (qId, idx) {
                 const item = pickedExamQuestions[qId];
-                totalScore += parseFloat(item.score || 0);
 
                 const $row = $('<div class="selected-exam-question-row d-flex justify-content-between align-items-center gap-3"></div>');
                 const $left = $('<div class="flex-grow-1"></div>');
@@ -1642,12 +1706,20 @@
                 $left.append($content);
 
                 const $right = $('<div class="d-flex align-items-center gap-2"></div>');
-                const $scoreInput = $('<input type="number" step="0.25" min="0.25" max="10" class="form-control form-control-sm" style="width:80px;" />')
-                    .val(item.score)
+                const $scoreInput = $('<input type="text" inputmode="decimal" class="exam-question-score form-control form-control-sm" style="width:80px;" />')
+                    .attr({ id: 'exam-question-score-' + item.id, 'aria-label': 'Điểm câu ' + (idx + 1) })
+                    .val(item.scoreDraft === undefined ? item.score : item.scoreDraft)
                     .on('change', function () {
-                        item.score = parseFloat($(this).val()) || 1.0;
-                        renderSelectedExamQuestions();
+                        const cents = validateExamScoreInput(this);
+                        if (cents === null) {
+                            item.scoreDraft = this.value;
+                            return;
+                        }
+                        delete item.scoreDraft;
+                        item.score = cents / 100;
+                        updateExamScoreSummary();
                     });
+                validateExamScoreInput($scoreInput[0]);
 
                 const $btnView = $('<button type="button" class="btn btn-sm btn-outline-secondary" aria-label="Xem chi tiết câu hỏi" title="Xem chi tiết câu hỏi"><span class="iconify" data-icon="bi:eye" aria-hidden="true"></span></button>')
                     .on('click', function () {
@@ -1664,19 +1736,22 @@
                 $row.append($left).append($right);
                 $container.append($row);
             });
+            updateExamScoreSummary();
+        }
 
-            $('#exam-total-score').text(totalScore.toFixed(2));
+        function updateExamScoreSummary() {
             let autoScore = 0, practiceScore = 0;
-            keys.forEach(function (qId) {
-                const item = pickedExamQuestions[qId];
-                const score = parseFloat(item.score || 0);
+            Object.values(pickedExamQuestions).forEach(function (item) {
+                const score = parseExamScoreCents(item.score) || 0;
                 if (item.questionType === QuestionType.CloudPractice) practiceScore += score; else autoScore += score;
             });
+            $('#exam-total-score').text(formatExamScore(autoScore + practiceScore));
+            const $summary = $('#exam-practice-score-summary').toggleClass('d-none', practiceScore === 0);
             if (practiceScore > 0) {
-                const ok = Math.abs(autoScore - 7) < 0.001 && Math.abs(practiceScore - 3) < 0.001;
-                $container.append($('<div class="small fw-semibold mt-2"></div>').addClass(ok ? 'text-success' : 'text-danger')
-                    .text('Tự chấm: ' + autoScore.toFixed(2) + '/7 đ • Thực hành: ' + practiceScore.toFixed(2) + '/3 đ' +
-                        (ok ? '' : ' — đề có bài thực hành phải đúng 7 + 3 điểm (khi không dùng ma trận)')));
+                const ok = autoScore === 700 && practiceScore === 300;
+                $summary.toggleClass('text-success', ok).toggleClass('text-danger', !ok)
+                    .text('Tự chấm: ' + formatExamScore(autoScore) + '/7 đ • Thực hành: ' + formatExamScore(practiceScore) + '/3 đ' +
+                        (ok ? '' : ' — đề có bài thực hành phải đúng 7 + 3 điểm (khi không dùng ma trận)'));
             }
             renderExamMatrixBuilder();
         }
@@ -1711,7 +1786,7 @@
                 const available = items.length;
                 const draw = matrixDrawCounts[type] === undefined ? available : Math.min(matrixDrawCounts[type], available);
                 matrixDrawCounts[type] = draw;
-                const scores = items.map(function (item) { return item.score > 0 ? Number(item.score) : 1; });
+                const scores = items.map(function (item) { return parseExamScoreCents(item.score) || 0; });
                 const distinctScores = Array.from(new Set(scores));
                 totalDraw += draw;
                 if (draw === available) {
@@ -1735,15 +1810,15 @@
                 const $note = $('<td></td>').appendTo($row);
                 if (distinctScores.length > 1) {
                     $note.append($('<span class="badge bg-warning text-dark text-wrap"></span>')
-                        .text('Điểm đang lệch (' + distinctScores.map(function (score) { return score.toFixed(2); }).join(' / ') + ' đ)'));
+                        .text('Điểm đang lệch (' + distinctScores.map(formatExamScore).join(' / ') + ' đ)'));
                 } else {
-                    $note.text(scores[0].toFixed(2) + ' đ/câu');
+                    $note.text(formatExamScore(scores[0]) + ' đ/câu');
                 }
             });
 
             $body.append($table).removeClass('d-none');
             $summary.text('Đề phát cho mỗi học sinh: ' + totalDraw + ' câu' +
-                (variableScore ? ' • Tổng điểm có thể dao động do lệch điểm' : ' • Tổng ' + totalScore.toFixed(2) + ' đ'))
+                (variableScore ? ' • Tổng điểm có thể dao động do lệch điểm' : ' • Tổng ' + formatExamScore(totalScore) + ' đ'))
                 .removeClass('d-none');
         }
         $('#exam-use-matrix').on('change', renderExamMatrixBuilder);
@@ -1840,6 +1915,13 @@
                 return;
             }
 
+            const invalidInput = $('#selected-questions-container .exam-question-score').toArray()
+                .find(function (input) { return validateExamScoreInput(input) === null; });
+            if (invalidInput) {
+                invalidInput.reportValidity();
+                return;
+            }
+
             const editingExamId = $('#exam-id').val();
             const schoolId = $('#exam-school-id').val();
             if (!editingExamId && $('#exam-school-id').length && !schoolId) {
@@ -1859,11 +1941,10 @@
                 }
                 matrixJson = JSON.stringify(matrix);
             }
-            const decimalSeparator = '@System.Globalization.CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator';
             const selectedList = keys.map(function (qId, idx) {
                 return {
                     QuestionId: parseInt(qId, 10),
-                    Score: String(pickedExamQuestions[qId].score).replace('.', decimalSeparator),
+                    Score: pickedExamQuestions[qId].score,
                     OrderIndex: idx + 1
                 };
             });
