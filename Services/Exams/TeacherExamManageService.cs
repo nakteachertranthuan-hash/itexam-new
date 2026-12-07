@@ -12,9 +12,13 @@ using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
 using itexam_v2.Models.Entities;
+using itexam_v2.Models.QuestionPayloads;
 using itexam_v2.Models.Teacher;
 using itexam_v2.Services.Auth;
+using itexam_v2.Services.CloudStorage;
+using itexam_v2.Services.Practices;
 using itexam_v2.Services.Questions;
+using itexam_v2.Services.Questions.Strategies;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -23,7 +27,7 @@ namespace itexam_v2.Services.Exams
     public interface ITeacherExamManageService
     {
         Task<model_Result<QuestionBankPageViewModel>> GetQuestionBankAsync(QuestionFilterInputModel filter, UserSessionModel currentUser = null);
-        Task<model_Result<int>> SaveQuestionAsync(QuestionUpsertViewModel model);
+        Task<model_Result<int>> SaveQuestionAsync(QuestionUpsertViewModel model, Stream templateFile = null, string templateFileName = null);
         Task<model_Result<int>> SaveExamWithQuestionsAsync(ExamUpsertViewModel model);
         Task<model_Result<int>> CopyExamQuestionsAsync(int examId);
         Task<model_Result<int>> DeleteExamAsync(int examId);
@@ -43,20 +47,27 @@ namespace itexam_v2.Services.Exams
         private const int QuestionPreviewSourceLength = 2048;
         private const int QuestionSummaryLength = 180;
         private const string ExamDeletionNotAllowed = "Không tìm thấy kỳ kiểm tra hoặc bạn không có quyền xóa.";
+        private const string LegacyAttemptTemplateChangeNotAllowed = "Có lượt thi cũ đang làm câu hỏi này. Vui lòng thay tệp mẫu sau khi lượt thi kết thúc.";
+
+        private sealed class LegacyAttemptTemplateChangeException : Exception { }
+
         private readonly ItExamDbContext _db;
         private readonly IAuthVerificationService _authVerificationService;
         private readonly IQuestionStrategyFactory _questionStrategyFactory;
         private readonly IAccessScopeService _accessScope;
         private readonly IExamPracticeService _practiceService;
+        private readonly IPracticeFileStorage _practiceStorage;
 
         public TeacherExamManageService(
             ItExamDbContext db,
             IAuthVerificationService authVerificationService,
             IQuestionStrategyFactory questionStrategyFactory,
             IAccessScopeService accessScope = null,
-            IExamPracticeService practiceService = null)
+            IExamPracticeService practiceService = null,
+            IPracticeFileStorage practiceStorage = null)
         {
             _practiceService = practiceService;
+            _practiceStorage = practiceStorage ?? new GoogleDriveStorageProvider();
             _db = db ?? throw new ArgumentNullException(nameof(db));
             _authVerificationService = authVerificationService ?? throw new ArgumentNullException(nameof(authVerificationService));
             _questionStrategyFactory = questionStrategyFactory ?? throw new ArgumentNullException(nameof(questionStrategyFactory));
@@ -415,7 +426,7 @@ namespace itexam_v2.Services.Exams
             });
         }
 
-        public async Task<model_Result<int>> SaveQuestionAsync(QuestionUpsertViewModel model)
+        public async Task<model_Result<int>> SaveQuestionAsync(QuestionUpsertViewModel model, Stream templateFile = null, string templateFileName = null)
         {
             if (model == null)
             {
@@ -446,11 +457,22 @@ namespace itexam_v2.Services.Exams
                 return model_Result<int>.Fail(payloadValidation.Message);
             }
 
+            CloudPracticeOptionsPayload practiceOptions = ReadPracticeOptions(model.QuestionType, model.OptionsJson);
+            PracticeInstructionUpload template = null;
+            if (templateFile != null)
+            {
+                if (practiceOptions == null)
+                    return model_Result<int>.Fail("Chỉ câu hỏi thực hành Docs, Sheets hoặc Slides mới hỗ trợ tải tệp mẫu.");
+                try { template = PracticeTemplateFiles.Read(practiceOptions.AppType, templateFileName, templateFile); }
+                catch (InvalidDataException ex) { return model_Result<int>.Fail(ex.Message); }
+            }
+
             Question entity;
             if (model.Id.HasValue && model.Id.Value > 0)
             {
                 ExamWorkflowService workflow = null;
                 bool queuedCapture = false;
+                string previousTemplateId = null;
                 using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
                 {
                     entity = await ManagedQuestions(currentUser).FirstOrDefaultAsync(q => q.Id == model.Id.Value && q.IsActive);
@@ -463,13 +485,20 @@ namespace itexam_v2.Services.Exams
                     {
                         return model_Result<int>.Fail("Bạn không có quyền chỉnh sửa câu hỏi thuộc trường hoặc môn học khác.");
                     }
+                    if (template != null && !entity.SchoolId.HasValue)
+                        return model_Result<int>.Fail("Chỉ tải tệp mẫu cho câu hỏi đã được gán trường.");
 
-                    if (ExamPracticeRules.IsPractice(entity.QuestionType) && ExamPracticeRules.IsPractice(model.QuestionType) &&
-                        itexam_v2.Services.Questions.Strategies.CloudPracticeQuestionHelper.TryReadOptions(entity.OptionsJson, out var oldPractice) &&
-                        itexam_v2.Services.Questions.Strategies.CloudPracticeQuestionHelper.TryReadOptions(model.OptionsJson, out var newPractice) &&
-                        oldPractice.AppType != newPractice.AppType &&
+                    var oldPractice = ReadPracticeOptions(entity.QuestionType, entity.OptionsJson);
+                    if (oldPractice != null && practiceOptions != null && oldPractice.AppType != practiceOptions.AppType &&
                         await _db.ExamQuestions.AnyAsync(eq => eq.QuestionId == entity.Id))
                         return model_Result<int>.Fail("Câu thực hành đã nằm trong đề kiểm tra, không thể đổi ứng dụng làm bài. Hãy tạo câu hỏi mới.");
+
+                    string oldTemplateId = oldPractice?.TemplateFileId?.Trim();
+                    bool changesTemplate = template != null || !string.Equals(oldTemplateId, practiceOptions?.TemplateFileId?.Trim(), StringComparison.Ordinal);
+                    if (changesTemplate)
+                        previousTemplateId = PracticeTemplateFiles.OwnedId(oldTemplateId, entity.UploadedTemplateName);
+                    else if (entity.UploadedTemplateName != null && oldPractice?.AppType != practiceOptions?.AppType)
+                        return model_Result<int>.Fail("Hãy gỡ hoặc thay tệp mẫu trước khi đổi ứng dụng thực hành.");
 
                     bool changesOrderingGrading = ChangesOrderingGradingDefinition(entity, model);
                     if (changesOrderingGrading)
@@ -517,11 +546,38 @@ namespace itexam_v2.Services.Exams
                     entity.AnswerKeyJson = model.AnswerKeyJson.Trim();
                     entity.ExplanationHtml = model.ExplanationHtml?.Trim();
                     entity.UpdatedAt = DateTime.Now;
+                    if (changesTemplate) entity.UploadedTemplateName = null;
 
-                    await _db.SaveChangesAsync();
-                    transaction.Commit();
+                    async Task SaveEditAsync()
+                    {
+                        await _db.SaveChangesAsync();
+                        DateTime now = DateTime.Now;
+                        if (changesTemplate && oldPractice != null && await _db.ExamAttemptAnswers.AnyAsync(a => a.QuestionId == entity.Id &&
+                            !a.QuestionTypeAtStart.HasValue && a.Attempt.Status == ExamAttemptStatus.Doing && a.Attempt.ExpiresAt > now))
+                            throw new LegacyAttemptTemplateChangeException();
+                        if (previousTemplateId != null && await HasActiveTemplateReferenceAsync(entity.Id, previousTemplateId))
+                            previousTemplateId = null;
+                        transaction.Commit();
+                    }
+
+                    try
+                    {
+                        if (template != null)
+                            await SaveUploadedQuestionTemplateAsync(entity, practiceOptions, template, SaveEditAsync);
+                        else
+                            await SaveEditAsync();
+                    }
+                    catch (LegacyAttemptTemplateChangeException)
+                    {
+                        return model_Result<int>.Fail(LegacyAttemptTemplateChangeNotAllowed);
+                    }
+                    catch (Exception ex) when (template != null && PracticeWorkspaceService.IsInstructionStorageError(ex))
+                    {
+                        return PracticeWorkspaceService.TemplateStorageFailure(ex);
+                    }
                 }
 
+                await PracticeInstructionFileChanges.DeleteAsync(previousTemplateId, _practiceStorage.DeletePrivateItemAsync);
                 if (queuedCapture)
                     ExamPracticeCaptureWorker.Wake();
                 return model_Result<int>.Success(entity.Id, "Lưu câu hỏi vào ngân hàng thành công!");
@@ -553,10 +609,59 @@ namespace itexam_v2.Services.Exams
                     CreatedAt = DateTime.Now
                 };
                 _db.Questions.Add(entity);
+                if (template != null)
+                {
+                    using (var transaction = _db.Database.BeginTransaction())
+                    {
+                        await _db.SaveChangesAsync();
+                        try
+                        {
+                            await SaveUploadedQuestionTemplateAsync(entity, practiceOptions, template, async () =>
+                            {
+                                await _db.SaveChangesAsync();
+                                transaction.Commit();
+                            });
+                        }
+                        catch (Exception ex) when (PracticeWorkspaceService.IsInstructionStorageError(ex))
+                        { return PracticeWorkspaceService.TemplateStorageFailure(ex); }
+                    }
+                    return model_Result<int>.Success(entity.Id, "Lưu câu hỏi vào ngân hàng thành công!");
+                }
             }
 
             await _db.SaveChangesAsync();
             return model_Result<int>.Success(entity.Id, "Lưu câu hỏi vào ngân hàng thành công!");
+        }
+
+        private static CloudPracticeOptionsPayload ReadPracticeOptions(QuestionType type, string optionsJson) =>
+            ExamPracticeRules.IsPractice(type) && CloudPracticeQuestionHelper.TryReadOptions(optionsJson, out var options) ? options : null;
+
+        private async Task SaveUploadedQuestionTemplateAsync(Question question, CloudPracticeOptionsPayload options,
+            PracticeInstructionUpload template, Func<Task> save)
+        {
+            int schoolId = question.SchoolId.Value;
+            string code = await _db.Schools.AsNoTracking().Where(s => s.Id == schoolId).Select(s => s.SchoolCode).FirstOrDefaultAsync();
+            string folderId = await new PracticeFolderResolver(new SqlPracticeFolderStore(), _practiceStorage)
+                .ResolveAsync(PracticeFolderPaths.ForTemplate(schoolId, code));
+
+            await PracticeInstructionFileChanges.ReplaceAsync(null,
+                () => PracticeTemplateFiles.SaveAsync(_practiceStorage as IPracticeTemplateStorage, folderId, $"[q{question.Id}] ", template),
+                async fileId =>
+                {
+                    options.TemplateFileId = fileId;
+                    question.OptionsJson = JsonConvert.SerializeObject(options);
+                    question.UploadedTemplateName = template.FileName;
+                    await save();
+                }, _practiceStorage.DeletePrivateItemAsync);
+        }
+
+        private async Task<bool> HasActiveTemplateReferenceAsync(int questionId, string templateId)
+        {
+            var pinnedOptions = await _db.ExamAttemptAnswers.AsNoTracking()
+                .Where(a => a.QuestionId == questionId && a.QuestionTypeAtStart == QuestionType.CloudPractice &&
+                    a.Attempt.Status == ExamAttemptStatus.Doing)
+                .Select(a => a.OptionsJsonAtStart).Distinct().ToListAsync();
+            return pinnedOptions.Any(json => ReadPracticeOptions(QuestionType.CloudPractice, json)?.TemplateFileId?.Trim() == templateId);
         }
 
         /// <summary>
@@ -1212,6 +1317,7 @@ namespace itexam_v2.Services.Exams
                     q.ScoringRule,
                     q.ContentHtml,
                     q.OptionsJson,
+                    q.UploadedTemplateName,
                     q.AnswerKeyJson,
                     q.ExplanationHtml,
                     q.SchoolId,
@@ -1239,6 +1345,7 @@ namespace itexam_v2.Services.Exams
                 ScoringRule = question.ScoringRule,
                 ContentHtml = question.ContentHtml,
                 OptionsJson = question.OptionsJson,
+                TemplateFileName = question.UploadedTemplateName,
                 AnswerKeyJson = question.AnswerKeyJson,
                 ExplanationHtml = question.ExplanationHtml
             });

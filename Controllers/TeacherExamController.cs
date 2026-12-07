@@ -14,6 +14,7 @@ using itexam_v2.Models.Teacher;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Exams;
+using itexam_v2.Services.Practices;
 using itexam_v2.Services.Questions;
 
 namespace itexam_v2.Controllers
@@ -34,9 +35,10 @@ namespace itexam_v2.Controllers
             _sessionHelper = new SessionHelper();
             var authVerifyService = new AuthVerificationService(_db, _sessionHelper);
             var strategyFactory = new QuestionStrategyFactory();
-            var practiceService = new ExamPracticeService(_db, authVerifyService, new GoogleDriveStorageProvider());
+            var drive = new GoogleDriveStorageProvider();
+            var practiceService = new ExamPracticeService(_db, authVerifyService, drive);
             _teacherExamService = new TeacherExamManageService(_db, authVerifyService, strategyFactory,
-                practiceService: practiceService);
+                practiceService: practiceService, practiceStorage: drive);
             _examWorkflowService = new ExamWorkflowService(_db, authVerifyService, strategyFactory,
                 practiceService: practiceService);
             _wordImportService = new QuestionWordImportService(_db, authVerifyService, strategyFactory);
@@ -118,7 +120,7 @@ namespace itexam_v2.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> SaveQuestion(QuestionUpsertViewModel model)
+        public async Task<JsonResult> SaveQuestion(QuestionUpsertViewModel model, HttpPostedFileBase templateFile)
         {
             if (!ModelState.IsValid)
             {
@@ -130,7 +132,10 @@ namespace itexam_v2.Controllers
                 return Json(model_Result<int>.Fail(firstError));
             }
 
-            var result = await _teacherExamService.SaveQuestionAsync(model);
+            if (templateFile != null && templateFile.ContentLength > PracticeInstructionUpload.MaxBytes)
+                return Json(model_Result<int>.Fail(PracticeTemplateFiles.TooLarge));
+
+            var result = await _teacherExamService.SaveQuestionAsync(model, templateFile?.InputStream, templateFile?.FileName);
             return Json(result);
         }
 

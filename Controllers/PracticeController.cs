@@ -391,7 +391,7 @@ namespace itexam_v2.Controllers
         [HttpPost]
         [ValidateAntiForgeryToken]
         [CustomAuth(UserRole.Teacher)]
-        public async Task<JsonResult> SaveTopic(PracticeTopicUpsertViewModel model, HttpPostedFileBase instructionFile)
+        public async Task<JsonResult> SaveTopic(PracticeTopicUpsertViewModel model, HttpPostedFileBase instructionFile, HttpPostedFileBase templateFile)
         {
             if (!ModelState.IsValid)
             {
@@ -411,7 +411,11 @@ namespace itexam_v2.Controllers
             if (instructionFile != null && instructionFile.ContentLength > PracticeInstructionUpload.MaxBytes)
                 return Json(model_Result<int>.Fail("Tệp đề bài không được vượt quá 20 MB."));
 
-            var result = await _practiceService.SavePracticeTopicAsync(model, currentUser, instructionFile?.InputStream, instructionFile?.FileName);
+            if (templateFile != null && templateFile.ContentLength > PracticeInstructionUpload.MaxBytes)
+                return Json(model_Result<int>.Fail(PracticeTemplateFiles.TooLarge));
+
+            var result = await _practiceService.SavePracticeTopicAsync(model, currentUser, instructionFile?.InputStream,
+                instructionFile?.FileName, templateFile?.InputStream, templateFile?.FileName);
             return Json(result);
         }
 

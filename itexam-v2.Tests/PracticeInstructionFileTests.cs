@@ -37,6 +37,30 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void StarterTemplateRejectsPdfWrongApplicationSpoofedContentAndOversize()
+        {
+            var pdf = new MemoryStream(Encoding.ASCII.GetBytes("%PDF-1.7\n%%EOF"));
+            Assert.That(Assert.Throws<InvalidDataException>(() => PracticeTemplateFiles.Read(WorkspaceAppType.GoogleDocs, "De.pdf", pdf)).Message,
+                Does.Contain("Không hỗ trợ PDF"));
+            Assert.That(Assert.Throws<InvalidDataException>(() => PracticeTemplateFiles.Read(WorkspaceAppType.GoogleSlides, "De.docx", pdf)).Message,
+                Does.Contain(".pptx"));
+            Assert.Throws<InvalidDataException>(() => PracticeTemplateFiles.Read(WorkspaceAppType.GoogleDocs, "De.docx", pdf));
+            Assert.Throws<InvalidDataException>(() => PracticeTemplateFiles.Read(WorkspaceAppType.DrawIO, "De.docx", pdf));
+            Assert.That(Assert.Throws<InvalidDataException>(() => PracticeTemplateFiles.Read(WorkspaceAppType.GoogleDocs, "De.docx",
+                new MemoryStream(new byte[PracticeInstructionUpload.MaxBytes + 1]))).Message, Is.EqualTo(PracticeTemplateFiles.TooLarge));
+        }
+
+        [Test]
+        public async Task TemplateCleanupDoesNotTouchManualDriveIds()
+        {
+            var deleted = new List<string>();
+            Func<string, Task> delete = id => { deleted.Add(id); return Task.CompletedTask; };
+            await PracticeInstructionFileChanges.DeleteAsync(PracticeTemplateFiles.OwnedId("manual-id", null), delete);
+            await PracticeInstructionFileChanges.DeleteAsync(PracticeTemplateFiles.OwnedId("uploaded-id", "Mau.docx"), delete);
+            Assert.That(deleted, Is.EqualTo(new[] { "uploaded-id" }));
+        }
+
+        [Test]
         public void PdfIsNotConvertedAndEmptyOversizedOrMislabeledFilesAreRejected()
         {
             byte[] data = Encoding.ASCII.GetBytes("%PDF-1.7\n%%EOF");
@@ -113,7 +137,7 @@ namespace itexam_v2.Tests
             Assert.That(steps, Is.EqualTo(new[] { "upload", "save new", failSave ? "delete new" : "delete old" }));
         }
 
-        private static MemoryStream OfficePackage(string part, string type)
+        internal static MemoryStream OfficePackage(string part, string type)
         {
             var stream = new MemoryStream();
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, true))

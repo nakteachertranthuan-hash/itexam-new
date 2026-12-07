@@ -232,10 +232,21 @@ namespace itexam_v2.Services.Exams
             if (orderedExamQuestions.Count == 0)
                 return model_Result<ExamPaperViewModel>.Fail("Không còn câu hỏi khả dụng theo ma trận của đề kiểm tra.");
 
-            using (var transaction = _db.Database.BeginTransaction())
+            var practiceQuestionIds = orderedExamQuestions.Where(eq => ExamPracticeRules.IsPractice(eq.Question.QuestionType))
+                .Select(eq => eq.QuestionId).ToList();
+            var isolationLevel = practiceQuestionIds.Count > 0 ? IsolationLevel.RepeatableRead : IsolationLevel.ReadCommitted;
+            using (var transaction = _db.Database.BeginTransaction(isolationLevel))
             {
                 try
                 {
+                    if (practiceQuestionIds.Count > 0)
+                    {
+                        var latestOptions = await _db.Questions.AsNoTracking().Where(q => practiceQuestionIds.Contains(q.Id))
+                            .Select(q => new { q.Id, q.OptionsJson }).ToDictionaryAsync(q => q.Id, q => q.OptionsJson);
+                        foreach (var eq in orderedExamQuestions.Where(eq => latestOptions.ContainsKey(eq.QuestionId)))
+                            eq.Question.OptionsJson = latestOptions[eq.QuestionId];
+                    }
+
                     int lastAttemptNumber = await attempts.MaxAsync(a => (int?)a.AttemptNumber) ?? 0;
                     var newAttempt = new ExamAttempt
                     {

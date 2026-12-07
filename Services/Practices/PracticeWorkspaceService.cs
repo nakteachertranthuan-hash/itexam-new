@@ -9,6 +9,7 @@ using itexam_v2.Services.Exams;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Entity;
 using System.Diagnostics;
 using System.IO;
@@ -32,7 +33,7 @@ namespace itexam_v2.Services.Practices
         Task<model_Result<List<PracticeTopicListItemViewModel>>> GetPracticeTopicsForManageAsync(PracticeTopicFilterInputModel filter, UserSessionModel currentUser);
         Task<model_Result<PracticeTopicUpsertViewModel>> GetPracticeTopicDetailAsync(int topicId, UserSessionModel currentUser);
         Task<model_Result<int>> SavePracticeTopicAsync(PracticeTopicUpsertViewModel model, UserSessionModel currentUser,
-            Stream instructionFile = null, string instructionFileName = null);
+            Stream instructionFile = null, string instructionFileName = null, Stream templateFile = null, string templateFileName = null);
         Task<Stream> OpenInstructionPdfAsync(int topicId, UserSessionModel currentUser);
         Task<model_Result<bool>> DeletePracticeTopicAsync(int topicId, UserSessionModel currentUser);
     }
@@ -93,21 +94,21 @@ namespace itexam_v2.Services.Practices
             await semaphore.WaitAsync();
             try
             {
-                var topic = await AccessScopeService.PracticeTopicsInSchool(_db.PracticeTopics.AsNoTracking(), currentUser.SchoolId)
-                    .FirstOrDefaultAsync(t => t.Id == topicId && t.IsPublished);
-
-                if (topic == null)
+                using (var transaction = _db.Database.BeginTransaction(IsolationLevel.RepeatableRead))
                 {
-                    return model_Result<StudentPractice>.Fail("Không tìm thấy chủ đề thực hành hoặc chủ đề đã bị khóa.");
-                }
+                    var topic = await AccessScopeService.PracticeTopicsInSchool(_db.PracticeTopics.AsNoTracking(), currentUser.SchoolId)
+                        .FirstOrDefaultAsync(t => t.Id == topicId && t.IsPublished);
 
-                if (!_accessScope.CanStudentAccessMaterial(currentUser, topic.SchoolId, topic.Grade, currentUser.Grade.Value))
-                {
-                    return model_Result<StudentPractice>.Fail("Bài thực hành này không thuộc Khối hoặc Trường học của bạn.");
-                }
+                    if (topic == null)
+                    {
+                        return model_Result<StudentPractice>.Fail("Không tìm thấy chủ đề thực hành hoặc chủ đề đã bị khóa.");
+                    }
 
-                using (var transaction = _db.Database.BeginTransaction())
-                {
+                    if (!_accessScope.CanStudentAccessMaterial(currentUser, topic.SchoolId, topic.Grade, currentUser.Grade.Value))
+                    {
+                        return model_Result<StudentPractice>.Fail("Bài thực hành này không thuộc Khối hoặc Trường học của bạn.");
+                    }
+
                     int? currentClassId = currentUser.ClassId;
                     var existingPractice = await _db.StudentPractices
                         .Where(p => p.TopicId == topic.Id && p.StudentId == currentUser.UserId
@@ -124,16 +125,11 @@ namespace itexam_v2.Services.Practices
 
                     int durationMins = topic.DefaultDurationMinutes > 0 ? topic.DefaultDurationMinutes : 45;
 
-                    if (topic.AppType == WorkspaceAppType.DrawIO)
+                    if ((practice?.AppType ?? topic.AppType) == WorkspaceAppType.DrawIO)
                     {
                         var result = await StartOrResumeDrawingAsync(topic, practice, currentUser, durationMins);
                         transaction.Commit();
                         return result;
-                    }
-
-                    if (practice != null && practice.AppType == WorkspaceAppType.DrawIO)
-                    {
-                        return model_Result<StudentPractice>.Fail("Bài làm cũ là sơ đồ draw.io. Em vẫn có thể xem lại bài làm.");
                     }
 
                     if (practice != null && !practice.UsesPrivateStorage)
@@ -231,11 +227,6 @@ namespace itexam_v2.Services.Practices
         private async Task<model_Result<StudentPractice>> StartOrResumeDrawingAsync(PracticeTopic topic,
             StudentPractice existingPractice, UserSessionModel currentUser, int durationMins)
         {
-            if (existingPractice != null && existingPractice.AppType != WorkspaceAppType.DrawIO)
-            {
-                return model_Result<StudentPractice>.Fail("Bài làm cũ là tệp Google. Em vẫn có thể xem lại bài làm.");
-            }
-
             if (existingPractice != null)
             {
                 string lockReason = ReopenBlockReason(existingPractice);
@@ -890,6 +881,8 @@ namespace itexam_v2.Services.Practices
                     t.DefaultDurationMinutes,
                     t.InstructionsHtml,
                     t.InstructionFileName,
+                    t.TemplateFileId,
+                    t.UploadedTemplateName,
                     t.SchoolId,
                     t.SubjectId
                 })
@@ -909,6 +902,7 @@ namespace itexam_v2.Services.Practices
                 DefaultDurationMinutes = topic.DefaultDurationMinutes,
                 InstructionsHtml = topic.InstructionsHtml,
                 InstructionFileName = topic.InstructionFileName,
+                TemplateFileName = topic.UploadedTemplateName ?? topic.TemplateFileId,
                 SchoolId = topic.SchoolId,
                 SubjectId = topic.SubjectId
             });
@@ -935,7 +929,7 @@ namespace itexam_v2.Services.Practices
         }
 
         public async Task<model_Result<int>> SavePracticeTopicAsync(PracticeTopicUpsertViewModel model, UserSessionModel currentUser,
-            Stream instructionFile = null, string instructionFileName = null)
+            Stream instructionFile = null, string instructionFileName = null, Stream templateFile = null, string templateFileName = null)
         {
             if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin) ||
                 (currentUser.IsTeacher && !currentUser.SchoolId.HasValue))
@@ -958,6 +952,17 @@ namespace itexam_v2.Services.Practices
                 ? 45
                 : model.DefaultDurationMinutes;
 
+            using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
+            {
+                return await SaveTopicFilesAsync(model, currentUser, instructionFile, instructionFileName, templateFile,
+                    templateFileName, cleanTitle, duration, transaction.Commit);
+            }
+        }
+
+        private async Task<model_Result<int>> SaveTopicFilesAsync(PracticeTopicUpsertViewModel model, UserSessionModel currentUser,
+            Stream instructionFile, string instructionFileName, Stream templateFile, string templateFileName,
+            string cleanTitle, int duration, Action commit)
+        {
             PracticeTopic existing = null;
             if (model.Id.HasValue && model.Id.Value > 0)
             {
@@ -983,11 +988,21 @@ namespace itexam_v2.Services.Practices
                 return model_Result<int>.Fail("Vui lòng nhập nội dung hướng dẫn hoặc chọn tệp đề thực hành.");
 
             PracticeInstructionUpload upload = null;
-            string folderId = null;
-            if (instructionFile != null)
+            PracticeInstructionUpload template = null;
+            try
             {
-                try { upload = PracticeInstructionUpload.Read(instructionFileName, instructionFile); }
-                catch (InvalidDataException ex) { return model_Result<int>.Fail(ex.Message); }
+                if (instructionFile != null) upload = PracticeInstructionUpload.Read(instructionFileName, instructionFile);
+                if (templateFile != null) template = PracticeTemplateFiles.Read(model.AppType, templateFileName, templateFile);
+            }
+            catch (InvalidDataException ex) { return model_Result<int>.Fail(ex.Message); }
+
+            if (template == null && !model.RemoveTemplate && !string.IsNullOrWhiteSpace(existing?.TemplateFileId) &&
+                existing.AppType != model.AppType)
+                return model_Result<int>.Fail("Hãy gỡ hoặc thay tệp mẫu trước khi đổi ứng dụng thực hành.");
+
+            string folderId = null;
+            if (upload != null || template != null)
+            {
                 try
                 {
                     string schoolCode = await _db.Schools.AsNoTracking().Where(s => s.Id == schoolId.Value)
@@ -996,74 +1011,89 @@ namespace itexam_v2.Services.Practices
                 }
                 catch (Exception ex) when (IsInstructionStorageError(ex))
                 {
-                    return InstructionStorageFailure(ex);
+                    return template != null ? TemplateStorageFailure(ex) : InstructionStorageFailure(ex);
                 }
             }
 
-            if (existing != null)
+            var topic = existing ?? new PracticeTopic
             {
-                existing.Grade = model.Grade;
-                existing.AppType = model.AppType;
-                existing.Title = cleanTitle;
-                existing.DefaultDurationMinutes = duration;
-                existing.InstructionsHtml = model.InstructionsHtml;
-                existing.SchoolId = schoolId;
-
-                try { await SaveTopicInstructionAsync(existing, upload, folderId); }
-                catch (Exception ex) when (upload != null && IsInstructionStorageError(ex)) { return InstructionStorageFailure(ex); }
-                return model_Result<int>.Success(existing.Id, "Cập nhật bài thực hành thành công!");
-            }
-
-            var newTopic = new PracticeTopic
-            {
-                Grade = model.Grade,
-                AppType = model.AppType,
-                Title = cleanTitle,
-                DefaultDurationMinutes = duration,
-                InstructionsHtml = model.InstructionsHtml,
                 CreatedByUserId = currentUser.UserId,
                 CreatedAt = DateTime.Now,
                 SchoolId = schoolId,
                 SubjectId = subjectId
             };
+            topic.Grade = model.Grade;
+            topic.AppType = model.AppType;
+            topic.Title = cleanTitle;
+            topic.DefaultDurationMinutes = duration;
+            topic.InstructionsHtml = model.InstructionsHtml;
+            topic.SchoolId = schoolId;
 
-            if (upload == null)
+            if (existing == null)
             {
-                _db.PracticeTopics.Add(newTopic);
-                await _db.SaveChangesAsync();
-            }
-            else
-            {
-                using (var transaction = _db.Database.BeginTransaction())
-                {
-                    _db.PracticeTopics.Add(newTopic);
+                _db.PracticeTopics.Add(topic);
+                if (upload != null || template != null)
                     await _db.SaveChangesAsync();
-                    try { await SaveTopicInstructionAsync(newTopic, upload, folderId, transaction.Commit); }
-                    catch (Exception ex) when (IsInstructionStorageError(ex)) { return InstructionStorageFailure(ex); }
+            }
+
+            string newTemplateId = null;
+            var delete = new Func<string, Task>(_cloudProvider.DeletePrivateItemAsync);
+            string previousTemplateId = template != null || model.RemoveTemplate
+                ? PracticeTemplateFiles.OwnedId(topic.TemplateFileId, topic.UploadedTemplateName) : null;
+            if (template != null)
+            {
+                try
+                {
+                    newTemplateId = await PracticeTemplateFiles.SaveAsync(_cloudProvider as IPracticeTemplateStorage,
+                        folderId, $"[p{topic.Id}] ", template);
+                }
+                catch (Exception ex) when (IsInstructionStorageError(ex)) { return TemplateStorageFailure(ex); }
+            }
+
+            if (template != null || model.RemoveTemplate)
+            {
+                topic.TemplateFileId = newTemplateId;
+                topic.UploadedTemplateName = template?.FileName;
+            }
+
+            async Task SaveAsync()
+            {
+                await _db.SaveChangesAsync();
+                commit();
+            }
+
+            try
+            {
+                if (upload == null)
+                    await SaveAsync();
+                else
+                {
+                    await PracticeInstructionFileChanges.ReplaceAsync(topic.InstructionFileId,
+                        () => _instructionStorage.SaveInstructionPdfAsync(folderId, upload.PdfName(topic.Id), upload.Bytes,
+                            upload.SourceMimeType, upload.ConversionMimeType),
+                        async fileId =>
+                        {
+                            topic.InstructionFileId = fileId;
+                            topic.InstructionFileName = upload.FileName;
+                            await SaveAsync();
+                        }, delete);
                 }
             }
-
-            return model_Result<int>.Success(newTopic.Id, "Đã thêm bài thực hành mới thành công!");
-        }
-
-        private async Task SaveTopicInstructionAsync(PracticeTopic topic, PracticeInstructionUpload upload, string folderId, Action commit = null)
-        {
-            if (upload == null)
+            catch (Exception ex)
             {
-                await _db.SaveChangesAsync();
-                return;
+                await PracticeInstructionFileChanges.DeleteAsync(newTemplateId, delete);
+                if (upload != null && IsInstructionStorageError(ex)) return InstructionStorageFailure(ex);
+                throw;
             }
 
-            await PracticeInstructionFileChanges.ReplaceAsync(topic.InstructionFileId,
-                () => _instructionStorage.SaveInstructionPdfAsync(folderId, upload.PdfName(topic.Id), upload.Bytes,
-                    upload.SourceMimeType, upload.ConversionMimeType),
-                async fileId =>
-                {
-                    topic.InstructionFileId = fileId;
-                    topic.InstructionFileName = upload.FileName;
-                    await _db.SaveChangesAsync();
-                    commit?.Invoke();
-                }, _cloudProvider.DeletePrivateItemAsync);
+            await PracticeInstructionFileChanges.DeleteAsync(previousTemplateId, delete);
+            return model_Result<int>.Success(topic.Id, existing == null ? "Đã thêm bài thực hành mới thành công!" : "Cập nhật bài thực hành thành công!");
+        }
+
+        internal static model_Result<int> TemplateStorageFailure(Exception ex)
+        {
+            Trace.TraceWarning("Không lưu được tệp mẫu trên Google Drive ({0}).", ex.GetType().Name);
+            return model_Result<int>.Fail(PracticeTemplateFiles.StorageFailure);
         }
 
         internal static bool IsInstructionStorageError(Exception ex) => ex is IOException || ex is InvalidOperationException ||
@@ -1115,6 +1145,8 @@ namespace itexam_v2.Services.Practices
             _db.PracticeTopics.Remove(topic);
             await _db.SaveChangesAsync();
             await PracticeInstructionFileChanges.DeleteAsync(topic.InstructionFileId, _cloudProvider.DeletePrivateItemAsync);
+            await PracticeInstructionFileChanges.DeleteAsync(PracticeTemplateFiles.OwnedId(topic.TemplateFileId, topic.UploadedTemplateName),
+                _cloudProvider.DeletePrivateItemAsync);
 
             return model_Result<bool>.Success(true, "Đã xóa bài thực hành khỏi hệ thống.");
         }

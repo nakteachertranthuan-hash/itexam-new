@@ -722,6 +722,40 @@ namespace itexam_v2.Tests
             }
         }
 
+        [TestCase(WorkspaceAppType.GoogleDocs, CloudNativeDocType.Document, "docx", "word/document.xml", "wordprocessingml.document", "document", "[p17] ")]
+        [TestCase(WorkspaceAppType.GoogleSheets, CloudNativeDocType.Spreadsheet, "xlsx", "xl/workbook.xml", "spreadsheetml.sheet", "spreadsheet", "[q18] ")]
+        [TestCase(WorkspaceAppType.GoogleSlides, CloudNativeDocType.Presentation, "pptx", "ppt/presentation.xml", "presentationml.presentation", "presentation", "[q19] ")]
+        public async Task StarterUploadIsAValidPrivateNativeFileThatStudentsCopy(WorkspaceAppType app, CloudNativeDocType docType,
+            string extension, string part, string packageType, string nativeType, string prefix)
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/folder", PrivateFile("folder", "folder"));
+            http.Expect("GET", "/files/folder/permissions", Permissions(Owner));
+            http.Expect("POST", "/upload/drive/v3/files", "", query: "uploadType=resumable",
+                verifyBody: body => Assert.That(body, Does.Contain(prefix + "Mau").And.Contain("application/vnd.google-apps." + nativeType)
+                    .And.Contain("folder")),
+                location: "https://www.googleapis.com/template-upload");
+            http.Expect("PUT", "/template-upload", PrivateFile("template", nativeType));
+            http.Expect("GET", "/files/template/permissions", Permissions(Owner));
+            http.Expect("GET", "/files/template", PrivateFile("template", nativeType));
+            http.Expect("GET", "/files/template/permissions", Permissions(Owner));
+            http.Expect("POST", "/files/template/copy", PrivateFile("workspace", nativeType));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner));
+            ExpectLinkWriterGrant(http);
+
+            using (var drive = NewDrive(http))
+            using (var office = PracticeInstructionFileTests.OfficePackage(part, packageType))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                var upload = PracticeTemplateFiles.Read(app, "Mau." + extension, office);
+                string id = await PracticeTemplateFiles.SaveAsync(provider, "folder", prefix, upload);
+                Assert.That(id, Is.EqualTo("template"));
+                var result = await provider.CreatePracticeFileAsync(id, "Submission", docType, null);
+                Assert.That(result.File.CloudFileId, Is.EqualTo("workspace"));
+                http.AssertDone();
+            }
+        }
+
         [Test]
         public void OriginalPreviewDoesNotExportAnUnlockedLinkSharedFile()
         {

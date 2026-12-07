@@ -33,6 +33,7 @@ namespace itexam_v2.Models.Entities
         /// Chuỗi JSON chứa cấu trúc phương án hiển thị cho học sinh (Không chứa đáp án đúng).
         /// </summary>
         public string OptionsJson { get; set; }
+        public string UploadedTemplateName { get; set; }
 
         /// <summary>
         /// Chuỗi JSON chứa đáp án chuẩn dùng ở phía Server để chấm điểm.

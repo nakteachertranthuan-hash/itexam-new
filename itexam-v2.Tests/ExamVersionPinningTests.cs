@@ -199,6 +199,21 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public void NewAttemptUsesReplacementStarterWhileCurrentAttemptKeepsItsStarter()
+        {
+            const string previous = "{\"appType\":1,\"templateFileId\":\"previous-drive-id\"}";
+            const string replacement = "{\"appType\":1,\"templateFileId\":\"replacement-drive-id\"}";
+            var eq = new ExamQuestion { QuestionId = 7, Question = new Question
+                { Id = 7, QuestionType = QuestionType.CloudPractice, OptionsJson = previous } };
+            var first = ExamWorkflowService.NewPinnedAnswer(10, eq, Now);
+            eq.Question.OptionsJson = replacement;
+            var second = ExamWorkflowService.NewPinnedAnswer(11, eq, Now.AddMinutes(1));
+
+            Assert.That(ExamWorkflowService.PinnedQuestion(first, eq.Question).OptionsJson, Is.EqualTo(previous));
+            Assert.That(ExamWorkflowService.PinnedQuestion(second, eq.Question).OptionsJson, Is.EqualTo(replacement));
+        }
+
+        [Test]
         public void QuestionReportShowsVersionTheStudentSaw()
         {
             var eq = ExamQuestionV1();

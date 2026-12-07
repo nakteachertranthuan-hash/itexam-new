@@ -21,6 +21,7 @@ namespace itexam_v2.Models.Entities
         /// ID file mẫu trên Google Drive của Service Account (Nếu GV muốn copy từ file mẫu cho HS).
         /// </summary>
         public string TemplateFileId { get; set; }
+        public string UploadedTemplateName { get; set; }
 
         public int DefaultDurationMinutes { get; set; } = 45;
         public bool IsPublished { get; set; } = true;
