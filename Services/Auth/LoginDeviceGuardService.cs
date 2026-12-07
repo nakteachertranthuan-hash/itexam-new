@@ -366,11 +366,17 @@ namespace itexam_v2.Services.Auth
         {
             if (student.Role != UserRole.Student || !student.ClassId.HasValue || !student.SchoolId.HasValue)
                 return Task.FromResult(Array.Empty<int>());
-            return _db.TeacherClassAssignments.Where(a => a.IsActive && a.ClassId == student.ClassId &&
-                    a.SchoolClass.IsActive && a.SchoolClass.SchoolId == student.SchoolId &&
-                    a.Teacher.IsActive && a.Teacher.Role == UserRole.Teacher && a.Teacher.SchoolId == student.SchoolId &&
-                    (a.Teacher.SubjectId ?? 1) == a.SubjectId)
-                .Select(a => a.TeacherId).Distinct().ToArrayAsync();
+
+            return AssignedTeacherIds(_db.TeacherClassAssignments.AsNoTracking(), student.SchoolId.Value, student.ClassId.Value)
+                .ToArrayAsync();
+        }
+
+        internal static IQueryable<int> AssignedTeacherIds(IQueryable<TeacherClassAssignment> assignments, int schoolId, int classId)
+        {
+            return AccessScopeService.ClassAssignmentsInSchool(assignments, schoolId, includeArchivedClasses: false)
+                .Where(a => a.ClassId == classId &&
+                    a.Teacher.IsActive && a.Teacher.Role == UserRole.Teacher && a.Teacher.SchoolId == schoolId)
+                .Select(a => a.TeacherId).Distinct();
         }
 
         internal async Task<int[]> GetAlertRecipientsAsync(LoginTransferRequest request, AppUser user, bool includeTeachers = false)

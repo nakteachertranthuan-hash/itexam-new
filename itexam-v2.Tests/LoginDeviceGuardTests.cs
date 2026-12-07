@@ -185,6 +185,43 @@ namespace itexam_v2.Tests
             Assert.That(LoginDeviceGuardService.RecentCodeRequests(requests, user.Id, Now.AddMinutes(10)), Is.Empty);
         }
 
+        [Test]
+        public void LoginHelpNotifiesTeachersAssignedToTheClassRegardlessOfSubject()
+        {
+            var schoolClass = new SchoolClass { Id = 61, SchoolId = 5 };
+            var teacher = new AppUser { Id = 10, Role = UserRole.Teacher, SchoolId = 5, SubjectId = 1, IsActive = true };
+            var otherTeacher = new AppUser { Id = 11, Role = UserRole.Teacher, SchoolId = 5, SubjectId = 2, IsActive = true };
+            var absentTeacher = new AppUser { Id = 12, Role = UserRole.Teacher, SchoolId = 5, IsActive = false };
+            var foreignTeacher = new AppUser { Id = 13, Role = UserRole.Teacher, SchoolId = 6, IsActive = true };
+            var admin = new AppUser { Id = 14, Role = UserRole.Admin, SchoolId = 5, IsActive = true };
+            var assignments = new[]
+            {
+                Assignment(teacher, schoolClass, 2),
+                Assignment(teacher, schoolClass, 3),
+                Assignment(otherTeacher, schoolClass, 2),
+                Assignment(absentTeacher, schoolClass, 2),
+                Assignment(foreignTeacher, schoolClass, 2),
+                Assignment(admin, schoolClass, 2),
+                Assignment(otherTeacher, new SchoolClass { Id = 62, SchoolId = 5 }, 2),
+                Assignment(new AppUser { Id = 15, Role = UserRole.Teacher, SchoolId = 5, IsActive = true }, schoolClass, 2, false)
+            }.AsQueryable();
+
+            Assert.That(LoginDeviceGuardService.AssignedTeacherIds(assignments, 5, 61), Is.EquivalentTo(new[] { 10, 11 }));
+            Assert.That(LoginDeviceGuardService.AssignedTeacherIds(assignments, 6, 61), Is.Empty);
+            Assert.That(LoginDeviceGuardService.AssignedTeacherIds(assignments, 5, 62), Is.EqualTo(new[] { 11 }));
+            schoolClass.IsActive = false;
+            Assert.That(LoginDeviceGuardService.AssignedTeacherIds(assignments, 5, 61), Is.Empty);
+        }
+
+        private static TeacherClassAssignment Assignment(AppUser teacher, SchoolClass schoolClass, int subjectId, bool active = true)
+        {
+            return new TeacherClassAssignment
+            {
+                TeacherId = teacher.Id, Teacher = teacher, ClassId = schoolClass.Id, SchoolClass = schoolClass,
+                SubjectId = subjectId, IsActive = active
+            };
+        }
+
         [TestCase(UserRole.Admin, 5, true, UserRole.Student, false)]
         [TestCase(UserRole.Admin, null, true, UserRole.Student, false)]
         [TestCase(UserRole.Teacher, 5, false, UserRole.Student, false)]

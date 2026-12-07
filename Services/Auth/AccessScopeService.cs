@@ -167,32 +167,12 @@ namespace itexam_v2.Services.Auth
 
         public async Task<List<int>> GetAccessibleClassIdsAsync(UserSessionModel currentUser, bool includeArchivedClasses = false)
         {
-            if (currentUser == null)
+            if (currentUser == null || !currentUser.IsTeacher)
             {
                 return new List<int>();
             }
 
-            if (!currentUser.IsTeacher)
-            {
-                return new List<int>();
-            }
-
-            int subjectId = GetEffectiveTeacherSubjectId(currentUser);
-
-            var query = _db.TeacherClassAssignments
-                .AsNoTracking()
-                .Where(a => a.TeacherId == currentUser.UserId
-                            && a.IsActive
-                            && a.SubjectId == subjectId
-                            && (includeArchivedClasses || a.SchoolClass.IsActive));
-
-            if (currentUser.SchoolId.HasValue)
-            {
-                int teacherSchoolId = currentUser.SchoolId.Value;
-                query = query.Where(a => a.SchoolClass.SchoolId == teacherSchoolId);
-            }
-
-            return await query
+            return await ClassAssignmentsForTeacher(_db.TeacherClassAssignments.AsNoTracking(), currentUser, includeArchivedClasses)
                 .Select(a => a.ClassId)
                 .Distinct()
                 .ToListAsync();
@@ -200,33 +180,28 @@ namespace itexam_v2.Services.Auth
 
         public async Task<bool> CanAccessClassAsync(UserSessionModel currentUser, int classId, bool includeArchivedClasses = false)
         {
-            if (currentUser == null || classId <= 0)
+            if (currentUser == null || !currentUser.IsTeacher || classId <= 0)
             {
                 return false;
             }
 
-            if (!currentUser.IsTeacher)
-            {
-                return false;
-            }
+            return await ClassAssignmentsForTeacher(_db.TeacherClassAssignments.AsNoTracking(), currentUser, includeArchivedClasses)
+                .AnyAsync(a => a.ClassId == classId);
+        }
 
-            int subjectId = GetEffectiveTeacherSubjectId(currentUser);
+        internal static IQueryable<TeacherClassAssignment> ClassAssignmentsInSchool(
+            IQueryable<TeacherClassAssignment> assignments, int? schoolId, bool includeArchivedClasses)
+        {
+            return assignments.Where(a => a.IsActive &&
+                (includeArchivedClasses || a.SchoolClass.IsActive) &&
+                (!schoolId.HasValue || a.SchoolClass.SchoolId == schoolId));
+        }
 
-            var query = _db.TeacherClassAssignments
-                .AsNoTracking()
-                .Where(a => a.TeacherId == currentUser.UserId
-                            && a.ClassId == classId
-                            && a.SubjectId == subjectId
-                            && a.IsActive
-                            && (includeArchivedClasses || a.SchoolClass.IsActive));
-
-            if (currentUser.SchoolId.HasValue)
-            {
-                int teacherSchoolId = currentUser.SchoolId.Value;
-                query = query.Where(a => a.SchoolClass.SchoolId == teacherSchoolId);
-            }
-
-            return await query.AnyAsync();
+        internal static IQueryable<TeacherClassAssignment> ClassAssignmentsForTeacher(
+            IQueryable<TeacherClassAssignment> assignments, UserSessionModel teacher, bool includeArchivedClasses)
+        {
+            return ClassAssignmentsInSchool(assignments, teacher.SchoolId, includeArchivedClasses)
+                .Where(a => a.TeacherId == teacher.UserId);
         }
 
         public async Task<bool> CanAccessStudentAsync(UserSessionModel currentUser, int studentId, bool includeArchivedClasses = false)

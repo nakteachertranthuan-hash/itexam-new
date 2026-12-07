@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Web.Mvc;
 using ClosedXML.Excel;
 using itexam_v2.Common.Enums;
@@ -19,6 +20,27 @@ namespace itexam_v2.Tests
     [TestFixture]
     public class ActivationReissueTests
     {
+        [TestCase(false, new[] { 61 })]
+        [TestCase(true, new[] { 61, 62 })]
+        public void SecondarySubjectAssignmentsGrantStudentManagement(bool includeArchived, int[] expected)
+        {
+            var teacher = new UserSessionModel { UserId = 10, Role = UserRole.Teacher, SchoolId = 1, SubjectId = 1 };
+            var assignments = new[]
+            {
+                new TeacherClassAssignment { TeacherId = 10, ClassId = 61, SubjectId = 2, SchoolClass = new SchoolClass { SchoolId = 1 } },
+                new TeacherClassAssignment { TeacherId = 10, ClassId = 62, SubjectId = 2, SchoolClass = new SchoolClass { SchoolId = 1, IsActive = false } },
+                new TeacherClassAssignment { TeacherId = 10, ClassId = 63, SubjectId = 2, SchoolClass = new SchoolClass { SchoolId = 2 } },
+                new TeacherClassAssignment { TeacherId = 10, ClassId = 64, SubjectId = 2, SchoolClass = new SchoolClass { SchoolId = 1 }, IsActive = false },
+                new TeacherClassAssignment { TeacherId = 11, ClassId = 65, SubjectId = 2, SchoolClass = new SchoolClass { SchoolId = 1 } }
+            };
+
+            var classIds = AccessScopeService.ClassAssignmentsForTeacher(assignments.AsQueryable(), teacher, includeArchived)
+                .Select(a => a.ClassId).ToList();
+
+            Assert.That(classIds, Is.EqualTo(expected));
+            Assert.That(ActivationReissueService.CanManage(User(UserRole.Student, cls: 61), teacher, classIds), Is.True);
+        }
+
         private static AppUser User(UserRole role, int? school = 1, int? cls = 61, bool pending = true, bool active = true)
         {
             return new AppUser
