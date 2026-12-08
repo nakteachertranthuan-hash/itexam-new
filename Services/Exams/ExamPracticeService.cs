@@ -73,6 +73,7 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamPracticeWorkspaceViewModel>.SessionFail(verify.VerifyStatus, verify.Message);
             var student = verify.Data;
 
+            using (LoadMetrics.MeasureTransaction())
             using (var transaction = _db.Database.BeginTransaction())
             {
                 var context = await LoadOpenPracticeAsync(attemptId, questionId, student);

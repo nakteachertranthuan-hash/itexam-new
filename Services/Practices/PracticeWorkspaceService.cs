@@ -94,6 +94,7 @@ namespace itexam_v2.Services.Practices
             await semaphore.WaitAsync();
             try
             {
+                using (LoadMetrics.MeasureTransaction())
                 using (var transaction = _db.Database.BeginTransaction(IsolationLevel.RepeatableRead))
                 {
                     var topic = await AccessScopeService.PracticeTopicsInSchool(_db.PracticeTopics.AsNoTracking(), currentUser.SchoolId)

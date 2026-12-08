@@ -111,6 +111,7 @@ namespace itexam_v2.Services.CloudStorage
             return new DriveService(new BaseClientService.Initializer
             {
                 HttpClientInitializer = _credential.Value,
+                HttpClientFactory = LoadMetrics.Enabled ? new LoadMetricsDriveFactory() : null,
                 ApplicationName = "itexam_v2_CloudWorkspace"
             });
         }
@@ -126,6 +127,7 @@ namespace itexam_v2.Services.CloudStorage
             return new DriveService(new BaseClientService.Initializer
             {
                 HttpClientInitializer = _credential.Value.CreateWithUser(owner),
+                HttpClientFactory = LoadMetrics.Enabled ? new LoadMetricsDriveFactory() : null,
                 ApplicationName = "itexam_v2_PrivatePractice"
             });
         }
@@ -444,7 +446,11 @@ namespace itexam_v2.Services.CloudStorage
         // =====================================================================
         // 4. WRITE / EDIT: Tạo mới, Nhân bản từ Template hoặc Ghi đè nội dung
         // =====================================================================
-        public async Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(
+        public Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(
+            string templateFileId, string fileName, CloudNativeDocType docType, string studentEmail, string parentFolderId = null) =>
+            LoadMetricsDriveErrors.Observe(CreatePracticeFileCoreAsync(templateFileId, fileName, docType, studentEmail, parentFolderId));
+
+        private async Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileCoreAsync(
             string templateFileId, string fileName, CloudNativeDocType docType, string studentEmail, string parentFolderId = null)
         {
             if (!string.IsNullOrWhiteSpace(templateFileId) && !Regex.IsMatch(templateFileId, @"\A[A-Za-z0-9_-]+\z"))
@@ -509,7 +515,10 @@ namespace itexam_v2.Services.CloudStorage
             }
         }
 
-        public async Task<string> OpenPracticeFileAsync(string cloudFileId, string permissionId, string studentEmail)
+        public Task<string> OpenPracticeFileAsync(string cloudFileId, string permissionId, string studentEmail) =>
+            LoadMetricsDriveErrors.Observe(OpenPracticeFileCoreAsync(cloudFileId, permissionId, studentEmail));
+
+        private async Task<string> OpenPracticeFileCoreAsync(string cloudFileId, string permissionId, string studentEmail)
         {
             if (string.IsNullOrEmpty(permissionId) ||
                 !permissionId.StartsWith(StudentPractice.PrivatePermissionPrefix, StringComparison.Ordinal) ||
