@@ -35,16 +35,20 @@ namespace itexam_v2.Services.CloudStorage
         private static readonly Lazy<GoogleCredential> _credential = CachedOnceLoaded(LoadCredentialSync);
         private static readonly Lazy<DriveService> _driveService = CachedOnceLoaded(CreateDriveService);
         private static readonly Lazy<DriveService> _privatePracticeDrive = CachedOnceLoaded(CreatePracticeDriveService);
+        private static readonly PracticeInstructionPdfCache _sharedInstructionCache =
+            new PracticeInstructionPdfCache(64 * 1024 * 1024, TimeSpan.FromMinutes(5));
         private readonly Func<DriveService> _getPracticeDrive;
+        private readonly PracticeInstructionPdfCache _instructionCache;
         private static readonly HttpClient _httpClient = new HttpClient();
 
         public CloudProviderType ProviderType => CloudProviderType.GoogleDrive;
 
-        public GoogleDriveStorageProvider() : this(() => _privatePracticeDrive.Value) { }
+        public GoogleDriveStorageProvider() : this(() => _privatePracticeDrive.Value, _sharedInstructionCache) { }
 
-        internal GoogleDriveStorageProvider(Func<DriveService> getPracticeDrive)
+        internal GoogleDriveStorageProvider(Func<DriveService> getPracticeDrive, PracticeInstructionPdfCache instructionCache = null)
         {
             _getPracticeDrive = getPracticeDrive;
+            _instructionCache = instructionCache ?? new PracticeInstructionPdfCache(64 * 1024 * 1024, TimeSpan.FromMinutes(5));
         }
 
         /// <summary>
@@ -789,23 +793,16 @@ namespace itexam_v2.Services.CloudStorage
         {
             var drive = _getPracticeDrive();
             await EnsurePrivateItemAsync(drive, fileId);
-            return await DriveRetry.RunAsync(async () =>
+            return await _instructionCache.OpenAsync(fileId, () => DriveRetry.RunAsync(async () =>
             {
-                var buffer = new MemoryStream();
-                try
+                using (var buffer = new MemoryStream())
                 {
                     var progress = await drive.Files.Get(fileId).DownloadAsync(buffer);
                     if (progress.Status != DownloadStatus.Completed)
                         throw new IOException("Không tải được tệp đề thực hành từ Google Drive.", progress.Exception);
-                    buffer.Position = 0;
-                    return (Stream)buffer;
+                    return buffer.ToArray();
                 }
-                catch
-                {
-                    buffer.Dispose();
-                    throw;
-                }
-            });
+            }));
         }
 
         public async Task DeletePrivateItemAsync(string fileId)

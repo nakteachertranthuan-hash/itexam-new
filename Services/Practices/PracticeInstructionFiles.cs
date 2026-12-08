@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
@@ -13,6 +14,90 @@ namespace itexam_v2.Services.Practices
     {
         Task<string> SaveInstructionPdfAsync(string folderId, string pdfName, byte[] bytes, string sourceMimeType, string conversionMimeType);
         Task<Stream> OpenInstructionPdfAsync(string fileId);
+    }
+
+    internal sealed class PracticeInstructionPdfCache
+    {
+        private const int MaxEntries = 32;
+        private readonly object _gate = new object();
+        private readonly Dictionary<string, (byte[] Bytes, DateTime Expires)> _entries =
+            new Dictionary<string, (byte[], DateTime)>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Task<byte[]>> _loads = new Dictionary<string, Task<byte[]>>(StringComparer.Ordinal);
+        private readonly long _maxBytes;
+        private readonly TimeSpan _lifetime;
+        private readonly Func<DateTime> _utcNow;
+        private long _bytes;
+
+        internal PracticeInstructionPdfCache(long maxBytes, TimeSpan lifetime, Func<DateTime> utcNow = null)
+        {
+            _maxBytes = maxBytes;
+            _lifetime = lifetime;
+            _utcNow = utcNow ?? (() => DateTime.UtcNow);
+        }
+
+        internal async Task<Stream> OpenAsync(string fileId, Func<Task<byte[]>> download)
+        {
+            TaskCompletionSource<byte[]> load = null;
+            Task<byte[]> pending;
+            lock (_gate)
+            {
+                RemoveExpired(_utcNow());
+                if (_entries.TryGetValue(fileId, out var entry))
+                    return new MemoryStream(entry.Bytes, writable: false);
+
+                if (!_loads.TryGetValue(fileId, out pending))
+                {
+                    load = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    _loads.Add(fileId, pending = load.Task);
+                }
+            }
+
+            if (load != null)
+                await PopulateAsync(fileId, download, load).ConfigureAwait(false);
+            return new MemoryStream(await pending.ConfigureAwait(false), writable: false);
+        }
+
+        private async Task PopulateAsync(string fileId, Func<Task<byte[]>> download, TaskCompletionSource<byte[]> load)
+        {
+            try
+            {
+                byte[] bytes = await download().ConfigureAwait(false);
+                lock (_gate)
+                {
+                    if (bytes.Length <= _maxBytes)
+                    {
+                        var now = _utcNow();
+                        RemoveExpired(now);
+                        while (_bytes + bytes.Length > _maxBytes || _entries.Count >= MaxEntries)
+                            Remove(_entries.OrderBy(pair => pair.Value.Expires).First().Key);
+                        _entries.Add(fileId, (bytes, now.Add(_lifetime)));
+                        _bytes += bytes.Length;
+                    }
+                    _loads.Remove(fileId);
+                    load.SetResult(bytes);
+                }
+            }
+            catch (Exception ex)
+            {
+                lock (_gate)
+                {
+                    _loads.Remove(fileId);
+                    load.SetException(ex);
+                }
+            }
+        }
+
+        private void RemoveExpired(DateTime now)
+        {
+            foreach (var fileId in _entries.Where(pair => pair.Value.Expires <= now).Select(pair => pair.Key).ToArray())
+                Remove(fileId);
+        }
+
+        private void Remove(string fileId)
+        {
+            _bytes -= _entries[fileId].Bytes.Length;
+            _entries.Remove(fileId);
+        }
     }
 
     internal sealed class PracticeInstructionExportTooLargeException : IOException

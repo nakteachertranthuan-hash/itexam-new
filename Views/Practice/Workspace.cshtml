@@ -112,8 +112,10 @@
                     @if (Model.Topic != null && !string.IsNullOrWhiteSpace(Model.Topic.InstructionFileId))
                     {
                         var instructionUrl = Url.Action("InstructionFileContent", "Practice", new { id = Model.Topic.Id });
-                        <a class="d-inline-block mb-2" href="@instructionUrl" target="_blank" rel="noopener">Mở đề PDF trong tab mới</a>
-                        <iframe class="w-100 rounded border" height="360" src="@instructionUrl" title="Đề thực hành (PDF)" loading="lazy"></iframe>
+                        <button type="button" id="show-instruction-pdf" class="btn btn-outline-primary btn-sm mb-2"
+                                aria-controls="instruction-pdf" aria-expanded="false">Xem đề (PDF)</button>
+                        <a class="d-inline-block mb-2 ms-2" href="@instructionUrl" target="_blank" rel="noopener">Mở đề PDF trong tab mới</a>
+                        <iframe id="instruction-pdf" class="w-100 rounded border" height="360" data-src="@instructionUrl" title="Đề thực hành (PDF)" hidden></iframe>
                     }
                 </div>
                 @if (isDrawIo)
@@ -153,6 +155,13 @@
 @section scripts {
     <script>
     (function ($) {
+        $('#show-instruction-pdf').on('click', function () {
+            const frame = document.getElementById('instruction-pdf');
+            frame.hidden = !frame.hidden;
+            if (!frame.hidden && !frame.hasAttribute('src')) frame.src = frame.dataset.src;
+            this.setAttribute('aria-expanded', String(!frame.hidden));
+        });
+
         const practiceId = @Model.Id;
         const closeEndpoint = '@Url.Action("CloseSession", "Practice")';
         const indexUrl = '@Url.Action("Index", "Practice")';
