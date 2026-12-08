@@ -25,6 +25,7 @@ namespace itexam_v2.Services.CloudStorage
                 }
                 catch (Exception ex) when (attempt < MaxAttempts && IsTransient(ex))
                 {
+                    LoadMetrics.Current?.DriveErrorReason((GoogleApiException)ex);
                     int jitter;
                     lock (Jitter) jitter = Jitter.Next(250);
                     await Delay(TimeSpan.FromMilliseconds(500 * (1 << (attempt - 1)) + jitter));

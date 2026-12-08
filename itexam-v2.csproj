@@ -427,6 +427,8 @@
     <Compile Include="Services\CloudStorage\AvatarImageProcessor.cs" />
     <Compile Include="Services\CloudStorage\GoogleDriveStorageProvider.cs" />
     <Compile Include="Services\CloudStorage\DriveRetry.cs" />
+    <Compile Include="Services\LoadMetrics.cs" />
+    <Compile Include="Services\LoadMetricsInterceptors.cs" />
     <Compile Include="Services\CloudStorage\PracticeDriveFolders.cs" />
     <Compile Include="Services\CloudStorage\ICloudStorageProvider.cs" />
     <Compile Include="Services\CloudStorage\R2UploadService.cs" />

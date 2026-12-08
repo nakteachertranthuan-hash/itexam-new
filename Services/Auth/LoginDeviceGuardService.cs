@@ -211,6 +211,7 @@ namespace itexam_v2.Services.Auth
                 LogRejection("LoginAlerts", "MissingAspNetSession");
                 return null;
             }
+            using (LoadMetrics.MeasureTransaction())
             using (var transaction = _db.Database.BeginTransaction())
             {
                 var user = await LockUserAsync(session.UserId);

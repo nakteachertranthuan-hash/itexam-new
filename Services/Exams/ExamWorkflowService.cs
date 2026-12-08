@@ -235,6 +235,7 @@ namespace itexam_v2.Services.Exams
             var practiceQuestionIds = orderedExamQuestions.Where(eq => ExamPracticeRules.IsPractice(eq.Question.QuestionType))
                 .Select(eq => eq.QuestionId).ToList();
             var isolationLevel = practiceQuestionIds.Count > 0 ? IsolationLevel.RepeatableRead : IsolationLevel.ReadCommitted;
+            using (LoadMetrics.MeasureTransaction())
             using (var transaction = _db.Database.BeginTransaction(isolationLevel))
             {
                 try
@@ -381,6 +382,7 @@ namespace itexam_v2.Services.Exams
             if (!student.IsStudent)
                 return new AnswerWriteResult();
 
+            using (LoadMetrics.MeasureTransaction())
             using (var transaction = _db.Database.BeginTransaction())
             {
                 // Acquire the same attempt lock as submission before timing or touching the answer row.
@@ -534,6 +536,7 @@ ELSE
             bool queuedCapture = false;
             bool finalizedNow = false;
             ExamSubmissionReceipt receipt;
+            using (LoadMetrics.MeasureTransaction())
             using (var transaction = _db.Database.BeginTransaction())
             {
                 try

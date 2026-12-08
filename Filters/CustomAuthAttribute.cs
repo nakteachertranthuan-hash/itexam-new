@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Web;
@@ -8,6 +9,7 @@ using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
 using itexam_v2.Helpers.Session;
+using itexam_v2.Services;
 using itexam_v2.Services.Auth;
 
 namespace itexam_v2.Filters
@@ -44,6 +46,19 @@ namespace itexam_v2.Filters
         }
 
         public override void OnAuthorization(AuthorizationContext filterContext)
+        {
+            var metrics = LoadMetrics.Current;
+            if (metrics == null)
+            {
+                AuthorizeRequest(filterContext);
+                return;
+            }
+            long start = Stopwatch.GetTimestamp();
+            try { AuthorizeRequest(filterContext); }
+            finally { metrics.Auth(LoadMetrics.ElapsedMs(start)); }
+        }
+
+        private void AuthorizeRequest(AuthorizationContext filterContext)
         {
             if (filterContext == null)
             {

@@ -84,6 +84,7 @@
     <Compile Include="StandalonePracticeAppTests.cs" />
     <Compile Include="PracticeStorageV2Tests.cs" />
     <Compile Include="MigrationSeedTests.cs" />
+    <Compile Include="LoadMetricsTests.cs" />
     <Compile Include="Program.cs" />
     <None Include="packages.config" />
   </ItemGroup>
