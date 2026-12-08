@@ -257,6 +257,19 @@
             </div>
         </div>
     </div>
+    <div class="modal" id="saveTopicProgressModal" tabindex="-1" aria-hidden="true"
+         aria-labelledby="save-topic-progress-title" aria-describedby="save-topic-progress-message"
+         data-bs-backdrop="static" data-bs-keyboard="false">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content border-0 shadow">
+                <div class="modal-body p-4 text-center">
+                    <div class="spinner-border text-primary mb-3" aria-hidden="true"></div>
+                    <h5 class="mb-2" id="save-topic-progress-title">Đang lưu bài thực hành…</h5>
+                    <p class="text-muted mb-0" id="save-topic-progress-message"></p>
+                </div>
+            </div>
+        </div>
+    </div>
 </main>
 
 @section scripts {
@@ -498,6 +511,7 @@
         // 3. LƯU MỚI / CẬP NHẬT & XÓA BÀI THỰC HÀNH
         // =====================================================================
         $('#btn-save-topic').on('click', function () {
+            if (this.disabled) return;
             const $btn = $(this);
             const editId = $('#topic-id').val();
             const file = document.getElementById('topic-instruction-file').files[0];
@@ -524,7 +538,14 @@
             if (template) data.append('templateFile', template);
             if ($('#topic-template-remove').prop('checked')) data.append('RemoveTemplate', 'true');
 
+            const messages = [];
+            if (file) messages.push(/\.pdf$/i.test(file.name) ? 'Đang tải tệp đề PDF.' : 'Đang chuyển tệp đề sang PDF.');
+            if (template) messages.push('Đang tạo tệp mẫu trên Google Drive.');
+            messages.push('Vui lòng chờ và không đóng trang.');
+            $('#save-topic-progress-message').text(messages.join(' '));
+            const progress = bootstrap.Modal.getOrCreateInstance(document.getElementById('saveTopicProgressModal'));
             $btn.prop('disabled', true);
+            progress.show();
 
             $.ajax({
                 url: '@Url.Action("SaveTopic", "Practice")',
@@ -532,6 +553,11 @@
                 data: data,
                 processData: false,
                 contentType: false
+            })
+            .always(() => {
+                progress.hide();
+                $btn.prop('disabled', false);
+                this.focus();
             })
             .done(function (res) {
                 if (res && res.IsSuccess) {
@@ -559,9 +585,6 @@
                         : ((xhr.responseJSON && xhr.responseJSON.Message) || 'Không thể lưu bài thực hành. Vui lòng thử lại.'),
                     confirmButtonText: 'Đóng'
                 });
-            })
-            .always(function () {
-                $btn.prop('disabled', false);
             });
         });
 

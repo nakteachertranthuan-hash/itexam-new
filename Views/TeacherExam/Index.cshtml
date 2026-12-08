@@ -591,6 +591,19 @@
         </div>
     </div>
     @Html.Partial("_ImportQuestionsModal")
+    <div class="modal" id="saveQuestionProgressModal" tabindex="-1" aria-hidden="true"
+         aria-labelledby="save-question-progress-title" aria-describedby="save-question-progress-message"
+         data-bs-backdrop="static" data-bs-keyboard="false">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content border-0 shadow">
+                <div class="modal-body p-4 text-center">
+                    <div class="spinner-border text-primary mb-3" aria-hidden="true"></div>
+                    <h5 class="mb-2" id="save-question-progress-title">Đang lưu câu hỏi…</h5>
+                    <p class="text-muted mb-0" id="save-question-progress-message"></p>
+                </div>
+            </div>
+        </div>
+    </div>
 </main>
 
 @section scripts{
@@ -1918,6 +1931,8 @@
         // 4. GỬI LƯU CÂU HỎI (THÊM MỚI HOẶC CẬP NHẬT) & LƯU ĐỀ KIỂM TRA
         // =====================================================================
         $('#btn-save-question').on('click', function () {
+            if (this.disabled) return;
+            const $btn = $(this);
             const editingId = $('#q-id').val();
             const $school = $('#q-school-id');
             if (!editingId && $school.length && !$school.val()) {
@@ -1952,6 +1967,18 @@
             Object.keys(fields).forEach(function (key) { data.append(key, fields[key] == null ? '' : fields[key]); });
             if (template) data.append('templateFile', template);
 
+            $('#save-question-progress-message').text(template
+                ? 'Đang tạo tệp mẫu trên Google Drive. Vui lòng chờ và không đóng trang.'
+                : 'Vui lòng chờ và không đóng trang.');
+            const progress = bootstrap.Modal.getOrCreateInstance(document.getElementById('saveQuestionProgressModal'));
+            $btn.prop('disabled', true);
+            progress.show();
+
+            const finishSave = () => {
+                progress.hide();
+                $btn.prop('disabled', false);
+                this.focus();
+            };
             $.ajax({
                 url: '@Url.Action("SaveQuestion", "TeacherExam")',
                 type: 'POST',
@@ -1959,6 +1986,7 @@
                 processData: false,
                 contentType: false,
                 success: function (res) {
+                    finishSave();
                     if (res && res.IsSuccess) {
                         Swal.fire({
                             icon: 'success',
@@ -1988,6 +2016,7 @@
                     }
                 },
                 error: function (xhr) {
+                    finishSave();
                     const uploadRejected = xhr.status === 413 || (xhr.status === 404 && template);
                     Swal.fire({
                         icon: 'error',
