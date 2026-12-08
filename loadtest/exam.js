@@ -54,8 +54,11 @@ function ok(condition, step) {
     if (!check(condition, { [step]: value => value === true })) fail(step + ' failed');
 }
 function tokenFrom(response, selector) {
+    if (response.status !== 200 || !response.body) {
+        ok(false, 'antiforgery form');
+    }
     const token = response.html().find(selector + ' input[name="__RequestVerificationToken"]').first().attr('value');
-    ok(response.status === 200 && !!token, 'antiforgery form');
+    ok(!!token, 'antiforgery form');
     return token;
 }
 function jsonFrom(response) {
