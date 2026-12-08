@@ -695,6 +695,33 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task CachedInstructionAvoidsAnotherDownloadButStillRequiresPrivateDrivePermissions()
+        {
+            const string pdf = "%PDF-1.7\n%%EOF";
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/instruction", PrivateFile("instruction"));
+            http.Expect("GET", "/files/instruction/permissions", Permissions(Owner));
+            http.Expect("GET", "/files/instruction", pdf, query: "alt=media");
+            http.Expect("GET", "/files/instruction", PrivateFile("instruction"));
+            http.Expect("GET", "/files/instruction/permissions", Permissions(Owner));
+            http.Expect("GET", "/files/instruction", PrivateFile("instruction"));
+            http.Expect("GET", "/files/instruction/permissions", Permissions(Owner, LinkWriter));
+
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                using (var first = new StreamReader(await provider.OpenInstructionPdfAsync("instruction")))
+                using (var second = new StreamReader(await provider.OpenInstructionPdfAsync("instruction")))
+                {
+                    Assert.That(await first.ReadToEndAsync(), Is.EqualTo(pdf));
+                    Assert.That(await second.ReadToEndAsync(), Is.EqualTo(pdf));
+                }
+                Assert.ThrowsAsync<InvalidOperationException>(() => provider.OpenInstructionPdfAsync("instruction"));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
         public void InstructionExportSizeLimitSuggestsManualPdfAndDeletesTemporaryOfficeFile()
         {
             var http = new FakeDriveHandler();

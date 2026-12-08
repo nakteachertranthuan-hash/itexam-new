@@ -17,6 +17,83 @@ namespace itexam_v2.Tests
     [TestFixture]
     public class PracticeInstructionFileTests
     {
+        [Test]
+        public async Task ConcurrentPdfReadersShareOneDownloadAndGetIndependentReadOnlyStreams()
+        {
+            var cache = new PracticeInstructionPdfCache(10, TimeSpan.FromMinutes(5));
+            var download = new TaskCompletionSource<byte[]>();
+            int downloads = 0;
+            var pending = Enumerable.Range(0, 100).Select(_ => cache.OpenAsync("file", () =>
+            {
+                downloads++;
+                return download.Task;
+            })).ToArray();
+
+            download.SetResult(new byte[] { 1, 2 });
+            var streams = await Task.WhenAll(pending);
+            try
+            {
+                Assert.That(downloads, Is.EqualTo(1));
+                Assert.That(streams.Distinct().Count(), Is.EqualTo(100));
+                foreach (var stream in streams)
+                {
+                    Assert.That(stream.CanWrite, Is.False);
+                    Assert.That(stream.ReadByte(), Is.EqualTo(1));
+                    Assert.That(stream.ReadByte(), Is.EqualTo(2));
+                }
+            }
+            finally
+            {
+                foreach (var stream in streams) stream.Dispose();
+            }
+        }
+
+        [Test]
+        public async Task PdfCacheUsesTheReplacementIdAndExpiresOldBytes()
+        {
+            var now = DateTime.UtcNow;
+            var cache = new PracticeInstructionPdfCache(10, TimeSpan.FromMinutes(5), () => now);
+            Task<Stream> Open(string id, byte content) => cache.OpenAsync(id, () => Task.FromResult(new[] { content }));
+
+            using (var original = await Open("old", 1))
+            using (var replacement = await Open("new", 2))
+            using (var cached = await Open("new", 3))
+            {
+                Assert.That(original.ReadByte(), Is.EqualTo(1));
+                Assert.That(replacement.ReadByte(), Is.EqualTo(2));
+                Assert.That(cached.ReadByte(), Is.EqualTo(2));
+            }
+
+            now = now.AddMinutes(5);
+            using (var refreshed = await Open("new", 3))
+                Assert.That(refreshed.ReadByte(), Is.EqualTo(3));
+        }
+
+        [Test]
+        public async Task PdfCacheEvictsWithinTheByteBudgetAndDoesNotStoreOversizedFiles()
+        {
+            var cache = new PracticeInstructionPdfCache(3, TimeSpan.FromMinutes(5));
+            Task<Stream> Open(string id, params byte[] content) => cache.OpenAsync(id, () => Task.FromResult(content));
+
+            using (await Open("first", 1, 1)) { }
+            using (await Open("second", 2, 2)) { }
+            using (var first = await Open("first", 3, 3))
+                Assert.That(first.ReadByte(), Is.EqualTo(3));
+            using (await Open("large", 4, 4, 4, 4)) { }
+            using (var large = await Open("large", 5, 5, 5, 5))
+                Assert.That(large.ReadByte(), Is.EqualTo(5));
+        }
+
+        [Test]
+        public async Task PdfDownloadFailureDoesNotPoisonTheCache()
+        {
+            var cache = new PracticeInstructionPdfCache(10, TimeSpan.FromMinutes(5));
+            Assert.ThrowsAsync<IOException>(() => cache.OpenAsync("file", () => Task.FromException<byte[]>(new IOException())));
+
+            using (var retry = await cache.OpenAsync("file", () => Task.FromResult(new byte[] { 7 })))
+                Assert.That(retry.ReadByte(), Is.EqualTo(7));
+        }
+
         [TestCase("docx", "word/document.xml", "wordprocessingml.document", "document")]
         [TestCase("xlsx", "xl/workbook.xml", "spreadsheetml.sheet", "spreadsheet")]
         [TestCase("pptx", "ppt/presentation.xml", "presentationml.presentation", "presentation")]
