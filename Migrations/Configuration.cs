@@ -19,8 +19,13 @@
             AutomaticMigrationsEnabled = false;
         }
 
+        internal static bool ShouldSeedSampleData(IQueryable<AppUser> users) => !users.Any();
+
         protected override void Seed(ItExamDbContext context)
         {
+            if (!ShouldSeedSampleData(context.Users))
+                return;
+
             #region Mẫu kiểm thử
             // 1. KHỞI TẠO TRƯỜNG HỌC MẪU
             var school = new School
