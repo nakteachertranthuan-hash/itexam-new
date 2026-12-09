@@ -191,33 +191,50 @@ namespace itexam_v2.Tests
                 using (var db = OpenContext(connectionString))
                 {
                     var job = db.PracticeDriveJobs.Single(j => j.TargetId == practiceId);
-                    Assert.That(job.ReservedFileId, Is.EqualTo("reserved-1"));
+                    Assert.That(job.DriveRequestKey, Is.Not.Null.And.Length.EqualTo(32));
                     Assert.That(job.LeaseToken, Is.Null);
                     Assert.That(job.LastError, Does.Contain(DriveBusyException.UserMessage));
                     Assert.That(db.StudentPractices.Single(p => p.Id == practiceId).IsPreparingFile, Is.True);
                     Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.False, "Retry waits for its backoff.");
-                    job.AvailableAtUtc = DateTime.UtcNow.AddSeconds(-1);
+                    job.FailedAtUtc = DateTime.UtcNow;
+                    job.AvailableAtUtc = null;
                     await db.SaveChangesAsync();
                 }
 
+                using (var db = OpenContext(connectionString))
+                using (var transaction = db.Database.BeginTransaction())
+                {
+                    await PracticeDriveQueue.EnqueueAsync(db, PracticeDriveJobKind.CreatePracticeFile, practiceId, "new-template", "queue-test", null);
+                    await db.SaveChangesAsync();
+                    transaction.Commit();
+                }
+
                 Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.True);
-                Assert.That(drive.ReserveCalls, Is.EqualTo(1));
-                Assert.That(drive.Files, Is.EquivalentTo(new[] { "reserved-1" }), "The retry reuses the reserved Drive id.");
+                Assert.That(drive.CreateCalls, Is.EqualTo(2));
+                Assert.That(drive.Files.Count, Is.EqualTo(1), "The retry finds the file tagged with the same request key.");
+                Assert.That(drive.Templates.Last(), Is.EqualTo("new-template"), "A re-armed job uses the current template.");
+                string fileId = drive.Files.Values.Single();
                 using (var db = OpenContext(connectionString))
                 {
                     var practice = db.StudentPractices.Single(p => p.Id == practiceId);
-                    Assert.That(practice.CloudFileId, Is.EqualTo("reserved-1"));
-                    Assert.That(practice.PermissionId, Is.EqualTo("u:link:perm-reserved-1"));
-                    Assert.That(practice.FileUrl, Is.EqualTo("https://docs.google.com/edit/reserved-1"));
+                    Assert.That(practice.CloudFileId, Is.EqualTo(fileId));
+                    Assert.That(practice.PermissionId, Is.EqualTo("u:link:perm-" + fileId));
+                    Assert.That(practice.FileUrl, Is.EqualTo("https://docs.google.com/edit/" + fileId));
                     Assert.That(db.PracticeDriveJobs.Any(j => j.TargetId == practiceId), Is.False);
                     practice.EditExpiresAt = DateTime.Now.AddMinutes(-1);
                     await db.SaveChangesAsync();
                 }
 
                 Assert.That(await PracticeDriveQueue.ExpirePracticeAsync(practiceId), Is.True);
+                Assert.That(await PracticeDriveQueue.ExpirePracticeAsync(practiceId), Is.False, "A queued lock is not re-armed by the sweep.");
                 Assert.That(drive.Locks, Is.Empty, "Expiry only enqueues the Drive lock.");
+                using (var db = OpenContext(connectionString))
+                {
+                    Assert.That(db.StudentPractices.Single(p => p.Id == practiceId).Status, Is.EqualTo(PracticeStatus.InProgress),
+                        "The practice is recorded as submitted only after Drive is locked.");
+                }
                 Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.True);
-                Assert.That(drive.Locks, Is.EquivalentTo(new[] { "reserved-1" }));
+                Assert.That(drive.Locks, Is.EquivalentTo(new[] { fileId }));
                 using (var db = OpenContext(connectionString))
                 {
                     var practice = db.StudentPractices.Single(p => p.Id == practiceId);
@@ -251,22 +268,22 @@ namespace itexam_v2.Tests
         private sealed class QueueDrive : IPracticeFileStorage
         {
             public bool FailAfterCreate { get; set; }
-            public int ReserveCalls { get; private set; }
             public int CreateCalls { get; private set; }
-            public readonly HashSet<string> Files = new HashSet<string>();
+            public readonly Dictionary<string, string> Files = new Dictionary<string, string>();
+            public readonly List<string> Templates = new List<string>();
             public readonly List<string> Locks = new List<string>();
 
-            public async Task<string> ReservePracticeFileIdAsync()
+            public async Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileOnceAsync(string requestKey,
+                string templateFileId, string fileName, CloudNativeDocType docType, string studentEmail, string parentFolderId = null)
             {
                 await Task.Delay(200);
-                return "reserved-" + ++ReserveCalls;
-            }
-
-            public Task<(CloudFileMetadata File, string PermissionId)> CreateReservedPracticeFileAsync(string fileId, string templateFileId,
-                string fileName, CloudNativeDocType docType, string studentEmail, string parentFolderId = null)
-            {
                 CreateCalls++;
-                Files.Add(fileId);
+                Templates.Add(templateFileId);
+                if (!Files.TryGetValue(requestKey, out string fileId))
+                {
+                    fileId = "file-" + (Files.Count + 1);
+                    Files.Add(requestKey, fileId);
+                }
                 if (FailAfterCreate)
                 {
                     FailAfterCreate = false;
@@ -278,7 +295,7 @@ namespace itexam_v2.Tests
                     EmbedEditUrl = "https://docs.google.com/edit/" + fileId,
                     EmbedPreviewUrl = "https://docs.google.com/preview/" + fileId
                 };
-                return Task.FromResult((file, "u:link:perm-" + fileId));
+                return (file, "u:link:perm-" + fileId);
             }
 
             public Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable, string studentEmail = null)

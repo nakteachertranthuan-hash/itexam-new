@@ -251,7 +251,7 @@ namespace itexam_v2.Data.Configurations
             Property(x => x.TemplateFileId).HasMaxLength(128).IsUnicode(false);
             Property(x => x.FileName).HasMaxLength(300);
             Property(x => x.StudentEmail).HasMaxLength(256);
-            Property(x => x.ReservedFileId).HasMaxLength(128).IsUnicode(false);
+            Property(x => x.DriveRequestKey).HasMaxLength(64).IsUnicode(false);
             Property(x => x.AvailableAtUtc).HasColumnType("datetime2");
             Property(x => x.LeaseUntilUtc).HasColumnType("datetime2");
             Property(x => x.FailedAtUtc).HasColumnType("datetime2");

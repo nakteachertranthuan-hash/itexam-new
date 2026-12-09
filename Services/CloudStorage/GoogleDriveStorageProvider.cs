@@ -465,7 +465,7 @@ namespace itexam_v2.Services.CloudStorage
         private const string PracticeFileFields = "id,name,mimeType,webViewLink,webContentLink,ownedByMe,writersCanShare,driveId";
 
         private static async Task<Google.Apis.Drive.v3.Data.File> CreateOrCopyPracticeFileAsync(DriveService drive,
-            string templateFileId, string fileName, CloudNativeDocType docType, string parentFolderId, string fileId)
+            string templateFileId, string fileName, CloudNativeDocType docType, string parentFolderId, string requestKey)
         {
             if (!string.IsNullOrWhiteSpace(templateFileId) && !IsDriveId(templateFileId))
             {
@@ -475,8 +475,8 @@ namespace itexam_v2.Services.CloudStorage
             string mimeType = ResolveTargetMimeType(docType, "application/octet-stream", out _);
             var fileMeta = new Google.Apis.Drive.v3.Data.File
             {
-                Id = fileId,
                 Name = fileName,
+                AppProperties = requestKey == null ? null : new Dictionary<string, string> { [PracticeRequestKeyProperty] = requestKey },
                 Parents = new[] { PrivateParent(parentFolderId) },
                 WritersCanShare = false
             };
@@ -507,56 +507,33 @@ namespace itexam_v2.Services.CloudStorage
 
         private static bool IsDriveId(string id) => !string.IsNullOrWhiteSpace(id) && Regex.IsMatch(id, @"\A[A-Za-z0-9_-]+\z");
 
-        public Task<string> ReservePracticeFileIdAsync() =>
-            LoadMetricsDriveErrors.Observe(ReservePracticeFileIdCoreAsync());
-
-        private async Task<string> ReservePracticeFileIdCoreAsync()
-        {
-            var generate = _getPracticeDrive().Files.GenerateIds();
-            generate.Count = 1;
-            generate.Space = "drive";
-            generate.Type = "files";
-            var result = await DriveRetry.ExecuteAsync(generate, "files.generateIds", read: true);
-            string id = result?.Ids?.Count == 1 ? result.Ids[0] : null;
-            if (!IsDriveId(id) || id.Length > 128)
-                throw new InvalidOperationException("Không xin được mã tệp Google Drive.");
-            return id;
-        }
+        internal const string PracticeRequestKeyProperty = "itexamRequest";
 
         /// <summary>
-        /// Tạo tệp bài làm với mã đã xin trước. Chạy lại với cùng mã thì dùng lại tệp đã tạo (và quyền đã cấp) thay vì tạo tệp mới.
+        /// Tạo tệp bài làm đúng một lần cho mỗi requestKey: tệp được gắn appProperties itexamRequest=requestKey,
+        /// nên lần chạy lại (sau lỗi hoặc IIS tái chế) tìm thấy tệp đã tạo và dùng lại thay vì tạo tệp mới.
+        /// Không dùng files.generateIds vì Google Docs/Sheets/Slides không nhận mã tệp xin trước.
         /// </summary>
-        public Task<(CloudFileMetadata File, string PermissionId)> CreateReservedPracticeFileAsync(string fileId, string templateFileId,
+        public Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileOnceAsync(string requestKey, string templateFileId,
             string fileName, CloudNativeDocType docType, string studentEmail, string parentFolderId = null) =>
-            LoadMetricsDriveErrors.Observe(CreateReservedPracticeFileCoreAsync(fileId, templateFileId, fileName, docType, studentEmail,
+            LoadMetricsDriveErrors.Observe(CreatePracticeFileOnceCoreAsync(requestKey, templateFileId, fileName, docType, studentEmail,
                 parentFolderId));
 
-        private async Task<(CloudFileMetadata File, string PermissionId)> CreateReservedPracticeFileCoreAsync(string fileId,
+        private async Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileOnceCoreAsync(string requestKey,
             string templateFileId, string fileName, CloudNativeDocType docType, string studentEmail, string parentFolderId)
         {
-            if (!IsDriveId(fileId))
-                throw new InvalidOperationException("Mã tệp Google Drive không hợp lệ.");
+            if (!IsDriveId(requestKey) || requestKey.Length > 64)
+                throw new InvalidOperationException("Mã yêu cầu tạo tệp không hợp lệ.");
 
             var drive = _getPracticeDrive();
-            var file = await FindReservedPracticeFileAsync(drive, fileId);
-            if (file == null)
-            {
-                try
-                {
-                    file = await CreateOrCopyPracticeFileAsync(drive, templateFileId, fileName, docType, parentFolderId, fileId);
-                }
-                catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == HttpStatusCode.Conflict)
-                {
-                    file = await FindReservedPracticeFileAsync(drive, fileId);
-                    if (file == null) throw;
-                }
-            }
+            var file = await FindPracticeFileByRequestAsync(drive, requestKey) ??
+                await CreateOrCopyPracticeFileAsync(drive, templateFileId, fileName, docType, parentFolderId, requestKey);
 
             string mimeType = ResolveTargetMimeType(docType, "application/octet-stream", out _);
-            if (file.Id != fileId || file.MimeType != mimeType || file.Trashed == true || !IsPrivatePracticeFile(file))
+            if (file.MimeType != mimeType || !IsPrivatePracticeFile(file))
                 throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp thực hành.");
 
-            var permissions = await ListPracticePermissionsAsync(drive, fileId);
+            var permissions = await ListPracticePermissionsAsync(drive, file.Id);
             var grants = permissions.Where(p => p.Role != "owner").ToList();
             var students = grants.Where(p => p.Type == "user").ToList();
             var links = grants.Where(p => p.Type == "anyone").ToList();
@@ -568,22 +545,31 @@ namespace itexam_v2.Services.CloudStorage
                 throw new InvalidOperationException("Tệp thực hành có quyền chia sẻ không hợp lệ.");
             }
 
-            var permissionId = await OpenPracticeGrantsAsync(drive, fileId, students.FirstOrDefault(), link, studentEmail);
+            var permissionId = await OpenPracticeGrantsAsync(drive, file.Id, students.FirstOrDefault(), link, studentEmail);
             return (MapToCloudMetadata(file), permissionId);
         }
 
-        private static async Task<Google.Apis.Drive.v3.Data.File> FindReservedPracticeFileAsync(DriveService drive, string fileId)
+        private static async Task<Google.Apis.Drive.v3.Data.File> FindPracticeFileByRequestAsync(DriveService drive, string requestKey)
         {
-            var get = drive.Files.Get(fileId);
-            get.Fields = PracticeFileFields + ",trashed";
-            try
-            {
-                return await DriveRetry.ExecuteAsync(get, "files.get", read: true);
-            }
-            catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == HttpStatusCode.NotFound)
-            {
+            var list = drive.Files.List();
+            list.Q = "appProperties has { key='" + PracticeRequestKeyProperty + "' and value='" + requestKey + "' } and trashed = false";
+            list.Spaces = "drive";
+            list.Fields = "files(" + PracticeFileFields + ",createdTime)";
+            list.PageSize = 10;
+            var found = (await DriveRetry.ExecuteAsync(list, "files.list", read: true)).Files;
+            if (found == null || found.Count == 0)
                 return null;
+
+            var keep = found.OrderBy(f => f.CreatedTimeDateTimeOffset).ThenBy(f => f.Id, StringComparer.Ordinal).First();
+            foreach (var duplicate in found.Where(f => f.Id != keep.Id))
+            {
+                try { await DriveRetry.ExecuteAsync(drive.Files.Delete(duplicate.Id), "files.delete"); }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Trace.TraceWarning("Drive duplicate cleanup failed: exception={0}", ex.GetType().Name);
+                }
             }
+            return keep;
         }
 
         public Task<string> OpenPracticeFileAsync(string cloudFileId, string permissionId, string studentEmail) =>

@@ -189,7 +189,7 @@ namespace itexam_v2.Models.Entities
 
     /// <summary>
     /// Việc Google Drive lưu trong SQL Server (tạo tệp bài làm, khóa tệp khi hết giờ), chạy ngoài giao dịch SQL
-    /// và vẫn còn sau khi IIS khởi động lại app pool. ReservedFileId giữ mã tệp xin trước để lần chạy lại không tạo tệp trùng.
+    /// và vẫn còn sau khi IIS khởi động lại app pool. DriveRequestKey gắn vào tệp Drive để lần chạy lại tìm thấy tệp đã tạo thay vì tạo tệp trùng.
     /// </summary>
     public class PracticeDriveJob
     {
@@ -199,7 +199,7 @@ namespace itexam_v2.Models.Entities
         public string TemplateFileId { get; set; }
         public string FileName { get; set; }
         public string StudentEmail { get; set; }
-        public string ReservedFileId { get; set; }
+        public string DriveRequestKey { get; set; }
         public int Attempts { get; set; }
         public DateTime? AvailableAtUtc { get; set; }
         public DateTime? LeaseUntilUtc { get; set; }

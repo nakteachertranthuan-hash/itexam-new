@@ -12,7 +12,7 @@ namespace itexam_v2.Migrations
 
         string IMigrationMetadata.Id
         {
-            get { return "202612091546221_AddPracticeDriveQueue"; }
+            get { return "202612091556146_AddPracticeDriveQueue"; }
         }
 
         string IMigrationMetadata.Source

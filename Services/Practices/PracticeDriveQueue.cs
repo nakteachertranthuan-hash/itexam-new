@@ -60,8 +60,28 @@ namespace itexam_v2.Services.Practices
                 return job;
             }
 
+            if (job.LeaseToken.HasValue && job.LeaseUntilUtc > DateTime.UtcNow)
+                return job;
             Rearm(job, DateTime.UtcNow);
+            if (kind != PracticeDriveJobKind.LockPracticeFile)
+            {
+                job.TemplateFileId = templateFileId;
+                job.FileName = fileName;
+                job.StudentEmail = studentEmail;
+            }
             return job;
+        }
+
+        /// <summary>
+        /// Xếp việc khóa tệp hết giờ một lần; việc đang chờ/thử lại giữ nguyên lịch giãn cách.
+        /// Bài chỉ được ghi là đã nộp sau khi Drive đã khóa tệp (xem LockPracticeFileAsync).
+        /// </summary>
+        internal static async Task<bool> EnqueueExpiryLockAsync(ItExamDbContext db, int practiceId)
+        {
+            if (await FindForUpdateAsync(db, PracticeDriveJobKind.LockPracticeFile, practiceId) != null)
+                return false;
+            await EnqueueAsync(db, PracticeDriveJobKind.LockPracticeFile, practiceId);
+            return true;
         }
 
         internal static void Rearm(PracticeDriveJob job, DateTime nowUtc)
@@ -84,7 +104,7 @@ namespace itexam_v2.Services.Practices
         }
 
         /// <summary>
-        /// Hết giờ bài thực hành: đóng bài trong SQL và xếp việc khóa tệp Drive (không gọi Drive trong giao dịch).
+        /// Hết giờ bài thực hành: xếp việc khóa tệp Drive (không gọi Drive trong giao dịch); worker đóng bài sau khi khóa xong.
         /// </summary>
         internal static async Task SweepExpiredPracticesAsync(CancellationToken stopping)
         {
@@ -122,14 +142,11 @@ namespace itexam_v2.Services.Practices
                 DateTime now = DateTime.Now;
                 bool expired = practice?.PermissionId?.StartsWith(StudentPractice.LinkPermissionPrefix, StringComparison.Ordinal) == true &&
                     practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && practice.EditExpiresAt <= now;
-                if (expired)
-                {
-                    PracticeWorkspaceService.MarkPracticeClosed(practice, now, submitted: true);
-                    await EnqueueAsync(db, PracticeDriveJobKind.LockPracticeFile, practiceId);
+                bool queued = expired && await EnqueueExpiryLockAsync(db, practiceId);
+                if (queued)
                     await db.SaveChangesAsync();
-                }
                 transaction.Commit();
-                return expired;
+                return queued;
             }
         }
 
@@ -167,7 +184,7 @@ namespace itexam_v2.Services.Practices
             public string TemplateFileId { get; set; }
             public string FileName { get; set; }
             public string StudentEmail { get; set; }
-            public string ReservedFileId { get; set; }
+            public string DriveRequestKey { get; set; }
             public PracticeDriveJobKind JobKind => (PracticeDriveJobKind)Kind;
         }
 
@@ -194,7 +211,7 @@ namespace itexam_v2.Services.Practices
 )
 UPDATE next_job SET Attempts=Attempts+1, LeaseToken=@p0, LeaseUntilUtc=DATEADD(second, @p1, SYSUTCDATETIME())
 OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserted.TemplateFileId, inserted.FileName,
-    inserted.StudentEmail, inserted.ReservedFileId;", token, LeaseSeconds).SingleOrDefaultAsync(stopping);
+    inserted.StudentEmail, inserted.DriveRequestKey;", token, LeaseSeconds).SingleOrDefaultAsync(stopping);
             }
             if (claim == null)
                 return false;
@@ -247,23 +264,25 @@ OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserte
             }
         }
 
-        private static async Task<string> ReserveFileIdAsync(IPracticeFileStorage storage, Claim claim, Guid token,
-            CancellationToken stopping)
+        /// <summary>
+        /// Lưu mã yêu cầu vào việc trước khi gọi Drive: lần chạy lại dùng cùng mã nên tìm thấy tệp đã tạo.
+        /// </summary>
+        private static async Task<string> EnsureRequestKeyAsync(Claim claim, Guid token, CancellationToken stopping)
         {
-            if (!string.IsNullOrEmpty(claim.ReservedFileId))
-                return claim.ReservedFileId;
+            if (!string.IsNullOrEmpty(claim.DriveRequestKey))
+                return claim.DriveRequestKey;
 
-            string fileId = await storage.ReservePracticeFileIdAsync();
+            string requestKey = Guid.NewGuid().ToString("N");
             using (var db = OpenDb())
             {
                 int updated = await db.Database.ExecuteSqlCommandAsync(@"
-UPDATE dbo.PracticeDriveJobs SET ReservedFileId=@p2
-WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND ReservedFileId IS NULL;", stopping, claim.Id, token, fileId);
+UPDATE dbo.PracticeDriveJobs SET DriveRequestKey=@p2
+WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRequestKey IS NULL;", stopping, claim.Id, token, requestKey);
                 if (updated != 1)
                     throw new LeaseLostException();
             }
-            claim.ReservedFileId = fileId;
-            return fileId;
+            claim.DriveRequestKey = requestKey;
+            return requestKey;
         }
 
         private static async Task<ApplyResult> CreateExamFileAsync(IPracticeFileStorage storage, IPracticeFolderStore folderStore,
@@ -281,9 +300,9 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND Reserve
                     folderPath = await ExamFolderPathAsync(db, artifact, stopping);
             }
 
-            string fileId = await ReserveFileIdAsync(storage, claim, token, stopping);
+            string requestKey = await EnsureRequestKeyAsync(claim, token, stopping);
             string folderId = folderPath == null ? null : await new PracticeFolderResolver(folderStore, storage).ResolveAsync(folderPath);
-            var (file, permissionId) = await storage.CreateReservedPracticeFileAsync(fileId, claim.TemplateFileId, claim.FileName,
+            var (file, permissionId) = await storage.CreatePracticeFileOnceAsync(requestKey, claim.TemplateFileId, claim.FileName,
                 ExamPracticeRules.DocTypeFor(artifact.AppType), claim.StudentEmail, folderId);
 
             return async (db, ct) =>
@@ -351,9 +370,9 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND Reserve
                     folderPath = await PracticeFolderPathAsync(db, practice, stopping);
             }
 
-            string fileId = await ReserveFileIdAsync(storage, claim, token, stopping);
+            string requestKey = await EnsureRequestKeyAsync(claim, token, stopping);
             string folderId = folderPath == null ? null : await new PracticeFolderResolver(folderStore, storage).ResolveAsync(folderPath);
-            var (file, permissionId) = await storage.CreateReservedPracticeFileAsync(fileId, claim.TemplateFileId, claim.FileName,
+            var (file, permissionId) = await storage.CreatePracticeFileOnceAsync(requestKey, claim.TemplateFileId, claim.FileName,
                 PracticeWorkspaceService.MapWorkspaceAppToDocType(practice.AppType), claim.StudentEmail, folderId);
             int durationMins = practice.Topic.DefaultDurationMinutes > 0 ? practice.Topic.DefaultDurationMinutes : 45;
 
@@ -411,12 +430,23 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND Reserve
             {
                 practice = await db.StudentPractices.AsNoTracking().SingleOrDefaultAsync(p => p.Id == claim.TargetId, stopping);
             }
-            if (practice == null || practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit || practice.IsPreparingFile ||
-                !practice.UsesPrivateStorage)
+            if (practice == null || practice.IsPreparingFile || !practice.UsesPrivateStorage ||
+                (practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && !(practice.EditExpiresAt <= DateTime.Now)))
                 return null;
 
             await storage.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
-            return null;
+            if (practice.AccessMode != WorkspaceAccessMode.AnyoneCanEdit)
+                return null;
+
+            return async (db, ct) =>
+            {
+                await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, practice.Id);
+                var tracked = await db.StudentPractices.FindAsync(ct, practice.Id);
+                DateTime now = DateTime.Now;
+                if (tracked?.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && tracked.EditExpiresAt <= now)
+                    PracticeWorkspaceService.MarkPracticeClosed(tracked, now, submitted: true);
+                return false;
+            };
         }
 
         private static async Task RenewLeaseAsync(int jobId, Guid token, CancellationToken stopping)

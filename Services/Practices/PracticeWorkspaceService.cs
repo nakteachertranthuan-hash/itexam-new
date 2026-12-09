@@ -157,8 +157,7 @@ namespace itexam_v2.Services.Practices
 
                         if (practice.EditExpiresAt <= DateTime.Now)
                         {
-                            MarkPracticeClosed(practice, DateTime.Now, submitted: true);
-                            await PracticeDriveQueue.EnqueueAsync(_db, PracticeDriveJobKind.LockPracticeFile, practice.Id);
+                            await PracticeDriveQueue.EnqueueExpiryLockAsync(_db, practice.Id);
                             await _db.SaveChangesAsync();
                             transaction.Commit();
                             PracticeDriveQueueWorker.Wake();

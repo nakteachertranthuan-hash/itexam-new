@@ -391,9 +391,9 @@
     <Compile Include="Migrations\202612090010000_EnforceUniqueActiveExamAttempt.Designer.cs">
       <DependentUpon>202612090010000_EnforceUniqueActiveExamAttempt.cs</DependentUpon>
     </Compile>
-    <Compile Include="Migrations\202612091546221_AddPracticeDriveQueue.cs" />
-    <Compile Include="Migrations\202612091546221_AddPracticeDriveQueue.Designer.cs">
-      <DependentUpon>202612091546221_AddPracticeDriveQueue.cs</DependentUpon>
+    <Compile Include="Migrations\202612091556146_AddPracticeDriveQueue.cs" />
+    <Compile Include="Migrations\202612091556146_AddPracticeDriveQueue.Designer.cs">
+      <DependentUpon>202612091556146_AddPracticeDriveQueue.cs</DependentUpon>
     </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
@@ -838,8 +838,8 @@
     <EmbeddedResource Include="Migrations\202612090010000_EnforceUniqueActiveExamAttempt.resx">
       <DependentUpon>202612090010000_EnforceUniqueActiveExamAttempt.cs</DependentUpon>
     </EmbeddedResource>
-    <EmbeddedResource Include="Migrations\202612091546221_AddPracticeDriveQueue.resx">
-      <DependentUpon>202612091546221_AddPracticeDriveQueue.cs</DependentUpon>
+    <EmbeddedResource Include="Migrations\202612091556146_AddPracticeDriveQueue.resx">
+      <DependentUpon>202612091556146_AddPracticeDriveQueue.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

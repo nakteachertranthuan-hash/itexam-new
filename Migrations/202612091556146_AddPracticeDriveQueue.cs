@@ -17,7 +17,7 @@ namespace itexam_v2.Migrations
                         TemplateFileId = c.String(maxLength: 128, unicode: false),
                         FileName = c.String(maxLength: 300),
                         StudentEmail = c.String(maxLength: 256),
-                        ReservedFileId = c.String(maxLength: 128, unicode: false),
+                        DriveRequestKey = c.String(maxLength: 64, unicode: false),
                         Attempts = c.Int(nullable: false),
                         AvailableAtUtc = c.DateTime(precision: 7, storeType: "datetime2"),
                         LeaseUntilUtc = c.DateTime(precision: 7, storeType: "datetime2"),
