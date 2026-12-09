@@ -817,21 +817,32 @@
                 });
             }
 
-            $open.on('click', function () {
+            // Tệp Google được hàng đợi trên máy chủ tạo: khi máy chủ báo đang chuẩn bị thì hỏi lại đến khi tệp sẵn sàng.
+            function openPractice(tries) {
                 $open.prop('disabled', true);
                 $.post('@Url.Action("OpenPractice", "Exam")', {
                     __RequestVerificationToken: getAntiForgeryToken(), attemptId: attemptId, questionId: qId
                 }).done(function (res) {
-                    if (res && res.IsSuccess && res.Data && res.Data.WorkspaceUrl) {
+                    if (res && res.IsSuccess && res.Data && res.Data.Preparing && !isSubmitting && !expirySubmission) {
+                        $status.attr('class', 'small mt-2 text-primary').text(res.Message || 'Đang chuẩn bị tệp…');
+                        if (tries < 100) {
+                            setTimeout(function () { openPractice(tries + 1); }, 3000);
+                            return;
+                        }
+                        $status.attr('class', 'small mt-2 text-danger').text('Tệp vẫn đang được chuẩn bị. Hãy bấm mở lại sau ít giây.');
+                    } else if (res && res.IsSuccess && res.Data && res.Data.WorkspaceUrl) {
                         showFrame(res.Data.WorkspaceUrl);
                         if (!isDrawIo) markState('opened', 'Đã mở tệp bài làm.');
-                    } else {
+                    } else if (!(res && res.IsSuccess && res.Data && res.Data.Preparing)) {
                         $status.attr('class', 'small mt-2 text-danger').text((res && res.Message) || 'Chưa mở được bài làm.');
                     }
+                    $open.prop('disabled', false);
                 }).fail(function () {
                     $status.attr('class', 'small mt-2 text-danger').text('Mất kết nối, chưa mở được bài làm.');
-                }).always(function () { $open.prop('disabled', false); });
-            });
+                    $open.prop('disabled', false);
+                });
+            }
+            $open.on('click', function () { openPractice(0); });
 
             if (isDrawIo) {
                 const $file = $('<input type="file" accept=".png,image/png" class="form-control form-control-sm" />')

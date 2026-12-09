@@ -81,6 +81,12 @@ namespace itexam_v2.Models.Entities
             PermissionId.StartsWith(PrivatePermissionPrefix, StringComparison.Ordinal) &&
             PermissionId.Length > PrivatePermissionPrefix.Length;
 
+        /// <summary>
+        /// Bài Google đang chờ hàng đợi Drive tạo tệp; học sinh thấy "Đang chuẩn bị tệp…".
+        /// </summary>
+        public bool IsPreparingFile => AppType != WorkspaceAppType.DrawIO && string.IsNullOrEmpty(CloudFileId) &&
+            PermissionId == null;
+
         public DateTime? EditExpiresAt { get; set; }
 
         /// <summary>
@@ -172,5 +178,34 @@ namespace itexam_v2.Models.Entities
         public DateTime? RevocationRequestedAtUtc { get; set; }
         public DateTime? RevokedAtUtc { get; set; }
         public string RevocationReason { get; set; }
+    }
+
+    public enum PracticeDriveJobKind
+    {
+        CreateExamFile = 1,
+        CreatePracticeFile = 2,
+        LockPracticeFile = 3
+    }
+
+    /// <summary>
+    /// Việc Google Drive lưu trong SQL Server (tạo tệp bài làm, khóa tệp khi hết giờ), chạy ngoài giao dịch SQL
+    /// và vẫn còn sau khi IIS khởi động lại app pool. DriveRequestKey gắn vào tệp Drive để lần chạy lại tìm thấy tệp đã tạo thay vì tạo tệp trùng.
+    /// </summary>
+    public class PracticeDriveJob
+    {
+        public int Id { get; set; }
+        public PracticeDriveJobKind Kind { get; set; }
+        public int TargetId { get; set; }
+        public string TemplateFileId { get; set; }
+        public string FileName { get; set; }
+        public string StudentEmail { get; set; }
+        public string DriveRequestKey { get; set; }
+        public int Attempts { get; set; }
+        public DateTime? AvailableAtUtc { get; set; }
+        public DateTime? LeaseUntilUtc { get; set; }
+        public Guid? LeaseToken { get; set; }
+        public DateTime? FailedAtUtc { get; set; }
+        public string LastError { get; set; }
+        public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
     }
 }

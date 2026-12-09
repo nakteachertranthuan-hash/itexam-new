@@ -279,6 +279,7 @@ namespace itexam_v2.Models.Exams
         public WorkspaceAppType AppType { get; set; }
         public string WorkspaceUrl { get; set; }
         public DateTime? UploadedAt { get; set; }
+        public bool Preparing { get; set; }
     }
 
     public class ExamPracticeArtifactFile

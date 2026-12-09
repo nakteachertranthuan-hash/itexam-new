@@ -104,8 +104,26 @@ namespace itexam_v2.Controllers
                 return RedirectToAction("Index");
             }
 
+            if (result.Data.IsPreparingFile)
+            {
+                return View("WorkspacePreparing", result.Data);
+            }
+
             ViewBag.HasDrawing = result.Data.AppType == WorkspaceAppType.DrawIO && await _practiceService.HasDrawingAsync(result.Data.Id);
             return View(result.Data);
+        }
+
+        /// <summary>
+        /// Trạng thái tệp Google của bài thực hành đang chờ hàng đợi Drive tạo: Data = true khi tệp đã sẵn sàng.
+        /// </summary>
+        [HttpGet]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        public async Task<JsonResult> FileStatus(int practiceId)
+        {
+            Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            Response.Cache.SetNoStore();
+            var result = await _practiceService.GetPracticeFileStatusAsync(practiceId, _sessionHelper.GetCurrentSession());
+            return Json(result, JsonRequestBehavior.AllowGet);
         }
 
         /// <summary>

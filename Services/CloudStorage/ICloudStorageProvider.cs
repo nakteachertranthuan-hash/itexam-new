@@ -78,6 +78,8 @@ namespace itexam_v2.Services.CloudStorage
     {
         Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(string templateFileId, string fileName,
             CloudNativeDocType docType, string studentEmail, string parentFolderId = null);
+        Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileOnceAsync(string requestKey, string templateFileId,
+            string fileName, CloudNativeDocType docType, string studentEmail, string parentFolderId = null);
         Task<string> OpenPracticeFileAsync(string cloudFileId, string permissionId, string studentEmail);
         Task<string> CreatePracticeFolderAsync(string parentFolderId, string name);
         Task<string> SavePrivateImageAsync(string existingFileId, string parentFolderId, string fileName, byte[] content);

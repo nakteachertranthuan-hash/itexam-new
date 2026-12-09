@@ -391,6 +391,10 @@
     <Compile Include="Migrations\202612090010000_EnforceUniqueActiveExamAttempt.Designer.cs">
       <DependentUpon>202612090010000_EnforceUniqueActiveExamAttempt.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202612091556146_AddPracticeDriveQueue.cs" />
+    <Compile Include="Migrations\202612091556146_AddPracticeDriveQueue.Designer.cs">
+      <DependentUpon>202612091556146_AddPracticeDriveQueue.cs</DependentUpon>
+    </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -444,6 +448,7 @@
     <Compile Include="Services\Exams\ExamPracticeService.cs" />
     <Compile Include="Services\Exams\ExamPracticeCaptureOutbox.cs" />
     <Compile Include="Services\Exams\ExamPracticeCaptureWorker.cs" />
+    <Compile Include="Services\Practices\PracticeDriveQueue.cs" />
     <Compile Include="Services\Exams\TeacherExamManageService.cs" />
     <Compile Include="Services\Exams\WrongQuestionPracticeService.cs" />
     <Compile Include="Services\Lessons\LessonLearningPath.cs" />
@@ -686,6 +691,7 @@
     <Content Include="Views\Exam\WrongQuestions.cshtml" />
     <Content Include="Views\Practice\Index.cshtml" />
     <Content Include="Views\Practice\Workspace.cshtml" />
+    <Content Include="Views\Practice\WorkspacePreparing.cshtml" />
     <Content Include="Views\Practice\Review.cshtml" />
     <Content Include="Views\Exam\Result.cshtml" />
     <Content Include="Views\TeacherExam\Index.cshtml" />
@@ -831,6 +837,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612090010000_EnforceUniqueActiveExamAttempt.resx">
       <DependentUpon>202612090010000_EnforceUniqueActiveExamAttempt.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612091556146_AddPracticeDriveQueue.resx">
+      <DependentUpon>202612091556146_AddPracticeDriveQueue.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
