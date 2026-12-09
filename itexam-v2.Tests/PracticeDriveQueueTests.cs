@@ -227,6 +227,7 @@ namespace itexam_v2.Tests
 
                 Assert.That(await PracticeDriveQueue.ExpirePracticeAsync(practiceId), Is.True);
                 Assert.That(await PracticeDriveQueue.ExpirePracticeAsync(practiceId), Is.False, "A queued lock is not re-armed by the sweep.");
+                await PracticeDriveQueue.SweepExpiredPracticesAsync(stopping);
                 Assert.That(drive.Locks, Is.Empty, "Expiry only enqueues the Drive lock.");
                 using (var db = OpenContext(connectionString))
                 {

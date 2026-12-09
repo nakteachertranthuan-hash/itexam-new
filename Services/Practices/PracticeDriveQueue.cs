@@ -112,9 +112,11 @@ namespace itexam_v2.Services.Practices
             using (var db = OpenDb())
             {
                 DateTime now = DateTime.Now;
+                var lockKind = PracticeDriveJobKind.LockPracticeFile;
                 ids = await db.StudentPractices
                     .Where(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && p.EditExpiresAt <= now &&
-                        p.PermissionId.StartsWith(StudentPractice.LinkPermissionPrefix))
+                        p.PermissionId.StartsWith(StudentPractice.LinkPermissionPrefix) &&
+                        !db.PracticeDriveJobs.Any(j => j.Kind == lockKind && j.TargetId == p.Id))
                     .OrderBy(p => p.Id).Select(p => p.Id).Take(200).ToListAsync(stopping);
             }
 
