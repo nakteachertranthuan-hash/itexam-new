@@ -108,6 +108,7 @@ body.workspace-shell { background: var(--work-paper); color: var(--work-ink); }
 .workspace-content-ui .modal-content::before,
 .workspace-content-ui .modal-content::after { content: none; }
 .workspace-content-ui .modal-header { clip-path: none; padding: 20px 24px; }
+.workspace-content-ui .modal-header.text-white .modal-title { color: #fff; }
 .workspace-content-ui .modal-footer .btn { border-radius: 7px !important; }
 
 /* Existing auth forms retain IDs, submit logic, errors, and Google sign-in. */
@@ -118,7 +119,7 @@ main.auth-index { background: var(--work-paper); padding: 56px 32px; gap: 72px; 
 .auth-intro > p { color: var(--work-muted); font-size: .9rem; line-height: 1.85; }
 .auth-intro > a { display: inline-flex; align-items: center; min-height: 44px; color: var(--work-green); font-size: .83rem; text-underline-offset: 4px; }
 .auth-intro-note { padding: 22px 0; margin-top: 24px; border-top: 1px solid var(--work-line); }
-.auth-intro-note h2 { font-size: .9rem; font-weight: 600; }
+.auth-intro-note h2 { color: var(--work-ink); font-size: .9rem; font-weight: 600; }
 .auth-intro-note p { font-size: .82rem; color: var(--work-muted); line-height: 1.8; }
 .auth-index > .container { max-width: 480px; margin: 0; padding: 32px; background: #fff; border: 1px solid var(--work-line); border-radius: 12px; backdrop-filter: none; box-shadow: 0 8px 32px #18332f06; }
 .auth-index .button-box { border: 0; border-radius: 6px; background: #edf4ef; margin-bottom: 28px; }

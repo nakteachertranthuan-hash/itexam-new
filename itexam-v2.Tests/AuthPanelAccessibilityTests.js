@@ -13,7 +13,9 @@ function element(height) {
     return { inert: false, style: {}, attributes: {}, scrollHeight: height,
         setAttribute(name, value) { this.attributes[name] = value; } };
 }
+const events = {};
 const context = {
+    window: { addEventListener(name, callback) { events[name] = callback; } },
     loginForm: element(400), registerForm: element(780),
     btnLogin: element(), btnRegister: element(), btnBg: element(), formWrapper: element()
 };
@@ -38,4 +40,16 @@ for (const first of ['showLogin', 'showRegister']) {
     assert.equal(context.btnRegister.attributes['aria-pressed'], 'false');
     assert.equal(context.formWrapper.style.height, '416px');
 }
-console.log('PASS auth panels: hidden form isolation, selected controls, and wrapper sizing');
+
+// Keep the selected form, including a server-selected registration panel,
+// fully within the card after labels wrap at a narrower viewport.
+context.showRegister();
+context.registerForm.scrollHeight = 861;
+events.resize();
+assert.equal(context.formWrapper.style.height, '877px', 'Registration is resized without a tab toggle');
+assert.equal(context.registerForm.inert, false, 'Resize keeps registration selected');
+context.showLogin();
+context.loginForm.scrollHeight = 448;
+events.resize();
+assert.equal(context.formWrapper.style.height, '464px', 'Login is resized when it is selected');
+console.log('PASS auth panels: hidden form isolation, selected controls, wrapper sizing, and active-panel resize');

@@ -296,6 +296,12 @@
         adjustWrapperHeight(registerForm);
     }
 
+    // Wrapped labels and controls can change the active form's height on resize.
+    function resizeActiveForm() {
+        adjustWrapperHeight(registerForm.inert ? loginForm : registerForm);
+    }
+    window.addEventListener("resize", resizeActiveForm);
+
     /**
      * Nạp danh sách Lớp học theo Trường học đã chọn (An toàn chống XSS bằng textContent).
      */
@@ -428,8 +434,5 @@
     });
 
     // Cập nhật lại chiều cao sau khi Google render xong nút bấm
-    window.addEventListener("load", function () {
-        const initialTab = "@activeTab";
-        adjustWrapperHeight(initialTab === "register" ? registerForm : loginForm);
-    });
+    window.addEventListener("load", resizeActiveForm);
 </script>
