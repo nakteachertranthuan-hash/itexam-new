@@ -4,8 +4,11 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http;
+using System.Threading;
 using System.Threading.Tasks;
 using Google;
+using Google.Apis.Download;
 using Google.Apis.Requests;
 
 namespace itexam_v2.Services.CloudStorage
@@ -28,16 +31,54 @@ namespace itexam_v2.Services.CloudStorage
         internal static Task<T> RunUploadAsync<T>(string operation, Func<Task<T>> action) =>
             RunAsync(action, operation, false, () => null);
 
+        internal static async Task<MemoryStream> DownloadAsync(string operation, MediaDownloader downloader,
+            Func<Stream, CancellationToken, Task<IDownloadProgress>> download, string error, CancellationToken cancellationToken)
+        {
+            TimeSpan? retryAfter = null;
+            var previous = downloader.ModifyRequest;
+            downloader.ModifyRequest = ObserveRetryAfter(previous, header => retryAfter = header);
+            try
+            {
+                return await RunAsync(async () =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    retryAfter = null;
+                    var buffer = new MemoryStream();
+                    try
+                    {
+                        var progress = await download(buffer, cancellationToken);
+                        if (progress.Status != DownloadStatus.Completed)
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            if (progress.Exception is GoogleApiException google && IsTransient(google)) throw google;
+                            throw new IOException(error, progress.Exception);
+                        }
+                        buffer.Position = 0;
+                        return buffer;
+                    }
+                    catch
+                    {
+                        buffer.Dispose();
+                        throw;
+                    }
+                }, operation, true, () => retryAfter, cancellationToken);
+            }
+            finally { downloader.ModifyRequest = previous; }
+        }
+
+        private static Action<HttpRequestMessage> ObserveRetryAfter(Action<HttpRequestMessage> previous,
+            Action<TimeSpan?> capture) => message =>
+        {
+            previous?.Invoke(message);
+            message.Properties[ObserveRetryAfterKey] = (Action<RetryConditionHeaderValue>)(header =>
+                capture(RetryAfterDelay(header, DateTimeOffset.UtcNow)));
+        };
+
         internal static async Task<T> ExecuteAsync<T>(ClientServiceRequest<T> request, string operation, bool read = false)
         {
             TimeSpan? retryAfter = null;
             var previous = request.ModifyRequest;
-            request.ModifyRequest = message =>
-            {
-                previous?.Invoke(message);
-                message.Properties[ObserveRetryAfterKey] = (Action<RetryConditionHeaderValue>)(header =>
-                    retryAfter = RetryAfterDelay(header, DateTimeOffset.UtcNow));
-            };
+            request.ModifyRequest = ObserveRetryAfter(previous, header => retryAfter = header);
             try
             {
                 return await RunAsync(() =>
@@ -52,7 +93,8 @@ namespace itexam_v2.Services.CloudStorage
         internal static TimeSpan? RetryAfterDelay(RetryConditionHeaderValue header, DateTimeOffset now) =>
             header?.Delta ?? (header?.Date - now);
 
-        private static async Task<T> RunAsync<T>(Func<Task<T>> action, string operation, bool read, Func<TimeSpan?> retryAfter)
+        private static async Task<T> RunAsync<T>(Func<Task<T>> action, string operation, bool read, Func<TimeSpan?> retryAfter,
+            CancellationToken cancellationToken = default(CancellationToken))
         {
             TimeSpan waited = TimeSpan.Zero;
             for (int attempt = 1; ; attempt++)
@@ -86,7 +128,15 @@ namespace itexam_v2.Services.CloudStorage
                     }
                     LoadMetrics.Current?.DriveErrorReason(ex);
                     waited += delay;
-                    await Delay(delay);
+                    var pause = Delay(delay);
+                    if (cancellationToken.CanBeCanceled && !pause.IsCompleted)
+                    {
+                        var canceled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                        using (cancellationToken.Register(() => canceled.TrySetResult(true)))
+                            await Task.WhenAny(pause, canceled.Task);
+                        cancellationToken.ThrowIfCancellationRequested();
+                    }
+                    await pause;
                 }
             }
         }

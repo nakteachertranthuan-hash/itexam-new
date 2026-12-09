@@ -301,19 +301,10 @@ namespace itexam_v2.Services.CloudStorage
             string cloudFileId,
             CancellationToken cancellationToken = default(CancellationToken))
         {
-            var memoryStream = new MemoryStream();
             var req = _driveService.Value.Files.Get(cloudFileId);
             req.SupportsAllDrives = true;
-
-            var progress = await req.DownloadAsync(memoryStream, cancellationToken);
-            if (progress.Status != DownloadStatus.Completed)
-            {
-                memoryStream.Dispose();
-                throw new IOException("Lỗi khi tải luồng dữ liệu từ Google Drive.", progress.Exception);
-            }
-
-            memoryStream.Position = 0;
-            return memoryStream;
+            return await DriveRetry.DownloadAsync("files.download", req.MediaDownloader, req.DownloadAsync,
+                "Lỗi khi tải luồng dữ liệu từ Google Drive.", cancellationToken);
         }
 
         public Task<Stream> ExportNativeFileStreamAsync(
@@ -414,18 +405,9 @@ namespace itexam_v2.Services.CloudStorage
         private static async Task<Stream> ExportFileAsync(DriveService drive, string cloudFileId,
             string exportMimeType, CancellationToken cancellationToken)
         {
-            var memoryStream = new MemoryStream();
             var req = drive.Files.Export(cloudFileId, exportMimeType);
-
-            var progress = await req.DownloadAsync(memoryStream, cancellationToken);
-            if (progress.Status != DownloadStatus.Completed)
-            {
-                memoryStream.Dispose();
-                throw new IOException("Lỗi khi kết xuất (Export) tài liệu Google Office.", progress.Exception);
-            }
-
-            memoryStream.Position = 0;
-            return memoryStream;
+            return await DriveRetry.DownloadAsync("files.export", req.MediaDownloader, req.DownloadAsync,
+                "Lỗi khi kết xuất (Export) tài liệu Google Office.", cancellationToken);
         }
 
         public async Task<string> ReadFileAsTextAsync(
@@ -719,16 +701,10 @@ namespace itexam_v2.Services.CloudStorage
         {
             var drive = _getPracticeDrive();
             await EnsurePrivateItemAsync(drive, fileId);
-            return await DriveRetry.RunAsync(async () =>
-            {
-                using (var buffer = new MemoryStream())
-                {
-                    var progress = await drive.Files.Get(fileId).DownloadAsync(buffer);
-                    if (progress.Status != DownloadStatus.Completed)
-                        throw progress.Exception ?? new IOException("Không tải được ảnh sơ đồ từ Google Drive.");
-                    return buffer.ToArray();
-                }
-            });
+            var req = drive.Files.Get(fileId);
+            using (var buffer = await DriveRetry.DownloadAsync("files.downloadImage", req.MediaDownloader, req.DownloadAsync,
+                "Không tải được ảnh sơ đồ từ Google Drive.", CancellationToken.None))
+                return buffer.ToArray();
         }
 
         public async Task<string> SaveInstructionPdfAsync(string folderId, string pdfName, byte[] bytes, string sourceMimeType, string conversionMimeType)
@@ -812,16 +788,13 @@ namespace itexam_v2.Services.CloudStorage
         {
             var drive = _getPracticeDrive();
             await EnsurePrivateItemAsync(drive, fileId);
-            return await _instructionCache.OpenAsync(fileId, () => DriveRetry.RunAsync(async () =>
+            return await _instructionCache.OpenAsync(fileId, async () =>
             {
-                using (var buffer = new MemoryStream())
-                {
-                    var progress = await drive.Files.Get(fileId).DownloadAsync(buffer);
-                    if (progress.Status != DownloadStatus.Completed)
-                        throw new IOException("Không tải được tệp đề thực hành từ Google Drive.", progress.Exception);
+                var req = drive.Files.Get(fileId);
+                using (var buffer = await DriveRetry.DownloadAsync("files.downloadInstructions", req.MediaDownloader, req.DownloadAsync,
+                    "Không tải được tệp đề thực hành từ Google Drive.", CancellationToken.None))
                     return buffer.ToArray();
-                }
-            }));
+            });
         }
 
         public async Task DeletePrivateItemAsync(string fileId)

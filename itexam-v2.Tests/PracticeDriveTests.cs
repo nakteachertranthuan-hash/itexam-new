@@ -620,6 +620,23 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task ExamPdfArchiveRetriesOne503WithSdkBackoffDisabled()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace/export", DriveError(503, "backendError"),
+                status: HttpStatusCode.ServiceUnavailable, retryAfter: new RetryConditionHeaderValue(TimeSpan.FromSeconds(1)));
+            http.Expect("GET", "/files/workspace/export", "%PDF-exam", query: "mimeType=application%2Fpdf");
+            var artifact = ExamArtifact();
+            using (var slots = new SemaphoreSlim(1, 1))
+            using (var drive = NewThrottledDrive(http, slots))
+                await ExamPracticeService.CapturePdfArchiveAsync(new GoogleDriveStorageProvider(() => drive), artifact);
+
+            http.AssertDone();
+            Assert.That(artifact.ContentType, Is.EqualTo("application/pdf"));
+            Assert.That(Encoding.ASCII.GetString(artifact.Content), Is.EqualTo("%PDF-exam"));
+        }
+
+        [Test]
         public async Task ExamCaptureKeepsGradingPendingWhenTheLockFails()
         {
             var http = new FakeDriveHandler();
