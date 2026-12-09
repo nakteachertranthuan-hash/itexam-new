@@ -64,6 +64,10 @@ namespace itexam_v2.Services.CloudStorage
                     }
                 }, operation, true, () => retryAfter, cancellationToken);
             }
+            catch (GoogleApiException ex)
+            {
+                throw new IOException(error, ex);
+            }
             finally { if (media != null) media.ModifyRequest = previous; }
         }
 

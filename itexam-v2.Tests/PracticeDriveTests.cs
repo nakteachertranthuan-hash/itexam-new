@@ -682,6 +682,26 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void ExamPdfExportKeepsIoExceptionContractAfterExhausting503Retries()
+        {
+            var http = new FakeDriveHandler();
+            for (int i = 0; i < DriveRetry.MaxAttempts; i++)
+                http.Expect("GET", "/files/workspace/export", DriveError(503, "backendError"),
+                    status: HttpStatusCode.ServiceUnavailable);
+            using (var slots = new SemaphoreSlim(1, 1))
+            using (var drive = NewThrottledDrive(http, slots))
+            {
+                var error = Assert.ThrowsAsync<IOException>(() => new GoogleDriveStorageProvider(() => drive)
+                    .ExportPracticePdfAsync("workspace", usesPrivateStorage: true));
+                Assert.That(error.InnerException, Is.TypeOf<Google.GoogleApiException>());
+                Assert.That(((Google.GoogleApiException)error.InnerException).HttpStatusCode,
+                    Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+                Assert.That(slots.CurrentCount, Is.EqualTo(1));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
         public async Task ExamCaptureKeepsGradingPendingWhenTheLockFails()
         {
             var http = new FakeDriveHandler();
