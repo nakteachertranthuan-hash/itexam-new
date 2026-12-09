@@ -16,10 +16,10 @@
             <div>
                 <h1 class="work-page-title d-flex align-items-center gap-2">
                     <span class="iconify text-primary" data-icon="mdi:database-edit-outline" data-width="30"></span>
-                    <span>Ngân hàng Câu hỏi &amp; Thiết kế Đề kiểm tra</span>
+                    <span>Câu hỏi &amp; đề kiểm tra</span>
                 </h1>
                 <p class="text-muted mb-0">
-                    Biên soạn câu hỏi đa hình chuẩn chương trình GDPT 2018 và tái sử dụng cho nhiều bài kiểm tra theo từng Khối.
+                    Chuẩn bị câu hỏi, lắp ghép đề rồi mở bài kiểm tra cho học sinh.
                 </p>
             </div>
         </div>
@@ -46,16 +46,16 @@
         }
 
         <!-- Thanh điều hướng 2 phân hệ: Ngân hàng câu hỏi & Lắp ghép Đề thi -->
-        <ul class="nav nav-tabs mb-4" id="teacherExamTabs" role="tablist">
+        <ul class="nav nav-tabs mb-4" id="teacherExamTabs" role="tablist" aria-label="Soạn và quản lý bài kiểm tra">
             <li class="nav-item" role="presentation">
                 <button class="nav-link active fw-bold d-flex align-items-center gap-2"
                         id="tab-question-bank"
                         data-bs-toggle="tab"
                         data-bs-target="#pane-question-bank"
                         type="button"
-                        role="tab">
+                        role="tab" aria-controls="pane-question-bank" aria-selected="true" tabindex="0">
                     <span class="iconify" data-icon="mdi:help-box-multiple-outline" data-width="20"></span>
-                    <span>1. Biên soạn &amp; Ngân hàng câu hỏi</span>
+                    <span>1. Ngân hàng câu hỏi</span>
                     <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
@@ -65,9 +65,9 @@
                         data-bs-toggle="tab"
                         data-bs-target="#pane-exam-builder"
                         type="button"
-                        role="tab">
+                        role="tab" aria-controls="pane-exam-builder" aria-selected="false" tabindex="-1">
                     <span class="iconify" data-icon="mdi:file-document-check-outline" data-width="20"></span>
-                    <span>2. Tạo Đề kiểm tra từ Ngân hàng</span>
+                    <span>2. Lắp ghép đề</span>
                     <span class="badge bg-success ms-1" id="selected-count-badge">0 câu</span>
                     <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
@@ -78,9 +78,9 @@
                         data-bs-toggle="tab"
                         data-bs-target="#pane-exam-manager"
                         type="button"
-                        role="tab">
+                        role="tab" aria-controls="pane-exam-manager" aria-selected="false" tabindex="-1">
                     <span class="iconify" data-icon="mdi:cog-outline" data-width="20"></span>
-                    <span>3. Quản lý Kỳ kiểm tra (Bật/Tắt &amp; Mã thi)</span>
+                    <span>3. Mở &amp; quản lý đề</span>
                     <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
@@ -90,9 +90,9 @@
                         data-bs-toggle="tab"
                         data-bs-target="#pane-question-issues"
                         type="button"
-                        role="tab">
+                        role="tab" aria-controls="pane-question-issues" aria-selected="false" tabindex="-1">
                     <span class="iconify text-danger" data-icon="mdi:alert-circle-outline" data-width="20"></span>
-                    <span>4. Báo lỗi câu hỏi</span>
+                    <span>Báo lỗi câu hỏi</span>
                     <span class="badge bg-danger d-none" id="issue-open-count-badge">0</span>
                     <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
@@ -103,7 +103,7 @@
             <!-- ================================================================= -->
             <!-- TAB 1: BIÊN SOẠN CÂU HỎI ĐA HÌNH & DANH SÁCH NGÂN HÀNG CÂU HỎI     -->
             <!-- ================================================================= -->
-            <div class="tab-pane fade show active" id="pane-question-bank" role="tabpanel">
+            <div class="tab-pane fade show active" id="pane-question-bank" role="tabpanel" aria-labelledby="tab-question-bank">
                 <div class="row g-4">
                     <!-- Cột trái: Form tạo mới / chỉnh sửa câu hỏi đa hình -->
                     <div class="col-lg-5">

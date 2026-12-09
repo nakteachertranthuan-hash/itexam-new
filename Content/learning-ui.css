@@ -175,3 +175,159 @@ main.auth-index { background: var(--work-paper); padding: 56px 32px; gap: 72px; 
     .workspace-shell *, .workspace-shell *::before, .workspace-shell *::after,
     .auth-index *, .auth-index *::before, .auth-index *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* Revised functional layout only. Home, auth and live assessment surfaces keep the first theme. */
+body.workspace-shell.workspace-refined {
+    --work-ink: #172c49;
+    --work-green: #2459b8;
+    --work-paper: #f3f6fb;
+    --work-muted: #5c6e87;
+    --work-line: #dbe4ef;
+    --font-body: 'Be Vietnam Pro', 'Nunito', sans-serif;
+    --font-display: 'Be Vietnam Pro', 'Nunito', sans-serif;
+    --dark: var(--work-ink);
+    --brown: var(--work-muted);
+    font-family: var(--font-body);
+}
+.workspace-shell.workspace-refined :focus-visible { outline: 3px solid #2459b8; outline-offset: 3px; }
+.workspace-shell.workspace-refined .workspace-sidebar { background: #16365c; border-color: #294b74; }
+.workspace-shell.workspace-refined .workspace-context { background: #ffffff08; border-color: #ffffff20; }
+.workspace-shell.workspace-refined .workspace-context strong { color: #fff; }
+.workspace-shell.workspace-refined .workspace-context > span,
+.workspace-shell.workspace-refined .workspace-sidebar-caption { color: #c3d4eb; }
+.workspace-shell.workspace-refined .workspace-menu-heading { color: #b4c9e4; font-size: .67rem; letter-spacing: 0; }
+.workspace-shell.workspace-refined .workspace-link { color: #e4edfa; font-weight: 500; min-height: 44px; }
+.workspace-shell.workspace-refined .workspace-link > .iconify { color: #b7d0f0; }
+.workspace-shell.workspace-refined .workspace-link:hover,
+.workspace-shell.workspace-refined .workspace-submenu a:hover { background: #244c7b; color: #fff; }
+.workspace-shell.workspace-refined .workspace-link.is-active { background: #2c5687; color: #fff; font-weight: 700; box-shadow: inset 3px 0 #a4ceff; }
+.workspace-shell.workspace-refined .workspace-link.is-active > .iconify { color: #d4e7ff; }
+.workspace-shell.workspace-refined .workspace-submenu { border-color: #ffffff28; background: #16365c; }
+.workspace-shell.workspace-refined .workspace-submenu a { color: #d7e4f7; min-height: 40px; }
+.workspace-shell.workspace-refined .workspace-submenu a.is-active { color: #fff; background: #2c5687; }
+.workspace-shell.workspace-refined .workspace-icon-button:hover { background: #edf3fb; color: var(--work-green); }
+.workspace-refined .workspace-content-ui .work-page-heading { padding: 2px 0 20px; border-bottom: 1px solid var(--work-line); }
+.workspace-shell.workspace-refined .workspace-content-ui .card { border: 1px solid var(--work-line) !important; border-radius: 10px; box-shadow: none !important; overflow-wrap: anywhere; }
+.workspace-refined .workspace-content-ui .work-welcome { background: #edf3fb; border-color: #dbe4ef !important; }
+.workspace-refined .workspace-content-ui .work-welcome .badge.bg-primary { background: #2459b8 !important; }
+.workspace-refined .workspace-content-ui .work-entry-cards .card { width: 100%; border-top: 3px solid #aac0e3 !important; }
+.workspace-shell.workspace-refined .workspace-content-ui .table { font-size: .85rem; --bs-table-border-color: #e3eaf3; }
+.workspace-shell.workspace-refined .workspace-content-ui .table thead { background: #f5f7fb; color: #425a79; }
+.workspace-refined .workspace-content-ui .table-hover > tbody > tr:hover > * { --bs-table-accent-bg: #edf3fb; color: inherit; }
+.workspace-refined .workspace-content-ui .filter-toolbar { background: #f5f7fb; padding: 18px; border: 1px solid #e1e8f2; border-radius: 8px; margin-bottom: 20px; }
+.workspace-refined .workspace-content-ui .form-label { color: #425a79; font-size: .78rem; }
+.workspace-refined .workspace-content-ui .form-control,
+.workspace-refined .workspace-content-ui .form-select { min-height: 42px; border-color: #a9b8cd; border-radius: 6px; font: 400 .85rem/1.5 var(--font-body); color: #172c49; }
+.workspace-refined .workspace-content-ui .form-control:focus,
+.workspace-refined .workspace-content-ui .form-select:focus { border-color: var(--work-green); box-shadow: 0 0 0 3px #2459b820; }
+.workspace-refined .workspace-content-ui .form-control:disabled,
+.workspace-refined .workspace-content-ui .form-select:disabled { background-color: #eef2f7; color: #5c6e87; }
+.workspace-refined .workspace-content-ui .btn-primary:hover { background: #194593; border-color: #194593; color: #fff; transform: none; }
+.workspace-refined .workspace-content-ui .btn-primary:disabled { background: #718bb3; border-color: #718bb3; }
+.workspace-refined .workspace-content-ui .btn-outline-primary { color: #2459b8; }
+.workspace-refined .workspace-content-ui .btn-outline-primary:hover { color: #fff; background: #2459b8; }
+.workspace-refined .workspace-content-ui .btn-outline-secondary { color: #5c6e87; }
+.workspace-refined .workspace-content-ui .btn-outline-secondary:hover { color: #fff; background: #5c6e87; }
+.workspace-refined .workspace-content-ui .nav-tabs .nav-link { font-size: .83rem; padding: 12px 16px; color: #5c6e87; border: 0; border-radius: 0; }
+.workspace-refined .workspace-content-ui .nav-tabs .nav-link.active { color: #2459b8 !important; background: #fff !important; border: 0 !important; box-shadow: inset 0 -3px #2459b8; }
+
+/* A teaching desk: results first, resources beside the work rather than above it. */
+.workspace-shell.workspace-refined .workspace-brand,
+.workspace-shell.workspace-refined .workspace-wordmark,
+.workspace-shell.workspace-refined .workspace-submenu-title { color: #fff; }
+.workspace-shell.workspace-refined .workspace-wordmark > span { color: #a6cdff; }
+.workspace-shell.workspace-refined .workspace-sidebar .workspace-icon-button { color: #d7e4f7; }
+.workspace-shell.workspace-refined .workspace-sidebar .workspace-icon-button:hover { background: #244c7b; color: #fff; }
+.workspace-shell.workspace-refined .workspace-sidebar a:focus-visible,
+.workspace-shell.workspace-refined .workspace-sidebar button:focus-visible { outline-color: #b9d9ff; }
+.workspace-shell.workspace-refined .workspace-brand-row,
+.workspace-shell.workspace-refined .workspace-sidebar-bottom { border-color: #ffffff20; }
+.workspace-shell.workspace-refined .workspace-sidebar { overscroll-behavior: contain; }
+.workspace-shell.workspace-refined .workspace-content-ui > main > .container-fluid { max-width: 1600px; margin-inline: auto; padding-inline: clamp(16px, 2.3vw, 40px) !important; }
+.workspace-refined .workspace-content-ui h1,
+.workspace-refined .workspace-content-ui h2,
+.workspace-refined .workspace-content-ui h3 { text-wrap: balance; scroll-margin-top: 88px; }
+.workspace-refined .workspace-content-ui :is(a, button, summary) { touch-action: manipulation; }
+.workspace-refined .workspace-content-ui .modal-body { overscroll-behavior: contain; }
+.workspace-refined .workspace-content-ui .desk-section-title { font-size: 1rem; font-weight: 700; margin: 0 0 18px; }
+.workspace-refined .workspace-content-ui .desk-section-description { color: var(--work-muted); font-size: .79rem; line-height: 1.75; margin-bottom: 18px; }
+.workspace-refined .workspace-content-ui .teacher-desk-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; align-items: start; }
+.workspace-refined .workspace-content-ui .teacher-working-area,
+.workspace-refined .workspace-content-ui .teacher-resource-rail { min-width: 0; }
+.workspace-refined .workspace-content-ui .desk-section-nav { display: flex; flex-wrap: wrap; gap: 0 22px; border-bottom: 1px solid var(--work-line); margin-bottom: 20px; }
+.workspace-refined .workspace-content-ui .desk-section-nav a { display: flex; align-items: center; padding: 12px 0; border-bottom: 3px solid transparent; color: var(--work-muted); text-decoration: none; font-size: .85rem; font-weight: 600; min-height: 48px; }
+.workspace-refined .workspace-content-ui .desk-section-nav a:hover { color: #173b76; border-bottom-color: #a9bfe1; }
+.workspace-refined .workspace-content-ui .desk-section-nav a.is-active { color: #194593; border-bottom-color: #2459b8; }
+.workspace-refined .workspace-content-ui .teacher-working-area > .card > .card-body { padding: 20px; }
+.workspace-refined .workspace-content-ui .teacher-working-area .filter-toolbar { border: 0; border-bottom: 1px solid var(--work-line); border-radius: 0; background: #fff; padding: 0 0 20px; }
+.workspace-refined .workspace-content-ui .teacher-working-area .filter-toolbar .form-label { font-size: .72rem; }
+.workspace-refined .workspace-content-ui .teacher-library { background: #fff; border: 1px solid var(--work-line); border-radius: 10px; padding: 22px; }
+.workspace-refined .workspace-content-ui .library-link { display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 12px; align-items: start; padding: 18px 0; border-top: 1px solid var(--work-line); color: var(--work-ink); text-decoration: none; }
+.workspace-refined .workspace-content-ui .library-link > .iconify { font-size: 22px; margin-top: 3px; color: #2459b8; }
+.workspace-refined .workspace-content-ui .library-link strong { display: block; font-size: .88rem; font-weight: 600; }
+.workspace-refined .workspace-content-ui .library-link small { display: block; margin-top: 5px; font-size: .74rem; color: var(--work-muted); font-variant-numeric: tabular-nums; }
+.workspace-refined .workspace-content-ui .library-action { grid-column: 2; color: #2459b8; font-size: .76rem; margin-top: 8px; }
+.workspace-refined .workspace-content-ui .library-link:hover .library-action { text-decoration: underline; text-underline-offset: 4px; color: #173b76; }
+.workspace-refined .workspace-content-ui .library-status { margin: 4px 0 0; padding-top: 16px; border-top: 1px solid var(--work-line); color: var(--work-muted); font-size: .77rem; }
+.workspace-refined .workspace-content-ui .library-status strong { color: var(--work-ink); font-variant-numeric: tabular-nums; }
+.workspace-refined .workspace-content-ui .teacher-resource-rail #teacher-google-link-panel { margin: 18px 0 0 !important; }
+.workspace-refined .workspace-content-ui .teacher-resource-rail #teacher-google-link-panel .card-body { padding: 18px !important; font-size: .82rem; }
+.workspace-refined .workspace-content-ui .teacher-resource-rail #teacher-google-link-panel .small { line-height: 1.7; margin-top: 6px; }
+
+/* A compact learning path next to recent work, not a wall of equal-sized cards. */
+.workspace-refined .workspace-content-ui .student-welcome { background: transparent; border-bottom: 1px solid var(--work-line); }
+.workspace-refined .workspace-content-ui .student-welcome > .card-body { padding: 0 0 22px !important; }
+.workspace-refined .workspace-content-ui .student-welcome .badge.bg-primary { background: transparent !important; color: var(--work-muted); padding: 0; font-size: .8rem; font-weight: 500; }
+.workspace-refined .workspace-content-ui .student-welcome h1 { margin-top: 12px; }
+.workspace-refined .workspace-content-ui .student-learning-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; align-items: start; }
+.workspace-refined .workspace-content-ui .student-learning-path,
+.workspace-refined .workspace-content-ui .student-activity { min-width: 0; }
+.workspace-refined .workspace-content-ui .student-learning-path .work-entry-cards { --bs-gutter-x: 0; --bs-gutter-y: 14px; margin-bottom: 0 !important; }
+.workspace-refined .workspace-content-ui .student-learning-path .work-entry-cards > div,
+.workspace-refined .workspace-content-ui .student-activity > .row > div { width: 100%; }
+.workspace-shell.workspace-refined .workspace-content-ui .student-learning-path .card { border-top: 1px solid var(--work-line) !important; }
+.workspace-refined .workspace-content-ui .student-learning-path .card-body { display: grid !important; grid-template-columns: 40px minmax(0, 1fr); gap: 6px 16px; padding: 20px; }
+.workspace-refined .workspace-content-ui .student-learning-path .card-body > div { grid-column: 1; grid-row: 1 / 4; display: block !important; margin: 0 !important; }
+.workspace-refined .workspace-content-ui .student-learning-path .card-body > div > span:first-child { display: inline-flex; align-items: center; justify-content: center; padding: 9px !important; }
+.workspace-refined .workspace-content-ui .student-learning-path .card-body > div > .badge { display: none; }
+.workspace-refined .workspace-content-ui .student-learning-path h3,
+.workspace-refined .workspace-content-ui .student-learning-path p,
+.workspace-refined .workspace-content-ui .student-learning-path .btn { grid-column: 2; }
+.workspace-refined .workspace-content-ui .student-learning-path h3 { font-size: 1rem; font-weight: 700; margin: 0; }
+.workspace-refined .workspace-content-ui .student-learning-path p { line-height: 1.75; margin: 0 0 6px; }
+.workspace-refined .workspace-content-ui .student-learning-path .btn { width: fit-content !important; max-width: 100%; text-align: left; }
+.workspace-refined .workspace-content-ui .student-activity > .row { --bs-gutter-y: 18px; }
+.workspace-refined .workspace-content-ui .student-activity .card-header { gap: 10px; flex-wrap: wrap; padding-inline: 20px; }
+.workspace-refined .workspace-content-ui .student-activity h3 { font-size: .9rem; }
+.workspace-refined .workspace-content-ui .student-account-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px; border-top: 1px solid var(--work-line); padding-top: 24px; margin-top: 32px; }
+.workspace-refined .workspace-content-ui .student-account-tools .desk-section-title { margin-bottom: 7px; }
+.workspace-refined .workspace-content-ui .student-account-tools > div { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+
+/* Management sections remain beside their own content on wide screens. */
+.workspace-refined .workspace-content-ui #teacherExamTabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 14px; }
+.workspace-refined .workspace-content-ui #teacherExamTabs .nav-item { min-width: 0; }
+.workspace-refined .workspace-content-ui #teacherExamTabs .nav-link { min-height: 56px; width: 100%; height: 100%; text-align: left; }
+.workspace-refined .workspace-content-ui #adminManageTabs { gap: 4px; }
+.workspace-refined .workspace-content-ui #adminManageTabs .nav-link { text-align: left; }
+.workspace-refined .workspace-content-ui .table td { font-variant-numeric: tabular-nums; }
+@media (min-width: 1200px) {
+    .workspace-refined .workspace-content-ui .student-learning-layout { grid-template-columns: minmax(280px, .85fr) minmax(0, 1.3fr); gap: 32px; }
+}
+@media (min-width: 1400px) {
+    .workspace-refined .workspace-content-ui .teacher-desk-layout { grid-template-columns: minmax(0, 1fr) 280px; }
+    .workspace-refined .workspace-content-ui .management-layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); column-gap: 28px; }
+    .workspace-refined .workspace-content-ui .management-layout > :not(.nav-tabs):not(.tab-content) { grid-column: 1 / -1; }
+    .workspace-refined .workspace-content-ui .management-layout > .nav-tabs { display: flex; flex-direction: column; align-self: start; border: 0; gap: 6px; }
+    .workspace-refined .workspace-content-ui .management-layout > .nav-tabs .nav-link { width: 100%; padding: 14px; border-radius: 7px; }
+    .workspace-refined .workspace-content-ui .management-layout > .nav-tabs .nav-link.active { box-shadow: inset 3px 0 #2459b8; background: #e3edfc !important; }
+    .workspace-refined .workspace-content-ui .management-layout > .tab-content { min-width: 0; }
+}
+@media (max-width: 767.98px) {
+    .workspace-refined .workspace-content-ui .desk-section-nav { gap: 0 16px; }
+    .workspace-refined .workspace-content-ui .desk-section-nav a { font-size: .78rem; }
+    .workspace-refined .workspace-content-ui .teacher-working-area > .card > .card-body { padding: 16px; }
+    .workspace-refined .workspace-content-ui .student-learning-layout { gap: 28px; }
+    .workspace-refined .workspace-content-ui .student-learning-path .card-body { padding: 18px; }
+    .workspace-refined .workspace-content-ui #teacherExamTabs { grid-template-columns: minmax(0, 1fr); }
+    .workspace-refined .workspace-content-ui #teacherExamTabs .nav-link { min-height: 48px; }
+}

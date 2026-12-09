@@ -17,7 +17,7 @@
         <div class="work-page-heading d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
             <div>
                 <h1 class="work-page-title">Bàn làm việc giáo viên</h1>
-                <p class="text-muted mb-0">@Model.TeacherName · Quản lý học liệu, theo dõi kiểm tra và thực hành theo lớp.</p>
+                <p class="text-muted mb-0">@Model.TeacherName · Chọn nội dung, chọn lớp và theo dõi kết quả học tập.</p>
             </div>
 
             @if (Model != null && Model.AvailableSchoolYears != null && Model.AvailableSchoolYears.Count > 0)
@@ -35,39 +35,6 @@
                 </div>
             }
         </div>
-
-        @if (!Model.IsGoogleLinked)
-        {
-            <!-- Giữ lời nhắc và thao tác liên kết cho giáo viên chưa liên kết Google. -->
-            <div id="teacher-google-link-panel" class="card border-0 shadow-sm mb-4">
-                <div class="card-body py-3 px-4 d-flex justify-content-between align-items-center flex-wrap gap-3">
-                    <div>
-                        <div class="fw-semibold text-dark">Chưa liên kết tài khoản Google</div>
-                        <div class="text-muted small">Hãy liên kết tài khoản Google để mở tệp bài làm gốc của học sinh trên Google Drive.</div>
-                    </div>
-                    <div class="d-flex align-items-center gap-2">
-                        @if (!string.IsNullOrWhiteSpace(googleClientId))
-                        {
-                            <div id="g_id_onload"
-                                 data-client_id="@googleClientId"
-                                 data-context="use"
-                                 data-ux_mode="popup"
-                                 data-callback="onTeacherLinkGoogleCallback"
-                                 data-auto_prompt="false">
-                            </div>
-                            <div class="g_id_signin"
-                                 data-type="standard"
-                                 data-shape="rectangular"
-                                 data-theme="outline"
-                                 data-text="signin_with"
-                                 data-size="medium"
-                                 data-logo_alignment="left">
-                            </div>
-                        }
-                    </div>
-                </div>
-            </div>
-        }
 
         @if (Model.ShowFirstLoginGoogleLinkPrompt)
         {
@@ -90,37 +57,14 @@
             </div>
         }
 
-        <!-- 4 Thẻ chỉ số thống kê học liệu -->
-        <div class="work-metrics row g-3 mb-4">
-            <div class="col-sm-6 col-xl-3">
-                <div class="card border-0 shadow-sm p-3">
-                    <div class="text-muted small">Bài giảng lý thuyết</div>
-                    <div class="fs-3 fw-bold text-primary">@Model.TotalLessons bài</div>
-                </div>
-            </div>
-            <div class="col-sm-6 col-xl-3">
-                <div class="card border-0 shadow-sm p-3">
-                    <div class="text-muted small">Chủ đề thực hành</div>
-                    <div class="fs-3 fw-bold text-success">@Model.TotalPracticeTopics chủ đề</div>
-                </div>
-            </div>
-            <div class="col-sm-6 col-xl-3">
-                <div class="card border-0 shadow-sm p-3">
-                    <div class="text-muted small">Câu hỏi trong ngân hàng</div>
-                    <div class="fs-3 fw-bold text-info">@Model.TotalQuestionsInBank câu</div>
-                </div>
-            </div>
-            <div class="col-sm-6 col-xl-3">
-                <div class="card border-0 shadow-sm p-3">
-                    <div class="text-muted small">Đề kiểm tra đang mở</div>
-                    <div class="fs-3 fw-bold text-warning">@Model.TotalPublishedExams đề</div>
-                </div>
-            </div>
-        </div>
-
-        <!-- ================================================================= -->
-        <!-- KHU VỰC TAB BÀN LÀM VIỆC                                        -->
-        <!-- ================================================================= -->
+        <div class="teacher-desk-layout">
+        <section class="teacher-working-area" aria-labelledby="classroom-work-title">
+            <h2 id="classroom-work-title" class="desk-section-title">Theo dõi lớp học</h2>
+            <nav class="desk-section-nav" aria-label="Nội dung bàn làm việc">
+                <a href="#exams" data-desk-tab="exams" class="is-active" aria-current="page">Kết quả kiểm tra</a>
+                <a href="#practices" data-desk-tab="practices">Bài thực hành</a>
+                <a href="#student-accounts" data-desk-tab="student-accounts">Tài khoản học sinh</a>
+            </nav>
         <div class="card border-0 shadow-sm">
             <div class="card-body p-4">
                 <!-- ========================================================= -->
@@ -131,7 +75,7 @@
                         <div class="row g-2 align-items-end">
                             <div class="col-lg-3 col-md-6">
                                 <label for="exam-filter-class" class="form-label small fw-bold text-secondary mb-1">
-                                    1. Chọn Lớp học
+                                    Lớp học
                                 </label>
                                 <select id="exam-filter-class" class="form-select form-select-sm">
                                     <option value="">-- Chọn lớp học --</option>
@@ -162,7 +106,7 @@
 
                             <div class="col-lg-3 col-md-6">
                                 <label for="exam-filter-exam" class="form-label small fw-bold text-secondary mb-1">
-                                    2. Chọn Đề kiểm tra
+                                    Đề kiểm tra
                                 </label>
                                 <select id="exam-filter-exam" class="form-select form-select-sm" disabled>
                                     <option value="">-- Vui lòng chọn lớp trước --</option>
@@ -180,7 +124,7 @@
 
                             <div class="col-lg-2 col-md-4">
                                 <label for="exam-filter-status" class="form-label small fw-bold text-secondary mb-1">
-                                    3. Trạng thái
+                                    Trạng thái
                                 </label>
                                 <select id="exam-filter-status" class="form-select form-select-sm" disabled>
                                     <option value="all">-- Tất cả --</option>
@@ -192,7 +136,7 @@
 
                             <div class="col-lg-2 col-md-4">
                                 <label for="exam-filter-score" class="form-label small fw-bold text-secondary mb-1">
-                                    4. Lọc mức điểm
+                                    Mức điểm
                                 </label>
                                 <select id="exam-filter-score" class="form-select form-select-sm" disabled>
                                     <option value="all">-- Tất cả điểm --</option>
@@ -227,7 +171,7 @@
                         </div>
                     </div>
 
-                    <div id="exam-roster-container">
+                    <div id="exam-roster-container" aria-live="polite">
                         <div class="text-center py-5 text-muted" style="justify-items:center;">
                             <span class="iconify fs-1 d-block mb-2 text-primary opacity-50" data-icon="bi:funnel"></span>
                             <div class="fw-semibold">Chưa chọn Lớp học và Đề kiểm tra</div>
@@ -244,7 +188,7 @@
                         <div class="row g-2 align-items-end">
                             <div class="col-lg-3 col-md-6">
                                 <label for="practice-filter-class" class="form-label small fw-bold text-secondary mb-1">
-                                    1. Chọn Lớp học
+                                    Lớp học
                                 </label>
                                 <select id="practice-filter-class" class="form-select form-select-sm">
                                     <option value="">-- Chọn lớp học --</option>
@@ -276,7 +220,7 @@
 
                             <div class="col-lg-3 col-md-6">
                                 <label for="practice-filter-topic" class="form-label small fw-bold text-secondary mb-1">
-                                    2. Chọn Bài thực hành
+                                    Bài thực hành
                                 </label>
                                 <select id="practice-filter-topic" class="form-select form-select-sm" disabled>
                                     <option value="">-- Vui lòng chọn lớp trước --</option>
@@ -376,11 +320,68 @@
                             </div>
                         </div>
                     </div>
-                    <div id="student-account-roster">
+                    <div id="student-account-roster" aria-live="polite">
                         <p class="text-muted mb-0">Chọn lớp học để xem danh sách tài khoản học sinh.</p>
                     </div>
                 </div>
             </div>
+        </div>
+        </section>
+        <aside class="teacher-resource-rail" aria-labelledby="teacher-library-title">
+            <section class="teacher-library">
+                <h2 id="teacher-library-title" class="desk-section-title">Chuẩn bị học liệu</h2>
+                <p class="desk-section-description">Biên soạn nội dung, sau đó theo dõi kết quả theo lớp ở bàn làm việc.</p>
+                <a class="library-link" href="@Url.Action("Manage", "Lesson")">
+                    <span class="iconify" data-icon="bi:journal-code" aria-hidden="true"></span>
+                    <span><strong>Bài giảng</strong><small>@Model.TotalLessons bài trong thư viện</small></span>
+                    <span class="library-action">Biên soạn</span>
+                </a>
+                <a class="library-link" href="@Url.Action("Manage", "Practice")">
+                    <span class="iconify" data-icon="mdi:monitor-edit" aria-hidden="true"></span>
+                    <span><strong>Bài thực hành</strong><small>@Model.TotalPracticeTopics chủ đề</small></span>
+                    <span class="library-action">Quản lý</span>
+                </a>
+                <a class="library-link" href="@Url.Action("Index", "TeacherExam")">
+                    <span class="iconify" data-icon="mdi:database-outline" aria-hidden="true"></span>
+                    <span><strong>Câu hỏi &amp; đề thi</strong><small>@Model.TotalQuestionsInBank câu hỏi trong ngân hàng</small></span>
+                    <span class="library-action">Mở ngân hàng</span>
+                </a>
+                <p class="library-status"><strong>@Model.TotalPublishedExams</strong> đề kiểm tra đang mở</p>
+            </section>
+        @if (!Model.IsGoogleLinked)
+        {
+            <!-- Giữ lời nhắc và thao tác liên kết cho giáo viên chưa liên kết Google. -->
+            <div id="teacher-google-link-panel" class="card border-0 shadow-sm mb-4">
+                <div class="card-body py-3 px-4 d-flex justify-content-between align-items-center flex-wrap gap-3">
+                    <div>
+                        <div class="fw-semibold text-dark">Chưa liên kết tài khoản Google</div>
+                        <div class="text-muted small">Hãy liên kết tài khoản Google để mở tệp bài làm gốc của học sinh trên Google Drive.</div>
+                    </div>
+                    <div class="d-flex align-items-center gap-2">
+                        @if (!string.IsNullOrWhiteSpace(googleClientId))
+                        {
+                            <div id="g_id_onload"
+                                 data-client_id="@googleClientId"
+                                 data-context="use"
+                                 data-ux_mode="popup"
+                                 data-callback="onTeacherLinkGoogleCallback"
+                                 data-auto_prompt="false">
+                            </div>
+                            <div class="g_id_signin"
+                                 data-type="standard"
+                                 data-shape="rectangular"
+                                 data-theme="outline"
+                                 data-text="signin_with"
+                                 data-size="medium"
+                                 data-logo_alignment="left">
+                            </div>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+
+        </aside>
         </div>
     </div>
     <div class="modal fade" id="quickGradeModal" tabindex="-1" aria-hidden="true" aria-labelledby="modal-grade-heading">
@@ -514,7 +515,14 @@
                 '#practices': '#pane-teacher-practices',
                 '#student-accounts': '#pane-teacher-student-accounts'
             };
-            const targetPane = panes[window.location.hash] || panes['#exams'];
+            const activeHash = panes[window.location.hash] ? window.location.hash : '#exams';
+            const targetPane = panes[activeHash];
+            document.querySelectorAll('[data-desk-tab]').forEach(function (link) {
+                const isActive = '#' + link.getAttribute('data-desk-tab') === activeHash;
+                link.classList.toggle('is-active', isActive);
+                if (isActive) link.setAttribute('aria-current', 'page');
+                else link.removeAttribute('aria-current');
+            });
             $('.teacher-tab-pane').addClass('d-none');
             $(targetPane).removeClass('d-none');
         }
