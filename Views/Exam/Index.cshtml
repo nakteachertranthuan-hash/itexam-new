@@ -83,20 +83,20 @@
 
         <!-- 2. Thanh công cụ Lọc theo trạng thái & Tìm kiếm tên đề thi -->
         <div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
-            <div class="btn-group" role="group" aria-label="Bộ lọc trạng thái đề thi">
-                <button type="button" class="btn btn-outline-primary active exam-filter-btn" data-filter="all">
+            <div class="exam-status-filters d-flex flex-wrap gap-2" role="group" aria-label="Bộ lọc trạng thái đề thi">
+                <button type="button" class="btn btn-outline-primary active exam-filter-btn text-nowrap" data-filter="all" aria-pressed="true">
                     Tất cả (@totalExams)
                 </button>
-                <button type="button" class="btn btn-outline-primary exam-filter-btn" data-filter="doing">
+                <button type="button" class="btn btn-outline-primary exam-filter-btn text-nowrap" data-filter="doing" aria-pressed="false">
                     Đang làm dở (@activeDoingCount)
                 </button>
-                <button type="button" class="btn btn-outline-primary exam-filter-btn" data-filter="unattempted">
+                <button type="button" class="btn btn-outline-primary exam-filter-btn text-nowrap" data-filter="unattempted" aria-pressed="false">
                     Chưa làm (@exams.Count(x => x.UsedAttempts == 0 && !x.HasActiveAttempt && !x.HasExpiredAttempt))
                 </button>
-                <button type="button" class="btn btn-outline-primary exam-filter-btn" data-filter="expired">
+                <button type="button" class="btn btn-outline-primary exam-filter-btn text-nowrap" data-filter="expired" aria-pressed="false">
                     Đã hết giờ (@exams.Count(x => x.HasExpiredAttempt && !x.HasActiveAttempt))
                 </button>
-                <button type="button" class="btn btn-outline-primary exam-filter-btn" data-filter="completed">
+                <button type="button" class="btn btn-outline-primary exam-filter-btn text-nowrap" data-filter="completed" aria-pressed="false">
                     Đã làm (@exams.Count(x => x.UsedAttempts > 0 && !x.HasActiveAttempt && !x.HasExpiredAttempt))
                 </button>
             </div>
@@ -358,8 +358,8 @@
         }
 
         $('.exam-filter-btn').on('click', function () {
-            $('.exam-filter-btn').removeClass('active');
-            $(this).addClass('active');
+            $('.exam-filter-btn').removeClass('active').attr('aria-pressed', 'false');
+            $(this).addClass('active').attr('aria-pressed', 'true');
             currentFilter = $(this).data('filter');
             applyFilterAndSearch();
         });
@@ -367,6 +367,18 @@
         $('#exam-search-input').on('input', function () {
             applyFilterAndSearch();
         });
+
+        const modalEl = document.getElementById('confirmStartExamModal');
+        let startTrigger = null;
+        if (modalEl) {
+            modalEl.addEventListener('hide.bs.modal', function () {
+                const focused = document.activeElement;
+                if (modalEl.contains(focused)) focused.blur();
+            });
+            modalEl.addEventListener('hidden.bs.modal', function () {
+                if (startTrigger) startTrigger.focus({ preventScroll: true });
+            });
+        }
 
         // 2. Mở Modal xác nhận trước khi khởi tạo lượt thi mới (dùng .text() chống XSS)
         $('.btn-open-start-modal').on('click', function () {
@@ -396,9 +408,9 @@
                 $codeInput.prop('required', false);
             }
 
-            const modalEl = document.getElementById('confirmStartExamModal');
             if (modalEl && window.bootstrap) {
-                bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                startTrigger = this;
+                bootstrap.Modal.getOrCreateInstance(modalEl).show(this);
             }
         });
     })(jQuery);

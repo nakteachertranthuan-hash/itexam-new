@@ -390,6 +390,36 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void StudentExamSummaryCountsOnlyDistinctCompletedExamsInTheCatalog()
+        {
+            var student = new UserSessionModel { UserId = 42, Role = UserRole.Student, SchoolId = OwnSchool, Grade = (GradeLevel)9 };
+            var exams = Enumerable.Range(1, 7).Select(id => new Exam
+            {
+                Id = id,
+                SchoolId = id == 7 ? OtherSchool : OwnSchool,
+                Grade = (GradeLevel)(id == 6 ? 8 : 9),
+                IsPublished = id != 5
+            }).AsQueryable();
+            var attempts = new[]
+            {
+                new ExamAttempt { ExamId = 1, StudentId = 42, Status = ExamAttemptStatus.Submitted },
+                new ExamAttempt { ExamId = 1, StudentId = 42, Status = ExamAttemptStatus.TimeoutSubmitted },
+                new ExamAttempt { ExamId = 2, StudentId = 42, Status = ExamAttemptStatus.TimeoutSubmitted },
+                new ExamAttempt { ExamId = 3, StudentId = 42, Status = ExamAttemptStatus.Submitted, VoidedAtUtc = DateTime.UtcNow },
+                new ExamAttempt { ExamId = 4, StudentId = 42, Status = ExamAttemptStatus.Doing },
+                new ExamAttempt { ExamId = 4, StudentId = 43, Status = ExamAttemptStatus.Submitted },
+                new ExamAttempt { ExamId = 5, StudentId = 42, Status = ExamAttemptStatus.Submitted },
+                new ExamAttempt { ExamId = 6, StudentId = 42, Status = ExamAttemptStatus.Submitted },
+                new ExamAttempt { ExamId = 7, StudentId = 42, Status = ExamAttemptStatus.Submitted }
+            }.AsQueryable();
+
+            var visible = ExamWorkflowService.VisibleStudentExams(exams, student);
+            Assert.That(visible.Select(e => e.Id), Is.EqualTo(new[] { 1, 2, 3, 4 }));
+            Assert.That(ExamWorkflowService.CompletedVisibleExamIds(attempts, visible, student.UserId),
+                Is.EquivalentTo(new[] { 1, 2 }));
+        }
+
+        [Test]
         public void OlderStudentHistoryPagesKeepOwnReceiptsButNotForeignTitles()
         {
             var student = new UserSessionModel { UserId = 42, Role = UserRole.Student, SchoolId = OwnSchool };

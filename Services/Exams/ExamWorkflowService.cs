@@ -75,13 +75,10 @@ namespace itexam_v2.Services.Exams
                 return model_Result<List<ExamCatalogItemViewModel>>.Fail("Tài khoản học sinh chưa có thông tin Khối lớp hợp lệ.");
             }
 
-            GradeLevel studentGrade = currentUser.Grade.Value;
             int studentId = currentUser.UserId;
             var now = DateTime.Now;
 
-            var rawExams = await AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), currentUser)
-                .Where(e => e.Grade == studentGrade
-                            && e.IsPublished)
+            var rawExams = await VisibleStudentExams(_db.Exams.AsNoTracking(), currentUser)
                 .OrderByDescending(e => e.CreatedAt)
                 .Select(e => new
                 {
@@ -128,6 +125,21 @@ namespace itexam_v2.Services.Exams
             }).ToList();
 
             return model_Result<List<ExamCatalogItemViewModel>>.Success(exams);
+        }
+
+        internal static IQueryable<Exam> VisibleStudentExams(IQueryable<Exam> exams, UserSessionModel student)
+        {
+            return AccessScopeService.ExamsInScope(exams, student)
+                .Where(e => e.Grade == student.Grade && e.IsPublished);
+        }
+
+        internal static IQueryable<int> CompletedVisibleExamIds(
+            IQueryable<ExamAttempt> attempts, IQueryable<Exam> visibleExams, int studentId)
+        {
+            return CountedAttempts(attempts)
+                .Where(a => a.StudentId == studentId && visibleExams.Any(e => e.Id == a.ExamId))
+                .Select(a => a.ExamId)
+                .Distinct();
         }
 
         public async Task<model_Result<ExamPaperViewModel>> StartOrResumeAttemptAsync(int examId, string accessCode = null, bool resumeOnly = false)
