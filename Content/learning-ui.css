@@ -174,6 +174,8 @@ main.auth-index { background: var(--work-paper); padding: 56px 32px; gap: 72px; 
 @media (prefers-reduced-motion: reduce) {
     .workspace-shell *, .workspace-shell *::before, .workspace-shell *::after,
     .auth-index *, .auth-index *::before, .auth-index *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+    .workspace-shell.workspace-refined .workspace-sidebar::before,
+    .workspace-shell.workspace-refined .workspace-submenu::before { display: none; }
 }
 
 /* Revised functional layout only. Home, auth and live assessment surfaces keep the first theme. */
@@ -190,21 +192,29 @@ body.workspace-shell.workspace-refined {
     font-family: var(--font-body);
 }
 .workspace-shell.workspace-refined :focus-visible { outline: 3px solid #2459b8; outline-offset: 3px; }
-.workspace-shell.workspace-refined .workspace-sidebar { background: #16365c; border-color: #294b74; }
-.workspace-shell.workspace-refined .workspace-context { background: #ffffff08; border-color: #ffffff20; }
-.workspace-shell.workspace-refined .workspace-context strong { color: #fff; }
+.workspace-shell.workspace-refined .workspace-sidebar { background: #e3f3e9; border-color: #bdd8c8; isolation: isolate; }
+/* Echo the homepage blue-to-green tint briefly, then leave a calm green workspace. */
+.workspace-shell.workspace-refined .workspace-sidebar::before {
+    content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+    background: var(--blue-pastel, #e0f2fe); opacity: 0;
+    animation: workspaceMenuTint 4s ease-out; transition: opacity .8s ease;
+}
+.workspace-shell.workspace-refined .workspace-sidebar:is(:hover, :focus-within)::before { opacity: .45; }
+@keyframes workspaceMenuTint { from { opacity: .85; } to { opacity: 0; } }
+.workspace-shell.workspace-refined .workspace-context { background: #ffffff80; border-color: #bdd8c8; }
+.workspace-shell.workspace-refined .workspace-context strong { color: #164b38; }
 .workspace-shell.workspace-refined .workspace-context > span,
-.workspace-shell.workspace-refined .workspace-sidebar-caption { color: #c3d4eb; }
-.workspace-shell.workspace-refined .workspace-menu-heading { color: #b4c9e4; font-size: .67rem; letter-spacing: 0; }
-.workspace-shell.workspace-refined .workspace-link { color: #e4edfa; font-weight: 500; min-height: 44px; }
-.workspace-shell.workspace-refined .workspace-link > .iconify { color: #b7d0f0; }
+.workspace-shell.workspace-refined .workspace-sidebar-caption { color: #486555; }
+.workspace-shell.workspace-refined .workspace-menu-heading { color: #486555; font-size: .67rem; letter-spacing: 0; }
+.workspace-shell.workspace-refined .workspace-link { color: #164b38; font-weight: 500; min-height: 44px; }
+.workspace-shell.workspace-refined .workspace-link > .iconify { color: #26795b; }
 .workspace-shell.workspace-refined .workspace-link:hover,
-.workspace-shell.workspace-refined .workspace-submenu a:hover { background: #244c7b; color: #fff; }
-.workspace-shell.workspace-refined .workspace-link.is-active { background: #2c5687; color: #fff; font-weight: 700; box-shadow: inset 3px 0 #a4ceff; }
-.workspace-shell.workspace-refined .workspace-link.is-active > .iconify { color: #d4e7ff; }
-.workspace-shell.workspace-refined .workspace-submenu { border-color: #ffffff28; background: #16365c; }
-.workspace-shell.workspace-refined .workspace-submenu a { color: #d7e4f7; min-height: 40px; }
-.workspace-shell.workspace-refined .workspace-submenu a.is-active { color: #fff; background: #2c5687; }
+.workspace-shell.workspace-refined .workspace-submenu a:hover { background: #d4ebde; color: #164b38; }
+.workspace-shell.workspace-refined .workspace-link.is-active { background: #c9e8d5; color: #164b38; font-weight: 700; box-shadow: inset 3px 0 #26795b; }
+.workspace-shell.workspace-refined .workspace-link.is-active > .iconify { color: #164b38; }
+.workspace-shell.workspace-refined .workspace-submenu { border-color: #bdd8c8; background: #e3f3e9; }
+.workspace-shell.workspace-refined .workspace-submenu a { color: #486555; min-height: 40px; }
+.workspace-shell.workspace-refined .workspace-submenu a.is-active { color: #164b38; background: #c9e8d5; }
 .workspace-shell.workspace-refined .workspace-icon-button:hover { background: #edf3fb; color: var(--work-green); }
 .workspace-refined .workspace-content-ui .work-page-heading { padding: 2px 0 20px; border-bottom: 1px solid var(--work-line); }
 .workspace-shell.workspace-refined .workspace-content-ui .card { border: 1px solid var(--work-line) !important; border-radius: 10px; box-shadow: none !important; overflow-wrap: anywhere; }
@@ -234,14 +244,14 @@ body.workspace-shell.workspace-refined {
 /* A teaching desk: results first, resources beside the work rather than above it. */
 .workspace-shell.workspace-refined .workspace-brand,
 .workspace-shell.workspace-refined .workspace-wordmark,
-.workspace-shell.workspace-refined .workspace-submenu-title { color: #fff; }
-.workspace-shell.workspace-refined .workspace-wordmark > span { color: #a6cdff; }
-.workspace-shell.workspace-refined .workspace-sidebar .workspace-icon-button { color: #d7e4f7; }
-.workspace-shell.workspace-refined .workspace-sidebar .workspace-icon-button:hover { background: #244c7b; color: #fff; }
+.workspace-shell.workspace-refined .workspace-submenu-title { color: #164b38; }
+.workspace-shell.workspace-refined .workspace-wordmark > span { color: #26795b; }
+.workspace-shell.workspace-refined .workspace-sidebar .workspace-icon-button { color: #164b38; }
+.workspace-shell.workspace-refined .workspace-sidebar .workspace-icon-button:hover { background: #d4ebde; color: #164b38; }
 .workspace-shell.workspace-refined .workspace-sidebar a:focus-visible,
-.workspace-shell.workspace-refined .workspace-sidebar button:focus-visible { outline-color: #b9d9ff; }
+.workspace-shell.workspace-refined .workspace-sidebar button:focus-visible { outline-color: #26795b; }
 .workspace-shell.workspace-refined .workspace-brand-row,
-.workspace-shell.workspace-refined .workspace-sidebar-bottom { border-color: #ffffff20; }
+.workspace-shell.workspace-refined .workspace-sidebar-bottom { border-color: #bdd8c8; }
 .workspace-shell.workspace-refined .workspace-sidebar { overscroll-behavior: contain; }
 .workspace-shell.workspace-refined .workspace-content-ui > main > .container-fluid { max-width: 1600px; margin-inline: auto; padding-inline: clamp(16px, 2.3vw, 40px) !important; }
 .workspace-refined .workspace-content-ui h1,
@@ -310,10 +320,22 @@ body.workspace-shell.workspace-refined {
 .workspace-refined .workspace-content-ui #adminManageTabs { gap: 4px; }
 .workspace-refined .workspace-content-ui #adminManageTabs .nav-link { text-align: left; }
 .workspace-refined .workspace-content-ui .table td { font-variant-numeric: tabular-nums; }
+.workspace-refined .workspace-content-ui .exam-result-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.workspace-refined .workspace-content-ui .exam-result-filters > div { min-width: 0; }
+.workspace-refined .workspace-content-ui .exam-result-filters .btn { min-height: 42px; white-space: normal; line-height: 1.3; }
 @media (min-width: 768px) {
     /* Give the dependent class/assessment choices a full row; secondary filters sit below. */
     .workspace-refined .workspace-content-ui .teacher-working-area .filter-toolbar > .row > .col-lg-3 { width: 50%; }
     .workspace-refined .workspace-content-ui .teacher-working-area .filter-toolbar > .row > .col-lg-2 { width: 33.333333%; }
+}
+@media (min-width: 992px) {
+    .workspace-refined .workspace-content-ui #teacherExamTabs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .workspace-refined .workspace-content-ui .exam-result-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(96px, .8fr) minmax(215px, 1.65fr); }
+    .workspace-shell.workspace-refined.workspace-collapsed .workspace-submenu { isolation: isolate; }
+    .workspace-shell.workspace-refined.workspace-collapsed .workspace-submenu::before {
+        content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+        background: var(--blue-pastel, #e0f2fe); opacity: 0; animation: workspaceMenuTint 4s ease-out;
+    }
 }
 @media (min-width: 1200px) {
     .workspace-refined .workspace-content-ui .student-learning-layout { grid-template-columns: minmax(280px, .85fr) minmax(0, 1.3fr); gap: 32px; }
@@ -335,4 +357,7 @@ body.workspace-shell.workspace-refined {
     .workspace-refined .workspace-content-ui .student-learning-path .card-body { padding: 18px; }
     .workspace-refined .workspace-content-ui #teacherExamTabs { grid-template-columns: minmax(0, 1fr); }
     .workspace-refined .workspace-content-ui #teacherExamTabs .nav-link { min-height: 48px; }
+}
+@media (max-width: 575.98px) {
+    .workspace-refined .workspace-content-ui .exam-result-filters { grid-template-columns: minmax(0, 1fr); }
 }

@@ -122,7 +122,10 @@
                                 </select>
                             </div>
 
-                            <div class="col-lg-2 col-md-4">
+                        </div>
+
+                        <div class="exam-result-filters mt-3" role="group" aria-label="Lọc và xuất kết quả kiểm tra">
+                            <div>
                                 <label for="exam-filter-status" class="form-label small fw-bold text-secondary mb-1">
                                     Trạng thái
                                 </label>
@@ -134,7 +137,7 @@
                                 </select>
                             </div>
 
-                            <div class="col-lg-2 col-md-4">
+                            <div>
                                 <label for="exam-filter-score" class="form-label small fw-bold text-secondary mb-1">
                                     Mức điểm
                                 </label>
@@ -147,7 +150,7 @@
                                 </select>
                             </div>
 
-                            <div class="col-lg-2 col-md-4 text-end">
+                            <div class="d-flex align-items-end">
                                 <button type="button"
                                         id="btn-reload-exam-roster"
                                         class="btn btn-sm btn-outline-primary w-100 d-inline-flex align-items-center justify-content-center gap-1"
@@ -157,13 +160,12 @@
                                     <span class="btn-reload-text">Làm mới</span>
                                 </button>
                             </div>
-                        </div>
-
-                        <div class="d-flex flex-wrap gap-2 mt-2">
-                            <button type="button" id="btn-export-exam-results" class="btn btn-sm btn-outline-success" disabled
-                                    title="Xuất kết quả đề đang chọn cho tất cả lớp được phân công, mỗi lớp một sheet">
-                                Xuất Excel (mỗi lớp 1 sheet)
-                            </button>
+                            <div class="d-flex align-items-end">
+                                <button type="button" id="btn-export-exam-results" class="btn btn-sm btn-outline-success w-100" disabled
+                                        title="Xuất kết quả đề đang chọn cho tất cả lớp được phân công, mỗi lớp một sheet">
+                                    Xuất Excel (mỗi lớp 1 sheet)
+                                </button>
+                            </div>
                         </div>
 
                         <div id="exam-roster-summary" class="small text-muted mt-2 pt-2 border-top">
