@@ -450,7 +450,8 @@
     function syncManagementOrientation() {
         document.getElementById('adminManageTabs').setAttribute('aria-orientation', managementRail.matches ? 'vertical' : 'horizontal');
     }
-    managementRail.addEventListener('change', syncManagementOrientation);
+    if (managementRail.addEventListener) managementRail.addEventListener('change', syncManagementOrientation);
+    else managementRail.addListener(syncManagementOrientation);
     syncManagementOrientation();
 
     const isSuperAdmin = @(Model.IsSuperAdmin ? "true" : "false");
