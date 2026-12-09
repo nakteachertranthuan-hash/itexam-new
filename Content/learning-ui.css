@@ -330,7 +330,7 @@ body.workspace-shell.workspace-refined {
 }
 @media (min-width: 992px) {
     .workspace-refined .workspace-content-ui #teacherExamTabs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-    .workspace-refined .workspace-content-ui .exam-result-filters { grid-template-columns: minmax(0, 1fr) minmax(160px, 1fr) minmax(96px, .8fr) minmax(215px, 1.65fr); }
+    .workspace-refined .workspace-content-ui .exam-result-filters { grid-template-columns: minmax(0, 1fr) minmax(176px, 1fr) minmax(96px, .8fr) minmax(215px, 1.65fr); }
     .workspace-shell.workspace-refined.workspace-collapsed .workspace-submenu { isolation: isolate; }
     .workspace-shell.workspace-refined.workspace-collapsed .workspace-submenu::before {
         content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
