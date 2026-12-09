@@ -9,6 +9,13 @@
 
     string currentController = (ViewContext.RouteData.Values["controller"] as string ?? "").ToLowerInvariant();
     string currentAction = (ViewContext.RouteData.Values["action"] as string ?? "").ToLowerInvariant();
+    // Theme functional pages without restyling live assessment/document surfaces.
+    bool useWorkspaceContentTheme = currentUser != null &&
+        (currentController == "teacherdashboard" || currentController == "studentportal" ||
+         currentController == "adminmanage" || currentController == "admindashboard" ||
+         currentController == "teacherexam" || currentController == "account" ||
+         ((currentController == "lesson" || currentController == "practice" || currentController == "exam") &&
+          (currentAction == "index" || currentAction == "manage")));
 
     // Xác định trang chủ mặc định khi bấm vào Logo dựa theo vai trò đăng nhập
     string brandHomeUrl = Url.Action("Index", "Home");
@@ -43,6 +50,10 @@
     @*<link rel="preload" href="https://fonts.gstatic.com/s/nunito/v32/XRXV3I6Li01BKofINeaB.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="https://fonts.gstatic.com/s/baloo2/v23/wXKrE3kTposypRyd51jcAA.woff2" as="font" type="font/woff2" crossorigin>*@
     <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@400;500;600;700;800&family=Nunito:wght@400;500;600;700&display=swap" rel="stylesheet">
+    @if (currentUser != null || (currentController == "account" && currentAction == "login"))
+    {
+        <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
+    }
     <!-- Bootstrap Icons -->
     <!--<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">-->
 
@@ -208,7 +219,7 @@
             <div class="alert alert-warning" role="alert">@expiredFormNotice</div>
         </div>
     }
-    <div id="workspace-main" class="@(currentUser != null ? "workspace-main" : "public-main")" tabindex="-1">
+    <div id="workspace-main" class="@(currentUser != null ? "workspace-main" : "public-main") @(useWorkspaceContentTheme ? "workspace-content-ui" : "")" tabindex="-1">
         @RenderBody()
     </div>
 
