@@ -207,6 +207,10 @@ namespace itexam_v2.Controllers
             {
                 return Json(await _practiceService.OpenWorkspaceAsync(attemptId, questionId));
             }
+            catch (System.Exception ex) when (DriveBusyException.IsBusy(ex))
+            {
+                return Json(model_Result<ExamPracticeWorkspaceViewModel>.Fail(DriveBusyException.UserMessage));
+            }
             catch (IOException)
             {
                 return Json(model_Result<ExamPracticeWorkspaceViewModel>.Fail("Chưa mở được tệp Google. Vui lòng thử lại sau ít phút."));

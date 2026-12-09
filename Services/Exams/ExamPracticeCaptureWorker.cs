@@ -136,6 +136,7 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", toke
                     }
                     catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
                     {
+                        if (DriveBusyException.IsBusy(ex)) error = DriveBusyException.UserMessage;
                         Trace.TraceWarning("Exam Drive operation failed: artifactId={0}; try={1}; exception={2}",
                             claim.ArtifactId, claim.Attempts, ex.GetType().Name);
                     }

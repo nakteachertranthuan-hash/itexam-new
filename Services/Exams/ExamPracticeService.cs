@@ -193,10 +193,11 @@ namespace itexam_v2.Services.Exams
                             () => ExamFolderAsync(context, student), $"[Thi #{attemptId}]_{student.FullName}_Cau{questionId}.png", content);
                         artifact.DrawingFileId = createdFileId;
                     }
-                    catch (Exception)
+                    catch (Exception ex)
                     {
                         return model_Result<ExamPracticeWorkspaceViewModel>.Fail(
-                            "Chưa lưu được sơ đồ lên Google Drive. Hãy bấm lưu lại để thử lần nữa.");
+                            DriveBusyException.IsBusy(ex) ? DriveBusyException.UserMessage :
+                                "Chưa lưu được sơ đồ lên Google Drive. Hãy bấm lưu lại để thử lần nữa.");
                     }
                     artifact.Content = null;
                 }

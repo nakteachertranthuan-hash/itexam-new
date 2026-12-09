@@ -1,8 +1,12 @@
 using System;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Threading.Tasks;
 using Google;
+using Google.Apis.Requests;
 
 namespace itexam_v2.Services.CloudStorage
 {
@@ -12,35 +16,107 @@ namespace itexam_v2.Services.CloudStorage
     internal static class DriveRetry
     {
         internal const int MaxAttempts = 4;
+        private static readonly TimeSpan WaitBudget = TimeSpan.FromSeconds(4);
         internal static Func<TimeSpan, Task> Delay = d => Task.Delay(d);
         private static readonly Random Jitter = new Random();
 
-        internal static async Task<T> RunAsync<T>(Func<Task<T>> action)
+        internal const string ObserveRetryAfterKey = "ItExam.Drive.ObserveRetryAfter";
+
+        internal static Task<T> RunAsync<T>(Func<Task<T>> action) =>
+            RunAsync(action, null, true, () => null);
+
+        internal static Task<T> RunUploadAsync<T>(string operation, Func<Task<T>> action) =>
+            RunAsync(action, operation, false, () => null);
+
+        internal static async Task<T> ExecuteAsync<T>(ClientServiceRequest<T> request, string operation, bool read = false)
         {
+            TimeSpan? retryAfter = null;
+            var previous = request.ModifyRequest;
+            request.ModifyRequest = message =>
+            {
+                previous?.Invoke(message);
+                message.Properties[ObserveRetryAfterKey] = (Action<RetryConditionHeaderValue>)(header =>
+                    retryAfter = RetryAfterDelay(header, DateTimeOffset.UtcNow));
+            };
+            try
+            {
+                return await RunAsync(() =>
+                {
+                    retryAfter = null;
+                    return request.ExecuteAsync();
+                }, operation, read, () => retryAfter);
+            }
+            finally { request.ModifyRequest = previous; }
+        }
+
+        internal static TimeSpan? RetryAfterDelay(RetryConditionHeaderValue header, DateTimeOffset now) =>
+            header?.Delta ?? (header?.Date - now);
+
+        private static async Task<T> RunAsync<T>(Func<Task<T>> action, string operation, bool read, Func<TimeSpan?> retryAfter)
+        {
+            TimeSpan waited = TimeSpan.Zero;
             for (int attempt = 1; ; attempt++)
             {
                 try
                 {
                     return await action();
                 }
-                catch (Exception ex) when (attempt < MaxAttempts && IsTransient(ex))
+                catch (GoogleApiException ex) when (QuotaReason(ex) != null || (read && IsServerError(ex)))
                 {
-                    LoadMetrics.Current?.DriveErrorReason((GoogleApiException)ex);
+                    string quotaReason = QuotaReason(ex);
                     int jitter;
                     lock (Jitter) jitter = Jitter.Next(250);
-                    await Delay(TimeSpan.FromMilliseconds(500 * (1 << (attempt - 1)) + jitter));
+                    var delay = TimeSpan.FromMilliseconds(500 * (1 << (attempt - 1)) + jitter);
+                    var requested = retryAfter();
+                    if (requested.HasValue && requested.Value > delay) delay = requested.Value;
+                    bool retry = attempt < MaxAttempts && delay <= WaitBudget - waited;
+                    if (operation != null)
+                    {
+                        Trace.TraceWarning("Drive retry: operation={0}; reason={1}; attempt={2}; waitMs={3}; exhausted={4}",
+                            operation, quotaReason ?? "serverError", attempt, retry ? delay.TotalMilliseconds : 0, !retry);
+                    }
+                    if (!retry)
+                    {
+                        if (operation != null && quotaReason != null)
+                        {
+                            LoadMetrics.Current?.DriveErrorReason(ex);
+                            throw new DriveBusyException(ex);
+                        }
+                        throw;
+                    }
+                    LoadMetrics.Current?.DriveErrorReason(ex);
+                    waited += delay;
+                    await Delay(delay);
                 }
             }
         }
 
         internal static bool IsTransient(Exception ex)
         {
-            var google = ex as GoogleApiException;
-            if (google == null) return false;
-            int status = (int)google.HttpStatusCode;
-            if (status == 429 || status >= 500) return true;
-            if (google.HttpStatusCode != HttpStatusCode.Forbidden || google.Error?.Errors == null) return false;
-            return google.Error.Errors.Any(e => e.Reason == "rateLimitExceeded" || e.Reason == "userRateLimitExceeded");
+            return ex is GoogleApiException google && (QuotaReason(google) != null || IsServerError(google));
         }
+
+        internal static bool IsQuotaError(GoogleApiException ex) => QuotaReason(ex) != null;
+
+        private static bool IsServerError(GoogleApiException ex) =>
+            (int)ex.HttpStatusCode >= 500 && (int)ex.HttpStatusCode < 600;
+
+        private static string QuotaReason(GoogleApiException ex) =>
+            (int)ex.HttpStatusCode == 429 ? "429" :
+            ex.HttpStatusCode == HttpStatusCode.Forbidden
+                ? ex.Error?.Errors?.FirstOrDefault(e => e?.Reason == "rateLimitExceeded" || e?.Reason == "userRateLimitExceeded")?.Reason
+                : null;
+    }
+
+    internal sealed class DriveBusyException : IOException
+    {
+        internal const string UserMessage = "Hệ thống Google đang bận, vui lòng thử lại sau ít giây";
+
+        internal DriveBusyException(Exception inner = null) : base(UserMessage, inner) { }
+
+        internal static bool IsBusy(Exception exception) =>
+            exception is DriveBusyException ||
+            (exception is GoogleApiException google && DriveRetry.IsQuotaError(google)) ||
+            (exception?.InnerException != null && IsBusy(exception.InnerException));
     }
 }

@@ -218,6 +218,10 @@ namespace itexam_v2.Controllers
                 var result = await _practiceService.ExportPracticePdfAsync(id, currentUser);
                 return result.IsSuccess ? (ActionResult)File(result.Data, "application/pdf") : HttpNotFound();
             }
+            catch (Exception ex) when (DriveBusyException.IsBusy(ex))
+            {
+                return GoogleBusyResponse();
+            }
             catch (IOException)
             {
                 return new HttpStatusCodeResult(502, "Unable to preview this practice file.");
@@ -311,6 +315,10 @@ namespace itexam_v2.Controllers
                         "sandbox; frame-ancestors 'self'; " + PracticeOriginalPreview.ContentPolicy);
                     return Content(html, "text/html", Encoding.UTF8);
                 }
+            }
+            catch (Exception ex) when (DriveBusyException.IsBusy(ex))
+            {
+                return GoogleBusyResponse();
             }
             catch (Exception ex) when (ex is IOException || ex is InvalidDataException ||
                 ex is ArgumentException || ex is InvalidOperationException || ex is Google.GoogleApiException ||
@@ -432,6 +440,10 @@ namespace itexam_v2.Controllers
                 var pdf = await _practiceService.OpenInstructionPdfAsync(id, _sessionHelper.GetCurrentSession());
                 return pdf == null ? (ActionResult)HttpNotFound() : File(pdf, PracticeInstructionUpload.PdfMimeType);
             }
+            catch (Exception ex) when (DriveBusyException.IsBusy(ex))
+            {
+                return GoogleBusyResponse();
+            }
             catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == System.Net.HttpStatusCode.NotFound)
             {
                 return HttpNotFound();
@@ -441,6 +453,13 @@ namespace itexam_v2.Controllers
                 Trace.TraceWarning("Không mở được tệp đề thực hành ({0}).", ex.GetType().Name);
                 return new HttpStatusCodeResult(502);
             }
+        }
+
+        private ActionResult GoogleBusyResponse()
+        {
+            Response.StatusCode = 503;
+            Response.TrySkipIisCustomErrors = true;
+            return Content(DriveBusyException.UserMessage, "text/plain", Encoding.UTF8);
         }
 
         [HttpPost]
