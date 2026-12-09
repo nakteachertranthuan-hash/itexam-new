@@ -31,12 +31,13 @@ namespace itexam_v2.Services.CloudStorage
         internal static Task<T> RunUploadAsync<T>(string operation, Func<Task<T>> action) =>
             RunAsync(action, operation, false, () => null);
 
-        internal static async Task<MemoryStream> DownloadAsync(string operation, MediaDownloader downloader,
+        internal static async Task<MemoryStream> DownloadAsync(string operation, IMediaDownloader downloader,
             Func<Stream, CancellationToken, Task<IDownloadProgress>> download, string error, CancellationToken cancellationToken)
         {
             TimeSpan? retryAfter = null;
-            var previous = downloader.ModifyRequest;
-            downloader.ModifyRequest = ObserveRetryAfter(previous, header => retryAfter = header);
+            var media = downloader as MediaDownloader;
+            var previous = media?.ModifyRequest;
+            if (media != null) media.ModifyRequest = ObserveRetryAfter(previous, header => retryAfter = header);
             try
             {
                 return await RunAsync(async () =>
@@ -63,7 +64,7 @@ namespace itexam_v2.Services.CloudStorage
                     }
                 }, operation, true, () => retryAfter, cancellationToken);
             }
-            finally { downloader.ModifyRequest = previous; }
+            finally { if (media != null) media.ModifyRequest = previous; }
         }
 
         private static Action<HttpRequestMessage> ObserveRetryAfter(Action<HttpRequestMessage> previous,
