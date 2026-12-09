@@ -387,6 +387,10 @@
     <Compile Include="Migrations\202612071746000_AddUploadedStarterTemplates.Designer.cs">
       <DependentUpon>202612071746000_AddUploadedStarterTemplates.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202612090010000_EnforceUniqueActiveExamAttempt.cs" />
+    <Compile Include="Migrations\202612090010000_EnforceUniqueActiveExamAttempt.Designer.cs">
+      <DependentUpon>202612090010000_EnforceUniqueActiveExamAttempt.cs</DependentUpon>
+    </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -823,6 +827,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612071746000_AddUploadedStarterTemplates.resx">
       <DependentUpon>202612071746000_AddUploadedStarterTemplates.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612090010000_EnforceUniqueActiveExamAttempt.resx">
+      <DependentUpon>202612090010000_EnforceUniqueActiveExamAttempt.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
