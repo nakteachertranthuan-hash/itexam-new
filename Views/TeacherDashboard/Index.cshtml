@@ -1754,6 +1754,19 @@
                 });
             });
         });
+        const $wrappingFilters = $('#exam-filter-class, #exam-filter-exam, #practice-filter-class, #practice-filter-topic');
+        $wrappingFilters.wrap('<div class="wrapping-filter-select"></div>')
+            .after('<span class="wrapping-filter-value" aria-hidden="true"></span>');
+
+        function syncWrappingFilters() {
+            $wrappingFilters.each(function () {
+                const $select = $(this);
+                $select.next('.wrapping-filter-value').text($select.find(':selected').text().trim());
+            });
+        }
+        $wrappingFilters.on('change', syncWrappingFilters);
+        $(window).on('pageshow', syncWrappingFilters);
+        syncWrappingFilters();
     })(jQuery);
     </script>
     @if (!Model.IsGoogleLinked && !string.IsNullOrWhiteSpace(googleClientId))

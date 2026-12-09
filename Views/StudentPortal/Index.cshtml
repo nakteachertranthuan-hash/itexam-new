@@ -153,10 +153,10 @@
                                             <tr>
                                                 <td class="fw-semibold">@attempt.ExamTitle</td>
                                                 <td>@(attempt.SubmitTime?.ToString("HH:mm dd/MM/yyyy") ?? "—")</td>
-                                                <td class="text-center">@attempt.TotalScore.ToString("0.##")</td>
+                                                <td class="text-center text-nowrap">@attempt.TotalScore.ToString("0.##")</td>
                                                 <td class="text-end">
                                                     <a href="@Url.Action("Result", "Exam", new { id = attempt.AttemptId, returnUrl = Request.RawUrl })"
-                                                       class="btn btn-sm btn-outline-primary">Xem kết quả</a>
+                                                       class="btn btn-sm btn-outline-primary text-nowrap">Xem kết quả</a>
                                                 </td>
                                             </tr>
                                         }

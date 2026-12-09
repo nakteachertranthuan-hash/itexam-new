@@ -115,8 +115,8 @@ namespace itexam_v2.Services.Dashboard
                 .CountAsync(p => p.StudentId == studentId && p.Status != PracticeStatus.InProgress);
 
             // Thống kê Kiểm tra theo Khối & Trường
-            vm.TotalExamsInGrade = await AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), currentUser)
-                .CountAsync(e => e.Grade == grade && e.IsPublished);
+            var visibleExams = ExamWorkflowService.VisibleStudentExams(_db.Exams.AsNoTracking(), currentUser);
+            vm.TotalExamsInGrade = await visibleExams.CountAsync();
 
             var ownAttempts = _db.ExamAttempts.AsNoTracking().Where(a => a.StudentId == studentId);
             vm.HasUnresolvedOpenExam = await ownAttempts.AnyAsync(a =>
@@ -127,9 +127,7 @@ namespace itexam_v2.Services.Dashboard
             var submittedAttempts = ExamWorkflowService.StudentFinalizedAttempts(_db.ExamAttempts.AsNoTracking(), currentUser);
             var scopedSubmissions = submittedAttempts.Where(a => studentSchoolId.HasValue && a.Exam.SchoolId == studentSchoolId);
 
-            vm.CompletedExamsCount = await scopedSubmissions
-                .Select(a => a.ExamId)
-                .Distinct()
+            vm.CompletedExamsCount = await ExamWorkflowService.CompletedVisibleExamIds(ownAttempts, visibleExams, studentId)
                 .CountAsync();
 
             vm.AverageExamScore = await scopedSubmissions
