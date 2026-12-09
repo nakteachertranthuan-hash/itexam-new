@@ -391,6 +391,51 @@ namespace itexam_v2.Tests
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ThrottleHoldsSlotUntilResponseIsDisposedOrStreamReachesEof(bool consumeStream)
+        {
+            using (var slots = new SemaphoreSlim(1, 1))
+            using (var client = new HttpMessageInvoker(new DriveHttpClientFactory.ThrottledHandler(
+                new DelegateHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StreamContent(new MemoryStream(new byte[] { 42 }))
+                })), slots, TimeSpan.Zero)))
+            using (var first = new HttpRequestMessage(HttpMethod.Get, "https://example.invalid/one"))
+            using (var second = new HttpRequestMessage(HttpMethod.Get, "https://example.invalid/two"))
+            using (var response = await client.SendAsync(first, CancellationToken.None))
+            {
+                Assert.That(slots.CurrentCount, Is.Zero);
+                Assert.ThrowsAsync<DriveBusyException>(() => client.SendAsync(second, CancellationToken.None));
+                if (consumeStream)
+                {
+                    using (var content = await response.Content.ReadAsStreamAsync())
+                    {
+                        var bytes = new byte[1];
+                        Assert.That(await content.ReadAsync(bytes, 0, 1), Is.EqualTo(1));
+                        Assert.That(slots.CurrentCount, Is.Zero);
+                        Assert.That(await content.ReadAsync(bytes, 0, 1), Is.Zero);
+                        Assert.That(slots.CurrentCount, Is.EqualTo(1));
+                    }
+                }
+                response.Dispose();
+                Assert.That(slots.CurrentCount, Is.EqualTo(1));
+            }
+        }
+
+        [Test]
+        public void AbandonedResponseContentReleasesItsSlotAtDeadline()
+        {
+            using (var slots = new SemaphoreSlim(0, 1))
+            using (var content = new DriveHttpClientFactory.SlotContent(new StringContent("unused"),
+                slots, TimeSpan.FromMilliseconds(20)))
+            {
+                Assert.That(SpinWait.SpinUntil(() => slots.CurrentCount == 1, 3000), Is.True);
+                content.Dispose();
+                Assert.That(slots.CurrentCount, Is.EqualTo(1));
+            }
+        }
+
         private static FakeDriveHandler PrepareCopy()
         {
             var http = new FakeDriveHandler();
