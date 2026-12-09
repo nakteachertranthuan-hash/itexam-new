@@ -39,7 +39,7 @@ namespace itexam_v2.Services.CloudStorage
             new PracticeInstructionPdfCache(64 * 1024 * 1024, TimeSpan.FromMinutes(5));
         private readonly Func<DriveService> _getPracticeDrive;
         private readonly PracticeInstructionPdfCache _instructionCache;
-        private static readonly HttpClient _httpClient = new HttpClient();
+        private static readonly HttpClient _httpClient = new HttpClient(DriveHttpClientFactory.Throttle(new HttpClientHandler()));
 
         public CloudProviderType ProviderType => CloudProviderType.GoogleDrive;
 
@@ -106,15 +106,18 @@ namespace itexam_v2.Services.CloudStorage
             }
         }
 
-        private static DriveService CreateDriveService()
-        {
-            return new DriveService(new BaseClientService.Initializer
+        private static DriveService CreateDriveService() =>
+            new DriveService(DriveInitializer(_credential.Value, "itexam_v2_CloudWorkspace"));
+
+        internal static BaseClientService.Initializer DriveInitializer(Google.Apis.Http.IConfigurableHttpClientInitializer credential,
+            string applicationName) =>
+            new BaseClientService.Initializer
             {
-                HttpClientInitializer = _credential.Value,
-                HttpClientFactory = LoadMetrics.Enabled ? new LoadMetricsDriveFactory() : null,
-                ApplicationName = "itexam_v2_CloudWorkspace"
-            });
-        }
+                HttpClientInitializer = credential,
+                HttpClientFactory = new DriveHttpClientFactory(),
+                DefaultExponentialBackOffPolicy = Google.Apis.Http.ExponentialBackOffPolicy.None,
+                ApplicationName = applicationName
+            };
 
         private static DriveService CreatePracticeDriveService()
         {
@@ -124,12 +127,7 @@ namespace itexam_v2.Services.CloudStorage
                 throw new ConfigurationErrorsException("Chưa cấu hình tài khoản Google Workspace lưu trữ tệp thực hành riêng.");
             }
 
-            return new DriveService(new BaseClientService.Initializer
-            {
-                HttpClientInitializer = _credential.Value.CreateWithUser(owner),
-                HttpClientFactory = LoadMetrics.Enabled ? new LoadMetricsDriveFactory() : null,
-                ApplicationName = "itexam_v2_PrivatePractice"
-            });
+            return new DriveService(DriveInitializer(_credential.Value.CreateWithUser(owner), "itexam_v2_PrivatePractice"));
         }
 
         // =====================================================================
@@ -303,19 +301,10 @@ namespace itexam_v2.Services.CloudStorage
             string cloudFileId,
             CancellationToken cancellationToken = default(CancellationToken))
         {
-            var memoryStream = new MemoryStream();
             var req = _driveService.Value.Files.Get(cloudFileId);
             req.SupportsAllDrives = true;
-
-            var progress = await req.DownloadAsync(memoryStream, cancellationToken);
-            if (progress.Status != DownloadStatus.Completed)
-            {
-                memoryStream.Dispose();
-                throw new IOException("Lỗi khi tải luồng dữ liệu từ Google Drive.", progress.Exception);
-            }
-
-            memoryStream.Position = 0;
-            return memoryStream;
+            return await DriveRetry.DownloadAsync("files.download", req.MediaDownloader, req.DownloadAsync,
+                "Lỗi khi tải luồng dữ liệu từ Google Drive.", cancellationToken);
         }
 
         public Task<Stream> ExportNativeFileStreamAsync(
@@ -337,7 +326,7 @@ namespace itexam_v2.Services.CloudStorage
             var drive = _getPracticeDrive();
             var get = drive.Files.Get(cloudFileId);
             get.Fields = PracticeVerificationFields;
-            if (!IsPrivatePracticeFile(await get.ExecuteAsync()))
+            if (!IsPrivatePracticeFile(await DriveRetry.ExecuteAsync(get, "files.get", read: true)))
             {
                 throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp thực hành.");
             }
@@ -353,7 +342,8 @@ namespace itexam_v2.Services.CloudStorage
             var drive = _getPracticeDrive();
             var get = drive.Files.Get(cloudFileId);
             get.Fields = PracticeVerificationFields;
-            return await VerifyPracticeRevisionsAsync(drive, cloudFileId, await get.ExecuteAsync(), cutoffLocal);
+            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
+            return await VerifyPracticeRevisionsAsync(drive, cloudFileId, file, cutoffLocal);
         }
 
         private static async Task<PracticeFileVerification> VerifyPracticeRevisionsAsync(DriveService drive,
@@ -373,7 +363,7 @@ namespace itexam_v2.Services.CloudStorage
             {
                 do
                 {
-                    var page = await list.ExecuteAsync();
+                    var page = await DriveRetry.ExecuteAsync(list, "revisions.list", read: true);
                     foreach (var revision in page.Revisions ?? Array.Empty<Revision>())
                     {
                         var time = revision.ModifiedTimeDateTimeOffset;
@@ -415,18 +405,9 @@ namespace itexam_v2.Services.CloudStorage
         private static async Task<Stream> ExportFileAsync(DriveService drive, string cloudFileId,
             string exportMimeType, CancellationToken cancellationToken)
         {
-            var memoryStream = new MemoryStream();
             var req = drive.Files.Export(cloudFileId, exportMimeType);
-
-            var progress = await req.DownloadAsync(memoryStream, cancellationToken);
-            if (progress.Status != DownloadStatus.Completed)
-            {
-                memoryStream.Dispose();
-                throw new IOException("Lỗi khi kết xuất (Export) tài liệu Google Office.", progress.Exception);
-            }
-
-            memoryStream.Position = 0;
-            return memoryStream;
+            return await DriveRetry.DownloadAsync("files.export", req.MediaDownloader, req.DownloadAsync,
+                "Lỗi khi kết xuất (Export) tài liệu Google Office.", cancellationToken);
         }
 
         public async Task<string> ReadFileAsTextAsync(
@@ -475,13 +456,13 @@ namespace itexam_v2.Services.CloudStorage
                 var create = drive.Files.Create(fileMeta);
                 create.IgnoreDefaultVisibility = true;
                 create.Fields = fields;
-                file = await create.ExecuteAsync();
+                file = await DriveRetry.ExecuteAsync(create, "files.create");
             }
             else
             {
                 var getTemplate = drive.Files.Get(templateFileId);
                 getTemplate.Fields = fields;
-                var template = await getTemplate.ExecuteAsync();
+                var template = await DriveRetry.ExecuteAsync(getTemplate, "files.get", read: true);
                 if (template.MimeType != mimeType || !IsPrivatePracticeFile(template) ||
                     !IsOwnerOnly(await ListPracticePermissionsAsync(drive, template.Id)))
                 {
@@ -491,7 +472,7 @@ namespace itexam_v2.Services.CloudStorage
                 var copy = drive.Files.Copy(fileMeta, template.Id);
                 copy.IgnoreDefaultVisibility = true;
                 copy.Fields = fields;
-                file = await copy.ExecuteAsync();
+                file = await DriveRetry.ExecuteAsync(copy, "files.copy");
             }
 
             try
@@ -505,11 +486,15 @@ namespace itexam_v2.Services.CloudStorage
                 var permissionId = await OpenPracticeGrantsAsync(drive, file.Id, null, null, studentEmail);
                 return (MapToCloudMetadata(file), permissionId);
             }
-            catch
+            catch (Exception ex)
             {
                 if (!string.IsNullOrWhiteSpace(file.Id))
                 {
-                    await drive.Files.Delete(file.Id).ExecuteAsync();
+                    try { await DriveRetry.ExecuteAsync(drive.Files.Delete(file.Id), "files.delete"); }
+                    catch (Exception cleanup) when (DriveBusyException.IsBusy(ex))
+                    {
+                        System.Diagnostics.Trace.TraceWarning("Drive cleanup failed: operation=files.delete; exception={0}", cleanup.GetType().Name);
+                    }
                 }
                 throw;
             }
@@ -528,7 +513,7 @@ namespace itexam_v2.Services.CloudStorage
             var drive = _getPracticeDrive();
             var get = drive.Files.Get(cloudFileId);
             get.Fields = "id,ownedByMe,writersCanShare,driveId,contentRestrictions(readOnly)";
-            var file = await get.ExecuteAsync();
+            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
             if (!IsPrivatePracticeFile(file))
                 throw new InvalidOperationException("Không thể xác minh quyền sở hữu tệp thực hành.");
 
@@ -551,7 +536,7 @@ namespace itexam_v2.Services.CloudStorage
                     ContentRestrictions = new[] { new ContentRestriction { ReadOnly__ = false } }
                 }, cloudFileId);
                 clear.Fields = "id";
-                await clear.ExecuteAsync();
+                await DriveRetry.ExecuteAsync(clear, "files.update");
             }
 
             return await OpenPracticeGrantsAsync(drive, cloudFileId, student, link, studentEmail);
@@ -588,14 +573,15 @@ namespace itexam_v2.Services.CloudStorage
                     }, fileId);
                     namedGrant.SendNotificationEmail = false;
                     namedGrant.Fields = "id";
-                    student = await namedGrant.ExecuteAsync();
+                    student = await DriveRetry.ExecuteAsync(namedGrant, "permissions.create");
                     createdStudentId = student?.Id;
                     if (string.IsNullOrWhiteSpace(createdStudentId))
                         throw new InvalidOperationException("Không lưu được quyền chỉnh sửa tệp thực hành.");
                 }
                 else if (student != null && student.Role != "writer")
                 {
-                    await drive.Permissions.Update(new Permission { Role = "writer" }, fileId, student.Id).ExecuteAsync();
+                    await DriveRetry.ExecuteAsync(drive.Permissions.Update(new Permission { Role = "writer" }, fileId, student.Id),
+                        "permissions.update");
                 }
 
                 string marker = StudentPractice.LinkPermissionPrefix + student?.Id;
@@ -604,19 +590,25 @@ namespace itexam_v2.Services.CloudStorage
 
                 if (link == null)
                 {
-                    await drive.Permissions.Create(new Permission
+                    await DriveRetry.ExecuteAsync(drive.Permissions.Create(new Permission
                     {
                         Type = "anyone",
                         Role = "writer",
                         AllowFileDiscovery = false
-                    }, fileId).ExecuteAsync();
+                    }, fileId), "permissions.create");
                 }
                 return marker;
             }
-            catch
+            catch (Exception ex)
             {
                 if (!string.IsNullOrEmpty(createdStudentId))
-                    await DeletePracticePermissionAsync(drive, fileId, createdStudentId);
+                {
+                    try { await DeletePracticePermissionAsync(drive, fileId, createdStudentId); }
+                    catch (Exception cleanup) when (DriveBusyException.IsBusy(ex))
+                    {
+                        System.Diagnostics.Trace.TraceWarning("Drive cleanup failed: operation=permissions.delete; exception={0}", cleanup.GetType().Name);
+                    }
+                }
                 throw;
             }
         }
@@ -643,7 +635,7 @@ namespace itexam_v2.Services.CloudStorage
             });
             create.IgnoreDefaultVisibility = true;
             create.Fields = "id,ownedByMe,writersCanShare,driveId";
-            var folder = await DriveRetry.RunAsync(() => create.ExecuteAsync());
+            var folder = await DriveRetry.ExecuteAsync(create, "files.createFolder");
             if (!IsPrivatePracticeFile(folder))
             {
                 await drive.Files.Delete(folder.Id).ExecuteAsync();
@@ -662,7 +654,7 @@ namespace itexam_v2.Services.CloudStorage
             if (!string.IsNullOrWhiteSpace(existingFileId))
             {
                 await EnsurePrivateItemAsync(drive, existingFileId);
-                await DriveRetry.RunAsync(async () =>
+                await DriveRetry.RunUploadAsync("files.updateImage", async () =>
                 {
                     using (var stream = new MemoryStream(content, false))
                     {
@@ -677,7 +669,7 @@ namespace itexam_v2.Services.CloudStorage
                 return existingFileId;
             }
 
-            var created = await DriveRetry.RunAsync(async () =>
+            var created = await DriveRetry.RunUploadAsync("files.createImage", async () =>
             {
                 using (var stream = new MemoryStream(content, false))
                 {
@@ -709,16 +701,10 @@ namespace itexam_v2.Services.CloudStorage
         {
             var drive = _getPracticeDrive();
             await EnsurePrivateItemAsync(drive, fileId);
-            return await DriveRetry.RunAsync(async () =>
-            {
-                using (var buffer = new MemoryStream())
-                {
-                    var progress = await drive.Files.Get(fileId).DownloadAsync(buffer);
-                    if (progress.Status != DownloadStatus.Completed)
-                        throw progress.Exception ?? new IOException("Không tải được ảnh sơ đồ từ Google Drive.");
-                    return buffer.ToArray();
-                }
-            });
+            var req = drive.Files.Get(fileId);
+            using (var buffer = await DriveRetry.DownloadAsync("files.downloadImage", req.MediaDownloader, req.DownloadAsync,
+                "Không tải được ảnh sơ đồ từ Google Drive.", CancellationToken.None))
+                return buffer.ToArray();
         }
 
         public async Task<string> SaveInstructionPdfAsync(string folderId, string pdfName, byte[] bytes, string sourceMimeType, string conversionMimeType)
@@ -802,23 +788,20 @@ namespace itexam_v2.Services.CloudStorage
         {
             var drive = _getPracticeDrive();
             await EnsurePrivateItemAsync(drive, fileId);
-            return await _instructionCache.OpenAsync(fileId, () => DriveRetry.RunAsync(async () =>
+            return await _instructionCache.OpenAsync(fileId, async () =>
             {
-                using (var buffer = new MemoryStream())
-                {
-                    var progress = await drive.Files.Get(fileId).DownloadAsync(buffer);
-                    if (progress.Status != DownloadStatus.Completed)
-                        throw new IOException("Không tải được tệp đề thực hành từ Google Drive.", progress.Exception);
+                var req = drive.Files.Get(fileId);
+                using (var buffer = await DriveRetry.DownloadAsync("files.downloadInstructions", req.MediaDownloader, req.DownloadAsync,
+                    "Không tải được tệp đề thực hành từ Google Drive.", CancellationToken.None))
                     return buffer.ToArray();
-                }
-            }));
+            });
         }
 
         public async Task DeletePrivateItemAsync(string fileId)
         {
             var drive = _getPracticeDrive();
             await EnsurePrivateItemAsync(drive, fileId);
-            await DriveRetry.RunAsync(() => drive.Files.Delete(fileId).ExecuteAsync());
+            await DriveRetry.ExecuteAsync(drive.Files.Delete(fileId), "files.delete");
         }
 
         public async Task<string> GetPrivateItemParentAsync(string fileId)
@@ -827,7 +810,7 @@ namespace itexam_v2.Services.CloudStorage
             await EnsurePrivateItemAsync(drive, fileId);
             var get = drive.Files.Get(fileId);
             get.Fields = "parents";
-            var file = await DriveRetry.RunAsync(() => get.ExecuteAsync());
+            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
             return file.Parents?.FirstOrDefault();
         }
 
@@ -840,7 +823,7 @@ namespace itexam_v2.Services.CloudStorage
 
             var get = drive.Files.Get(fileId);
             get.Fields = "id,ownedByMe,writersCanShare,driveId";
-            var file = await DriveRetry.RunAsync(() => get.ExecuteAsync());
+            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
             if (!IsPrivatePracticeFile(file) || !IsOwnerOnly(await ListPracticePermissionsAsync(drive, fileId)))
             {
                 throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp lưu trữ.");
@@ -864,7 +847,7 @@ namespace itexam_v2.Services.CloudStorage
             var permissions = new List<Permission>();
             do
             {
-                var page = await list.ExecuteAsync();
+                var page = await DriveRetry.ExecuteAsync(list, "permissions.list", read: true);
                 if (page.Permissions != null) permissions.AddRange(page.Permissions);
                 list.PageToken = page.NextPageToken;
             } while (!string.IsNullOrEmpty(list.PageToken));
@@ -893,7 +876,7 @@ namespace itexam_v2.Services.CloudStorage
             var drive = _getPracticeDrive();
             var get = drive.Files.Get(cloudFileId);
             get.Fields = "id,ownedByMe,writersCanShare,driveId,contentRestrictions(readOnly)";
-            var file = await get.ExecuteAsync();
+            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
             if (!IsPrivatePracticeFile(file))
             {
                 throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp thực hành.");
@@ -932,11 +915,11 @@ namespace itexam_v2.Services.CloudStorage
                     ContentRestrictions = new[] { new ContentRestriction { ReadOnly__ = false } }
                 }, cloudFileId);
                 clear.Fields = "id";
-                await clear.ExecuteAsync();
+                await DriveRetry.ExecuteAsync(clear, "files.update");
             }
 
-            await drive.Permissions.Update(new Permission { Role = editable ? "writer" : "reader" },
-                cloudFileId, id).ExecuteAsync();
+            await DriveRetry.ExecuteAsync(drive.Permissions.Update(new Permission { Role = editable ? "writer" : "reader" },
+                cloudFileId, id), "permissions.update");
         }
 
         private async Task RemovePracticeLinkGrantsAsync(string fileId, string permissionId)
@@ -944,7 +927,7 @@ namespace itexam_v2.Services.CloudStorage
             var drive = _getPracticeDrive();
             var get = drive.Files.Get(fileId);
             get.Fields = "id,ownedByMe,writersCanShare,driveId";
-            if (!IsPrivatePracticeFile(await get.ExecuteAsync()))
+            if (!IsPrivatePracticeFile(await DriveRetry.ExecuteAsync(get, "files.get", read: true)))
                 throw new InvalidOperationException("Không thể xác minh quyền sở hữu tệp thực hành.");
 
             var permissions = await ListPracticePermissionsAsync(drive, fileId);
@@ -982,7 +965,7 @@ namespace itexam_v2.Services.CloudStorage
             var drive = _getPracticeDrive();
             var get = drive.Files.Get(cloudFileId);
             get.Fields = PracticeVerificationFields;
-            var file = await get.ExecuteAsync();
+            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
             if (!IsPrivatePracticeFile(file))
             {
                 throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp thực hành.");
@@ -1023,7 +1006,7 @@ namespace itexam_v2.Services.CloudStorage
                         ExpirationTimeDateTimeOffset = expirationOffset
                     }, cloudFileId, existingTeacherGrant.Id);
                     update.Fields = "id";
-                    await update.ExecuteAsync();
+                    await DriveRetry.ExecuteAsync(update, "permissions.update");
                 }
 
                 return existingTeacherGrant.Id;
@@ -1038,7 +1021,7 @@ namespace itexam_v2.Services.CloudStorage
             }, cloudFileId);
             create.SendNotificationEmail = false;
             create.Fields = "id";
-            var created = await create.ExecuteAsync();
+            var created = await DriveRetry.ExecuteAsync(create, "permissions.create");
             if (created == null || string.IsNullOrWhiteSpace(created.Id))
             {
                 throw new InvalidOperationException("Không thể cấp quyền chỉ xem tệp Google Drive cho giáo viên.");
@@ -1089,7 +1072,7 @@ namespace itexam_v2.Services.CloudStorage
         {
             try
             {
-                await drive.Permissions.Delete(cloudFileId, drivePermissionId).ExecuteAsync();
+                await DriveRetry.ExecuteAsync(drive.Permissions.Delete(cloudFileId, drivePermissionId), "permissions.delete");
             }
             catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == HttpStatusCode.NotFound)
             {

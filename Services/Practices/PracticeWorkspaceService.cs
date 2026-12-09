@@ -217,6 +217,7 @@ namespace itexam_v2.Services.Practices
             }
             catch (Exception ex)
             {
+                if (DriveBusyException.IsBusy(ex)) return model_Result<StudentPractice>.Fail(DriveBusyException.UserMessage);
                 return model_Result<StudentPractice>.Fail($"Lỗi khởi tạo bài thực hành trên đám mây: {ex.Message}");
             }
             finally
@@ -403,9 +404,10 @@ namespace itexam_v2.Services.Practices
                         await _db.SaveChangesAsync();
                         transaction.Commit();
                     }
-                    catch (Exception)
+                    catch (Exception ex)
                     {
                         await PracticeDrawingFiles.DeleteQuietlyAsync(_cloudProvider, createdFileId);
+                        if (DriveBusyException.IsBusy(ex)) return model_Result<bool>.Fail(DriveBusyException.UserMessage);
                         return model_Result<bool>.Fail("Chưa lưu được sơ đồ lên Google Drive. Hãy bấm \"Lưu sơ đồ\" để thử lại.");
                     }
                     await PracticeDrawingFiles.DeleteQuietlyAsync(_cloudProvider, previousFileId);
@@ -615,6 +617,7 @@ namespace itexam_v2.Services.Practices
             }
             catch (Exception ex)
             {
+                if (DriveBusyException.IsBusy(ex)) return model_Result<bool>.Fail(DriveBusyException.UserMessage);
                 return model_Result<bool>.Fail($"Lỗi khi thu hồi quyền chỉnh sửa bài thực hành: {ex.Message}");
             }
         }
@@ -1094,7 +1097,7 @@ namespace itexam_v2.Services.Practices
         internal static model_Result<int> TemplateStorageFailure(Exception ex)
         {
             Trace.TraceWarning("Không lưu được tệp mẫu trên Google Drive ({0}).", ex.GetType().Name);
-            return model_Result<int>.Fail(PracticeTemplateFiles.StorageFailure);
+            return model_Result<int>.Fail(DriveBusyException.IsBusy(ex) ? DriveBusyException.UserMessage : PracticeTemplateFiles.StorageFailure);
         }
 
         internal static bool IsInstructionStorageError(Exception ex) => ex is IOException || ex is InvalidOperationException ||
@@ -1102,6 +1105,7 @@ namespace itexam_v2.Services.Practices
 
         private static model_Result<int> InstructionStorageFailure(Exception ex)
         {
+            if (DriveBusyException.IsBusy(ex)) return model_Result<int>.Fail(DriveBusyException.UserMessage);
             Trace.TraceWarning("Không lưu được tệp đề thực hành trên Google Drive ({0}).", ex.GetType().Name);
             return model_Result<int>.Fail(ex is PracticeInstructionExportTooLargeException ? ex.Message :
                 "Không thể lưu hoặc chuyển tệp đề thực hành sang PDF. Vui lòng thử lại hoặc tải lên bản PDF.");

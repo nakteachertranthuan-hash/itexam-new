@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -19,6 +20,7 @@ using itexam_v2.Common.Models;
 using itexam_v2.Controllers;
 using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Entities;
+using itexam_v2.Services;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Exams;
@@ -296,6 +298,170 @@ namespace itexam_v2.Tests
             }
         }
 
+        [TestCase(429, null, false)]
+        [TestCase(429, null, true)]
+        [TestCase(403, "rateLimitExceeded", false)]
+        [TestCase(403, "userRateLimitExceeded", false)]
+        [NonParallelizable]
+        public async Task CopyRetriesOnlyQuotaAndHonorsRetryAfter(int status, string reason, bool dateHeader)
+        {
+            var http = PrepareCopy();
+            var retryAfter = status == 429
+                ? (dateHeader ? new RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddSeconds(3)) :
+                    new RetryConditionHeaderValue(TimeSpan.FromSeconds(2)))
+                : null;
+            http.Expect("POST", "/files/template/copy", DriveError(status, reason),
+                status: (HttpStatusCode)status, retryAfter: retryAfter);
+            http.Expect("POST", "/files/template/copy", PrivateFile("workspace"));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner));
+            ExpectLinkWriterGrant(http);
+
+            var original = DriveRetry.Delay;
+            var delays = new List<TimeSpan>();
+            using (var slots = new SemaphoreSlim(1, 1))
+            using (var drive = NewThrottledDrive(http, slots))
+            {
+                DriveRetry.Delay = delay =>
+                {
+                    Assert.That(slots.CurrentCount, Is.EqualTo(1), "No slot should be held during backoff.");
+                    delays.Add(delay);
+                    return Task.CompletedTask;
+                };
+                try
+                {
+                    var result = await new GoogleDriveStorageProvider(() => drive)
+                        .CreatePracticeFileAsync("template", "Practice", CloudNativeDocType.Document, null);
+                    Assert.That(result.File.CloudFileId, Is.EqualTo("workspace"));
+                    Assert.That(delays.Count, Is.EqualTo(1));
+                    if (status == 429) Assert.That(delays[0].TotalMilliseconds, Is.InRange(dateHeader ? 1500 : 2000, dateHeader ? 3000 : 2000));
+                    else Assert.That(delays[0].TotalMilliseconds, Is.InRange(500, 749));
+                    http.AssertDone();
+                }
+                finally { DriveRetry.Delay = original; }
+            }
+        }
+
+        [TestCase(403, "insufficientFilePermissions")]
+        [TestCase(503, "backendError")]
+        [TestCase(429, null)]
+        public void CopyIsNotReplayedOnPermanentOrAmbiguousErrorsOrBeyondBudget(int status, string reason)
+        {
+            var http = PrepareCopy();
+            http.Expect("POST", "/files/template/copy", DriveError(status, reason), status: (HttpStatusCode)status,
+                retryAfter: status == 429 ? new RetryConditionHeaderValue(TimeSpan.FromMinutes(1)) : null);
+            using (var slots = new SemaphoreSlim(1, 1))
+            using (var drive = NewThrottledDrive(http, slots))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                AsyncTestDelegate copy = async () => await provider.CreatePracticeFileAsync("template", "Practice",
+                    CloudNativeDocType.Document, null);
+                if (status == 429)
+                    Assert.That(Assert.ThrowsAsync<DriveBusyException>(copy).Message, Is.EqualTo(DriveBusyException.UserMessage));
+                else
+                    Assert.That((int)Assert.ThrowsAsync<Google.GoogleApiException>(copy).HttpStatusCode, Is.EqualTo(status));
+                Assert.That(slots.CurrentCount, Is.EqualTo(1));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public async Task ThrottleReleasesSlotsOnTransportFailureAndCancellationButNotOnFailedAcquisition()
+        {
+            using (var slots = new SemaphoreSlim(1, 1))
+            using (var cts = new CancellationTokenSource())
+            using (var client = new HttpMessageInvoker(new DriveHttpClientFactory.ThrottledHandler(
+                new DelegateHandler(async token =>
+                {
+                    if (!token.CanBeCanceled) throw new HttpRequestException("Transport failed.");
+                    cts.Cancel();
+                    await Task.Delay(Timeout.Infinite, token);
+                    throw new InvalidOperationException();
+                }), slots, TimeSpan.Zero)))
+            using (var message = new HttpRequestMessage(HttpMethod.Get, "https://example.invalid"))
+            {
+                Assert.ThrowsAsync<HttpRequestException>(() => client.SendAsync(message, CancellationToken.None));
+                Assert.That(slots.CurrentCount, Is.EqualTo(1));
+                Assert.CatchAsync<OperationCanceledException>(() => client.SendAsync(message, cts.Token));
+                Assert.That(slots.CurrentCount, Is.EqualTo(1));
+                await slots.WaitAsync();
+                Assert.ThrowsAsync<DriveBusyException>(() => client.SendAsync(message, CancellationToken.None));
+                Assert.CatchAsync<OperationCanceledException>(() => client.SendAsync(message, cts.Token));
+                Assert.That(slots.CurrentCount, Is.Zero);
+                slots.Release();
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ThrottleHoldsSlotUntilResponseIsDisposedOrStreamReachesEof(bool consumeStream)
+        {
+            using (var slots = new SemaphoreSlim(1, 1))
+            using (var client = new HttpMessageInvoker(new DriveHttpClientFactory.ThrottledHandler(
+                new DelegateHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StreamContent(new MemoryStream(new byte[] { 42 }))
+                })), slots, TimeSpan.Zero)))
+            using (var first = new HttpRequestMessage(HttpMethod.Get, "https://example.invalid/one"))
+            using (var second = new HttpRequestMessage(HttpMethod.Get, "https://example.invalid/two"))
+            using (var response = await client.SendAsync(first, CancellationToken.None))
+            {
+                Assert.That(slots.CurrentCount, Is.Zero);
+                Assert.ThrowsAsync<DriveBusyException>(() => client.SendAsync(second, CancellationToken.None));
+                if (consumeStream)
+                {
+                    using (var content = await response.Content.ReadAsStreamAsync())
+                    {
+                        var bytes = new byte[1];
+                        Assert.That(await content.ReadAsync(bytes, 0, 1), Is.EqualTo(1));
+                        Assert.That(slots.CurrentCount, Is.Zero);
+                        Assert.That(await content.ReadAsync(bytes, 0, 1), Is.Zero);
+                        Assert.That(slots.CurrentCount, Is.EqualTo(1));
+                    }
+                }
+                response.Dispose();
+                Assert.That(slots.CurrentCount, Is.EqualTo(1));
+            }
+        }
+
+        [Test]
+        public void AbandonedResponseContentReleasesItsSlotAtDeadline()
+        {
+            using (var slots = new SemaphoreSlim(0, 1))
+            using (var content = new DriveHttpClientFactory.SlotContent(new StringContent("unused"),
+                slots, TimeSpan.FromMilliseconds(20)))
+            {
+                Assert.That(SpinWait.SpinUntil(() => slots.CurrentCount == 1, 3000), Is.True);
+                content.Dispose();
+                Assert.That(slots.CurrentCount, Is.EqualTo(1));
+            }
+        }
+
+        private static FakeDriveHandler PrepareCopy()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/template", PrivateFile("template"));
+            http.Expect("GET", "/files/template/permissions", Permissions(Owner));
+            return http;
+        }
+
+        private static string DriveError(int status, string reason) =>
+            @"{""error"":{""code"":" + status + @",""message"":""Drive error"",""errors"":[{""reason"":""" + reason + @"""}]}}";
+
+        private static DriveService NewThrottledDrive(FakeDriveHandler http, SemaphoreSlim slots)
+        {
+            var initializer = GoogleDriveStorageProvider.DriveInitializer(null, "Drive retry tests");
+            initializer.HttpClientFactory = new FakeFactory(new DriveHttpClientFactory.ThrottledHandler(http, slots, TimeSpan.Zero));
+            return new DriveService(initializer);
+        }
+
+        private sealed class DelegateHandler : HttpMessageHandler
+        {
+            private readonly Func<CancellationToken, Task<HttpResponseMessage>> _send;
+            internal DelegateHandler(Func<CancellationToken, Task<HttpResponseMessage>> send) { _send = send; }
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+                _send(cancellationToken);
+        }
+
         private static void ExpectLinkWriterGrant(FakeDriveHandler http)
         {
             http.Expect("POST", "/files/workspace/permissions", LinkWriter, verifyBody: body =>
@@ -496,6 +662,43 @@ namespace itexam_v2.Tests
             Assert.That(summary.HasPdfSnapshot, Is.True);
             Assert.That(summary.BlocksGrading, Is.False);
             Assert.That(ExamPracticeRules.ValidatePracticeGrade(PracticeAnswer(), summary, 2m), Is.Null);
+        }
+
+        [Test]
+        public async Task ExamPdfArchiveRetriesOne503WithSdkBackoffDisabled()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace/export", DriveError(503, "backendError"),
+                status: HttpStatusCode.ServiceUnavailable, retryAfter: new RetryConditionHeaderValue(TimeSpan.FromSeconds(1)));
+            http.Expect("GET", "/files/workspace/export", "%PDF-exam", query: "mimeType=application%2Fpdf");
+            var artifact = ExamArtifact();
+            using (var slots = new SemaphoreSlim(1, 1))
+            using (var drive = NewThrottledDrive(http, slots))
+                await ExamPracticeService.CapturePdfArchiveAsync(new GoogleDriveStorageProvider(() => drive), artifact);
+
+            http.AssertDone();
+            Assert.That(artifact.ContentType, Is.EqualTo("application/pdf"));
+            Assert.That(Encoding.ASCII.GetString(artifact.Content), Is.EqualTo("%PDF-exam"));
+        }
+
+        [Test]
+        public void ExamPdfExportKeepsIoExceptionContractAfterExhausting503Retries()
+        {
+            var http = new FakeDriveHandler();
+            for (int i = 0; i < DriveRetry.MaxAttempts; i++)
+                http.Expect("GET", "/files/workspace/export", DriveError(503, "backendError"),
+                    status: HttpStatusCode.ServiceUnavailable);
+            using (var slots = new SemaphoreSlim(1, 1))
+            using (var drive = NewThrottledDrive(http, slots))
+            {
+                var error = Assert.ThrowsAsync<IOException>(() => new GoogleDriveStorageProvider(() => drive)
+                    .ExportPracticePdfAsync("workspace", usesPrivateStorage: true));
+                Assert.That(error.InnerException, Is.TypeOf<Google.GoogleApiException>());
+                Assert.That(((Google.GoogleApiException)error.InnerException).HttpStatusCode,
+                    Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+                Assert.That(slots.CurrentCount, Is.EqualTo(1));
+                http.AssertDone();
+            }
         }
 
         [Test]
@@ -1495,7 +1698,7 @@ namespace itexam_v2.Tests
                 new Queue<Func<HttpRequestMessage, Task<HttpResponseMessage>>>();
 
             internal void Expect(string method, string path, string response, string query = null, Action<string> verifyBody = null,
-                HttpStatusCode status = HttpStatusCode.OK, string location = null)
+                HttpStatusCode status = HttpStatusCode.OK, string location = null, RetryConditionHeaderValue retryAfter = null)
             {
                 _requests.Enqueue(async request =>
                 {
@@ -1521,6 +1724,7 @@ namespace itexam_v2.Tests
                         ? new HttpResponseMessage(HttpStatusCode.NoContent) { Content = new StringContent("") }
                         : new HttpResponseMessage(status) { Content = new StringContent(response) };
                     if (location != null) result.Headers.Location = new Uri(location);
+                    if (retryAfter != null) result.Headers.RetryAfter = retryAfter;
                     return result;
                 });
             }
