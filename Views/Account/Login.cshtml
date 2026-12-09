@@ -3,7 +3,7 @@
 @using itexam_v2.Models.Auth
 @using itexam_v2.Models.Entities
 @{
-    ViewBag.Title = "Đăng nhập & Đăng ký - ITExam";
+    ViewBag.Title = "Đăng nhập và đăng ký";
     var schools = ViewBag.Schools as List<School> ?? new List<School>();
     var regData = ViewBag.RegisterData as RegisterViewModel ?? new RegisterViewModel();
     string activeTab = (ViewBag.ActiveTab as string) ?? "login";
@@ -11,19 +11,24 @@
 }
 
 <main class="auth-index">
-    <div class="circle circle-1"></div>
-    <div class="circle circle-2"></div>
+    <section class="auth-intro" aria-labelledby="auth-title">
+        <p class="learning-subtitle">Không gian học tập ITExam</p>
+        <h1 id="auth-title">Chào mừng trở lại.</h1>
+        <p>Đăng nhập để tiếp tục bài học, mở bài thực hành hoặc vào không gian làm việc của bạn.</p>
+        <a href="@Url.Action("Index", "Home")">Tìm hiểu về ITExam</a>
+        <div class="auth-intro-note"><h2>Lần đầu sử dụng?</h2><p>Học sinh có thể tự đăng ký. Giáo viên dùng tài khoản do nhà trường cấp. Nếu đã nhận mã kích hoạt, hãy chọn “Kích hoạt tài khoản”.</p></div>
+    </section>
 
     <div class="container">
         <!-- Thanh chuyển đổi Đăng nhập / Đăng ký -->
         <div class="button-box">
             <div id="btn-bg"></div>
-            <button type="button" class="toggle-btn" id="btn-login" onclick="showLogin()">Đăng nhập</button>
-            <button type="button" class="toggle-btn" id="btn-register" onclick="showRegister()">Đăng ký</button>
+            <button type="button" class="toggle-btn" id="btn-login" aria-controls="login" aria-pressed="true" onclick="showLogin()">Đăng nhập</button>
+            <button type="button" class="toggle-btn" id="btn-register" aria-controls="register" aria-pressed="false" onclick="showRegister()">Đăng ký học sinh</button>
         </div>
 
         <!-- Khu vực hiển thị thông báo lỗi chung từ Server hoặc AJAX -->
-        <div id="auth-alert-box" style="margin-bottom: 12px;">
+        <div id="auth-alert-box" role="alert" style="margin-bottom: 12px;">
             @if (!ViewData.ModelState.IsValid)
             {
                 <div class="alert alert-danger py-2 px-3 mb-2" style="font-size: 0.9rem; border-radius: 8px;">
@@ -36,7 +41,7 @@
             <!-- ========================================================= -->
             <!-- 1. FORM ĐĂNG NHẬP (LOGIN FORM)                            -->
             <!-- ========================================================= -->
-            <form id="login" class="form-box" action="@Url.Action("Login", "Account")" method="post">
+            <form id="login" class="form-box" aria-label="Đăng nhập" action="@Url.Action("Login", "Account")" method="post">
                 @Html.AntiForgeryToken()
                 <input type="hidden" name="ReturnUrl" value="@(Model?.ReturnUrl)" />
 
@@ -96,7 +101,7 @@
             <!-- ========================================================= -->
             <!-- 2. FORM ĐĂNG KÝ HỌC SINH (REGISTER FORM)                  -->
             <!-- ========================================================= -->
-            <form id="register" class="form-box" action="@Url.Action("Register", "Account")" method="post">
+            <form id="register" class="form-box" aria-label="Đăng ký học sinh" inert action="@Url.Action("Register", "Account")" method="post">
                 @Html.AntiForgeryToken()
 
                 <div class="input-group">
@@ -252,6 +257,10 @@
     }
 
     function showLogin() {
+        loginForm.inert = false;
+        registerForm.inert = true;
+        btnLogin.setAttribute("aria-pressed", "true");
+        btnRegister.setAttribute("aria-pressed", "false");
         loginForm.style.left = "0";
         loginForm.style.opacity = "1";
         loginForm.style.pointerEvents = "auto";
@@ -268,6 +277,10 @@
     }
 
     function showRegister() {
+        loginForm.inert = true;
+        registerForm.inert = false;
+        btnLogin.setAttribute("aria-pressed", "false");
+        btnRegister.setAttribute("aria-pressed", "true");
         loginForm.style.left = "-100%";
         loginForm.style.opacity = "0";
         loginForm.style.pointerEvents = "none";
@@ -282,6 +295,12 @@
 
         adjustWrapperHeight(registerForm);
     }
+
+    // Wrapped labels and controls can change the active form's height on resize.
+    function resizeActiveForm() {
+        adjustWrapperHeight(registerForm.inert ? loginForm : registerForm);
+    }
+    window.addEventListener("resize", resizeActiveForm);
 
     /**
      * Nạp danh sách Lớp học theo Trường học đã chọn (An toàn chống XSS bằng textContent).
@@ -415,8 +434,5 @@
     });
 
     // Cập nhật lại chiều cao sau khi Google render xong nút bấm
-    window.addEventListener("load", function () {
-        const initialTab = "@activeTab";
-        adjustWrapperHeight(initialTab === "register" ? registerForm : loginForm);
-    });
+    window.addEventListener("load", resizeActiveForm);
 </script>

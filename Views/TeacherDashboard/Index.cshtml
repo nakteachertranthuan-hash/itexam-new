@@ -14,9 +14,9 @@
             @Html.AntiForgeryToken()
         }
 
-        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+        <div class="work-page-heading d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
             <div>
-                <h3 class="fw-bold mb-1">Bàn làm việc giáo viên</h3>
+                <h1 class="work-page-title">Bàn làm việc giáo viên</h1>
                 <p class="text-muted mb-0">@Model.TeacherName · Quản lý học liệu, theo dõi kiểm tra và thực hành theo lớp.</p>
             </div>
 
@@ -91,28 +91,28 @@
         }
 
         <!-- 4 Thẻ chỉ số thống kê học liệu -->
-        <div class="row g-3 mb-4">
+        <div class="work-metrics row g-3 mb-4">
             <div class="col-sm-6 col-xl-3">
                 <div class="card border-0 shadow-sm p-3">
-                    <div class="text-muted small">BÀI GIẢNG LÝ THUYẾT</div>
+                    <div class="text-muted small">Bài giảng lý thuyết</div>
                     <div class="fs-3 fw-bold text-primary">@Model.TotalLessons bài</div>
                 </div>
             </div>
             <div class="col-sm-6 col-xl-3">
                 <div class="card border-0 shadow-sm p-3">
-                    <div class="text-muted small">CHỦ ĐỀ THỰC HÀNH CLOUD</div>
+                    <div class="text-muted small">Chủ đề thực hành</div>
                     <div class="fs-3 fw-bold text-success">@Model.TotalPracticeTopics chủ đề</div>
                 </div>
             </div>
             <div class="col-sm-6 col-xl-3">
                 <div class="card border-0 shadow-sm p-3">
-                    <div class="text-muted small">NGÂN HÀNG CÂU HỎI (5 LOẠI)</div>
+                    <div class="text-muted small">Câu hỏi trong ngân hàng</div>
                     <div class="fs-3 fw-bold text-info">@Model.TotalQuestionsInBank câu</div>
                 </div>
             </div>
             <div class="col-sm-6 col-xl-3">
                 <div class="card border-0 shadow-sm p-3">
-                    <div class="text-muted small">ĐỀ KIỂM TRA ĐANG MỞ</div>
+                    <div class="text-muted small">Đề kiểm tra đang mở</div>
                     <div class="fs-3 fw-bold text-warning">@Model.TotalPublishedExams đề</div>
                 </div>
             </div>

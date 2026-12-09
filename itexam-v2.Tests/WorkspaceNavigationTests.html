@@ -18,7 +18,7 @@
         const frame = document.createElement('iframe');
         frame.style.cssText = 'position:absolute;left:-10000px;height:850px;border:0;width:' + width + 'px';
         const loaded = new Promise(resolve => frame.onload = resolve);
-        frame.srcdoc = `<!doctype html><html><head><base href="${base}"><link rel="stylesheet" href="Content/requiredCSS/bootstrap.css"><link rel="stylesheet" href="Content/Site.css"></head>
+        frame.srcdoc = `<!doctype html><html><head><base href="${base}"><link rel="stylesheet" href="Content/requiredCSS/bootstrap.css"><link rel="stylesheet" href="Content/Site.css"><link rel="stylesheet" href="Content/learning-ui.css"></head>
           <body class="workspace-shell">
           <aside id="workspace-sidebar" class="workspace-sidebar"><a id="brand" href="#home">Home</a><button id="workspace-drawer-close" class="workspace-drawer-close">Close</button><nav class="workspace-menu"><a id="first-link" href="#first">First</a>
             <div id="dashboard-group" class="workspace-menu-group">

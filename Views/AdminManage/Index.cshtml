@@ -12,12 +12,12 @@
             @Html.AntiForgeryToken()
         }
 
-        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+        <div class="work-page-heading d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
             <div>
-                <h3 class="fw-bold mb-1 d-flex align-items-center gap-2">
+                <h1 class="work-page-title d-flex align-items-center gap-2">
                     <span class="iconify text-primary" data-icon="mdi:shield-account-outline" data-width="30"></span>
                     <span>Quản trị hệ thống — @Model.ManagedSchoolName</span>
-                </h3>
+                </h1>
                 <p class="text-muted small mb-0">
                     @(Model.IsSuperAdmin
                         ? "Chế độ Quản trị viên hệ thống (có thể quản lý nhiều trường)."

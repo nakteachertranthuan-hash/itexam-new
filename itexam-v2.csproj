@@ -487,6 +487,7 @@
     <Content Include="favicon.ico" />
     <Content Include="Global.asax" />
     <Content Include="Content\Site.css" />
+    <Content Include="Content\learning-ui.css" />
     <Content Include="Content\matching-question.css" />
     <Content Include="AppSettings.config" />
     <Content Include="Scripts\admin-import-users.js" />

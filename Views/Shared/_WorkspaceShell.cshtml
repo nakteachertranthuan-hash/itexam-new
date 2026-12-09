@@ -33,7 +33,7 @@
         <span title="@contextName">@contextName</span>
     </div>
     <nav class="workspace-menu" aria-label="Menu chức năng">
-        <p class="workspace-menu-heading workspace-label">@(Model.IsAdmin ? "QUẢN TRỊ" : "LÀM VIỆC")</p>
+        <p class="workspace-menu-heading workspace-label">@(Model.IsAdmin ? "Quản trị" : "Không gian của bạn")</p>
         @if (Model.IsTeacher)
         {
             <div class="workspace-menu-group">
@@ -49,11 +49,11 @@
                     <a href="@Url.Action("Index", "TeacherDashboard")#student-accounts" data-dashboard-tab="student-accounts">Tài khoản học sinh</a>
                 </div>
             </div>
-            <p class="workspace-menu-heading workspace-label">HỌC LIỆU &amp; KIỂM TRA</p>
+            <p class="workspace-menu-heading workspace-label">Học liệu &amp; kiểm tra</p>
             @MenuLink("Soạn bài giảng", "bi:journal-code", "Manage", "Lesson", controller == "lesson" && action == "manage")
             @MenuLink("Quản lý thực hành", "mdi:monitor-edit", "Manage", "Practice", controller == "practice")
             @MenuLink("Ngân hàng & đề thi", "mdi:database-outline", "Index", "TeacherExam", controller == "teacherexam")
-            <p class="workspace-menu-heading workspace-label">CÁ NHÂN</p>
+            <p class="workspace-menu-heading workspace-label">Cá nhân</p>
             @MenuLink("Hồ sơ giáo viên", "bi:person-circle", "TeacherProfile", "Account", controller == "account" && action == "teacherprofile")
         }
         else if (Model.IsStudent)
@@ -62,14 +62,14 @@
             @MenuLink("Học lý thuyết", "bi:book", "Index", "Lesson", controller == "lesson")
             @MenuLink("Thực hành Cloud", "mdi:google-drive", "Index", "Practice", controller == "practice")
             @MenuLink("Kiểm tra", "bi:patch-check", "Index", "Exam", controller == "exam")
-            <p class="workspace-menu-heading workspace-label">CÁ NHÂN</p>
+            <p class="workspace-menu-heading workspace-label">Cá nhân</p>
             @MenuLink("Hồ sơ của em", "bi:person-circle", "Profile", "Account", controller == "account" && action == "profile")
         }
         else if (Model.IsAdmin)
         {
             @MenuLink("Trường, lớp & tài khoản", "mdi:school-outline", "Index", "AdminManage", controller == "adminmanage")
             @MenuLink("Quản trị hệ thống", "bi:shield-lock", "Index", "AdminDashboard", controller == "admindashboard")
-            <p class="workspace-menu-heading workspace-label">CÁ NHÂN</p>
+            <p class="workspace-menu-heading workspace-label">Cá nhân</p>
             <button type="button" class="workspace-link" data-bs-toggle="modal" data-bs-target="#admin-change-password-modal"
                     title="Đổi mật khẩu" aria-label="Đổi mật khẩu">
                 <span class="iconify" data-icon="bi:key" aria-hidden="true"></span>
