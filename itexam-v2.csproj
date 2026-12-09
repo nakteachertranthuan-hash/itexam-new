@@ -499,6 +499,7 @@
     <Content Include="Scripts\requiredJS\bootstrap.min.js" />
     <Content Include="Scripts\requiredJS\jquery-3.7.1.min.map" />
     <Content Include="Scripts\requiredJS\jquery-3.7.1.slim.min.map" />
+    <Content Include="App_Data\itexam-load-metrics.jsonl" />
     <None Include="Scripts\requiredJS\jquery.validate-vsdoc.js" />
     <None Include="Scripts\requiredJS\jquery-3.7.1.intellisense.js" />
     <Content Include="Scripts\requiredJS\jquery-3.7.1.js" />
@@ -826,7 +827,6 @@
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
-    <Folder Include="App_Data\" />
     <Folder Include="Resources\images\" />
     <Folder Include="Views\DashboardControllers\" />
   </ItemGroup>
