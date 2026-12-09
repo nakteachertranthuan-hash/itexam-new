@@ -6,7 +6,7 @@
 }
 
 <main>
-    <div class="container-fluid py-4 px-lg-5">
+    <div class="container-fluid py-4 px-lg-5 management-layout">
         @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "admin-manage-token-form", style = "display:none;" }))
         {
             @Html.AntiForgeryToken()
@@ -16,7 +16,7 @@
             <div>
                 <h1 class="work-page-title d-flex align-items-center gap-2">
                     <span class="iconify text-primary" data-icon="mdi:shield-account-outline" data-width="30"></span>
-                    <span>Quản trị hệ thống — @Model.ManagedSchoolName</span>
+                    <span>Trường, lớp &amp; tài khoản</span>
                 </h1>
                 <p class="text-muted small mb-0">
                     @(Model.IsSuperAdmin
@@ -26,7 +26,7 @@
             </div>
             <a href="@Url.Action("Index", "AdminDashboard")" class="btn btn-outline-secondary d-flex align-items-center gap-1">
                 <span class="iconify" data-icon="mdi:arrow-left" data-width="18"></span>
-                <span>Về Dashboard Admin</span>
+                <span>Xem tổng quan</span>
             </a>
         </div>
 
@@ -57,40 +57,40 @@
             </div>
         </div>
 
-        <ul class="nav nav-tabs mb-3" id="adminManageTabs" role="tablist">
+        <ul class="nav nav-tabs mb-3" id="adminManageTabs" role="tablist" aria-label="Quản lý nhà trường">
             <li class="nav-item">
-                <button class="nav-link active fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-classes" type="button">
-                    1. Lớp học
+                <button class="nav-link active fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-classes" type="button" id="admin-tab-classes" role="tab" aria-controls="tab-classes" aria-selected="true" tabindex="0">
+                    Lớp học
                     <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
             <li class="nav-item">
-                <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-users" type="button">
-                    2. Tài khoản (GV &amp; HS)
+                <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-users" type="button" id="admin-tab-users" role="tab" aria-controls="tab-users" aria-selected="false" tabindex="-1">
+                    Tài khoản
                     <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
             <li class="nav-item">
-                <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-assign" type="button">
-                    3. Phân công Giáo viên
+                <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-assign" type="button" id="admin-tab-assign" role="tab" aria-controls="tab-assign" aria-selected="false" tabindex="-1">
+                    Phân công giáo viên
                     <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
             <li class="nav-item">
-                <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-schools" type="button">
-                    4. Thông tin Trường
+                <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-schools" type="button" id="admin-tab-schools" role="tab" aria-controls="tab-schools" aria-selected="false" tabindex="-1">
+                    Thông tin trường
                     <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
             <li class="nav-item">
-                <button class="nav-link fw-semibold" id="btn-tab-rollover" data-bs-toggle="tab" data-bs-target="#tab-rollover" type="button">
-                    5. Kết thúc năm học &amp; Chuyển lớp
+                <button class="nav-link fw-semibold" id="btn-tab-rollover" data-bs-toggle="tab" data-bs-target="#tab-rollover" type="button" role="tab" aria-controls="tab-rollover" aria-selected="false" tabindex="-1">
+                    Chuyển năm học
                     <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
             <li class="nav-item">
-                <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-subjects" type="button">
-                    6. Môn học
+                <button class="nav-link fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-subjects" type="button" id="admin-tab-subjects" role="tab" aria-controls="tab-subjects" aria-selected="false" tabindex="-1">
+                    Môn học
                     <span class="iconify nav-tab-pin" data-icon="mdi:pin" aria-hidden="true"></span>
                 </button>
             </li>
@@ -98,7 +98,7 @@
 
         <div class="tab-content">
             <!-- TAB 1: QUẢN LÝ LỚP HỌC -->
-            <div class="tab-pane fade show active" id="tab-classes">
+            <div class="tab-pane fade show active" id="tab-classes" role="tabpanel" aria-labelledby="admin-tab-classes" tabindex="0">
                 <div class="card border-0 shadow-sm">
                     <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                         <div class="d-flex flex-wrap gap-2">
@@ -138,7 +138,7 @@
             </div>
 
             <!-- TAB 2: QUẢN LÝ TÀI KHOẢN -->
-            <div class="tab-pane fade" id="tab-users">
+            <div class="tab-pane fade" id="tab-users" role="tabpanel" aria-labelledby="admin-tab-users" tabindex="0">
                 <div class="card border-0 shadow-sm">
                     <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                         <div class="d-flex flex-wrap gap-2">
@@ -190,7 +190,7 @@
             </div>
 
             <!-- TAB 3: PHÂN CÔNG GIÁO VIÊN -->
-            <div class="tab-pane fade" id="tab-assign">
+            <div class="tab-pane fade" id="tab-assign" role="tabpanel" aria-labelledby="admin-tab-assign" tabindex="0">
                 <div class="card border-0 shadow-sm">
                     <div class="card-body">
                         <div class="row g-2 align-items-end mb-3">
@@ -226,7 +226,7 @@
             </div>
 
             <!-- TAB 4: THÔNG TIN TRƯỜNG HỌC -->
-            <div class="tab-pane fade" id="tab-schools">
+            <div class="tab-pane fade" id="tab-schools" role="tabpanel" aria-labelledby="admin-tab-schools" tabindex="0">
                 <div class="card border-0 shadow-sm">
                     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                         <span class="fw-bold">Thông tin Trường học</span>
@@ -260,7 +260,7 @@
             <!-- TAB 5: KẾT THÚC NĂM HỌC & CHUYỂN LỚP -->
             @Html.Partial("_SchoolYearRolloverTab")
 
-            <div class="tab-pane fade" id="tab-subjects">
+            <div class="tab-pane fade" id="tab-subjects" role="tabpanel" aria-labelledby="admin-tab-subjects" tabindex="0">
                 <div class="card border-0 shadow-sm">
                     <div class="card-header bg-white py-3">
                         <h5 class="fw-bold mb-1">Môn học</h5>
@@ -446,6 +446,14 @@
     <script src="@Url.Content("~/Scripts/activation-codes.js")"></script>
     <script>
 (function ($) {
+    const managementRail = window.matchMedia('(min-width: 1400px)');
+    function syncManagementOrientation() {
+        document.getElementById('adminManageTabs').setAttribute('aria-orientation', managementRail.matches ? 'vertical' : 'horizontal');
+    }
+    if (managementRail.addEventListener) managementRail.addEventListener('change', syncManagementOrientation);
+    else managementRail.addListener(syncManagementOrientation);
+    syncManagementOrientation();
+
     const isSuperAdmin = @(Model.IsSuperAdmin ? "true" : "false");
     const roleTeacher = @((int)UserRole.Teacher);
     const roleAdmin = @((int)UserRole.Admin);

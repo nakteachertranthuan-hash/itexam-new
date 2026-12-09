@@ -21,8 +21,14 @@ Open `WorkspaceNavigationTests.html` directly in a modern browser for the
 package-free client-side navigation regression checks (desktop collapse and
 persistence, collapsed dashboard flyout with hover/click/keyboard access,
 focus mode, mobile drawer, keyboard focus, resize and blocked storage).
-The page loads the production CSS and script in isolated frames;
+The page opts into `workspace-refined` and loads the production CSS and script in isolated frames;
 it does not replace signed-in Razor/role checks against the running app.
+
+Run `node itexam-v2.Tests/TeacherDashboardNavigationTests.js` to check dashboard
+deep links, Back/Forward state, unknown-hash fallback and the accessible current
+section. Run `node itexam-v2.Tests/ManagementNavigationTests.js` to check modern
+and Safari 13 media listeners do not interrupt school-management initialization.
+These package-free tests require a Node.js runtime but no server or database.
 
 Serve the repository locally (for example, `python3 -m http.server --bind 127.0.0.1`)
 and open `/itexam-v2.Tests/TeacherRosterFilterTests.html` for the exam and

@@ -144,7 +144,7 @@
         }
     </style>
 </head>
-<body class="@(currentUser != null ? "workspace-shell" : "")">
+<body class="@(currentUser != null ? "workspace-shell" : "") @(useWorkspaceContentTheme ? "workspace-refined" : "")">
     @if (currentUser != null)
     {
         @Html.Partial("_WorkspaceShell", currentUser)

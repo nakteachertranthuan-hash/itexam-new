@@ -33,7 +33,7 @@
         <span title="@contextName">@contextName</span>
     </div>
     <nav class="workspace-menu" aria-label="Menu chức năng">
-        <p class="workspace-menu-heading workspace-label">@(Model.IsAdmin ? "Quản trị" : "Không gian của bạn")</p>
+        <p class="workspace-menu-heading workspace-label">@(Model.IsAdmin ? "Quản trị" : "Lớp học của bạn")</p>
         @if (Model.IsTeacher)
         {
             <div class="workspace-menu-group">
@@ -49,7 +49,7 @@
                     <a href="@Url.Action("Index", "TeacherDashboard")#student-accounts" data-dashboard-tab="student-accounts">Tài khoản học sinh</a>
                 </div>
             </div>
-            <p class="workspace-menu-heading workspace-label">Học liệu &amp; kiểm tra</p>
+            <p class="workspace-menu-heading workspace-label">Chuẩn bị học liệu</p>
             @MenuLink("Soạn bài giảng", "bi:journal-code", "Manage", "Lesson", controller == "lesson" && action == "manage")
             @MenuLink("Quản lý thực hành", "mdi:monitor-edit", "Manage", "Practice", controller == "practice")
             @MenuLink("Ngân hàng & đề thi", "mdi:database-outline", "Index", "TeacherExam", controller == "teacherexam")
@@ -60,7 +60,7 @@
         {
             @MenuLink("Tổng quan", "bi:grid-1x2", "Index", "StudentPortal", controller == "studentportal")
             @MenuLink("Học lý thuyết", "bi:book", "Index", "Lesson", controller == "lesson")
-            @MenuLink("Thực hành Cloud", "mdi:google-drive", "Index", "Practice", controller == "practice")
+            @MenuLink("Bài thực hành", "mdi:google-drive", "Index", "Practice", controller == "practice")
             @MenuLink("Kiểm tra", "bi:patch-check", "Index", "Exam", controller == "exam")
             <p class="workspace-menu-heading workspace-label">Cá nhân</p>
             @MenuLink("Hồ sơ của em", "bi:person-circle", "Profile", "Account", controller == "account" && action == "profile")
