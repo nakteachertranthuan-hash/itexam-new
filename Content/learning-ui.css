@@ -310,6 +310,11 @@ body.workspace-shell.workspace-refined {
 .workspace-refined .workspace-content-ui #adminManageTabs { gap: 4px; }
 .workspace-refined .workspace-content-ui #adminManageTabs .nav-link { text-align: left; }
 .workspace-refined .workspace-content-ui .table td { font-variant-numeric: tabular-nums; }
+@media (min-width: 768px) {
+    /* Give the dependent class/assessment choices a full row; secondary filters sit below. */
+    .workspace-refined .workspace-content-ui .teacher-working-area .filter-toolbar > .row > .col-lg-3 { width: 50%; }
+    .workspace-refined .workspace-content-ui .teacher-working-area .filter-toolbar > .row > .col-lg-2 { width: 33.333333%; }
+}
 @media (min-width: 1200px) {
     .workspace-refined .workspace-content-ui .student-learning-layout { grid-template-columns: minmax(280px, .85fr) minmax(0, 1.3fr); gap: 32px; }
 }
