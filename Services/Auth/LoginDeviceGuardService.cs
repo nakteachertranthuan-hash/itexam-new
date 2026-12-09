@@ -63,6 +63,7 @@ namespace itexam_v2.Services.Auth
         private const string ClosedMessage = "Yêu cầu chuyển thiết bị không còn hiệu lực. Vui lòng đăng nhập lại để tạo yêu cầu mới.";
         private const string CodeUnavailable = "Không thể xác minh qua email Google cho yêu cầu này.";
         private const int TransferMinutes = 10;
+        private static readonly TimeSpan PresenceWriteInterval = TimeSpan.FromMinutes(1);
         public const string SecretCodeHashAppSetting = "LoginTransfer:SecretCodeHash";
         private const string SecretCodeUnavailable = "Không thể xác minh bằng mã bí mật cho yêu cầu này.";
         internal static readonly TimeSpan IdleTimeout =
@@ -214,7 +215,8 @@ namespace itexam_v2.Services.Auth
             using (LoadMetrics.MeasureTransaction())
             using (var transaction = _db.Database.BeginTransaction())
             {
-                var user = await LockUserAsync(session.UserId);
+                var user = await _db.Users.SqlQuery(
+                    "SELECT * FROM dbo.Users WITH (UPDLOCK, ROWLOCK) WHERE Id = @p0", session.UserId).SingleOrDefaultAsync();
                 var now = DateTime.UtcNow;
                 var rejection = GetRejectionReason(user, session, now, IdleTimeout);
                 if (rejection != null)
@@ -277,7 +279,8 @@ namespace itexam_v2.Services.Auth
             bool renewActivity = false)
         {
             if (!MatchesSession(user, session, now, timeout)) return false;
-            user.LastSeenAt = now;
+            if (!user.LastSeenAt.HasValue || user.LastSeenAt.Value <= now - PresenceWriteInterval)
+                user.LastSeenAt = now;
             if (renewActivity && user.ActiveSessionLastActivityAt.Value < now)
                 user.ActiveSessionLastActivityAt = now;
             return true;

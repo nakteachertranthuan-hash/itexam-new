@@ -66,6 +66,53 @@ namespace itexam_v2.Tests
             Assert.That(LoginDeviceGuardService.MatchesSession(user, SessionFor(user), Now, IdleTimeout), Is.True);
         }
 
+        [Test]
+        public void PresenceThrottleIsSharedByTabsButDoesNotThrottleIdleRenewal()
+        {
+            var user = ActiveStudent();
+            user.LastSeenAt = Now.AddSeconds(-5);
+            var tabOne = SessionFor(user);
+            var tabTwo = SessionFor(user);
+
+            Assert.That(LoginDeviceGuardService.RecordPresence(user, tabOne, Now, IdleTimeout), Is.True);
+            Assert.That(user.LastSeenAt, Is.EqualTo(Now.AddSeconds(-5)));
+            Assert.That(user.ActiveSessionLastActivityAt, Is.EqualTo(Now.AddMinutes(-10)));
+
+            Assert.That(LoginDeviceGuardService.RecordPresence(user, tabTwo, Now.AddSeconds(1), IdleTimeout, renewActivity: true), Is.True);
+            Assert.That(user.LastSeenAt, Is.EqualTo(Now.AddSeconds(-5)));
+            Assert.That(user.ActiveSessionLastActivityAt, Is.EqualTo(Now.AddSeconds(1)));
+
+            Assert.That(LoginDeviceGuardService.RecordPresence(user, tabOne, Now.AddSeconds(55), IdleTimeout), Is.True);
+            Assert.That(user.LastSeenAt, Is.EqualTo(Now.AddSeconds(55)));
+            Assert.That(user.ActiveSessionLastActivityAt, Is.EqualTo(Now.AddSeconds(1)));
+        }
+
+        [TestCase("stamp")]
+        [TestCase("idle")]
+        [TestCase("role")]
+        [TestCase("device")]
+        public void RecentPresenceNeverSkipsSessionRevalidation(string reason)
+        {
+            var user = ActiveStudent();
+            var old = SessionFor(user);
+            user.LastSeenAt = Now.AddSeconds(-5);
+            switch (reason)
+            {
+                case "stamp": user.SecurityStamp = "revoked"; break;
+                case "idle": user.ActiveSessionLastActivityAt = Now - IdleTimeout; break;
+                case "role": user.Role = UserRole.Teacher; break;
+                case "device": LoginDeviceGuardService.StartSession(user, Now); break;
+            }
+
+            var presence = user.LastSeenAt;
+            var activity = user.ActiveSessionLastActivityAt;
+            Assert.That(LoginDeviceGuardService.RecordPresence(user, old, Now, IdleTimeout, renewActivity: true), Is.False);
+            Assert.That(user.LastSeenAt, Is.EqualTo(presence));
+            Assert.That(user.ActiveSessionLastActivityAt, Is.EqualTo(activity));
+            if (reason == "device")
+                Assert.That(LoginDeviceGuardService.RecordPresence(user, SessionFor(user), Now, IdleTimeout, renewActivity: true), Is.True);
+        }
+
         [TestCase(UserRole.Student)]
         [TestCase(UserRole.Teacher)]
         public void WorkspaceActivityExtendsOnlyTheCurrentUnexpiredSession(UserRole role)
