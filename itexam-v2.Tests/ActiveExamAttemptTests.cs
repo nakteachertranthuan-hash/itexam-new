@@ -1,0 +1,198 @@
+using System;
+using System.Collections.Concurrent;
+using System.Data.Common;
+using System.Data.Entity;
+using System.Data.Entity.Infrastructure;
+using System.Data.Entity.Infrastructure.Interception;
+using System.Data.Entity.Migrations;
+using System.Data.Entity.Migrations.Infrastructure;
+using System.Data.SqlClient;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
+using itexam_v2.Data;
+using itexam_v2.Migrations;
+using itexam_v2.Models.Entities;
+using itexam_v2.Services.Auth;
+using itexam_v2.Services.Exams;
+using itexam_v2.Services.Questions;
+using NUnit.Framework;
+
+namespace itexam_v2.Tests
+{
+    [TestFixture]
+    [NonParallelizable]
+    public class ActiveExamAttemptTests
+    {
+        [Test]
+        public void FilteredIndexMigrationKeepsTheEfModelSnapshot()
+        {
+            var latest = (IMigrationMetadata)new EnforceUniqueActiveExamAttempt();
+            var previous = (IMigrationMetadata)new AddUploadedStarterTemplates();
+            Assert.That(latest.Target, Is.Not.Empty);
+            Assert.That(latest.Target, Is.EqualTo(previous.Target));
+        }
+
+        [Test]
+        public async Task ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections()
+        {
+            var configured = Environment.GetEnvironmentVariable("ITEXAM_ATTEMPT_TEST_SQL");
+            if (string.IsNullOrWhiteSpace(configured))
+                Assert.Ignore("Set ITEXAM_ATTEMPT_TEST_SQL for a fresh local SQL Server database.");
+
+            var sql = new SqlConnectionStringBuilder(configured);
+            Assert.That(sql.DataSource, Does.StartWith("127.0.0.1,"));
+            Assert.That(sql.DataSource.Substring("127.0.0.1,".Length).All(char.IsDigit), Is.True);
+            Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_AttemptRace_"));
+            Assert.That(sql.AttachDBFilename, Is.Empty);
+            Assert.That(sql.FailoverPartner, Is.Empty);
+            string connectionString = sql.ConnectionString;
+
+            var migrations = new Configuration { TargetDatabase = new DbConnectionInfo(connectionString, "System.Data.SqlClient") };
+            new DbMigrator(migrations).Update();
+
+            var student = new UserSessionModel { Role = UserRole.Student, Grade = GradeLevel.Grade6 };
+            int examId;
+            using (var db = OpenContext(connectionString))
+            {
+                var account = db.Users.Single(u => u.Username == "hs_khoi6");
+                student.UserId = account.Id;
+                student.SchoolId = account.SchoolId;
+                student.ClassId = account.ClassId;
+                var question = new Question
+                {
+                    Grade = GradeLevel.Grade6, SchoolId = account.SchoolId, CreatedByUserId = account.Id,
+                    QuestionType = QuestionType.SingleChoice, ContentHtml = "<p>Race fixture</p>",
+                    OptionsJson = "{\"options\":[{\"id\":\"A\",\"text\":\"Yes\"}]}",
+                    AnswerKeyJson = "{\"selectedId\":\"A\"}"
+                };
+                var exam = new Exam
+                {
+                    Title = "Race fixture", Grade = GradeLevel.Grade6, IsPublished = true, MaxAttempts = 2,
+                    AccessCode = "fixture", SchoolId = account.SchoolId, CreatedByUserId = account.Id
+                };
+                exam.ExamQuestions.Add(new ExamQuestion { Question = question, Score = 1, OrderIndex = 1 });
+                db.Exams.Add(exam);
+                await db.SaveChangesAsync();
+                examId = exam.Id;
+            }
+
+            using (var first = OpenContext(connectionString))
+            using (var second = OpenContext(connectionString))
+            using (var barrier = new InitialAttemptReadBarrier(first, second))
+            {
+                DbInterception.Add(barrier);
+                try
+                {
+                    var results = await Task.WhenAll(
+                        Task.Run(() => Service(first, student).StartOrResumeAttemptAsync(examId, "fixture")),
+                        Task.Run(() => Service(second, student).StartOrResumeAttemptAsync(examId, "fixture")));
+
+                    Assert.That(barrier.Connections.Count, Is.EqualTo(2), "Both initial reads must finish before either creates an attempt.");
+                    Assert.That(results.Select(result => result.IsSuccess), Is.All.True,
+                        string.Join(" / ", results.Select(result => result.Message)));
+                    Assert.That(results[0].Data.AttemptId, Is.EqualTo(results[1].Data.AttemptId));
+                    using (var verification = OpenContext(connectionString))
+                    {
+                        var attempt = verification.ExamAttempts.Include(a => a.Answers).Single(a => a.ExamId == examId);
+                        Assert.That(attempt.Id, Is.EqualTo(results[0].Data.AttemptId));
+                        Assert.That(attempt.Status, Is.EqualTo(ExamAttemptStatus.Doing));
+                        Assert.That(attempt.Answers.Count, Is.EqualTo(1));
+                    }
+                }
+                finally
+                {
+                    DbInterception.Remove(barrier);
+                }
+            }
+
+            using (var db = OpenContext(connectionString))
+            {
+                var duplicate = new ExamAttempt
+                {
+                    ExamId = examId, StudentId = student.UserId, AttemptNumber = 2,
+                    ExpiresAt = DateTime.Now.AddMinutes(45), Status = ExamAttemptStatus.Doing
+                };
+                db.ExamAttempts.Add(duplicate);
+                var error = Assert.ThrowsAsync<DbUpdateException>(async () => await db.SaveChangesAsync());
+                var sqlError = error.GetBaseException() as SqlException;
+                Assert.That(sqlError?.Number, Is.EqualTo(2601));
+                Assert.That(sqlError.Message, Does.Contain("UX_ExamAttempts_Active_ExamId_StudentId"));
+            }
+
+            using (var db = OpenContext(connectionString))
+            {
+                var first = db.ExamAttempts.Single(a => a.ExamId == examId);
+                var resumed = await Service(db, student).StartOrResumeAttemptAsync(examId, resumeOnly: true);
+                Assert.That(resumed.IsSuccess, Is.True, resumed.Message);
+                Assert.That(resumed.Data.AttemptId, Is.EqualTo(first.Id));
+                first.Status = ExamAttemptStatus.Submitted;
+                first.SubmitTime = DateTime.Now;
+                await db.SaveChangesAsync();
+
+                var retake = await Service(db, student).StartOrResumeAttemptAsync(examId, "fixture");
+                Assert.That(retake.IsSuccess, Is.True, retake.Message);
+                Assert.That(retake.Data.AttemptNumber, Is.EqualTo(2));
+                var second = db.ExamAttempts.Single(a => a.Id == retake.Data.AttemptId);
+                second.Status = ExamAttemptStatus.Submitted;
+                second.SubmitTime = DateTime.Now;
+                await db.SaveChangesAsync();
+
+                var capped = await Service(db, student).StartOrResumeAttemptAsync(examId, "fixture");
+                Assert.That(capped.IsSuccess, Is.False);
+                Assert.That(db.ExamAttempts.Count(a => a.ExamId == examId), Is.EqualTo(2));
+            }
+        }
+
+        private static ItExamDbContext OpenContext(string connectionString)
+        {
+            var db = new ItExamDbContext();
+            db.Database.Connection.ConnectionString = connectionString;
+            return db;
+        }
+
+        private static ExamWorkflowService Service(ItExamDbContext db, UserSessionModel student) =>
+            new ExamWorkflowService(db, new StudentAuth(student), new QuestionStrategyFactory());
+
+        private sealed class StudentAuth : IAuthVerificationService
+        {
+            private readonly UserSessionModel _student;
+
+            public StudentAuth(UserSessionModel student) { _student = student; }
+
+            public Task<model_Result<UserSessionModel>> VerifyActiveSessionAsync(bool forceDbCheck = false, bool requireCompletedProfile = true) =>
+                Task.FromResult(model_Result<UserSessionModel>.Success(_student));
+        }
+
+        private sealed class InitialAttemptReadBarrier : DbCommandInterceptor, IDisposable
+        {
+            private readonly ItExamDbContext _first;
+            private readonly ItExamDbContext _second;
+            private readonly CountdownEvent _bothRead = new CountdownEvent(2);
+            public ConcurrentDictionary<DbConnection, byte> Connections { get; } = new ConcurrentDictionary<DbConnection, byte>();
+
+            public InitialAttemptReadBarrier(ItExamDbContext first, ItExamDbContext second)
+            {
+                _first = first;
+                _second = second;
+            }
+
+            public override void ReaderExecuted(DbCommand command, DbCommandInterceptionContext<DbDataReader> context)
+            {
+                if (context.Exception != null || command.Transaction != null ||
+                    !context.DbContexts.Any(db => db == _first || db == _second) ||
+                    !command.CommandText.Contains("[ExamAttempts]") || !command.CommandText.Contains("[ExamAttemptAnswers]") ||
+                    !Connections.TryAdd(command.Connection, 0))
+                    return;
+
+                _bothRead.Signal();
+                if (!_bothRead.Wait(TimeSpan.FromSeconds(15)))
+                    throw new TimeoutException("The second connection did not reach the initial attempt lookup.");
+            }
+
+            public void Dispose() => _bothRead.Dispose();
+        }
+    }
+}
