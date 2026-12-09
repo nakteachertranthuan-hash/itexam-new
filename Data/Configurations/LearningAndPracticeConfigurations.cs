@@ -240,4 +240,26 @@ namespace itexam_v2.Data.Configurations
             HasIndex(x => new { x.CloudFileId, x.TeacherUserId, x.RevokedAtUtc });
         }
     }
+
+    public class PracticeDriveJobConfiguration : EntityTypeConfiguration<PracticeDriveJob>
+    {
+        public PracticeDriveJobConfiguration()
+        {
+            ToTable("PracticeDriveJobs");
+            HasKey(x => x.Id);
+
+            Property(x => x.TemplateFileId).HasMaxLength(128).IsUnicode(false);
+            Property(x => x.FileName).HasMaxLength(300);
+            Property(x => x.StudentEmail).HasMaxLength(256);
+            Property(x => x.ReservedFileId).HasMaxLength(128).IsUnicode(false);
+            Property(x => x.AvailableAtUtc).HasColumnType("datetime2");
+            Property(x => x.LeaseUntilUtc).HasColumnType("datetime2");
+            Property(x => x.FailedAtUtc).HasColumnType("datetime2");
+            Property(x => x.CreatedAtUtc).HasColumnType("datetime2");
+            Property(x => x.LastError).HasMaxLength(500);
+
+            HasIndex(x => new { x.Kind, x.TargetId }).IsUnique();
+            HasIndex(x => new { x.AvailableAtUtc, x.LeaseUntilUtc });
+        }
+    }
 }

@@ -434,46 +434,8 @@ namespace itexam_v2.Services.CloudStorage
         private async Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileCoreAsync(
             string templateFileId, string fileName, CloudNativeDocType docType, string studentEmail, string parentFolderId = null)
         {
-            if (!string.IsNullOrWhiteSpace(templateFileId) && !Regex.IsMatch(templateFileId, @"\A[A-Za-z0-9_-]+\z"))
-            {
-                throw new InvalidOperationException("Liên kết bên ngoài không phải là tệp mẫu Google Drive do hệ thống quản lý.");
-            }
-
             var drive = _getPracticeDrive();
-            string mimeType = ResolveTargetMimeType(docType, "application/octet-stream", out _);
-            var fileMeta = new Google.Apis.Drive.v3.Data.File
-            {
-                Name = fileName,
-                Parents = new[] { PrivateParent(parentFolderId) },
-                WritersCanShare = false
-            };
-            const string fields = "id,name,mimeType,webViewLink,webContentLink,ownedByMe,writersCanShare,driveId";
-            Google.Apis.Drive.v3.Data.File file;
-
-            if (string.IsNullOrWhiteSpace(templateFileId))
-            {
-                fileMeta.MimeType = mimeType;
-                var create = drive.Files.Create(fileMeta);
-                create.IgnoreDefaultVisibility = true;
-                create.Fields = fields;
-                file = await DriveRetry.ExecuteAsync(create, "files.create");
-            }
-            else
-            {
-                var getTemplate = drive.Files.Get(templateFileId);
-                getTemplate.Fields = fields;
-                var template = await DriveRetry.ExecuteAsync(getTemplate, "files.get", read: true);
-                if (template.MimeType != mimeType || !IsPrivatePracticeFile(template) ||
-                    !IsOwnerOnly(await ListPracticePermissionsAsync(drive, template.Id)))
-                {
-                    throw new InvalidOperationException("Tệp mẫu thực hành phải là tệp riêng tư đúng loại do hệ thống sở hữu.");
-                }
-
-                var copy = drive.Files.Copy(fileMeta, template.Id);
-                copy.IgnoreDefaultVisibility = true;
-                copy.Fields = fields;
-                file = await DriveRetry.ExecuteAsync(copy, "files.copy");
-            }
+            var file = await CreateOrCopyPracticeFileAsync(drive, templateFileId, fileName, docType, parentFolderId, null);
 
             try
             {
@@ -497,6 +459,130 @@ namespace itexam_v2.Services.CloudStorage
                     }
                 }
                 throw;
+            }
+        }
+
+        private const string PracticeFileFields = "id,name,mimeType,webViewLink,webContentLink,ownedByMe,writersCanShare,driveId";
+
+        private static async Task<Google.Apis.Drive.v3.Data.File> CreateOrCopyPracticeFileAsync(DriveService drive,
+            string templateFileId, string fileName, CloudNativeDocType docType, string parentFolderId, string fileId)
+        {
+            if (!string.IsNullOrWhiteSpace(templateFileId) && !IsDriveId(templateFileId))
+            {
+                throw new InvalidOperationException("Liên kết bên ngoài không phải là tệp mẫu Google Drive do hệ thống quản lý.");
+            }
+
+            string mimeType = ResolveTargetMimeType(docType, "application/octet-stream", out _);
+            var fileMeta = new Google.Apis.Drive.v3.Data.File
+            {
+                Id = fileId,
+                Name = fileName,
+                Parents = new[] { PrivateParent(parentFolderId) },
+                WritersCanShare = false
+            };
+
+            if (string.IsNullOrWhiteSpace(templateFileId))
+            {
+                fileMeta.MimeType = mimeType;
+                var create = drive.Files.Create(fileMeta);
+                create.IgnoreDefaultVisibility = true;
+                create.Fields = PracticeFileFields;
+                return await DriveRetry.ExecuteAsync(create, "files.create");
+            }
+
+            var getTemplate = drive.Files.Get(templateFileId);
+            getTemplate.Fields = PracticeFileFields;
+            var template = await DriveRetry.ExecuteAsync(getTemplate, "files.get", read: true);
+            if (template.MimeType != mimeType || !IsPrivatePracticeFile(template) ||
+                !IsOwnerOnly(await ListPracticePermissionsAsync(drive, template.Id)))
+            {
+                throw new InvalidOperationException("Tệp mẫu thực hành phải là tệp riêng tư đúng loại do hệ thống sở hữu.");
+            }
+
+            var copy = drive.Files.Copy(fileMeta, template.Id);
+            copy.IgnoreDefaultVisibility = true;
+            copy.Fields = PracticeFileFields;
+            return await DriveRetry.ExecuteAsync(copy, "files.copy");
+        }
+
+        private static bool IsDriveId(string id) => !string.IsNullOrWhiteSpace(id) && Regex.IsMatch(id, @"\A[A-Za-z0-9_-]+\z");
+
+        public Task<string> ReservePracticeFileIdAsync() =>
+            LoadMetricsDriveErrors.Observe(ReservePracticeFileIdCoreAsync());
+
+        private async Task<string> ReservePracticeFileIdCoreAsync()
+        {
+            var generate = _getPracticeDrive().Files.GenerateIds();
+            generate.Count = 1;
+            generate.Space = "drive";
+            generate.Type = "files";
+            var result = await DriveRetry.ExecuteAsync(generate, "files.generateIds", read: true);
+            string id = result?.Ids?.Count == 1 ? result.Ids[0] : null;
+            if (!IsDriveId(id) || id.Length > 128)
+                throw new InvalidOperationException("Không xin được mã tệp Google Drive.");
+            return id;
+        }
+
+        /// <summary>
+        /// Tạo tệp bài làm với mã đã xin trước. Chạy lại với cùng mã thì dùng lại tệp đã tạo (và quyền đã cấp) thay vì tạo tệp mới.
+        /// </summary>
+        public Task<(CloudFileMetadata File, string PermissionId)> CreateReservedPracticeFileAsync(string fileId, string templateFileId,
+            string fileName, CloudNativeDocType docType, string studentEmail, string parentFolderId = null) =>
+            LoadMetricsDriveErrors.Observe(CreateReservedPracticeFileCoreAsync(fileId, templateFileId, fileName, docType, studentEmail,
+                parentFolderId));
+
+        private async Task<(CloudFileMetadata File, string PermissionId)> CreateReservedPracticeFileCoreAsync(string fileId,
+            string templateFileId, string fileName, CloudNativeDocType docType, string studentEmail, string parentFolderId)
+        {
+            if (!IsDriveId(fileId))
+                throw new InvalidOperationException("Mã tệp Google Drive không hợp lệ.");
+
+            var drive = _getPracticeDrive();
+            var file = await FindReservedPracticeFileAsync(drive, fileId);
+            if (file == null)
+            {
+                try
+                {
+                    file = await CreateOrCopyPracticeFileAsync(drive, templateFileId, fileName, docType, parentFolderId, fileId);
+                }
+                catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == HttpStatusCode.Conflict)
+                {
+                    file = await FindReservedPracticeFileAsync(drive, fileId);
+                    if (file == null) throw;
+                }
+            }
+
+            string mimeType = ResolveTargetMimeType(docType, "application/octet-stream", out _);
+            if (file.Id != fileId || file.MimeType != mimeType || file.Trashed == true || !IsPrivatePracticeFile(file))
+                throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp thực hành.");
+
+            var permissions = await ListPracticePermissionsAsync(drive, fileId);
+            var grants = permissions.Where(p => p.Role != "owner").ToList();
+            var students = grants.Where(p => p.Type == "user").ToList();
+            var links = grants.Where(p => p.Type == "anyone").ToList();
+            var link = links.FirstOrDefault();
+            if (!IsOwnerOnly(permissions.Where(p => p.Role == "owner").ToList()) || students.Count > 1 || links.Count > 1 ||
+                grants.Count != students.Count + links.Count ||
+                (link != null && (link.AllowFileDiscovery != false || link.Role != "writer")))
+            {
+                throw new InvalidOperationException("Tệp thực hành có quyền chia sẻ không hợp lệ.");
+            }
+
+            var permissionId = await OpenPracticeGrantsAsync(drive, fileId, students.FirstOrDefault(), link, studentEmail);
+            return (MapToCloudMetadata(file), permissionId);
+        }
+
+        private static async Task<Google.Apis.Drive.v3.Data.File> FindReservedPracticeFileAsync(DriveService drive, string fileId)
+        {
+            var get = drive.Files.Get(fileId);
+            get.Fields = PracticeFileFields + ",trashed";
+            try
+            {
+                return await DriveRetry.ExecuteAsync(get, "files.get", read: true);
+            }
+            catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == HttpStatusCode.NotFound)
+            {
+                return null;
             }
         }
 

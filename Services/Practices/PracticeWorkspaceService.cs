@@ -25,6 +25,7 @@ namespace itexam_v2.Services.Practices
         Task<model_Result<StudentPracticeImage>> GetDrawingAsync(int practiceId, UserSessionModel currentUser);
         Task<bool> HasDrawingAsync(int practiceId);
         Task<model_Result<StudentPractice>> StartOrResumePracticeAsync(int topicId, UserSessionModel currentUser);
+        Task<model_Result<bool>> GetPracticeFileStatusAsync(int practiceId, UserSessionModel currentUser);
         Task<model_Result<bool>> CloseAndDowngradePracticeAsync(int practiceId, UserSessionModel currentUser, bool markAsSubmitted = true,
             Guid? openedToken = null);
         Task<model_Result<StudentPractice>> GetPracticeForReviewAsync(int practiceId, UserSessionModel currentUser);
@@ -133,6 +134,14 @@ namespace itexam_v2.Services.Practices
                         return result;
                     }
 
+                    if (practice != null && practice.IsPreparingFile)
+                    {
+                        var result = await ResumePreparingPracticeAsync(topic, practice, currentUser);
+                        transaction.Commit();
+                        PracticeDriveQueueWorker.Wake();
+                        return result;
+                    }
+
                     if (practice != null && !practice.UsesPrivateStorage)
                     {
                         return model_Result<StudentPractice>.Fail("Tệp cũ chưa được chuyển sang chế độ riêng tư. Em vẫn có thể xem lại bài làm.");
@@ -146,20 +155,19 @@ namespace itexam_v2.Services.Practices
                             return model_Result<StudentPractice>.Fail(lockReason);
                         }
 
-                        if (!(practice.EditExpiresAt <= DateTime.Now))
-                        {
-                            practice.PermissionId = await _cloudProvider.OpenPracticeFileAsync(practice.CloudFileId,
-                                practice.PermissionId, await FindOptionalGoogleEmailAsync(_db, currentUser));
-                        }
                         if (practice.EditExpiresAt <= DateTime.Now)
                         {
-                            await _cloudProvider.SetPracticeFileEditableAsync(practice.CloudFileId,
-                                practice.PermissionId, editable: false);
                             MarkPracticeClosed(practice, DateTime.Now, submitted: true);
+                            await PracticeDriveQueue.EnqueueAsync(_db, PracticeDriveJobKind.LockPracticeFile, practice.Id);
                             await _db.SaveChangesAsync();
                             transaction.Commit();
+                            PracticeDriveQueueWorker.Wake();
                             return model_Result<StudentPractice>.Fail("Bài thực hành đã hết thời gian chỉnh sửa.");
                         }
+
+                        await PracticeDriveQueue.CancelPendingAsync(_db, PracticeDriveJobKind.LockPracticeFile, practice.Id);
+                        practice.PermissionId = await _cloudProvider.OpenPracticeFileAsync(practice.CloudFileId,
+                            practice.PermissionId, await FindOptionalGoogleEmailAsync(_db, currentUser));
 
                         if (practice.AccessMode != WorkspaceAccessMode.AnyoneCanEdit || !practice.EditExpiresAt.HasValue)
                             practice.EditExpiresAt = DateTime.Now.AddMinutes(durationMins);
@@ -179,13 +187,6 @@ namespace itexam_v2.Services.Practices
                     string safeClassName = !string.IsNullOrWhiteSpace(currentUser.ClassName) ? currentUser.ClassName : $"K{(int)topic.Grade}";
                     string cloudFileName = $"[{safeClassName}]_{currentUser.FullName}_{topic.Title}";
 
-                    int storageVersion = _storageVersion();
-                    string folderId = storageVersion == PracticeStorageVersions.V2
-                        ? await PracticeFolderAsync(topic, currentUser.ClassId, currentUser, DateTime.Now)
-                        : null;
-                    var (cloudMeta, permissionId) = await _cloudProvider.CreatePracticeFileAsync(topic.TemplateFileId,
-                        cloudFileName, MapWorkspaceAppToDocType(topic.AppType), await FindOptionalGoogleEmailAsync(_db, currentUser), folderId);
-
                     var newPractice = new StudentPractice
                     {
                         TopicId = topic.Id,
@@ -194,12 +195,11 @@ namespace itexam_v2.Services.Practices
                         ClassId = currentUser.ClassId,
                         PracticeTitle = cloudFileName,
                         AppType = topic.AppType,
-                        CloudFileId = cloudMeta.CloudFileId,
-                        FileUrl = cloudMeta.EmbedEditUrl ?? cloudMeta.WebViewLink,
-                        EmbedUrl = cloudMeta.EmbedPreviewUrl ?? cloudMeta.WebViewLink,
+                        CloudFileId = string.Empty,
+                        FileUrl = string.Empty,
+                        EmbedUrl = string.Empty,
                         AccessMode = WorkspaceAccessMode.AnyoneCanEdit,
-                        PermissionId = permissionId,
-                        StorageVersion = storageVersion,
+                        StorageVersion = _storageVersion(),
                         EditExpiresAt = DateTime.Now.AddMinutes(durationMins),
                         Status = PracticeStatus.InProgress,
                         CreatedAt = DateTime.Now
@@ -207,12 +207,16 @@ namespace itexam_v2.Services.Practices
 
                     _db.StudentPractices.Add(newPractice);
                     await _db.SaveChangesAsync();
+                    await PracticeDriveQueue.EnqueueAsync(_db, PracticeDriveJobKind.CreatePracticeFile, newPractice.Id,
+                        topic.TemplateFileId, cloudFileName, await FindOptionalGoogleEmailAsync(_db, currentUser));
+                    await _db.SaveChangesAsync();
                     transaction.Commit();
+                    PracticeDriveQueueWorker.Wake();
 
                     _db.Entry(newPractice).State = EntityState.Detached;
                     newPractice.Topic = topic;
 
-                    return model_Result<StudentPractice>.Success(newPractice, "Khởi tạo không gian thực hành thành công.");
+                    return model_Result<StudentPractice>.Success(newPractice, PracticeDriveQueue.PreparingMessage);
                 }
             }
             catch (Exception ex)
@@ -224,6 +228,60 @@ namespace itexam_v2.Services.Practices
             {
                 semaphore.Release();
             }
+        }
+
+        /// <summary>
+        /// Bài đang chờ hàng đợi tạo tệp: không gọi Drive, chỉ kích hoạt lại việc tạo tệp nếu lần trước thất bại.
+        /// </summary>
+        private async Task<model_Result<StudentPractice>> ResumePreparingPracticeAsync(PracticeTopic topic, StudentPractice practice,
+            UserSessionModel currentUser)
+        {
+            string lockReason = ReopenBlockReason(practice);
+            if (lockReason != null)
+            {
+                return model_Result<StudentPractice>.Fail(lockReason);
+            }
+
+            practice.AccessMode = WorkspaceAccessMode.AnyoneCanEdit;
+            practice.Status = PracticeStatus.InProgress;
+            var job = await PracticeDriveQueue.FindForUpdateAsync(_db, PracticeDriveJobKind.CreatePracticeFile, practice.Id);
+            if (job == null || job.FailedAtUtc.HasValue)
+            {
+                await PracticeDriveQueue.EnqueueAsync(_db, PracticeDriveJobKind.CreatePracticeFile, practice.Id,
+                    topic.TemplateFileId, practice.PracticeTitle, await FindOptionalGoogleEmailAsync(_db, currentUser));
+            }
+
+            practice.Topic = null;
+            await _db.SaveChangesAsync();
+            _db.Entry(practice).State = EntityState.Detached;
+            practice.Topic = topic;
+            return model_Result<StudentPractice>.Success(practice, PracticeDriveQueue.PreparingMessage);
+        }
+
+        public async Task<model_Result<bool>> GetPracticeFileStatusAsync(int practiceId, UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsStudent)
+            {
+                return model_Result<bool>.Fail("Không tìm thấy bài thực hành.");
+            }
+
+            var practice = await AccessScopeService.PracticesOwnedByStudent(_db.StudentPractices.AsNoTracking(), currentUser.UserId)
+                .Where(p => p.Id == practiceId).Select(p => new { p.AppType, p.CloudFileId }).FirstOrDefaultAsync();
+            if (practice == null)
+            {
+                return model_Result<bool>.Fail("Không tìm thấy bài thực hành.");
+            }
+
+            if (practice.AppType == WorkspaceAppType.DrawIO || !string.IsNullOrEmpty(practice.CloudFileId))
+            {
+                return model_Result<bool>.Success(true);
+            }
+
+            bool failed = await _db.PracticeDriveJobs.AsNoTracking().AnyAsync(j => j.Kind == PracticeDriveJobKind.CreatePracticeFile &&
+                j.TargetId == practiceId && j.FailedAtUtc != null);
+            return failed
+                ? model_Result<bool>.Fail(PracticeDriveQueue.FailedMessage)
+                : model_Result<bool>.Success(false, PracticeDriveQueue.PreparingMessage);
         }
 
         private async Task<model_Result<StudentPractice>> StartOrResumeDrawingAsync(PracticeTopic topic,
@@ -598,7 +656,7 @@ namespace itexam_v2.Services.Practices
                             return model_Result<bool>.Fail("Em chưa lưu ảnh sơ đồ nào. Hãy bấm \"Lưu sơ đồ\" trước khi nộp bài.");
                         }
                     }
-                    else
+                    else if (!practice.IsPreparingFile)
                     {
                         if (!practice.UsesPrivateStorage)
                         {
@@ -780,7 +838,8 @@ namespace itexam_v2.Services.Practices
                 }
             }
 
-            if (practice.AppType == WorkspaceAppType.DrawIO && practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit)
+            if ((practice.AppType == WorkspaceAppType.DrawIO || practice.IsPreparingFile) &&
+                practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit)
             {
                 practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
                 practice.EditExpiresAt = null;

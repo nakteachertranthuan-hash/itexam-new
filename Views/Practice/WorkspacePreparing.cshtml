@@ -1,0 +1,54 @@
+﻿@model itexam_v2.Models.Entities.StudentPractice
+@{
+    ViewBag.Title = "Thực hành: " + Model.PracticeTitle;
+}
+
+<main class="container py-5">
+    <div class="card shadow-sm mx-auto" style="max-width: 640px;">
+        <div class="card-body text-center p-4">
+            <h1 class="h5 fw-bold text-break mb-3">@Model.PracticeTitle</h1>
+            <div id="practice-file-preparing" role="status" aria-live="polite">
+                <div class="spinner-border text-primary mb-3" aria-hidden="true"></div>
+                <p class="mb-1 fw-semibold">Đang chuẩn bị tệp…</p>
+                <p class="small text-muted mb-0">Trang sẽ tự mở bài làm khi tệp Google sẵn sàng. Thời gian làm bài chỉ bắt đầu tính từ lúc đó.</p>
+            </div>
+            <div id="practice-file-failed" class="d-none" role="alert">
+                <p class="text-danger mb-3" id="practice-file-failed-message"></p>
+                <a class="btn btn-primary btn-sm" href="@Url.Action("Workspace", "Practice", new { topicId = Model.TopicId })">Thử lại</a>
+                <a class="btn btn-outline-secondary btn-sm ms-2" href="@Url.Action("Index", "Practice")">Quay lại danh sách</a>
+            </div>
+        </div>
+    </div>
+</main>
+
+@section scripts {
+    <script>
+    (function ($) {
+        const statusUrl = '@Url.Action("FileStatus", "Practice", new { practiceId = Model.Id })';
+        let checks = 0;
+        function showFailure(message) {
+            $('#practice-file-preparing').addClass('d-none');
+            $('#practice-file-failed-message').text(message || 'Chưa tạo được tệp bài làm. Hãy thử lại.');
+            $('#practice-file-failed').removeClass('d-none');
+        }
+        function check() {
+            checks++;
+            $.ajax({ url: statusUrl, cache: false, dataType: 'json', timeout: 15000 }).done(function (res) {
+                if (res && res.IsSuccess && res.Data === true) {
+                    window.location.reload();
+                } else if (res && !res.IsSuccess) {
+                    showFailure(res.Message);
+                } else if (checks >= 200) {
+                    showFailure('Tệp vẫn đang được chuẩn bị. Hãy thử lại sau ít phút.');
+                } else {
+                    setTimeout(check, 3000);
+                }
+            }).fail(function () {
+                if (checks >= 200) showFailure('Mất kết nối. Hãy thử lại.');
+                else setTimeout(check, 5000);
+            });
+        }
+        setTimeout(check, 2000);
+    })(jQuery);
+    </script>
+}

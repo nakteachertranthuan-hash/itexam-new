@@ -83,6 +83,7 @@
     <Compile Include="StudentLessonNoteTests.cs" />
     <Compile Include="StandalonePracticeAppTests.cs" />
     <Compile Include="PracticeStorageV2Tests.cs" />
+    <Compile Include="PracticeDriveQueueTests.cs" />
     <Compile Include="MigrationSeedTests.cs" />
     <Compile Include="LoadMetricsTests.cs" />
     <Compile Include="ActiveExamAttemptTests.cs" />

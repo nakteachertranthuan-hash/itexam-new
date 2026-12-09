@@ -749,6 +749,9 @@ namespace itexam_v2.Tests
 
             public Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(string templateFileId, string fileName,
                 CloudNativeDocType docType, string studentEmail, string parentFolderId = null) => throw new NotSupportedException();
+            public Task<string> ReservePracticeFileIdAsync() => throw new NotSupportedException();
+            public Task<(CloudFileMetadata File, string PermissionId)> CreateReservedPracticeFileAsync(string fileId, string templateFileId,
+                string fileName, CloudNativeDocType docType, string studentEmail, string parentFolderId = null) => throw new NotSupportedException();
             public Task<string> OpenPracticeFileAsync(string cloudFileId, string permissionId, string studentEmail)
                 => throw new NotSupportedException();
             public Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable, string studentEmail = null)

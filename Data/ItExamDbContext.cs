@@ -40,6 +40,7 @@ namespace itexam_v2.Data
         public DbSet<StudentPracticeImage> StudentPracticeImages { get; set; }
         public DbSet<PracticeDriveFolder> PracticeDriveFolders { get; set; }
         public DbSet<PracticeGradingGrant> PracticeGradingGrants { get; set; }
+        public DbSet<PracticeDriveJob> PracticeDriveJobs { get; set; }
 
         // 4. Phân hệ Ngân hàng câu hỏi & Kiểm tra
         public DbSet<Question> Questions { get; set; }
@@ -88,6 +89,7 @@ namespace itexam_v2.Data
             modelBuilder.Configurations.Add(new ExamAttemptAnswerConfiguration());
             modelBuilder.Configurations.Add(new ExamPracticeArtifactConfiguration());
             modelBuilder.Configurations.Add(new ExamPracticeCaptureJobConfiguration());
+            modelBuilder.Configurations.Add(new PracticeDriveJobConfiguration());
             modelBuilder.Configurations.Add(new StudentWrongQuestionProgressConfiguration());
             modelBuilder.Configurations.Add(new QuestionIssueReportConfiguration());
 

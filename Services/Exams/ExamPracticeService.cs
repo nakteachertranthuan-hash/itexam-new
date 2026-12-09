@@ -87,7 +87,28 @@ namespace itexam_v2.Services.Exams
                     return model_Result<ExamPracticeWorkspaceViewModel>.Success(
                         Workspace(questionId, WorkspaceAppType.DrawIO, ExamPracticeRules.DrawIoEmbedUrl, artifact?.CapturedAt));
                 const string closedMessage = "Lượt làm bài đã kết thúc, không thể mở thêm phần thực hành.";
-                if (DateTime.Now >= context.ExpiresAt || (artifact != null && string.IsNullOrWhiteSpace(artifact.EditUrl)))
+                if (DateTime.Now >= context.ExpiresAt)
+                    return model_Result<ExamPracticeWorkspaceViewModel>.Fail(closedMessage);
+
+                if (artifact != null && artifact.CloudFileId == null)
+                {
+                    var job = await PracticeDriveQueue.FindForUpdateAsync(_db, PracticeDriveJobKind.CreateExamFile, artifact.Id);
+                    bool failed = job == null || job.FailedAtUtc.HasValue;
+                    if (failed)
+                    {
+                        await PracticeDriveQueue.EnqueueAsync(_db, PracticeDriveJobKind.CreateExamFile, artifact.Id,
+                            context.Options.TemplateFileId?.Trim(), ExamFileName(attemptId, questionId, student),
+                            await PracticeWorkspaceService.FindOptionalGoogleEmailAsync(_db, student));
+                        await _db.SaveChangesAsync();
+                    }
+                    transaction.Commit();
+                    PracticeDriveQueueWorker.Wake();
+                    return failed && job != null
+                        ? model_Result<ExamPracticeWorkspaceViewModel>.Fail(PracticeDriveQueue.FailedMessage)
+                        : Preparing(questionId, context.Options.AppType);
+                }
+
+                if (artifact != null && string.IsNullOrWhiteSpace(artifact.EditUrl))
                     return model_Result<ExamPracticeWorkspaceViewModel>.Fail(closedMessage);
 
                 string studentEmail = await PracticeWorkspaceService.FindOptionalGoogleEmailAsync(_db, student);
@@ -106,45 +127,38 @@ namespace itexam_v2.Services.Exams
                         Workspace(questionId, context.Options.AppType, artifact.EditUrl, null));
                 }
 
-                string fileName = $"[Thi #{attemptId}]_{student.FullName}_Cau{questionId}";
-                int storageVersion = _storageVersion();
-                string folderId = storageVersion == PracticeStorageVersions.V2 ? await ExamFolderAsync(context, student) : null;
-                var (file, permissionId) = await _storage.CreatePracticeFileAsync(context.Options.TemplateFileId?.Trim(), fileName,
-                    ExamPracticeRules.DocTypeFor(context.Options.AppType), studentEmail, folderId);
-                string editUrl = file.EmbedEditUrl ?? file.WebViewLink;
                 DateTime now = DateTime.Now;
-                bool expired = now >= context.ExpiresAt;
-                DateTime? driveLockedAt = null;
-                if (expired)
-                {
-                    await _storage.SetPracticeFileEditableAsync(file.CloudFileId, permissionId, editable: false);
-                    driveLockedAt = DateTime.Now;
-                    editUrl = null;
-                }
-                _db.ExamPracticeArtifacts.Add(new ExamPracticeArtifact
+                artifact = new ExamPracticeArtifact
                 {
                     AttemptId = attemptId,
                     QuestionId = questionId,
                     SchoolId = context.SchoolId,
                     StudentId = student.UserId,
                     AppType = context.Options.AppType,
-                    CloudFileId = file.CloudFileId,
-                    PermissionId = permissionId,
-                    EditUrl = editUrl,
-                    DriveLockedAt = driveLockedAt,
-                    StorageVersion = storageVersion,
+                    StorageVersion = _storageVersion(),
                     CreatedAt = now,
                     UpdatedAt = now
-                });
-                if (!expired)
-                    MarkAnswer(context.Answer, "opened", now);
+                };
+                _db.ExamPracticeArtifacts.Add(artifact);
+                MarkAnswer(context.Answer, "opened", now);
+                await _db.SaveChangesAsync();
+                await PracticeDriveQueue.EnqueueAsync(_db, PracticeDriveJobKind.CreateExamFile, artifact.Id,
+                    context.Options.TemplateFileId?.Trim(), ExamFileName(attemptId, questionId, student), studentEmail);
                 await _db.SaveChangesAsync();
                 transaction.Commit();
-                if (expired)
-                    return model_Result<ExamPracticeWorkspaceViewModel>.Fail(closedMessage);
-                return model_Result<ExamPracticeWorkspaceViewModel>.Success(
-                    Workspace(questionId, context.Options.AppType, editUrl, null), "Đã mở tệp bài làm.");
+                PracticeDriveQueueWorker.Wake();
+                return Preparing(questionId, context.Options.AppType);
             }
+        }
+
+        private static string ExamFileName(int attemptId, int questionId, UserSessionModel student) =>
+            $"[Thi #{attemptId}]_{student.FullName}_Cau{questionId}";
+
+        private static model_Result<ExamPracticeWorkspaceViewModel> Preparing(int questionId, WorkspaceAppType appType)
+        {
+            var workspace = Workspace(questionId, appType, null, null);
+            workspace.Preparing = true;
+            return model_Result<ExamPracticeWorkspaceViewModel>.Success(workspace, PracticeDriveQueue.PreparingMessage);
         }
 
         public async Task<model_Result<ExamPracticeWorkspaceViewModel>> UploadDrawingAsync(int attemptId, int questionId, byte[] content)

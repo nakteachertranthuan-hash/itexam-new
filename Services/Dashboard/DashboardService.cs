@@ -460,8 +460,9 @@ namespace itexam_v2.Services.Dashboard
             foreach (var practice in practices)
             {
                 bool isDrawing = practice.AppType == WorkspaceAppType.DrawIO;
+                bool preparing = practice.IsPreparingFile;
                 if (practice.AccessMode != WorkspaceAccessMode.AnyoneCanEdit ||
-                    (isDrawing ? !savedDrawingIds.Contains(practice.Id) : !practice.UsesPrivateStorage))
+                    (isDrawing ? !savedDrawingIds.Contains(practice.Id) : !(practice.UsesPrivateStorage || preparing)))
                 {
                     result.SkippedCount++;
                     continue;
@@ -470,7 +471,7 @@ namespace itexam_v2.Services.Dashboard
                 bool saving = false;
                 try
                 {
-                    if (!isDrawing)
+                    if (!isDrawing && !preparing)
                     {
                         await lockFileAsync(practice);
                     }
@@ -674,11 +675,11 @@ namespace itexam_v2.Services.Dashboard
 
                 var openPractices = await query.ToListAsync();
                 var savedDrawingIds = await SavedDrawingIdsAsync(openPractices);
-                foreach (var item in openPractices.Where(p => p.UsesPrivateStorage || savedDrawingIds.Contains(p.Id)))
+                foreach (var item in openPractices.Where(p => p.UsesPrivateStorage || p.IsPreparingFile || savedDrawingIds.Contains(p.Id)))
                 {
                     try
                     {
-                        if (item.AppType != WorkspaceAppType.DrawIO)
+                        if (item.AppType != WorkspaceAppType.DrawIO && !item.IsPreparingFile)
                         {
                             await _cloudProvider.SetPracticeFileEditableAsync(item.CloudFileId, item.PermissionId, editable: false);
                         }
