@@ -68,6 +68,20 @@ async function run() {
     assert.equal(subjectChanges, 0, 'subject reset remains silent');
     await tick(window);
 
+    // Enter immediately after the final keystroke must not confirm the previous query.
+    tom.open();
+    tom.control_input.value = 'nguyen an';
+    tom.control_input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    tom.control_input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true }));
+    assert.equal(school.value, '0', 'immediate Enter selects the current search result');
+    await tick(window);
+    tom.open();
+    tom.control_input.value = 'dang van';
+    tom.control_input.dispatchEvent(new window.Event('input', { bubbles: true }));
+    tom.control_input.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true }));
+    assert.equal(school.value, '2', 'rapidly replacing a query cannot select a stale result');
+    await tick(window);
+
     let nativeChanges = 0;
     let jqueryChanges = 0;
     school.addEventListener('change', () => nativeChanges++);

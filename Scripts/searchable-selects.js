@@ -70,6 +70,8 @@
             dropdownParent: 'body',
             maxOptions: null,
             diacritics: true,
+            // All options are local: filter before a fast Enter can confirm stale results.
+            refreshThrottle: 0,
             placeholder: 'Gõ để tìm kiếm...',
             sortField: [{ field: '$order' }],
             render: {
