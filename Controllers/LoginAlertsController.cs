@@ -21,7 +21,7 @@ namespace itexam_v2.Controllers
                 var session = sessionHelper.GetCurrentSession();
                 var state = await new LoginDeviceGuardService(db).PingAsync(session, userActivity, examAttemptId);
                 if (state?.RenewAuthCookie == true)
-                    sessionHelper.RenewAuthCookie(session.Username, LoginDeviceGuardService.IdleTimeout);
+                    sessionHelper.RenewAuthCookie(session.Username, SessionIdlePolicy.ForRole(session.Role));
                 return Json(new
                 {
                     active = state != null,

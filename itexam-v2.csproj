@@ -187,6 +187,14 @@
     <Reference Include="System.Xml" />
     <Reference Include="WindowsBase" />
     <Reference Include="System.Configuration" />
+    <Reference Include="Microsoft.AspNet.SessionState.SessionStateModule">
+      <HintPath>packages\Microsoft.AspNet.SessionState.SessionStateModule.1.1.0\lib\Net462\Microsoft.AspNet.SessionState.SessionStateModule.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
+    <Reference Include="Microsoft.AspNet.SessionState.SqlSessionStateProviderAsync">
+      <HintPath>packages\Microsoft.AspNet.SessionState.SqlSessionStateProviderAsync.1.1.0\lib\Net462\Microsoft.AspNet.SessionState.SqlSessionStateProviderAsync.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
     <Reference Include="Microsoft.AspNet.SignalR.Core">
       <HintPath>packages\Microsoft.AspNet.SignalR.Core.2.4.3\lib\net45\Microsoft.AspNet.SignalR.Core.dll</HintPath>
     </Reference>
@@ -258,6 +266,7 @@
     <Compile Include="Helpers\Security\AccountActivation.cs" />
     <Compile Include="Helpers\Security\PasswordHasherHelper.cs" />
     <Compile Include="Helpers\Session\SessionHelper.cs" />
+    <Compile Include="Helpers\Session\SessionIdlePolicy.cs" />
     <Compile Include="Migrations\202611130411486_InitialItExamV2Schema.cs" />
     <Compile Include="Migrations\202611130411486_InitialItExamV2Schema.Designer.cs">
       <DependentUpon>202611130411486_InitialItExamV2Schema.cs</DependentUpon>

@@ -91,7 +91,7 @@ namespace itexam_v2.Controllers
             // ==============================================================
             // Cấp Cookie sau khi Service báo đăng nhập thành công
             // ==============================================================
-            _sessionHelper.SetAuthCookie(result.Data.Username);
+            _sessionHelper.SetAuthCookie(result.Data);
             ClearTransfer();
 
             if (result.Data.IsStudent && !result.Data.IsProfileCompleted)
@@ -172,7 +172,7 @@ namespace itexam_v2.Controllers
             // ==============================================================
             // Cấp Cookie cho user đăng nhập bằng Google
             // ==============================================================
-            _sessionHelper.SetAuthCookie(result.Data.Username);
+            _sessionHelper.SetAuthCookie(result.Data);
             ClearTransfer();
 
             string redirectUrl = (result.Data.IsStudent && !result.Data.IsProfileCompleted)
@@ -255,7 +255,7 @@ namespace itexam_v2.Controllers
 
             string returnUrl = Session?[TransferReturnUrlKey] as string;
             ClearTransfer();
-            _sessionHelper.SetAuthCookie(result.Data.Username);
+            _sessionHelper.SetAuthCookie(result.Data);
             string redirectUrl = await GetTransferDestinationAsync(result.Data, returnUrl);
             return Json(model_Result<object>.Success(new { redirectUrl }));
         }

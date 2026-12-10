@@ -7,10 +7,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
 using System.Web.Security;
+using System.Web.SessionState;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Entities;
+using itexam_v2.Models.Teacher;
 using itexam_v2.Services.Auth;
 using NUnit.Framework;
 
@@ -21,6 +23,98 @@ namespace itexam_v2.Tests
     {
         private static readonly DateTime Now = new DateTime(2026, 11, 26, 8, 0, 0, DateTimeKind.Utc);
         private static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(20);
+
+        [TestCase(UserRole.Teacher, 60)]
+        [TestCase(UserRole.Student, 30)]
+        [TestCase(UserRole.Admin, 20)]
+        [TestCase(UserRole.Principal, 20)]
+        public void RoleIdleCutoffBlocksASecondLoginUntilTheOwnerExpires(UserRole role, int minutes)
+        {
+            var user = ActiveStudent();
+            user.Role = role;
+            LoginDeviceGuardService.StartSession(user, Now);
+            var owner = SessionFor(user);
+            var before = Now.AddMinutes(minutes - 1);
+            var cutoff = Now.AddMinutes(minutes);
+
+            Assert.That(SessionIdlePolicy.ForRole(role), Is.EqualTo(TimeSpan.FromMinutes(minutes)));
+            Assert.That(LoginDeviceGuardService.HasValidSession(user, before), Is.True);
+            Assert.That(LoginDeviceGuardService.TryStartUnclaimedSession(user, before), Is.False);
+            Assert.That(user.SecurityStamp, Is.EqualTo(owner.SecurityStamp));
+            Assert.That(LoginDeviceGuardService.HasValidSession(user, cutoff), Is.False);
+            Assert.That(LoginDeviceGuardService.TryStartUnclaimedSession(user, cutoff), Is.True);
+            Assert.That(user.SecurityStamp, Is.Not.EqualTo(owner.SecurityStamp));
+        }
+
+        [TestCase(UserRole.Teacher, 60)]
+        [TestCase(UserRole.Student, 30)]
+        [TestCase(UserRole.Admin, 20)]
+        public void SessionAndNonpersistentAuthTicketUseTheAccountIdleWindow(UserRole role, int minutes)
+        {
+            var prior = HttpContext.Current;
+            using (var output = new StringWriter())
+            {
+                var context = new HttpContext(new HttpRequest("", "http://localhost/Account/Login", ""), new HttpResponse(output));
+                var state = new HttpSessionStateContainer("session", new SessionStateItemCollection(),
+                    new HttpStaticObjectsCollection(), 60, true, HttpCookieMode.UseCookies, SessionStateMode.Custom, false);
+                SessionStateUtility.AddHttpSessionStateToContext(context, state);
+                HttpContext.Current = context;
+                try
+                {
+                    new SessionHelper().SetSession(new UserSessionModel { Role = role });
+                    Assert.That(context.Session.Timeout, Is.EqualTo(minutes));
+
+                    var now = Now.ToLocalTime();
+                    var lifetime = SessionIdlePolicy.ForRole(role);
+                    var ticket = SessionHelper.CreateAuthTicket("owner", now, lifetime, "/");
+                    Assert.That(ticket.IsPersistent, Is.False);
+                    Assert.That(ticket.Expiration, Is.EqualTo(now.AddMinutes(minutes)));
+                    Assert.That(SessionHelper.NeedsAuthCookieRenewal(ticket, "owner", now, lifetime), Is.False);
+                    Assert.That(SessionHelper.NeedsAuthCookieRenewal(ticket, "owner", now.AddMinutes(1), lifetime), Is.True);
+                }
+                finally
+                {
+                    HttpContext.Current = prior;
+                }
+            }
+        }
+
+        [Test]
+        public void SqlSessionPayloadsSurviveSessionStateSerialization()
+        {
+            var user = SessionFor(ActiveStudent());
+            user.VerifiedGoogleSubject = "subject";
+            var items = new SessionStateItemCollection
+            {
+                [SessionHelper.SessionKey] = user,
+                ["ExamSchoolAssignment:42"] = new List<ExamSchoolMappingRow>
+                {
+                    new ExamSchoolMappingRow { ExamId = 1, AttemptSchoolIds = new List<int> { 5 } }
+                },
+                ["TransferToken"] = "transfer",
+                ["PasswordResetToken"] = "reset",
+                ["__ControllerTempData"] = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["ResetNotice"] = "notice"
+                }
+            };
+
+            using (var stream = new MemoryStream())
+            using (var writer = new BinaryWriter(stream))
+            using (var reader = new BinaryReader(stream))
+            {
+                items.Serialize(writer);
+                stream.Position = 0;
+                var restored = SessionStateItemCollection.Deserialize(reader);
+                var restoredUser = (UserSessionModel)restored[SessionHelper.SessionKey];
+                Assert.That(restoredUser.SecurityStamp, Is.EqualTo(user.SecurityStamp));
+                Assert.That(restoredUser.VerifiedGoogleSubject, Is.EqualTo(user.VerifiedGoogleSubject));
+                Assert.That(((List<ExamSchoolMappingRow>)restored["ExamSchoolAssignment:42"])[0].AttemptSchoolIds, Is.EqualTo(new[] { 5 }));
+                Assert.That(restored["TransferToken"], Is.EqualTo("transfer"));
+                Assert.That(restored["PasswordResetToken"], Is.EqualTo("reset"));
+                Assert.That(((Dictionary<string, object>)restored["__ControllerTempData"])["ResetNotice"], Is.EqualTo("notice"));
+            }
+        }
 
         [TestCase(null)]
         [TestCase(-12)]
@@ -421,14 +515,14 @@ namespace itexam_v2.Tests
             var oldGroup = LoginAlertTicket.AuthorizedGroup(user, oldSession, user.Username, Now);
             Assert.That(oldGroup, Does.StartWith("u:42:"));
             Assert.That(LoginAlertTicket.AuthorizedGroup(user, oldSession, "another-user", Now), Is.Null);
-            Assert.That(LoginAlertTicket.AuthorizedGroup(user, oldSession, user.Username, Now.AddMinutes(10)), Is.Null);
+            Assert.That(LoginAlertTicket.AuthorizedGroup(user, oldSession, user.Username, Now.AddMinutes(20)), Is.Null);
 
             LoginDeviceGuardService.StartSession(user, Now);
             Assert.That(LoginAlertTicket.AuthorizedGroup(user, oldSession, user.Username, Now), Is.Null);
             var targets = new List<string>();
             Func<string, Task> send = group => { targets.Add(group); return Task.CompletedTask; };
             await SignalRLoginAlertNotifier.PublishForCurrentSessionAsync(user, Now.AddMinutes(1), send);
-            await SignalRLoginAlertNotifier.PublishForCurrentSessionAsync(user, Now.AddMinutes(20), send);
+            await SignalRLoginAlertNotifier.PublishForCurrentSessionAsync(user, Now.AddMinutes(30), send);
             Assert.That(targets, Is.EqualTo(new[] { LoginAlertTicket.AuthorizedGroup(user, SessionFor(user), user.Username, Now) }));
             Assert.That(targets, Does.Not.Contain(oldGroup));
             Assert.That(user.ActiveSessionLastActivityAt, Is.EqualTo(Now));

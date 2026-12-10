@@ -1618,7 +1618,7 @@ namespace itexam_v2.Tests
         {
             public UserSessionModel GetCurrentSession() => new UserSessionModel { Role = UserRole.Teacher, AuthProvider = AuthProviderType.Local };
             public void SetSession(UserSessionModel sessionModel) => throw new NotSupportedException();
-            public void SetAuthCookie(string username) => throw new NotSupportedException();
+            public void SetAuthCookie(UserSessionModel session) => throw new NotSupportedException();
             public void RenewAuthCookie(string username, TimeSpan minimumLifetime) => throw new NotSupportedException();
             public void ClearSession() => throw new NotSupportedException();
         }

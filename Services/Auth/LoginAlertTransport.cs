@@ -12,6 +12,7 @@ using System.Web.Security;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
+using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Entities;
 using Microsoft.AspNet.SignalR;
 using Microsoft.AspNet.SignalR.Hubs;
@@ -55,7 +56,8 @@ namespace itexam_v2.Services.Auth
 
         internal static string AuthorizedGroup(AppUser user, UserSessionModel session, string username, DateTime now)
         {
-            return LoginDeviceGuardService.MatchesSession(user, session, now, LoginDeviceGuardService.IdleTimeout) &&
+            return session != null &&
+                LoginDeviceGuardService.MatchesSession(user, session, now, SessionIdlePolicy.ForRole(session.Role)) &&
                 string.Equals(user.Username, username, StringComparison.OrdinalIgnoreCase)
                 ? GroupName(user.Id, user.SecurityStamp)
                 : null;
@@ -151,7 +153,7 @@ namespace itexam_v2.Services.Auth
 
         internal static Task PublishForCurrentSessionAsync(AppUser user, DateTime now, Func<string, Task> publish)
         {
-            return LoginDeviceGuardService.HasValidSession(user, now, LoginDeviceGuardService.IdleTimeout)
+            return LoginDeviceGuardService.HasValidSession(user, now)
                 ? publish(LoginAlertTicket.GroupName(user.Id, user.SecurityStamp))
                 : Task.CompletedTask;
         }

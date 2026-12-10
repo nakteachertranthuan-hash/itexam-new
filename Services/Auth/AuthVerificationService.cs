@@ -62,7 +62,7 @@ namespace itexam_v2.Services.Auth
             {
                 _sessionHelper.SetSession(session);
             }
-            _sessionHelper.RenewAuthCookie(session.Username, LoginDeviceGuardService.IdleTimeout);
+            _sessionHelper.RenewAuthCookie(session.Username, SessionIdlePolicy.ForRole(session.Role));
         }
 
         private async Task<model_Result<UserSessionModel>> VerifyCoreAsync(
@@ -150,7 +150,7 @@ namespace itexam_v2.Services.Auth
         private async Task<model_Result<UserSessionModel>> ExpireSessionAsync(UserSessionModel session)
         {
             var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == session.UserId).ConfigureAwait(false);
-            var reason = LoginDeviceGuardService.GetRejectionReason(user, session, DateTime.UtcNow, LoginDeviceGuardService.IdleTimeout);
+            var reason = LoginDeviceGuardService.GetRejectionReason(user, session, DateTime.UtcNow, SessionIdlePolicy.ForRole(session.Role));
             LoginDeviceGuardService.LogRejection("AuthVerification", reason ?? "SessionChanged", session);
             return model_Result<UserSessionModel>.SessionFail(SessionVerifyStatus.SessionExpired,
                 "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");

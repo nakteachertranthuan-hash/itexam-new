@@ -6,11 +6,11 @@ using System.Diagnostics;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
-using System.Web.Configuration;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
 using itexam_v2.Helpers.Security;
+using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.Email;
 
@@ -66,9 +66,6 @@ namespace itexam_v2.Services.Auth
         private static readonly TimeSpan PresenceWriteInterval = TimeSpan.FromMinutes(1);
         public const string SecretCodeHashAppSetting = "LoginTransfer:SecretCodeHash";
         private const string SecretCodeUnavailable = "Không thể xác minh bằng mã bí mật cho yêu cầu này.";
-        internal static readonly TimeSpan IdleTimeout =
-            (WebConfigurationManager.GetSection("system.web/sessionState") as SessionStateSection)?.Timeout
-            ?? TimeSpan.FromMinutes(20);
 
         private readonly ItExamDbContext _db;
         private readonly ILoginAlertNotifier _notifier;
@@ -78,6 +75,9 @@ namespace itexam_v2.Services.Auth
             _db = db;
             _notifier = notifier ?? new SignalRLoginAlertNotifier(db);
         }
+
+        internal static bool HasValidSession(AppUser user, DateTime now) =>
+            user != null && HasValidSession(user, now, SessionIdlePolicy.ForRole(user.Role));
 
         internal static bool HasValidSession(AppUser user, DateTime now, TimeSpan timeout)
         {
@@ -109,7 +109,7 @@ namespace itexam_v2.Services.Auth
                 "UPDATE dbo.Users SET ActiveSessionLastActivityAt = CASE WHEN ActiveSessionLastActivityAt < @p0 THEN @p0 ELSE ActiveSessionLastActivityAt END " +
                 "WHERE Id = @p1 AND SecurityStamp = @p2 AND ActiveSessionStamp = SecurityStamp " +
                 "AND Role = @p3 AND IsActive = 1 AND ActiveSessionLastActivityAt > @p4",
-                now, session.UserId, session.SecurityStamp, (int)session.Role, now - IdleTimeout).ConfigureAwait(false) == 1;
+                now, session.UserId, session.SecurityStamp, (int)session.Role, now - SessionIdlePolicy.ForRole(session.Role)).ConfigureAwait(false) == 1;
         }
 
         internal async Task EndAsync(UserSessionModel session)
@@ -118,7 +118,7 @@ namespace itexam_v2.Services.Auth
             using (var transaction = _db.Database.BeginTransaction())
             {
                 var user = await LockUserAsync(session.UserId);
-                if (!MatchesSession(user, session, DateTime.UtcNow, IdleTimeout)) return;
+                if (!MatchesSession(user, session, DateTime.UtcNow, SessionIdlePolicy.ForRole(session.Role))) return;
                 EndSession(user);
                 await _db.SaveChangesAsync();
                 transaction.Commit();
@@ -139,18 +139,15 @@ namespace itexam_v2.Services.Auth
         internal async Task<AppUser> LockCurrentUserAsync(UserSessionModel session)
         {
             var user = await LockUserAsync(session.UserId);
-            return MatchesSession(user, session, DateTime.UtcNow, IdleTimeout) ? user : null;
+            return MatchesSession(user, session, DateTime.UtcNow, SessionIdlePolicy.ForRole(session.Role)) ? user : null;
         }
 
         internal async Task<bool> GuardAsync(AppUser user, LoginDeviceAttempt attempt, AuthProviderType provider,
             string googleSubject = null, string googleEmail = null)
         {
             var now = DateTime.UtcNow;
-            if (!HasValidSession(user, now, IdleTimeout))
-            {
-                StartSession(user, now);
+            if (TryStartUnclaimedSession(user, now))
                 return true;
-            }
 
             var openRequests = await _db.LoginTransferRequests.Where(r => r.UserId == user.Id &&
                 (r.Status == LoginTransferStatus.Pending || r.Status == LoginTransferStatus.Approved)).ToListAsync();
@@ -186,6 +183,13 @@ namespace itexam_v2.Services.Auth
             return false;
         }
 
+        internal static bool TryStartUnclaimedSession(AppUser user, DateTime now)
+        {
+            if (HasValidSession(user, now)) return false;
+            StartSession(user, now);
+            return true;
+        }
+
         internal static void Supersede(LoginTransferRequest request, DateTime now)
         {
             if (request.Status == LoginTransferStatus.Pending || request.Status == LoginTransferStatus.Approved)
@@ -218,7 +222,8 @@ namespace itexam_v2.Services.Auth
                 var user = await _db.Users.SqlQuery(
                     "SELECT * FROM dbo.Users WITH (UPDLOCK, ROWLOCK) WHERE Id = @p0", session.UserId).SingleOrDefaultAsync();
                 var now = DateTime.UtcNow;
-                var rejection = GetRejectionReason(user, session, now, IdleTimeout);
+                var timeout = SessionIdlePolicy.ForRole(session.Role);
+                var rejection = GetRejectionReason(user, session, now, timeout);
                 if (rejection != null)
                 {
                     LogRejection("LoginAlerts", rejection, session);
@@ -228,7 +233,7 @@ namespace itexam_v2.Services.Auth
                 bool renew = examAttemptId.HasValue
                     ? await LiveExamAttempts(_db.ExamAttempts, user, examAttemptId.Value, now.ToLocalTime()).AnyAsync()
                     : userActivity;
-                RecordPresence(user, session, now, IdleTimeout, renew);
+                RecordPresence(user, session, now, timeout, renew);
                 var requests = await Pending(user, now).ToListAsync();
                 foreach (var request in requests)
                 {
@@ -297,7 +302,7 @@ namespace itexam_v2.Services.Auth
             {
                 var user = await LockUserAsync(userId);
                 var now = DateTime.UtcNow;
-                if (!MatchesSession(user, actor, now, IdleTimeout))
+                if (!MatchesSession(user, actor, now, SessionIdlePolicy.ForRole(actor.Role)))
                 {
                     return model_Result<bool>.Fail("Bạn không có quyền xác nhận yêu cầu này.");
                 }
@@ -321,7 +326,7 @@ namespace itexam_v2.Services.Auth
         {
             var classIds = await new AccessScopeService(_db).GetStudentAccountClassIdsAsync(teacher);
             if (classIds.Count == 0) return Array.Empty<TeacherLoginHelpNotice>();
-            var cutoff = now - IdleTimeout;
+            var cutoff = now - SessionIdlePolicy.ForRole(UserRole.Student);
             return await _db.LoginTransferRequests.AsNoTracking().Where(r => r.TeacherHelpRequestedAt.HasValue &&
                     !r.TeacherHelpDeniedAt.HasValue && r.Status == LoginTransferStatus.Pending && r.ExpiresAt > now &&
                     r.ExpectedStamp == r.User.SecurityStamp && r.User.Role == UserRole.Student && r.User.IsActive &&
@@ -354,7 +359,7 @@ namespace itexam_v2.Services.Auth
                     return model_Result<bool>.Fail("Bạn không có quyền kết thúc phiên đăng nhập của tài khoản này.");
 
                 var now = DateTime.UtcNow;
-                if (!HasValidSession(user, now, IdleTimeout))
+                if (!HasValidSession(user, now))
                     return model_Result<bool>.Fail("Tài khoản này không còn phiên đăng nhập đang hoạt động.");
                 var request = await _db.LoginTransferRequests.SingleOrDefaultAsync(r => r.Id == requestId);
                 if (!IsOpenTeacherHelp(request, user, now)) return model_Result<bool>.Fail(ClosedMessage);
@@ -499,7 +504,7 @@ namespace itexam_v2.Services.Auth
             {
                 var now = DateTime.UtcNow;
                 if (!IsCurrent(request, user, now, LoginTransferStatus.Pending) || request.TeacherHelpDeniedAt.HasValue ||
-                    !HasValidSession(user, now, IdleTimeout))
+                    !HasValidSession(user, now))
                     return model_Result<DateTime>.Fail(ClosedMessage);
                 if (request.TeacherHelpRequestedAt.HasValue)
                     return model_Result<DateTime>.Success(request.TeacherHelpRequestedAt.Value);
