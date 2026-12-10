@@ -20,6 +20,10 @@ async function run() {
         <option value="">-- Vui lòng chọn trường trước --</option>
       </select>
       <select id="status"><option value="all">Tất cả</option><option value="done">Đã nộp</option></select>
+      <select id="subject" name="SubjectId" class="js-searchable-select" required>
+        <option value="101" selected data-primary="true">Tin học</option>
+        <optgroup label="Môn bổ sung"><option value="102">Công nghệ</option><option value="103">Toán</option></optgroup>
+      </select>
     </form>`, { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://itexam.test/' });
     const { window } = dom;
     const { document } = window;
@@ -46,6 +50,17 @@ async function run() {
     assert.equal(tom.options['3'], undefined, 'hidden school-year options are not searchable');
     assert.equal(classes.tomselect.isDisabled, true);
     assert.equal(school.checkValidity(), true);
+
+    const subject = document.getElementById('subject');
+    const subjectOrder = () => Array.from(subject.options, option => option.value);
+    assert.deepEqual(subjectOrder(), ['101', '102', '103'], 'initialization preserves the primary-subject first slot');
+    subject.tomselect.setValue('102');
+    await tick(window);
+    assert.deepEqual(subjectOrder(), ['101', '102', '103'], 'selecting a subject does not reorder native options');
+    assert.equal(subject.querySelector('[value="102"]').parentElement.tagName, 'OPTGROUP', 'optgroup membership survives selection');
+    assert.equal(new window.FormData(document.getElementById('edit')).get('SubjectId'), '102');
+    subject.tomselect.setValue('101');
+    await tick(window);
 
     let nativeChanges = 0;
     let jqueryChanges = 0;
@@ -127,7 +142,7 @@ async function run() {
     await tick(window);
     assert.ok(added.tomselect, 'AJAX/modal-inserted controls initialized');
     window.ItExamSearchableSelects.scan(document);
-    assert.equal(document.querySelectorAll('.itexam-searchable-select').length, 3, 'initialization is idempotent');
+    assert.equal(document.querySelectorAll('.itexam-searchable-select').length, 4, 'initialization is idempotent');
     added.remove();
     await tick(window);
     assert.equal(added.tomselect, undefined, 'removed controls are cleaned up');

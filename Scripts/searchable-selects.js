@@ -8,6 +8,19 @@
     var watch = { childList: true, subtree: true, characterData: true, attributes: true,
         attributeFilter: ['disabled', 'hidden', 'selected', 'value', 'label', 'style'] };
 
+    // Tom Select normally moves selected options to the end of the native select.
+    // These lists are server-owned: keep their order, metadata and optgroups intact.
+    window.TomSelect.define('itexam_native_options', function () {
+        this.hook('instead', 'updateOriginalInput', function (opts) {
+            var tom = this;
+            Array.from(tom.input.options).forEach(function (option) {
+                option.selected = tom.items.indexOf(option.value) !== -1;
+            });
+            if (!tom.items.length) tom.input.selectedIndex = -1;
+            if (tom.isSetup && !(opts && opts.silent)) tom.trigger('change', tom.getValue());
+        });
+    });
+
     function snapshot(select) {
         return JSON.stringify([select.disabled, Array.from(select.options, function (option) {
             return [option.value, option.text, option.selected, option.disabled, option.hidden,
@@ -49,6 +62,7 @@
         // Some existing form labels wrap a field or sit beside it without a for attribute.
         var nearbyLabel = label || (select.parentElement && select.parentElement.querySelector('label'));
         var tom = new window.TomSelect(select, {
+            plugins: ['itexam_native_options'],
             create: false,
             allowEmptyOption: true,
             copyClassesToDropdown: false,
