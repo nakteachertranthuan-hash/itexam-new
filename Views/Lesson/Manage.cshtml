@@ -489,7 +489,14 @@
             $('#editor-form-title').text('Soạn Bài học & Lộ trình mới');
             quizItems = [];
             renderQuizBuilder();
-            EditorHelper.clearAll();
+            ['lesson-title', 'lesson-summary', 'lesson-content-html'].forEach(function (id) {
+                const editor = window.tinymce && tinymce.get(id);
+                if (editor) {
+                    editor.resetContent('');
+                } else {
+                    $('#' + id).empty();
+                }
+            });
             filterPracticeTopicsByGrade();
         });
 
@@ -603,11 +610,11 @@
             }).then(function (result) {
                 if (result.isConfirmed) {
                     postLessonAction('@Url.Action("DeleteLesson", "Lesson")', $control, null, function () {
+                        $control.closest('.js-managed-lesson').remove();
+                        $('#managed-lesson-count').text($('.js-managed-lesson').length);
                         if ($('#lesson-id').val() === lessonId) {
                             $('#btn-reset-lesson').trigger('click');
                         }
-                        $control.closest('.js-managed-lesson').remove();
-                        $('#managed-lesson-count').text($('.js-managed-lesson').length);
                     });
                 }
             });
