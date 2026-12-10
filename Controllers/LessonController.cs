@@ -67,7 +67,7 @@ namespace itexam_v2.Controllers
             if (!result.IsSuccess)
             {
                 TempData["ErrorMessage"] = result.Message;
-                return RedirectToAction("Index");
+                return RedirectToAction(currentUser?.IsTeacher == true ? "Manage" : "Index");
             }
 
             return View(result.Data);
@@ -148,6 +148,24 @@ namespace itexam_v2.Controllers
             }
 
             var result = await _lessonService.SaveLessonByTeacherAsync(model);
+            return Json(result);
+        }
+
+        [HttpPost]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> DeleteLesson(int lessonId)
+        {
+            var result = await _lessonService.DeleteLessonByTeacherAsync(lessonId);
+            return Json(result);
+        }
+
+        [HttpPost]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> SetLessonAvailability(int lessonId, bool isPublished, bool isLocked)
+        {
+            var result = await _lessonService.SetLessonAvailabilityAsync(lessonId, isPublished, isLocked);
             return Json(result);
         }
 

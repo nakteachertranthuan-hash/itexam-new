@@ -399,6 +399,10 @@
     <Compile Include="Migrations\202612100010000_ExpandExamScorePrecision.Designer.cs">
       <DependentUpon>202612100010000_ExpandExamScorePrecision.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202612100430000_AddLessonLock.cs" />
+    <Compile Include="Migrations\202612100430000_AddLessonLock.Designer.cs">
+      <DependentUpon>202612100430000_AddLessonLock.cs</DependentUpon>
+    </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -847,6 +851,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612100010000_ExpandExamScorePrecision.resx">
       <DependentUpon>202612100010000_ExpandExamScorePrecision.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612100430000_AddLessonLock.resx">
+      <DependentUpon>202612100430000_AddLessonLock.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

@@ -53,7 +53,7 @@ namespace itexam_v2.Services.Lessons
             }
 
             int studentId = currentUser.UserId;
-            var accessibleLessons = LessonScope.ForStudent(_db.Lessons.AsNoTracking(), currentUser);
+            var accessibleLessons = LessonScope.OpenForStudent(_db.Lessons.AsNoTracking(), currentUser);
 
             IQueryable<StudentLessonNote> notesQuery = _db.StudentLessonNotes
                 .AsNoTracking()
@@ -106,7 +106,7 @@ namespace itexam_v2.Services.Lessons
                 return model_Result<StudentLessonNoteItemViewModel>.Fail(validationError);
             }
 
-            var lesson = await LessonScope.ForStudent(_db.Lessons.AsNoTracking(), currentUser)
+            var lesson = await LessonScope.OpenForStudent(_db.Lessons.AsNoTracking(), currentUser)
                 .FirstOrDefaultAsync(l => l.Id == input.LessonId);
             if (lesson == null)
             {
