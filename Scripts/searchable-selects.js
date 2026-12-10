@@ -52,8 +52,11 @@
             create: false,
             allowEmptyOption: true,
             copyClassesToDropdown: false,
+            // Auth cards and responsive tables clip descendants with overflow:hidden/auto.
+            dropdownParent: 'body',
             maxOptions: null,
             diacritics: true,
+            placeholder: 'Gõ để tìm kiếm...',
             sortField: [{ field: '$order' }],
             render: {
                 no_results: function () { return '<div class="no-results">Không tìm thấy kết quả</div>'; }
@@ -61,9 +64,12 @@
         });
         tom.wrapper.classList.add('itexam-searchable-select');
         tom.wrapper.classList.remove('form-select', 'input-field', 'js-searchable-select');
+        tom.dropdown.classList.add('itexam-searchable-dropdown');
+        tom.on('dropdown_open', function () {
+            tom.dropdown.style.font = window.getComputedStyle(tom.control).font;
+        });
         tom.control_input.setAttribute('aria-label', select.getAttribute('aria-label') ||
             (nearbyLabel ? nearbyLabel.textContent.trim() : 'Chọn và tìm kiếm'));
-        tom.control_input.setAttribute('placeholder', 'Gõ để tìm kiếm...');
         ['aria-describedby', 'aria-invalid'].forEach(function (name) {
             if (select.hasAttribute(name)) tom.control_input.setAttribute(name, select.getAttribute(name));
         });
@@ -102,6 +108,12 @@
             event.target.querySelectorAll(selector).forEach(refresh);
         }, 0);
     });
+    // Tom Select follows window scrolling; capture nested modal/table scrolling as well.
+    document.addEventListener('scroll', function () {
+        records.forEach(function (record, select) {
+            if (select.tomselect.isOpen) select.tomselect.positionDropdown();
+        });
+    }, true);
 
     function start() {
         scan(document);

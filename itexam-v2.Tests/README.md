@@ -1,5 +1,9 @@
 # Regression tests
 
+For Tom Select DOM regressions (Node.js 18+), run `npm install` and
+`npm run test:selects` from `itexam-v2.Tests`. These use the locally vendored
+Tom Select and jQuery with jsdom; no server, credentials or database is required.
+
 The tests run without SQL Server, credentials, or a running web app. Restore with
 `nuget restore itexam-v2.sln` from the repository root (on Mono, use
 `mono /path/to/nuget.exe restore itexam-v2.sln`).

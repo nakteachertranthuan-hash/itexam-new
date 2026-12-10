@@ -23,6 +23,8 @@ async function run() {
     </form>`, { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://itexam.test/' });
     const { window } = dom;
     const { document } = window;
+    const errors = [];
+    window.addEventListener('error', event => errors.push(event.error));
     window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {} });
     window.eval(read('Scripts/requiredJS/jquery-3.7.1.js'));
     window.eval(read('Scripts/requiredJS/tom-select.complete.min.js'));
@@ -33,6 +35,7 @@ async function run() {
     const classes = document.getElementById('class');
     const tom = school.tomselect;
     assert.ok(tom);
+    assert.equal(tom.dropdown.parentElement, document.body, 'menus escape auth/table clipping');
     assert.equal(document.getElementById('status').tomselect, undefined, 'short lists stay native');
     assert.equal(tom.getValue(), '2', 'initial/server-selected value survives');
     assert.equal(tom.control_input.getAttribute('aria-label'), 'Trường học');
@@ -144,6 +147,9 @@ async function run() {
         assert.ok(read(file).includes('js-searchable-select'), file + ' opts in');
         assert.equal(fs.readFileSync(path.join(root, file)).subarray(0, 3).toString('hex'), 'efbbbf', file + ' retains BOM');
     }
+    document.querySelectorAll('select.js-searchable-select').forEach(select => select.remove());
+    await tick(window);
+    assert.deepEqual(errors, [], 'no asynchronous DOM errors');
     dom.window.close();
     console.log('Searchable select DOM regressions passed.');
 }

@@ -8,9 +8,9 @@
 .itexam-searchable-select .ts-control .item { white-space: normal; overflow-wrap: anywhere; }
 .itexam-searchable-select.focus .ts-control { border-color: #2459b8; box-shadow: 0 0 0 3px #2459b820; }
 .itexam-searchable-select.disabled .ts-control { background: #eef2f7; color: #5c6e87; opacity: 1; }
-.itexam-searchable-select .ts-dropdown { font: inherit; border-color: #a9b8cd; z-index: 1060; }
-.itexam-searchable-select .ts-dropdown .option { padding: 9px 12px; overflow-wrap: anywhere; }
-.itexam-searchable-select .ts-dropdown .active { background: #e3edfc; color: #172c49; }
+.itexam-searchable-dropdown { border-color: #a9b8cd; z-index: 1060; }
+.itexam-searchable-dropdown .option { padding: 9px 12px; overflow-wrap: anywhere; }
+.itexam-searchable-dropdown .active { background: #e3edfc; color: #172c49; }
 .itexam-searchable-select.auth-searchable-select { width: 100%; }
 .auth-searchable-select .ts-control { min-height: 48px; padding: 12px; font-size: .9rem; }
 /* The older mobile-only native-select caption would duplicate the Tom Select item. */
