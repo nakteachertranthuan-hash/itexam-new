@@ -15,7 +15,7 @@ namespace itexam_v2.Helpers.Session
     {
         UserSessionModel GetCurrentSession();
         void SetSession(UserSessionModel sessionModel);
-        void SetAuthCookie(string username);
+        void SetAuthCookie(UserSessionModel session);
         void RenewAuthCookie(string username, TimeSpan minimumLifetime);
         void ClearSession();
     }
@@ -55,16 +55,16 @@ namespace itexam_v2.Helpers.Session
             if (context?.Session != null)
             {
                 sessionModel.LastVerifiedAt = DateTime.Now;
+                context.Session.Timeout = (int)SessionIdlePolicy.ForRole(sessionModel.Role).TotalMinutes;
                 context.Session[SessionKey] = sessionModel;
             }
         }
         /// <summary>
         /// Gọi riêng hàm này ở Controller lúc người dùng bấm nút Đăng nhập thành công
         /// </summary>
-        /// <param name="username"></param>
-        public void SetAuthCookie(string username)
+        public void SetAuthCookie(UserSessionModel session)
         {
-            FormsAuthentication.SetAuthCookie(username, createPersistentCookie: false);
+            IssueAuthCookie(HttpContext.Current, session.Username, DateTime.Now, SessionIdlePolicy.ForRole(session.Role));
         }
 
         public void RenewAuthCookie(string username, TimeSpan minimumLifetime)
@@ -81,8 +81,24 @@ namespace itexam_v2.Helpers.Session
                 catch (ArgumentException) { }
             }
 
-            if (NeedsAuthCookieRenewal(ticket, username, DateTime.Now, minimumLifetime))
-                SetAuthCookie(username);
+            var now = DateTime.Now;
+            if (NeedsAuthCookieRenewal(ticket, username, now, minimumLifetime))
+                IssueAuthCookie(context, username, now, minimumLifetime);
+        }
+
+        private static void IssueAuthCookie(HttpContext context, string username, DateTime now, TimeSpan lifetime)
+        {
+            if (FormsAuthentication.RequireSSL && !context.Request.IsSecureConnection)
+                throw new HttpException("A secure connection is required to issue an authentication cookie.");
+
+            var cookie = FormsAuthentication.GetAuthCookie(username, createPersistentCookie: false);
+            cookie.Value = FormsAuthentication.Encrypt(CreateAuthTicket(username, now, lifetime, cookie.Path));
+            context.Response.Cookies.Set(cookie);
+        }
+
+        internal static FormsAuthenticationTicket CreateAuthTicket(string username, DateTime now, TimeSpan lifetime, string cookiePath)
+        {
+            return new FormsAuthenticationTicket(2, username, now, now + lifetime, false, string.Empty, cookiePath);
         }
 
         internal static bool NeedsAuthCookieRenewal(FormsAuthenticationTicket ticket, string username,
@@ -100,7 +116,7 @@ namespace itexam_v2.Helpers.Session
             var context = HttpContext.Current;
             if (context?.Session != null)
             {
-                // 1. Hủy Session trên RAM
+                // 1. Hủy Session
                 context.Session.Remove(SessionKey);
                 context.Session.Clear();
                 context.Session.Abandon();

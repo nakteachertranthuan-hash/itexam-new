@@ -8,6 +8,7 @@ using System.Data.Entity.Migrations;
 using System.Data.SqlClient;
 using System.Linq;
 using System.Threading.Tasks;
+using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
 using itexam_v2.Helpers.Session;
@@ -28,15 +29,7 @@ namespace itexam_v2.Tests
         [Test]
         public async Task CountsSqlCommandsForPingAutosaveAndProtectedGet()
         {
-            var configured = Environment.GetEnvironmentVariable("ITEXAM_PRESENCE_TEST_SQL");
-            if (string.IsNullOrWhiteSpace(configured))
-                Assert.Ignore("Set ITEXAM_PRESENCE_TEST_SQL for a fresh local SQL Server database.");
-
-            var sql = new SqlConnectionStringBuilder(configured);
-            Assert.That(sql.DataSource, Does.Match(@"^127\.0\.0\.1,[0-9]+$"));
-            Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_Presence_"));
-            Assert.That(sql.AttachDBFilename, Is.Empty);
-            Assert.That(sql.FailoverPartner, Is.Empty);
+            var sql = LocalSql();
             new DbMigrator(new Configuration
             {
                 TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
@@ -107,6 +100,53 @@ namespace itexam_v2.Tests
             }
         }
 
+        [Test]
+        public async Task TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff()
+        {
+            var sql = LocalSql();
+            sql.InitialCatalog += "_Guard";
+            new DbMigrator(new Configuration
+            {
+                TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
+            }).Update();
+
+            using (var db = OpenContext(sql.ConnectionString))
+            using (var transaction = db.Database.BeginTransaction())
+            {
+                var guard = new LoginDeviceGuardService(db);
+                int id = await db.Users.Where(u => u.Username == "gv_tinhoc").Select(u => u.Id).SingleAsync();
+                var teacher = await guard.LockUserAsync(id);
+                LoginDeviceGuardService.StartSession(teacher, DateTime.UtcNow.AddMinutes(-59));
+                string originalStamp = teacher.SecurityStamp;
+                var attempt = new LoginDeviceAttempt();
+
+                Assert.That(await guard.GuardAsync(teacher, attempt, AuthProviderType.Local), Is.False);
+                Assert.That(attempt.Token, Is.Not.Null.And.Not.Empty);
+                Assert.That(teacher.SecurityStamp, Is.EqualTo(originalStamp));
+                await db.SaveChangesAsync();
+
+                var transfer = await db.LoginTransferRequests.SingleAsync(r => r.UserId == id);
+                Assert.That(transfer.Status, Is.EqualTo(LoginTransferStatus.Pending));
+                Assert.That(transfer.ExpectedStamp, Is.EqualTo(originalStamp));
+                Assert.That(LoginDeviceGuardService.TryConsume(transfer, teacher, DateTime.UtcNow), Is.False);
+                transaction.Commit();
+            }
+        }
+
+        private static SqlConnectionStringBuilder LocalSql()
+        {
+            var configured = Environment.GetEnvironmentVariable("ITEXAM_PRESENCE_TEST_SQL");
+            if (string.IsNullOrWhiteSpace(configured))
+                Assert.Ignore("Set ITEXAM_PRESENCE_TEST_SQL for a fresh local SQL Server database.");
+
+            var sql = new SqlConnectionStringBuilder(configured);
+            Assert.That(sql.DataSource, Does.Match(@"^127\.0\.0\.1,[0-9]+$"));
+            Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_Presence_"));
+            Assert.That(sql.AttachDBFilename, Is.Empty);
+            Assert.That(sql.FailoverPartner, Is.Empty);
+            return sql;
+        }
+
         private static ItExamDbContext OpenContext(string connectionString)
         {
             var db = new ItExamDbContext();
@@ -127,7 +167,7 @@ namespace itexam_v2.Tests
             public UserSessionModel Current { get; set; }
             public UserSessionModel GetCurrentSession() => Current;
             public void SetSession(UserSessionModel sessionModel) => Current = sessionModel;
-            public void SetAuthCookie(string username) { }
+            public void SetAuthCookie(UserSessionModel session) { }
             public void RenewAuthCookie(string username, TimeSpan minimumLifetime) { }
             public void ClearSession() => Current = null;
         }
