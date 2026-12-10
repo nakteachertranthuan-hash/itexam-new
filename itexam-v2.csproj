@@ -505,6 +505,8 @@
     <Content Include="Global.asax" />
     <Content Include="Content\Site.css" />
     <Content Include="Content\learning-ui.css" />
+    <Content Include="Content\requiredCSS\tom-select.bootstrap5.min.css" />
+    <Content Include="Content\searchable-selects.css" />
     <Content Include="Content\matching-question.css" />
     <Content Include="AppSettings.config" />
     <Content Include="Scripts\admin-import-users.js" />
@@ -512,6 +514,9 @@
     <Content Include="Scripts\activation-codes.js" />
     <Content Include="Scripts\main_js.js" />
     <Content Include="Scripts\workspace-navigation.js" />
+    <Content Include="Scripts\requiredJS\tom-select.complete.min.js" />
+    <Content Include="Scripts\requiredJS\tom-select-LICENSE.txt" />
+    <Content Include="Scripts\searchable-selects.js" />
     <Content Include="Scripts\password-strength.js" />
     <Content Include="Scripts\requiredJS\bootstrap.bundle.js" />
     <Content Include="Scripts\requiredJS\bootstrap.bundle.min.js" />
