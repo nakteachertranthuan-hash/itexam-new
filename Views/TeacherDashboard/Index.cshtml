@@ -297,7 +297,7 @@
                 <div id="pane-teacher-student-accounts" class="teacher-tab-pane d-none">
                     <div class="filter-toolbar">
                         <div class="row g-2 align-items-end">
-                            <div class="col-md-5">
+                            <div class="col-lg-4 col-md-5">
                                 <label for="account-filter-class" class="form-label small fw-bold text-secondary mb-1">Chọn lớp học</label>
                                 <select id="account-filter-class" class="form-select form-select-sm">
                                     <option value="">-- Chọn lớp học --</option>
@@ -310,15 +310,25 @@
                                     }
                                 </select>
                             </div>
-                            <div class="col-md-4">
+                            <div class="col-lg-4 col-md-4">
                                 <label for="account-filter-search" class="form-label small fw-bold text-secondary mb-1">Tìm học sinh</label>
                                 <input type="search" id="account-filter-search" class="form-control form-control-sm"
                                        placeholder="Nhập họ tên hoặc tên đăng nhập" disabled />
                             </div>
                             <div class="col-md-auto">
-                                <button type="button" id="btn-reissue-class-codes" class="btn btn-sm btn-outline-secondary" disabled>
-                                    Cấp lại mã kích hoạt
-                                </button>
+                                <div class="d-flex flex-wrap align-items-center gap-2">
+                                    <button type="button"
+                                            id="btn-reload-student-accounts"
+                                            class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1"
+                                            title="Tải lại danh sách tài khoản học sinh mới nhất"
+                                            disabled>
+                                        <span class="iconify" data-icon="bi:arrow-clockwise"></span>
+                                        <span class="btn-reload-text">Làm mới</span>
+                                    </button>
+                                    <button type="button" id="btn-reissue-class-codes" class="btn btn-sm btn-outline-secondary" disabled>
+                                        Cấp lại mã kích hoạt
+                                    </button>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -633,6 +643,7 @@
         const defaultStudentPassword = '@itexam_v2.Services.Admin.AdminUserImport.DefaultPassword';
         const $studentAccountRoster = $('#student-account-roster');
         const $accountSearch = $('#account-filter-search');
+        const $reloadStudentAccounts = $('#btn-reload-student-accounts');
         const $reissueClassCodes = $('#btn-reissue-class-codes');
         let studentAccounts = [];
         let studentAccountRows = [];
@@ -660,16 +671,24 @@
             accountSearchTimer = setTimeout(filterStudentAccountRows, 120);
         });
 
-        $('#account-filter-class').on('change', function () {
-            const classId = $(this).val();
+        function loadStudentAccounts(classId, preserveSearch) {
             const version = ++accountRequestVersion;
             clearTimeout(accountSearchTimer);
             studentAccounts = [];
             studentAccountRows = [];
-            $accountSearch.val('').prop('disabled', true);
+            if (!preserveSearch) {
+                $accountSearch.val('');
+            }
+            $accountSearch.prop('disabled', true);
             $reissueClassCodes.prop('disabled', true);
-            $studentAccountRoster.text(classId ? 'Đang tải danh sách tài khoản…' : 'Chọn lớp học để xem danh sách tài khoản học sinh.');
-            if (!classId) return;
+            $reloadStudentAccounts.prop('disabled', true);
+            if (!classId) {
+                $reloadStudentAccounts.find('.btn-reload-text').text('Làm mới');
+                $studentAccountRoster.text('Chọn lớp học để xem danh sách tài khoản học sinh.');
+                return;
+            }
+            $reloadStudentAccounts.find('.btn-reload-text').text('Đang tải...');
+            $studentAccountRoster.text('Đang tải danh sách tài khoản…');
             $.getJSON(studentAccountsUrl, { classId: classId, _t: Date.now() }).done(function (res) {
                 if (version !== accountRequestVersion) return;
                 if (!res || !res.IsSuccess) {
@@ -697,11 +716,28 @@
                     return { row: this, name: normalizeAccountSearch(student.FullName), username: normalizeAccountSearch(student.Username) };
                 }).get();
                 $accountSearch.prop('disabled', false);
+                if (preserveSearch && $accountSearch.val()) {
+                    filterStudentAccountRows();
+                }
             }).fail(function () {
                 if (version === accountRequestVersion) {
                     $studentAccountRoster.text('Không kết nối được máy chủ.');
                 }
+            }).always(function () {
+                if (version !== accountRequestVersion) return;
+                $reloadStudentAccounts.find('.btn-reload-text').text('Làm mới');
+                $reloadStudentAccounts.prop('disabled', !$('#account-filter-class').val());
             });
+        }
+
+        $('#account-filter-class').on('change', function () {
+            loadStudentAccounts($(this).val(), false);
+        });
+
+        $reloadStudentAccounts.on('click', function () {
+            const classId = $('#account-filter-class').val();
+            if (!classId) return;
+            loadStudentAccounts(classId, true);
         });
 
         $reissueClassCodes.on('click', function () {

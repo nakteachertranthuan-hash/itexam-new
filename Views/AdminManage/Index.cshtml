@@ -152,6 +152,13 @@
                             </select>
                             <input type="text" id="filter-user-keyword" class="form-control form-control-sm" style="width: 200px;" autocomplete="off" placeholder="Tìm tên / username..." />
                             <button type="button" id="btn-reload-users" class="btn btn-sm btn-outline-primary">Lọc</button>
+                            <button type="button"
+                                    id="btn-refresh-users"
+                                    class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1"
+                                    title="Tải lại danh sách tài khoản mới nhất">
+                                <span class="iconify" data-icon="bi:arrow-clockwise"></span>
+                                <span class="btn-reload-text">Làm mới</span>
+                            </button>
                         </div>
                         <div class="d-flex gap-2">
                             <button type="button" id="btn-open-import-users" class="btn btn-sm btn-outline-success fw-semibold">
@@ -765,7 +772,14 @@
         });
     });
 
+    let userRequestVersion = 0;
+
     function loadUsers() {
+        const version = ++userRequestVersion;
+        const $refreshBtn = $('#btn-refresh-users');
+        const $filterBtn = $('#btn-reload-users');
+        $refreshBtn.prop('disabled', true).find('.btn-reload-text').text('Đang tải...');
+        $filterBtn.prop('disabled', true);
         $.getJSON('@Url.Action("GetUsers", "AdminManage")', {
             SchoolId: getSchoolId(),
             Role: $('#filter-user-role').val(),
@@ -773,8 +787,14 @@
             Keyword: $('#filter-user-keyword').val(),
             _t: new Date().getTime()
         }).done(function (res) {
+            if (version !== userRequestVersion) return;
             const $tb = $('#tbody-users').empty();
-            if (!res || !res.IsSuccess || !Array.isArray(res.Data)) return;
+            if (!res || !res.IsSuccess || !Array.isArray(res.Data)) {
+                lastLoadedUsers = [];
+                $tb.append($('<tr></tr>').append($('<td colspan="6" class="text-center text-danger py-4"></td>')
+                    .text((res && res.Message) || 'Không tải được danh sách tài khoản.')));
+                return;
+            }
             lastLoadedUsers = res.Data;
             if (res.Data.length === 0) {
                 $tb.append('<tr><td colspan="6" class="text-center text-muted py-4">Không tìm thấy tài khoản nào.</td></tr>');
@@ -865,6 +885,14 @@
                 $tr.append($act);
                 $tb.append($tr);
             });
+        }).fail(function () {
+            if (version !== userRequestVersion) return;
+            lastLoadedUsers = [];
+            $('#tbody-users').empty().append('<tr><td colspan="6" class="text-center text-danger py-4">Không kết nối được máy chủ. Vui lòng thử lại.</td></tr>');
+        }).always(function () {
+            if (version !== userRequestVersion) return;
+            $refreshBtn.prop('disabled', false).find('.btn-reload-text').text('Làm mới');
+            $filterBtn.prop('disabled', false);
         });
     }
 
@@ -1506,7 +1534,7 @@
 
     // Khởi chạy ban đầu
     $('#btn-reload-classes').on('click', loadClasses);
-    $('#btn-reload-users').on('click', loadUsers);
+    $('#btn-reload-users, #btn-refresh-users').on('click', loadUsers);
     $('#global-school-selector, #global-school-year').on('change', function () {
         loadClasses();
         loadUsers();
