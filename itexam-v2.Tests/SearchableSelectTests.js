@@ -189,6 +189,24 @@ async function run() {
     const loginFile = 'Views/Account/Login.cshtml';
     assert.doesNotMatch(read(loginFile), /id="reg-(?:school|class)"/, 'class selection follows Google signup');
     assert.equal(fs.readFileSync(path.join(root, loginFile)).subarray(0, 3).toString('hex'), 'efbbbf', loginFile + ' retains BOM');
+
+    const adminView = read('Views/AdminManage/Index.cshtml');
+    const picker = adminView.slice(adminView.indexOf('    const currentSchoolYear ='), adminView.indexOf('    function getToken()'));
+    for (const currentYear of ['2027-2028', '2028-2029', '2030-2031']) {
+        const form = $(`<form>
+            <select id="global-school-year"></select><select id="cls-year" name="SchoolYear"></select>
+            <select id="rollover-target-year"></select><select id="rollover-history-year"></select>
+        </form>`).appendTo(document.body);
+        window.eval(picker.replace('@Html.Raw(Json.Encode((string)Model.CurrentSchoolYear))', JSON.stringify(currentYear)));
+        const nextYear = currentYear.slice(5) + '-' + (Number(currentYear.slice(5)) + 1);
+        assert.equal(form.find('#global-school-year').val(), currentYear, 'current year is selectable and selected by default');
+        for (const year of ['2026-2027', currentYear, nextYear]) {
+            form.find('#cls-year').val(year);
+            assert.equal(new window.FormData(form[0]).get('SchoolYear'), year, 'class form submits year ' + year);
+        }
+        form.remove();
+    }
+
     document.querySelectorAll('select.js-searchable-select').forEach(select => select.remove());
     await tick(window);
     assert.deepEqual(errors, [], 'no asynchronous DOM errors');

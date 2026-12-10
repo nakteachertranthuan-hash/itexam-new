@@ -472,28 +472,28 @@
     const reissueUrl = '@Url.Action("ReissueActivationCodes", "AdminManage")';
     const canReissue = @(Model.IsSuperAdmin ? "false" : "true");
     const roleStudent = @((int)UserRole.Student);
-    const schoolYears = [
-        { "value": "2026-2027", "disabled": false },
-        { "value": "2027-2028", "disabled": false },
-        { "value": "2028-2029", "disabled": true },
-        { "value": "2029-2030", "disabled": true }
-    ];
+    const currentSchoolYear = @Html.Raw(Json.Encode((string)Model.CurrentSchoolYear));
+    const currentYearStart = Number(currentSchoolYear.split('-')[0]);
+    const schoolYears = [];
+    for (let year = Math.min(2026, currentYearStart); year <= currentYearStart + 1; year++) {
+        schoolYears.push(year + '-' + (year + 1));
+    }
 
     let cachedClasses = [];
 
     function populateSchoolYears($select, placeholder, selectedYear) {
         $select.empty().append($('<option></option>').val('').text(placeholder));
         schoolYears.forEach(function (year) {
-            $select.append($('<option></option>').val(year.value).text(year.value).prop('disabled', year.disabled));
+            $select.append($('<option></option>').val(year).text(year));
         });
-        if (schoolYears.some(function (year) { return year.value === selectedYear && !year.disabled; })) {
+        if (schoolYears.includes(selectedYear)) {
             $select.val(selectedYear);
         } else {
             $select.val('');
         }
     }
 
-    populateSchoolYears($('#global-school-year'), '-- Chọn năm học --', @Html.Raw(Json.Encode((string)Model.CurrentSchoolYear)));
+    populateSchoolYears($('#global-school-year'), '-- Chọn năm học --', currentSchoolYear);
     populateSchoolYears($('#cls-year'), '-- Chọn năm học --');
     populateSchoolYears($('#rollover-target-year'), '-- Chọn năm học --');
     populateSchoolYears($('#rollover-history-year'), '-- Tất cả năm học --');
