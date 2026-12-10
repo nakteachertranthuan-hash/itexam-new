@@ -142,7 +142,7 @@
 
                 <div class="input-group">
                     <label for="reg-school">Trường học</label>
-                    <select id="reg-school" name="SchoolId" class="input-field" required>
+                    <select id="reg-school" name="SchoolId" class="input-field js-searchable-select" required>
                         <option value="">-- Chọn trường học --</option>
                         @foreach (var school in schools)
                         {
@@ -155,7 +155,7 @@
 
                 <div class="input-group">
                     <label for="reg-class">Lớp học</label>
-                    <select id="reg-class" name="ClassId" class="input-field" data-selected-class="@regData.ClassId" required>
+                    <select id="reg-class" name="ClassId" class="input-field js-searchable-select" data-selected-class="@regData.ClassId" required>
                         <option value="">-- Vui lòng chọn trường trước --</option>
                     </select>
                 </div>
