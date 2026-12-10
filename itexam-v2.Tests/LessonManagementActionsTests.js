@@ -5,6 +5,13 @@ const vm = require('node:vm');
 
 const view = fs.readFileSync(path.join(__dirname, '../Views/Lesson/Manage.cshtml'), 'utf8');
 const mainScript = fs.readFileSync(path.join(__dirname, '../Scripts/main_js.js'), 'utf8');
+const actions = view.match(/<ul class="dropdown-menu dropdown-menu-end"[^>]*>([\s\S]*?)<\/ul>/);
+assert.ok(actions, 'lesson actions render in one Bootstrap dropdown');
+assert.match(view, /id="lesson-actions-@item\.Id"[^>]*data-bs-toggle="dropdown"/);
+assert.match(actions[1], /onclick="loadLessonToEdit\(@item\.Id\)">Sửa<\/button>/);
+assert.match(actions[1], /js-delete-lesson"\s+data-lesson-id="@item\.Id">Xóa<\/button>/);
+assert.match(actions[1], /class="dropdown-item">Xem trước<\/a>/);
+assert.doesNotMatch(actions[1], /js-lesson-availability/);
 const resetStart = view.indexOf("$('#btn-reset-lesson').on(");
 const resetEnd = view.indexOf("$('#btn-save-lesson').on(", resetStart);
 const start = view.indexOf('function postLessonAction(');
