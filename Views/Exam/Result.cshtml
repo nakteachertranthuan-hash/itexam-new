@@ -60,7 +60,7 @@
         @if (Model.ReceiptOnly)
         {
             <div class="card border-0 shadow-sm p-4">
-                <p>Điểm đã ghi nhận: <strong>@Model.TotalScore.ToString("0.##")</strong></p>
+                <p>Điểm đã ghi nhận: <strong>@Model.TotalScore.ToString("0.###")</strong></p>
                 <p>Chỉ hiển thị biên nhận. Chi tiết đề và câu trả lời không khả dụng.</p>
                 <a href="@backUrl">@backText</a>
             </div>
@@ -101,16 +101,16 @@
                                 <div class="display-5 fw-bold text-primary" id="result-total-score">
                                     @if (Model.IsProvisional)
                                     {
-                                        @Model.TotalScore.ToString("0.##") <span class="fs-5 text-muted">/ @Model.ProvisionalMaxScore.ToString("0.##")</span>
+                                        @Model.TotalScore.ToString("0.###") <span class="fs-5 text-muted">/ @Model.ProvisionalMaxScore.ToString("0.###")</span>
                                     }
                                     else
                                     {
-                                        @Model.TotalScore.ToString("0.##") <span class="fs-5 text-muted">/ @(Model.MaxPossibleScore?.ToString("0.##") ?? "—")</span>
+                                        @Model.TotalScore.ToString("0.###") <span class="fs-5 text-muted">/ @(Model.MaxPossibleScore?.ToString("0.###") ?? "—")</span>
                                     }
                                 </div>
                                 @if (Model.IsProvisional)
                                 {
-                                    <div class="small text-secondary fw-semibold">Phần thực hành (@Model.PendingManualMaxScore.ToString("0.##") điểm) chờ giáo viên chấm. Tổng điểm trên @(Model.MaxPossibleScore?.ToString("0.##") ?? "—") có sau khi chấm xong.</div>
+                                    <div class="small text-secondary fw-semibold">Phần thực hành (@Model.PendingManualMaxScore.ToString("0.###") điểm) chờ giáo viên chấm. Tổng điểm trên @(Model.MaxPossibleScore?.ToString("0.###") ?? "—") có sau khi chấm xong.</div>
                                 }
                             </div>
                             <div class="vr"></div>
@@ -161,8 +161,8 @@
                                 <div class="col-sm-3">
                                     <label class="form-label small fw-bold" for="attempt-grade-score">Điểm toàn bài</label>
                                     <input type="number" class="form-control" id="attempt-grade-score" name="Score" min="0"
-                                           max="@Math.Min(Model.MaxPossibleScore.Value, 999.99m).ToString("0.##", invariantCulture)"
-                                           step="0.01" required value="@Model.TotalScore.ToString("0.##", invariantCulture)" />
+                                           max="@Math.Min(Model.MaxPossibleScore.Value, 999.999m).ToString("0.###", invariantCulture)"
+                                           step="0.001" required value="@Model.TotalScore.ToString("0.###", invariantCulture)" />
                                 </div>
                                 <div class="col-sm">
                                     <label class="form-label small fw-bold" for="attempt-grade-feedback">Nhận xét</label>
@@ -210,7 +210,7 @@
                                     </button>
                                 }
                                 <span class="fw-bold">
-                                    Điểm: <span class="text-primary">@item.EarnedScore.ToString("0.##")</span> / @(item.MaxScore?.ToString("0.##") ?? "—")
+                                    Điểm: <span class="text-primary">@item.EarnedScore.ToString("0.###")</span> / @(item.MaxScore?.ToString("0.###") ?? "—")
                                 </span>
                             </div>
                         </div>
@@ -336,10 +336,10 @@
                                     {
                                         <form class="practice-grade-form row g-2 align-items-end mt-2" data-question-id="@item.QuestionId">
                                             <div class="col-sm-3">
-                                                <label class="form-label small fw-bold" for="grade-score-@item.QuestionId">Điểm (tối đa @(item.MaxScore?.ToString("0.##")))</label>
+                                                <label class="form-label small fw-bold" for="grade-score-@item.QuestionId">Điểm (tối đa @(item.MaxScore?.ToString("0.###")))</label>
                                                 <input type="number" class="form-control form-control-sm" id="grade-score-@item.QuestionId" name="Score"
-                                                       min="0" max="@(item.MaxScore?.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))" step="0.01" required
-                                                       value="@(item.IsManuallyGraded ? item.EarnedScore.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) : "")" />
+                                                       min="0" max="@(item.MaxScore?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))" step="0.001" required
+                                                       value="@(item.IsManuallyGraded ? item.EarnedScore.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) : "")" />
                                             </div>
                                             <div class="col-sm-7">
                                                 <label class="form-label small fw-bold" for="grade-feedback-@item.QuestionId">Nhận xét</label>

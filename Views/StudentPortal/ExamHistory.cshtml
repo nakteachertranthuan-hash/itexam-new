@@ -1,4 +1,4 @@
-@model itexam_v2.Models.Dashboard.StudentExamHistoryViewModel
+﻿@model itexam_v2.Models.Dashboard.StudentExamHistoryViewModel
 @using itexam_v2.Common.Enums
 @{
     ViewBag.Title = "Lịch sử Kiểm tra";
@@ -22,7 +22,7 @@
                             <td>@attempt.ExamTitle</td>
                             <td>@(attempt.SubmitTime?.ToString("HH:mm:ss dd/MM/yyyy") ?? "—")</td>
                             <td>@(attempt.Status == ExamAttemptStatus.TimeoutSubmitted ? "Tự động thu" : "Chủ động nộp")</td>
-                            <td>@attempt.TotalScore.ToString("0.##")</td>
+                            <td>@attempt.TotalScore.ToString("0.###")</td>
                             <td><a href="@Url.Action("Result", "Exam", new { id = attempt.AttemptId, returnUrl = Request.RawUrl })">Xem kết quả</a></td>
                         </tr>
                     }

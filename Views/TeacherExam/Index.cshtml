@@ -394,7 +394,7 @@
                             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                                 <h5 class="fw-bold mb-0">Danh sách câu hỏi đã chọn vào đề</h5>
                                 <div class="fw-bold text-primary">
-                                    Tổng điểm đề thi: <span id="exam-total-score">0.00</span> điểm
+                                    Tổng điểm đề thi: <span id="exam-total-score">0</span> điểm
                                 </div>
                             </div>
                             <div class="card-body border-bottom bg-light py-3" id="exam-matrix-panel">
@@ -1662,25 +1662,25 @@
             });
         }
 
-        const invalidExamScoreMessage = 'Điểm mỗi câu phải từ 0,01 đến 10 và có tối đa 2 chữ số thập phân.';
+        const invalidExamScoreMessage = 'Điểm mỗi câu phải từ 0,001 đến 10 và có tối đa 3 chữ số thập phân.';
 
-        function parseExamScoreCents(raw) {
+        function parseExamScoreThousandths(raw) {
             const text = String(raw).trim();
-            if (!/^(?:[0-9]+(?:[.,][0-9]{1,2})?|[.,][0-9]{1,2})$/.test(text)) return null;
+            if (!/^(?:[0-9]+(?:[.,][0-9]{1,3})?|[.,][0-9]{1,3})$/.test(text)) return null;
             const parts = text.replace(',', '.').split('.');
-            const cents = Number(parts[0]) * 100 + Number((parts[1] || '').padEnd(2, '0'));
-            return cents >= 1 && cents <= 1000 ? cents : null;
+            const thousandths = Number(parts[0]) * 1000 + Number((parts[1] || '').padEnd(3, '0'));
+            return thousandths >= 1 && thousandths <= 10000 ? thousandths : null;
         }
 
-        function formatExamScore(cents) {
-            return (cents / 100).toFixed(2);
+        function formatExamScore(thousandths) {
+            return (thousandths / 1000).toFixed(3).replace(/\.?0+$/, '');
         }
 
         function validateExamScoreInput(input) {
-            const cents = parseExamScoreCents(input.value);
-            input.setCustomValidity(cents === null ? invalidExamScoreMessage : '');
-            $(input).toggleClass('is-invalid', cents === null);
-            return cents;
+            const thousandths = parseExamScoreThousandths(input.value);
+            input.setCustomValidity(thousandths === null ? invalidExamScoreMessage : '');
+            $(input).toggleClass('is-invalid', thousandths === null);
+            return thousandths;
         }
 
         function renderExamTypeScores() {
@@ -1709,13 +1709,13 @@
                     .attr('aria-label', 'Áp dụng điểm cho loại ' + typeName)
                     .on('click', function () {
                         const input = $input[0];
-                        const cents = validateExamScoreInput(input);
-                        if (cents === null) {
+                        const thousandths = validateExamScoreInput(input);
+                        if (thousandths === null) {
                             input.reportValidity();
                             return;
                         }
                         items.forEach(function (item) {
-                            item.score = cents / 100;
+                            item.score = thousandths / 1000;
                             delete item.scoreDraft;
                             $('#exam-question-score-' + item.id).val(item.score).each(function () {
                                 validateExamScoreInput(this);
@@ -1801,25 +1801,26 @@
 
                 const $row = $('<div class="selected-exam-question-row d-flex justify-content-between align-items-center gap-3"></div>')
                     .attr('data-question-id', qId);
-                const $left = $('<div class="flex-grow-1"></div>');
+                const $left = $('<div class="flex-grow-1 text-break" style="min-width:0;"></div>');
                 $left.append($('<div class="fw-bold small text-primary"></div>').text('Câu ' + (idx + 1) + ' (Mã #' + item.id + ' - ' + item.typeName + ')'));
                 const $content = $('<div class="small text-muted"></div>');
                 if (item.summary != null) $content.text(item.summary);
                 else $content.html(item.contentHtml);
                 $left.append($content);
 
-                const $right = $('<div class="d-flex align-items-center gap-2"></div>');
-                const $scoreInput = $('<input type="text" inputmode="decimal" class="exam-question-score form-control form-control-sm" style="width:80px;" />')
+                const $right = $('<div class="d-flex flex-shrink-0 align-items-center gap-2"></div>');
+                const $score = $('<div class="d-flex align-items-center justify-content-between flex-shrink-0" style="width:8rem;"></div>');
+                const $scoreInput = $('<input type="text" inputmode="decimal" class="exam-question-score form-control form-control-sm flex-shrink-0" style="width:5rem;" />')
                     .attr({ id: 'exam-question-score-' + item.id, 'aria-label': 'Điểm câu ' + (idx + 1) })
                     .val(item.scoreDraft === undefined ? item.score : item.scoreDraft)
                     .on('change', function () {
-                        const cents = validateExamScoreInput(this);
-                        if (cents === null) {
+                        const thousandths = validateExamScoreInput(this);
+                        if (thousandths === null) {
                             item.scoreDraft = this.value;
                             return;
                         }
                         delete item.scoreDraft;
-                        item.score = cents / 100;
+                        item.score = thousandths / 1000;
                         updateExamScoreSummary();
                     });
                 validateExamScoreInput($scoreInput[0]);
@@ -1835,7 +1836,8 @@
                         refreshQuestionBankSelection();
                     });
 
-                $right.append('<span class="small">Điểm:</span>').append($scoreInput).append($btnView).append($btnRemove);
+                $score.append($('<label class="small text-nowrap mb-0"></label>').attr('for', $scoreInput.attr('id')).text('Điểm:')).append($scoreInput);
+                $right.append($score).append($btnView).append($btnRemove);
                 $row.append($left).append($right);
                 $container.append($row);
             });
@@ -1846,13 +1848,13 @@
         function updateExamScoreSummary() {
             let autoScore = 0, practiceScore = 0;
             Object.values(pickedExamQuestions).forEach(function (item) {
-                const score = parseExamScoreCents(item.score) || 0;
+                const score = parseExamScoreThousandths(item.score) || 0;
                 if (item.questionType === QuestionType.CloudPractice) practiceScore += score; else autoScore += score;
             });
             $('#exam-total-score').text(formatExamScore(autoScore + practiceScore));
             const $summary = $('#exam-practice-score-summary').toggleClass('d-none', practiceScore === 0);
             if (practiceScore > 0) {
-                const ok = autoScore === 700 && practiceScore === 300;
+                const ok = autoScore === 7000 && practiceScore === 3000;
                 $summary.toggleClass('text-success', ok).toggleClass('text-danger', !ok)
                     .text('Tự chấm: ' + formatExamScore(autoScore) + '/7 đ • Thực hành: ' + formatExamScore(practiceScore) + '/3 đ' +
                         (ok ? '' : ' — đề có bài thực hành phải đúng 7 + 3 điểm (khi không dùng ma trận)'));
@@ -1890,7 +1892,7 @@
                 const available = items.length;
                 const draw = matrixDrawCounts[type] === undefined ? available : Math.min(matrixDrawCounts[type], available);
                 matrixDrawCounts[type] = draw;
-                const scores = items.map(function (item) { return parseExamScoreCents(item.score) || 0; });
+                const scores = items.map(function (item) { return parseExamScoreThousandths(item.score) || 0; });
                 const distinctScores = Array.from(new Set(scores));
                 totalDraw += draw;
                 if (draw === available) {

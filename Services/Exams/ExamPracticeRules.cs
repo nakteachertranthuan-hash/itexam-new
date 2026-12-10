@@ -63,7 +63,7 @@ namespace itexam_v2.Services.Exams
 
             if (auto != AutoGradedTotal || practice != PracticeTotal)
                 return string.Format(CultureInfo.InvariantCulture,
-                    "Đề có bài thực hành phải gồm đúng 7 điểm câu tự chấm và 3 điểm thực hành (hiện tại: {0:0.##} điểm tự chấm, {1:0.##} điểm thực hành).",
+                    "Đề có bài thực hành phải gồm đúng 7 điểm câu tự chấm và 3 điểm thực hành (hiện tại: {0:0.###} điểm tự chấm, {1:0.###} điểm thực hành).",
                     auto, practice);
             return null;
         }
@@ -140,7 +140,7 @@ namespace itexam_v2.Services.Exams
 
         internal static decimal TotalScore(IEnumerable<ExamAttemptAnswer> answers)
         {
-            return Math.Round(answers.Sum(answer => answer.EarnedScore), 2);
+            return answers.Sum(answer => answer.EarnedScore);
         }
 
         internal static string ValidateManualScore(decimal score, decimal? maxScore)
@@ -148,9 +148,9 @@ namespace itexam_v2.Services.Exams
             if (!maxScore.HasValue)
                 return "Câu hỏi chưa có điểm tối đa, không thể chấm.";
             if (score < 0 || score > maxScore.Value)
-                return string.Format(CultureInfo.InvariantCulture, "Điểm phải nằm trong khoảng 0 – {0:0.##}.", maxScore.Value);
-            if (decimal.Round(score, 2) != score)
-                return "Điểm chỉ được có tối đa 2 chữ số thập phân.";
+                return string.Format(CultureInfo.InvariantCulture, "Điểm phải nằm trong khoảng 0 – {0:0.###}.", maxScore.Value);
+            if (decimal.Round(score, 3) != score)
+                return "Điểm chỉ được có tối đa 3 chữ số thập phân.";
             return null;
         }
 

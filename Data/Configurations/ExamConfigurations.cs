@@ -87,7 +87,7 @@ namespace itexam_v2.Data.Configurations
             // Khóa chính phức hợp (Composite Primary Key) cho quan hệ N-N giữa Đề thi và Câu hỏi
             HasKey(x => new { x.ExamId, x.QuestionId });
 
-            Property(x => x.Score).HasPrecision(5, 2);
+            Property(x => x.Score).HasPrecision(6, 3);
 
             HasRequired(x => x.Exam)
                 .WithMany(e => e.ExamQuestions)
@@ -108,7 +108,7 @@ namespace itexam_v2.Data.Configurations
             ToTable("ExamAttempts");
             HasKey(x => x.Id);
 
-            Property(x => x.TotalScore).HasPrecision(5, 2);
+            Property(x => x.TotalScore).HasPrecision(6, 3);
             Property(x => x.TeacherFeedback).HasMaxLength(1000);
             Property(x => x.VoidReason).HasMaxLength(1000);
 
@@ -140,8 +140,8 @@ namespace itexam_v2.Data.Configurations
             HasKey(x => x.Id);
 
             Property(x => x.StudentAnswerJson).IsMaxLength();
-            Property(x => x.EarnedScore).HasPrecision(5, 2);
-            Property(x => x.MaxScoreAtStart).HasPrecision(5, 2);
+            Property(x => x.EarnedScore).HasPrecision(6, 3);
+            Property(x => x.MaxScoreAtStart).HasPrecision(6, 3);
             Property(x => x.TeacherFeedback).HasMaxLength(2000);
             Property(x => x.ContentHtmlAtStart).IsMaxLength();
             Property(x => x.OptionsJsonAtStart).IsMaxLength();

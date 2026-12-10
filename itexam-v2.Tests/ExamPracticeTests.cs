@@ -24,50 +24,57 @@ namespace ItExam.Tests
     [TestFixture]
     public class ExamPracticeTests
     {
-        [TestCase("0.5", 50)]
-        [TestCase("0,5", 50)]
-        [TestCase("0,01", 1)]
-        [TestCase("10.00", 1000)]
+        [TestCase("0.5", 500)]
+        [TestCase("0,5", 500)]
+        [TestCase("0,01", 10)]
+        [TestCase("10.00", 10000)]
         [TestCase(null, 0)]
         [TestCase("", 0)]
         [TestCase("-0,5", 0)]
         [TestCase("0", 0)]
-        [TestCase("0.501", 0)]
-        [TestCase("0,500", 0)]
+        [TestCase("0.501", 501)]
+        [TestCase("0,500", 500)]
+        [TestCase("0.125", 125)]
+        [TestCase("0,001", 1)]
+        [TestCase("0.0001", 0)]
+        [TestCase("10.001", 0)]
         [TestCase("foo", 0)]
         [TestCase("1e0", 0)]
         [TestCase("1,000.00", 0)]
         [TestCase("10.01", 0)]
         [TestCase("1000", 0)]
         [TestCase("100000000000000000000000000000", 0)]
-        public void ExamQuestionScoreBindsFromVietnameseForm(string text, int expectedCents)
+        public void ExamQuestionScoreBindsFromVietnameseForm(string text, int expectedThousandths)
         {
             var values = new NameValueCollection { { "SelectedQuestions[0].QuestionId", "123" } };
             if (text != null)
                 values.Add("SelectedQuestions[0].Score", text);
             AssertExamQuestionScoreBinding(
                 new NameValueCollectionValueProvider(values, CultureInfo.GetCultureInfo("vi-VN")),
-                new ControllerContext(), expectedCents);
+                new ControllerContext(), expectedThousandths);
         }
 
-        [TestCase("0.5", 50)]
-        [TestCase("\"0.5\"", 50)]
-        [TestCase("\"0,5\"", 50)]
-        [TestCase("0.501", 0)]
+        [TestCase("0.5", 500)]
+        [TestCase("\"0.5\"", 500)]
+        [TestCase("\"0,5\"", 500)]
+        [TestCase("0.501", 501)]
+        [TestCase("0.125", 125)]
+        [TestCase("\"0,125\"", 125)]
+        [TestCase("0.1251", 0)]
         [TestCase("\"1,2,3\"", 0)]
         [TestCase("null", 0)]
-        public void ExamQuestionScoreBindsFromJson(string jsonScore, int expectedCents)
+        public void ExamQuestionScoreBindsFromJson(string jsonScore, int expectedThousandths)
         {
             using (var stream = new MemoryStream(Encoding.UTF8.GetBytes(
                 "{\"SelectedQuestions\":[{\"QuestionId\":123,\"Score\":" + jsonScore + "}]}")))
             {
                 var controller = new ControllerContext { HttpContext = new JsonContext(stream) };
                 var provider = new JsonValueProviderFactory().GetValueProvider(controller);
-                AssertExamQuestionScoreBinding(provider, controller, expectedCents);
+                AssertExamQuestionScoreBinding(provider, controller, expectedThousandths);
             }
         }
 
-        private static void AssertExamQuestionScoreBinding(IValueProvider provider, ControllerContext controller, int expectedCents)
+        private static void AssertExamQuestionScoreBinding(IValueProvider provider, ControllerContext controller, int expectedThousandths)
         {
             var context = new ModelBindingContext
             {
@@ -77,10 +84,10 @@ namespace ItExam.Tests
             var exam = (ExamUpsertViewModel)new DefaultModelBinder().BindModel(controller, context);
 
             Assert.That(exam.SelectedQuestions.Single().QuestionId, Is.EqualTo(123));
-            if (expectedCents > 0)
+            if (expectedThousandths > 0)
             {
                 Assert.That(context.ModelState.IsValidField("SelectedQuestions[0].Score"), Is.True);
-                Assert.That(exam.SelectedQuestions.Single().Score, Is.EqualTo(expectedCents / 100m));
+                Assert.That(exam.SelectedQuestions.Single().Score, Is.EqualTo(expectedThousandths / 1000m));
             }
             else
             {
@@ -312,7 +319,8 @@ namespace ItExam.Tests
         [TestCase(2.25, true)]
         [TestCase(3.25, false)]
         [TestCase(-1, false)]
-        [TestCase(1.125, false)]
+        [TestCase(1.125, true)]
+        [TestCase(1.1251, false)]
         public void ManualScoreMustStayWithinQuestionMax(decimal score, bool valid)
         {
             Assert.That(ExamPracticeRules.ValidateManualScore(score, 3m) == null, Is.EqualTo(valid));
@@ -513,7 +521,7 @@ namespace ItExam.Tests
             attempt.Status = ExamAttemptStatus.Submitted;
             Assert.That(ExamWorkflowService.ApplyAttemptGrade(attempt, 6.5m, null, 42, now), Is.Not.Null);
             attempt.Answers.Single(a => a.RequiresManualGrading).ManualGradedAt = now;
-            foreach (decimal score in new[] { -1m, 10.01m, 6.501m })
+            foreach (decimal score in new[] { -1m, 10.01m, 6.5011m })
                 Assert.That(ExamWorkflowService.ApplyAttemptGrade(attempt, score, null, 42, now), Is.Not.Null);
             Assert.That(ExamWorkflowService.ApplyAttemptGrade(attempt, 6.5m, new string('x', 1001), 42, now), Is.Not.Null);
             Assert.That(attempt.TotalScore, Is.EqualTo(7m));
@@ -699,7 +707,25 @@ namespace ItExam.Tests
             Assert.That(unknownMax, Does.Contain("điểm tối đa"));
             Assert.That(ExamWorkflowService.ApplyAttemptGrade(attempt, 6.5m, null, 42, now), Is.EqualTo(unknownMax));
             Assert.That(ExamWorkflowService.AttemptGradeBlockReason(false, 10m), Is.Null);
-            Assert.That(ExamWorkflowService.CapAttemptGradeMax(1050m), Is.EqualTo(999.99m));
+            Assert.That(ExamWorkflowService.CapAttemptGradeMax(1050m), Is.EqualTo(999.999m));
+            practice.MaxScoreAtStart = 3m;
+            Assert.That(ExamWorkflowService.ApplyAttemptGrade(attempt, 6.1251m, null, 42, now), Is.Not.Null);
+            Assert.That(ExamWorkflowService.ApplyAttemptGrade(attempt, 6.125m, null, 42, now), Is.Null);
+            Assert.That(attempt.TotalScore, Is.EqualTo(6.125m));
+        }
+
+        [Test]
+        public void ExamAnswerScoresSumExactlyToTheThousandth()
+        {
+            var attempt = MixedAttempt();
+            var practice = attempt.Answers.Single(a => a.RequiresManualGrading);
+            var objective = attempt.Answers.Single(a => !a.RequiresManualGrading);
+            objective.EarnedScore = 0.125m;
+            ExamWorkflowService.ApplyManualGrade(attempt, practice, 0.125m, null, 42, new DateTime(2026, 12, 5));
+
+            Assert.That(practice.EarnedScore, Is.EqualTo(0.125m));
+            Assert.That(attempt.TotalScore, Is.EqualTo(0.250m));
+            Assert.That(ExamPracticeRules.TotalScore(Enumerable.Repeat(objective, 7).Concat(new[] { practice })), Is.EqualTo(1m));
         }
 
         [Test]

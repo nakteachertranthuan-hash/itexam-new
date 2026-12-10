@@ -77,10 +77,10 @@ namespace itexam_v2.Services.Dashboard
             var list = (answers ?? Enumerable.Empty<ExamAnswerScore>()).ToList();
             var practice = list.Where(a => a.RequiresManualGrading).ToList();
             row.AttemptNumber = item.AttemptNumber;
-            row.ObjectiveScore = Math.Round(list.Where(a => !a.RequiresManualGrading).Sum(a => a.EarnedScore), 2);
+            row.ObjectiveScore = list.Where(a => !a.RequiresManualGrading).Sum(a => a.EarnedScore);
             row.HasPractice = practice.Count > 0;
             row.PracticePending = practice.Any(a => !a.IsGraded);
-            row.PracticeScore = row.HasPractice && !row.PracticePending ? Math.Round(practice.Sum(a => a.EarnedScore), 2) : (decimal?)null;
+            row.PracticeScore = row.HasPractice && !row.PracticePending ? practice.Sum(a => a.EarnedScore) : (decimal?)null;
             row.TotalScore = item.TotalScore;
             row.Feedback = string.Join("; ", practice.Select(a => a.TeacherFeedback).Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim()));
             row.StatusText = (row.PracticePending ? "Đã nộp – chờ chấm thực hành" : "Đã nộp") +
@@ -150,7 +150,7 @@ namespace itexam_v2.Services.Dashboard
                         if (row.PracticeScore.HasValue) ws.Cell(r, 8).SetValue(row.PracticeScore.Value);
                         else if (row.ObjectiveScore.HasValue) SetText(ws.Cell(r, 8), row.PracticePending ? PendingText : "-");
                         if (row.TotalScore.HasValue && row.PracticePending)
-                            SetText(ws.Cell(r, 9), row.TotalScore.Value.ToString("0.##", CultureInfo.InvariantCulture) + ProvisionalSuffix);
+                            SetText(ws.Cell(r, 9), row.TotalScore.Value.ToString("0.###", CultureInfo.InvariantCulture) + ProvisionalSuffix);
                         else if (row.TotalScore.HasValue)
                             ws.Cell(r, 9).SetValue(row.TotalScore.Value);
                         SetText(ws.Cell(r, 10), row.Feedback);
