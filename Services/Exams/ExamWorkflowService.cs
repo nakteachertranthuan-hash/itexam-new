@@ -1107,7 +1107,7 @@ ELSE
 
         internal static decimal? CapAttemptGradeMax(decimal? maxScore)
         {
-            return maxScore.HasValue ? Math.Min(maxScore.Value, 999.99m) : (decimal?)null;
+            return maxScore.HasValue ? Math.Min(maxScore.Value, 999.999m) : (decimal?)null;
         }
 
         internal static string ApplyAttemptGrade(ExamAttempt attempt, decimal score, string feedback, int graderId, DateTime now)
@@ -1121,8 +1121,8 @@ ELSE
             string blockReason = AttemptGradeBlockReason(attempt.Answers.Any(ExamPracticeRules.IsPendingManualGrade), maxScore);
             if (blockReason != null)
                 return blockReason;
-            if (score < 0m || score > CapAttemptGradeMax(maxScore) || Math.Round(score, 2) != score)
-                return "Điểm phải nằm trong thang điểm của lượt thi và có tối đa hai chữ số thập phân.";
+            if (score < 0m || score > CapAttemptGradeMax(maxScore) || Math.Round(score, 3) != score)
+                return "Điểm phải nằm trong thang điểm của lượt thi và có tối đa ba chữ số thập phân.";
 
             string cleanFeedback = string.IsNullOrWhiteSpace(feedback) ? null : feedback.Trim();
             if (cleanFeedback != null && cleanFeedback.Length > 1000)
@@ -1429,7 +1429,7 @@ ELSE
                 totalEarned += GradeAnswer(studentAns, eq, practiceAnswerIds.Contains(studentAns.QuestionId), _questionStrategyFactory);
             }
 
-            attempt.TotalScore = Math.Round(totalEarned, 2);
+            attempt.TotalScore = totalEarned;
             attempt.SubmitTime = submittedAt;
             attempt.Status = isTimeout ? ExamAttemptStatus.TimeoutSubmitted : ExamAttemptStatus.Submitted;
 
@@ -1727,8 +1727,8 @@ ELSE
             }
 
             result.TotalQuestions = result.Details.Count;
-            result.TotalScore = Math.Round(totalScore, 2);
-            result.MaxPossibleScore = Math.Round(maxPossible, 2);
+            result.TotalScore = totalScore;
+            result.MaxPossibleScore = maxPossible;
             return result;
         }
 

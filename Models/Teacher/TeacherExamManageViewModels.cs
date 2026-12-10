@@ -88,19 +88,19 @@ namespace itexam_v2.Models.Teacher
     [ModelBinder(typeof(ExamQuestionPickItemBinder))]
     public class ExamQuestionPickItem
     {
-        internal const string InvalidScoreMessage = "Điểm mỗi câu phải từ 0,01 đến 10 và có tối đa 2 chữ số thập phân.";
+        internal const string InvalidScoreMessage = "Điểm mỗi câu phải từ 0,001 đến 10 và có tối đa 3 chữ số thập phân.";
 
         [Required]
         public int QuestionId { get; set; }
 
-        [Range(0.01, 10.0, ErrorMessage = InvalidScoreMessage)]
+        [Range(0.001, 10.0, ErrorMessage = InvalidScoreMessage)]
         public decimal Score { get; set; }
 
         public int OrderIndex { get; set; }
 
         internal static bool IsValidScore(decimal score)
         {
-            return score > 0m && score <= 10m && decimal.Round(score, 2) == score;
+            return score > 0m && score <= 10m && decimal.Round(score, 3) == score;
         }
     }
 
@@ -122,7 +122,7 @@ namespace itexam_v2.Models.Teacher
                     : Convert.ToString(value.RawValue, CultureInfo.InvariantCulture);
 
                 raw = raw?.Trim();
-                if (raw != null && Regex.IsMatch(raw, @"\A(?:[0-9]+(?:[.,][0-9]{1,2})?|[.,][0-9]{1,2})\z") &&
+                if (raw != null && Regex.IsMatch(raw, @"\A(?:[0-9]+(?:[.,][0-9]{1,3})?|[.,][0-9]{1,3})\z") &&
                     decimal.TryParse(raw.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var score) &&
                     ExamQuestionPickItem.IsValidScore(score))
                 {

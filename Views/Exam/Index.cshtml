@@ -51,7 +51,7 @@
                                 <div class="p-2 bg-light rounded border">
                                     <div class="text-muted small">ĐIỂM CAO NHẤT</div>
                                     <div class="fs-4 fw-bold text-warning">
-                                        @(bestOverallScore.HasValue ? bestOverallScore.Value.ToString("0.##") : "--")
+                                        @(bestOverallScore.HasValue ? bestOverallScore.Value.ToString("0.###") : "--")
                                     </div>
                                 </div>
                             </div>
@@ -210,7 +210,7 @@
                                             <span>Điểm cao nhất:</span>
                                         </span>
                                         <strong class="text-primary">
-                                            @(exam.HighestScore.HasValue ? exam.HighestScore.Value.ToString("0.##") + " điểm" : "Chưa có điểm")
+                                            @(exam.HighestScore.HasValue ? exam.HighestScore.Value.ToString("0.###") + " điểm" : "Chưa có điểm")
                                         </strong>
                                     </div>
                                 </div>

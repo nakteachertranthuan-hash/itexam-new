@@ -73,7 +73,7 @@ namespace itexam_v2.Tests
                     Title = "Race fixture", Grade = GradeLevel.Grade6, IsPublished = true, MaxAttempts = 2,
                     AccessCode = "fixture", SchoolId = account.SchoolId, CreatedByUserId = account.Id
                 };
-                exam.ExamQuestions.Add(new ExamQuestion { Question = question, Score = 1, OrderIndex = 1 });
+                exam.ExamQuestions.Add(new ExamQuestion { Question = question, Score = 0.125m, OrderIndex = 1 });
                 db.Exams.Add(exam);
                 await db.SaveChangesAsync();
                 examId = exam.Id;
@@ -100,6 +100,8 @@ namespace itexam_v2.Tests
                         Assert.That(attempt.Id, Is.EqualTo(results[0].Data.AttemptId));
                         Assert.That(attempt.Status, Is.EqualTo(ExamAttemptStatus.Doing));
                         Assert.That(attempt.Answers.Count, Is.EqualTo(1));
+                        Assert.That(attempt.Answers.Single().MaxScoreAtStart, Is.EqualTo(0.125m));
+                        Assert.That(verification.ExamQuestions.Single(q => q.ExamId == examId).Score, Is.EqualTo(0.125m));
                     }
                 }
                 finally
@@ -124,13 +126,22 @@ namespace itexam_v2.Tests
 
             using (var db = OpenContext(connectionString))
             {
-                var first = db.ExamAttempts.Single(a => a.ExamId == examId);
+                var first = db.ExamAttempts.Include(a => a.Answers).Single(a => a.ExamId == examId);
                 var resumed = await Service(db, student).StartOrResumeAttemptAsync(examId, resumeOnly: true);
                 Assert.That(resumed.IsSuccess, Is.True, resumed.Message);
                 Assert.That(resumed.Data.AttemptId, Is.EqualTo(first.Id));
                 first.Status = ExamAttemptStatus.Submitted;
                 first.SubmitTime = DateTime.Now;
+                first.Answers.Single().EarnedScore = 0.125m;
+                first.TotalScore = 0.125m;
                 await db.SaveChangesAsync();
+
+                using (var verification = OpenContext(connectionString))
+                {
+                    var scored = verification.ExamAttempts.Include(a => a.Answers).Single(a => a.Id == first.Id);
+                    Assert.That(scored.Answers.Single().EarnedScore, Is.EqualTo(0.125m));
+                    Assert.That(scored.TotalScore, Is.EqualTo(0.125m));
+                }
 
                 var retake = await Service(db, student).StartOrResumeAttemptAsync(examId, "fixture");
                 Assert.That(retake.IsSuccess, Is.True, retake.Message);

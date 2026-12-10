@@ -82,16 +82,16 @@ namespace itexam_v2.Services.Questions
                     // Áp dụng chuẩn thang điểm lũy tiến cho câu 4 ý (1 ý: 10%, 2 ý: 25%, 3 ý: 50%, 4 ý: 100%)
                     if (totalCount == 4)
                     {
-                        if (correctCount == 1) return Math.Round(maxScore * 0.10m, 2);
-                        if (correctCount == 2) return Math.Round(maxScore * 0.25m, 2);
-                        if (correctCount == 3) return Math.Round(maxScore * 0.50m, 2);
+                        if (correctCount == 1) return Math.Round(maxScore * 0.10m, 3);
+                        if (correctCount == 2) return Math.Round(maxScore * 0.25m, 3);
+                        if (correctCount == 3) return Math.Round(maxScore * 0.50m, 3);
                     }
                     // Nếu tổng số ý khác 4 thì rơi về chia đều
-                    return Math.Round(maxScore * ((decimal)correctCount / totalCount), 2);
+                    return Math.Round(maxScore * ((decimal)correctCount / totalCount), 3);
 
                 case QuestionScoringRule.PartialEqual:
                 default:
-                    return Math.Round(maxScore * ((decimal)correctCount / totalCount), 2);
+                    return Math.Round(maxScore * ((decimal)correctCount / totalCount), 3);
             }
         }
     }
