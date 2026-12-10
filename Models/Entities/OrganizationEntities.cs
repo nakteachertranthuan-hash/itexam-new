@@ -26,11 +26,14 @@ namespace itexam_v2.Models.Entities
     /// </summary>
     public class SchoolClass
     {
+        public const int DefaultMaxStudents = 35;
+
         public int Id { get; set; }
         public int SchoolId { get; set; }
         public string ClassName { get; set; }
         public GradeLevel Grade { get; set; }
         public string SchoolYear { get; set; }
+        public int MaxStudents { get; set; } = DefaultMaxStudents;
         public bool IsActive { get; set; } = true;
         public DateTime CreatedAt { get; set; } = DateTime.Now;
 

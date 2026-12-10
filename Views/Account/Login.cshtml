@@ -1,12 +1,8 @@
 ﻿@model itexam_v2.Models.Auth.LoginViewModel
 @using System.Configuration
-@using itexam_v2.Models.Auth
-@using itexam_v2.Models.Entities
 @{
-    ViewBag.Title = "Đăng nhập và đăng ký";
-    var schools = ViewBag.Schools as List<School> ?? new List<School>();
-    var regData = ViewBag.RegisterData as RegisterViewModel ?? new RegisterViewModel();
-    string activeTab = (ViewBag.ActiveTab as string) ?? "login";
+    ViewBag.Title = "Đăng nhập";
+    var registrationNotice = TempData["RegistrationNotice"] as string;
     string googleClientId = ConfigurationManager.AppSettings["GoogleAuth:ClientId"];
 }
 
@@ -16,16 +12,16 @@
         <h1 id="auth-title">Chào mừng trở lại.</h1>
         <p>Đăng nhập để tiếp tục bài học, mở bài thực hành hoặc vào không gian làm việc của bạn.</p>
         <a href="@Url.Action("Index", "Home")">Tìm hiểu về ITExam</a>
-        <div class="auth-intro-note"><h2>Lần đầu sử dụng?</h2><p>Học sinh có thể tự đăng ký. Giáo viên dùng tài khoản do nhà trường cấp. Nếu đã nhận mã kích hoạt, hãy chọn “Kích hoạt tài khoản”.</p></div>
+        <div class="auth-intro-note"><h2>Lần đầu sử dụng?</h2><p>Học sinh có thể tạo tài khoản bằng Google. Giáo viên dùng tài khoản do nhà trường cấp. Nếu đã nhận mã kích hoạt, hãy chọn “Kích hoạt tài khoản”.</p></div>
     </section>
 
     <div class="container">
-        <!-- Thanh chuyển đổi Đăng nhập / Đăng ký -->
-        <div class="button-box">
-            <div id="btn-bg"></div>
-            <button type="button" class="toggle-btn" id="btn-login" aria-controls="login" aria-pressed="true" onclick="showLogin()">Đăng nhập</button>
-            <button type="button" class="toggle-btn" id="btn-register" aria-controls="register" aria-pressed="false" onclick="showRegister()">Đăng ký học sinh</button>
-        </div>
+        <h2 class="h5 fw-bold mb-3">Đăng nhập</h2>
+
+        @if (!string.IsNullOrEmpty(registrationNotice))
+        {
+            <p class="alert alert-info" role="status">@registrationNotice</p>
+        }
 
         <!-- Khu vực hiển thị thông báo lỗi chung từ Server hoặc AJAX -->
         <div id="auth-alert-box" role="alert" style="margin-bottom: 12px;">
@@ -37,11 +33,11 @@
             }
         </div>
 
-        <div class="form-wrapper" id="form-wrapper">
+        <div class="form-wrapper">
             <!-- ========================================================= -->
             <!-- 1. FORM ĐĂNG NHẬP (LOGIN FORM)                            -->
             <!-- ========================================================= -->
-            <form id="login" class="form-box" aria-label="Đăng nhập" action="@Url.Action("Login", "Account")" method="post">
+            <form id="login" class="form-box position-relative" aria-label="Đăng nhập" action="@Url.Action("Login", "Account")" method="post">
                 @Html.AntiForgeryToken()
                 <input type="hidden" name="ReturnUrl" value="@(Model?.ReturnUrl)" />
 
@@ -97,95 +93,6 @@
 
                 </div>
             </form>
-
-            <!-- ========================================================= -->
-            <!-- 2. FORM ĐĂNG KÝ HỌC SINH (REGISTER FORM)                  -->
-            <!-- ========================================================= -->
-            <form id="register" class="form-box" aria-label="Đăng ký học sinh" inert action="@Url.Action("Register", "Account")" method="post">
-                @Html.AntiForgeryToken()
-
-                <div class="input-group">
-                    <label for="reg-username">Tên đăng nhập</label>
-                    <input type="text"
-                           id="reg-username"
-                           name="Username"
-                           value="@regData.Username"
-                           class="input-field"
-                           placeholder="Ví dụ: minh_an_6a1 (4-50 ký tự)"
-                           pattern="^[a-zA-Z0-9_.\-]{4,50}$"
-                           title="Tên đăng nhập gồm 4-50 ký tự chữ, số hoặc dấu gạch dưới"
-                           required />
-                </div>
-
-                <div class="input-group">
-                    <label for="reg-fullname">Họ và tên học sinh</label>
-                    <input type="text"
-                           id="reg-fullname"
-                           name="FullName"
-                           value="@regData.FullName"
-                           class="input-field"
-                           placeholder="Nhập họ và tên đầy đủ..."
-                           required />
-                </div>
-
-                <div class="input-group">
-                    <label for="reg-email">Email</label>
-                    <input type="email"
-                           id="reg-email"
-                           name="Email"
-                           value="@regData.Email"
-                           class="input-field"
-                           placeholder="Nhập địa chỉ email..."
-                           autocomplete="off"
-                           required />
-                </div>
-
-                <div class="input-group">
-                    <label for="reg-school">Trường học</label>
-                    <select id="reg-school" name="SchoolId" class="input-field" required>
-                        <option value="">-- Chọn trường học --</option>
-                        @foreach (var school in schools)
-                        {
-                            <option value="@school.Id" @(regData.SchoolId == school.Id ? "selected" : "")>
-                                @school.SchoolName
-                            </option>
-                        }
-                    </select>
-                </div>
-
-                <div class="input-group">
-                    <label for="reg-class">Lớp học</label>
-                    <select id="reg-class" name="ClassId" class="input-field" data-selected-class="@regData.ClassId" required>
-                        <option value="">-- Vui lòng chọn trường trước --</option>
-                    </select>
-                </div>
-
-                <div class="">
-                    <label for="reg-password">Mật khẩu</label>
-                    <input type="password"
-                           id="reg-password"
-                           name="Password"
-                           class="input-field rounded-start-0"
-                           placeholder="Tạo mật khẩu (tối thiểu 8 ký tự)..."
-                           minlength="8"
-                           autocomplete="new-password"
-                           required />
-                </div>
-
-                <div class="">
-                    <label for="reg-confirm-password">Xác nhận mật khẩu</label>
-                    <input type="password"
-                           id="reg-confirm-password"
-                           name="ConfirmPassword"
-                           class="input-field rounded-start-0"
-                           placeholder="Nhập lại mật khẩu..."
-                           minlength="6"
-                           autocomplete="new-password"
-                           required />
-                </div>
-
-                <button type="submit" class="submit-btn">Tạo tài khoản</button>
-            </form>
         </div>
     </div>
 </main>
@@ -203,15 +110,9 @@
 
 <!-- Thư viện Google Identity Services chính thức -->
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script src="~/Scripts/password-strength.js"></script>
 
 <script>
     const loginForm = document.getElementById("login");
-    const registerForm = document.getElementById("register");
-    const btnBg = document.getElementById("btn-bg");
-    const formWrapper = document.getElementById("form-wrapper");
-    const btnLogin = document.getElementById("btn-login");
-    const btnRegister = document.getElementById("btn-register");
     const loginSubmit = loginForm.querySelector('button[type="submit"]');
     const googleButton = document.getElementById("google-login-button");
     let loginPending = false;
@@ -220,7 +121,7 @@
     function beginLogin() {
         if (loginPending) return false;
         loginPending = true;
-        loginSubmit.disabled = btnLogin.disabled = btnRegister.disabled = true;
+        loginSubmit.disabled = true;
         googleButton.inert = true;
         if (window.bootstrap) {
             loginProgress = loginProgress || new bootstrap.Modal(document.getElementById("login-signing-in"),
@@ -232,7 +133,7 @@
 
     function resetLogin() {
         loginPending = false;
-        loginSubmit.disabled = btnLogin.disabled = btnRegister.disabled = false;
+        loginSubmit.disabled = false;
         googleButton.inert = false;
         if (loginProgress) loginProgress.hide();
     }
@@ -245,112 +146,6 @@
     window.addEventListener("pageshow", function (event) {
         if (event.persisted) resetLogin();
     });
-
-    /**
-     * Tự động tính toán chiều cao của form-wrapper theo nội dung thực tế của form đang mở,
-     * giúp không bị cắt khuất nút bấm khi thêm ô chọn Trường/Lớp hoặc nút Google.
-     */
-    function adjustWrapperHeight(activeFormElement) {
-        if (!formWrapper || !activeFormElement) return;
-        const requiredHeight = activeFormElement.scrollHeight + 16;
-        formWrapper.style.height = requiredHeight + "px";
-    }
-
-    function showLogin() {
-        loginForm.inert = false;
-        registerForm.inert = true;
-        btnLogin.setAttribute("aria-pressed", "true");
-        btnRegister.setAttribute("aria-pressed", "false");
-        loginForm.style.left = "0";
-        loginForm.style.opacity = "1";
-        loginForm.style.pointerEvents = "auto";
-
-        registerForm.style.left = "100%";
-        registerForm.style.opacity = "0";
-        registerForm.style.pointerEvents = "none";
-
-        btnBg.style.left = "0";
-        btnLogin.style.color = "#fff";
-        btnRegister.style.color = "var(--brown)";
-
-        adjustWrapperHeight(loginForm);
-    }
-
-    function showRegister() {
-        loginForm.inert = true;
-        registerForm.inert = false;
-        btnLogin.setAttribute("aria-pressed", "false");
-        btnRegister.setAttribute("aria-pressed", "true");
-        loginForm.style.left = "-100%";
-        loginForm.style.opacity = "0";
-        loginForm.style.pointerEvents = "none";
-
-        registerForm.style.left = "0";
-        registerForm.style.opacity = "1";
-        registerForm.style.pointerEvents = "auto";
-
-        btnBg.style.left = "50%";
-        btnLogin.style.color = "var(--brown)";
-        btnRegister.style.color = "#fff";
-
-        adjustWrapperHeight(registerForm);
-    }
-
-    // Wrapped labels and controls can change the active form's height on resize.
-    function resizeActiveForm() {
-        adjustWrapperHeight(registerForm.inert ? loginForm : registerForm);
-    }
-    window.addEventListener("resize", resizeActiveForm);
-
-    /**
-     * Nạp danh sách Lớp học theo Trường học đã chọn (An toàn chống XSS bằng textContent).
-     */
-    function loadClassesBySchool(schoolId, preselectedClassId) {
-        const classSelect = document.getElementById("reg-class");
-        classSelect.innerHTML = "";
-
-        if (!schoolId) {
-            const defaultOpt = document.createElement("option");
-            defaultOpt.value = "";
-            defaultOpt.textContent = "-- Vui lòng chọn trường trước --";
-            classSelect.appendChild(defaultOpt);
-            return;
-        }
-
-        const loadingOpt = document.createElement("option");
-        loadingOpt.value = "";
-        loadingOpt.textContent = "Đang tải danh sách lớp...";
-        classSelect.appendChild(loadingOpt);
-
-        fetch('@Url.Action("GetClassesBySchool", "Account")?schoolId=' + encodeURIComponent(schoolId))
-            .then(function (response) { return response.json(); })
-            .then(function (res) {
-                classSelect.innerHTML = "";
-                const promptOpt = document.createElement("option");
-                promptOpt.value = "";
-                promptOpt.textContent = "-- Chọn lớp học --";
-                classSelect.appendChild(promptOpt);
-
-                if (res && res.IsSuccess && Array.isArray(res.Data)) {
-                    res.Data.forEach(function (cls) {
-                        const opt = document.createElement("option");
-                        opt.value = cls.Id;
-                        opt.textContent = cls.ClassName + " (Khối " + cls.Grade + ")";
-                        if (preselectedClassId && String(cls.Id) === String(preselectedClassId)) {
-                            opt.selected = true;
-                        }
-                        classSelect.appendChild(opt);
-                    });
-                }
-            })
-            .catch(function () {
-                classSelect.innerHTML = "";
-                const errOpt = document.createElement("option");
-                errOpt.value = "";
-                errOpt.textContent = "-- Không tải được danh sách lớp --";
-                classSelect.appendChild(errOpt);
-            });
-    }
 
     /**
      * Nhận phản hồi ID Token từ Google Sign-In và gửi về AccountController.GoogleLogin.
@@ -397,7 +192,6 @@
         errDiv.setAttribute("role", "alert");
         errDiv.textContent = message;
         alertBox.replaceChildren(errDiv);
-        adjustWrapperHeight(loginForm);
     }
 
     document.addEventListener("DOMContentLoaded", function () {
@@ -407,32 +201,5 @@
             footer.style.display = "none";
         }
 
-        // Bắt sự kiện khi học sinh chọn Trường học -> Tự động tải Lớp học
-        const schoolSelect = document.getElementById("reg-school");
-        const classSelect = document.getElementById("reg-class");
-        if (schoolSelect) {
-            schoolSelect.addEventListener("change", function () {
-                loadClassesBySchool(this.value, null);
-            });
-
-            // Khôi phục lại danh sách lớp nếu form Đăng ký trả về lỗi Validation từ Server
-            if (schoolSelect.value) {
-                const savedClassId = classSelect ? classSelect.getAttribute("data-selected-class") : null;
-                loadClassesBySchool(schoolSelect.value, savedClassId);
-            }
-        }
-
-        // Mở đúng Tab (Login hoặc Register) dựa theo trạng thái từ Server
-        const initialTab = "@activeTab";
-        if (initialTab === "register") {
-            showRegister();
-        } else {
-            showLogin();
-        }
-        // Validate password strength for registration form
-        new PasswordStrengthValidator('#reg-password');
     });
-
-    // Cập nhật lại chiều cao sau khi Google render xong nút bấm
-    window.addEventListener("load", resizeActiveForm);
 </script>

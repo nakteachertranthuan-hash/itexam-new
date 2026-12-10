@@ -403,6 +403,10 @@
     <Compile Include="Migrations\202612100430000_AddLessonLock.Designer.cs">
       <DependentUpon>202612100430000_AddLessonLock.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202612101500000_AddClassMaxStudents.cs" />
+    <Compile Include="Migrations\202612101500000_AddClassMaxStudents.Designer.cs">
+      <DependentUpon>202612101500000_AddClassMaxStudents.cs</DependentUpon>
+    </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -854,6 +858,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612100430000_AddLessonLock.resx">
       <DependentUpon>202612100430000_AddLessonLock.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612101500000_AddClassMaxStudents.resx">
+      <DependentUpon>202612101500000_AddClassMaxStudents.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

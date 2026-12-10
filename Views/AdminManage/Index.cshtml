@@ -344,6 +344,11 @@
                             <select id="cls-year" class="form-select"></select>
                         </div>
                     </div>
+                    <div class="mt-3">
+                        <label for="cls-max-students" class="form-label small fw-bold">Sĩ số tối đa</label>
+                        <input type="number" id="cls-max-students" class="form-control" min="1" max="2147483647" step="1" required />
+                        <div class="form-text">Giới hạn khi học sinh tự chọn lớp.</div>
+                    </div>
                 </div>
                 <div class="modal-footer bg-light">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Hủy</button>
@@ -578,7 +583,7 @@
                 $tr.append($('<td class="fw-bold"></td>').text(c.ClassName));
                 $tr.append($('<td class="text-center"></td>').text('Khối ' + c.Grade));
                 $tr.append($('<td class="text-center"></td>').text(c.SchoolYear || '-'));
-                $tr.append($('<td class="text-center fw-semibold"></td>').text(c.StudentCount));
+                $tr.append($('<td class="text-center fw-semibold"></td>').text(c.StudentCount + ' / ' + c.MaxStudents));
                 $tr.append($('<td class="small"></td>').text((c.AssignedTeachers && c.AssignedTeachers.length) ? c.AssignedTeachers.join(', ') : 'Chưa phân công'));
                 $tr.append($('<td class="text-center"></td>').html(c.IsActive ? '<span class="badge bg-success">Hoạt động</span>' : '<span class="badge bg-secondary">Đã khóa</span>'));
 
@@ -588,6 +593,7 @@
                     $('#cls-id').val(c.Id);
                     $('#cls-name').val(c.ClassName);
                     $('#cls-grade').val(c.Grade);
+                    $('#cls-max-students').val(c.MaxStudents);
                     populateSchoolYears($('#cls-year'), '-- Chọn năm học --', c.SchoolYear || getSchoolYear());
                     $('#class-modal-title').text('Chỉnh sửa lớp ' + c.ClassName);
                     bootstrap.Modal.getOrCreateInstance(document.getElementById('classModal')).show();
@@ -631,6 +637,7 @@
         $('#cls-id').val('');
         $('#cls-name').val('');
         $('#cls-grade').val('6');
+        $('#cls-max-students').val(@itexam_v2.Models.Entities.SchoolClass.DefaultMaxStudents);
         populateSchoolYears($('#cls-year'), '-- Chọn năm học --', getSchoolYear());
         $('#class-modal-title').text('Thêm lớp học mới');
         bootstrap.Modal.getOrCreateInstance(document.getElementById('classModal')).show();
@@ -645,13 +652,16 @@
             Swal.fire({ icon: 'warning', text: 'Vui lòng chọn năm học hợp lệ cho lớp.' });
             return;
         }
+        const maxStudents = document.getElementById('cls-max-students');
+        if (!maxStudents.reportValidity()) return;
         $.post('@Url.Action("SaveClass", "AdminManage")', {
             __RequestVerificationToken: getToken(),
             Id: $('#cls-id').val() || null,
             SchoolId: getSchoolId(),
             ClassName: $('#cls-name').val(),
             Grade: $('#cls-grade').val(),
-            SchoolYear: $('#cls-year').val()
+            SchoolYear: $('#cls-year').val(),
+            MaxStudents: maxStudents.value
         }).done(function (res) {
             Swal.fire({ icon: res.IsSuccess ? 'success' : 'error', text: res.Message });
             if (res.IsSuccess) {

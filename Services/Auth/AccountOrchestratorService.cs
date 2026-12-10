@@ -21,7 +21,6 @@ namespace itexam_v2.Services.Auth
     public interface IAccountOrchestratorService
     {
         Task<model_Result<UserSessionModel>> SignInLocalAsync(LoginViewModel model, LoginDeviceAttempt attempt);
-        Task<model_Result<UserSessionModel>> RegisterLocalStudentAsync(RegisterViewModel model);
         Task<model_Result<UserSessionModel>> SignInOrProvisionGoogleAsync(string googleIdToken, LoginDeviceAttempt attempt);
         Task<model_Result<UserSessionModel>> CompleteTransferAsync(string token, string verificationCode = null);
         Task<model_Result<bool>> LinkGoogleToCurrentAccountAsync(string googleIdToken, bool verifyExistingOnly = false);
@@ -116,67 +115,6 @@ namespace itexam_v2.Services.Auth
 
                 return model_Result<UserSessionModel>.Success(session, "Đăng nhập thành công.");
             }
-        }
-
-        // =====================================================================
-        // 2. HỌC SINH ĐĂNG KÝ TÀI KHOẢN TRÊN FRONTEND
-        // =====================================================================
-        public async Task<model_Result<UserSessionModel>> RegisterLocalStudentAsync(RegisterViewModel model)
-        {
-            if (model == null)
-            {
-                return model_Result<UserSessionModel>.Fail("Dữ liệu đăng ký không hợp lệ.");
-            }
-
-            string cleanUsername = model.Username.Trim();
-            string cleanEmail = model.Email.Trim().ToLowerInvariant();
-
-            bool usernameExists = await _db.Users.AnyAsync(u => u.Username.ToLower() == cleanUsername.ToLower());
-            if (usernameExists)
-            {
-                return model_Result<UserSessionModel>.Fail("Tên đăng nhập này đã được sử dụng.");
-            }
-
-            bool emailExists = await _db.Users.AnyAsync(u => u.Email.ToLower() == cleanEmail);
-            if (emailExists)
-            {
-                return model_Result<UserSessionModel>.Fail("Địa chỉ Email này đã tồn tại trong hệ thống. Bạn có thể đăng nhập hoặc dùng Google.");
-            }
-
-            // Kiểm tra Lớp học có thuộc Trường học đã chọn hay không
-            var targetClass = await _db.Classes
-                .Include(c => c.School)
-                .FirstOrDefaultAsync(c => c.Id == model.ClassId && c.SchoolId == model.SchoolId && c.IsActive);
-
-            if (targetClass == null || !targetClass.School.IsActive)
-            {
-                return model_Result<UserSessionModel>.Fail("Trường học hoặc Lớp học đã chọn không hợp lệ.");
-            }
-
-            var newUser = new AppUser
-            {
-                Username = cleanUsername,
-                PasswordHash = PasswordHasherHelper.HashPassword(model.Password),
-                FullName = model.FullName.Trim(),
-                Email = cleanEmail,
-                Role = UserRole.Student,
-                SchoolId = targetClass.SchoolId,
-                ClassId = targetClass.Id,
-                SecurityStamp = Guid.NewGuid().ToString("N"),
-                IsActive = true,
-                CreatedAt = DateTime.Now
-            };
-
-            LoginDeviceGuardService.StartSession(newUser, DateTime.UtcNow);
-            _db.Users.Add(newUser);
-            await _db.SaveChangesAsync();
-
-            // Gán đối tượng điều hướng để tạo Session ngay lập tức
-            newUser.School = targetClass.School;
-            newUser.SchoolClass = targetClass;
-
-            var sessionModel = BuildAndStoreSession(newUser, AuthProviderType.Local);
-            return model_Result<UserSessionModel>.Success(sessionModel, "Đăng ký tài khoản học sinh thành công.");
         }
 
         // =====================================================================
@@ -612,22 +550,35 @@ namespace itexam_v2.Services.Auth
                 return model_Result<UserSessionModel>.SessionFail(sessionCheck.VerifyStatus, sessionCheck.Message);
             }
 
-            var targetClass = await _db.Classes
-                .Include(c => c.School)
-                .AsNoTracking()
-                .FirstOrDefaultAsync(c => c.Id == model.ClassId && c.SchoolId == model.SchoolId && c.IsActive);
-
-            if (targetClass == null || !targetClass.School.IsActive)
-            {
-                return model_Result<UserSessionModel>.Fail("Trường học hoặc Lớp học đã chọn không tồn tại.");
-            }
-
             using (var transaction = _db.Database.BeginTransaction())
             {
+                var lockedClassId = await _db.Database.SqlQuery<int?>(
+                    "SELECT Id FROM dbo.Classes WITH (UPDLOCK, HOLDLOCK) WHERE Id = @p0 AND SchoolId = @p1",
+                    model.ClassId, model.SchoolId).SingleOrDefaultAsync();
+                var targetClass = lockedClassId.HasValue
+                    ? await _db.Classes.Include(c => c.School).AsNoTracking()
+                        .SingleOrDefaultAsync(c => c.Id == lockedClassId.Value && c.IsActive && c.School.IsActive)
+                    : null;
+                if (targetClass == null)
+                {
+                    return model_Result<UserSessionModel>.Fail("Trường học hoặc Lớp học đã chọn không tồn tại.");
+                }
+
                 var user = await _deviceGuard.LockCurrentUserAsync(sessionCheck.Data);
                 if (user == null)
                 {
                     return model_Result<UserSessionModel>.Fail("Không tìm thấy tài khoản.");
+                }
+
+                if (user.ClassId != targetClass.Id)
+                {
+                    int studentCount = await _db.Users.CountAsync(u =>
+                        u.ClassId == targetClass.Id && u.Role == UserRole.Student && u.IsActive);
+                    if (studentCount >= targetClass.MaxStudents)
+                    {
+                        return model_Result<UserSessionModel>.Fail(
+                            $"Lớp {targetClass.ClassName} đã đủ sĩ số ({studentCount}/{targetClass.MaxStudents}). Vui lòng liên hệ giáo viên chủ nhiệm.");
+                    }
                 }
 
                 user.FullName = model.FullName.Trim();
