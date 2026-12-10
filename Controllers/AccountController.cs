@@ -369,9 +369,8 @@ namespace itexam_v2.Controllers
         [CustomAuth(UserRole.Student, RequireCompletedProfile = false)]
         public async Task<JsonResult> GetClassesBySchool(int schoolId)
         {
-            var classes = await _db.Classes
+            var classes = await AccountOrchestratorService.ProfileEnrollmentClasses(_db.Classes, schoolId)
                 .AsNoTracking()
-                .Where(c => c.SchoolId == schoolId && c.IsActive && c.School.IsActive)
                 .Where(c => c.Students.Count(u => u.Role == UserRole.Student && u.IsActive) < c.MaxStudents)
                 .OrderBy(c => c.Grade)
                 .ThenBy(c => c.ClassName)

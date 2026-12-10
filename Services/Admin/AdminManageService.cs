@@ -127,15 +127,12 @@ namespace itexam_v2.Services.Admin
                 })
                 .ToListAsync();
 
-            int year = DateTime.Now.Month >= 8 ? DateTime.Now.Year : DateTime.Now.Year - 1;
-            string defaultSchoolYear = $"{year}-{year + 1}";
-
             var vm = new AdminManageIndexViewModel
             {
                 IsSuperAdmin = !currentUser.SchoolId.HasValue,
                 ManagedSchoolId = currentUser.SchoolId,
                 ManagedSchoolName = currentUser.SchoolName ?? (currentUser.SchoolId.HasValue ? "Trường của bạn" : "Toàn hệ thống"),
-                CurrentSchoolYear = defaultSchoolYear,
+                CurrentSchoolYear = SchoolClass.GetSchoolYear(DateTime.Now),
                 Schools = schoolsResult.IsSuccess ? schoolsResult.Data : new List<AdminSchoolItemViewModel>(),
                 Subjects = subjects
             };

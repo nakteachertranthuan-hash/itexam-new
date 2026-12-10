@@ -539,6 +539,12 @@ namespace itexam_v2.Services.Auth
             }
         }
 
+        internal static IQueryable<SchoolClass> ProfileEnrollmentClasses(IQueryable<SchoolClass> classes, int schoolId)
+        {
+            var schoolYear = SchoolClass.GetSchoolYear(DateTime.Now);
+            return classes.Where(c => c.SchoolId == schoolId && c.IsActive && c.School.IsActive && c.SchoolYear == schoolYear);
+        }
+
         // =====================================================================
         // 6. CẬP NHẬT TRƯỜNG & LỚP CHO HỌC SINH ĐĂNG NHẬP GOOGLE LẦN ĐẦU
         // =====================================================================
@@ -556,12 +562,12 @@ namespace itexam_v2.Services.Auth
                     "SELECT Id FROM dbo.Classes WITH (UPDLOCK, HOLDLOCK) WHERE Id = @p0 AND SchoolId = @p1",
                     model.ClassId, model.SchoolId).SingleOrDefaultAsync();
                 var targetClass = lockedClassId.HasValue
-                    ? await _db.Classes.Include(c => c.School).AsNoTracking()
-                        .SingleOrDefaultAsync(c => c.Id == lockedClassId.Value && c.IsActive && c.School.IsActive)
+                    ? await ProfileEnrollmentClasses(_db.Classes, model.SchoolId).Include(c => c.School).AsNoTracking()
+                        .SingleOrDefaultAsync(c => c.Id == lockedClassId.Value)
                     : null;
                 if (targetClass == null)
                 {
-                    return model_Result<UserSessionModel>.Fail("Trường học hoặc Lớp học đã chọn không tồn tại.");
+                    return model_Result<UserSessionModel>.Fail("Trường hoặc lớp đã chọn không mở đăng ký trong năm học hiện tại.");
                 }
 
                 var user = await _deviceGuard.LockCurrentUserAsync(sessionCheck.Data);

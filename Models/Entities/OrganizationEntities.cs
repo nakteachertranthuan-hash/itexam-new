@@ -28,6 +28,12 @@ namespace itexam_v2.Models.Entities
     {
         public const int DefaultMaxStudents = 35;
 
+        internal static string GetSchoolYear(DateTime date)
+        {
+            int firstYear = date.Month >= 8 ? date.Year : date.Year - 1;
+            return $"{firstYear}-{firstYear + 1}";
+        }
+
         public int Id { get; set; }
         public int SchoolId { get; set; }
         public string ClassName { get; set; }

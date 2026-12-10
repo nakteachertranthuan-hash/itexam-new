@@ -36,6 +36,13 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void SchoolYearStartsOnAugustFirst()
+        {
+            Assert.That(SchoolClass.GetSchoolYear(new DateTime(2026, 7, 31)), Is.EqualTo("2025-2026"));
+            Assert.That(SchoolClass.GetSchoolYear(new DateTime(2026, 8, 1)), Is.EqualTo("2026-2027"));
+        }
+
+        [Test]
         public void LegacyRegistrationRedirectsToLoginWithGoogleInstructions()
         {
             using (var controller = new AccountController())
@@ -63,21 +70,32 @@ namespace itexam_v2.Tests
                 TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
             }).Update();
 
-            int classId, schoolId;
+            int classId, schoolId, lastYearClassId;
             UserSessionModel[] sessions;
             using (var db = OpenContext(sql.ConnectionString))
             {
                 var school = await db.Schools.SingleAsync();
                 Assert.That(await db.Classes.AllAsync(c => c.MaxStudents == 35), Is.True);
+                var date = DateTime.Now;
                 var target = new SchoolClass
                 {
                     SchoolId = school.Id, ClassName = "Capacity fixture", Grade = GradeLevel.Grade6,
-                    SchoolYear = "2026-2027", MaxStudents = 1
+                    SchoolYear = SchoolClass.GetSchoolYear(date), MaxStudents = 1
                 };
-                db.Classes.Add(target);
+                var lastYearClass = new SchoolClass
+                {
+                    SchoolId = school.Id, ClassName = target.ClassName, Grade = target.Grade,
+                    SchoolYear = SchoolClass.GetSchoolYear(date.AddYears(-1))
+                };
+                db.Classes.AddRange(new[] { target, lastYearClass });
                 await db.SaveChangesAsync();
                 classId = target.Id;
                 schoolId = school.Id;
+                lastYearClassId = lastYearClass.Id;
+
+                var eligibleIds = await AccountOrchestratorService.ProfileEnrollmentClasses(db.Classes, schoolId)
+                    .Where(c => c.ClassName == target.ClassName).Select(c => c.Id).ToListAsync();
+                Assert.That(eligibleIds, Is.EqualTo(new[] { classId }));
 
                 var candidates = new[] { Student("cap-first"), Student("cap-second") };
                 var inactive = Student("cap-inactive");
@@ -90,6 +108,19 @@ namespace itexam_v2.Tests
                 {
                     UserId = u.Id, Role = UserRole.Student, SecurityStamp = u.SecurityStamp, AuthProvider = AuthProviderType.Google
                 }).ToArray();
+            }
+
+            using (var db = OpenContext(sql.ConnectionString))
+            {
+                var service = new AccountOrchestratorService(db, new SessionHelper(),
+                    new AuthProviderFactory(), new StudentAuth(sessions[0]));
+                var result = await service.CompleteStudentProfileAsync(new CompleteProfileViewModel
+                {
+                    FullName = "New student", SchoolId = schoolId, ClassId = lastYearClassId
+                });
+                Assert.That(result.IsSuccess, Is.False);
+                Assert.That(result.Message, Does.Contain("năm học hiện tại"));
+                Assert.That(await db.Users.AnyAsync(u => u.ClassId == lastYearClassId), Is.False);
             }
 
             var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
