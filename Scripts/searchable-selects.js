@@ -111,6 +111,17 @@
             refresh(select);
             return result;
         };
+        // Editor reset buttons use .prop('selectedIndex', 0), which mutates no attribute.
+        var indexHook = $.propHooks.selectedIndex || {};
+        var originalIndexSet = indexHook.set;
+        $.propHooks.selectedIndex = Object.assign({}, indexHook, {
+            set: function (select, value, name) {
+                var result = originalIndexSet && originalIndexSet.apply(this, arguments);
+                if (result === undefined) result = (select[name] = value);
+                refresh(select);
+                return result;
+            }
+        });
         $(document).on('change.itexamSearchableSelect', selector, function () { refresh(this); });
     }
     document.addEventListener('change', function (event) {

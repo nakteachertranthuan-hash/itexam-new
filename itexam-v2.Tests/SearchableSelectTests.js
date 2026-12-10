@@ -59,7 +59,13 @@ async function run() {
     assert.deepEqual(subjectOrder(), ['101', '102', '103'], 'selecting a subject does not reorder native options');
     assert.equal(subject.querySelector('[value="102"]').parentElement.tagName, 'OPTGROUP', 'optgroup membership survives selection');
     assert.equal(new window.FormData(document.getElementById('edit')).get('SubjectId'), '102');
-    subject.tomselect.setValue('101');
+    let subjectChanges = 0;
+    $(subject).on('change', () => subjectChanges++);
+    // Existing lesson/question/practice reset buttons use this silent jQuery path.
+    $(subject).prop('selectedIndex', 0).prop('disabled', false);
+    assert.equal(subject.tomselect.getValue(), '101', 'resetting an enabled subject keeps the visible and saved values aligned');
+    assert.equal(subject.value, '101');
+    assert.equal(subjectChanges, 0, 'subject reset remains silent');
     await tick(window);
 
     let nativeChanges = 0;
