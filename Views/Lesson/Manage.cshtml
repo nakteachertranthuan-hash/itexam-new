@@ -141,29 +141,29 @@
             <div class="col-lg-5">
                 <div class="card border-0 shadow-sm">
                     <div class="card-header bg-white py-3">
-                        <h5 class="fw-bold mb-0">Danh sách Bài giảng (@lessons.Count bài)</h5>
+                        <h5 class="fw-bold mb-0">Danh sách Bài giảng (<span id="managed-lesson-count">@lessons.Count</span> bài)</h5>
                     </div>
                     <div class="card-body" style="max-height: 760px; overflow-y: auto;">
                         @foreach (var item in lessons)
                         {
                             bool canEdit = editableLessonIds.Contains(item.Id);
                             var quizList = LessonLearningPath.ParseQuizJson(item.QuizQuestionsJson);
-                            <div class="p-3 border rounded mb-2 bg-white d-flex justify-content-between align-items-start gap-2">
+                            <div class="p-3 border rounded mb-2 bg-white d-flex justify-content-between align-items-start gap-2 js-managed-lesson">
                                 <div>
                                     <div class="d-flex flex-wrap gap-1 mb-1">
                                         <span class="badge bg-primary">Khối @((int)item.Grade)</span>
                                         <span class="badge bg-light text-dark border">Bài số @item.OrderIndex</span>
                                         @if (!item.IsPublished)
                                         {
-                                            <span class="badge bg-secondary">Đã ẩn</span>
+                                            <span class="badge bg-secondary js-lesson-status">Đã ẩn</span>
                                         }
                                         else if (item.IsLocked)
                                         {
-                                            <span class="badge bg-warning text-dark">Đã khóa</span>
+                                            <span class="badge bg-warning text-dark js-lesson-status">Đã khóa</span>
                                         }
                                         else
                                         {
-                                            <span class="badge bg-success">Đã xuất bản</span>
+                                            <span class="badge bg-success js-lesson-status">Đã xuất bản</span>
                                         }
                                         @if (item.PracticeTopicId.HasValue && item.PracticeTopic != null)
                                         {
@@ -540,14 +540,14 @@
             });
         });
 
-        function postLessonAction(url, $control, data) {
+        function postLessonAction(url, $control, data, onSuccess) {
             $control.prop('disabled', true);
             $.post(url, $.extend({
                 __RequestVerificationToken: getAntiForgeryToken(),
                 lessonId: $control.data('lesson-id')
             }, data)).done(function (res) {
                 if (res && res.IsSuccess) {
-                    window.location.reload();
+                    onSuccess();
                 } else {
                     showLessonActionError(res && res.Message);
                 }
@@ -575,21 +575,40 @@
             postLessonAction('@Url.Action("SetLessonAvailability", "Lesson")', $control, {
                 isPublished: availability !== 'hidden',
                 isLocked: availability === 'locked'
+            }, function () {
+                const statuses = {
+                    open: ['bg-success', 'Đã xuất bản'],
+                    locked: ['bg-warning text-dark', 'Đã khóa'],
+                    hidden: ['bg-secondary', 'Đã ẩn']
+                };
+                const status = statuses[availability];
+                $control.closest('.js-managed-lesson').find('.js-lesson-status')
+                    .removeClass('bg-success bg-warning text-dark bg-secondary')
+                    .addClass(status[0]).text(status[1]);
+                $control.find('option').each(function () { this.defaultSelected = this.value === availability; });
             });
         });
 
         $('.js-delete-lesson').on('click', function () {
             const $control = $(this);
+            const lessonId = String($control.data('lesson-id'));
+            const editorWarning = $('#lesson-id').val() === lessonId ? ' Thay đổi chưa lưu của bài này cũng sẽ bị mất.' : '';
             Swal.fire({
                 icon: 'warning',
                 title: 'Xóa bài giảng?',
-                text: 'Không thể hoàn tác. Tiến độ, kết quả kiểm tra cuối bài và ghi chú của học sinh trong bài giảng này cũng sẽ bị xóa. Bài thực hành đính kèm không bị xóa.',
+                text: 'Không thể hoàn tác. Tiến độ, kết quả kiểm tra cuối bài và ghi chú của học sinh trong bài giảng này cũng sẽ bị xóa. Bài thực hành đính kèm không bị xóa.' + editorWarning,
                 showCancelButton: true,
                 confirmButtonText: 'Xóa bài giảng',
                 cancelButtonText: 'Hủy'
             }).then(function (result) {
                 if (result.isConfirmed) {
-                    postLessonAction('@Url.Action("DeleteLesson", "Lesson")', $control);
+                    postLessonAction('@Url.Action("DeleteLesson", "Lesson")', $control, null, function () {
+                        if ($('#lesson-id').val() === lessonId) {
+                            $('#btn-reset-lesson').trigger('click');
+                        }
+                        $control.closest('.js-managed-lesson').remove();
+                        $('#managed-lesson-count').text($('.js-managed-lesson').length);
+                    });
                 }
             });
         });
