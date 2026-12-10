@@ -127,15 +127,12 @@ namespace itexam_v2.Services.Admin
                 })
                 .ToListAsync();
 
-            int year = DateTime.Now.Month >= 8 ? DateTime.Now.Year : DateTime.Now.Year - 1;
-            string defaultSchoolYear = $"{year}-{year + 1}";
-
             var vm = new AdminManageIndexViewModel
             {
                 IsSuperAdmin = !currentUser.SchoolId.HasValue,
                 ManagedSchoolId = currentUser.SchoolId,
                 ManagedSchoolName = currentUser.SchoolName ?? (currentUser.SchoolId.HasValue ? "Trường của bạn" : "Toàn hệ thống"),
-                CurrentSchoolYear = defaultSchoolYear,
+                CurrentSchoolYear = SchoolClass.GetSchoolYear(DateTime.Now),
                 Schools = schoolsResult.IsSuccess ? schoolsResult.Data : new List<AdminSchoolItemViewModel>(),
                 Subjects = subjects
             };
@@ -378,6 +375,7 @@ namespace itexam_v2.Services.Admin
                     c.Grade,
                     c.SchoolYear,
                     c.IsActive,
+                    c.MaxStudents,
                     StudentCount = _db.Users.Count(u => u.ClassId == c.Id && u.Role == UserRole.Student && u.IsActive)
                 })
                 .ToListAsync();
@@ -408,6 +406,7 @@ namespace itexam_v2.Services.Admin
                 SchoolYear = c.SchoolYear,
                 IsActive = c.IsActive,
                 StudentCount = c.StudentCount,
+                MaxStudents = c.MaxStudents,
                 AssignedTeachers = assignLookup.TryGetValue(c.Id, out var list) ? list : new List<string>()
             }).ToList();
 
@@ -424,6 +423,11 @@ namespace itexam_v2.Services.Admin
             if (ContainsClassNameSlash(model?.ClassName))
             {
                 return model_Result<int>.Fail("Tên lớp không được chứa ký tự '/'. Đề xuất đổi sang '-'");
+            }
+
+            if (model.MaxStudents < 1)
+            {
+                return model_Result<int>.Fail("Sĩ số tối đa phải từ 1 trở lên.");
             }
 
             int? targetSchoolId = ResolveManagedSchoolId(currentUser, model.SchoolId);
@@ -463,6 +467,7 @@ namespace itexam_v2.Services.Admin
                 cls.ClassName = className;
                 cls.Grade = model.Grade;
                 cls.SchoolYear = schoolYear;
+                cls.MaxStudents = model.MaxStudents;
 
                 await _db.SaveChangesAsync();
                 return model_Result<int>.Success(cls.Id, "Cập nhật lớp học thành công!");
@@ -484,6 +489,7 @@ namespace itexam_v2.Services.Admin
                 ClassName = className,
                 Grade = model.Grade,
                 SchoolYear = schoolYear,
+                MaxStudents = model.MaxStudents,
                 IsActive = true,
                 CreatedAt = DateTime.Now
             };

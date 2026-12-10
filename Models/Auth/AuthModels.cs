@@ -52,42 +52,6 @@ namespace itexam_v2.Models.Auth
     }
 
     /// <summary>
-    /// ViewModel học sinh tự đăng ký tài khoản trên Frontend.
-    /// </summary>
-    public class RegisterViewModel
-    {
-        [Required(ErrorMessage = "Vui lòng nhập tên đăng nhập.")]
-        [RegularExpression(@"^[a-zA-Z0-9_.\-]{4,50}$", ErrorMessage = "Tên đăng nhập gồm 4-50 ký tự chữ, số hoặc dấu gạch dưới.")]
-        public string Username { get; set; }
-
-        [Required(ErrorMessage = "Vui lòng nhập họ và tên.")]
-        [StringLength(150, ErrorMessage = "Họ và tên không vượt quá 150 ký tự.")]
-        public string FullName { get; set; }
-
-        [Required(ErrorMessage = "Vui lòng nhập địa chỉ Email.")]
-        [EmailAddress(ErrorMessage = "Địa chỉ Email không đúng định dạng.")]
-        [StringLength(150)]
-        public string Email { get; set; }
-
-        [System.Web.Mvc.AllowHtml]
-        [Required(ErrorMessage = "Vui lòng nhập mật khẩu.")]
-        [StringLength(100, MinimumLength = 6, ErrorMessage = "Mật khẩu phải có từ 6 ký tự trở lên.")]
-        [DataType(DataType.Password)]
-        public string Password { get; set; }
-
-        [System.Web.Mvc.AllowHtml]
-        [Compare("Password", ErrorMessage = "Mật khẩu xác nhận không khớp.")]
-        [DataType(DataType.Password)]
-        public string ConfirmPassword { get; set; }
-
-        [Required(ErrorMessage = "Vui lòng chọn trường học.")]
-        public int SchoolId { get; set; }
-
-        [Required(ErrorMessage = "Vui lòng chọn lớp học.")]
-        public int ClassId { get; set; }
-    }
-
-    /// <summary>
     /// ViewModel cập nhật Trường và Lớp bắt buộc cho Học sinh đăng nhập lần đầu bằng Google.
     /// </summary>
     public class CompleteProfileViewModel

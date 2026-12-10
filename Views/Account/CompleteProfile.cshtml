@@ -82,26 +82,28 @@
 
         const schoolSelect = document.getElementById("cp-school");
         const classSelect = document.getElementById("cp-class");
+        let classRequest = 0;
 
         function loadClasses(schoolId, selectedId) {
+            const request = ++classRequest;
             classSelect.innerHTML = "";
+            const defaultOpt = document.createElement("option");
+            defaultOpt.value = "";
+            defaultOpt.textContent = schoolId ? "Đang tải danh sách lớp…" : "-- Vui lòng chọn trường trước --";
+            classSelect.appendChild(defaultOpt);
+            classSelect.disabled = !schoolId;
             if (!schoolId) {
-                const opt = document.createElement("option");
-                opt.value = "";
-                opt.textContent = "-- Vui lòng chọn trường trước --";
-                classSelect.appendChild(opt);
                 return;
             }
 
             fetch('@Url.Action("GetClassesBySchool", "Account")?schoolId=' + encodeURIComponent(schoolId))
                 .then(function (res) { return res.json(); })
                 .then(function (result) {
-                    const defaultOpt = document.createElement("option");
-                    defaultOpt.value = "";
-                    defaultOpt.textContent = "-- Chọn lớp học --";
-                    classSelect.appendChild(defaultOpt);
+                    if (request !== classRequest) return;
 
                     if (result && result.IsSuccess && Array.isArray(result.Data)) {
+                        defaultOpt.textContent = result.Data.length ? "-- Chọn lớp học --" :
+                            "Không có lớp còn chỗ. Vui lòng liên hệ giáo viên chủ nhiệm.";
                         result.Data.forEach(function (item) {
                             const opt = document.createElement("option");
                             opt.value = item.Id;
@@ -111,6 +113,13 @@
                             }
                             classSelect.appendChild(opt);
                         });
+                    } else {
+                        defaultOpt.textContent = "Không tải được danh sách lớp. Vui lòng chọn lại trường.";
+                    }
+                })
+                .catch(function () {
+                    if (request === classRequest) {
+                        defaultOpt.textContent = "Không tải được danh sách lớp. Vui lòng chọn lại trường.";
                     }
                 });
         }

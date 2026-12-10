@@ -63,8 +63,6 @@ namespace itexam_v2.Controllers
                 _sessionHelper.ClearSession();
             }
 
-            await PopulateSchoolsForViewAsync();
-            ViewBag.ActiveTab = "login";
             return View(new LoginViewModel { ReturnUrl = returnUrl });
         }
 
@@ -76,11 +74,8 @@ namespace itexam_v2.Controllers
         [ValidateAntiForgeryToken]
         public async Task<ActionResult> Login(LoginViewModel model)
         {
-            ViewBag.ActiveTab = "login";
-
             if (!ModelState.IsValid)
             {
-                await PopulateSchoolsForViewAsync();
                 return View(model);
             }
 
@@ -91,7 +86,6 @@ namespace itexam_v2.Controllers
                 if (attempt.Token != null)
                     return Redirect(await BeginTransferAsync(attempt, model.ReturnUrl));
                 ModelState.AddModelError(string.Empty, result.Message);
-                await PopulateSchoolsForViewAsync();
                 return View(model);
             }
             // ==============================================================
@@ -150,50 +144,12 @@ namespace itexam_v2.Controllers
             return View(new ActivateAccountViewModel());
         }
 
-        /// <summary>
-        /// Xử lý Học sinh đăng ký tài khoản mới ngay trên tab Đăng ký của cùng giao diện.
-        /// </summary>
-        [HttpPost]
+        [AcceptVerbs(HttpVerbs.Get | HttpVerbs.Post)]
         [AllowAnonymous]
-        [ValidateAntiForgeryToken]
-        public async Task<ActionResult> Register(RegisterViewModel model)
+        public ActionResult Register()
         {
-            // Giữ người dùng ở lại tab "Đăng ký" nếu có lỗi nhập liệu
-            ViewBag.ActiveTab = "register";
-            ViewBag.RegisterData = model;
-
-            if (!ModelState.IsValid)
-            {
-                await PopulateSchoolsForViewAsync();
-                return View("Login", new LoginViewModel());
-            }
-
-            var result = await _accountService.RegisterLocalStudentAsync(model);
-            if (!result.IsSuccess)
-            {
-                ModelState.AddModelError(string.Empty, result.Message);
-                await PopulateSchoolsForViewAsync();
-                return View("Login", new LoginViewModel());
-            }
-            // ==================================================
-            // Tự động cấp Cookie sau khi đăng ký thành công
-            // ==================================================
-            _sessionHelper.SetAuthCookie(result.Data.Username);
-            ClearTransfer();
-
-            return RedirectToDefaultDashboard();
-        }
-
-        /// <summary>
-        /// Nạp danh sách Trường học đang hoạt động xuống View để hiển thị trong Dropdown đăng ký.
-        /// </summary>
-        private async Task PopulateSchoolsForViewAsync()
-        {
-            ViewBag.Schools = await _db.Schools
-                .AsNoTracking()
-                .Where(s => s.IsActive)
-                .OrderBy(s => s.SchoolName)
-                .ToListAsync();
+            TempData["RegistrationNotice"] = "Học sinh đăng ký tài khoản bằng Google. Vui lòng chọn Đăng nhập bằng Google.";
+            return RedirectToAction("Login");
         }
 
         /// <summary>
@@ -410,12 +366,12 @@ namespace itexam_v2.Controllers
         /// API lấy danh sách Lớp học theo Trường học (phục vụ Dropdown chọn Trường -> Lớp).
         /// </summary>
         [HttpGet]
-        [AllowAnonymous]
+        [CustomAuth(UserRole.Student, RequireCompletedProfile = false)]
         public async Task<JsonResult> GetClassesBySchool(int schoolId)
         {
-            var classes = await _db.Classes
+            var classes = await AccountOrchestratorService.ProfileEnrollmentClasses(_db.Classes, schoolId)
                 .AsNoTracking()
-                .Where(c => c.SchoolId == schoolId && c.IsActive)
+                .Where(c => c.Students.Count(u => u.Role == UserRole.Student && u.IsActive) < c.MaxStudents)
                 .OrderBy(c => c.Grade)
                 .ThenBy(c => c.ClassName)
                 .Select(c => new

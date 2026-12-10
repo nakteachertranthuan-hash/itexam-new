@@ -1,6 +1,7 @@
 ﻿using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using itexam_v2.Common.Enums;
+using itexam_v2.Models.Entities;
 
 namespace itexam_v2.Models.Admin
 {
@@ -78,6 +79,7 @@ namespace itexam_v2.Models.Admin
         public bool IsActive { get; set; }
         public int StudentCount { get; set; }
         public List<string> AssignedTeachers { get; set; } = new List<string>();
+        public int MaxStudents { get; set; }
     }
 
     public class AdminClassUpsertInputModel
@@ -95,6 +97,9 @@ namespace itexam_v2.Models.Admin
         [Required(ErrorMessage = "Vui lòng nhập năm học (VD: 2026-2027).")]
         [StringLength(20, ErrorMessage = "Năm học tối đa 20 ký tự.")]
         public string SchoolYear { get; set; }
+
+        [Range(1, int.MaxValue, ErrorMessage = "Sĩ số tối đa phải từ 1 trở lên.")]
+        public int MaxStudents { get; set; } = SchoolClass.DefaultMaxStudents;
     }
 
     // =========================================================================
