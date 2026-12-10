@@ -24,10 +24,10 @@
         }
         <div class="row g-4">
             <!-- Cột trái: Trình biên soạn bài học 3 chặng (Lý thuyết → Thực hành → Kiểm tra Q1/Q2) -->
-            <div class="col-lg-7">
+            <div class="col-xl-5" style="min-width: 0;">
                 <div class="card border-0 shadow-sm">
                     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
-                        <h5 class="fw-bold mb-0 text-primary" id="editor-form-title">Soạn Bài học &amp; Lộ trình mới</h5>
+                        <h5 class="fw-bold mb-0 text-primary" id="editor-form-title" tabindex="-1">Soạn Bài học &amp; Lộ trình mới</h5>
                         <button type="button" id="btn-reset-lesson" class="btn btn-sm btn-outline-secondary">Làm mới form</button>
                     </div>
                     <div class="card-body">
@@ -138,18 +138,18 @@
             </div>
 
             <!-- Cột phải: Danh sách bài giảng hiện có theo Khối -->
-            <div class="col-lg-5">
+            <div class="col-xl-7">
                 <div class="card border-0 shadow-sm">
                     <div class="card-header bg-white py-3">
                         <h5 class="fw-bold mb-0">Danh sách Bài giảng (<span id="managed-lesson-count">@lessons.Count</span> bài)</h5>
                     </div>
-                    <div class="card-body" style="max-height: 760px; overflow-y: auto;">
+                    <div class="card-body">
                         @foreach (var item in lessons)
                         {
                             bool canEdit = editableLessonIds.Contains(item.Id);
                             var quizList = LessonLearningPath.ParseQuizJson(item.QuizQuestionsJson);
-                            <div class="p-3 border rounded mb-2 bg-white d-flex justify-content-between align-items-start gap-2 js-managed-lesson">
-                                <div>
+                            <div class="p-3 border rounded mb-2 bg-white d-flex flex-column flex-sm-row justify-content-between gap-3 js-managed-lesson">
+                                <div class="flex-grow-1 text-break">
                                     <div class="d-flex flex-wrap gap-1 mb-1">
                                         <span class="badge bg-primary">Khối @((int)item.Grade)</span>
                                         <span class="badge bg-light text-dark border">Bài số @item.OrderIndex</span>
@@ -196,7 +196,7 @@
                                     }
                                 </div>
 
-                                <div class="d-flex flex-wrap justify-content-end gap-1">
+                                <div class="d-flex align-self-end align-self-sm-start flex-shrink-0 gap-2">
                                     @if (canEdit)
                                     {
                                         <select class="form-select form-select-sm w-auto js-lesson-availability"
@@ -206,26 +206,29 @@
                                             <option value="locked" selected="@(item.IsPublished && item.IsLocked ? "selected" : null)">Khóa</option>
                                             <option value="hidden" selected="@(!item.IsPublished ? "selected" : null)">Ẩn</option>
                                         </select>
-                                        <button type="button"
-                                                title="Chỉnh sửa"
-                                                class="btn btn-sm btn-outline-primary"
-                                                onclick="loadLessonToEdit(@item.Id)">
-                                            <span class="iconify" data-icon="bi:pencil-square"></span>
-                                        </button>
-                                        <button type="button"
-                                                title="Xóa bài giảng"
-                                                aria-label="Xóa bài giảng: @item.Title"
-                                                class="btn btn-sm btn-outline-danger js-delete-lesson"
-                                                data-lesson-id="@item.Id">
-                                            <span class="iconify" data-icon="bi:trash"></span>
-                                        </button>
                                     }
-                                    <a href="@Url.Action("Study", "Lesson", new { id = item.Id })"
-                                       target="_blank"
-                                       title="Xem trước"
-                                       class="btn btn-sm btn-outline-secondary">
-                                        <span class="iconify" data-icon="bi:easel"></span>
-                                    </a>
+                                    <div class="dropdown">
+                                        <button type="button" id="lesson-actions-@item.Id" class="btn btn-sm btn-outline-secondary px-2"
+                                                data-bs-toggle="dropdown" aria-expanded="false" aria-label="Thao tác: @item.Title">
+                                            <span class="iconify" data-icon="bi:three-dots" aria-hidden="true"></span>
+                                        </button>
+                                        <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="lesson-actions-@item.Id">
+                                            @if (canEdit)
+                                            {
+                                                <li>
+                                                    <button type="button" class="dropdown-item" onclick="loadLessonToEdit(@item.Id)">Sửa</button>
+                                                </li>
+                                                <li>
+                                                    <button type="button" class="dropdown-item text-danger js-delete-lesson"
+                                                            data-lesson-id="@item.Id">Xóa</button>
+                                                </li>
+                                            }
+                                            <li>
+                                                <a href="@Url.Action("Study", "Lesson", new { id = item.Id })"
+                                                   target="_blank" rel="noopener" class="dropdown-item">Xem trước</a>
+                                            </li>
+                                        </ul>
+                                    </div>
                                 </div>
                             </div>
                         }
@@ -344,13 +347,13 @@
                 });
 
                 const cardHtml = '<div class="card border quiz-q-card" data-q="' + qIdx + '">'
-                    + '<div class="card-header bg-white py-2 d-flex justify-content-between align-items-center gap-2">'
-                    + '<div class="d-flex align-items-center gap-2">'
+                    + '<div class="card-header bg-white py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">'
+                    + '<div class="d-flex flex-wrap align-items-center gap-2 mw-100">'
                     + '<span class="fw-bold small">Câu ' + (qIdx + 1) + '</span>'
-                    + '<span class="badge ' + badgeCls + '">' + badgeText + '</span>'
+                    + '<span class="badge text-wrap text-start ' + badgeCls + '">' + badgeText + '</span>'
                     + '</div>'
-                    + '<div class="d-flex align-items-center gap-2">'
-                    + '<select class="form-select form-select-sm quiz-q-type" data-q="' + qIdx + '" style="width:auto;">'
+                    + '<div class="d-flex flex-wrap align-items-center gap-2 mw-100">'
+                    + '<select class="form-select form-select-sm quiz-q-type mw-100" data-q="' + qIdx + '" style="width:auto;">'
                     + '<option value="1" ' + (!isMulti ? 'selected' : '') + '>{Q1} 1 lựa chọn</option>'
                     + '<option value="2" ' + (isMulti ? 'selected' : '') + '>{Q2} Nhiều lựa chọn</option>'
                     + '</select>'
@@ -469,6 +472,7 @@
 
                 quizItems = Array.isArray(raw.QuizQuestions) ? raw.QuizQuestions : [];
                 renderQuizBuilder();
+                $('#editor-form-title').trigger('focus');
             } catch (e) {
                 Swal.fire({
                     icon: 'error',
@@ -605,6 +609,7 @@
                 title: 'Xóa bài giảng?',
                 text: 'Không thể hoàn tác. Tiến độ, kết quả kiểm tra cuối bài và ghi chú của học sinh trong bài giảng này cũng sẽ bị xóa. Bài thực hành đính kèm không bị xóa.' + editorWarning,
                 showCancelButton: true,
+                returnFocus: false,
                 confirmButtonText: 'Xóa bài giảng',
                 cancelButtonText: 'Hủy'
             }).then(function (result) {
@@ -616,6 +621,8 @@
                             $('#btn-reset-lesson').trigger('click');
                         }
                     });
+                } else {
+                    $('#lesson-actions-' + lessonId).trigger('focus');
                 }
             });
         });

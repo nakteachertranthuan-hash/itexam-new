@@ -5,6 +5,17 @@ const vm = require('node:vm');
 
 const view = fs.readFileSync(path.join(__dirname, '../Views/Lesson/Manage.cshtml'), 'utf8');
 const mainScript = fs.readFileSync(path.join(__dirname, '../Scripts/main_js.js'), 'utf8');
+const actions = view.match(/<ul class="dropdown-menu dropdown-menu-end"[^>]*>([\s\S]*?)<\/ul>/);
+assert.ok(actions, 'lesson actions render in one Bootstrap dropdown');
+assert.match(view, /id="lesson-actions-@item\.Id"[^>]*data-bs-toggle="dropdown"/);
+assert.match(actions[1], /onclick="loadLessonToEdit\(@item\.Id\)">Sửa<\/button>/);
+assert.match(actions[1], /js-delete-lesson"\s+data-lesson-id="@item\.Id">Xóa<\/button>/);
+assert.match(actions[1], /class="dropdown-item">Xem trước<\/a>/);
+assert.doesNotMatch(actions[1], /js-lesson-availability/);
+const quizHeader = view.slice(view.indexOf('const cardHtml'), view.indexOf("'<div class=\"card-body py-2\">'"));
+assert.match(quizHeader, /class="card-header[^"]*flex-wrap/);
+assert.match(quizHeader, /class="badge text-wrap/);
+assert.match(quizHeader, /class="form-select[^"]*quiz-q-type mw-100/);
 const resetStart = view.indexOf("$('#btn-reset-lesson').on(");
 const resetEnd = view.indexOf("$('#btn-save-lesson').on(", resetStart);
 const start = view.indexOf('function postLessonAction(');
@@ -42,6 +53,8 @@ async function run() {
     let displayedCount = count;
     let submitted;
     let message;
+    let confirmDelete = false;
+    let focused;
     const remove = {
         is: () => false,
         prop() { return this; },
@@ -52,6 +65,9 @@ async function run() {
         if (typeof arg !== 'string') return arg;
         if (arg === '#managed-lesson-count') return { text: value => { displayedCount = value; } };
         if (arg === '.js-managed-lesson') return { length: count };
+        if (arg.startsWith('#lesson-actions-')) {
+            return { trigger(event) { assert.equal(event, 'focus'); focused = arg; } };
+        }
         const field = arg.slice(1);
         return {
             on(event, handler) { handlers[arg + ':' + event] = handler; },
@@ -88,7 +104,11 @@ async function run() {
         renderQuizBuilder: () => { fields['lesson-quiz-builder'] = ''; },
         filterPracticeTopicsByGrade() {},
         getAntiForgeryToken: () => 'token',
-        Swal: { fire: async input => { message = input.text; return { isConfirmed: true }; } }
+        Swal: { fire: async input => {
+            assert.equal(input.returnFocus, false, 'do not restore focus to the hidden delete item');
+            message = input.text;
+            return { isConfirmed: confirmDelete };
+        } }
     });
 
     handlers['.js-lesson-availability:change'].call(choose);
@@ -97,6 +117,14 @@ async function run() {
     assert.equal(options.find(option => option.defaultSelected).value, 'locked');
     assert.equal(fields['lesson-title'], 'Draft title');
 
+    const availabilityRequest = submitted;
+    handlers['.js-delete-lesson:click'].call(remove);
+    await Promise.resolve();
+    assert.equal(submitted, availabilityRequest, 'canceling does not submit a delete request');
+    assert.equal(displayedCount, 2);
+    assert.equal(focused, '#lesson-actions-1');
+
+    confirmDelete = true;
     handlers['.js-delete-lesson:click'].call(remove);
     await Promise.resolve();
     assert.equal(count, 1);
