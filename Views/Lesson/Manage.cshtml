@@ -24,7 +24,7 @@
         }
         <div class="row g-4">
             <!-- Cột trái: Trình biên soạn bài học 3 chặng (Lý thuyết → Thực hành → Kiểm tra Q1/Q2) -->
-            <div class="col-xl-5">
+            <div class="col-xl-5" style="min-width: 0;">
                 <div class="card border-0 shadow-sm">
                     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                         <h5 class="fw-bold mb-0 text-primary" id="editor-form-title" tabindex="-1">Soạn Bài học &amp; Lộ trình mới</h5>
@@ -347,13 +347,13 @@
                 });
 
                 const cardHtml = '<div class="card border quiz-q-card" data-q="' + qIdx + '">'
-                    + '<div class="card-header bg-white py-2 d-flex justify-content-between align-items-center gap-2">'
-                    + '<div class="d-flex align-items-center gap-2">'
+                    + '<div class="card-header bg-white py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">'
+                    + '<div class="d-flex flex-wrap align-items-center gap-2 mw-100">'
                     + '<span class="fw-bold small">Câu ' + (qIdx + 1) + '</span>'
-                    + '<span class="badge ' + badgeCls + '">' + badgeText + '</span>'
+                    + '<span class="badge text-wrap text-start ' + badgeCls + '">' + badgeText + '</span>'
                     + '</div>'
-                    + '<div class="d-flex align-items-center gap-2">'
-                    + '<select class="form-select form-select-sm quiz-q-type" data-q="' + qIdx + '" style="width:auto;">'
+                    + '<div class="d-flex flex-wrap align-items-center gap-2 mw-100">'
+                    + '<select class="form-select form-select-sm quiz-q-type mw-100" data-q="' + qIdx + '" style="width:auto;">'
                     + '<option value="1" ' + (!isMulti ? 'selected' : '') + '>{Q1} 1 lựa chọn</option>'
                     + '<option value="2" ' + (isMulti ? 'selected' : '') + '>{Q2} Nhiều lựa chọn</option>'
                     + '</select>'

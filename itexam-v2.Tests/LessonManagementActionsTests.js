@@ -12,6 +12,10 @@ assert.match(actions[1], /onclick="loadLessonToEdit\(@item\.Id\)">Sửa<\/button
 assert.match(actions[1], /js-delete-lesson"\s+data-lesson-id="@item\.Id">Xóa<\/button>/);
 assert.match(actions[1], /class="dropdown-item">Xem trước<\/a>/);
 assert.doesNotMatch(actions[1], /js-lesson-availability/);
+const quizHeader = view.slice(view.indexOf('const cardHtml'), view.indexOf("'<div class=\"card-body py-2\">'"));
+assert.match(quizHeader, /class="card-header[^"]*flex-wrap/);
+assert.match(quizHeader, /class="badge text-wrap/);
+assert.match(quizHeader, /class="form-select[^"]*quiz-q-type mw-100/);
 const resetStart = view.indexOf("$('#btn-reset-lesson').on(");
 const resetEnd = view.indexOf("$('#btn-save-lesson').on(", resetStart);
 const start = view.indexOf('function postLessonAction(');
