@@ -1,0 +1,21 @@
+/* Match ITExam's existing workspace/auth controls, rather than introducing a new theme. */
+.itexam-searchable-select { min-width: 0; max-width: 100%; padding: 0; border: 0; background: none; }
+.itexam-searchable-select .ts-control {
+    min-height: 42px; border: 1px solid #a9b8cd; border-radius: 6px;
+    color: #172c49; background: #fff; font: inherit; line-height: 1.5;
+}
+.itexam-searchable-select .ts-control input { font: inherit; color: inherit; }
+.itexam-searchable-select .ts-control .item { white-space: normal; overflow-wrap: anywhere; }
+.itexam-searchable-select.focus .ts-control { border-color: #2459b8; box-shadow: 0 0 0 3px #2459b820; }
+.itexam-searchable-select.disabled .ts-control { background: #eef2f7; color: #5c6e87; opacity: 1; }
+.itexam-searchable-select .ts-dropdown { font: inherit; border-color: #a9b8cd; z-index: 1060; }
+.itexam-searchable-select .ts-dropdown .option { padding: 9px 12px; overflow-wrap: anywhere; }
+.itexam-searchable-select .ts-dropdown .active { background: #e3edfc; color: #172c49; }
+.itexam-searchable-select.auth-searchable-select { width: 100%; }
+.auth-searchable-select .ts-control { min-height: 48px; padding: 12px; font-size: .9rem; }
+/* The older mobile-only native-select caption would duplicate the Tom Select item. */
+.wrapping-filter-select:has(.itexam-searchable-select) .wrapping-filter-value { display: none; }
+.workspace-content-ui .wrapping-filter-select .itexam-searchable-select { grid-area: 1 / 1; }
+@media (max-width: 767.98px) {
+    .itexam-searchable-select .ts-control { min-height: 44px; }
+}

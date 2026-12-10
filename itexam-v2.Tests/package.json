@@ -1,0 +1,11 @@
+{
+  "name": "itexam-browserless-tests",
+  "private": true,
+  "scripts": {
+    "test:selects": "node SearchableSelectTests.js"
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0"
+  },
+  "engines": { "node": ">=18" }
+}

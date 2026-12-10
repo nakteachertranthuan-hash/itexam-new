@@ -136,13 +136,13 @@
                                 <input type="hidden" id="q-id" value="" />
                                 <div class="mb-3">
                                     <label for="q-subject-id" class="form-label small fw-bold">Môn học</label>
-                                    @Html.DropDownList("QuestionSubjectId", questionSubjects, new { id = "q-subject-id", @class = "form-select" })
+                                    @Html.DropDownList("QuestionSubjectId", questionSubjects, new { id = "q-subject-id", @class = "form-select js-searchable-select" })
                                 </div>
                                 @if (examSchools != null)
                                 {
                                     <div class="mb-3" id="q-school-field">
                                         <label for="q-school-id" class="form-label small fw-bold">Trường của câu hỏi</label>
-                                        <select id="q-school-id" class="form-select" required>
+                                        <select id="q-school-id" class="form-select js-searchable-select" required>
                                             <option value="">-- Chọn trường --</option>
                                             @foreach (var school in examSchools)
                                             {
@@ -230,7 +230,7 @@
                             <div class="card-header bg-white py-3">
                                 <div class="row g-2 align-items-center">
                                     <div class="col-sm-6 col-xl-3">
-                                        <select id="filter-subject" class="form-select form-select-sm" aria-label="Lọc theo môn học">
+                                        <select id="filter-subject" class="form-select form-select-sm js-searchable-select" aria-label="Lọc theo môn học">
                                             <option value="">-- Tất cả Môn học --</option>
                                             @foreach (var subject in questionSubjects)
                                             {
@@ -308,13 +308,13 @@
                                 <input type="hidden" id="exam-id" value="" />
                                 <div class="mb-3">
                                     <label for="exam-subject-id" class="form-label small fw-bold">Môn học</label>
-                                    @Html.DropDownList("ExamSubjectId", questionSubjects, new { id = "exam-subject-id", @class = "form-select" })
+                                    @Html.DropDownList("ExamSubjectId", questionSubjects, new { id = "exam-subject-id", @class = "form-select js-searchable-select" })
                                 </div>
                                 @if (examSchools != null)
                                 {
                                     <div class="mb-3" id="exam-school-field">
                                         <label for="exam-school-id" class="form-label small fw-bold">Trường của đề kiểm tra</label>
-                                        <select id="exam-school-id" class="form-select" required>
+                                        <select id="exam-school-id" class="form-select js-searchable-select" required>
                                             <option value="">-- Chọn trường --</option>
                                             @foreach (var school in examSchools)
                                             {

@@ -35,7 +35,7 @@
                         <div class="mb-3">
                             <label for="lesson-subject" class="form-label small fw-bold">Môn học</label>
                             @Html.DropDownList("SubjectId", (IEnumerable<SelectListItem>)ViewBag.TeachingSubjects,
-                                new { id = "lesson-subject", @class = "form-select" })
+                                new { id = "lesson-subject", @class = "form-select js-searchable-select" })
                         </div>
 
                         <div class="row g-2 mb-3">
@@ -86,7 +86,7 @@
                                 </label>
                                 <span class="badge bg-success bg-opacity-10 text-success">Không bắt buộc</span>
                             </div>
-                            <select id="lesson-practice-topic" class="form-select form-select-sm">
+                            <select id="lesson-practice-topic" class="form-select form-select-sm js-searchable-select">
                                 <option value="">-- Không gắn bài thực hành --</option>
                                 @foreach (var pt in practiceTopics)
                                 {

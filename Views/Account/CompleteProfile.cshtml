@@ -45,7 +45,7 @@
 
                 <div class="input-group">
                     <label for="cp-school">Trường học</label>
-                    <select id="cp-school" name="SchoolId" class="input-field" required>
+                    <select id="cp-school" name="SchoolId" class="input-field js-searchable-select" required>
                         <option value="">-- Chọn trường học --</option>
                         @foreach (var school in schools)
                         {
@@ -60,7 +60,7 @@
                     <label for="cp-class">Lớp học</label>
                     <select id="cp-class"
                             name="ClassId"
-                            class="input-field"
+                            class="input-field js-searchable-select"
                             data-selected-class="@(Model?.ClassId)"
                             required>
                         <option value="">-- Vui lòng chọn trường trước --</option>

@@ -65,7 +65,7 @@
                         </select>
                         <label for="import-q-subject" class="form-label small fw-bold mb-0">Môn học</label>
                         @Html.DropDownList("ImportSubjectId", (IEnumerable<SelectListItem>)ViewBag.QuestionSubjects,
-                            new { id = "import-q-subject", @class = "form-select form-select-sm w-auto" })
+                            new { id = "import-q-subject", @class = "form-select form-select-sm w-auto js-searchable-select" })
                         <button type="button" id="btn-import-q-execute" class="btn btn-sm btn-success fw-bold" disabled
                                 data-url="@Url.Action("ExecuteImportQuestions", "TeacherExam")">Lưu vào Ngân hàng</button>
                     </div>

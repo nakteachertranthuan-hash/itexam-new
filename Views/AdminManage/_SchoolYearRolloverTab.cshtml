@@ -23,7 +23,7 @@
                     <label for="rollover-source-class" class="form-label small fw-bold text-secondary mb-1">
                         1. Chọn lớp nguồn (năm học cũ)
                     </label>
-                    <select id="rollover-source-class" class="form-select form-select-sm">
+                    <select id="rollover-source-class" class="form-select form-select-sm js-searchable-select">
                         <option value="">-- Chọn lớp nguồn --</option>
                     </select>
                 </div>
@@ -31,13 +31,13 @@
                     <label for="rollover-target-year" class="form-label small fw-bold text-secondary mb-1">
                         2. Năm học mới (đích)
                     </label>
-                    <select id="rollover-target-year" class="form-select form-select-sm"></select>
+                    <select id="rollover-target-year" class="form-select form-select-sm js-searchable-select"></select>
                 </div>
                 <div class="col-md-3">
                     <label for="rollover-bulk-target-class" class="form-label small fw-bold text-secondary mb-1">
                         3. Gán nhanh lớp đích cho cả lớp
                     </label>
-                    <select id="rollover-bulk-target-class" class="form-select form-select-sm" disabled>
+                    <select id="rollover-bulk-target-class" class="form-select form-select-sm js-searchable-select" disabled>
                         <option value="">-- Chọn lớp đích --</option>
                     </select>
                 </div>
@@ -128,7 +128,7 @@
         <div class="card-header bg-white py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
             <span class="fw-bold small">Lịch sử phân lớp học sinh (lưu vết các năm học)</span>
             <div class="d-flex gap-2 align-items-center">
-                <select id="rollover-history-year" class="form-select form-select-sm" style="width: 170px;" aria-label="Lọc năm học"></select>
+                <select id="rollover-history-year" class="form-select form-select-sm js-searchable-select" style="width: 170px;" aria-label="Lọc năm học"></select>
                 <button type="button" id="btn-rollover-reload-history" class="btn btn-sm btn-outline-primary">Lọc</button>
             </div>
         </div>
