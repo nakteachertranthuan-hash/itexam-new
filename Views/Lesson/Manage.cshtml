@@ -609,6 +609,7 @@
                 title: 'Xóa bài giảng?',
                 text: 'Không thể hoàn tác. Tiến độ, kết quả kiểm tra cuối bài và ghi chú của học sinh trong bài giảng này cũng sẽ bị xóa. Bài thực hành đính kèm không bị xóa.' + editorWarning,
                 showCancelButton: true,
+                returnFocus: false,
                 confirmButtonText: 'Xóa bài giảng',
                 cancelButtonText: 'Hủy'
             }).then(function (result) {
@@ -620,6 +621,8 @@
                             $('#btn-reset-lesson').trigger('click');
                         }
                     });
+                } else {
+                    $('#lesson-actions-' + lessonId).trigger('focus');
                 }
             });
         });

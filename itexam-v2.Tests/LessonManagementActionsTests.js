@@ -53,6 +53,8 @@ async function run() {
     let displayedCount = count;
     let submitted;
     let message;
+    let confirmDelete = false;
+    let focused;
     const remove = {
         is: () => false,
         prop() { return this; },
@@ -63,6 +65,9 @@ async function run() {
         if (typeof arg !== 'string') return arg;
         if (arg === '#managed-lesson-count') return { text: value => { displayedCount = value; } };
         if (arg === '.js-managed-lesson') return { length: count };
+        if (arg.startsWith('#lesson-actions-')) {
+            return { trigger(event) { assert.equal(event, 'focus'); focused = arg; } };
+        }
         const field = arg.slice(1);
         return {
             on(event, handler) { handlers[arg + ':' + event] = handler; },
@@ -99,7 +104,11 @@ async function run() {
         renderQuizBuilder: () => { fields['lesson-quiz-builder'] = ''; },
         filterPracticeTopicsByGrade() {},
         getAntiForgeryToken: () => 'token',
-        Swal: { fire: async input => { message = input.text; return { isConfirmed: true }; } }
+        Swal: { fire: async input => {
+            assert.equal(input.returnFocus, false, 'do not restore focus to the hidden delete item');
+            message = input.text;
+            return { isConfirmed: confirmDelete };
+        } }
     });
 
     handlers['.js-lesson-availability:change'].call(choose);
@@ -108,6 +117,14 @@ async function run() {
     assert.equal(options.find(option => option.defaultSelected).value, 'locked');
     assert.equal(fields['lesson-title'], 'Draft title');
 
+    const availabilityRequest = submitted;
+    handlers['.js-delete-lesson:click'].call(remove);
+    await Promise.resolve();
+    assert.equal(submitted, availabilityRequest, 'canceling does not submit a delete request');
+    assert.equal(displayedCount, 2);
+    assert.equal(focused, '#lesson-actions-1');
+
+    confirmDelete = true;
     handlers['.js-delete-lesson:click'].call(remove);
     await Promise.resolve();
     assert.equal(count, 1);
