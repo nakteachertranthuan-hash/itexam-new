@@ -18,6 +18,10 @@
             <h1 class="work-page-title">Biên soạn bài giảng</h1>
             <p class="text-muted mb-0">Chuẩn bị nội dung, kết nối bài thực hành và xây dựng lộ trình học tập cho từng khối lớp.</p>
         </div>
+        @if (TempData["ErrorMessage"] != null)
+        {
+            <div class="alert alert-warning" role="alert">@TempData["ErrorMessage"]</div>
+        }
         <div class="row g-4">
             <!-- Cột trái: Trình biên soạn bài học 3 chặng (Lý thuyết → Thực hành → Kiểm tra Q1/Q2) -->
             <div class="col-lg-7">
@@ -48,11 +52,13 @@
                                 <label class="form-label small fw-bold">Thứ tự bài (Order)</label>
                                 <input type="number" id="lesson-order" class="form-control" value="1" min="1" max="500" />
                             </div>
-                            <div class="col-md-4 d-flex align-items-end">
-                                <div class="form-check mb-2">
-                                    <input class="form-check-input" type="checkbox" id="lesson-published" checked />
-                                    <label class="form-check-label small fw-bold text-success" for="lesson-published">Xuất bản ngay</label>
-                                </div>
+                            <div class="col-md-4" id="lesson-availability-field">
+                                <label class="form-label small fw-bold" for="lesson-availability">Trạng thái</label>
+                                <select id="lesson-availability" class="form-select">
+                                    <option value="open">Mở cho học sinh</option>
+                                    <option value="locked">Đã khóa</option>
+                                    <option value="hidden">Đã ẩn</option>
+                                </select>
                             </div>
                         </div>
 
@@ -135,25 +141,29 @@
             <div class="col-lg-5">
                 <div class="card border-0 shadow-sm">
                     <div class="card-header bg-white py-3">
-                        <h5 class="fw-bold mb-0">Danh sách Bài giảng (@lessons.Count bài)</h5>
+                        <h5 class="fw-bold mb-0">Danh sách Bài giảng (<span id="managed-lesson-count">@lessons.Count</span> bài)</h5>
                     </div>
                     <div class="card-body" style="max-height: 760px; overflow-y: auto;">
                         @foreach (var item in lessons)
                         {
                             bool canEdit = editableLessonIds.Contains(item.Id);
                             var quizList = LessonLearningPath.ParseQuizJson(item.QuizQuestionsJson);
-                            <div class="p-3 border rounded mb-2 bg-white d-flex justify-content-between align-items-start gap-2">
+                            <div class="p-3 border rounded mb-2 bg-white d-flex justify-content-between align-items-start gap-2 js-managed-lesson">
                                 <div>
                                     <div class="d-flex flex-wrap gap-1 mb-1">
                                         <span class="badge bg-primary">Khối @((int)item.Grade)</span>
                                         <span class="badge bg-light text-dark border">Bài số @item.OrderIndex</span>
-                                        @if (item.IsPublished)
+                                        @if (!item.IsPublished)
                                         {
-                                            <span class="badge bg-success">Đã xuất bản</span>
+                                            <span class="badge bg-secondary js-lesson-status">Đã ẩn</span>
+                                        }
+                                        else if (item.IsLocked)
+                                        {
+                                            <span class="badge bg-warning text-dark js-lesson-status">Đã khóa</span>
                                         }
                                         else
                                         {
-                                            <span class="badge bg-secondary">Bản nháp</span>
+                                            <span class="badge bg-success js-lesson-status">Đã xuất bản</span>
                                         }
                                         @if (item.PracticeTopicId.HasValue && item.PracticeTopic != null)
                                         {
@@ -178,7 +188,6 @@
                                             item.Title,
                                             item.Summary,
                                             item.ContentHtml,
-                                            item.IsPublished,
                                             item.PracticeTopicId,
                                             item.QuizPassScore,
                                             QuizQuestions = quizList
@@ -187,14 +196,28 @@
                                     }
                                 </div>
 
-                                <div class="d-flex gap-1 flex-shrink-0">
+                                <div class="d-flex flex-wrap justify-content-end gap-1">
                                     @if (canEdit)
                                     {
+                                        <select class="form-select form-select-sm w-auto js-lesson-availability"
+                                                aria-label="Trạng thái: @item.Title"
+                                                data-lesson-id="@item.Id">
+                                            <option value="open" selected="@(item.IsPublished && !item.IsLocked ? "selected" : null)">Mở</option>
+                                            <option value="locked" selected="@(item.IsPublished && item.IsLocked ? "selected" : null)">Khóa</option>
+                                            <option value="hidden" selected="@(!item.IsPublished ? "selected" : null)">Ẩn</option>
+                                        </select>
                                         <button type="button"
                                                 title="Chỉnh sửa"
                                                 class="btn btn-sm btn-outline-primary"
                                                 onclick="loadLessonToEdit(@item.Id)">
                                             <span class="iconify" data-icon="bi:pencil-square"></span>
+                                        </button>
+                                        <button type="button"
+                                                title="Xóa bài giảng"
+                                                aria-label="Xóa bài giảng: @item.Title"
+                                                class="btn btn-sm btn-outline-danger js-delete-lesson"
+                                                data-lesson-id="@item.Id">
+                                            <span class="iconify" data-icon="bi:trash"></span>
                                         </button>
                                     }
                                     <a href="@Url.Action("Study", "Lesson", new { id = item.Id })"
@@ -435,7 +458,7 @@
                 }
                 filterPracticeTopicsByGrade();
                 $('#lesson-order').val(raw.OrderIndex);
-                $('#lesson-published').prop('checked', raw.IsPublished);
+                $('#lesson-availability-field').hide();
                 $('#lesson-practice-topic').val(raw.PracticeTopicId || '');
                 $('#lesson-quiz-pass-score').val(raw.QuizPassScore || 6.5);
                 $('#editor-form-title').text('Chỉnh sửa Bài học #' + raw.Id);
@@ -457,6 +480,8 @@
 
         $('#btn-reset-lesson').on('click', function () {
             $('#lesson-id').val('');
+            $('#lesson-availability-field').show();
+            $('#lesson-availability').val('open');
             $('#lesson-subject').prop('selectedIndex', 0).prop('disabled', false);
             $('#lesson-practice-topic [data-existing-topic]').remove();
             $('#lesson-practice-topic').val('');
@@ -464,7 +489,14 @@
             $('#editor-form-title').text('Soạn Bài học & Lộ trình mới');
             quizItems = [];
             renderQuizBuilder();
-            EditorHelper.clearAll();
+            ['lesson-title', 'lesson-summary', 'lesson-content-html'].forEach(function (id) {
+                const editor = window.tinymce && tinymce.get(id);
+                if (editor) {
+                    editor.resetContent('');
+                } else {
+                    $('#' + id).empty();
+                }
+            });
             filterPracticeTopicsByGrade();
         });
 
@@ -489,7 +521,8 @@
                     Title: readEditorPlainText('lesson-title'),
                     Summary: readEditorPlainText('lesson-summary'),
                     ContentHtml: contentHtml,
-                    IsPublished: $('#lesson-published').is(':checked'),
+                    IsPublished: $('#lesson-id').val() ? '' : $('#lesson-availability').val() !== 'hidden',
+                    IsLocked: $('#lesson-availability').val() === 'locked',
                     PracticeTopicId: $('#lesson-practice-topic').val() || null,
                     QuizPassScore: $('#lesson-quiz-pass-score').val() || 6.5,
                     QuizQuestionsJson: quizItems.length > 0 ? JSON.stringify(quizItems) : ''
@@ -510,6 +543,79 @@
                             confirmButtonText: 'Đóng'
                         });
                     }
+                }
+            });
+        });
+
+        function postLessonAction(url, $control, data, onSuccess) {
+            $control.prop('disabled', true);
+            $.post(url, $.extend({
+                __RequestVerificationToken: getAntiForgeryToken(),
+                lessonId: $control.data('lesson-id')
+            }, data)).done(function (res) {
+                if (res && res.IsSuccess) {
+                    onSuccess();
+                } else {
+                    showLessonActionError(res && res.Message);
+                }
+            }).fail(function () {
+                showLessonActionError();
+            }).always(function () {
+                $control.prop('disabled', false);
+                if ($control.is('select')) {
+                    $control.find('option').each(function () { this.selected = this.defaultSelected; });
+                }
+            });
+        }
+
+        function showLessonActionError(message) {
+            Swal.fire({
+                icon: 'error',
+                text: message || 'Không thể cập nhật bài giảng. Vui lòng thử lại.',
+                confirmButtonText: 'Đóng'
+            });
+        }
+
+        $('.js-lesson-availability').on('change', function () {
+            const $control = $(this);
+            const availability = $control.val();
+            postLessonAction('@Url.Action("SetLessonAvailability", "Lesson")', $control, {
+                isPublished: availability !== 'hidden',
+                isLocked: availability === 'locked'
+            }, function () {
+                const statuses = {
+                    open: ['bg-success', 'Đã xuất bản'],
+                    locked: ['bg-warning text-dark', 'Đã khóa'],
+                    hidden: ['bg-secondary', 'Đã ẩn']
+                };
+                const status = statuses[availability];
+                $control.closest('.js-managed-lesson').find('.js-lesson-status')
+                    .removeClass('bg-success bg-warning text-dark bg-secondary')
+                    .addClass(status[0]).text(status[1]);
+                $control.find('option').each(function () { this.defaultSelected = this.value === availability; });
+            });
+        });
+
+        $('.js-delete-lesson').on('click', function () {
+            const $control = $(this);
+            const lessonId = String($control.data('lesson-id'));
+            const editorWarning = $('#lesson-id').val() === lessonId ? ' Thay đổi chưa lưu của bài này cũng sẽ bị mất.' : '';
+            Swal.fire({
+                icon: 'warning',
+                title: 'Xóa bài giảng?',
+                text: 'Không thể hoàn tác. Tiến độ, kết quả kiểm tra cuối bài và ghi chú của học sinh trong bài giảng này cũng sẽ bị xóa. Bài thực hành đính kèm không bị xóa.' + editorWarning,
+                showCancelButton: true,
+                confirmButtonText: 'Xóa bài giảng',
+                cancelButtonText: 'Hủy'
+            }).then(function (result) {
+                if (result.isConfirmed) {
+                    postLessonAction('@Url.Action("DeleteLesson", "Lesson")', $control, null, function () {
+                        $control.closest('.js-managed-lesson').remove();
+                        $('#managed-lesson-count').text($('.js-managed-lesson').length);
+                        if ($('#lesson-id').val() === lessonId) {
+                            $('#btn-reset-lesson').trigger('click');
+                        }
+                    });
                 }
             });
         });

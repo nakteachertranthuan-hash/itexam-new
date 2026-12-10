@@ -61,6 +61,11 @@ namespace itexam_v2.Services.Lessons
             int teacherId = teacher.UserId;
             return ForUser(lessons, teacher).Where(l => l.CreatedByUserId == teacherId || subjectIds.Contains(l.SubjectId));
         }
+
+        internal static IQueryable<Lesson> OpenForStudent(IQueryable<Lesson> lessons, UserSessionModel student)
+        {
+            return ForStudent(lessons, student).Where(l => !l.IsLocked);
+        }
     }
 
     /// <summary>
@@ -73,6 +78,8 @@ namespace itexam_v2.Services.Lessons
         Task<model_Result<bool>> MarkLessonCompletedAsync(int lessonId);
         Task<model_Result<LessonQuizGradeResult>> SubmitLessonQuizAsync(LessonQuizSubmitRequest request);
         Task<model_Result<int>> SaveLessonByTeacherAsync(LessonUpsertViewModel model);
+        Task<model_Result<bool>> DeleteLessonByTeacherAsync(int lessonId);
+        Task<model_Result<bool>> SetLessonAvailabilityAsync(int lessonId, bool isPublished, bool isLocked);
     }
 
     public class LessonService : ILessonService
@@ -113,9 +120,9 @@ namespace itexam_v2.Services.Lessons
                 .ThenBy(x => x.Lesson.Id)
                 .ToListAsync();
 
-            var lessonIds = rows.Select(r => r.Lesson.Id).ToList();
+            var lessonIds = rows.Where(r => !r.Lesson.IsLocked).Select(r => r.Lesson.Id).ToList();
             var practiceTopicIds = rows
-                .Where(r => r.Lesson.PracticeTopicId.HasValue)
+                .Where(r => !r.Lesson.IsLocked && r.Lesson.PracticeTopicId.HasValue)
                 .Select(r => r.Lesson.PracticeTopicId.Value)
                 .Distinct()
                 .ToList();
@@ -142,6 +149,21 @@ namespace itexam_v2.Services.Lessons
                 var l = r.Lesson;
                 var pt = r.PracticeTopic;
                 var theoryStatus = r.Progress != null ? r.Progress.Status : LearningStatus.NotStarted;
+                if (l.IsLocked)
+                {
+                    resultList.Add(new LessonCatalogItemViewModel
+                    {
+                        LessonId = l.Id,
+                        Grade = l.Grade,
+                        OrderIndex = l.OrderIndex,
+                        Title = l.Title,
+                        Summary = l.Summary,
+                        Status = theoryStatus,
+                        IsLocked = true
+                    });
+                    continue;
+                }
+
                 var quizQuestions = LessonLearningPath.ParseQuizJson(l.QuizQuestionsJson);
                 bool hasPractice = l.PracticeTopicId.HasValue
                     && pt != null
@@ -216,7 +238,7 @@ namespace itexam_v2.Services.Lessons
             IEnumerable<int> subjectIds = currentUser.IsStudent ? Array.Empty<int>() :
                 new AccessScopeService(_db).GetTeachingSubjectIds(currentUser).AsEnumerable();
             var lessons = currentUser.IsStudent
-                ? LessonScope.ForStudent(_db.Lessons.AsNoTracking(), currentUser)
+                ? LessonScope.OpenForStudent(_db.Lessons.AsNoTracking(), currentUser)
                 : LessonScope.ForTeacher(_db.Lessons.AsNoTracking(), currentUser, subjectIds);
             var lesson = await lessons
                 .Include(l => l.PracticeTopic)
@@ -224,7 +246,7 @@ namespace itexam_v2.Services.Lessons
 
             if (lesson == null)
             {
-                return model_Result<LessonDetailViewModel>.Fail("Không tìm thấy bài học hoặc bài học chưa được xuất bản.");
+                return model_Result<LessonDetailViewModel>.Fail("Không tìm thấy bài học hoặc bài học chưa được mở cho em.");
             }
 
             LearningStatus currentStatus = LearningStatus.NotStarted;
@@ -391,7 +413,7 @@ namespace itexam_v2.Services.Lessons
                 return model_Result<bool>.Fail("Chỉ tài khoản Học sinh mới cần đánh dấu hoàn thành bài học.");
             }
 
-            if (!await LessonScope.ForStudent(_db.Lessons.AsNoTracking(), student).AnyAsync(l => l.Id == lessonId))
+            if (!await LessonScope.OpenForStudent(_db.Lessons.AsNoTracking(), student).AnyAsync(l => l.Id == lessonId))
             {
                 return model_Result<bool>.Fail("Bài học không tồn tại hoặc không thuộc khối lớp của bạn.");
             }
@@ -449,7 +471,7 @@ namespace itexam_v2.Services.Lessons
                 return model_Result<LessonQuizGradeResult>.Fail("Chỉ tài khoản Học sinh mới được nộp bài kiểm tra cuối bài.");
             }
 
-            var lesson = await LessonScope.ForStudent(_db.Lessons.AsNoTracking(), student)
+            var lesson = await LessonScope.OpenForStudent(_db.Lessons.AsNoTracking(), student)
                 .FirstOrDefaultAsync(l => l.Id == request.LessonId);
 
             if (lesson == null)
@@ -571,7 +593,11 @@ namespace itexam_v2.Services.Lessons
                 entity.Summary = model.Summary?.Trim();
                 entity.ContentHtml = model.ContentHtml;
                 entity.OrderIndex = model.OrderIndex;
-                entity.IsPublished = model.IsPublished;
+                if (model.IsPublished.HasValue)
+                {
+                    entity.IsPublished = model.IsPublished.Value;
+                    entity.IsLocked = entity.IsPublished && model.IsLocked;
+                }
                 entity.PracticeTopicId = practiceTopicId;
                 entity.QuizQuestionsJson = normalizedQuizJson;
                 entity.QuizPassScore = passScore;
@@ -597,7 +623,8 @@ namespace itexam_v2.Services.Lessons
                     Summary = model.Summary?.Trim(),
                     ContentHtml = model.ContentHtml,
                     OrderIndex = model.OrderIndex,
-                    IsPublished = model.IsPublished,
+                    IsPublished = model.IsPublished ?? true,
+                    IsLocked = (model.IsPublished ?? true) && model.IsLocked,
                     PracticeTopicId = practiceTopicId,
                     QuizQuestionsJson = normalizedQuizJson,
                     QuizPassScore = passScore,
@@ -611,6 +638,42 @@ namespace itexam_v2.Services.Lessons
 
             await _db.SaveChangesAsync();
             return model_Result<int>.Success(entity.Id, "Lưu bài giảng thành công.");
+        }
+
+        public Task<model_Result<bool>> DeleteLessonByTeacherAsync(int lessonId)
+        {
+            return UpdateExistingLessonAsync(lessonId, lesson => _db.Lessons.Remove(lesson), "Đã xóa bài giảng.");
+        }
+
+        public Task<model_Result<bool>> SetLessonAvailabilityAsync(int lessonId, bool isPublished, bool isLocked)
+        {
+            return UpdateExistingLessonAsync(lessonId, lesson =>
+            {
+                lesson.IsPublished = isPublished;
+                lesson.IsLocked = isPublished && isLocked;
+                lesson.UpdatedAt = DateTime.Now;
+            }, "Đã cập nhật trạng thái bài giảng.");
+        }
+
+        private async Task<model_Result<bool>> UpdateExistingLessonAsync(int lessonId, Action<Lesson> update, string message)
+        {
+            var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: false);
+            if (!verifySession.IsSuccess)
+                return model_Result<bool>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
+
+            var teacher = verifySession.Data;
+            if (!LessonScope.CanCreate(teacher))
+                return model_Result<bool>.Fail("Bạn không có quyền quản lý bài giảng.");
+
+            var subjects = new AccessScopeService(_db).GetTeachingSubjectIds(teacher);
+            var lesson = await LessonScope.ForTeacher(_db.Lessons, teacher, subjects)
+                .FirstOrDefaultAsync(l => l.Id == lessonId);
+            if (lesson == null)
+                return model_Result<bool>.Fail("Không tìm thấy bài giảng.");
+
+            update(lesson);
+            await _db.SaveChangesAsync();
+            return model_Result<bool>.Success(true, message);
         }
     }
 }

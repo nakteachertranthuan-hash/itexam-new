@@ -7,6 +7,7 @@ using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Controllers;
+using itexam_v2.Filters;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Lessons;
 using itexam_v2.Services.Lessons;
@@ -17,6 +18,41 @@ namespace itexam_v2.Tests
     [TestFixture]
     public class LessonLearningPathTests
     {
+        [Test]
+        public void LockedLessonsStayInCatalogButOnlyOpenLessonsAreAccessibleToStudents()
+        {
+            var student = new UserSessionModel { Role = UserRole.Student, SchoolId = 1, Grade = GradeLevel.Grade6 };
+            var teacher = new UserSessionModel { Role = UserRole.Teacher, SchoolId = 1 };
+            var lessons = new[]
+            {
+                new Lesson { Id = 1, SchoolId = 1, Grade = GradeLevel.Grade6 },
+                new Lesson { Id = 2, SchoolId = 1, Grade = GradeLevel.Grade6, IsLocked = true },
+                new Lesson { Id = 3, SchoolId = 1, Grade = GradeLevel.Grade6, IsPublished = false },
+                new Lesson { Id = 4, SchoolId = 2, Grade = GradeLevel.Grade6 },
+                new Lesson { Id = 5, SchoolId = 1, Grade = GradeLevel.Grade7 }
+            }.AsQueryable();
+
+            Assert.That(LessonScope.ForStudent(lessons, student).Select(l => l.Id), Is.EqualTo(new[] { 1, 2 }));
+            Assert.That(LessonScope.OpenForStudent(lessons, student).Select(l => l.Id), Is.EqualTo(new[] { 1 }));
+            Assert.That(LessonScope.ForTeacher(lessons, teacher, new[] { 1 }).Select(l => l.Id), Does.Contain(2).And.Contain(3));
+
+            lessons.Single(l => l.Id == 2).IsLocked = false;
+            Assert.That(LessonScope.OpenForStudent(lessons, student).Select(l => l.Id), Is.EqualTo(new[] { 1, 2 }));
+        }
+
+        [TestCase(nameof(LessonController.DeleteLesson))]
+        [TestCase(nameof(LessonController.SetLessonAvailability))]
+        public void LessonManagementActionsRequirePostAntiforgeryAndVerifiedTeacher(string action)
+        {
+            var method = typeof(LessonController).GetMethod(action);
+            Assert.That(method.GetCustomAttribute<HttpPostAttribute>(), Is.Not.Null);
+            Assert.That(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>(), Is.Not.Null);
+            var auth = method.GetCustomAttribute<CustomAuthAttribute>();
+            Assert.That(auth.VerifyWithDatabase, Is.True);
+            var allowedRoles = typeof(CustomAuthAttribute).GetField("_allowedRoles", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(allowedRoles.GetValue(auth), Is.EqualTo(new[] { UserRole.Teacher }));
+        }
+
         [Test]
         public void TeacherCanAccessTheirOwnLessonsInTheirSchoolRegardlessOfSubject()
         {

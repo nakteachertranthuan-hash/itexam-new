@@ -16,6 +16,7 @@ namespace itexam_v2.Models.Entities
         public string ContentHtml { get; set; }
         public int OrderIndex { get; set; }
         public bool IsPublished { get; set; } = true;
+        public bool IsLocked { get; set; }
         public int CreatedByUserId { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.Now;
         public DateTime? UpdatedAt { get; set; }

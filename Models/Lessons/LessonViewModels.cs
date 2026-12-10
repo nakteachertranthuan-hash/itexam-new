@@ -17,6 +17,7 @@ namespace itexam_v2.Models.Lessons
         public int OrderIndex { get; set; }
         public string Title { get; set; }
         public string Summary { get; set; }
+        public bool IsLocked { get; set; }
         public LearningStatus Status { get; set; }
         public DateTime? LastAccessedAt { get; set; }
         public DateTime? CompletedAt { get; set; }
@@ -112,7 +113,8 @@ namespace itexam_v2.Models.Lessons
         [Range(1, 500, ErrorMessage = "Thứ tự bài học phải từ 1 đến 500.")]
         public int OrderIndex { get; set; } = 1;
 
-        public bool IsPublished { get; set; } = true;
+        public bool? IsPublished { get; set; }
+        public bool IsLocked { get; set; }
 
         /// <summary>
         /// Bài thực hành gắn kèm (tùy chọn).

@@ -208,11 +208,21 @@
                                 </div>
 
                                 <div class="ms-auto">
-                                    <a href="@Url.Action("Study", "Lesson", new { id = item.LessonId })@targetAnchor"
-                                       class="btn @ctaClass px-4 d-inline-flex align-items-center gap-1 fw-semibold">
-                                        <span>@(item.NextStepLabel ?? "Vào học")</span>
-                                        <span class="iconify" data-icon="mdi:arrow-right" data-width="18"></span>
-                                    </a>
+                                    @if (item.IsLocked)
+                                    {
+                                        <span class="badge bg-warning text-dark">
+                                            <span class="iconify" data-icon="bi:lock" aria-hidden="true"></span>
+                                            Đã khóa
+                                        </span>
+                                    }
+                                    else
+                                    {
+                                        <a href="@Url.Action("Study", "Lesson", new { id = item.LessonId })@targetAnchor"
+                                           class="btn @ctaClass px-4 d-inline-flex align-items-center gap-1 fw-semibold">
+                                            <span>@(item.NextStepLabel ?? "Vào học")</span>
+                                            <span class="iconify" data-icon="mdi:arrow-right" data-width="18"></span>
+                                        </a>
+                                    }
                                 </div>
                             </div>
                         </div>

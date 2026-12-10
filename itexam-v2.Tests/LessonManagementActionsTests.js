@@ -1,0 +1,123 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const view = fs.readFileSync(path.join(__dirname, '../Views/Lesson/Manage.cshtml'), 'utf8');
+const mainScript = fs.readFileSync(path.join(__dirname, '../Scripts/main_js.js'), 'utf8');
+const resetStart = view.indexOf("$('#btn-reset-lesson').on(");
+const resetEnd = view.indexOf("$('#btn-save-lesson').on(", resetStart);
+const start = view.indexOf('function postLessonAction(');
+const end = view.indexOf('filterPracticeTopicsByGrade();', start);
+assert.ok(resetStart >= 0 && resetEnd > resetStart);
+assert.ok(start >= 0 && end > start);
+
+async function run() {
+    const handlers = {};
+    const options = ['open', 'locked', 'hidden'].map(value => ({ value, defaultSelected: value === 'open' }));
+    const choose = {
+        val: () => 'locked',
+        is: () => true,
+        prop() { return this; },
+        data: () => 1,
+        closest: () => ({ find: () => badge }),
+        find: () => ({ each: callback => options.forEach(option => callback.call(option)) })
+    };
+    let badgeText = 'Đã xuất bản';
+    const badge = {
+        removeClass() { return this; },
+        addClass() { return this; },
+        text(value) { badgeText = value; return this; }
+    };
+    const fields = {
+        'lesson-id': '2',
+        'lesson-grade': '8',
+        'lesson-order': '7',
+        'lesson-title': 'Draft title',
+        'lesson-summary': 'Draft summary',
+        'lesson-content-html': '<p>Draft text</p>',
+        'lesson-quiz-builder': 'Draft question'
+    };
+    let count = 2;
+    let displayedCount = count;
+    let submitted;
+    let message;
+    const remove = {
+        is: () => false,
+        prop() { return this; },
+        data: () => 1,
+        closest: () => ({ remove() { count--; } })
+    };
+    const $ = arg => {
+        if (typeof arg !== 'string') return arg;
+        if (arg === '#managed-lesson-count') return { text: value => { displayedCount = value; } };
+        if (arg === '.js-managed-lesson') return { length: count };
+        const field = arg.slice(1);
+        return {
+            on(event, handler) { handlers[arg + ':' + event] = handler; },
+            trigger(event) { handlers[arg + ':' + event](); },
+            val(value) { if (value === undefined) return fields[field]; fields[field] = value; },
+            prop() { return this; },
+            empty() { fields[field] = ''; },
+            text(value) { fields[field] = value; },
+            show() {},
+            remove() {}
+        };
+    };
+    $.extend = Object.assign;
+    $.post = (url, data) => {
+        submitted = data;
+        return { done(callback) { callback({ IsSuccess: true }); return this; }, fail() { return this; }, always(callback) { callback(); } };
+    };
+    const tinymce = {
+        get(id) {
+            return id === 'lesson-summary' ? null : {
+                resetContent(value) {
+                    assert.equal(displayedCount, 0, 'update the list before resetting an editor');
+                    fields[id] = value;
+                }
+            };
+        }
+    };
+    vm.runInNewContext(mainScript.slice(mainScript.indexOf('const EditorHelper ='))
+        + view.slice(resetStart, resetEnd) + view.slice(start, end), {
+        $,
+        window: { tinymce },
+        tinymce,
+        quizItems: [{ Content: 'Draft question' }],
+        renderQuizBuilder: () => { fields['lesson-quiz-builder'] = ''; },
+        filterPracticeTopicsByGrade() {},
+        getAntiForgeryToken: () => 'token',
+        Swal: { fire: async input => { message = input.text; return { isConfirmed: true }; } }
+    });
+
+    handlers['.js-lesson-availability:change'].call(choose);
+    assert.equal(submitted.isLocked, true);
+    assert.equal(badgeText, 'Đã khóa');
+    assert.equal(options.find(option => option.defaultSelected).value, 'locked');
+    assert.equal(fields['lesson-title'], 'Draft title');
+
+    handlers['.js-delete-lesson:click'].call(remove);
+    await Promise.resolve();
+    assert.equal(count, 1);
+    assert.equal(displayedCount, 1);
+    assert.equal(fields['lesson-id'], '2');
+    assert.equal(fields['lesson-content-html'], '<p>Draft text</p>');
+    assert.doesNotMatch(message, /chưa lưu/);
+
+    remove.data = () => 2;
+    handlers['.js-delete-lesson:click'].call(remove);
+    await Promise.resolve();
+    assert.equal(count, 0);
+    assert.equal(displayedCount, 0);
+    assert.equal(fields['editor-form-title'], 'Soạn Bài học & Lộ trình mới');
+    for (const field of ['lesson-id', 'lesson-title', 'lesson-summary', 'lesson-content-html', 'lesson-quiz-builder']) {
+        assert.equal(fields[field], '', field);
+    }
+    assert.equal(fields['lesson-grade'], '8');
+    assert.equal(fields['lesson-order'], '7');
+    assert.match(message, /chưa lưu/);
+}
+
+run().then(() => console.log('PASS lesson management: row actions preserve other drafts; deleting the edited lesson updates the count and clears the editor'))
+    .catch(error => { console.error(error); process.exitCode = 1; });
