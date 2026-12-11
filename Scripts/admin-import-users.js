@@ -201,9 +201,21 @@
 
     function pollImport(failures) {
         var url = $('#btn-import-execute').data('progress-url');
+        if (!url) {
+            finishImport({ IsSuccess: false, Message: 'Giao diện nhập Excel chưa được cập nhật. Vui lòng tải lại trang để xem tiến độ.' });
+            return;
+        }
+        var controller = new AbortController();
+        var timeout = setTimeout(function () { controller.abort(); }, 15000);
         api.get(url + '?id=' + encodeURIComponent(importId), {
+            signal: controller.signal,
             success: function (res, status, response) {
                 if (!res || typeof res.IsSuccess !== 'boolean') {
+                    if (response.redirected) {
+                        finishImport({ IsSuccess: false, Message: requestError(null, 401) +
+                            ' Hãy kiểm tra danh sách tài khoản trước khi thử lại.' });
+                        return;
+                    }
                     reconnect('Không nhận được tiến độ từ máy chủ. (HTTP ' + response.status + ')');
                     return;
                 }
@@ -236,8 +248,9 @@
                         ' Hãy kiểm tra danh sách tài khoản trước khi thử lại.' });
                     return;
                 }
-                reconnect(requestError(err, status));
-            }
+                reconnect(controller.signal.aborted ? 'Quá thời gian chờ phản hồi tiến độ.' : requestError(err, status));
+            },
+            complete: function () { clearTimeout(timeout); }
         });
 
         function reconnect(message) {
@@ -258,6 +271,10 @@
         if (!file || file !== previewedFile) { fail('Tệp đã thay đổi, vui lòng bấm "Đọc file & Kiểm tra" lại.'); resetState(); return; }
         if (previewedDestination !== destinationKey()) { fail('Trường hoặc năm học đã thay đổi, vui lòng bấm "Đọc file & Kiểm tra" lại.'); resetState(); return; }
         var $btn = $('#btn-import-execute');
+        if (!$btn.data('progress-url')) {
+            fail('Giao diện nhập Excel chưa được cập nhật. Vui lòng tải lại trang để xem tiến độ.');
+            return;
+        }
         Swal.fire({
             icon: 'question',
             text: 'Lưu các dòng hợp lệ? Dòng lỗi sẽ được bỏ qua.',
@@ -283,6 +300,7 @@
                     }
                     importId = res.Data;
                     saveImportId(importId);
+                    setSummary('Đang chờ phản hồi tiến độ · Đã xử lý 0/' + previewTotal + ' dòng · Đã tạo 0 · Lỗi 0', 'text-muted');
                     pollImport(0);
                 },
                 error: function (err, status) {

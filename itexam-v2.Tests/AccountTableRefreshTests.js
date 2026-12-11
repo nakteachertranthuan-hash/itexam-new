@@ -17,6 +17,7 @@ for (const filePath of [teacherViewPath, adminViewPath]) {
 
 const teacherSource = fs.readFileSync(teacherViewPath, 'utf8');
 const adminSource = fs.readFileSync(adminViewPath, 'utf8');
+assert.match(adminSource, /srcScript: '@Url\.Content\("~\/Scripts\/admin-import-users\.js\?v=\d+"\)'/);
 
 // 2. Verify refresh button markup in both views.
 assert.match(teacherSource, /id="btn-reload-student-accounts"[\s\S]*?data-icon="bi:arrow-clockwise"[\s\S]*?Làm mới/);
@@ -368,23 +369,33 @@ function makeElement(id, initial) {
         }
     } } };
 
-    function load() {
+    function load(restoreOnly = true) {
         const handlers = {};
         const requests = [];
+        const posts = [];
         const timers = [];
         let confirmClose;
-        const modal = { dataset: { restoreOnly: 'true' } };
-        const elements = { [summary]: makeElement(summary) };
+        const modal = { dataset: { restoreOnly: String(restoreOnly) } };
+        const progressSelector = '#import-users-progress';
+        const elements = { [summary]: makeElement(summary), [progressSelector]: makeElement(progressSelector, { hidden: true }) };
+        elements[progressSelector].removeClass = () => { elements[progressSelector].hidden = false; };
+        elements[progressSelector].addClass = () => { elements[progressSelector].hidden = true; };
         const bar = { removeAttribute() {} };
+        const file = {};
         let visible = false;
         const document = {
-            getElementById(id) { return id === 'importUsersModal' ? modal : bar; }
+            getElementById(id) {
+                if (id === 'importUsersModal') return modal;
+                if (id === 'import-users-file') return { files: [file] };
+                return bar;
+            }
         };
         function jQuery(selector) {
             if (selector === document) return {
                 on(event, target, fn) { handlers[event + target] = fn; return this; }
             };
             if (!elements[selector]) elements[selector] = makeElement(selector);
+            if (selector === '#global-school-year') elements[selector].value = '2026-2027';
             elements[selector].data = key => key === 'import-storage-key' ? storageKey : '/progress';
             elements[selector].removeAttr = () => elements[selector];
             return elements[selector];
@@ -396,7 +407,13 @@ function makeElement(id, initial) {
         } };
         vm.runInNewContext(source, {
             window, document, jQuery,
-            CustomFetch: function () { this.get = (url, options) => requests.push({ url, options }); },
+            CustomFetch: function () {
+                this.get = (url, options) => requests.push({ url, options });
+                this.post = (url, body, options) => {
+                    options.beforeSend();
+                    posts.push(options);
+                };
+            },
             bootstrap: { Modal: { getOrCreateInstance: () => ({
                 show() { visible = true; },
                 hide() {
@@ -408,10 +425,16 @@ function makeElement(id, initial) {
                 }
             }) } },
             Swal: { fire: () => ({ then: fn => { confirmClose = fn; } }) },
-            setTimeout: fn => timers.push(fn)
+            setTimeout: fn => { timers.push(fn); return fn; },
+            clearTimeout: id => timers.splice(timers.indexOf(id), 1),
+            FormData: function () { this.append = () => {}; },
+            AbortController
         });
         return {
             requests, timers, summary: elements[summary], visible: () => visible,
+            posts, elements,
+            preview: () => handlers['click#btn-import-preview'](),
+            execute: () => handlers['click#btn-import-execute'](),
             dismiss: () => {
                 let prevented = false;
                 handlers['hide.bs.modal#importUsersModal']({ preventDefault() { prevented = true; } });
@@ -426,6 +449,7 @@ function makeElement(id, initial) {
     assert.equal(running.visible(), false, 'Do not show the modal before the server recognizes the job');
     assert.equal(running.requests[0].url, '/progress?id=' + job);
     running.requests[0].options.success(progress);
+    running.requests[0].options.complete();
     assert.equal(running.visible(), true);
     assert.match(running.summary.textContent, /2\/10/);
     assert.equal(running.dismiss(), true);
@@ -455,6 +479,34 @@ function makeElement(id, initial) {
     expired.requests[0].options.success({ IsSuccess: false, Message: 'Expired' });
     assert.equal(expired.visible(), false);
     assert.equal(storage.has(storageKey), false);
+
+    const newImport = load(false);
+    newImport.preview();
+    newImport.posts[0].success({ IsSuccess: true, Data: { Rows: [], ValidRows: 10, TotalRows: 10 } });
+    newImport.execute();
+    newImport.respond(true);
+    assert.equal(newImport.elements['#import-users-progress'].hidden, false, 'Show progress before the upload or any poll resolves');
+    newImport.posts[1].success({ IsSuccess: true, Message: 'Đang chờ xử lý tệp.', Data: job });
+    assert.equal(newImport.requests[0].url, '/progress?id=' + job, 'Treat the queued response as a job ID, not a completed result');
+    assert.match(newImport.summary.textContent, /0\/10/);
+    newImport.requests[0].options.success({ IsSuccess: true, Data: { Processed: 0, Total: 0, Created: 0, Errors: 0 } });
+    newImport.requests[0].options.complete();
+    assert.equal(newImport.elements['#import-users-progress'].hidden, false);
+    assert.match(newImport.summary.textContent, /Đang kiểm tra lại tệp.*0\/10/);
+    newImport.timers.shift()();
+    const stalled = newImport.requests[1].options;
+    newImport.timers[0]();
+    assert.equal(stalled.signal.aborted, true);
+    stalled.error(null, 'NETWORK_ERROR');
+    stalled.complete();
+    assert.match(newImport.summary.textContent, /Quá thời gian chờ phản hồi tiến độ.*Đang kết nối lại/);
+    newImport.timers.shift()();
+    const loggedOut = newImport.requests[2].options;
+    loggedOut.success('<html>Login</html>', 'OK', { redirected: true, status: 200 });
+    loggedOut.complete();
+    assert.match(newImport.summary.textContent, /Phiên đăng nhập đã hết hạn/);
+    assert.equal(newImport.elements['#btn-import-preview, #import-users-file'].disabled, false);
+    assert.equal(storage.get(storageKey), job, 'An interrupted poll does not discard the job ID');
 })();
 
 console.log('PASS account table refresh and import recovery: race guards, UTF-8 BOM, progress and result restore, and stale job cleanup');
