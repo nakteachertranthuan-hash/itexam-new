@@ -1,8 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
+using System.Data.Entity.Validation;
+using System.Data.SqlClient;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -16,7 +21,6 @@ namespace itexam_v2.Services.Admin
     {
         Task<model_Result<byte[]>> BuildTemplateAsync(int? schoolId, string schoolYear, UserSessionModel currentUser);
         Task<model_Result<AdminImportResultViewModel>> PreviewAsync(Stream file, string fileName, int? schoolId, string schoolYear, UserSessionModel currentUser);
-        Task<model_Result<AdminImportResultViewModel>> ExecuteAsync(Stream file, string fileName, int? schoolId, string schoolYear, UserSessionModel currentUser);
     }
 
     /// <summary>
@@ -26,6 +30,7 @@ namespace itexam_v2.Services.Admin
     public class AdminUserImportService : IAdminUserImportService
     {
         private const int MaxEmailAttempts = 5;
+        internal const int BatchSize = 50;
         private readonly ItExamDbContext _db;
 
         public AdminUserImportService(ItExamDbContext db)
@@ -63,7 +68,7 @@ namespace itexam_v2.Services.Admin
 
         public async Task<model_Result<AdminImportResultViewModel>> PreviewAsync(Stream file, string fileName, int? schoolId, string schoolYear, UserSessionModel currentUser)
         {
-            var prepared = await PrepareAsync(file, fileName, schoolId, schoolYear, currentUser);
+            var prepared = await PrepareAsync(file, fileName, schoolId, schoolYear, currentUser, CancellationToken.None);
             if (!prepared.IsSuccess) return model_Result<AdminImportResultViewModel>.Fail(prepared.Message);
 
             var p = prepared.Data;
@@ -73,88 +78,268 @@ namespace itexam_v2.Services.Admin
                 vm.ErrorRows == 0 ? "Tất cả " + vm.ValidRows + " dòng hợp lệ." : vm.ErrorRows + " dòng bị lỗi, " + vm.ValidRows + " dòng hợp lệ.");
         }
 
-        public async Task<model_Result<AdminImportResultViewModel>> ExecuteAsync(Stream file, string fileName, int? schoolId, string schoolYear, UserSessionModel currentUser)
+        internal async Task<model_Result<AdminImportResultViewModel>> ExecuteAsync(Stream file, string fileName, int? schoolId, string schoolYear,
+            UserSessionModel currentUser, Action<int, int, int, int> report, CancellationToken stopping)
         {
-            var prepared = await PrepareAsync(file, fileName, schoolId, schoolYear, currentUser);
+            var prepared = await PrepareAsync(file, fileName, schoolId, schoolYear, currentUser, stopping);
             if (!prepared.IsSuccess) return model_Result<AdminImportResultViewModel>.Fail(prepared.Message);
 
             var p = prepared.Data;
             var vm = NewResult(p);
-            string defaultPasswordHash = PasswordHasherHelper.HashPassword(AdminUserImport.DefaultPassword);
+            vm.ValidRows = 0;
+            vm.ErrorRows = 0;
+            report(0, vm.TotalRows, 0, 0);
+            string failure = null;
 
-            foreach (var row in p.Rows)
+            try
             {
-                var result = AdminUserImport.ToResult(row);
-                vm.Rows.Add(result);
-                if (!row.IsValid) continue;
-
-                string code = AccountActivation.GenerateCode();
-                var user = new AppUser
+                string defaultPasswordHash = PasswordHasherHelper.HashPassword(AdminUserImport.DefaultPassword);
+                foreach (var batch in Batches(p.Rows))
                 {
-                    Username = row.Username,
-                    FullName = row.FullName,
-                    Role = row.Role.Value,
-                    SchoolId = p.SchoolId,
-                    ClassId = row.ClassId,
-                    SubjectId = row.SubjectId,
-                    PasswordHash = defaultPasswordHash,
-                    ActivationCodeHash = AccountActivation.HashCode(code),
-                    SecurityStamp = Guid.NewGuid().ToString("N"),
-                    IsActive = true,
-                    CreatedAt = DateTime.Now
-                };
+                    stopping.ThrowIfCancellationRequested();
+                    var pending = new List<PendingAccount>();
+                    foreach (var row in batch)
+                    {
+                        var result = AdminUserImport.ToResult(row);
+                        if (!row.IsValid)
+                        {
+                            RecordRow(vm, result);
+                            continue;
+                        }
 
-                string error = await SaveWithUniqueEmailAsync(user);
-                if (error == null)
-                {
-                    result.Status = "created";
-                    result.Message = "Đã tạo tài khoản.";
-                    result.ActivationCode = code;
-                    vm.CreatedRows++;
+                        string code = AccountActivation.GenerateCode();
+                        pending.Add(new PendingAccount
+                        {
+                            Result = result,
+                            Code = code,
+                            User = new AppUser
+                            {
+                                Username = row.Username,
+                                FullName = row.FullName,
+                                Role = row.Role.Value,
+                                SchoolId = p.SchoolId,
+                                ClassId = row.ClassId,
+                                SubjectId = row.SubjectId,
+                                PasswordHash = defaultPasswordHash,
+                                ActivationCodeHash = AccountActivation.HashCode(code)
+                            }
+                        });
+                    }
+
+                    await AssignBatchEmailsAsync(pending, stopping);
+                    var ready = pending.Where(x => x.User.Email != null).ToList();
+                    foreach (var account in pending.Where(x => x.User.Email == null))
+                        FinishAccount(vm, account, EmailUnavailable);
+
+                    if (ready.Count > 0)
+                    {
+                        try
+                        {
+                            await SaveUsersAsync(ready.Select(x => x.User).ToArray(), stopping);
+                            foreach (var account in ready)
+                                FinishAccount(vm, account, null);
+                        }
+                        catch (DbEntityValidationException)
+                        {
+                            await SaveIndividuallyAsync(ready, vm, report, stopping);
+                            continue;
+                        }
+                        catch (DbUpdateException ex) when (IsRowConstraint(ex))
+                        {
+                            await SaveIndividuallyAsync(ready, vm, report, stopping);
+                            continue;
+                        }
+                    }
+                    report(vm.Rows.Count, vm.TotalRows, vm.CreatedRows, vm.ErrorRows);
                 }
-                else
+            }
+            catch (Exception ex)
+            {
+                failure = DescribeFailure(ex, "lưu danh sách");
+            }
+
+            vm.Rows = vm.Rows.OrderBy(r => r.RowNumber).ToList();
+            var created = vm.Rows.Where(r => r.Status == "created").ToList();
+            if (created.Count > 0)
+            {
+                try
                 {
-                    result.Status = "error";
-                    result.Message = error;
-                    vm.ValidRows--;
-                    vm.ErrorRows++;
+                    vm.ActivationCodesXlsxBase64 = Convert.ToBase64String(AdminUserImport.BuildActivationCodesWorkbook(created));
+                }
+                catch (Exception ex)
+                {
+                    failure = (failure == null ? "" : failure + " ") +
+                        DescribeFailure(ex, "tạo tệp mã kích hoạt") + " Mã vẫn có trong bảng kết quả.";
                 }
             }
 
-            var created = vm.Rows.Where(r => r.Status == "created").ToList();
-            if (created.Count > 0)
-                vm.ActivationCodesXlsxBase64 = Convert.ToBase64String(AdminUserImport.BuildActivationCodesWorkbook(created));
-
-            return model_Result<AdminImportResultViewModel>.Success(vm,
-                "Đã tạo " + vm.CreatedRows + " tài khoản, " + vm.ErrorRows + " dòng lỗi.");
+            string summary = "Đã tạo " + vm.CreatedRows + " tài khoản, " + vm.ErrorRows + " dòng lỗi.";
+            return failure == null
+                ? model_Result<AdminImportResultViewModel>.Success(vm, summary)
+                : model_Result<AdminImportResultViewModel>.Fail(failure + " " + summary +
+                    " Đã xử lý " + vm.Rows.Count + "/" + vm.TotalRows + " dòng. Hãy kiểm tra danh sách tài khoản trước khi thử lại.", vm);
         }
 
-        private async Task<string> SaveWithUniqueEmailAsync(AppUser user)
+        private const string EmailUnavailable = "Không tạo được email riêng cho tài khoản, vui lòng thử lại.";
+
+        internal static IEnumerable<T[]> Batches<T>(IList<T> items)
+        {
+            for (int offset = 0; offset < items.Count; offset += BatchSize)
+                yield return items.Skip(offset).Take(BatchSize).ToArray();
+        }
+
+        private sealed class PendingAccount
+        {
+            public AppUser User { get; set; }
+            public AdminImportRowResult Result { get; set; }
+            public string Code { get; set; }
+        }
+
+        private static void RecordRow(AdminImportResultViewModel vm, AdminImportRowResult result)
+        {
+            vm.Rows.Add(result);
+            if (result.Status == "created")
+            {
+                vm.CreatedRows++;
+                vm.ValidRows++;
+            }
+            else vm.ErrorRows++;
+        }
+
+        private static void FinishAccount(AdminImportResultViewModel vm, PendingAccount account, string error)
+        {
+            account.Result.Status = error == null ? "created" : "error";
+            account.Result.Message = error ?? "Đã tạo tài khoản.";
+            account.Result.ActivationCode = error == null ? account.Code : null;
+            RecordRow(vm, account.Result);
+        }
+
+        private async Task AssignBatchEmailsAsync(List<PendingAccount> pending, CancellationToken stopping)
+        {
+            var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var unassigned = pending;
+            for (int attempt = 0; attempt < MaxEmailAttempts && unassigned.Count > 0; attempt++)
+            {
+                var candidates = new Dictionary<string, PendingAccount>(StringComparer.OrdinalIgnoreCase);
+                var retry = new List<PendingAccount>();
+                foreach (var account in unassigned)
+                {
+                    string email = AdminUserImport.GenerateEmail(account.User.Role);
+                    if (reserved.Add(email))
+                        candidates.Add(email, account);
+                    else
+                        retry.Add(account);
+                }
+
+                if (candidates.Count > 0)
+                {
+                    var emails = candidates.Keys.ToArray();
+                    var taken = new HashSet<string>(await _db.Users.AsNoTracking()
+                        .Where(u => emails.Contains(u.Email)).Select(u => u.Email).ToListAsync(stopping),
+                        StringComparer.OrdinalIgnoreCase);
+                    foreach (var candidate in candidates)
+                    {
+                        if (taken.Contains(candidate.Key))
+                            retry.Add(candidate.Value);
+                        else
+                            candidate.Value.User.Email = candidate.Key;
+                    }
+                }
+                unassigned = retry;
+            }
+        }
+
+        private async Task SaveUsersAsync(AppUser[] users, CancellationToken stopping)
+        {
+            _db.Users.AddRange(users);
+            try
+            {
+                await _db.SaveChangesAsync(stopping);
+            }
+            finally
+            {
+                foreach (var user in users)
+                    _db.Entry(user).State = EntityState.Detached;
+            }
+        }
+
+        private async Task SaveIndividuallyAsync(List<PendingAccount> ready, AdminImportResultViewModel vm,
+            Action<int, int, int, int> report, CancellationToken stopping)
+        {
+            foreach (var account in ready)
+            {
+                stopping.ThrowIfCancellationRequested();
+                string error = await SaveSingleAsync(account.User, stopping);
+                FinishAccount(vm, account, error);
+                report(vm.Rows.Count, vm.TotalRows, vm.CreatedRows, vm.ErrorRows);
+            }
+        }
+
+        private async Task<string> SaveSingleAsync(AppUser user, CancellationToken stopping)
         {
             for (int attempt = 0; attempt < MaxEmailAttempts; attempt++)
             {
-                user.Email = AdminUserImport.GenerateEmail(user.Role);
-                string email = user.Email;
-                if (await _db.Users.AnyAsync(u => u.Email == email)) continue;
-
-                _db.Users.Add(user);
                 try
                 {
-                    await _db.SaveChangesAsync();
+                    await SaveUsersAsync(new[] { user }, stopping);
                     return null;
                 }
-                catch (DbUpdateException)
+                catch (DbEntityValidationException ex)
                 {
-                    _db.Entry(user).State = EntityState.Detached;
+                    return "Dữ liệu tài khoản không hợp lệ (" +
+                        string.Join(", ", ex.EntityValidationErrors.SelectMany(e => e.ValidationErrors)
+                            .Select(e => e.PropertyName).Distinct()) + ").";
+                }
+                catch (DbUpdateException ex) when (IsRowConstraint(ex))
+                {
+                    var sql = FindSqlException(ex);
+                    if (HasSqlError(sql, 547))
+                        return "Dữ liệu không còn thỏa ràng buộc (trường, lớp hoặc môn học có thể đã thay đổi; SQL 547).";
+
                     string username = user.Username;
-                    if (await _db.Users.AnyAsync(u => u.Username == username))
-                    {
+                    if (await _db.Users.AnyAsync(u => u.Username == username, stopping))
                         return "Tên đăng nhập \"" + username + "\" đã tồn tại.";
-                    }
+
+                    string email = user.Email;
+                    if (!await _db.Users.AnyAsync(u => u.Email == email, stopping))
+                        return DescribeFailure(ex, "lưu tài khoản");
+                    user.Email = AdminUserImport.GenerateEmail(user.Role);
                 }
             }
+            return EmailUnavailable;
+        }
 
-            return "Không tạo được email riêng cho tài khoản, vui lòng thử lại.";
+        private static bool HasSqlError(SqlException ex, params int[] numbers)
+        {
+            return ex.Errors.Cast<SqlError>().Any(e => numbers.Contains(e.Number));
+        }
+
+        private static bool IsRowConstraint(DbUpdateException ex)
+        {
+            var sql = FindSqlException(ex);
+            return sql != null && HasSqlError(sql, 2601, 2627, 547);
+        }
+
+        private static SqlException FindSqlException(Exception ex)
+        {
+            for (var cause = ex; cause != null; cause = cause.InnerException)
+            {
+                if (cause is SqlException sql) return sql;
+            }
+            return null;
+        }
+
+        internal static string DescribeFailure(Exception ex, string stage)
+        {
+            var cause = ex.GetBaseException();
+            var sql = FindSqlException(ex);
+            string detail = sql == null ? cause.GetType().Name : "SQL " + sql.Number;
+            Trace.TraceError("Admin Excel import failed ({0}): {1}", stage, detail);
+            if (cause is OperationCanceledException)
+                return "Máy chủ dừng xử lý trước khi hoàn tất.";
+            if (sql != null && HasSqlError(sql, -2))
+                return "Cơ sở dữ liệu quá thời gian chờ khi " + stage + " (" + detail + ").";
+            return "Không thể " + stage + " (" + detail + ").";
         }
 
         private class Prepared
@@ -178,9 +363,10 @@ namespace itexam_v2.Services.Admin
             };
         }
 
-        private async Task<model_Result<Prepared>> PrepareAsync(Stream file, string fileName, int? schoolId, string schoolYear, UserSessionModel currentUser)
+        private async Task<model_Result<Prepared>> PrepareAsync(Stream file, string fileName, int? schoolId, string schoolYear,
+            UserSessionModel currentUser, CancellationToken stopping)
         {
-            var school = await ResolveSchoolAsync(currentUser, schoolId);
+            var school = await ResolveSchoolAsync(currentUser, schoolId, stopping);
             if (!school.IsSuccess) return model_Result<Prepared>.Fail(school.Message);
 
             if (file == null || string.IsNullOrWhiteSpace(fileName))
@@ -190,19 +376,23 @@ namespace itexam_v2.Services.Admin
             if (file.CanSeek && file.Length > AdminUserImport.MaxFileBytes)
                 return model_Result<Prepared>.Fail("Tệp vượt quá " + (AdminUserImport.MaxFileBytes / 1024 / 1024) + " MB.");
 
+            stopping.ThrowIfCancellationRequested();
             var parsed = AdminUserImport.Parse(file);
             if (!parsed.IsSuccess) return model_Result<Prepared>.Fail(parsed.Message);
 
             string year = NormalizeYear(schoolYear);
             var lookup = new AdminImportLookup();
-            foreach (var c in await ClassesQuery(school.Data.Id, year).Select(c => new { c.Id, c.ClassName }).ToListAsync())
+            foreach (var c in await ClassesQuery(school.Data.Id, year).Select(c => new { c.Id, c.ClassName }).ToListAsync(stopping))
                 lookup.AddClass(c.Id, c.ClassName);
-            foreach (var s in await _db.Subjects.AsNoTracking().Where(s => s.IsActive).Select(s => new { s.Id, s.SubjectCode }).ToListAsync())
+            foreach (var s in await _db.Subjects.AsNoTracking().Where(s => s.IsActive).Select(s => new { s.Id, s.SubjectCode }).ToListAsync(stopping))
                 lookup.AddSubject(s.Id, s.SubjectCode);
 
             var usernames = parsed.Data.Where(r => !string.IsNullOrEmpty(r.Username)).Select(r => r.Username).Distinct().ToList();
-            foreach (string existing in await _db.Users.AsNoTracking().Where(u => usernames.Contains(u.Username)).Select(u => u.Username).ToListAsync())
-                lookup.ExistingUsernames.Add(existing);
+            foreach (var batch in Batches(usernames))
+            {
+                foreach (string existing in await _db.Users.AsNoTracking().Where(u => batch.Contains(u.Username)).Select(u => u.Username).ToListAsync(stopping))
+                    lookup.ExistingUsernames.Add(existing);
+            }
 
             AdminUserImport.Validate(parsed.Data, lookup);
             return model_Result<Prepared>.Success(new Prepared
@@ -225,7 +415,8 @@ namespace itexam_v2.Services.Admin
             return string.IsNullOrWhiteSpace(schoolYear) ? null : schoolYear.Trim();
         }
 
-        private async Task<model_Result<School>> ResolveSchoolAsync(UserSessionModel currentUser, int? requestedSchoolId)
+        private async Task<model_Result<School>> ResolveSchoolAsync(UserSessionModel currentUser, int? requestedSchoolId,
+            CancellationToken stopping = default)
         {
             if (currentUser == null || !currentUser.IsAdmin)
                 return model_Result<School>.Fail("Bạn không có quyền nhập tài khoản.");
@@ -235,7 +426,7 @@ namespace itexam_v2.Services.Admin
                 return model_Result<School>.Fail("Vui lòng chọn Trường học trước khi nhập tài khoản.");
 
             int schoolId = id.Value;
-            var school = await _db.Schools.AsNoTracking().FirstOrDefaultAsync(s => s.Id == schoolId);
+            var school = await _db.Schools.AsNoTracking().FirstOrDefaultAsync(s => s.Id == schoolId, stopping);
             if (school == null || !AdminManageService.CanManageSchool(currentUser, school.Id))
                 return model_Result<School>.Fail("Không tìm thấy trường học trong phạm vi quản lý của bạn.");
             if (!school.IsActive)

@@ -355,6 +355,109 @@ function makeElement(id, initial) {
     assert.equal(findActivate(elements['#tbody-users'].children[0]), undefined);
 })();
 
+(function verifyImportRestoresOnlyWhileTheServerRecognizesTheJob() {
+    const source = fs.readFileSync(path.join(__dirname, '../Scripts/admin-import-users.js'), 'utf8');
+    const storageKey = 'itexam.adminImportJob';
+    const job = 'job-test';
+    const storage = new Map([[storageKey, job]]);
+    const summary = '#import-users-summary';
+    const progress = { IsSuccess: true, Data: { Processed: 2, Total: 10, Created: 1, Errors: 1 } };
+    const finished = { IsSuccess: true, Data: { Result: {
+        IsSuccess: true, Message: 'Đã tạo 9 tài khoản', Data: {
+            Rows: [], CreatedRows: 9, ErrorRows: 1, ActivationCodesXlsxBase64: 'codes'
+        }
+    } } };
+
+    function load() {
+        const handlers = {};
+        const requests = [];
+        const timers = [];
+        let confirmClose;
+        const modal = { dataset: { restoreOnly: 'true' } };
+        const elements = { [summary]: makeElement(summary) };
+        const bar = { removeAttribute() {} };
+        let visible = false;
+        const document = {
+            getElementById(id) { return id === 'importUsersModal' ? modal : bar; }
+        };
+        function jQuery(selector) {
+            if (selector === document) return {
+                on(event, target, fn) { handlers[event + target] = fn; return this; }
+            };
+            if (!elements[selector]) elements[selector] = makeElement(selector);
+            elements[selector].data = key => key === 'import-storage-key' ? storageKey : '/progress';
+            elements[selector].removeAttr = () => elements[selector];
+            return elements[selector];
+        }
+        const window = { sessionStorage: {
+            getItem: key => storage.get(key),
+            setItem: (key, id) => storage.set(key, id),
+            removeItem: key => storage.delete(key)
+        } };
+        vm.runInNewContext(source, {
+            window, document, jQuery,
+            CustomFetch: function () { this.get = (url, options) => requests.push({ url, options }); },
+            bootstrap: { Modal: { getOrCreateInstance: () => ({
+                show() { visible = true; },
+                hide() {
+                    let prevented = false;
+                    handlers['hide.bs.modal#importUsersModal']({ preventDefault() { prevented = true; } });
+                    if (prevented) return;
+                    visible = false;
+                    handlers['hidden.bs.modal#importUsersModal']();
+                }
+            }) } },
+            Swal: { fire: () => ({ then: fn => { confirmClose = fn; } }) },
+            setTimeout: fn => timers.push(fn)
+        });
+        return {
+            requests, timers, summary: elements[summary], visible: () => visible,
+            dismiss: () => {
+                let prevented = false;
+                handlers['hide.bs.modal#importUsersModal']({ preventDefault() { prevented = true; } });
+                return prevented;
+            },
+            close: () => handlers['click#importUsersModal [data-import-close]'](),
+            respond: isConfirmed => confirmClose({ isConfirmed })
+        };
+    }
+
+    const running = load();
+    assert.equal(running.visible(), false, 'Do not show the modal before the server recognizes the job');
+    assert.equal(running.requests[0].url, '/progress?id=' + job);
+    running.requests[0].options.success(progress);
+    assert.equal(running.visible(), true);
+    assert.match(running.summary.textContent, /2\/10/);
+    assert.equal(running.dismiss(), true);
+    running.close();
+    assert.equal(running.visible(), false);
+    assert.equal(storage.get(storageKey), job, 'Closing a running import keeps it recoverable');
+    running.timers[0]();
+    assert.equal(running.requests.length, 2);
+
+    const reloaded = load();
+    reloaded.requests[0].options.success(finished);
+    assert.equal(reloaded.visible(), true);
+    assert.equal(reloaded.summary.textContent, 'Đã tạo 9 tài khoản');
+    assert.equal(storage.get(storageKey), job, 'Keep a result recoverable until it is closed');
+    assert.equal(reloaded.dismiss(), true, 'Escape and the backdrop cannot dismiss a result');
+    reloaded.close();
+    reloaded.respond(false);
+    assert.equal(reloaded.visible(), true);
+    assert.equal(storage.get(storageKey), job);
+    reloaded.close();
+    reloaded.respond(true);
+    assert.equal(reloaded.visible(), false);
+    assert.equal(storage.has(storageKey), false);
+
+    storage.set(storageKey, job);
+    const expired = load();
+    expired.requests[0].options.success({ IsSuccess: false, Message: 'Expired' });
+    assert.equal(expired.visible(), false);
+    assert.equal(storage.has(storageKey), false);
+})();
+
+console.log('PASS account table refresh and import recovery: race guards, UTF-8 BOM, progress and result restore, and stale job cleanup');
 console.log('PASS account table refresh: TeacherDashboard and AdminManage refresh buttons, loading states, race guards, and UTF-8 BOM');
 
 (function testActivationConfirmation() {

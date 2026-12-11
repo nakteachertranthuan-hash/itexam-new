@@ -434,6 +434,7 @@
     <Compile Include="Services\Admin\AdminManageService.cs" />
     <Compile Include="Services\Admin\AdminUserImport.cs" />
     <Compile Include="Services\Admin\AdminUserImportService.cs" />
+    <Compile Include="Services\Admin\AdminUserImportJobs.cs" />
     <Compile Include="Services\Admin\ActivationReissueService.cs" />
     <Compile Include="Services\Admin\SchoolYearRollover.cs" />
     <Compile Include="Services\Admin\SchoolYearRolloverService.cs" />
