@@ -341,6 +341,7 @@ function makeElement(id, initial) {
         const handlers = {};
         const requests = [];
         const timers = [];
+        let confirmClose;
         const modal = { dataset: { restoreOnly: 'true' } };
         const elements = { [summary]: makeElement(summary) };
         const bar = { removeAttribute() {} };
@@ -365,12 +366,28 @@ function makeElement(id, initial) {
         vm.runInNewContext(source, {
             window, document, jQuery,
             CustomFetch: function () { this.get = (url, options) => requests.push({ url, options }); },
-            bootstrap: { Modal: { getOrCreateInstance: () => ({ show() { visible = true; } }) } },
+            bootstrap: { Modal: { getOrCreateInstance: () => ({
+                show() { visible = true; },
+                hide() {
+                    let prevented = false;
+                    handlers['hide.bs.modal#importUsersModal']({ preventDefault() { prevented = true; } });
+                    if (prevented) return;
+                    visible = false;
+                    handlers['hidden.bs.modal#importUsersModal']();
+                }
+            }) } },
+            Swal: { fire: () => ({ then: fn => { confirmClose = fn; } }) },
             setTimeout: fn => timers.push(fn)
         });
         return {
             requests, timers, summary: elements[summary], visible: () => visible,
-            close: () => handlers['hidden.bs.modal#importUsersModal']()
+            dismiss: () => {
+                let prevented = false;
+                handlers['hide.bs.modal#importUsersModal']({ preventDefault() { prevented = true; } });
+                return prevented;
+            },
+            close: () => handlers['click#importUsersModal [data-import-close]'](),
+            respond: isConfirmed => confirmClose({ isConfirmed })
         };
     }
 
@@ -380,7 +397,9 @@ function makeElement(id, initial) {
     running.requests[0].options.success(progress);
     assert.equal(running.visible(), true);
     assert.match(running.summary.textContent, /2\/10/);
+    assert.equal(running.dismiss(), true);
     running.close();
+    assert.equal(running.visible(), false);
     assert.equal(storage.get(storageKey), job, 'Closing a running import keeps it recoverable');
     running.timers[0]();
     assert.equal(running.requests.length, 2);
@@ -390,7 +409,14 @@ function makeElement(id, initial) {
     assert.equal(reloaded.visible(), true);
     assert.equal(reloaded.summary.textContent, 'Đã tạo 9 tài khoản');
     assert.equal(storage.get(storageKey), job, 'Keep a result recoverable until it is closed');
+    assert.equal(reloaded.dismiss(), true, 'Escape and the backdrop cannot dismiss a result');
     reloaded.close();
+    reloaded.respond(false);
+    assert.equal(reloaded.visible(), true);
+    assert.equal(storage.get(storageKey), job);
+    reloaded.close();
+    reloaded.respond(true);
+    assert.equal(reloaded.visible(), false);
     assert.equal(storage.has(storageKey), false);
 
     storage.set(storageKey, job);

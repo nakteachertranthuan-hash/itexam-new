@@ -12,6 +12,8 @@
     var importId = null;
     var previewTotal = 0;
     var resultReady = false;
+    var codesDownloaded = false;
+    var explicitClose = false;
     var modal = modalEl();
     if (!modal) return;
     var restoreOnly = modal.dataset.restoreOnly === 'true';
@@ -50,6 +52,28 @@
         setSummary('');
         renderRows([]);
     }
+
+    function confirmDiscardCodes(action) {
+        if (!lastCodesWorkbook || codesDownloaded) { action(); return; }
+        Swal.fire({
+            icon: 'warning',
+            text: 'Bạn chưa tải danh sách mã kích hoạt. Nếu tiếp tục, bạn sẽ mất kết quả nhập này.',
+            showCancelButton: true,
+            confirmButtonText: 'Tiếp tục',
+            cancelButtonText: 'Quay lại'
+        }).then(function (choice) {
+            if (choice.isConfirmed) action();
+        });
+    }
+
+    function requestClose() {
+        confirmDiscardCodes(function () {
+            explicitClose = true;
+            bootstrap.Modal.getOrCreateInstance(modalEl()).hide();
+            explicitClose = false;
+        });
+    }
+
     function getToken() {
         return $('#admin-manage-token-form input[name="__RequestVerificationToken"]').val();
     }
@@ -124,6 +148,10 @@
     }
 
     function preview() {
+        confirmDiscardCodes(previewFile);
+    }
+
+    function previewFile() {
         if (!getSchoolYear()) { fail('Vui lòng chọn năm học trước khi nhập tài khoản.'); return; }
         var file = selectedFile();
         if (!file) { fail('Vui lòng chọn tệp Excel (.xlsx).'); return; }
@@ -159,6 +187,7 @@
         if (result.Data) {
             renderRows(result.Data.Rows);
             lastCodesWorkbook = result.Data.ActivationCodesXlsxBase64 || null;
+            codesDownloaded = false;
             $('#import-users-codes-box').toggleClass('d-none', !result.Data.CreatedRows);
             $('#btn-import-download-codes').toggleClass('d-none', !lastCodesWorkbook);
             if (result.Data.CreatedRows && typeof window.AdminManageRefreshAfterImport === 'function') {
@@ -275,6 +304,7 @@
         a.download = 'ma_kich_hoat_' + new Date().toISOString().slice(0, 10) + '.xlsx';
         document.body.appendChild(a);
         a.click();
+        codesDownloaded = true;
         setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 0);
     }
 
@@ -295,6 +325,10 @@
         })
         .on('click', '#btn-import-download-codes', downloadCodes)
         .on('click', '#btn-import-download-template', downloadTemplate)
+        .on('click', '#importUsersModal [data-import-close]', requestClose)
+        .on('hide.bs.modal', '#importUsersModal', function (event) {
+            if ((importing || resultReady) && !explicitClose) event.preventDefault();
+        })
         .on('hidden.bs.modal', '#importUsersModal', closeResult)
         .on('change', '#global-school-selector, #global-school-year', resetState)
         .on('change', '#import-users-file', resetState);
