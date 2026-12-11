@@ -470,6 +470,8 @@
     const roleTeacher = @((int)UserRole.Teacher);
     const roleAdmin = @((int)UserRole.Admin);
     const reissueUrl = '@Url.Action("ReissueActivationCodes", "AdminManage")';
+    const activateStudentUrl = '@Url.Action("ActivateStudentWithDefaultPassword", "AdminManage")';
+    const studentActivationPassword = '@itexam_v2.Services.Admin.ActivationReissueService.StudentActivationPassword';
     const canReissue = @(Model.IsSuperAdmin ? "false" : "true");
     const roleStudent = @((int)UserRole.Student);
     const currentSchoolYear = @Html.Raw(Json.Encode((string)Model.CurrentSchoolYear));
@@ -852,6 +854,14 @@
                             if (r.isConfirmed) ActivationCodes.reissue(reissueUrl, getToken(), [u.Id]);
                         });
                     }).appendTo($act);
+                }
+
+                if (canReissue && u.Role === roleStudent && u.IsActive && u.IsPendingActivation) {
+                    $('<button type="button" class="btn btn-sm btn-outline-success me-1"></button>')
+                        .text('Kích hoạt (mật khẩu ' + studentActivationPassword + ')')
+                        .on('click', function () {
+                            ActivationCodes.activateStudent(activateStudentUrl, getToken(), u, studentActivationPassword, $(this), loadUsers);
+                        }).appendTo($act);
                 }
 
                 // 3. Nút Đổi MK

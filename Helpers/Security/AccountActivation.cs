@@ -75,11 +75,16 @@ namespace itexam_v2.Helpers.Security
             if (normalized.Length != CodeLength || !PasswordHasherHelper.VerifyPassword(normalized, user.ActivationCodeHash))
                 return false;
 
+            CompleteActivation(user, newPassword);
+            return true;
+        }
+
+        internal static void CompleteActivation(AppUser user, string newPassword)
+        {
             user.PasswordHash = PasswordHasherHelper.HashPassword(newPassword);
             user.ActivationCodeHash = null;
             user.SecurityStamp = Guid.NewGuid().ToString("N");
             user.UpdatedAt = DateTime.Now;
-            return true;
         }
 
         private static int NextIndex(RandomNumberGenerator rng, byte[] buffer)

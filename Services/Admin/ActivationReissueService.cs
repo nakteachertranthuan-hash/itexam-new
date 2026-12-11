@@ -33,6 +33,7 @@ namespace itexam_v2.Services.Admin
         Task<model_Result<List<StudentAccountItem>>> ListStudentAccountsAsync(int classId, UserSessionModel currentUser);
         Task<model_Result<ActivationReissueResult>> ReissueAsync(IEnumerable<int> userIds, UserSessionModel currentUser);
         Task<model_Result<bool>> ResetStudentPasswordAsync(int studentId, UserSessionModel currentUser);
+        Task<model_Result<bool>> ActivateStudentWithDefaultPasswordAsync(int studentId, UserSessionModel currentUser);
     }
 
     /// <summary>
@@ -42,6 +43,7 @@ namespace itexam_v2.Services.Admin
     public class ActivationReissueService : IActivationReissueService
     {
         public const int MaxUsersPerRequest = 1000;
+        public const string StudentActivationPassword = "123456@";
 
         private readonly ItExamDbContext _db;
         private readonly AccessScopeService _accessScope;
@@ -118,6 +120,43 @@ namespace itexam_v2.Services.Admin
             student.PasswordHash = PasswordHasherHelper.HashPassword(AdminUserImport.DefaultPassword);
             student.SecurityStamp = Guid.NewGuid().ToString("N");
             student.UpdatedAt = DateTime.Now;
+            return true;
+        }
+
+        public async Task<model_Result<bool>> ActivateStudentWithDefaultPasswordAsync(int studentId, UserSessionModel currentUser)
+        {
+            const string unavailable = "Tài khoản không còn chờ kích hoạt, đã bị khóa hoặc không thuộc phạm vi bạn quản lý.";
+            if (currentUser == null || !currentUser.SchoolId.HasValue ||
+                (!currentUser.IsAdmin && !currentUser.IsTeacher) || studentId <= 0)
+                return model_Result<bool>.Fail(unavailable);
+
+            var teacherClassIds = currentUser.IsTeacher
+                ? await _accessScope.GetStudentAccountClassIdsAsync(currentUser)
+                : null;
+            var student = await _db.Users.AsNoTracking().SingleOrDefaultAsync(u => u.Id == studentId);
+            string pendingCodeHash = student?.ActivationCodeHash;
+            if (!TryActivateStudentWithDefaultPassword(student, currentUser, teacherClassIds))
+                return model_Result<bool>.Fail(unavailable);
+
+            int changed = await _db.Database.ExecuteSqlCommandAsync(
+                "UPDATE dbo.Users SET PasswordHash = @p0, ActivationCodeHash = NULL, SecurityStamp = @p1, UpdatedAt = @p2 " +
+                "WHERE Id = @p3 AND Role = @p4 AND IsActive = 1 AND ActivationCodeHash = @p5 AND SchoolId = @p6 " +
+                "AND ((@p7 IS NULL AND ClassId IS NULL) OR ClassId = @p7)",
+                student.PasswordHash, student.SecurityStamp, student.UpdatedAt, student.Id, (int)UserRole.Student,
+                pendingCodeHash, student.SchoolId.Value, (object)student.ClassId ?? DBNull.Value);
+
+            return changed == 1
+                ? model_Result<bool>.Success(true, "Đã kích hoạt tài khoản học sinh.")
+                : model_Result<bool>.Fail(unavailable);
+        }
+
+        internal static bool TryActivateStudentWithDefaultPassword(AppUser student, UserSessionModel currentUser, ICollection<int> teacherClassIds)
+        {
+            if (student?.Role != UserRole.Student || !AccountActivation.CanReissue(student) ||
+                !CanManage(student, currentUser, teacherClassIds))
+                return false;
+
+            AccountActivation.CompleteActivation(student, StudentActivationPassword);
             return true;
         }
 
