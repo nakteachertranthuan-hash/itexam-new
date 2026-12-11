@@ -169,6 +169,61 @@ namespace itexam_v2.Tests
             Assert.That(method.GetCustomAttributes(typeof(ValidateAntiForgeryTokenAttribute), true), Is.Not.Empty);
         }
 
+        [TestCase(UserRole.Teacher, 61)]
+        [TestCase(UserRole.Admin, null)]
+        public void ManagerActivatesPendingStudentWithFixedPassword(UserRole role, int? classId)
+        {
+            var student = User(UserRole.Student, cls: classId);
+            var code = AccountActivation.GenerateCode();
+            student.ActivationCodeHash = AccountActivation.HashCode(code);
+            var now = DateTime.UtcNow;
+            var timeout = TimeSpan.FromMinutes(20);
+            LoginDeviceGuardService.StartSession(student, now);
+            var oldStamp = student.SecurityStamp;
+            Assert.That(LoginDeviceGuardService.HasValidSession(student, now, timeout), Is.True);
+
+            var caller = new UserSessionModel { Role = role, SchoolId = 1 };
+            Assert.That(ActivationReissueService.TryActivateStudentWithDefaultPassword(student, caller, new[] { 61 }), Is.True);
+
+            Assert.That(PasswordHasherHelper.VerifyPassword("123456@", student.PasswordHash), Is.True);
+            Assert.That(student.ActivationCodeHash, Is.Null);
+            Assert.That(AccountActivation.TryActivate(student, code, "new-password"), Is.False);
+            Assert.That(student.SecurityStamp, Is.Not.EqualTo(oldStamp));
+            Assert.That(LoginDeviceGuardService.HasValidSession(student, now, timeout), Is.False);
+            Assert.That(ActivationReissueService.TryActivateStudentWithDefaultPassword(student, caller, new[] { 61 }), Is.False);
+        }
+
+        [TestCase(UserRole.Teacher, 1, UserRole.Student, 2, 61, true, true)]
+        [TestCase(UserRole.Teacher, 1, UserRole.Student, 1, 62, true, true)]
+        [TestCase(UserRole.Admin, 1, UserRole.Student, 2, 61, true, true)]
+        [TestCase(UserRole.Admin, null, UserRole.Student, 1, 61, true, true)]
+        [TestCase(UserRole.Student, 1, UserRole.Student, 1, 61, true, true)]
+        [TestCase(UserRole.Admin, 1, UserRole.Teacher, 1, 61, true, true)]
+        [TestCase(UserRole.Admin, 1, UserRole.Student, 1, 61, false, true)]
+        [TestCase(UserRole.Admin, 1, UserRole.Student, 1, 61, true, false)]
+        public void ActivationDoesNotModifyIneligibleAccounts(UserRole callerRole, int? callerSchool,
+            UserRole targetRole, int targetSchool, int targetClass, bool targetActive, bool targetPending)
+        {
+            var student = User(targetRole, targetSchool, targetClass, pending: targetPending, active: targetActive);
+            var pendingCodeHash = student.ActivationCodeHash;
+            student.SecurityStamp = "original-stamp";
+            var caller = new UserSessionModel { Role = callerRole, SchoolId = callerSchool };
+
+            Assert.That(ActivationReissueService.TryActivateStudentWithDefaultPassword(student, caller, new[] { 61 }), Is.False);
+            Assert.That(student.ActivationCodeHash, Is.EqualTo(pendingCodeHash));
+            Assert.That(student.PasswordHash, Is.EqualTo("x"));
+            Assert.That(student.SecurityStamp, Is.EqualTo("original-stamp"));
+        }
+
+        [TestCase(typeof(AdminManageController))]
+        [TestCase(typeof(TeacherDashboardController))]
+        public void StudentActivationPostsRequireAntiForgery(Type controller)
+        {
+            var method = controller.GetMethod(nameof(TeacherDashboardController.ActivateStudentWithDefaultPassword));
+            Assert.That(method.GetCustomAttributes(typeof(HttpPostAttribute), true), Is.Not.Empty);
+            Assert.That(method.GetCustomAttributes(typeof(ValidateAntiForgeryTokenAttribute), true), Is.Not.Empty);
+        }
+
         [Test]
         public void ResultsExportIsOnlyOnTheTeacherDashboard()
         {

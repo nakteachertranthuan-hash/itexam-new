@@ -136,6 +136,13 @@ namespace itexam_v2.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ActivateStudentWithDefaultPassword(int studentId)
+        {
+            return Json(await _reissueService.ActivateStudentWithDefaultPasswordAsync(studentId, _sessionHelper.GetCurrentSession()));
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<JsonResult> ReissueActivationCodes(int[] userIds)
         {
             var result = Json(await _reissueService.ReissueAsync(userIds, _sessionHelper.GetCurrentSession()));

@@ -67,5 +67,33 @@
         });
     }
 
-    window.ActivationCodes = { reissue: reissue, show: show, download: download, esc: esc };
+    function activateStudent(url, token, student, password, $button, onSuccess) {
+        Swal.fire({
+            title: 'Kích hoạt tài khoản học sinh?',
+            text: 'Kích hoạt tài khoản ' + student.Username + ' với mật khẩu ' + password + '? Mã kích hoạt cũ sẽ hết hiệu lực.',
+            icon: 'warning',
+            showCancelButton: true,
+            focusCancel: true,
+            confirmButtonText: 'Kích hoạt',
+            cancelButtonText: 'Hủy'
+        }).then(function (r) {
+            if (!r.isConfirmed) return;
+            $button.prop('disabled', true);
+            $.post(url, { __RequestVerificationToken: token, studentId: student.Id })
+                .done(function (res) {
+                    var success = res && res.IsSuccess;
+                    Swal.fire({
+                        icon: success ? 'success' : 'error',
+                        text: (res && res.Message) || 'Có lỗi xảy ra.'
+                    });
+                    if (success) onSuccess();
+                }).fail(function () {
+                    Swal.fire('Lỗi', 'Không kết nối được máy chủ.', 'error');
+                }).always(function () {
+                    $button.prop('disabled', false);
+                });
+        });
+    }
+
+    window.ActivationCodes = { reissue: reissue, show: show, download: download, esc: esc, activateStudent: activateStudent };
 })(window, jQuery);
