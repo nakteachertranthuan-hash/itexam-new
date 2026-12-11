@@ -240,6 +240,13 @@ namespace itexam_v2.Controllers
             return result;
         }
 
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ActivateStudentWithDefaultPassword(int studentId)
+        {
+            return Json(await _reissueService.ActivateStudentWithDefaultPasswordAsync(studentId, _sessionHelper.GetCurrentSession()));
+        }
+
         // --- 6. KẾT THÚC NĂM HỌC & CHUYỂN LỚP ---
         [HttpGet]
         public async Task<JsonResult> GetRolloverClassRoster(int sourceClassId, string targetSchoolYear)

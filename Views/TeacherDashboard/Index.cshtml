@@ -640,6 +640,8 @@
         const studentAccountsUrl = '@Url.Action("StudentAccounts", "TeacherDashboard")';
         const reissueCodesUrl = '@Url.Action("ReissueActivationCodes", "TeacherDashboard")';
         const resetStudentPasswordUrl = '@Url.Action("ResetStudentPassword", "TeacherDashboard")';
+        const activateStudentUrl = '@Url.Action("ActivateStudentWithDefaultPassword", "TeacherDashboard")';
+        const studentActivationPassword = '@itexam_v2.Services.Admin.ActivationReissueService.StudentActivationPassword';
         const defaultStudentPassword = '@itexam_v2.Services.Admin.AdminUserImport.DefaultPassword';
         const $studentAccountRoster = $('#student-account-roster');
         const $accountSearch = $('#account-filter-search');
@@ -702,10 +704,14 @@
                     return;
                 }
                 const rows = studentAccounts.map(function (s) {
+                    const activateButton = s.RequiresActivation
+                        ? ' <button type="button" class="btn btn-sm btn-outline-success btn-activate-student" data-student-id="' +
+                            s.Id + '">Kích hoạt (mật khẩu ' + studentActivationPassword + ')</button>'
+                        : '';
                     return '<tr><td>' + ActivationCodes.esc(s.Username) + '</td><td>' + ActivationCodes.esc(s.FullName) +
                         '</td><td>' + (s.RequiresActivation ? 'Chờ kích hoạt' : 'Đã kích hoạt') +
                         '</td><td><button type="button" class="btn btn-sm btn-outline-primary btn-reset-student-password" data-student-id="' +
-                        s.Id + '">Đặt lại mật khẩu</button></td></tr>';
+                        s.Id + '">Đặt lại mật khẩu</button>' + activateButton + '</td></tr>';
                 }).join('');
                 $studentAccountRoster.html('<div class="table-responsive"><table class="table table-sm align-middle">' +
                     '<thead><tr><th>Tên đăng nhập</th><th>Họ và tên</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>' +
@@ -768,6 +774,18 @@
                         $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val(), r.value);
                 }
             });
+        });
+
+        $studentAccountRoster.on('click', '.btn-activate-student', function () {
+            const $button = $(this);
+            const student = studentAccounts.find(function (s) { return s.Id === $button.data('student-id'); });
+            if (!student || !student.RequiresActivation) return;
+            const classId = $('#account-filter-class').val();
+            ActivationCodes.activateStudent(activateStudentUrl,
+                $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val(),
+                student, studentActivationPassword, $button, function () {
+                    if (classId === $('#account-filter-class').val()) loadStudentAccounts(classId, true);
+                });
         });
 
         $studentAccountRoster.on('click', '.btn-reset-student-password', function () {
