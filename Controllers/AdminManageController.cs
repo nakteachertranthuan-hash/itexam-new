@@ -236,9 +236,15 @@ namespace itexam_v2.Controllers
         [ValidateAntiForgeryToken]
         public async Task<JsonResult> ExecuteImportUsers(HttpPostedFileBase file, int? schoolId, string schoolYear)
         {
+            var owner = _sessionHelper.GetCurrentSession();
+            var sessionId = Session?.SessionID;
+            if (owner == null || string.IsNullOrEmpty(sessionId))
+                return Json(model_Result<Guid>.Fail("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."));
+
             if (file == null || file.ContentLength == 0)
                 return Json(model_Result<Guid>.Fail("Vui lòng chọn tệp Excel (.xlsx)."));
-            if (!string.Equals(Path.GetExtension(file.FileName), ".xlsx", StringComparison.OrdinalIgnoreCase))
+            string fileName = file.FileName;
+            if (!string.Equals(Path.GetExtension(fileName), ".xlsx", StringComparison.OrdinalIgnoreCase))
                 return Json(model_Result<Guid>.Fail("Chỉ nhận tệp Excel .xlsx."));
             if (file.ContentLength > AdminUserImport.MaxFileBytes)
                 return Json(model_Result<Guid>.Fail("Tệp vượt quá " + (AdminUserImport.MaxFileBytes / 1024 / 1024) + " MB."));
@@ -248,8 +254,7 @@ namespace itexam_v2.Controllers
                 using (var copy = new MemoryStream(file.ContentLength))
                 {
                     await file.InputStream.CopyToAsync(copy);
-                    return Json(AdminUserImportJobs.Start(copy.ToArray(), file.FileName, schoolId, schoolYear,
-                        _sessionHelper.GetCurrentSession(), Session.SessionID));
+                    return Json(AdminUserImportJobs.Start(copy.ToArray(), fileName, schoolId, schoolYear, owner, sessionId));
                 }
             }
             catch (Exception ex)

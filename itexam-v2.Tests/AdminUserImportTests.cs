@@ -288,6 +288,19 @@ namespace itexam_v2.Tests
             Assert.That(AdminUserImportService.ResolveSchoolId(new UserSessionModel { Role = UserRole.Teacher, SchoolId = 1 }, 1), Is.Null);
         }
 
+        [Test]
+        public async Task ExecuteImportWithoutSessionReturnsAnExpirationMessage()
+        {
+            using (var controller = new AdminManageController())
+            {
+                var response = await controller.ExecuteImportUsers(null, null, null);
+                var result = (model_Result<Guid>)response.Data;
+
+                Assert.That(result.IsSuccess, Is.False);
+                Assert.That(result.Message, Does.Contain("Phiên đăng nhập đã hết hạn"));
+            }
+        }
+
         [TestCase("PreviewImportUsers")]
         [TestCase("ExecuteImportUsers")]
         public void ImportPostsRequireAntiForgeryAndAdmin(string action)
