@@ -11,8 +11,45 @@
     var importing = false;
     var importId = null;
     var previewTotal = 0;
+    var resultReady = false;
+    var modal = modalEl();
+    if (!modal) return;
+    var restoreOnly = modal.dataset.restoreOnly === 'true';
+    var storageKey = $('#btn-open-import-users').data('import-storage-key');
 
     function modalEl() { return document.getElementById('importUsersModal'); }
+    function readImportId() {
+        try { return window.sessionStorage.getItem(storageKey); }
+        catch (err) { return null; }
+    }
+    function saveImportId(id) {
+        try {
+            if (id) window.sessionStorage.setItem(storageKey, id);
+            else window.sessionStorage.removeItem(storageKey);
+        } catch (err) {
+        }
+    }
+
+    function showModal() {
+        restoreOnly = false;
+        bootstrap.Modal.getOrCreateInstance(modalEl()).show();
+    }
+
+    function markImportRunning() {
+        importing = true;
+        $('#btn-import-execute, #btn-import-preview, #import-users-file').prop('disabled', true);
+        $('#import-users-progress-bar').removeAttr('value');
+        $('#import-users-progress').removeClass('d-none');
+    }
+
+    function closeResult() {
+        if (!resultReady) return;
+        resultReady = false;
+        saveImportId(null);
+        resetState();
+        setSummary('');
+        renderRows([]);
+    }
     function getToken() {
         return $('#admin-manage-token-form input[name="__RequestVerificationToken"]').val();
     }
@@ -76,7 +113,7 @@
     function destinationKey() { return getSchoolId() + '|' + getSchoolYear(); }
 
     function resetState() {
-        if (importing) return;
+        if (importing || resultReady) return;
         lastCodesWorkbook = null;
         previewedFile = null;
         previewedDestination = null;
@@ -91,6 +128,7 @@
         var file = selectedFile();
         if (!file) { fail('Vui lòng chọn tệp Excel (.xlsx).'); return; }
         var $btn = $('#btn-import-preview');
+        closeResult();
         resetState();
         api.post($btn.data('url'), buildForm(file), {
             beforeSend: function () { $btn.prop('disabled', true); setSummary('Đang đọc tệp...', 'text-muted'); },
@@ -140,9 +178,18 @@
                     reconnect('Không nhận được tiến độ từ máy chủ. (HTTP ' + response.status + ')');
                     return;
                 }
-                if (!res.IsSuccess) { finishImport(res); return; }
+                if (!res.IsSuccess) {
+                    saveImportId(null);
+                    finishImport(res);
+                    return;
+                }
+                if (restoreOnly) showModal();
                 var progress = res.Data;
-                if (progress.Result) { finishImport(progress.Result); return; }
+                if (progress.Result) {
+                    resultReady = true;
+                    finishImport(progress.Result);
+                    return;
+                }
                 var total = progress.Total || previewTotal;
                 var bar = document.getElementById('import-users-progress-bar');
                 bar.max = total || 1;
@@ -197,11 +244,7 @@
             }
             api.post($btn.data('url'), buildForm(file), {
                 beforeSend: function () {
-                    importing = true;
-                    $btn.prop('disabled', true);
-                    $('#btn-import-preview, #import-users-file').prop('disabled', true);
-                    $('#import-users-progress-bar').removeAttr('value');
-                    $('#import-users-progress').removeClass('d-none');
+                    markImportRunning();
                     setSummary('Đang gửi tệp · Đã xử lý 0/' + previewTotal + ' dòng · Đã tạo 0 · Lỗi 0', 'text-muted');
                 },
                 success: function (res) {
@@ -210,6 +253,7 @@
                         return;
                     }
                     importId = res.Data;
+                    saveImportId(importId);
                     pollImport(0);
                 },
                 error: function (err, status) {
@@ -251,14 +295,19 @@
         })
         .on('click', '#btn-import-download-codes', downloadCodes)
         .on('click', '#btn-import-download-template', downloadTemplate)
+        .on('hidden.bs.modal', '#importUsersModal', closeResult)
         .on('change', '#global-school-selector, #global-school-year', resetState)
         .on('change', '#import-users-file', resetState);
 
     window.AdminImportUsersModal = {
-        open: function () {
-            bootstrap.Modal.getOrCreateInstance(modalEl()).show();
-        }
+        open: showModal
     };
 
-    window.AdminImportUsersModal.open();
+    if (!restoreOnly) showModal();
+    importId = readImportId();
+    if (importId) {
+        markImportRunning();
+        setSummary('Đang khôi phục tiến độ nhập...', 'text-muted');
+        pollImport(0);
+    }
 })(jQuery);
