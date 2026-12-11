@@ -308,6 +308,30 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void ConcurrentImportOnlyReusesTheSameWorkbookDestinationAndSession()
+        {
+            var owner = new UserSessionModel { UserId = 1, Role = UserRole.Admin };
+            var upload = new AdminUserImportUpload(new byte[] { 1, 2 }, 10, "2026-2027");
+            var job = new AdminUserImportJob(owner, "session-1", upload);
+            var duplicate = job.HandleConcurrentStart(owner, "session-1",
+                new AdminUserImportUpload(new byte[] { 1, 2 }, 10, " 2026-2027 "));
+            Assert.That(duplicate.IsSuccess, Is.True);
+            Assert.That(duplicate.Data, Is.EqualTo(job.Id));
+
+            foreach (var other in new[] {
+                new AdminUserImportUpload(new byte[] { 1, 3 }, 10, "2026-2027"),
+                new AdminUserImportUpload(new byte[] { 1, 2 }, 11, "2026-2027"),
+                new AdminUserImportUpload(new byte[] { 1, 2 }, 10, "2027-2028") })
+            {
+                var refused = job.HandleConcurrentStart(owner, "session-1", other);
+                Assert.That(refused.IsSuccess, Is.False);
+                Assert.That(refused.Message, Does.Contain("Vui lòng chờ"));
+                Assert.That(refused.Data, Is.EqualTo(Guid.Empty));
+            }
+            Assert.That(job.HandleConcurrentStart(owner, "session-2", upload).IsSuccess, Is.False);
+        }
+
+        [Test]
         public void ImportProgressKeepsPartialResultsWithinTheOwnersSessionAndSchool()
         {
             var owner = new UserSessionModel { UserId = 1, Role = UserRole.Admin, SchoolId = 10 };

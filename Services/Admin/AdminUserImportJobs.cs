@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.Caching;
+using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Hosting;
@@ -20,7 +22,8 @@ namespace itexam_v2.Services.Admin
             UserSessionModel owner, string sessionId)
         {
             var scope = new UserSessionModel { UserId = owner.UserId, Role = owner.Role, SchoolId = owner.SchoolId };
-            var job = new AdminUserImportJob(scope, sessionId);
+            var upload = new AdminUserImportUpload(file, AdminUserImportService.ResolveSchoolId(scope, schoolId), schoolYear);
+            var job = new AdminUserImportJob(scope, sessionId, upload);
             string key = Key(scope.UserId);
             lock (Gate)
             {
@@ -28,9 +31,7 @@ namespace itexam_v2.Services.Admin
                 {
                     if (current.Result == null)
                     {
-                        return current.IsOwnedBy(owner, sessionId)
-                            ? model_Result<Guid>.Success(current.Id, "Đang có lượt nhập được xử lý.")
-                            : model_Result<Guid>.Fail("Tài khoản này đang có một lượt nhập chưa hoàn tất.");
+                        return current.HandleConcurrentStart(owner, sessionId, upload);
                     }
                 }
                 Jobs.Set(key, job, ObjectCache.InfiniteAbsoluteExpiration);
@@ -86,18 +87,41 @@ namespace itexam_v2.Services.Admin
         }
     }
 
+    internal sealed class AdminUserImportUpload
+    {
+        private readonly byte[] _digest;
+        private readonly int? _schoolId;
+        private readonly string _schoolYear;
+
+        internal AdminUserImportUpload(byte[] file, int? schoolId, string schoolYear)
+        {
+            using (var hash = SHA256.Create())
+                _digest = hash.ComputeHash(file);
+            _schoolId = schoolId;
+            _schoolYear = schoolYear?.Trim() ?? string.Empty;
+        }
+
+        internal bool Matches(AdminUserImportUpload other)
+        {
+            return _schoolId == other._schoolId && _schoolYear == other._schoolYear &&
+                _digest.SequenceEqual(other._digest);
+        }
+    }
+
     internal sealed class AdminUserImportJob
     {
         private readonly int _userId;
         private readonly int? _schoolId;
         private readonly string _sessionId;
+        private readonly AdminUserImportUpload _upload;
         private AdminUserImportProgress _progress = new AdminUserImportProgress();
 
-        internal AdminUserImportJob(UserSessionModel owner, string sessionId)
+        internal AdminUserImportJob(UserSessionModel owner, string sessionId, AdminUserImportUpload upload = null)
         {
             _userId = owner.UserId;
             _schoolId = owner.SchoolId;
             _sessionId = sessionId;
+            _upload = upload;
         }
 
         internal Guid Id { get; } = Guid.NewGuid();
@@ -108,6 +132,13 @@ namespace itexam_v2.Services.Admin
         {
             return user != null && user.IsAdmin && user.UserId == _userId && user.SchoolId == _schoolId &&
                 string.Equals(_sessionId, sessionId, StringComparison.Ordinal);
+        }
+
+        internal model_Result<Guid> HandleConcurrentStart(UserSessionModel owner, string sessionId, AdminUserImportUpload upload)
+        {
+            return IsOwnedBy(owner, sessionId) && _upload?.Matches(upload) == true
+                ? model_Result<Guid>.Success(Id, "Đang có lượt nhập được xử lý.")
+                : model_Result<Guid>.Fail("Đang có một lượt nhập chưa hoàn tất. Vui lòng chờ lượt nhập đó hoàn tất trước khi nhập tệp khác.");
         }
 
         internal void Report(int processed, int total, int created, int errors)
