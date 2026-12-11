@@ -1143,7 +1143,7 @@
         }
         var $btn = $importModalButton;
         modalLoader.get('@Url.Action("ImportUsersModal", "AdminManage")', {
-            srcScript: '@Url.Content("~/Scripts/admin-import-users.js")',
+            srcScript: '@Url.Content("~/Scripts/admin-import-users.js?v=2")',
             beforeSend: function () {
                 $btn.prop('disabled', true);
             },
