@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
 using System.Data.Entity.Validation;
@@ -90,6 +91,11 @@ namespace itexam_v2.Services.Admin
             vm.ErrorRows = 0;
             report(0, vm.TotalRows, 0, 0);
             string failure = null;
+            var hashingOptions = new ParallelOptions
+            {
+                CancellationToken = stopping,
+                MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 4)
+            };
 
             try
             {
@@ -107,11 +113,9 @@ namespace itexam_v2.Services.Admin
                             continue;
                         }
 
-                        string code = AccountActivation.GenerateCode();
                         pending.Add(new PendingAccount
                         {
                             Result = result,
-                            Code = code,
                             User = new AppUser
                             {
                                 Username = row.Username,
@@ -120,8 +124,7 @@ namespace itexam_v2.Services.Admin
                                 SchoolId = p.SchoolId,
                                 ClassId = row.ClassId,
                                 SubjectId = row.SubjectId,
-                                PasswordHash = defaultPasswordHash,
-                                ActivationCodeHash = AccountActivation.HashCode(code)
+                                PasswordHash = defaultPasswordHash
                             }
                         });
                     }
@@ -131,20 +134,30 @@ namespace itexam_v2.Services.Admin
                     foreach (var account in pending.Where(x => x.User.Email == null))
                         FinishAccount(vm, account, EmailUnavailable);
 
+                    Parallel.ForEach(ready, hashingOptions, account =>
+                    {
+                        account.Code = AccountActivation.GenerateCode();
+                        account.User.ActivationCodeHash = AccountActivation.HashCode(account.Code);
+                    });
                     if (ready.Count > 0)
                     {
                         try
                         {
-                            await SaveUsersAsync(ready.Select(x => x.User).ToArray(), stopping);
+                            await BulkSaveUsersAsync(ready.Select(x => x.User).ToArray(), stopping);
                             foreach (var account in ready)
                                 FinishAccount(vm, account, null);
                         }
-                        catch (DbEntityValidationException)
+                        catch (SqlException ex) when (HasSqlError(ex, 2601, 2627, 547))
                         {
                             await SaveIndividuallyAsync(ready, vm, report, stopping);
                             continue;
                         }
                         catch (DbUpdateException ex) when (IsRowConstraint(ex))
+                        {
+                            await SaveIndividuallyAsync(ready, vm, report, stopping);
+                            continue;
+                        }
+                        catch (DbEntityValidationException)
                         {
                             await SaveIndividuallyAsync(ready, vm, report, stopping);
                             continue;
@@ -246,6 +259,50 @@ namespace itexam_v2.Services.Admin
                     }
                 }
                 unassigned = retry;
+            }
+        }
+
+        private async Task BulkSaveUsersAsync(AppUser[] users, CancellationToken stopping)
+        {
+            if (!(_db.Database.Connection is SqlConnection connection))
+            {
+                await SaveUsersAsync(users, stopping);
+                return;
+            }
+
+            using (var rows = new DataTable())
+            {
+                rows.Columns.Add(nameof(AppUser.Username), typeof(string));
+                rows.Columns.Add(nameof(AppUser.PasswordHash), typeof(string));
+                rows.Columns.Add(nameof(AppUser.FullName), typeof(string));
+                rows.Columns.Add(nameof(AppUser.Email), typeof(string));
+                rows.Columns.Add(nameof(AppUser.Role), typeof(int));
+                rows.Columns.Add(nameof(AppUser.SchoolId), typeof(int));
+                rows.Columns.Add(nameof(AppUser.ClassId), typeof(int));
+                rows.Columns.Add(nameof(AppUser.SubjectId), typeof(int));
+                rows.Columns.Add(nameof(AppUser.SecurityStamp), typeof(string));
+                rows.Columns.Add(nameof(AppUser.IsActive), typeof(bool));
+                rows.Columns.Add(nameof(AppUser.CreatedAt), typeof(DateTime));
+                rows.Columns.Add(nameof(AppUser.GoogleLinkPromptHandled), typeof(bool));
+                rows.Columns.Add(nameof(AppUser.ActivationCodeHash), typeof(string));
+                foreach (var user in users)
+                    rows.Rows.Add(user.Username, user.PasswordHash, user.FullName, user.Email, (int)user.Role,
+                        user.SchoolId, user.ClassId, user.SubjectId, user.SecurityStamp, user.IsActive, user.CreatedAt,
+                        user.GoogleLinkPromptHandled, user.ActivationCodeHash);
+
+                using (var transaction = _db.Database.BeginTransaction())
+                using (var bulk = new SqlBulkCopy(connection,
+                    SqlBulkCopyOptions.CheckConstraints | SqlBulkCopyOptions.FireTriggers | SqlBulkCopyOptions.KeepNulls,
+                    (SqlTransaction)transaction.UnderlyingTransaction))
+                {
+                    bulk.DestinationTableName = "[dbo].[Users]";
+                    bulk.BulkCopyTimeout = _db.Database.CommandTimeout ?? bulk.BulkCopyTimeout;
+                    foreach (DataColumn column in rows.Columns)
+                        bulk.ColumnMappings.Add(column.ColumnName, column.ColumnName);
+
+                    await bulk.WriteToServerAsync(rows, stopping);
+                    transaction.Commit();
+                }
             }
         }
 
@@ -388,11 +445,9 @@ namespace itexam_v2.Services.Admin
                 lookup.AddSubject(s.Id, s.SubjectCode);
 
             var usernames = parsed.Data.Where(r => !string.IsNullOrEmpty(r.Username)).Select(r => r.Username).Distinct().ToList();
-            foreach (var batch in Batches(usernames))
-            {
-                foreach (string existing in await _db.Users.AsNoTracking().Where(u => batch.Contains(u.Username)).Select(u => u.Username).ToListAsync(stopping))
-                    lookup.ExistingUsernames.Add(existing);
-            }
+            if (usernames.Count > 0)
+                lookup.ExistingUsernames.UnionWith(await _db.Users.AsNoTracking().Where(u => usernames.Contains(u.Username))
+                    .Select(u => u.Username).ToListAsync(stopping));
 
             AdminUserImport.Validate(parsed.Data, lookup);
             return model_Result<Prepared>.Success(new Prepared
