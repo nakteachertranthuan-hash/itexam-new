@@ -161,7 +161,8 @@
                             </button>
                         </div>
                         <div class="d-flex gap-2">
-                            <button type="button" id="btn-open-import-users" class="btn btn-sm btn-outline-success fw-semibold">
+                            <button type="button" id="btn-open-import-users" class="btn btn-sm btn-outline-success fw-semibold"
+                                    data-import-storage-key="itexam.adminImportJob">
                                 Nhập từ Excel
                             </button>
                             @if (!Model.IsSuperAdmin)
@@ -471,6 +472,8 @@
     const roleTeacher = @((int)UserRole.Teacher);
     const roleAdmin = @((int)UserRole.Admin);
     const reissueUrl = '@Url.Action("ReissueActivationCodes", "AdminManage")';
+    const activateStudentUrl = '@Url.Action("ActivateStudentWithDefaultPassword", "AdminManage")';
+    const studentActivationPassword = '@itexam_v2.Services.Admin.ActivationReissueService.StudentActivationPassword';
     const canReissue = @(Model.IsSuperAdmin ? "false" : "true");
     const roleStudent = @((int)UserRole.Student);
     const currentSchoolYear = @Html.Raw(Json.Encode((string)Model.CurrentSchoolYear));
@@ -879,6 +882,14 @@
                     }).appendTo($act);
                 }
 
+                if (canReissue && u.Role === roleStudent && u.IsActive && u.IsPendingActivation) {
+                    $('<button type="button" class="btn btn-sm btn-outline-success me-1"></button>')
+                        .text('Kích hoạt (mật khẩu ' + studentActivationPassword + ')')
+                        .on('click', function () {
+                            ActivationCodes.activateStudent(activateStudentUrl, getToken(), u, studentActivationPassword, $(this), loadUsers);
+                        }).appendTo($act);
+                }
+
                 // 3. Nút Đổi MK
                 $('<button type="button" class="btn btn-sm btn-outline-primary me-1 d-inline-flex align-items-center justify-content-center" title="Đổi mật khẩu" aria-label="Đổi mật khẩu"><span class="iconify" data-icon="mdi:key-outline" data-width="16" data-height="16"></span></button>').on('click', function () {
                     Swal.fire({
@@ -1124,12 +1135,13 @@
         credentials: 'same-origin',
         headers: { 'X-Requested-With': 'XMLHttpRequest' }
     });
-    $('#btn-open-import-users').on('click', function () {
+    var $importModalButton = $('#btn-open-import-users');
+    function openImportUsersModal(restoreOnly) {
         if (document.getElementById('importUsersModal') && window.AdminImportUsersModal) {
             window.AdminImportUsersModal.open();
             return;
         }
-        var $btn = $(this);
+        var $btn = $importModalButton;
         modalLoader.get('@Url.Action("ImportUsersModal", "AdminManage")', {
             srcScript: '@Url.Content("~/Scripts/admin-import-users.js")',
             beforeSend: function () {
@@ -1137,20 +1149,29 @@
             },
             success: function (html) {
                 $('#admin-dynamic-modal-host').html(html);
+                var modal = document.getElementById('importUsersModal');
+                if (modal) modal.dataset.restoreOnly = String(restoreOnly);
             },
             error: function () {
-                Swal.fire({ icon: 'error', text: 'Không thể tải giao diện nhập Excel. Vui lòng thử lại.' });
+                if (!restoreOnly) Swal.fire({ icon: 'error', text: 'Không thể tải giao diện nhập Excel. Vui lòng thử lại.' });
             },
             complete: function () {
                 $btn.prop('disabled', false);
             }
         });
-    });
+    }
+    $importModalButton.on('click', function () { openImportUsersModal(false); });
     window.AdminManageRefreshAfterImport = function () {
         loadUsers();
         loadTeachersForAssign();
         loadClasses();
     };
+    try {
+        if ($importModalButton.length && sessionStorage.getItem($importModalButton.data('import-storage-key'))) {
+            openImportUsersModal(true);
+        }
+    } catch (err) {
+    }
 
     // =====================================================================
     // TAB 5: KẾT THÚC NĂM HỌC & CHUYỂN LỚP

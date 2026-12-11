@@ -130,6 +130,7 @@ function makeElement(id, initial) {
 
     const snippet = teacherSource.slice(start, end)
         .replace(/'@Url\.Action\([^']+\)'/g, "'/TeacherDashboard/Action'")
+        .replace(/'@itexam_v2\.Services\.Admin\.ActivationReissueService\.StudentActivationPassword'/g, "'123456@'")
         .replace(/'@itexam_v2\.Services\.Admin\.AdminUserImport\.DefaultPassword'/g, "'123456'");
 
     const elements = {
@@ -183,6 +184,9 @@ function makeElement(id, initial) {
     assert.equal(elements['#btn-reload-student-accounts'].reloadTextEl.textContent, 'Làm mới');
     assert.equal(elements['#account-filter-search'].disabled, false);
     assert.equal(elements['#btn-reissue-class-codes'].disabled, false);
+    const roster = elements['#student-account-roster'];
+    assert.match(roster.htmlContent, /btn-activate-student" data-student-id="1">Kích hoạt \(mật khẩu 123456@\)/);
+    assert.doesNotMatch(roster.htmlContent, /btn-activate-student" data-student-id="2"/);
 
     // Clicking Refresh preserves the search filter and re-filters refreshed data.
     elements['#account-filter-search'].val('binh');
@@ -211,6 +215,7 @@ function makeElement(id, initial) {
     assert.equal(elements['#btn-reload-student-accounts'].disabled, false);
     assert.equal(elements['#btn-reload-student-accounts'].reloadTextEl.textContent, 'Làm mới');
     assert.equal(elements['#btn-reissue-class-codes'].disabled, true, 'All accounts activated -> reissue disabled');
+    assert.doesNotMatch(roster.htmlContent, /btn-activate-student/);
     assert.equal(elements['#student-account-roster'].rows[0].hidden, true, 'Preserved search hides non-matching row');
     assert.equal(elements['#student-account-roster'].rows[1].hidden, false, 'Preserved search keeps matching row');
 
@@ -270,7 +275,20 @@ function makeElement(id, initial) {
         roleStudent: 2,
         canReissue: true,
         reissueUrl: '/reissue',
-        ActivationCodes: { esc: s => String(s), reissue: () => {} },
+        activateStudentUrl: '/activate',
+        studentActivationPassword: '123456@',
+        ActivationCodes: {
+            esc: s => String(s),
+            reissue: () => {},
+            activateStudent(url, token, student, password, button, refresh) {
+                assert.equal(url, '/activate');
+                assert.equal(token, 'tok');
+                assert.equal(student.Id, 11);
+                assert.equal(password, '123456@');
+                assert.equal(button.text(), 'Kích hoạt (mật khẩu 123456@)');
+                refresh();
+            }
+        },
         Swal: { fire: () => ({ then: () => {} }) },
         bootstrap: { Modal: { getOrCreateInstance: () => ({ show: () => {} }) } },
         document: { getElementById: () => ({}) },
@@ -314,6 +332,9 @@ function makeElement(id, initial) {
     assert.equal(elements['#btn-refresh-users'].reloadTextEl.textContent, 'Làm mới');
     assert.equal(elements['#btn-reload-users'].disabled, false);
 
+    const renderedUsers = context.lastLoadedUsers;
+    const [teacherRow, studentRow] = elements['#tbody-users'].children;
+
     // Network failure shows error row and re-enables buttons.
     context.loadUsers();
     requests[2].deferred.reject();
@@ -322,6 +343,163 @@ function makeElement(id, initial) {
     assert.equal(elements['#btn-refresh-users'].disabled, false);
     assert.equal(elements['#btn-refresh-users'].reloadTextEl.textContent, 'Làm mới');
     assert.equal(elements['#btn-reload-users'].disabled, false);
+
+    const findActivate = row => row.children.at(-1).children.find(button => button.text() === 'Kích hoạt (mật khẩu 123456@)');
+    assert.equal(findActivate(teacherRow), undefined);
+    findActivate(studentRow).trigger('click');
+    assert.equal(requests.length, 4, 'Successful activation refreshes the admin roster');
+    requests[3].deferred.resolve({
+        IsSuccess: true,
+        Data: [{ ...renderedUsers[1], IsPendingActivation: false }]
+    });
+    assert.equal(findActivate(elements['#tbody-users'].children[0]), undefined);
 })();
 
+(function verifyImportRestoresOnlyWhileTheServerRecognizesTheJob() {
+    const source = fs.readFileSync(path.join(__dirname, '../Scripts/admin-import-users.js'), 'utf8');
+    const storageKey = 'itexam.adminImportJob';
+    const job = 'job-test';
+    const storage = new Map([[storageKey, job]]);
+    const summary = '#import-users-summary';
+    const progress = { IsSuccess: true, Data: { Processed: 2, Total: 10, Created: 1, Errors: 1 } };
+    const finished = { IsSuccess: true, Data: { Result: {
+        IsSuccess: true, Message: 'Đã tạo 9 tài khoản', Data: {
+            Rows: [], CreatedRows: 9, ErrorRows: 1, ActivationCodesXlsxBase64: 'codes'
+        }
+    } } };
+
+    function load() {
+        const handlers = {};
+        const requests = [];
+        const timers = [];
+        let confirmClose;
+        const modal = { dataset: { restoreOnly: 'true' } };
+        const elements = { [summary]: makeElement(summary) };
+        const bar = { removeAttribute() {} };
+        let visible = false;
+        const document = {
+            getElementById(id) { return id === 'importUsersModal' ? modal : bar; }
+        };
+        function jQuery(selector) {
+            if (selector === document) return {
+                on(event, target, fn) { handlers[event + target] = fn; return this; }
+            };
+            if (!elements[selector]) elements[selector] = makeElement(selector);
+            elements[selector].data = key => key === 'import-storage-key' ? storageKey : '/progress';
+            elements[selector].removeAttr = () => elements[selector];
+            return elements[selector];
+        }
+        const window = { sessionStorage: {
+            getItem: key => storage.get(key),
+            setItem: (key, id) => storage.set(key, id),
+            removeItem: key => storage.delete(key)
+        } };
+        vm.runInNewContext(source, {
+            window, document, jQuery,
+            CustomFetch: function () { this.get = (url, options) => requests.push({ url, options }); },
+            bootstrap: { Modal: { getOrCreateInstance: () => ({
+                show() { visible = true; },
+                hide() {
+                    let prevented = false;
+                    handlers['hide.bs.modal#importUsersModal']({ preventDefault() { prevented = true; } });
+                    if (prevented) return;
+                    visible = false;
+                    handlers['hidden.bs.modal#importUsersModal']();
+                }
+            }) } },
+            Swal: { fire: () => ({ then: fn => { confirmClose = fn; } }) },
+            setTimeout: fn => timers.push(fn)
+        });
+        return {
+            requests, timers, summary: elements[summary], visible: () => visible,
+            dismiss: () => {
+                let prevented = false;
+                handlers['hide.bs.modal#importUsersModal']({ preventDefault() { prevented = true; } });
+                return prevented;
+            },
+            close: () => handlers['click#importUsersModal [data-import-close]'](),
+            respond: isConfirmed => confirmClose({ isConfirmed })
+        };
+    }
+
+    const running = load();
+    assert.equal(running.visible(), false, 'Do not show the modal before the server recognizes the job');
+    assert.equal(running.requests[0].url, '/progress?id=' + job);
+    running.requests[0].options.success(progress);
+    assert.equal(running.visible(), true);
+    assert.match(running.summary.textContent, /2\/10/);
+    assert.equal(running.dismiss(), true);
+    running.close();
+    assert.equal(running.visible(), false);
+    assert.equal(storage.get(storageKey), job, 'Closing a running import keeps it recoverable');
+    running.timers[0]();
+    assert.equal(running.requests.length, 2);
+
+    const reloaded = load();
+    reloaded.requests[0].options.success(finished);
+    assert.equal(reloaded.visible(), true);
+    assert.equal(reloaded.summary.textContent, 'Đã tạo 9 tài khoản');
+    assert.equal(storage.get(storageKey), job, 'Keep a result recoverable until it is closed');
+    assert.equal(reloaded.dismiss(), true, 'Escape and the backdrop cannot dismiss a result');
+    reloaded.close();
+    reloaded.respond(false);
+    assert.equal(reloaded.visible(), true);
+    assert.equal(storage.get(storageKey), job);
+    reloaded.close();
+    reloaded.respond(true);
+    assert.equal(reloaded.visible(), false);
+    assert.equal(storage.has(storageKey), false);
+
+    storage.set(storageKey, job);
+    const expired = load();
+    expired.requests[0].options.success({ IsSuccess: false, Message: 'Expired' });
+    assert.equal(expired.visible(), false);
+    assert.equal(storage.has(storageKey), false);
+})();
+
+console.log('PASS account table refresh and import recovery: race guards, UTF-8 BOM, progress and result restore, and stale job cleanup');
 console.log('PASS account table refresh: TeacherDashboard and AdminManage refresh buttons, loading states, race guards, and UTF-8 BOM');
+
+(function testActivationConfirmation() {
+    const button = makeElement('activate');
+    const requests = [];
+    const dialogs = [];
+    let refreshCount = 0;
+    const context = {
+        window: {},
+        jQuery: {
+            post(url, params) {
+                const deferred = createDeferred();
+                requests.push({ url, params, deferred });
+                return deferred;
+            }
+        },
+        Swal: {
+            fire(options) {
+                const dialog = { options };
+                dialogs.push(dialog);
+                return { then: fn => { dialog.confirm = fn; } };
+            }
+        }
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../Scripts/activation-codes.js'), 'utf8'), context);
+    const activate = () => context.window.ActivationCodes.activateStudent('/activate', 'tok',
+        { Id: 11, Username: 'hs01' }, '123456@', button, () => { refreshCount++; });
+
+    activate();
+    assert.match(dialogs[0].options.text, /hs01.*123456@/);
+    dialogs[0].confirm({ isConfirmed: false });
+    assert.equal(requests.length, 0);
+
+    activate();
+    dialogs[1].confirm({ isConfirmed: true });
+    assert.equal(requests[0].url, '/activate');
+    assert.equal(requests[0].params.studentId, 11);
+    assert.equal(requests[0].params.__RequestVerificationToken, 'tok');
+    assert.equal(button.disabled, true);
+    requests[0].deferred.resolve({ IsSuccess: true, Message: 'Đã kích hoạt tài khoản học sinh.' });
+    assert.equal(refreshCount, 1);
+    assert.equal(button.disabled, false);
+})();
+
+console.log('PASS student activation: pending-row actions, confirmation gating, anti-forgery token, and roster refresh');
