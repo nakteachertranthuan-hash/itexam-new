@@ -535,6 +535,11 @@
     <Content Include="Scripts\requiredJS\bootstrap.min.js" />
     <Content Include="Scripts\requiredJS\jquery-3.7.1.min.map" />
     <Content Include="Scripts\requiredJS\jquery-3.7.1.slim.min.map" />
+    <Content Include="docs\email-key-deployment.md" />
+    <Content Include="docs\login-session-deployment.md" />
+    <Content Include="docs\practice-drive-inventory.py" />
+    <Content Include="docs\practice-drive-queue-deploy.md" />
+    <Content Include="docs\practice-drive-rollout.md" />
     <None Include="Scripts\requiredJS\jquery.validate-vsdoc.js" />
     <None Include="Scripts\requiredJS\jquery-3.7.1.intellisense.js" />
     <Content Include="Scripts\requiredJS\jquery-3.7.1.js" />

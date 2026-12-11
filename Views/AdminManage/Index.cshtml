@@ -52,12 +52,12 @@
                 </div>
                 <div class="d-flex align-items-center gap-2">
                     <label for="global-school-year" class="small fw-bold text-secondary mb-0">Năm học:</label>
-                    <select id="global-school-year" class="form-select form-select-sm js-searchable-select" style="width: 170px;"></select>
+                    <select id="global-school-year" class="form-select form-select-sm" style="width: 170px;"></select>
                 </div>
             </div>
         </div>
 
-        <ul class="nav nav-tabs mb-3" id="adminManageTabs" role="tablist" aria-label="Quản lý nhà trường">
+        <ul class="nav nav-tabs mb-3" style="position:sticky; top:68px;" id="adminManageTabs" role="tablist" aria-label="Quản lý nhà trường">
             <li class="nav-item">
                 <button class="nav-link active fw-semibold" data-bs-toggle="tab" data-bs-target="#tab-classes" type="button" id="admin-tab-classes" role="tab" aria-controls="tab-classes" aria-selected="true" tabindex="0">
                     Lớp học
@@ -143,14 +143,14 @@
                     <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                         <div class="d-flex flex-wrap gap-2">
                             <select id="filter-user-role" class="form-select form-select-sm" style="width: 140px;">
-                                <option value="">-- Tất cả Vai trò --</option>
+                                <option value="">All</option>
                                 <option value="@((int)UserRole.Teacher)">Giáo viên</option>
                                 <option value="@((int)UserRole.Student)">Học sinh</option>
                             </select>
                             <select id="filter-user-class" class="form-select form-select-sm js-searchable-select" style="width: 160px;">
-                                <option value="">-- Tất cả Lớp --</option>
+                                <option value="">All</option>
                             </select>
-                            <input type="text" id="filter-user-keyword" class="form-control form-control-sm" style="width: 200px;" autocomplete="off" placeholder="Tìm tên / username..." />
+                            <input type="text" id="filter-user-keyword" class="form-control form-control-sm" style="width: 200px;" readonly onfocus="this.removeAttribute('readonly');" placeholder="Tìm tên / username..." />
                             <button type="button" id="btn-reload-users" class="btn btn-sm btn-outline-primary">Lọc</button>
                             <button type="button"
                                     id="btn-refresh-users"
@@ -181,6 +181,7 @@
                             <table class="table table-hover align-middle mb-0">
                                 <thead class="table-light">
                                     <tr>
+                                        <th>#</th>
                                         <th>Tài khoản</th>
                                         <th>Họ và tên</th>
                                         <th class="text-center">Vai trò</th>
@@ -583,7 +584,7 @@
                 $tr.append($('<td class="fw-bold"></td>').text(c.ClassName));
                 $tr.append($('<td class="text-center"></td>').text('Khối ' + c.Grade));
                 $tr.append($('<td class="text-center"></td>').text(c.SchoolYear || '-'));
-                $tr.append($('<td class="text-center fw-semibold"></td>').text(c.StudentCount + ' / ' + c.MaxStudents));
+                $tr.append($(`<td class="text-center fw-semibold ${c.StudentCount!=c.MaxStudents?"text-danger":"text-primary"}"></td>`).text(c.StudentCount + ' / ' + c.MaxStudents));
                 $tr.append($('<td class="small"></td>').text((c.AssignedTeachers && c.AssignedTeachers.length) ? c.AssignedTeachers.join(', ') : 'Chưa phân công'));
                 $tr.append($('<td class="text-center"></td>').html(c.IsActive ? '<span class="badge bg-success">Hoạt động</span>' : '<span class="badge bg-secondary">Đã khóa</span>'));
 
@@ -624,10 +625,10 @@
     }
 
     function syncClassDropdowns() {
-        const $filterCls = $('#filter-user-class').empty().append('<option value="">-- Tất cả Lớp --</option>');
+        const $filterCls = $('#filter-user-class').empty().append('<option value="">All</option>');
         const $modalCls = $('#usr-class-id').empty().append('<option value="">-- Chọn lớp --</option>');
         cachedClasses.filter(function (c) { return c.IsActive; }).forEach(function (c) {
-            const label = 'Lớp ' + c.ClassName + ' (Khối ' + c.Grade + ')';
+            const label = 'Lớp ' + c.ClassName;// + ' (Khối ' + c.Grade + ')';
             $filterCls.append($('<option></option>').val(c.Id).text(label));
             $modalCls.append($('<option></option>').val(c.Id).text(label));
         });
@@ -783,8 +784,17 @@
     });
 
     let userRequestVersion = 0;
+    let highlightDuplicateStudents = false;
 
-    function loadUsers() {
+    function normalizeStudentName(name) {
+        return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    }
+
+    function loadUsers(e) {
+        if (e && e.currentTarget) {
+            if (e.currentTarget.id === 'btn-reload-users') highlightDuplicateStudents = true;
+            else if (e.currentTarget.id === 'btn-refresh-users') highlightDuplicateStudents = false;
+        }
         const version = ++userRequestVersion;
         const $refreshBtn = $('#btn-refresh-users');
         const $filterBtn = $('#btn-reload-users');
@@ -810,10 +820,25 @@
                 $tb.append('<tr><td colspan="6" class="text-center text-muted py-4">Không tìm thấy tài khoản nào.</td></tr>');
                 return;
             }
+            const studentNameCounts = Object.create(null);
+            if (highlightDuplicateStudents) {
+                res.Data.forEach(function (item) {
+                    if (item.Role !== roleStudent) return;
+                    const key = normalizeStudentName(item.FullName);
+                    if (key) studentNameCounts[key] = (studentNameCounts[key] || 0) + 1;
+                });
+            }
             res.Data.forEach(function (u) {
+                const isDuplicateStudent = highlightDuplicateStudents &&
+                    u.Role === roleStudent &&
+                    studentNameCounts[normalizeStudentName(u.FullName)] > 1;
                 const $tr = $('<tr></tr>');
+                if (isDuplicateStudent) $tr.addClass('table-danger');
+                $tr.append($('<td class="text-center"></td>').text('#'+u.Id));
                 $tr.append($('<td class="fw-semibold"></td>').text(u.Username));
-                $tr.append($('<td></td>').text(u.FullName));
+                const $nameTd = $('<td></td>').text(u.FullName);
+                if (isDuplicateStudent) $nameTd.addClass('text-danger fw-semibold').attr('title', 'Học sinh trùng họ tên');
+                $tr.append($nameTd);
                 $tr.append($('<td class="text-center"></td>').html(u.Role === roleAdmin ? '<span class="badge bg-warning text-dark">Quản trị</span>' : u.Role === roleTeacher ? '<span class="badge bg-info text-dark">Giáo viên</span>' : '<span class="badge bg-light text-dark border">Học sinh</span>'));
                 $tr.append($('<td class="small"></td>').text(u.Role === roleAdmin ? '-' : u.Role === roleTeacher ? (u.SubjectName || 'Tin học') : (u.ClassName ? 'Lớp ' + u.ClassName : '-')));
                 $tr.append($('<td class="text-center"></td>').html((u.IsActive ? '<span class="badge bg-success">Hoạt động</span>' : '<span class="badge bg-danger">Đã khóa</span>') + (u.IsPendingActivation ? ' <span class="badge bg-secondary">Chờ kích hoạt</span>' : '')));
