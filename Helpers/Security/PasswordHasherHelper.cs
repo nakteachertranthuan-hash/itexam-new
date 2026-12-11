@@ -17,16 +17,21 @@ namespace itexam_v2.Helpers.Security
         /// </summary>
         public static string HashPassword(string password)
         {
+            return HashSecret(password, Iterations);
+        }
+
+        internal static string HashSecret(string password, int iterations)
+        {
             if (string.IsNullOrWhiteSpace(password))
             {
                 throw new ArgumentNullException(nameof(password), "Mật khẩu không được để trống.");
             }
 
-            using (var algorithm = new Rfc2898DeriveBytes(password, SaltSize, Iterations, HashAlgorithmName.SHA256))
+            using (var algorithm = new Rfc2898DeriveBytes(password, SaltSize, iterations, HashAlgorithmName.SHA256))
             {
                 string key = Convert.ToBase64String(algorithm.GetBytes(KeySize));
                 string salt = Convert.ToBase64String(algorithm.Salt);
-                return $"{Iterations}.{salt}.{key}";
+                return $"{iterations}.{salt}.{key}";
             }
         }
 

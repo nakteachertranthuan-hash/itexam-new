@@ -14,6 +14,7 @@ namespace itexam_v2.Helpers.Security
     {
         private const string Alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
         private const int CodeLength = 10;
+        private const int CodeHashIterations = 1000;
 
         public const string NotActivatedMessage =
             "Tài khoản chưa được kích hoạt. Vui lòng dùng mã kích hoạt do giáo viên phát tại trang Kích hoạt tài khoản.";
@@ -60,7 +61,7 @@ namespace itexam_v2.Helpers.Security
 
         public static string HashCode(string code)
         {
-            return PasswordHasherHelper.HashPassword(Normalize(code));
+            return PasswordHasherHelper.HashSecret(Normalize(code), CodeHashIterations);
         }
 
         /// <summary>
