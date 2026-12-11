@@ -1,0 +1,145 @@
+using System;
+using System.IO;
+using System.Runtime.Caching;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Hosting;
+using itexam_v2.Common.Models;
+using itexam_v2.Data;
+
+namespace itexam_v2.Services.Admin
+{
+    internal static class AdminUserImportJobs
+    {
+        private static readonly object Gate = new object();
+        private static readonly MemoryCache Jobs = MemoryCache.Default;
+
+        private static string Key(int userId) => "AdminUserImport:" + userId;
+
+        internal static model_Result<Guid> Start(byte[] file, string fileName, int? schoolId, string schoolYear,
+            UserSessionModel owner, string sessionId)
+        {
+            var scope = new UserSessionModel { UserId = owner.UserId, Role = owner.Role, SchoolId = owner.SchoolId };
+            var job = new AdminUserImportJob(scope, sessionId);
+            string key = Key(scope.UserId);
+            lock (Gate)
+            {
+                if (Jobs.Get(key) is AdminUserImportJob current)
+                {
+                    if (current.Result == null)
+                    {
+                        return current.IsOwnedBy(owner, sessionId)
+                            ? model_Result<Guid>.Success(current.Id, "Đang có lượt nhập được xử lý.")
+                            : model_Result<Guid>.Fail("Tài khoản này đang có một lượt nhập chưa hoàn tất.");
+                    }
+                }
+                Jobs.Set(key, job, ObjectCache.InfiniteAbsoluteExpiration);
+
+                try
+                {
+                    HostingEnvironment.QueueBackgroundWorkItem(stopping =>
+                        RunAsync(job, key, file, fileName, schoolId, schoolYear, scope, stopping));
+                }
+                catch (Exception ex)
+                {
+                    Jobs.Remove(key);
+                    return model_Result<Guid>.Fail(AdminUserImportService.DescribeFailure(ex, "bắt đầu nhập tài khoản"));
+                }
+            }
+            return model_Result<Guid>.Success(job.Id, "Đang chờ xử lý tệp.");
+        }
+
+        private static async Task RunAsync(AdminUserImportJob job, string key, byte[] file, string fileName,
+            int? schoolId, string schoolYear, UserSessionModel owner, CancellationToken stopping)
+        {
+            model_Result<AdminImportResultViewModel> result;
+            try
+            {
+                stopping.ThrowIfCancellationRequested();
+                using (var db = new ItExamDbContext())
+                using (var stream = new MemoryStream(file, writable: false))
+                {
+                    result = await new AdminUserImportService(db).ExecuteAsync(stream, fileName, schoolId, schoolYear,
+                        owner, job.Report, stopping);
+                }
+            }
+            catch (Exception ex)
+            {
+                result = model_Result<AdminImportResultViewModel>.Fail(
+                    AdminUserImportService.DescribeFailure(ex, "kiểm tra tệp và dữ liệu để nhập"));
+            }
+
+            lock (Gate)
+            {
+                job.Complete(result);
+                if (ReferenceEquals(Jobs.Get(key), job))
+                    Jobs.Set(key, job, DateTimeOffset.UtcNow.AddMinutes(30));
+            }
+        }
+
+        internal static AdminUserImportProgress Find(Guid id, UserSessionModel owner, string sessionId)
+        {
+            if (owner != null && Jobs.Get(Key(owner.UserId)) is AdminUserImportJob job &&
+                job.Id == id && job.IsOwnedBy(owner, sessionId))
+                return job.Progress;
+            return null;
+        }
+    }
+
+    internal sealed class AdminUserImportJob
+    {
+        private readonly int _userId;
+        private readonly int? _schoolId;
+        private readonly string _sessionId;
+        private AdminUserImportProgress _progress = new AdminUserImportProgress();
+
+        internal AdminUserImportJob(UserSessionModel owner, string sessionId)
+        {
+            _userId = owner.UserId;
+            _schoolId = owner.SchoolId;
+            _sessionId = sessionId;
+        }
+
+        internal Guid Id { get; } = Guid.NewGuid();
+        internal AdminUserImportProgress Progress => Volatile.Read(ref _progress);
+        internal model_Result<AdminImportResultViewModel> Result => Progress.Result;
+
+        internal bool IsOwnedBy(UserSessionModel user, string sessionId)
+        {
+            return user != null && user.IsAdmin && user.UserId == _userId && user.SchoolId == _schoolId &&
+                string.Equals(_sessionId, sessionId, StringComparison.Ordinal);
+        }
+
+        internal void Report(int processed, int total, int created, int errors)
+        {
+            Volatile.Write(ref _progress, new AdminUserImportProgress(processed, total, created, errors));
+        }
+
+        internal void Complete(model_Result<AdminImportResultViewModel> result)
+        {
+            var current = Progress;
+            var data = result.Data;
+            Volatile.Write(ref _progress, new AdminUserImportProgress(data?.Rows.Count ?? current.Processed,
+                data?.TotalRows ?? current.Total, data?.CreatedRows ?? current.Created, data?.ErrorRows ?? current.Errors, result));
+        }
+    }
+
+    internal sealed class AdminUserImportProgress
+    {
+        internal AdminUserImportProgress(int processed = 0, int total = 0, int created = 0, int errors = 0,
+            model_Result<AdminImportResultViewModel> result = null)
+        {
+            Processed = processed;
+            Total = total;
+            Created = created;
+            Errors = errors;
+            Result = result;
+        }
+
+        public int Processed { get; }
+        public int Total { get; }
+        public int Created { get; }
+        public int Errors { get; }
+        public model_Result<AdminImportResultViewModel> Result { get; }
+    }
+}

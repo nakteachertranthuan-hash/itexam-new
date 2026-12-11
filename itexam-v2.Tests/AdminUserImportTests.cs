@@ -1,15 +1,24 @@
 using System;
+using System.Data.Entity;
+using System.Data.Entity.Infrastructure;
+using System.Data.Entity.Migrations;
+using System.Data.SqlClient;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Mvc;
 using ClosedXML.Excel;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Controllers;
+using itexam_v2.Data;
 using itexam_v2.Filters;
+using itexam_v2.Helpers.Security;
+using itexam_v2.Migrations;
 using itexam_v2.Services.Admin;
 using NUnit.Framework;
 
@@ -287,6 +296,97 @@ namespace itexam_v2.Tests
             Assert.That(method.GetCustomAttributes(typeof(HttpPostAttribute), true), Is.Not.Empty);
             Assert.That(method.GetCustomAttributes(typeof(ValidateAntiForgeryTokenAttribute), true), Is.Not.Empty);
             Assert.That(Roles(typeof(AdminManageController)), Is.EqualTo(new[] { UserRole.Admin }));
+        }
+
+        [Test]
+        public void MaximumSizeImportBatchesPreserveEveryRowInOrder()
+        {
+            var rows = Enumerable.Range(1, AdminUserImport.MaxRows).ToArray();
+            var batches = AdminUserImportService.Batches(rows).ToArray();
+            Assert.That(batches.Length, Is.EqualTo(20));
+            Assert.That(batches.SelectMany(b => b), Is.EqualTo(rows));
+        }
+
+        [Test]
+        public void ImportProgressKeepsPartialResultsWithinTheOwnersSessionAndSchool()
+        {
+            var owner = new UserSessionModel { UserId = 1, Role = UserRole.Admin, SchoolId = 10 };
+            var job = new AdminUserImportJob(owner, "session-1");
+            Assert.That(typeof(AdminManageController).GetMethod("ImportUsersProgress").IsDefined(typeof(HttpGetAttribute), true), Is.True);
+            Assert.That(Roles(typeof(AdminManageController)), Is.EqualTo(new[] { UserRole.Admin }));
+            Assert.That(job.IsOwnedBy(owner, "session-1"), Is.True);
+            Assert.That(job.IsOwnedBy(owner, "session-2"), Is.False);
+            Assert.That(job.IsOwnedBy(new UserSessionModel { UserId = 2, Role = UserRole.Admin, SchoolId = 10 }, "session-1"), Is.False);
+            owner.SchoolId = 11;
+            Assert.That(job.IsOwnedBy(owner, "session-1"), Is.False);
+
+            job.Report(1, 3, 1, 0);
+            var snapshot = job.Progress;
+            var data = new AdminImportResultViewModel { TotalRows = 3, CreatedRows = 1, ErrorRows = 1 };
+            data.Rows.Add(new AdminImportRowResult { Status = "created", ActivationCode = "example-code" });
+            data.Rows.Add(new AdminImportRowResult { Status = "error" });
+            job.Complete(model_Result<AdminImportResultViewModel>.Fail("Interrupted", data));
+
+            Assert.That(snapshot.Processed, Is.EqualTo(1));
+            Assert.That(snapshot.Result, Is.Null);
+            Assert.That(job.Progress.Processed, Is.EqualTo(2));
+            Assert.That(job.Progress.Total, Is.EqualTo(3));
+            Assert.That(job.Progress.Created, Is.EqualTo(1));
+            Assert.That(job.Progress.Errors, Is.EqualTo(1));
+            Assert.That(job.Result.IsSuccess, Is.False);
+            Assert.That(job.Result.Data.Rows[0].ActivationCode, Is.EqualTo("example-code"));
+        }
+
+        [Test]
+        public async Task ImportAtRowLimitReportsProgressAndPreservesPerRowErrors()
+        {
+            var configured = Environment.GetEnvironmentVariable("ITEXAM_USER_IMPORT_TEST_SQL");
+            if (string.IsNullOrWhiteSpace(configured))
+                Assert.Ignore("Set ITEXAM_USER_IMPORT_TEST_SQL for a fresh local SQL Server database.");
+            var sql = new SqlConnectionStringBuilder(configured);
+            Assert.That(sql.DataSource, Does.Match(@"^127\.0\.0\.1,[0-9]+$"));
+            Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_UserImport_"));
+            Assert.That(sql.AttachDBFilename, Is.Empty);
+            Assert.That(sql.FailoverPartner, Is.Empty);
+
+            new DbMigrator(new Configuration
+            {
+                TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
+            }).Update();
+
+            using (var db = new ItExamDbContext())
+            {
+                db.Database.Connection.ConnectionString = sql.ConnectionString;
+                var school = await db.Schools.SingleAsync();
+                var target = await db.Classes.FirstAsync(c => c.SchoolId == school.Id && c.IsActive);
+                string prefix = "bulk." + Guid.NewGuid().ToString("N") + ".";
+                var owner = new UserSessionModel { Role = UserRole.Admin, SchoolId = school.Id };
+                var job = new AdminUserImportJob(owner, "test");
+                var rows = Enumerable.Range(1, AdminUserImport.MaxRows).Select(i =>
+                    new[] { i.ToString(), "HS", prefix + i, "Student " + i, i == 2 ? "" : target.ClassName, "" }).ToArray();
+                int previous = -1;
+                using (var file = Workbook(rows))
+                {
+                    var result = await new AdminUserImportService(db).ExecuteAsync(file, "bulk.xlsx", school.Id, target.SchoolYear,
+                        owner, (processed, total, created, errors) =>
+                        {
+                            Assert.That(processed, Is.GreaterThan(previous));
+                            Assert.That(total, Is.EqualTo(AdminUserImport.MaxRows));
+                            Assert.That(processed, Is.EqualTo(created + errors));
+                            previous = processed;
+                            job.Report(processed, total, created, errors);
+                        }, CancellationToken.None);
+                    Assert.That(result.IsSuccess, Is.True, result.Message);
+                    Assert.That(result.Data.CreatedRows, Is.EqualTo(AdminUserImport.MaxRows - 1));
+                    Assert.That(result.Data.Rows[1].Message, Does.Contain("phải có lớp"));
+                    Assert.That(result.Data.ActivationCodesXlsxBase64, Is.Not.Empty);
+                    Assert.That(job.Progress.Processed, Is.EqualTo(AdminUserImport.MaxRows));
+                    var user = await db.Users.SingleAsync(u => u.Username == prefix + "1");
+                    Assert.That(AccountActivation.RequiresActivation(user), Is.True);
+                    Assert.That(PasswordHasherHelper.VerifyPassword(result.Data.Rows[0].ActivationCode, user.ActivationCodeHash), Is.True);
+                    Assert.That(await db.Users.CountAsync(u => u.Username.StartsWith(prefix)), Is.EqualTo(result.Data.CreatedRows));
+                }
+            }
         }
 
         [TestCase(typeof(PracticeController))]

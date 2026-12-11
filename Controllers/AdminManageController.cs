@@ -1,4 +1,6 @@
-﻿using System.Linq;
+﻿using System;
+using System.IO;
+using System.Linq;
 using System.Web;
 using System.Threading.Tasks;
 using System.Web.Mvc;
@@ -217,16 +219,54 @@ namespace itexam_v2.Controllers
         [ValidateAntiForgeryToken]
         public async Task<JsonResult> PreviewImportUsers(HttpPostedFileBase file, int? schoolId, string schoolYear)
         {
-            var result = Json(await _importService.PreviewAsync(file?.InputStream, file?.FileName, schoolId, schoolYear, _sessionHelper.GetCurrentSession()));
-            result.MaxJsonLength = int.MaxValue;
-            return result;
+            try
+            {
+                var result = Json(await _importService.PreviewAsync(file?.InputStream, file?.FileName, schoolId, schoolYear, _sessionHelper.GetCurrentSession()));
+                result.MaxJsonLength = int.MaxValue;
+                return result;
+            }
+            catch (Exception ex)
+            {
+                return Json(model_Result<AdminImportResultViewModel>.Fail(
+                    AdminUserImportService.DescribeFailure(ex, "kiểm tra tệp Excel")));
+            }
         }
 
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<JsonResult> ExecuteImportUsers(HttpPostedFileBase file, int? schoolId, string schoolYear)
         {
-            var result = Json(await _importService.ExecuteAsync(file?.InputStream, file?.FileName, schoolId, schoolYear, _sessionHelper.GetCurrentSession()));
+            if (file == null || file.ContentLength == 0)
+                return Json(model_Result<Guid>.Fail("Vui lòng chọn tệp Excel (.xlsx)."));
+            if (!string.Equals(Path.GetExtension(file.FileName), ".xlsx", StringComparison.OrdinalIgnoreCase))
+                return Json(model_Result<Guid>.Fail("Chỉ nhận tệp Excel .xlsx."));
+            if (file.ContentLength > AdminUserImport.MaxFileBytes)
+                return Json(model_Result<Guid>.Fail("Tệp vượt quá " + (AdminUserImport.MaxFileBytes / 1024 / 1024) + " MB."));
+
+            try
+            {
+                using (var copy = new MemoryStream(file.ContentLength))
+                {
+                    await file.InputStream.CopyToAsync(copy);
+                    return Json(AdminUserImportJobs.Start(copy.ToArray(), file.FileName, schoolId, schoolYear,
+                        _sessionHelper.GetCurrentSession(), Session.SessionID));
+                }
+            }
+            catch (Exception ex)
+            {
+                return Json(model_Result<Guid>.Fail(AdminUserImportService.DescribeFailure(ex, "nhận tệp Excel")));
+            }
+        }
+
+        [HttpGet]
+        public JsonResult ImportUsersProgress(Guid id)
+        {
+            Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            Response.Cache.SetNoStore();
+            var progress = AdminUserImportJobs.Find(id, _sessionHelper.GetCurrentSession(), Session.SessionID);
+            var result = Json(progress == null
+                ? model_Result<AdminUserImportProgress>.Fail("Không còn tìm thấy lượt nhập. Máy chủ có thể đã khởi động lại hoặc kết quả đã hết hạn. Hãy kiểm tra danh sách tài khoản trước khi thử lại.")
+                : model_Result<AdminUserImportProgress>.Success(progress), JsonRequestBehavior.AllowGet);
             result.MaxJsonLength = int.MaxValue;
             return result;
         }

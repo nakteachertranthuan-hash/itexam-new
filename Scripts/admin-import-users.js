@@ -8,6 +8,9 @@
     var lastCodesWorkbook = null;
     var previewedFile = null;
     var previewedDestination = null;
+    var importing = false;
+    var importId = null;
+    var previewTotal = 0;
 
     function modalEl() { return document.getElementById('importUsersModal'); }
     function getToken() {
@@ -61,14 +64,26 @@
         Swal.fire({ icon: 'error', text: message || 'Có lỗi xảy ra. Vui lòng thử lại.' });
     }
 
+    function requestError(err, status) {
+        if (err && err.data && err.data.Message) return err.data.Message;
+        if (status === 401 || status === 403) return 'Phiên đăng nhập đã hết hạn hoặc bạn không có quyền nhập tài khoản.';
+        if (status === 413) return 'Tệp vượt quá dung lượng tải lên cho phép.';
+        if (status === 504 || status === 524) return 'Máy chủ phản hồi quá thời gian chờ (HTTP ' + status + ').';
+        if (status === 'NETWORK_ERROR') return 'Mất kết nối với máy chủ.';
+        return 'Không nhận được phản hồi hợp lệ từ máy chủ (HTTP ' + status + ').';
+    }
+
     function destinationKey() { return getSchoolId() + '|' + getSchoolYear(); }
 
     function resetState() {
+        if (importing) return;
         lastCodesWorkbook = null;
         previewedFile = null;
         previewedDestination = null;
+        previewTotal = 0;
         $('#btn-import-execute').prop('disabled', true);
         $('#import-users-codes-box').addClass('d-none');
+        $('#import-users-progress').addClass('d-none');
     }
 
     function preview() {
@@ -86,15 +101,82 @@
                 if (res.Data.ValidRows > 0) {
                     previewedFile = file;
                     previewedDestination = destinationKey();
+                    previewTotal = res.Data.TotalRows;
                     $('#btn-import-execute').prop('disabled', false);
                 }
             },
-            error: function () { setSummary(''); fail('Không thể kiểm tra tệp. Vui lòng tải lại trang và thử lại.'); },
+            error: function (err, status) { setSummary(''); fail(requestError(err, status)); },
             complete: function () { $btn.prop('disabled', false); }
         });
     }
 
+    function finishImport(result) {
+        importing = false;
+        importId = null;
+        previewedFile = null;
+        previewedDestination = null;
+        $('#btn-import-preview, #import-users-file').prop('disabled', false);
+        $('#btn-import-retry-progress').addClass('d-none');
+        $('#import-users-progress').addClass('d-none');
+        if (result.Data) {
+            renderRows(result.Data.Rows);
+            lastCodesWorkbook = result.Data.ActivationCodesXlsxBase64 || null;
+            $('#import-users-codes-box').toggleClass('d-none', !result.Data.CreatedRows);
+            $('#btn-import-download-codes').toggleClass('d-none', !lastCodesWorkbook);
+            if (result.Data.CreatedRows && typeof window.AdminManageRefreshAfterImport === 'function') {
+                window.AdminManageRefreshAfterImport();
+            }
+        } else {
+            renderRows([]);
+        }
+        setSummary(result.Message, !result.IsSuccess || result.Data.ErrorRows ? 'text-danger fw-semibold' : 'text-success fw-semibold');
+    }
+
+    function pollImport(failures) {
+        var url = $('#btn-import-execute').data('progress-url');
+        api.get(url + '?id=' + encodeURIComponent(importId), {
+            success: function (res, status, response) {
+                if (!res || typeof res.IsSuccess !== 'boolean') {
+                    reconnect('Không nhận được tiến độ từ máy chủ. (HTTP ' + response.status + ')');
+                    return;
+                }
+                if (!res.IsSuccess) { finishImport(res); return; }
+                var progress = res.Data;
+                if (progress.Result) { finishImport(progress.Result); return; }
+                var total = progress.Total || previewTotal;
+                var bar = document.getElementById('import-users-progress-bar');
+                bar.max = total || 1;
+                if (progress.Total) bar.value = progress.Processed;
+                else bar.removeAttribute('value');
+                var phase = !progress.Total ? 'Đang kiểm tra lại tệp. ' :
+                    (progress.Processed === total ? 'Đang chuẩn bị kết quả. ' : '');
+                setSummary(phase + 'Đã xử lý ' + progress.Processed + '/' + total + ' dòng · Đã tạo ' +
+                    progress.Created + ' · Lỗi ' + progress.Errors, 'text-muted');
+                setTimeout(function () { pollImport(0); }, 1500);
+            },
+            error: function (err, status) {
+                if (status === 401 || status === 403) {
+                    finishImport({ IsSuccess: false, Message: requestError(err, status) +
+                        ' Hãy kiểm tra danh sách tài khoản trước khi thử lại.' });
+                    return;
+                }
+                reconnect(requestError(err, status));
+            }
+        });
+
+        function reconnect(message) {
+            if (failures < 4) {
+                setSummary(message + ' Đang kết nối lại để xem tiến độ...', 'text-warning');
+                setTimeout(function () { pollImport(failures + 1); }, 3000);
+            } else {
+                setSummary(message + ' Lượt nhập có thể vẫn đang chạy.', 'text-warning');
+                $('#btn-import-retry-progress').removeClass('d-none');
+            }
+        }
+    }
+
     function execute() {
+        if (importing) return;
         if (!getSchoolYear()) { fail('Vui lòng chọn năm học trước khi nhập tài khoản.'); resetState(); return; }
         var file = selectedFile();
         if (!file || file !== previewedFile) { fail('Tệp đã thay đổi, vui lòng bấm "Đọc file & Kiểm tra" lại.'); resetState(); return; }
@@ -107,19 +189,33 @@
             confirmButtonText: 'Lưu',
             cancelButtonText: 'Hủy'
         }).then(function (choice) {
-            if (!choice.isConfirmed) return;
+            if (!choice.isConfirmed || importing) return;
+            if (file !== selectedFile() || file !== previewedFile || previewedDestination !== destinationKey()) {
+                resetState();
+                fail('Tệp hoặc nơi nhập đã thay đổi. Vui lòng kiểm tra lại tệp.');
+                return;
+            }
             api.post($btn.data('url'), buildForm(file), {
-                beforeSend: function () { $btn.prop('disabled', true); setSummary('Đang lưu...', 'text-muted'); },
-                success: function (res) {
-                    if (!res || !res.IsSuccess) { setSummary(''); fail(res && res.Message); $btn.prop('disabled', false); return; }
-                    renderRows(res.Data.Rows);
-                    setSummary(res.Message, res.Data.ErrorRows ? 'text-danger fw-semibold' : 'text-success fw-semibold');
-                    previewedFile = null;
-                    lastCodesWorkbook = res.Data.ActivationCodesXlsxBase64 || null;
-                    $('#import-users-codes-box').toggleClass('d-none', !lastCodesWorkbook);
-                    if (typeof window.AdminManageRefreshAfterImport === 'function') window.AdminManageRefreshAfterImport();
+                beforeSend: function () {
+                    importing = true;
+                    $btn.prop('disabled', true);
+                    $('#btn-import-preview, #import-users-file').prop('disabled', true);
+                    $('#import-users-progress-bar').removeAttr('value');
+                    $('#import-users-progress').removeClass('d-none');
+                    setSummary('Đang gửi tệp · Đã xử lý 0/' + previewTotal + ' dòng · Đã tạo 0 · Lỗi 0', 'text-muted');
                 },
-                error: function () { setSummary(''); fail('Không thể lưu danh sách. Vui lòng tải lại trang và kiểm tra bảng Tài khoản.'); $btn.prop('disabled', false); }
+                success: function (res) {
+                    if (!res || !res.IsSuccess) {
+                        finishImport({ IsSuccess: false, Message: (res && res.Message) || 'Không nhận được phản hồi khi bắt đầu nhập.' });
+                        return;
+                    }
+                    importId = res.Data;
+                    pollImport(0);
+                },
+                error: function (err, status) {
+                    finishImport({ IsSuccess: false, Message: requestError(err, status) +
+                        ' Hãy kiểm tra danh sách tài khoản trước khi thử lại.' });
+                }
             });
         });
     }
@@ -149,6 +245,10 @@
     $(document)
         .on('click', '#btn-import-preview', preview)
         .on('click', '#btn-import-execute', execute)
+        .on('click', '#btn-import-retry-progress', function () {
+            $(this).addClass('d-none');
+            pollImport(0);
+        })
         .on('click', '#btn-import-download-codes', downloadCodes)
         .on('click', '#btn-import-download-template', downloadTemplate)
         .on('change', '#global-school-selector, #global-school-year', resetState)

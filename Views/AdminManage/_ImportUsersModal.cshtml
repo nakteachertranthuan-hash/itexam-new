@@ -22,10 +22,15 @@
                         <button type="button" id="btn-import-preview" class="btn btn-sm btn-primary"
                                 data-url="@Url.Action("PreviewImportUsers", "AdminManage")">Đọc file &amp; Kiểm tra</button>
                         <button type="button" id="btn-import-execute" class="btn btn-sm btn-success" disabled
-                                data-url="@Url.Action("ExecuteImportUsers", "AdminManage")">Tiến hành lưu danh sách</button>
+                                data-url="@Url.Action("ExecuteImportUsers", "AdminManage")"
+                                data-progress-url="@Url.Action("ImportUsersProgress", "AdminManage")">Tiến hành lưu danh sách</button>
                     </div>
                 </div>
-                <div id="import-users-summary" class="small mb-2"></div>
+                <div id="import-users-progress" class="mb-2 d-none">
+                    <progress id="import-users-progress-bar" class="w-100" aria-label="Tiến độ nhập tài khoản"></progress>
+                </div>
+                <div id="import-users-summary" class="small mb-2" role="status"></div>
+                <button type="button" id="btn-import-retry-progress" class="btn btn-sm btn-outline-secondary mb-2 d-none">Kết nối lại để xem tiến độ</button>
                 <div id="import-users-codes-box" class="alert alert-warning py-2 small d-none">
                     Mã kích hoạt chỉ hiển thị một lần. Hãy tải danh sách và phát riêng cho từng người.
                     <button type="button" id="btn-import-download-codes" class="btn btn-sm btn-warning ms-2">Tải danh sách mã kích hoạt (.xlsx)</button>
