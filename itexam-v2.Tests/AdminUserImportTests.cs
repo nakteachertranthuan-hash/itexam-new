@@ -19,6 +19,7 @@ using itexam_v2.Data;
 using itexam_v2.Filters;
 using itexam_v2.Helpers.Security;
 using itexam_v2.Migrations;
+using itexam_v2.Models.Entities;
 using itexam_v2.Services.Admin;
 using NUnit.Framework;
 
@@ -404,9 +405,20 @@ namespace itexam_v2.Tests
                 int previous = -1;
                 using (var file = Workbook(rows))
                 {
+                    var racedUsername = prefix + "3";
                     var result = await new AdminUserImportService(db).ExecuteAsync(file, "bulk.xlsx", school.Id, target.SchoolYear,
                         owner, (processed, total, created, errors) =>
                         {
+                            if (processed == 0)
+                            {
+                                using (var concurrent = new ItExamDbContext())
+                                {
+                                    concurrent.Database.Connection.ConnectionString = sql.ConnectionString;
+                                    concurrent.Users.Add(new AppUser { Username = racedUsername, FullName = "Concurrent student",
+                                        Email = racedUsername + "@example.test", Role = UserRole.Student, SchoolId = school.Id, ClassId = target.Id });
+                                    concurrent.SaveChanges();
+                                }
+                            }
                             Assert.That(processed, Is.GreaterThan(previous));
                             Assert.That(total, Is.EqualTo(AdminUserImport.MaxRows));
                             Assert.That(processed, Is.EqualTo(created + errors));
@@ -414,14 +426,26 @@ namespace itexam_v2.Tests
                             job.Report(processed, total, created, errors);
                         }, CancellationToken.None);
                     Assert.That(result.IsSuccess, Is.True, result.Message);
-                    Assert.That(result.Data.CreatedRows, Is.EqualTo(AdminUserImport.MaxRows - 1));
+                    Assert.That(result.Data.CreatedRows, Is.EqualTo(AdminUserImport.MaxRows - 2));
                     Assert.That(result.Data.Rows[1].Message, Does.Contain("phải có lớp"));
+                    Assert.That(result.Data.Rows[2].Message, Does.Contain("đã tồn tại"));
+                    Assert.That(result.Data.Rows[2].ActivationCode, Is.Null);
                     Assert.That(result.Data.ActivationCodesXlsxBase64, Is.Not.Empty);
                     Assert.That(job.Progress.Processed, Is.EqualTo(AdminUserImport.MaxRows));
                     var user = await db.Users.SingleAsync(u => u.Username == prefix + "1");
                     Assert.That(AccountActivation.RequiresActivation(user), Is.True);
-                    Assert.That(PasswordHasherHelper.VerifyPassword(result.Data.Rows[0].ActivationCode, user.ActivationCodeHash), Is.True);
-                    Assert.That(await db.Users.CountAsync(u => u.Username.StartsWith(prefix)), Is.EqualTo(result.Data.CreatedRows));
+                    Assert.That(PasswordHasherHelper.VerifyPassword(AccountActivation.Normalize(result.Data.Rows[0].ActivationCode),
+                        user.ActivationCodeHash), Is.True, "The fallback row's exported code must match its stored hash.");
+                    var bulkUser = await db.Users.SingleAsync(u => u.Username == prefix + "51");
+                    Assert.That(bulkUser.ClassId, Is.EqualTo(target.Id));
+                    Assert.That(bulkUser.SchoolId, Is.EqualTo(school.Id));
+                    Assert.That(bulkUser.Role, Is.EqualTo(UserRole.Student));
+                    Assert.That(bulkUser.IsActive, Is.True);
+                    Assert.That(bulkUser.SecurityStamp, Is.Not.Empty);
+                    Assert.That(bulkUser.SubjectId, Is.Null);
+                    Assert.That(PasswordHasherHelper.VerifyPassword(AccountActivation.Normalize(result.Data.Rows[50].ActivationCode),
+                        bulkUser.ActivationCodeHash), Is.True, "The bulk-inserted row's exported code must match its stored hash.");
+                    Assert.That(await db.Users.CountAsync(u => u.Username.StartsWith(prefix) && u.Username != racedUsername), Is.EqualTo(result.Data.CreatedRows));
                 }
             }
         }

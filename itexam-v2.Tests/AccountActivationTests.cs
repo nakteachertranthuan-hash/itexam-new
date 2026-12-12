@@ -23,7 +23,24 @@ namespace itexam_v2.Tests
             var user = ImportedUser("ABCDE-23456");
 
             Assert.That(AccountActivation.RequiresActivation(user), Is.True);
+            Assert.That(user.ActivationCodeHash, Does.StartWith("1000."));
+            Assert.That(user.PasswordHash, Does.StartWith("10000."));
             Assert.That(PasswordHasherHelper.VerifyPassword("123456", user.PasswordHash), Is.True);
+        }
+
+        [Test]
+        public void LegacyActivationHashStillRejectsWrongCodeAndAcceptsCorrectCode()
+        {
+            var user = ImportedUser("ABCDE-23456");
+            string legacyHash = PasswordHasherHelper.HashPassword("ABCDE23456");
+            user.ActivationCodeHash = legacyHash;
+
+            Assert.That(legacyHash, Does.StartWith("10000."));
+            Assert.That(AccountActivation.TryActivate(user, "ABCDE-23457", "matkhau-rieng"), Is.False);
+            Assert.That(user.ActivationCodeHash, Is.EqualTo(legacyHash));
+            Assert.That(AccountActivation.TryActivate(user, " abcde-23456 ", "matkhau-rieng"), Is.True);
+            Assert.That(user.ActivationCodeHash, Is.Null);
+            Assert.That(user.PasswordHash, Does.StartWith("10000."));
         }
 
         [Test]
