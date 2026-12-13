@@ -2251,8 +2251,11 @@ body.workspace-shell {
 .workspace-brand-row { height: 56px; min-height: 56px; display: flex; align-items: center; border-bottom: 1px solid #e8edf3; padding: 0 18px; }
 .workspace-brand { display: inline-flex; align-items: center; gap: 9px; text-decoration: none; min-width: 0; }
 .workspace-brand img { flex: 0 0 32px; }
-.workspace-wordmark { font: 800 1.45rem var(--font-display); letter-spacing: -.5px; color: #fe3f40; }
-.workspace-wordmark > span { color: #03a4ed; }
+.workspace-wordmark { font-size: 1.45rem; }
+/* Brand colors are fixed, independent of public, login and workspace themes. */
+.itexam-wordmark { font-weight: 800; letter-spacing: -.5px; font-family: var(--font-display); }
+.itexam-wordmark > .itexam-brand-it { color: rgb(3, 164, 237); }
+.itexam-wordmark > .itexam-brand-exam { color: rgb(254, 63, 64); }
 .workspace-context { margin: 20px 16px 16px; border: 1px solid #e5ebf2; border-radius: 8px; padding: 10px 12px; }
 .workspace-context strong { display: block; font-size: .8rem; color: #33485e; }
 .workspace-context > span { display: block; font-size: .72rem; color: #738398; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; }

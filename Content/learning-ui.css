@@ -20,7 +20,6 @@ body.workspace-shell { background: var(--work-paper); color: var(--work-ink); }
 .workspace-shell .workspace-brand-row,
 .workspace-shell .workspace-sidebar-bottom,
 .workspace-shell .workspace-topbar { border-color: var(--work-line); }
-.workspace-shell .workspace-wordmark { font-weight: 700; }
 .workspace-shell .workspace-context { background: #ffffff80; border-color: var(--work-line); }
 .workspace-shell .workspace-context strong { color: var(--work-ink); }
 .workspace-shell .workspace-context > span,
@@ -243,10 +242,7 @@ body.workspace-shell.workspace-refined {
 .workspace-refined .workspace-content-ui .nav-tabs .nav-link.active { color: #2459b8 !important; background: #fff !important; border: 0 !important; box-shadow: inset 0 -3px #2459b8; }
 
 /* A teaching desk: results first, resources beside the work rather than above it. */
-.workspace-shell.workspace-refined .workspace-brand,
-.workspace-shell.workspace-refined .workspace-wordmark,
 .workspace-shell.workspace-refined .workspace-submenu-title { color: #fe3f40; }
-.workspace-shell.workspace-refined .workspace-wordmark > span { color: #03a4ed; }
 .workspace-shell.workspace-refined .workspace-sidebar .workspace-icon-button { color: #164b38; }
 .workspace-shell.workspace-refined .workspace-sidebar .workspace-icon-button:hover { background: #d4ebde; color: #164b38; }
 .workspace-shell.workspace-refined .workspace-sidebar a:focus-visible,
