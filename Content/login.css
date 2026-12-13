@@ -128,7 +128,9 @@ main.auth-index.login-page {
 .login-page .login-heading h2 { margin: 0 0 8px; color: var(--work-ink); font-size: 1.65rem; font-weight: 700; letter-spacing: -.045em; }
 .login-page .login-heading p { margin: 0; font-size: .8rem; color: var(--work-muted); }
 .login-page #auth-alert-box:empty { display: none; }
-.login-page #auth-alert-box { overflow-wrap: anywhere; }
+.login-page #auth-alert-box { margin-bottom: 12px; overflow-wrap: anywhere; }
+.login-page #auth-alert-box .alert { font-size: .8rem; line-height: 1.5; border-radius: 8px; }
+.login-page #auth-alert-box ul { margin: 0; }
 .login-page .form-wrapper { width: 100%; }
 .login-page .form-box { position: relative; top: auto; transition: none; }
 .login-page .login-field + .login-field { margin-top: 18px; }
@@ -189,7 +191,7 @@ main.auth-index.login-page {
     .login-page .login-globe-main { width: 84px; height: 84px; bottom: -35px; right: -10px; }
     .login-page .login-globe-corner { display: none; }
     .login-page .login-panel { padding: 24px 28px; }
-    .login-page .login-heading { margin-bottom: 24px; }
+    .login-page .login-heading { margin-bottom: 20px; }
     .login-page .login-heading h2 { font-size: 1.45rem; }
     .login-page .login-help { margin-top: 16px; }
 }
@@ -229,9 +231,9 @@ main.auth-index.login-page {
     .login-page .login-globe-main { width: 128px; height: 128px; bottom: 48px; }
 }
 @media (max-width: 767.98px) and (max-height: 800px) {
-    .login-page .login-welcome { padding-block: 12px; }
+    .login-page .login-welcome { padding-block: 4px; }
     .login-page .login-welcome-copy { display: none; }
-    .login-page .login-home { top: 16px; }
+    .login-page .login-home { top: 4px; }
     .login-page .login-globe-main { display: none; }
 }
 @media (max-width: 359.98px) {
@@ -239,4 +241,20 @@ main.auth-index.login-page {
     .login-page .login-welcome { padding-inline: 20px; }
     .login-page .login-panel { padding-inline: 20px; }
     .login-page .login-globe-small { display: none; }
+}
+@media (max-height: 680px) {
+    .login-page .login-heading p { display: none; }
+}
+@media (max-width: 767.98px) and (max-height: 680px) {
+    main.auth-index.login-page { padding-block: 8px; }
+    .login-page .login-panel { padding-block: 12px; }
+    .login-page .login-heading { margin-bottom: 8px; }
+    .login-page .login-heading h2 { margin-bottom: 0; }
+    .login-page #auth-alert-box { margin-bottom: 8px; }
+    .login-page .login-field + .login-field { margin-top: 10px; }
+    .login-page .submit-btn { margin-top: 10px; }
+    .login-page .google-auth-section { margin-top: 8px; }
+    .login-page .login-divider { margin-bottom: 6px; }
+    .login-page .login-activation a { padding-block: 4px; }
+    .login-page .login-help { line-height: 1.5; }
 }

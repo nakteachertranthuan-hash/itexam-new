@@ -38,10 +38,10 @@
         }
 
         <!-- Khu vực hiển thị thông báo lỗi chung từ Server hoặc AJAX -->
-        <div id="auth-alert-box" role="alert" style="margin-bottom: 12px;">
+        <div id="auth-alert-box" role="alert">
             @if (!ViewData.ModelState.IsValid)
             {
-                <div class="alert alert-danger py-2 px-3 mb-2" style="font-size: 0.9rem; border-radius: 8px;">
+                <div class="alert alert-danger py-2 px-3 mb-2">
                     @Html.ValidationSummary(false, "", new { @class = "mb-0 ps-3" })
                 </div>
             }
