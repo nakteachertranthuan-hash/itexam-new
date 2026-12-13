@@ -1,16 +1,21 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Entity;
 using System.Data.SqlClient;
 using System.Data.SqlTypes;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Threading;
 using System.Threading.Tasks;
+using System.Web.Hosting;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
+using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
 using itexam_v2.Services.Auth;
@@ -994,7 +999,12 @@ ELSE
         /// </summary>
         public Task<int> FinalizeExpiredAttemptsAsync(UserSessionModel currentUser)
         {
-            return FinalizeExpiredAttemptsCoreAsync(currentUser, null, 50);
+            return FinalizeExpiredAttemptsAsync(currentUser, CancellationToken.None);
+        }
+
+        internal Task<int> FinalizeExpiredAttemptsAsync(UserSessionModel currentUser, CancellationToken stopping)
+        {
+            return FinalizeExpiredAttemptsCoreAsync(currentUser, null, 50, stopping);
         }
 
         /// <summary>
@@ -1002,10 +1012,11 @@ ELSE
         /// </summary>
         public Task<int> FinalizeExpiredAttemptsForExamAsync(int examId, UserSessionModel currentUser)
         {
-            return FinalizeExpiredAttemptsCoreAsync(currentUser, examId, int.MaxValue);
+            return FinalizeExpiredAttemptsCoreAsync(currentUser, examId, int.MaxValue, CancellationToken.None);
         }
 
-        private async Task<int> FinalizeExpiredAttemptsCoreAsync(UserSessionModel currentUser, int? examId, int limit)
+        private async Task<int> FinalizeExpiredAttemptsCoreAsync(UserSessionModel currentUser, int? examId, int limit,
+            CancellationToken stopping)
         {
             if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
                 return 0;
@@ -1015,10 +1026,11 @@ ELSE
                     (!examId.HasValue || a.ExamId == examId.Value)), currentUser);
             if (scoped == null)
                 return 0;
-            var ids = await scoped.OrderBy(a => a.ExpiresAt).Select(a => a.Id).Take(limit).ToListAsync();
+            var ids = await scoped.OrderBy(a => a.ExpiresAt).Select(a => a.Id).Take(limit).ToListAsync(stopping);
             int finalized = 0;
             foreach (int id in ids)
             {
+                stopping.ThrowIfCancellationRequested();
                 try
                 {
                     if (!await FinalizeExpiredAttemptAsync(id))
@@ -1767,5 +1779,85 @@ ELSE
         }
 
         #endregion
+    }
+
+    internal sealed class TeacherDashboardExpirySweep
+    {
+        private static readonly TeacherDashboardExpirySweep Hosted =
+            new TeacherDashboardExpirySweep(HostingEnvironment.QueueBackgroundWorkItem, RunAsync);
+
+        private readonly ConcurrentDictionary<int, byte> _pending = new ConcurrentDictionary<int, byte>();
+        private readonly Action<Func<CancellationToken, Task>> _queue;
+        private readonly Func<int, CancellationToken, Task> _sweep;
+
+        internal TeacherDashboardExpirySweep(Action<Func<CancellationToken, Task>> queue,
+            Func<int, CancellationToken, Task> sweep)
+        {
+            _queue = queue;
+            _sweep = sweep;
+        }
+
+        internal static void Schedule(int teacherId)
+        {
+            if (HostingEnvironment.IsHosted)
+                Hosted.Enqueue(teacherId);
+        }
+
+        internal void Enqueue(int teacherId)
+        {
+            if (!_pending.TryAdd(teacherId, 0))
+                return;
+
+            try
+            {
+                _queue(async stopping =>
+                {
+                    try
+                    {
+                        stopping.ThrowIfCancellationRequested();
+                        await _sweep(teacherId, stopping);
+                    }
+                    catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+                    {
+                    }
+                    catch (Exception ex)
+                    {
+                        Trace.TraceWarning("Teacher dashboard expiry sweep failed: {0}", ex.GetType().Name);
+                    }
+                    finally
+                    {
+                        _pending.TryRemove(teacherId, out _);
+                    }
+                });
+            }
+            catch (InvalidOperationException ex)
+            {
+                _pending.TryRemove(teacherId, out _);
+                Trace.TraceWarning("Teacher dashboard expiry sweep queue unavailable: {0}", ex.GetType().Name);
+            }
+        }
+
+        private static async Task RunAsync(int teacherId, CancellationToken stopping)
+        {
+            using (var db = new ItExamDbContext())
+            {
+                var teacher = await db.Users.AsNoTracking()
+                    .Where(u => u.Id == teacherId && u.IsActive && u.Role == UserRole.Teacher)
+                    .Select(u => new UserSessionModel
+                    {
+                        UserId = u.Id,
+                        Role = u.Role,
+                        SchoolId = u.SchoolId,
+                        SubjectId = u.SubjectId
+                    })
+                    .SingleOrDefaultAsync(stopping);
+                if (teacher == null)
+                    return;
+
+                var service = new ExamWorkflowService(db, new AuthVerificationService(db, new SessionHelper()),
+                    new QuestionStrategyFactory());
+                await service.FinalizeExpiredAttemptsAsync(teacher, stopping);
+            }
+        }
     }
 }
