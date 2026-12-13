@@ -6,17 +6,31 @@
     string googleClientId = ConfigurationManager.AppSettings["GoogleAuth:ClientId"];
 }
 
-<main class="auth-index">
-    <section class="auth-intro" aria-labelledby="auth-title">
-        <p class="learning-subtitle">Không gian học tập ITExam</p>
-        <h1 id="auth-title">Chào mừng trở lại.</h1>
-        <p>Đăng nhập để tiếp tục bài học, mở bài thực hành hoặc vào không gian làm việc của bạn.</p>
-        <a href="@Url.Action("Index", "Home")">Tìm hiểu về ITExam</a>
-        <div class="auth-intro-note"><h2>Lần đầu sử dụng?</h2><p>Học sinh có thể tạo tài khoản bằng Google. Giáo viên dùng tài khoản do nhà trường cấp. Nếu đã nhận mã kích hoạt, hãy chọn “Kích hoạt tài khoản”.</p></div>
-    </section>
+<main class="auth-index login-page">
+    <div class="login-card">
+        <section class="login-welcome" aria-labelledby="auth-title">
+            <a class="login-brand" href="@Url.Action("Index", "Home")" aria-label="ITExam — Trang chủ">
+                <img src="@Url.Content("~/Resources/logo.png")" width="36" height="36" alt="" />
+                <span>ITExam</span>
+            </a>
+            <div class="login-welcome-copy">
+                <h1 id="auth-title">Chào mừng<br />trở lại.</h1>
+                <p>Không gian nhỏ.<br />Tri thức lớn.</p>
+                <p class="login-welcome-description">Tiếp nối bài học, khám phá kiến thức<br class="login-desktop-break" /> và tự tin chinh phục mỗi kỳ thi.</p>
+            </div>
+            <div class="login-art" aria-hidden="true">
+                <span class="login-globe login-globe-main"><span></span></span>
+                <span class="login-globe login-globe-corner"><span></span></span>
+            </div>
+            <a class="login-home" href="@Url.Action("Index", "Home")"><span aria-hidden="true">←</span> Về trang chủ</a>
+        </section>
 
-    <div class="container">
-        <h2 class="h5 fw-bold mb-3">Đăng nhập</h2>
+    <section class="login-panel" aria-labelledby="login-heading">
+        <div class="login-form-content">
+        <header class="login-heading">
+            <h2 id="login-heading">Đăng nhập</h2>
+            <p>Vào không gian học tập của bạn.</p>
+        </header>
 
         @if (!string.IsNullOrEmpty(registrationNotice))
         {
@@ -41,34 +55,44 @@
                 @Html.AntiForgeryToken()
                 <input type="hidden" name="ReturnUrl" value="@(Model?.ReturnUrl)" />
 
-                <div class="input-group">
-                    <label for="login-username">Email / Tên tài khoản của bạn</label>
+                <div class="login-field">
+                    <label for="login-username">Email hoặc tên tài khoản</label>
+                    <div class="login-input-wrap">
+                    <svg class="login-input-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" /><path d="m4 7 8 6 8-6" /></svg>
                     <input type="text"
                            id="login-username"
                            name="UsernameOrEmail"
                            value="@(Model?.UsernameOrEmail)"
                            class="input-field"
-                           placeholder="Nhập email hoặc tên tài khoản..."
+                           placeholder="Nhập email hoặc tên tài khoản"
                            autocomplete="username"
+                           autocapitalize="none"
+                           spellcheck="false"
                            required />
+                    </div>
                 </div>
 
-                <div class="">
+                <div class="login-field">
                     <label for="login-password">Mật khẩu</label>
+                    <div class="login-input-wrap">
+                    <svg class="login-input-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="3" /><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3" /></svg>
                     <input type="password"
                            id="login-password"
                            name="Password"
-                           class="input-field rounded-start-0"
-                           placeholder="Nhập mật khẩu..."
+                           class="input-field"
+                           placeholder="Nhập mật khẩu"
                            autocomplete="current-password"
                            required />
+                    </div>
                 </div>
 
-                <button type="submit" class="submit-btn">Đăng nhập ngay</button>
-                <a class="btn pt-2 d-flex justify-content-center" href="@Url.Action("Activate", "Account")">Kích hoạt tài khoản</a>
+                <div class="login-forgot">
+                    <a href="@Url.Action("ForgotPassword", "Account")">Quên mật khẩu?</a>
+                </div>
+                <button type="submit" class="submit-btn">Đăng nhập <span aria-hidden="true">→</span></button>
                 <!-- Nút Đăng nhập bằng Google (Kết hợp tài khoản hệ thống) -->
-                <div class="google-auth-section" style="margin-top: 14px; text-align: center;">
-                    <div style="font-size: 0.82rem; color: #666; margin-bottom: 8px;">— Hoặc đăng nhập nhanh bằng —</div>
+                <div class="google-auth-section">
+                    <div class="login-divider"><span>hoặc tiếp tục với</span></div>
                     <div id="g_id_onload"
                          data-client_id="@googleClientId"
                          data-context="signin"
@@ -87,13 +111,13 @@
                     </div>
                 </div>
 
-                <div class="forgot-pass">
-                    <a href="@Url.Action("ForgotPassword", "Account")">Quên mật khẩu?</a>
-                    @*&middot;*@
-
-                </div>
+                <p class="login-activation">Đã có mã từ nhà trường? <a href="@Url.Action("Activate", "Account")">Kích hoạt tài khoản</a></p>
             </form>
         </div>
+        <p class="login-help">Học sinh tạo tài khoản bằng Google.<br />Giáo viên dùng tài khoản do nhà trường cấp.</p>
+        </div>
+        <span class="login-globe login-globe-small" aria-hidden="true"><span></span></span>
+    </section>
     </div>
 </main>
 

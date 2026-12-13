@@ -515,6 +515,7 @@
     <Content Include="Global.asax" />
     <Content Include="Content\Site.css" />
     <Content Include="Content\learning-ui.css" />
+    <Content Include="Content\login.css" />
     <Content Include="Content\requiredCSS\tom-select.bootstrap5.min.css" />
     <Content Include="Content\searchable-selects.css" />
     <Content Include="Content\matching-question.css" />

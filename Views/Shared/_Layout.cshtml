@@ -9,6 +9,7 @@
 
     string currentController = (ViewContext.RouteData.Values["controller"] as string ?? "").ToLowerInvariant();
     string currentAction = (ViewContext.RouteData.Values["action"] as string ?? "").ToLowerInvariant();
+    bool isLoginPage = currentController == "account" && currentAction == "login";
     // Theme functional pages without restyling live assessment/document surfaces.
     bool useWorkspaceContentTheme = currentUser != null &&
         (currentController == "teacherdashboard" || currentController == "studentportal" ||
@@ -60,6 +61,10 @@
     @Styles.Render("~/Content/css")
     <link href="@Url.Content("~/Content/requiredCSS/tom-select.bootstrap5.min.css")" rel="stylesheet" />
     <link href="@Url.Content("~/Content/searchable-selects.css")" rel="stylesheet" />
+    @if (isLoginPage)
+    {
+        <link href="@Url.Content("~/Content/login.css")?v=20261214" rel="stylesheet" />
+    }
     @*@Scripts.Render("~/bundles/modernizr")*@
 
     <style>
@@ -151,7 +156,7 @@
     {
         @Html.Partial("_WorkspaceShell", currentUser)
     }
-    else
+    else if (!isLoginPage)
     {
     <!-- Public navigation stays separate from the signed-in workspace. -->
     <nav class="nav" id="nav">
@@ -226,6 +231,8 @@
     </div>
 
     <!-- FOOTER -->
+    @if (!isLoginPage)
+    {
     <div class="@(currentUser != null ? "workspace-footer" : "")">
         <footer class="footer bg-blue-to-green">
             <div class="container">
@@ -239,6 +246,7 @@
             </div>
         </footer>
     </div>
+    }
 
     <!-- Nạp jQuery, Bootstrap và Iconify trước main_js.js và các script của View con -->
     @Scripts.Render("~/bundles/jquery")
