@@ -193,4 +193,5 @@ main.auth-index.login-page {
     main.auth-index.login-page { padding: 12px 8px; }
     .login-page .login-welcome { padding-inline: 20px; }
     .login-page .login-panel { padding-inline: 20px; }
+    .login-page .login-globe-small { display: none; }
 }
