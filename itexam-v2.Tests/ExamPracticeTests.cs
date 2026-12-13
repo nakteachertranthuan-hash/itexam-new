@@ -5,6 +5,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Web;
 using System.Web.Mvc;
 using itexam_v2.Common.Enums;
@@ -24,6 +26,36 @@ namespace ItExam.Tests
     [TestFixture]
     public class ExamPracticeTests
     {
+        [Test]
+        public async Task TeacherDashboardSchedulesSweepWithoutWaitingAndCoalescesPendingWork()
+        {
+            var jobs = new Queue<Func<CancellationToken, Task>>();
+            var calls = new List<int>();
+            var finish = new TaskCompletionSource<bool>();
+            var sweep = new TeacherDashboardExpirySweep(jobs.Enqueue, (teacherId, stopping) =>
+            {
+                calls.Add(teacherId);
+                return finish.Task;
+            });
+
+            sweep.Enqueue(7);
+            sweep.Enqueue(7);
+            Assert.That(jobs, Has.Count.EqualTo(1));
+            Assert.That(calls, Is.Empty);
+
+            var running = jobs.Dequeue()(CancellationToken.None);
+            Assert.That(running.IsCompleted, Is.False);
+            sweep.Enqueue(7);
+            Assert.That(jobs, Is.Empty);
+            Assert.That(calls, Is.EqualTo(new[] { 7 }));
+
+            finish.SetResult(true);
+            await running;
+            sweep.Enqueue(7);
+            await jobs.Dequeue()(CancellationToken.None);
+            Assert.That(calls, Is.EqualTo(new[] { 7, 7 }));
+        }
+
         [TestCase("0.5", 500)]
         [TestCase("0,5", 500)]
         [TestCase("0,01", 10)]
