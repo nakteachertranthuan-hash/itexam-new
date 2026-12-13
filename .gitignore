@@ -430,3 +430,5 @@ FodyWeavers.xsd
 # Opt-in load metrics output
 App_Data/itexam-load-metrics*.jsonl
 *.key
+/bulk-activate-students.js
+/ma_kich_hoat_2026-12-11.xlsx

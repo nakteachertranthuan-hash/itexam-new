@@ -88,14 +88,18 @@
                                                 ? string.Empty
                                                 : " - " + cls.SchoolName;
                                             string yearTag = string.IsNullOrWhiteSpace(cls.SchoolYear) ? string.Empty : " - " + cls.SchoolYear;
-                                            string archivedTag = cls.IsActive ? string.Empty : " [Năm cũ]";
+                                            string archivedTag = cls.IsActive ? string.Empty : " [🔒]";
                                             string optionText = string.Format(
-                                                "Lớp {0} (Khối {1} - {2} HS{3}){4}{5}",
+                                            //"Lớp {0} (Khối {1} - {2} HS{3}){4}{5}",
+                                            //cls.ClassName,
+                                            //gradeNumber,
+                                            //cls.StudentCount,
+                                            //yearTag,
+                                            //schoolSuffix,
+                                            //archivedTag);
+                                            "Lớp {0} ({1} HS){2}",
                                                 cls.ClassName,
-                                                gradeNumber,
                                                 cls.StudentCount,
-                                                yearTag,
-                                                schoolSuffix,
                                                 archivedTag);
 
                                             <option value="@cls.Id" data-grade="@gradeNumber" data-subject-ids="@string.Join(",", cls.SubjectIds)" data-school-year="@(cls.SchoolYear ?? string.Empty)">@optionText</option>

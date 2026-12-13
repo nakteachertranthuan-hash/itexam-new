@@ -1546,7 +1546,52 @@ button { cursor: pointer; border: none; font-family: inherit; }
     border-radius: 8px;
     padding: 10px 12px;
 }
+/* Badge nổi bật cho trạng thái Chưa làm bài */
+.badge-pending-exam {
+    background-color: #fff3cd; /* Vàng nhạt nền */
+    color: #995404; /* Chữ cam nâu đậm, độ tương phản cao */
+    border: 1px solid #ffc107;
+    font-weight: 600;
+    padding: 0.45em 0.75em;
+}
 
+/* Chấm tròn nhịp đập thu hút ánh nhìn */
+.pulse-dot {
+    width: 8px;
+    height: 8px;
+    background-color: #fd7e14; /* Cam rực */
+    border-radius: 50%;
+    display: inline-block;
+    position: relative;
+}
+
+    .pulse-dot::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        background-color: #fd7e14;
+        animation: exam-pulse 1.5s infinite ease-out;
+    }
+
+@keyframes exam-pulse {
+    0% {
+        transform: scale(1);
+        opacity: 0.8;
+    }
+
+    100% {
+        transform: scale(2.4);
+        opacity: 0;
+    }
+}
+
+/* Tôn trọng cài đặt giảm chuyển động của trình duyệt */
+@media (prefers-reduced-motion: reduce) {
+    .pulse-dot::after {
+        animation: none;
+    }
+}
 
 /* =========================================================
    LÀM BÀI THI: THANH CÂU HỎI, ĐÁNH DẤU, LƯU BÀI

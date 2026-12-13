@@ -245,8 +245,8 @@ body.workspace-shell.workspace-refined {
 /* A teaching desk: results first, resources beside the work rather than above it. */
 .workspace-shell.workspace-refined .workspace-brand,
 .workspace-shell.workspace-refined .workspace-wordmark,
-.workspace-shell.workspace-refined .workspace-submenu-title { color: #164b38; }
-.workspace-shell.workspace-refined .workspace-wordmark > span { color: #26795b; }
+.workspace-shell.workspace-refined .workspace-submenu-title { color: #fe3f40; }
+.workspace-shell.workspace-refined .workspace-wordmark > span { color: #03a4ed; }
 .workspace-shell.workspace-refined .workspace-sidebar .workspace-icon-button { color: #164b38; }
 .workspace-shell.workspace-refined .workspace-sidebar .workspace-icon-button:hover { background: #d4ebde; color: #164b38; }
 .workspace-shell.workspace-refined .workspace-sidebar a:focus-visible,

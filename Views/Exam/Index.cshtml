@@ -26,7 +26,7 @@
                             <span>Bài kiểm tra trực tuyến</span>
                         </h1>
                         <p class="text-muted mb-2">
-                            Hệ thống tự động lưu nháp từng câu trả lời và chấm điểm ngay sau khi nộp bài.
+                            Hệ thống tự động lưu nháp từng câu trả lời và chấm điểm ngay sau khi nộp.
                         </p>
                         <a href="@Url.Action("WrongQuestions", "Exam")" class="btn btn-sm btn-outline-warning fw-semibold">
                             <span class="iconify me-1" data-icon="mdi:book-refresh-outline"></span>Ôn tập câu làm sai
@@ -169,15 +169,19 @@
                                     }
                                     else
                                     {
-                                        <span class="badge bg-info text-dark">Chưa làm bài</span>
+                                        <span class="badge rounded-pill badge-pending-exam d-inline-flex align-items-center gap-2">
+                                            <span class="pulse-dot" aria-hidden="true"></span>
+                                            <span>Chưa làm bài</span>
+                                        </span>
                                     }
                                 </div>
 
                                 <!-- Tiêu đề và mô tả đề kiểm tra -->
                                 <h5 class="card-title fw-bold mb-2">@exam.Title</h5>
-                                <p class="text-muted small mb-3 flex-grow-1">
+                                <p class="text-danger small mb-3 flex-grow-1">
+                                    <span class="iconify me-2 fs-5 text-warning text-bg-success" data-icon="mdi:lightbulb-on-outline"></span>
                                     @(string.IsNullOrWhiteSpace(exam.Description)
-                                    ? "Đề kiểm tra đánh giá kiến thức và kỹ năng thực hành Tin học theo khối lớp."
+                                    ? "Chúc em làm bài thật tốt!"
                                     : exam.Description)
                                 </p>
 
