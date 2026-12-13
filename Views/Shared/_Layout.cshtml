@@ -63,7 +63,7 @@
     <link href="@Url.Content("~/Content/searchable-selects.css")" rel="stylesheet" />
     @if (isLoginPage)
     {
-        <link href="@Url.Content("~/Content/login.css")?v=20261214" rel="stylesheet" />
+        <link href="@Url.Content("~/Content/login.css")?v=20261214-2" rel="stylesheet" />
     }
     @*@Scripts.Render("~/bundles/modernizr")*@
 
@@ -164,8 +164,8 @@
             <!-- Logo & Tên thương hiệu ITExam -->
             <a class="navbar-brand logo-wrapper" href="@brandHomeUrl" style="gap: 10px; text-decoration: none; display: inline-flex; align-items: center;">
                 <img src="~/Resources/logo.png" height="32" width="32" alt="ITExam Logo" />
-                <span style="font-weight: 800; font-size: 1.4rem; letter-spacing: -0.5px; font-family: var(--font-display);">
-                    <span style="color: rgb(3, 164, 237)">IT</span><span style="color: rgb(254, 63, 64);">Exam</span>
+                <span class="itexam-wordmark" style="font-size: 1.4rem;">
+                    <span class="itexam-brand-it">IT</span><span class="itexam-brand-exam">Exam</span>
                 </span>
             </a>
 

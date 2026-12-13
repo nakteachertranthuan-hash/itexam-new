@@ -11,10 +11,10 @@
         <section class="login-welcome" aria-labelledby="auth-title">
             <a class="login-brand" href="@Url.Action("Index", "Home")" aria-label="ITExam — Trang chủ">
                 <img src="@Url.Content("~/Resources/logo.png")" width="36" height="36" alt="" />
-                <span>ITExam</span>
+                <span class="itexam-wordmark"><span class="itexam-brand-it">IT</span><span class="itexam-brand-exam">Exam</span></span>
             </a>
             <div class="login-welcome-copy">
-                <h1 id="auth-title">Chào mừng<br />trở lại.</h1>
+                <h1 id="auth-title">Chào mừng<br /> trở lại.</h1>
                 <p>Không gian nhỏ.<br />Tri thức lớn.</p>
                 <p class="login-welcome-description">Tiếp nối bài học, khám phá kiến thức<br class="login-desktop-break" /> và tự tin chinh phục mỗi kỳ thi.</p>
             </div>
@@ -38,10 +38,10 @@
         }
 
         <!-- Khu vực hiển thị thông báo lỗi chung từ Server hoặc AJAX -->
-        <div id="auth-alert-box" role="alert" style="margin-bottom: 12px;">
+        <div id="auth-alert-box" role="alert">
             @if (!ViewData.ModelState.IsValid)
             {
-                <div class="alert alert-danger py-2 px-3 mb-2" style="font-size: 0.9rem; border-radius: 8px;">
+                <div class="alert alert-danger py-2 px-3 mb-2">
                     @Html.ValidationSummary(false, "", new { @class = "mb-0 ps-3" })
                 </div>
             }
@@ -73,7 +73,10 @@
                 </div>
 
                 <div class="login-field">
-                    <label for="login-password">Mật khẩu</label>
+                    <div class="login-password-heading">
+                        <label for="login-password">Mật khẩu</label>
+                        <a href="@Url.Action("ForgotPassword", "Account")">Quên mật khẩu?</a>
+                    </div>
                     <div class="login-input-wrap">
                     <svg class="login-input-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="3" /><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3" /></svg>
                     <input type="password"
@@ -86,9 +89,6 @@
                     </div>
                 </div>
 
-                <div class="login-forgot">
-                    <a href="@Url.Action("ForgotPassword", "Account")">Quên mật khẩu?</a>
-                </div>
                 <button type="submit" class="submit-btn">Đăng nhập <span aria-hidden="true">→</span></button>
                 <!-- Nút Đăng nhập bằng Google (Kết hợp tài khoản hệ thống) -->
                 <div class="google-auth-section">
