@@ -443,7 +443,7 @@ namespace itexam_v2.Services.CloudStorage
             try
             {
                 if (!IsPrivatePracticeFile(file) ||
-                    !IsOwnerOnly(await ListPracticePermissionsAsync(drive, file.Id)))
+                    !IsOwnerOnly(await ListDirectPracticePermissionsAsync(drive, file.Id)))
                 {
                     throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp thực hành.");
                 }
@@ -497,7 +497,7 @@ namespace itexam_v2.Services.CloudStorage
             getTemplate.Fields = PracticeFileFields;
             var template = await DriveRetry.ExecuteAsync(getTemplate, "files.get", read: true);
             if (template.MimeType != mimeType || !IsPrivatePracticeFile(template) ||
-                !IsOwnerOnly(await ListPracticePermissionsAsync(drive, template.Id)))
+                !IsOwnerOnly(await ListDirectPracticePermissionsAsync(drive, template.Id)))
             {
                 throw new InvalidOperationException("Tệp mẫu thực hành phải là tệp riêng tư đúng loại do hệ thống sở hữu.");
             }
@@ -536,7 +536,7 @@ namespace itexam_v2.Services.CloudStorage
             if (file.MimeType != mimeType || !IsPrivatePracticeFile(file))
                 throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp thực hành.");
 
-            var permissions = await ListPracticePermissionsAsync(drive, file.Id);
+            var permissions = await ListDirectPracticePermissionsAsync(drive, file.Id);
             var grants = permissions.Where(p => p.Role != "owner").ToList();
             var students = grants.Where(p => p.Type == "user").ToList();
             var links = grants.Where(p => p.Type == "anyone").ToList();
@@ -592,7 +592,7 @@ namespace itexam_v2.Services.CloudStorage
             if (!IsPrivatePracticeFile(file))
                 throw new InvalidOperationException("Không thể xác minh quyền sở hữu tệp thực hành.");
 
-            var permissions = await ListPracticePermissionsAsync(drive, cloudFileId);
+            var permissions = await ListDirectPracticePermissionsAsync(drive, cloudFileId);
             var grants = permissions.Where(p => p.Role != "owner").ToList();
             var studentId = NamedStudentPermissionId(permissionId);
             var student = grants.SingleOrDefault(p => p.Type == "user" && p.Id == studentId);
@@ -764,7 +764,7 @@ namespace itexam_v2.Services.CloudStorage
                 }
             });
 
-            if (!IsPrivatePracticeFile(created) || !IsOwnerOnly(await ListPracticePermissionsAsync(drive, created.Id)))
+            if (!IsPrivatePracticeFile(created) || !IsOwnerOnly(await ListDirectPracticePermissionsAsync(drive, created.Id)))
             {
                 await drive.Files.Delete(created.Id).ExecuteAsync();
                 throw new InvalidOperationException("Không thể xác minh quyền riêng tư của ảnh sơ đồ.");
@@ -853,7 +853,7 @@ namespace itexam_v2.Services.CloudStorage
             try
             {
                 if (created.MimeType != driveMimeType || !IsPrivatePracticeFile(created) ||
-                    !IsOwnerOnly(await ListPracticePermissionsAsync(drive, created.Id)))
+                    !IsOwnerOnly(await ListDirectPracticePermissionsAsync(drive, created.Id)))
                     throw new InvalidOperationException("Không thể xác minh định dạng hoặc quyền riêng tư của tệp thực hành.");
                 return created.Id;
             }
@@ -904,7 +904,7 @@ namespace itexam_v2.Services.CloudStorage
             var get = drive.Files.Get(fileId);
             get.Fields = "id,ownedByMe,writersCanShare,driveId";
             var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
-            if (!IsPrivatePracticeFile(file) || !IsOwnerOnly(await ListPracticePermissionsAsync(drive, fileId)))
+            if (!IsPrivatePracticeFile(file) || !IsOwnerOnly(await ListDirectPracticePermissionsAsync(drive, fileId)))
             {
                 throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp lưu trữ.");
             }
@@ -920,7 +920,7 @@ namespace itexam_v2.Services.CloudStorage
             return permissions.Count == 1 && permissions[0].Role == "owner" && permissions[0].Type == "user";
         }
 
-        private static async Task<List<Permission>> ListPracticePermissionsAsync(DriveService drive, string fileId,
+        private static async Task<List<Permission>> ListDirectPracticePermissionsAsync(DriveService drive, string fileId,
             bool sharedDrive = false)
         {
             var list = drive.Permissions.List(fileId);
@@ -931,11 +931,29 @@ namespace itexam_v2.Services.CloudStorage
             do
             {
                 var page = await DriveRetry.ExecuteAsync(list, "permissions.list", read: true);
-                if (page.Permissions != null) permissions.AddRange(page.Permissions);
+                if (page.Permissions != null)
+                {
+                    foreach (var permission in page.Permissions)
+                    {
+                        var details = permission.PermissionDetails;
+                        if (details?.Count > 0)
+                        {
+                            var direct = details.Where(d => d.Inherited != true).ToList();
+                            if (direct.Count == 0)
+                                continue;
+                            if (direct.Count != details.Count && direct.All(d => !string.IsNullOrEmpty(d.Role)))
+                                permission.Role = direct.OrderBy(d => Array.IndexOf(DriveRolesByPrivilege, d.Role)).First().Role;
+                        }
+                        permissions.Add(permission);
+                    }
+                }
                 list.PageToken = page.NextPageToken;
             } while (!string.IsNullOrEmpty(list.PageToken));
             return permissions;
         }
+
+        private static readonly string[] DriveRolesByPrivilege =
+            { "owner", "organizer", "fileOrganizer", "writer", "commenter", "reader" };
 
         public async Task SetSubmittedPracticeViewerAsync(string fileId, string permissionId, WorkspaceAppType appType,
             bool allowPrivateDrawing = false)
@@ -969,15 +987,14 @@ namespace itexam_v2.Services.CloudStorage
             if (file.MimeType != mimeType || (sharedDrive ? !legacy || file.IsAppAuthorized != true : file.OwnedByMe != true))
                 throw new InvalidOperationException("Không thể xác minh tệp thực hành do hệ thống sở hữu.");
 
-            var permissions = await ListPracticePermissionsAsync(drive, fileId, sharedDrive);
+            var permissions = await ListDirectPracticePermissionsAsync(drive, fileId, sharedDrive);
             var owners = permissions.Where(p => p.Role == "owner").ToList();
-            var grants = permissions.Where(p => p.Role != "owner" && !(sharedDrive && IsInheritedDriveManager(p))).ToList();
+            var grants = permissions.Where(p => p.Role != "owner").ToList();
             var link = grants.SingleOrDefault(p => p.Type == "anyone");
             string studentId = managed ? NamedStudentPermissionId(permissionId) : null;
             var student = grants.FirstOrDefault(p => p.Type == "user" && p.Id == studentId && !string.IsNullOrEmpty(studentId));
             if ((!sharedDrive && !IsOwnerOnly(owners)) ||
-                grants.Any(p => p != link && p != student && p.Role != "reader") ||
-                grants.Any(p => p.PermissionDetails?.Any(d => d.Inherited == true && d.Role != "reader") == true))
+                grants.Any(p => p != link && p != student && p.Role != "reader"))
                 throw new InvalidOperationException("Tệp thực hành có quyền chỉnh sửa hoặc nhận xét ngoài phạm vi cho phép.");
 
             bool locked = file.ContentRestrictions?.Any(r => r.ReadOnly__ == true && r.OwnerRestricted == true) == true;
@@ -998,8 +1015,7 @@ namespace itexam_v2.Services.CloudStorage
 
             if (student != null && UsesLinkPermission(permissionId))
             {
-                if (student.PermissionDetails?.All(d => d.Inherited == true) != true)
-                    await DeletePracticePermissionAsync(drive, fileId, student.Id);
+                await DeletePracticePermissionAsync(drive, fileId, student.Id);
             }
             else if (student != null && student.Role != "reader")
             {
@@ -1013,8 +1029,7 @@ namespace itexam_v2.Services.CloudStorage
             var reader = new Permission { Type = "anyone", Role = "reader", AllowFileDiscovery = false };
             try
             {
-                if (link != null && (link.PermissionDetails?.Any(d => d.Inherited == false) == true ||
-                    (link.PermissionDetails == null && link.Role != "reader")))
+                if (link != null)
                 {
                     reader.Type = null;
                     var update = drive.Permissions.Update(reader, fileId, link.Id);
@@ -1037,21 +1052,13 @@ namespace itexam_v2.Services.CloudStorage
             }
         }
 
-        private static bool IsInheritedDriveManager(Permission permission) =>
-            (permission.Type == "user" || permission.Type == "group") &&
-            (permission.Role == "organizer" || permission.Role == "fileOrganizer") &&
-            permission.PermissionDetails?.Any(d => d.Inherited == true && d.Role == permission.Role) == true &&
-            permission.PermissionDetails.All(d => d.Role == "reader" ||
-                (d.Inherited == true && (d.Role == "organizer" || d.Role == "fileOrganizer")));
-
         private static bool IsSharingDenied(Google.GoogleApiException ex) =>
             (ex.HttpStatusCode == HttpStatusCode.Forbidden || ex.HttpStatusCode == HttpStatusCode.BadRequest) &&
             ex.Error?.Errors?.Any(error => error.Reason == "domainPolicy" || error.Reason == "invalidSharingRequest" ||
                 error.Reason == "sharingOutsideDomainNotAllowed") == true;
 
         private static bool IsDirectLinkReader(Permission grant) =>
-            grant?.Type == "anyone" && grant.Role == "reader" && grant.AllowFileDiscovery == false &&
-            grant.PermissionDetails?.Any(d => d.Inherited == false && d.Role == "reader") == true;
+            grant?.Type == "anyone" && grant.Role == "reader" && grant.AllowFileDiscovery == false;
 
         public async Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable,
             string studentEmail = null)
@@ -1082,7 +1089,7 @@ namespace itexam_v2.Services.CloudStorage
             }
 
             var id = permissionId.Substring(StudentPractice.PrivatePermissionPrefix.Length);
-            var permissions = await ListPracticePermissionsAsync(drive, cloudFileId);
+            var permissions = await ListDirectPracticePermissionsAsync(drive, cloudFileId);
             var owners = permissions.Where(p => p.Role == "owner").ToList();
             var grants = permissions.Where(p => p.Role != "owner").ToList();
             var studentGrant = grants.FirstOrDefault(p => p.Id == id && p.Type == "user");
@@ -1129,7 +1136,7 @@ namespace itexam_v2.Services.CloudStorage
             if (!IsPrivatePracticeFile(await DriveRetry.ExecuteAsync(get, "files.get", read: true)))
                 throw new InvalidOperationException("Không thể xác minh quyền sở hữu tệp thực hành.");
 
-            var permissions = await ListPracticePermissionsAsync(drive, fileId);
+            var permissions = await ListDirectPracticePermissionsAsync(drive, fileId);
             if (!IsOwnerOnly(permissions.Where(p => p.Role == "owner").ToList()))
                 throw new InvalidOperationException("Không thể xác minh quyền sở hữu tệp thực hành.");
 
@@ -1236,7 +1243,7 @@ namespace itexam_v2.Services.CloudStorage
         {
             bool linkAccess = UsesLinkPermission(studentPermissionId);
             var studentId = NamedStudentPermissionId(studentPermissionId);
-            var permissions = await ListPracticePermissionsAsync(drive, cloudFileId);
+            var permissions = await ListDirectPracticePermissionsAsync(drive, cloudFileId);
             var owners = permissions.Where(p => p.Role == "owner").ToList();
             var grants = permissions.Where(p => p.Role != "owner").ToList();
             var studentGrant = grants.FirstOrDefault(p => p.Id == studentId && p.Type == "user");
@@ -1267,7 +1274,19 @@ namespace itexam_v2.Services.CloudStorage
                 return;
             }
 
-            await DeletePracticePermissionAsync(_getPracticeDrive(), cloudFileId, drivePermissionId);
+            var drive = _getPracticeDrive();
+            List<Permission> permissions;
+            try
+            {
+                permissions = await ListDirectPracticePermissionsAsync(drive, cloudFileId);
+            }
+            catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == HttpStatusCode.NotFound)
+            {
+                return;
+            }
+
+            if (permissions.Any(p => p.Id == drivePermissionId))
+                await DeletePracticePermissionAsync(drive, cloudFileId, drivePermissionId);
         }
 
         private static async Task DeletePracticePermissionAsync(DriveService drive, string cloudFileId, string drivePermissionId)
