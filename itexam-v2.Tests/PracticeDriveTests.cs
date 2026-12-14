@@ -369,6 +369,43 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task LegacySharedDriveRepairLocksAndSharesAnAppManagedSheetWithoutAnIndividualOwner()
+        {
+            const string sheet = @"{""driveId"":""shared-drive"",""isAppAuthorized"":true,""mimeType"":""application/vnd.google-apps.spreadsheet"",""capabilities"":{""canModifyOwnerContentRestriction"":true}}";
+            const string manager = @"{""id"":""manager"",""type"":""group"",""role"":""organizer"",""permissionDetails"":[{""inherited"":true,""role"":""organizer""}]}";
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/legacy", sheet, query: "supportsAllDrives=true");
+            http.Expect("GET", "/files/legacy/permissions", Permissions(manager), query: "supportsAllDrives=true");
+            http.Expect("PATCH", "/files/legacy", @"{""id"":""legacy""}", query: "supportsAllDrives=true", verifyBody: body =>
+                Assert.That(body, Does.Contain(@"""readOnly"":true").And.Contain(@"""ownerRestricted"":true").And.Not.Contain("writersCanShare")));
+            http.Expect("POST", "/files/legacy/permissions", @"{""id"":""anyoneWithLink""}", query: "supportsAllDrives=true",
+                verifyBody: AssertLinkReaderBody);
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                await provider.SetSubmittedPracticeViewerAsync("legacy", "anyoneWithLink", WorkspaceAppType.GoogleSheets);
+                http.AssertDone();
+            }
+        }
+
+        [TestCase(false, "anyoneWithLink")]
+        [TestCase(true, "u:link:")]
+        public void SharedDriveRepairDoesNotModifyUnverifiedFilesOrExpandModernPracticeStorage(bool isAppAuthorized, string permissionId)
+        {
+            var http = new FakeDriveHandler();
+            string sheet = @"{""driveId"":""shared-drive"",""isAppAuthorized"":" + (isAppAuthorized ? "true" : "false") +
+                @",""mimeType"":""application/vnd.google-apps.spreadsheet""}";
+            http.Expect("GET", "/files/workspace", sheet);
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    provider.SetSubmittedPracticeViewerAsync("workspace", permissionId, WorkspaceAppType.GoogleSheets));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
         public async Task LegacySubmittedSheetUsesItsOriginalDriveIdentity()
         {
             var http = new FakeDriveHandler();

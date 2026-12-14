@@ -133,6 +133,23 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void ExpiryLockRepublishesAConcurrentBrowserSubmissionButNotAPausedDraft()
+        {
+            var expiredAt = DateTime.Now.AddMinutes(-1);
+            var closedAt = expiredAt.AddSeconds(1);
+            var practice = new StudentPractice { EditExpiresAt = expiredAt };
+            PracticeWorkspaceService.MarkPracticeClosed(practice, closedAt, submitted: true);
+
+            Assert.That(PracticeDriveQueue.FinalizeExpiryLock(practice, DateTime.Now), Is.True);
+            Assert.That(practice.ClosedOrSubmittedAt, Is.EqualTo(closedAt));
+
+            var draft = new StudentPractice { EditExpiresAt = expiredAt };
+            PracticeWorkspaceService.MarkPracticeClosed(draft, closedAt, submitted: false);
+            Assert.That(PracticeDriveQueue.FinalizeExpiryLock(draft, DateTime.Now), Is.False);
+            Assert.That(draft.Status, Is.EqualTo(PracticeStatus.InProgress));
+        }
+
+        [Test]
         public async Task QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions()
         {
             var configured = Environment.GetEnvironmentVariable("ITEXAM_DRIVE_QUEUE_TEST_SQL");
@@ -272,6 +289,29 @@ namespace itexam_v2.Tests
                     Assert.That(db.StudentPractices.Single(p => p.Id == practiceId).Status, Is.EqualTo(PracticeStatus.InProgress));
                     Assert.That(db.PracticeDriveJobs.Any(), Is.False);
                 }
+
+                using (var db = OpenContext(connectionString))
+                {
+                    var practice = db.StudentPractices.Single(p => p.Id == practiceId);
+                    practice.AccessMode = WorkspaceAccessMode.AnyoneCanEdit;
+                    practice.EditExpiresAt = DateTime.Now.AddMinutes(-1);
+                    await db.SaveChangesAsync();
+                }
+                drive.OnLock = async () =>
+                {
+                    using (var db = OpenContext(connectionString))
+                    {
+                        var practice = await db.StudentPractices.SingleAsync(p => p.Id == practiceId);
+                        await drive.SetSubmittedPracticeViewerAsync(fileId, practice.PermissionId, practice.AppType);
+                        PracticeWorkspaceService.MarkPracticeClosed(practice, DateTime.Now, submitted: true);
+                        await db.SaveChangesAsync();
+                    }
+                    drive.Published.Remove(fileId);
+                };
+                Assert.That(await PracticeDriveQueue.ExpirePracticeAsync(practiceId), Is.True);
+                Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.True);
+                Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.True, "The stale lock must queue a new viewer grant.");
+                Assert.That(drive.Published, Is.EqualTo(new[] { fileId, fileId }));
             }
             finally
             {

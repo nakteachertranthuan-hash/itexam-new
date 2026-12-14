@@ -920,9 +920,12 @@ namespace itexam_v2.Services.CloudStorage
             return permissions.Count == 1 && permissions[0].Role == "owner" && permissions[0].Type == "user";
         }
 
-        private static async Task<List<Permission>> ListPracticePermissionsAsync(DriveService drive, string fileId)
+        private static async Task<List<Permission>> ListPracticePermissionsAsync(DriveService drive, string fileId,
+            bool sharedDrive = false)
         {
             var list = drive.Permissions.List(fileId);
+            if (sharedDrive)
+                list.SupportsAllDrives = true;
             list.Fields = "nextPageToken,permissions(id,type,role,emailAddress,allowFileDiscovery,permissionDetails(inherited,role))";
             var permissions = new List<Permission>();
             do
@@ -952,32 +955,43 @@ namespace itexam_v2.Services.CloudStorage
 
             bool managed = appType != WorkspaceAppType.DrawIO && !string.IsNullOrEmpty(permissionId) &&
                 permissionId.StartsWith(StudentPractice.PrivatePermissionPrefix, StringComparison.Ordinal);
-            var drive = appType == WorkspaceAppType.DrawIO || managed ? _getPracticeDrive() : _getLegacyPracticeDrive();
+            bool legacy = !managed && appType != WorkspaceAppType.DrawIO;
+            var drive = legacy ? _getLegacyPracticeDrive() : _getPracticeDrive();
             var get = drive.Files.Get(fileId);
             get.Fields = "ownedByMe,writersCanShare,driveId,mimeType,contentRestrictions(readOnly,ownerRestricted)";
+            if (legacy)
+            {
+                get.SupportsAllDrives = true;
+                get.Fields += ",isAppAuthorized,capabilities(canModifyOwnerContentRestriction)";
+            }
             var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
-            if (file.OwnedByMe != true || !string.IsNullOrEmpty(file.DriveId) || file.MimeType != mimeType)
+            bool sharedDrive = !string.IsNullOrEmpty(file.DriveId);
+            if (file.MimeType != mimeType || (sharedDrive ? !legacy || file.IsAppAuthorized != true : file.OwnedByMe != true))
                 throw new InvalidOperationException("Không thể xác minh tệp thực hành do hệ thống sở hữu.");
 
-            var permissions = await ListPracticePermissionsAsync(drive, fileId);
+            var permissions = await ListPracticePermissionsAsync(drive, fileId, sharedDrive);
             var owners = permissions.Where(p => p.Role == "owner").ToList();
-            var grants = permissions.Where(p => p.Role != "owner").ToList();
+            var grants = permissions.Where(p => p.Role != "owner" && !(sharedDrive && IsInheritedDriveManager(p))).ToList();
             var link = grants.SingleOrDefault(p => p.Type == "anyone");
             string studentId = managed ? NamedStudentPermissionId(permissionId) : null;
             var student = grants.FirstOrDefault(p => p.Type == "user" && p.Id == studentId && !string.IsNullOrEmpty(studentId));
-            if (!IsOwnerOnly(owners) ||
+            if ((!sharedDrive && !IsOwnerOnly(owners)) ||
                 grants.Any(p => p != link && p != student && p.Role != "reader") ||
                 grants.Any(p => p.PermissionDetails?.Any(d => d.Inherited == true && d.Role != "reader") == true))
                 throw new InvalidOperationException("Tệp thực hành có quyền chỉnh sửa hoặc nhận xét ngoài phạm vi cho phép.");
 
             bool locked = file.ContentRestrictions?.Any(r => r.ReadOnly__ == true && r.OwnerRestricted == true) == true;
-            if (file.WritersCanShare != false || !locked)
+            if (sharedDrive && !locked && file.Capabilities?.CanModifyOwnerContentRestriction != true)
+                throw new InvalidOperationException("Không thể khóa nội dung tệp thực hành trong bộ nhớ dùng chung.");
+            if ((!sharedDrive && file.WritersCanShare != false) || !locked)
             {
                 var updateFile = drive.Files.Update(new Google.Apis.Drive.v3.Data.File
                 {
-                    WritersCanShare = false,
+                    WritersCanShare = sharedDrive ? (bool?)null : false,
                     ContentRestrictions = locked ? null : new[] { new ContentRestriction { ReadOnly__ = true, OwnerRestricted = true } }
                 }, fileId);
+                if (sharedDrive)
+                    updateFile.SupportsAllDrives = true;
                 updateFile.Fields = "id";
                 await DriveRetry.ExecuteAsync(updateFile, "files.update");
             }
@@ -1003,11 +1017,17 @@ namespace itexam_v2.Services.CloudStorage
                     (link.PermissionDetails == null && link.Role != "reader")))
                 {
                     reader.Type = null;
-                    await DriveRetry.ExecuteAsync(drive.Permissions.Update(reader, fileId, link.Id), "permissions.update");
+                    var update = drive.Permissions.Update(reader, fileId, link.Id);
+                    if (sharedDrive)
+                        update.SupportsAllDrives = true;
+                    await DriveRetry.ExecuteAsync(update, "permissions.update");
                 }
                 else
                 {
-                    await DriveRetry.ExecuteAsync(drive.Permissions.Create(reader, fileId), "permissions.create");
+                    var create = drive.Permissions.Create(reader, fileId);
+                    if (sharedDrive)
+                        create.SupportsAllDrives = true;
+                    await DriveRetry.ExecuteAsync(create, "permissions.create");
                 }
             }
             catch (Google.GoogleApiException ex) when (allowPrivateDrawing && appType == WorkspaceAppType.DrawIO &&
@@ -1016,6 +1036,13 @@ namespace itexam_v2.Services.CloudStorage
                 System.Diagnostics.Trace.TraceWarning("Drive link sharing denied for a submitted drawing; using the ITExam preview.");
             }
         }
+
+        private static bool IsInheritedDriveManager(Permission permission) =>
+            (permission.Type == "user" || permission.Type == "group") &&
+            (permission.Role == "organizer" || permission.Role == "fileOrganizer") &&
+            permission.PermissionDetails?.Any(d => d.Inherited == true && d.Role == permission.Role) == true &&
+            permission.PermissionDetails.All(d => d.Role == "reader" ||
+                (d.Inherited == true && (d.Role == "organizer" || d.Role == "fileOrganizer")));
 
         private static bool IsSharingDenied(Google.GoogleApiException ex) =>
             (ex.HttpStatusCode == HttpStatusCode.Forbidden || ex.HttpStatusCode == HttpStatusCode.BadRequest) &&
