@@ -321,7 +321,7 @@ namespace itexam_v2.Services.Exams
 
             var exam = await AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), currentUser)
                 .Where(e => e.Id == examId)
-                .Select(e => new { e.Id, e.Title })
+                .Select(e => new { e.Id, e.Title, e.SubjectId })
                 .FirstOrDefaultAsync();
             if (exam == null)
                 return model_Result<ExamResultsExportFile>.Fail("Bạn không có quyền truy cập đề kiểm tra này.");
@@ -333,6 +333,13 @@ namespace itexam_v2.Services.Exams
             if (classId.HasValue && classId.Value > 0)
             {
                 int targetClassId = classId.Value;
+                bool canAccessClass = await _db.TeacherClassAssignments.AsNoTracking()
+                    .AnyAsync(a => a.TeacherId == currentUser.UserId &&
+                        a.ClassId == targetClassId &&
+                        a.SubjectId == exam.SubjectId);
+                if (!canAccessClass)
+                    return model_Result<ExamResultsExportFile>.Fail("Bạn không có quyền tải tệp mẫu cho lớp học này.");
+
                 string className = await _db.Classes.AsNoTracking()
                     .Where(c => c.Id == targetClassId)
                     .Select(c => c.ClassName)
