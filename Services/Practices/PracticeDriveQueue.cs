@@ -164,7 +164,8 @@ namespace itexam_v2.Services.Practices
         internal static bool ScheduleFailure(PracticeDriveJob job, int attempts, DateTime nowUtc, string error, bool permanent)
         {
             job.LastError = ExamPracticeRules.Truncate(error, 500);
-            bool exhausted = attempts >= MaxAttempts || (permanent && job.Kind != PracticeDriveJobKind.LockPracticeFile);
+            bool required = job.Kind == PracticeDriveJobKind.LockPracticeFile || job.Kind == PracticeDriveJobKind.ShareSubmittedPracticeFile;
+            bool exhausted = attempts >= MaxAttempts || (permanent && !required);
             if (!exhausted)
             {
                 job.AvailableAtUtc = nowUtc.Add(RetryDelay(attempts));
@@ -173,7 +174,7 @@ namespace itexam_v2.Services.Practices
 
             bool firstFailure = !job.FailedAtUtc.HasValue;
             job.FailedAtUtc = job.FailedAtUtc ?? nowUtc;
-            job.AvailableAtUtc = job.Kind == PracticeDriveJobKind.LockPracticeFile ? nowUtc.Add(LockRetryDelay) : (DateTime?)null;
+            job.AvailableAtUtc = required ? nowUtc.Add(LockRetryDelay) : (DateTime?)null;
             return firstFailure;
         }
 
@@ -260,6 +261,7 @@ OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserte
                 case PracticeDriveJobKind.CreatePracticeFile:
                     return CreatePracticeFileAsync(storage, folderStore, claim, token, stopping);
                 case PracticeDriveJobKind.LockPracticeFile:
+                case PracticeDriveJobKind.ShareSubmittedPracticeFile:
                     return LockPracticeFileAsync(storage, claim, stopping);
                 default:
                     return Task.FromResult<ApplyResult>(null);
@@ -436,6 +438,15 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
                 (practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && !(practice.EditExpiresAt <= DateTime.Now)))
                 return null;
 
+            if (practice.AccessMode == WorkspaceAccessMode.AnyoneViewOnly &&
+                (practice.Status == PracticeStatus.Submitted || practice.Status == PracticeStatus.Reviewed || practice.Status == PracticeStatus.Graded))
+            {
+                await PracticeWorkspaceService.PublishSubmittedFileAsync(storage, practice);
+                return null;
+            }
+            if (claim.JobKind == PracticeDriveJobKind.ShareSubmittedPracticeFile)
+                return null;
+
             await storage.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
             if (practice.AccessMode != WorkspaceAccessMode.AnyoneCanEdit)
                 return null;
@@ -446,7 +457,10 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
                 var tracked = await db.StudentPractices.FindAsync(ct, practice.Id);
                 DateTime now = DateTime.Now;
                 if (tracked?.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && tracked.EditExpiresAt <= now)
+                {
                     PracticeWorkspaceService.MarkPracticeClosed(tracked, now, submitted: true);
+                    await EnqueueAsync(db, PracticeDriveJobKind.ShareSubmittedPracticeFile, tracked.Id);
+                }
                 return false;
             };
         }

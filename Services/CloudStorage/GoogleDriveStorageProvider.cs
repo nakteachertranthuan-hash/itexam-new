@@ -38,16 +38,19 @@ namespace itexam_v2.Services.CloudStorage
         private static readonly PracticeInstructionPdfCache _sharedInstructionCache =
             new PracticeInstructionPdfCache(64 * 1024 * 1024, TimeSpan.FromMinutes(5));
         private readonly Func<DriveService> _getPracticeDrive;
+        private readonly Func<DriveService> _getLegacyPracticeDrive;
         private readonly PracticeInstructionPdfCache _instructionCache;
         private static readonly HttpClient _httpClient = new HttpClient(DriveHttpClientFactory.Throttle(new HttpClientHandler()));
 
         public CloudProviderType ProviderType => CloudProviderType.GoogleDrive;
 
-        public GoogleDriveStorageProvider() : this(() => _privatePracticeDrive.Value, _sharedInstructionCache) { }
+        public GoogleDriveStorageProvider() : this(() => _privatePracticeDrive.Value, _sharedInstructionCache, () => _driveService.Value) { }
 
-        internal GoogleDriveStorageProvider(Func<DriveService> getPracticeDrive, PracticeInstructionPdfCache instructionCache = null)
+        internal GoogleDriveStorageProvider(Func<DriveService> getPracticeDrive, PracticeInstructionPdfCache instructionCache = null,
+            Func<DriveService> getLegacyPracticeDrive = null)
         {
             _getPracticeDrive = getPracticeDrive;
+            _getLegacyPracticeDrive = getLegacyPracticeDrive ?? getPracticeDrive;
             _instructionCache = instructionCache ?? new PracticeInstructionPdfCache(64 * 1024 * 1024, TimeSpan.FromMinutes(5));
         }
 
@@ -772,7 +775,12 @@ namespace itexam_v2.Services.CloudStorage
         public async Task<byte[]> DownloadPrivateImageAsync(string fileId)
         {
             var drive = _getPracticeDrive();
-            await EnsurePrivateItemAsync(drive, fileId);
+            var get = drive.Files.Get(fileId);
+            get.Fields = "ownedByMe,driveId,mimeType";
+            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
+            if (file.OwnedByMe != true || !string.IsNullOrEmpty(file.DriveId) || file.MimeType != "image/png")
+                throw new InvalidOperationException("Không thể xác minh tệp ảnh sơ đồ.");
+
             var req = drive.Files.Get(fileId);
             using (var buffer = await DriveRetry.DownloadAsync("files.downloadImage", req.MediaDownloader, req.DownloadAsync,
                 "Không tải được ảnh sơ đồ từ Google Drive.", CancellationToken.None))
@@ -915,7 +923,7 @@ namespace itexam_v2.Services.CloudStorage
         private static async Task<List<Permission>> ListPracticePermissionsAsync(DriveService drive, string fileId)
         {
             var list = drive.Permissions.List(fileId);
-            list.Fields = "nextPageToken,permissions(id,type,role,emailAddress,allowFileDiscovery)";
+            list.Fields = "nextPageToken,permissions(id,type,role,emailAddress,allowFileDiscovery,permissionDetails(inherited,role))";
             var permissions = new List<Permission>();
             do
             {
@@ -925,6 +933,98 @@ namespace itexam_v2.Services.CloudStorage
             } while (!string.IsNullOrEmpty(list.PageToken));
             return permissions;
         }
+
+        public async Task SetSubmittedPracticeViewerAsync(string fileId, string permissionId, WorkspaceAppType appType,
+            bool allowPrivateDrawing = false)
+        {
+            if (string.IsNullOrWhiteSpace(fileId))
+                throw new ArgumentException(nameof(fileId));
+
+            string mimeType;
+            switch (appType)
+            {
+                case WorkspaceAppType.GoogleDocs: mimeType = "application/vnd.google-apps.document"; break;
+                case WorkspaceAppType.GoogleSheets: mimeType = "application/vnd.google-apps.spreadsheet"; break;
+                case WorkspaceAppType.GoogleSlides: mimeType = "application/vnd.google-apps.presentation"; break;
+                case WorkspaceAppType.DrawIO: mimeType = "image/png"; break;
+                default: throw new InvalidOperationException("Định dạng bài thực hành không được hỗ trợ.");
+            }
+
+            bool managed = appType != WorkspaceAppType.DrawIO && !string.IsNullOrEmpty(permissionId) &&
+                permissionId.StartsWith(StudentPractice.PrivatePermissionPrefix, StringComparison.Ordinal);
+            var drive = appType == WorkspaceAppType.DrawIO || managed ? _getPracticeDrive() : _getLegacyPracticeDrive();
+            var get = drive.Files.Get(fileId);
+            get.Fields = "ownedByMe,writersCanShare,driveId,mimeType,contentRestrictions(readOnly,ownerRestricted)";
+            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
+            if (file.OwnedByMe != true || !string.IsNullOrEmpty(file.DriveId) || file.MimeType != mimeType)
+                throw new InvalidOperationException("Không thể xác minh tệp thực hành do hệ thống sở hữu.");
+
+            var permissions = await ListPracticePermissionsAsync(drive, fileId);
+            var owners = permissions.Where(p => p.Role == "owner").ToList();
+            var grants = permissions.Where(p => p.Role != "owner").ToList();
+            var link = grants.SingleOrDefault(p => p.Type == "anyone");
+            string studentId = managed ? NamedStudentPermissionId(permissionId) : null;
+            var student = grants.FirstOrDefault(p => p.Type == "user" && p.Id == studentId && !string.IsNullOrEmpty(studentId));
+            if (!IsOwnerOnly(owners) ||
+                grants.Any(p => p != link && p != student && p.Role != "reader") ||
+                grants.Any(p => p.PermissionDetails?.Any(d => d.Inherited == true && d.Role != "reader") == true))
+                throw new InvalidOperationException("Tệp thực hành có quyền chỉnh sửa hoặc nhận xét ngoài phạm vi cho phép.");
+
+            bool locked = file.ContentRestrictions?.Any(r => r.ReadOnly__ == true && r.OwnerRestricted == true) == true;
+            if (file.WritersCanShare != false || !locked)
+            {
+                var updateFile = drive.Files.Update(new Google.Apis.Drive.v3.Data.File
+                {
+                    WritersCanShare = false,
+                    ContentRestrictions = locked ? null : new[] { new ContentRestriction { ReadOnly__ = true, OwnerRestricted = true } }
+                }, fileId);
+                updateFile.Fields = "id";
+                await DriveRetry.ExecuteAsync(updateFile, "files.update");
+            }
+
+            if (student != null && UsesLinkPermission(permissionId))
+            {
+                if (student.PermissionDetails?.All(d => d.Inherited == true) != true)
+                    await DeletePracticePermissionAsync(drive, fileId, student.Id);
+            }
+            else if (student != null && student.Role != "reader")
+            {
+                await DriveRetry.ExecuteAsync(drive.Permissions.Update(new Permission { Role = "reader" },
+                    fileId, student.Id), "permissions.update");
+            }
+
+            if (IsDirectLinkReader(link))
+                return;
+
+            var reader = new Permission { Type = "anyone", Role = "reader", AllowFileDiscovery = false };
+            try
+            {
+                if (link != null && (link.PermissionDetails?.Any(d => d.Inherited == false) == true ||
+                    (link.PermissionDetails == null && link.Role != "reader")))
+                {
+                    reader.Type = null;
+                    await DriveRetry.ExecuteAsync(drive.Permissions.Update(reader, fileId, link.Id), "permissions.update");
+                }
+                else
+                {
+                    await DriveRetry.ExecuteAsync(drive.Permissions.Create(reader, fileId), "permissions.create");
+                }
+            }
+            catch (Google.GoogleApiException ex) when (allowPrivateDrawing && appType == WorkspaceAppType.DrawIO &&
+                (link == null || link.Role == "reader") && IsSharingDenied(ex))
+            {
+                System.Diagnostics.Trace.TraceWarning("Drive link sharing denied for a submitted drawing; using the ITExam preview.");
+            }
+        }
+
+        private static bool IsSharingDenied(Google.GoogleApiException ex) =>
+            (ex.HttpStatusCode == HttpStatusCode.Forbidden || ex.HttpStatusCode == HttpStatusCode.BadRequest) &&
+            ex.Error?.Errors?.Any(error => error.Reason == "domainPolicy" || error.Reason == "invalidSharingRequest" ||
+                error.Reason == "sharingOutsideDomainNotAllowed") == true;
+
+        private static bool IsDirectLinkReader(Permission grant) =>
+            grant?.Type == "anyone" && grant.Role == "reader" && grant.AllowFileDiscovery == false &&
+            grant.PermissionDetails?.Any(d => d.Inherited == false && d.Role == "reader") == true;
 
         public async Task SetPracticeFileEditableAsync(string cloudFileId, string permissionId, bool editable,
             string studentEmail = null)
@@ -1053,6 +1153,8 @@ namespace itexam_v2.Services.CloudStorage
             }
 
             var (grants, studentGrant) = await GetLockedPracticePermissionsAsync(drive, cloudFileId, studentPermissionId);
+            if (grants.Any(IsDirectLinkReader))
+                return null;
 
             if (string.Equals(studentGrant?.EmailAddress, trimmedTeacherEmail, StringComparison.OrdinalIgnoreCase))
             {
@@ -1111,18 +1213,19 @@ namespace itexam_v2.Services.CloudStorage
             var owners = permissions.Where(p => p.Role == "owner").ToList();
             var grants = permissions.Where(p => p.Role != "owner").ToList();
             var studentGrant = grants.FirstOrDefault(p => p.Id == studentId && p.Type == "user");
-            if (!IsOwnerOnly(owners) || (!linkAccess && studentGrant == null))
+            bool hasLinkReader = grants.Any(IsDirectLinkReader);
+            if (!IsOwnerOnly(owners) || (!hasLinkReader && !linkAccess && studentGrant == null))
             {
                 throw new InvalidOperationException("Quyền truy cập tệp thực hành không khớp với tài khoản Google của học sinh.");
             }
 
-            if (linkAccess ? studentGrant != null : studentGrant.Role != "reader")
+            if (studentGrant != null && (studentGrant.Role != "reader" || (linkAccess && !hasLinkReader)))
             {
                 throw new InvalidOperationException("Tệp thực hành chưa được khóa quyền chỉnh sửa của học sinh.");
             }
 
-            if (grants.Any(p => p != studentGrant &&
-                (p.Type != "user" || !string.Equals(p.Role, "reader", StringComparison.OrdinalIgnoreCase))))
+            if (grants.Any(p => p != studentGrant && !IsDirectLinkReader(p) &&
+                (p.Role != "reader" || p.Type == "anyone" || (!hasLinkReader && p.Type != "user"))))
             {
                 throw new InvalidOperationException("Tệp thực hành có quyền chia sẻ không hợp lệ ngoài phạm vi chấm bài.");
             }

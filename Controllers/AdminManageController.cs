@@ -39,7 +39,20 @@ namespace itexam_v2.Controllers
         {
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _adminService.GetIndexInitDataAsync(currentUser);
+            if (SubmittedPracticeRepair.CanRepair(currentUser))
+                ViewBag.SubmittedPracticeRepairStatus = SubmittedPracticeRepair.Status;
             return View(result.Data);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public ActionResult RepairSubmittedPracticeFiles()
+        {
+            if (!SubmittedPracticeRepair.CanRepair(_sessionHelper.GetCurrentSession()))
+                return new HttpStatusCodeResult(403);
+
+            SubmittedPracticeRepair.Start();
+            return RedirectToAction("Index");
         }
 
         [HttpPost]

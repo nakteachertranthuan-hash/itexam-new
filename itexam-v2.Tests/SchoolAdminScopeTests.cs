@@ -1,10 +1,14 @@
 ﻿using System;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
+using itexam_v2.Controllers;
+using itexam_v2.Filters;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Teacher;
+using itexam_v2.Services.Admin;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Dashboard;
 using itexam_v2.Services.Exams;
@@ -19,6 +23,35 @@ namespace itexam_v2.Tests
     {
         private const int OwnSchool = 1;
         private const int OtherSchool = 2;
+
+        [TestCase(UserRole.Admin, null, true)]
+        [TestCase(UserRole.Admin, OwnSchool, false)]
+        [TestCase(UserRole.Teacher, null, false)]
+        [TestCase(UserRole.Student, OwnSchool, false)]
+        public void OnlySystemAdministratorsCanRepairSubmittedDriveFiles(UserRole role, int? schoolId, bool allowed)
+        {
+            Assert.That(SubmittedPracticeRepair.CanRepair(new UserSessionModel { Role = role, SchoolId = schoolId }), Is.EqualTo(allowed));
+            Assert.That(SubmittedPracticeRepair.CanRepair(null), Is.False);
+            var controller = typeof(AdminManageController);
+            var action = controller.GetMethod(nameof(AdminManageController.RepairSubmittedPracticeFiles));
+            Assert.That(controller.IsDefined(typeof(CustomAuthAttribute), true), Is.True);
+            Assert.That(action.IsDefined(typeof(HttpPostAttribute), true), Is.True);
+            Assert.That(action.IsDefined(typeof(ValidateAntiForgeryTokenAttribute), true), Is.True);
+        }
+
+        [Test]
+        public void SubmittedDriveRepairSelectsLockedCloudFilesAndDrawingsButNotDraftsOrDatabaseImages()
+        {
+            var rows = new[]
+            {
+                new StudentPractice { Id = 0, CloudFileId = "sheet", AppType = WorkspaceAppType.GoogleSheets, Status = PracticeStatus.Submitted, AccessMode = WorkspaceAccessMode.AnyoneViewOnly },
+                new StudentPractice { Id = 1, DrawingFileId = "png", AppType = WorkspaceAppType.DrawIO, Status = PracticeStatus.Graded, AccessMode = WorkspaceAccessMode.AnyoneViewOnly },
+                new StudentPractice { Id = 2, DrawingFileId = "draft", AppType = WorkspaceAppType.DrawIO, Status = PracticeStatus.InProgress, AccessMode = WorkspaceAccessMode.AnyoneViewOnly },
+                new StudentPractice { Id = 3, CloudFileId = "editable", Status = PracticeStatus.Submitted, AccessMode = WorkspaceAccessMode.AnyoneCanEdit },
+                new StudentPractice { Id = 4, AppType = WorkspaceAppType.DrawIO, Status = PracticeStatus.Submitted, AccessMode = WorkspaceAccessMode.AnyoneViewOnly }
+            };
+            Assert.That(SubmittedPracticeRepair.Candidates(rows.AsQueryable()).Select(p => p.Id), Is.EqualTo(new[] { 0, 1 }));
+        }
 
         [Test]
         public void TeacherManageAndSaveCanOnlyFindOwnSchoolLessons()

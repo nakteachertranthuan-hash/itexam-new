@@ -381,7 +381,8 @@ namespace itexam_v2.Services.Practices
                 return "Bài thực hành này đã được Giáo viên chấm điểm và khóa chỉnh sửa. Vui lòng xem lại bài ở chế độ Chỉ xem.";
             }
 
-            if (practice.Status == PracticeStatus.Submitted && practice.AccessMode == WorkspaceAccessMode.AnyoneViewOnly)
+            if ((practice.Status == PracticeStatus.Submitted || practice.Status == PracticeStatus.Reviewed) &&
+                practice.AccessMode == WorkspaceAccessMode.AnyoneViewOnly)
             {
                 return "Bài thực hành đã nộp và khóa quyền chỉnh sửa. Bạn chỉ có thể xem lại bài làm.";
             }
@@ -654,6 +655,9 @@ namespace itexam_v2.Services.Practices
                         {
                             return model_Result<bool>.Fail("Em chưa lưu ảnh sơ đồ nào. Hãy bấm \"Lưu sơ đồ\" trước khi nộp bài.");
                         }
+
+                        if (markAsSubmitted)
+                            await PublishSubmittedFileAsync(_cloudProvider, practice);
                     }
                     else if (!practice.IsPreparingFile)
                     {
@@ -662,7 +666,10 @@ namespace itexam_v2.Services.Practices
                             return model_Result<bool>.Fail("Tệp cũ chưa được chuyển sang chế độ riêng tư. Hãy liên hệ quản trị viên.");
                         }
 
-                        await _cloudProvider.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
+                        if (markAsSubmitted || practice.Status != PracticeStatus.InProgress)
+                            await PublishSubmittedFileAsync(_cloudProvider, practice);
+                        else
+                            await _cloudProvider.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
                     }
 
                     MarkPracticeClosed(practice, DateTime.Now, markAsSubmitted);
@@ -681,6 +688,15 @@ namespace itexam_v2.Services.Practices
 
         internal static Task LockPracticeForUpdateAsync(ItExamDbContext db, int id) =>
             db.Database.SqlQuery<int>("SELECT Id FROM dbo.StudentPractices WITH (UPDLOCK) WHERE Id = @p0", id).ToListAsync();
+
+        internal static Task PublishSubmittedFileAsync(IPracticeFileStorage storage, StudentPractice practice,
+            bool allowPrivateDrawing = true)
+        {
+            var fileId = practice.AppType == WorkspaceAppType.DrawIO ? practice.DrawingFileId : practice.CloudFileId;
+            return string.IsNullOrWhiteSpace(fileId)
+                ? Task.CompletedTask
+                : storage.SetSubmittedPracticeViewerAsync(fileId, practice.PermissionId, practice.AppType, allowPrivateDrawing);
+        }
 
         internal static void MarkPracticeClosed(StudentPractice practice, DateTime closedAt, bool submitted)
         {
@@ -823,11 +839,13 @@ namespace itexam_v2.Services.Practices
         internal static async Task<bool> ApplyGradeAsync(IPracticeFileStorage cloudProvider, StudentPractice practice,
             int teacherId, decimal? score, string feedback)
         {
+            bool publish = practice.AppType == WorkspaceAppType.DrawIO || practice.UsesPrivateStorage;
+            if (publish && (practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit || practice.Status == PracticeStatus.InProgress))
+                await PublishSubmittedFileAsync(cloudProvider, practice);
+
             if (practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && !string.IsNullOrWhiteSpace(practice.CloudFileId))
             {
                 if (!practice.UsesPrivateStorage) return false;
-
-                await cloudProvider.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
 
                 practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
                 practice.EditExpiresAt = null;
