@@ -56,6 +56,8 @@ namespace itexam_v2.Models.Lessons
         public string Summary { get; set; }
         public string ContentHtml { get; set; }
         public LessonContentType ContentType { get; set; }
+        public int? InteractiveVersion { get; set; }
+        public InteractiveLessonViewerViewModel InteractiveViewer { get; set; }
         public LearningStatus Status { get; set; }
         public DateTime? CompletedAt { get; set; }
 
@@ -137,11 +139,12 @@ namespace itexam_v2.Models.Lessons
         public decimal QuizPassScore { get; set; } = 6.5m;
     }
 
-    public class InteractiveLessonPreviewViewModel
+    public class InteractiveLessonViewerViewModel
     {
         public int LessonId { get; set; }
         public string Title { get; set; }
         public int Version { get; set; }
+        public string FrameToken { get; set; }
     }
 
     public class LessonPracticeOptionViewModel

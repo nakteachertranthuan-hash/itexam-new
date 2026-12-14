@@ -7,6 +7,7 @@ using itexam_v2.Models.Entities;
 using itexam_v2.Models.Lessons;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Lessons;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data.Entity;
@@ -74,7 +75,17 @@ namespace itexam_v2.Controllers
             }
 
             if (result.Data.ContentType == LessonContentType.InteractiveHtml)
-                return RedirectToAction(nameof(PreviewInteractive), new { id });
+            {
+                if (currentUser.IsTeacher)
+                    return RedirectToAction(nameof(PreviewInteractive), new { id });
+
+                var viewer = new InteractiveLessonViewerViewModel
+                {
+                    LessonId = id, Version = result.Data.InteractiveVersion.Value, Title = result.Data.Title
+                };
+                IssueFrameToken(viewer, currentUser.UserId);
+                result.Data.InteractiveViewer = viewer;
+            }
 
             return View(result.Data);
         }
@@ -188,28 +199,41 @@ namespace itexam_v2.Controllers
         [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
         public async Task<ActionResult> PreviewInteractive(int id)
         {
-            var preview = await _lessonService.GetInteractivePreviewAsync(id, _sessionHelper.GetCurrentSession());
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var preview = await _lessonService.GetInteractivePreviewAsync(id, currentUser);
             if (preview == null)
             {
                 TempData["ErrorMessage"] = "Không tìm thấy bản HTML để xem trước. Hãy tải tệp lên và lưu bài học trước.";
                 return RedirectToAction(nameof(Manage));
             }
+            IssueFrameToken(preview, currentUser.UserId);
             return View(preview);
         }
 
         [HttpGet]
-        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
-        public async Task<ActionResult> InteractiveFrame(int id, int version)
+        [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
+        public async Task<ActionResult> InteractiveFrame(int id, int version, string token)
         {
-            var html = await _lessonService.GetInteractiveFrameAsync(id, version, _sessionHelper.GetCurrentSession());
+            Response.Cache.SetNoStore();
+            var currentUser = _sessionHelper.GetCurrentSession();
+            if (currentUser == null || !InteractiveLessonFrameToken.Current.IsValid(token, currentUser.UserId, id, version, DateTime.UtcNow))
+                return HttpNotFound();
+
+            var html = await _lessonService.GetInteractiveFrameAsync(id, version, currentUser);
             if (html == null)
                 return HttpNotFound();
 
             Response.AppendHeader("Content-Security-Policy", InteractiveLessonContent.FramePolicy);
             Response.AppendHeader("X-Content-Type-Options", "nosniff");
             Response.AppendHeader("Referrer-Policy", "no-referrer");
+            var bridge = System.IO.File.ReadAllText(Server.MapPath("~/Scripts/itexam-lesson.js"), Encoding.UTF8);
+            return Content(InteractiveLessonContent.AddFrameBridge(html, bridge), "text/html", Encoding.UTF8);
+        }
+
+        private void IssueFrameToken(InteractiveLessonViewerViewModel viewer, int userId)
+        {
             Response.Cache.SetNoStore();
-            return Content(html, "text/html", Encoding.UTF8);
+            viewer.FrameToken = InteractiveLessonFrameToken.Current.Issue(userId, viewer.LessonId, viewer.Version, DateTime.UtcNow);
         }
 
         [HttpPost]

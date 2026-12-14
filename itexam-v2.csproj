@@ -479,6 +479,7 @@
     <Compile Include="Services\Exams\WrongQuestionPracticeService.cs" />
     <Compile Include="Services\Lessons\LessonLearningPath.cs" />
     <Compile Include="Services\Lessons\InteractiveLessonContent.cs" />
+    <Compile Include="Services\Lessons\InteractiveLessonFrameToken.cs" />
     <Compile Include="Services\Lessons\LessonService.cs" />
     <Compile Include="Services\Lessons\StudentLessonNoteService.cs" />
     <Compile Include="Services\Practices\PracticeGradingGrantService.cs" />
@@ -530,6 +531,8 @@
     <Content Include="Scripts\activation-codes.js" />
     <Content Include="Scripts\main_js.js" />
     <Content Include="Scripts\lesson-interactive-editor.js" />
+    <Content Include="Scripts\itexam-lesson.js" />
+    <Content Include="Scripts\lesson-interactive-viewer.js" />
     <Content Include="Scripts\workspace-navigation.js" />
     <Content Include="Scripts\requiredJS\tom-select.complete.min.js" />
     <Content Include="Scripts\requiredJS\tom-select-LICENSE.txt" />
@@ -738,6 +741,7 @@
     <Content Include="Views\Lesson\Index.cshtml" />
     <Content Include="Views\Lesson\Manage.cshtml" />
     <Content Include="Views\Lesson\PreviewInteractive.cshtml" />
+    <Content Include="Views\Lesson\_InteractiveViewer.cshtml" />
     <Content Include="Views\Lesson\Study.cshtml" />
     <Content Include="Views\StudentPortal\Index.cshtml" />
     <Content Include="Views\StudentPortal\ExamHistory.cshtml" />

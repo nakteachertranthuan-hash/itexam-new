@@ -1,9 +1,13 @@
 using System;
+using System.Data.Entity;
+using System.Data.Entity.Infrastructure;
 using System.IO;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Mvc;
 using itexam_v2.Common.Enums;
@@ -99,7 +103,7 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public void InteractiveLessonsAreHiddenFromStudentsAndTeacherPackagesUseSchoolAndSubjectScope()
+        public void TeacherPackagesUseSchoolAndSubjectScope()
         {
             var teacher = new UserSessionModel { Role = UserRole.Teacher, UserId = 4, SchoolId = 1 };
             var student = new UserSessionModel { Role = UserRole.Student, UserId = 9, SchoolId = 1, Grade = GradeLevel.Grade6 };
@@ -112,8 +116,6 @@ namespace itexam_v2.Tests
                 new Lesson { Id = 4, SchoolId = 1, SubjectId = 3, Grade = GradeLevel.Grade6, CreatedByUserId = 4, ContentType = LessonContentType.InteractiveHtml }
             }.AsQueryable();
             var packages = lessons.Select(l => new LessonInteractivePackage { LessonId = l.Id }).ToList().AsQueryable();
-            Assert.That(LessonScope.ForStudent(lessons, student).Select(l => l.Id), Is.EqualTo(new[] { 3 }));
-            Assert.That(LessonScope.OpenForStudent(lessons, student).Select(l => l.Id), Is.EqualTo(new[] { 3 }));
             var subjects = new[] { 2 };
             Assert.That(LessonScope.InteractivePackagesForTeacher(packages, lessons, student, subjects, 0), Is.Empty);
             foreach (int id in new[] { 0, 4 })
@@ -123,7 +125,6 @@ namespace itexam_v2.Tests
         }
 
         [TestCase(nameof(LessonController.PreviewInteractive), false)]
-        [TestCase(nameof(LessonController.InteractiveFrame), false)]
         [TestCase(nameof(LessonController.GetInteractiveCheckpoints), true)]
         public void PreviewAndAnswerEndpointsRequireVerifiedTeachers(string action, bool modifiesForm)
         {
@@ -141,6 +142,120 @@ namespace itexam_v2.Tests
             {
                 Assert.That(method.GetCustomAttribute<HttpGetAttribute>(), Is.Not.Null);
             }
+        }
+
+        [Test]
+        public void StudentListsPublishedInteractiveLessonsButFrameRequiresOpenLessonAndLatestVersion()
+        {
+            var student = new UserSessionModel { Role = UserRole.Student, UserId = 9, SchoolId = 1, Grade = GradeLevel.Grade6 };
+            var lessons = new[]
+            {
+                InteractiveLesson(0),
+                InteractiveLesson(1, locked: true),
+                InteractiveLesson(2, published: false),
+                InteractiveLesson(3, schoolId: 2),
+                InteractiveLesson(4, grade: GradeLevel.Grade7),
+                new Lesson { Id = 5, SchoolId = 1, Grade = GradeLevel.Grade6, IsPublished = true }
+            }.AsQueryable();
+            var packages = lessons.Select(l => new LessonInteractivePackage { LessonId = l.Id, Version = 1 })
+                .ToList();
+            packages.Add(new LessonInteractivePackage { LessonId = 0, Version = 2 });
+            Assert.That(LessonScope.ForStudent(lessons, student).Select(l => l.Id), Is.EqualTo(new[] { 0, 1, 5 }));
+            Assert.That(LessonScope.OpenForStudent(lessons, student).Select(l => l.Id), Is.EqualTo(new[] { 0, 5 }));
+            var latest = LessonScope.InteractivePackagesForStudent(packages.AsQueryable(), lessons, student, 0);
+            Assert.That(latest.Single().Version, Is.EqualTo(2));
+            Assert.That(latest.Where(p => p.Version == 1), Is.Empty);
+            foreach (var id in new[] { 1, 2, 3, 4, 5 })
+                Assert.That(LessonScope.InteractivePackagesForStudent(packages.AsQueryable(), lessons, student, id), Is.Empty);
+        }
+
+        [Test]
+        public void FrameEndpointRequiresVerifiedStudentOrTeacher()
+        {
+            var method = typeof(LessonController).GetMethod(nameof(LessonController.InteractiveFrame));
+            var auth = method.GetCustomAttribute<CustomAuthAttribute>();
+            Assert.That(auth.VerifyWithDatabase, Is.True);
+            var roles = typeof(CustomAuthAttribute).GetField("_allowedRoles", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(roles.GetValue(auth), Is.EqualTo(new[] { UserRole.Student, UserRole.Teacher }));
+            Assert.That(method.GetCustomAttribute<HttpGetAttribute>(), Is.Not.Null);
+        }
+
+        [Test]
+        public void FrameTokenIsShortLivedBoundToEveryIdAndTamperProof()
+        {
+            var signer = new InteractiveLessonFrameToken(new byte[32]);
+            var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            string token = signer.Issue(9, 0, 2, now);
+            Assert.That(signer.IsValid(token, 9, 0, 2, now.AddMinutes(4)), Is.True);
+            Assert.That(signer.IsValid(token, 9, 0, 2, now.AddMinutes(5)), Is.False);
+            Assert.That(signer.IsValid(token, 8, 0, 2, now), Is.False);
+            Assert.That(signer.IsValid(token, 9, 1, 2, now), Is.False);
+            Assert.That(signer.IsValid(token, 9, 0, 3, now), Is.False);
+            var data = System.Web.HttpServerUtility.UrlTokenDecode(token);
+            data[data.Length - 1] ^= 1;
+            Assert.That(signer.IsValid(System.Web.HttpServerUtility.UrlTokenEncode(data), 9, 0, 2, now), Is.False);
+        }
+
+        [TestCase("<!DOCTYPE html><!--intro--><html lang='vi'><head data-label='a>b'>")]
+        [TestCase("<!DOCTYPE html><html>")]
+        [TestCase("")]
+        public void FrameBridgePrecedesLessonScriptsAndPreservesDocumentPreamble(string preamble)
+        {
+            const string lesson = "<script>ITExamLesson.finish();</script>";
+            string result = InteractiveLessonContent.AddFrameBridge(preamble + lesson, "window.ITExamLesson = {};");
+            Assert.That(result, Does.StartWith(preamble + "<script>\nwindow.ITExamLesson"));
+            Assert.That(result, Does.EndWith(lesson));
+        }
+
+        [Test]
+        public async Task CompleteLessonServiceRejectsOpenInteractiveLessonBeforeProgressAccess()
+        {
+            using (var db = new ItExamDbContext
+            {
+                Lessons = new InMemoryLessons(InteractiveLesson(0)),
+                StudentLessons = null
+            })
+            {
+                var result = await new LessonService(db, new StudentAuth()).MarkLessonCompletedAsync(0);
+                Assert.That(result.IsSuccess, Is.False);
+                Assert.That(result.Message, Is.EqualTo("Không thể đánh dấu hoàn thành thủ công cho bài học này."));
+            }
+        }
+
+        private static Lesson InteractiveLesson(int id, bool locked = false, bool published = true,
+            int schoolId = 1, GradeLevel grade = GradeLevel.Grade6)
+        {
+            return new Lesson { Id = id, SchoolId = schoolId, Grade = grade, IsPublished = published,
+                IsLocked = locked, ContentType = LessonContentType.InteractiveHtml };
+        }
+
+        private sealed class StudentAuth : IAuthVerificationService
+        {
+            public Task<model_Result<UserSessionModel>> VerifyActiveSessionAsync(bool forceDbCheck = true, bool requireCompletedProfile = true)
+            {
+                return Task.FromResult(model_Result<UserSessionModel>.Success(
+                    new UserSessionModel { Role = UserRole.Student, UserId = 9, SchoolId = 1, Grade = GradeLevel.Grade6 }));
+            }
+        }
+
+        private sealed class InMemoryLessons : DbSet<Lesson>, IQueryable<Lesson>, IDbAsyncQueryProvider
+        {
+            private readonly IQueryable<Lesson> _lessons;
+
+            internal InMemoryLessons(params Lesson[] lessons) { _lessons = lessons.AsQueryable(); }
+
+            Type IQueryable.ElementType => typeof(Lesson);
+            Expression IQueryable.Expression => _lessons.Expression;
+            IQueryProvider IQueryable.Provider => this;
+            IQueryable IQueryProvider.CreateQuery(Expression expression) => new InMemoryLessons(
+                _lessons.Provider.CreateQuery<Lesson>(expression).ToArray());
+            IQueryable<T> IQueryProvider.CreateQuery<T>(Expression expression) => (IQueryable<T>)((IQueryProvider)this).CreateQuery(expression);
+            object IQueryProvider.Execute(Expression expression) => _lessons.Provider.Execute(expression);
+            T IQueryProvider.Execute<T>(Expression expression) => _lessons.Provider.Execute<T>(expression);
+            public Task<object> ExecuteAsync(Expression expression, CancellationToken cancellationToken) =>
+                Task.FromResult(_lessons.Provider.Execute(expression));
+            public Task<T> ExecuteAsync<T>(Expression expression, CancellationToken cancellationToken) =>
+                Task.FromResult(_lessons.Provider.Execute<T>(expression));
         }
 
         private sealed class TeacherAuth : IAuthVerificationService

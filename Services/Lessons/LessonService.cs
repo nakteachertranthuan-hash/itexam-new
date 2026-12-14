@@ -51,7 +51,8 @@ namespace itexam_v2.Services.Lessons
                 return lessons.Where(l => false);
 
             var grade = student.Grade.Value;
-            return ForUser(lessons, student).Where(l => l.Grade == grade && l.IsPublished && l.ContentType == LessonContentType.RichText);
+            return ForUser(lessons, student).Where(l => l.Grade == grade && l.IsPublished &&
+                (l.ContentType == LessonContentType.RichText || l.ContentType == LessonContentType.InteractiveHtml));
         }
 
         internal static IQueryable<Lesson> ForTeacher(IQueryable<Lesson> lessons, UserSessionModel teacher,
@@ -67,6 +68,20 @@ namespace itexam_v2.Services.Lessons
         internal static IQueryable<Lesson> OpenForStudent(IQueryable<Lesson> lessons, UserSessionModel student)
         {
             return ForStudent(lessons, student).Where(l => !l.IsLocked);
+        }
+
+        internal static IQueryable<Lesson> ManuallyCompletableForStudent(IQueryable<Lesson> lessons, UserSessionModel student)
+        {
+            return OpenForStudent(lessons, student).Where(l => l.ContentType == LessonContentType.RichText);
+        }
+
+        internal static IQueryable<LessonInteractivePackage> InteractivePackagesForStudent(
+            IQueryable<LessonInteractivePackage> packages, IQueryable<Lesson> lessons, UserSessionModel student, int lessonId)
+        {
+            var allowed = OpenForStudent(lessons, student)
+                .Where(l => l.Id == lessonId && l.ContentType == LessonContentType.InteractiveHtml);
+            return packages.Where(p => allowed.Any(l => l.Id == p.LessonId))
+                .OrderByDescending(p => p.Version).Take(1);
         }
 
         internal static IQueryable<LessonInteractivePackage> InteractivePackagesForTeacher(
@@ -91,8 +106,8 @@ namespace itexam_v2.Services.Lessons
         Task<model_Result<int>> SaveLessonByTeacherAsync(LessonUpsertViewModel model, LessonInteractivePackage upload = null);
         Task<model_Result<bool>> DeleteLessonByTeacherAsync(int lessonId);
         Task<model_Result<bool>> SetLessonAvailabilityAsync(int lessonId, bool isPublished, bool isLocked);
-        Task<InteractiveLessonPreviewViewModel> GetInteractivePreviewAsync(int lessonId, UserSessionModel teacher);
-        Task<string> GetInteractiveFrameAsync(int lessonId, int version, UserSessionModel teacher);
+        Task<InteractiveLessonViewerViewModel> GetInteractivePreviewAsync(int lessonId, UserSessionModel teacher);
+        Task<string> GetInteractiveFrameAsync(int lessonId, int version, UserSessionModel viewer);
         Task<LessonInteractivePackage> GetInteractiveEditorPackageAsync(int lessonId, UserSessionModel teacher);
     }
 
@@ -263,6 +278,14 @@ namespace itexam_v2.Services.Lessons
                 return model_Result<LessonDetailViewModel>.Fail("Không tìm thấy bài học hoặc bài học chưa được mở cho em.");
             }
 
+            int? interactiveVersion = null;
+            if (currentUser.IsStudent && lesson.ContentType == LessonContentType.InteractiveHtml)
+            {
+                interactiveVersion = await StudentPackages(lessonId, currentUser).Select(p => (int?)p.Version).FirstOrDefaultAsync();
+                if (!interactiveVersion.HasValue)
+                    return model_Result<LessonDetailViewModel>.Fail("Bài học chưa có nội dung HTML tương tác.");
+            }
+
             LearningStatus currentStatus = LearningStatus.NotStarted;
             DateTime? completedAt = null;
 
@@ -384,6 +407,7 @@ namespace itexam_v2.Services.Lessons
                 Summary = lesson.Summary,
                 ContentHtml = lesson.ContentHtml,
                 ContentType = lesson.ContentType,
+                InteractiveVersion = interactiveVersion,
                 Status = currentStatus,
                 CompletedAt = completedAt,
                 PreviousLessonId = prevId,
@@ -428,9 +452,9 @@ namespace itexam_v2.Services.Lessons
                 return model_Result<bool>.Fail("Chỉ tài khoản Học sinh mới cần đánh dấu hoàn thành bài học.");
             }
 
-            if (!await LessonScope.OpenForStudent(_db.Lessons.AsNoTracking(), student).AnyAsync(l => l.Id == lessonId))
+            if (!await LessonScope.ManuallyCompletableForStudent(_db.Lessons.AsNoTracking(), student).AnyAsync(l => l.Id == lessonId))
             {
-                return model_Result<bool>.Fail("Bài học không tồn tại hoặc không thuộc khối lớp của bạn.");
+                return model_Result<bool>.Fail("Không thể đánh dấu hoàn thành thủ công cho bài học này.");
             }
 
             var progress = await _db.StudentLessons
@@ -723,16 +747,17 @@ namespace itexam_v2.Services.Lessons
             return model_Result<int>.Success(entity.Id, "Lưu bài giảng thành công.");
         }
 
-        public Task<InteractiveLessonPreviewViewModel> GetInteractivePreviewAsync(int lessonId, UserSessionModel teacher)
+        public Task<InteractiveLessonViewerViewModel> GetInteractivePreviewAsync(int lessonId, UserSessionModel teacher)
         {
             return TeacherPackages(lessonId, teacher).OrderByDescending(p => p.Version)
-                .Select(p => new InteractiveLessonPreviewViewModel { LessonId = p.LessonId, Title = p.Lesson.Title, Version = p.Version })
+                .Select(p => new InteractiveLessonViewerViewModel { LessonId = p.LessonId, Title = p.Lesson.Title, Version = p.Version })
                 .FirstOrDefaultAsync();
         }
 
-        public Task<string> GetInteractiveFrameAsync(int lessonId, int version, UserSessionModel teacher)
+        public Task<string> GetInteractiveFrameAsync(int lessonId, int version, UserSessionModel viewer)
         {
-            return TeacherPackages(lessonId, teacher).Where(p => p.Version == version).Select(p => p.Html).FirstOrDefaultAsync();
+            var packages = viewer.IsStudent ? StudentPackages(lessonId, viewer) : TeacherPackages(lessonId, viewer);
+            return packages.Where(p => p.Version == version).Select(p => p.Html).FirstOrDefaultAsync();
         }
 
         public async Task<LessonInteractivePackage> GetInteractiveEditorPackageAsync(int lessonId, UserSessionModel teacher)
@@ -758,6 +783,12 @@ namespace itexam_v2.Services.Lessons
             var subjects = new AccessScopeService(_db).GetTeachingSubjectIds(teacher);
             return LessonScope.InteractivePackagesForTeacher(_db.LessonInteractivePackages.AsNoTracking(),
                 _db.Lessons.AsNoTracking(), teacher, subjects, lessonId);
+        }
+
+        private IQueryable<LessonInteractivePackage> StudentPackages(int lessonId, UserSessionModel student)
+        {
+            return LessonScope.InteractivePackagesForStudent(_db.LessonInteractivePackages.AsNoTracking(),
+                _db.Lessons.AsNoTracking(), student, lessonId);
         }
 
         public Task<model_Result<bool>> DeleteLessonByTeacherAsync(int lessonId)
