@@ -807,8 +807,9 @@ namespace itexam_v2.Tests
             }
         }
 
-        [Test]
-        public async Task ExamOutboxKeepsExpiryLockPrivateThenPublishesAfterSubmissionIdempotently()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ExamOutboxVerifiesBeforePublishingAndKeepsVerificationIfSharingFails(bool sharingDenied)
         {
             const string linkReader = @"{""id"":""anyoneWithLink"",""type"":""anyone"",""role"":""reader"",""allowFileDiscovery"":false}";
             string file = PrivateFile("workspace", "spreadsheet");
@@ -822,17 +823,24 @@ namespace itexam_v2.Tests
             http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student, LinkWriter));
             http.Expect("DELETE", "/files/workspace/permissions/student", "");
             http.Expect("DELETE", "/files/workspace/permissions/anyoneWithLink", "");
+            var cutoff = DateTime.Now;
+            http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", cutoff.AddMinutes(-1)));
+            http.Expect("GET", "/files/workspace/revisions", Revisions(Revision("on-time", cutoff.AddMinutes(-1))));
             http.Expect("GET", "/files/workspace", file);
             http.Expect("GET", "/files/workspace/permissions", Permissions(Owner));
             http.Expect("PATCH", "/files/workspace", locked,
                 verifyBody: body => Assert.That(body, Does.Contain(@"""readOnly"":true").And.Contain(@"""ownerRestricted"":true")));
-            http.Expect("POST", "/files/workspace/permissions", linkReader, verifyBody: body =>
+            http.Expect("POST", "/files/workspace/permissions", sharingDenied ? DriveError(403, "domainPolicy") : linkReader,
+                status: sharingDenied ? HttpStatusCode.Forbidden : HttpStatusCode.OK, verifyBody: body =>
             {
                 AssertLinkReaderBody(body);
                 Assert.That(body, Does.Contain(@"""type"":""anyone"""));
             });
-            http.Expect("GET", "/files/workspace", locked);
-            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, linkReader));
+            if (!sharingDenied)
+            {
+                http.Expect("GET", "/files/workspace", locked);
+                http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, linkReader));
+            }
 
             using (var drive = NewDrive(http))
             {
@@ -841,10 +849,14 @@ namespace itexam_v2.Tests
                 var lockTime = artifact.DriveLockedAt;
                 Assert.That(lockTime, Is.Not.Null);
                 Assert.That(artifact.EditUrl, Is.Null);
-                Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(storage, artifact, false, false,
-                    CancellationToken.None, submitted: true), Is.Null);
+                artifact.DriveVerificationCutoff = cutoff;
+                Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(storage, artifact, true, false,
+                    CancellationToken.None), Is.Null);
                 Assert.That(artifact.DriveLockedAt, Is.EqualTo(lockTime));
-                await ExamPracticeService.PublishSubmittedArtifactAsync(storage, artifact);
+                Assert.That(artifact.DriveVerifiedAtUtc, Is.Not.Null);
+                Assert.That(artifact.CaptureError, Is.Null);
+                if (!sharingDenied)
+                    await ExamPracticeService.PublishSubmittedArtifactAsync(storage, artifact);
             }
             http.AssertDone();
         }
@@ -875,9 +887,10 @@ namespace itexam_v2.Tests
         {
             DateTime cutoff = DateTime.Now;
             var http = new FakeDriveHandler();
-            ExpectSubmittedExamLock(http);
+            ExpectRoleUpdate(http, "reader");
             http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", cutoff.AddMinutes(-1)));
             http.Expect("GET", "/files/workspace/revisions", Revisions(Revision("on-time", cutoff.AddMinutes(-1))));
+            ExpectSubmittedExamPublish(http);
             var artifact = ExamArtifact();
 
             using (var drive = NewDrive(http))
@@ -900,9 +913,10 @@ namespace itexam_v2.Tests
         {
             DateTime cutoff = DateTime.Now;
             var http = new FakeDriveHandler();
-            ExpectSubmittedExamLock(http);
+            ExpectRoleUpdate(http, "reader");
             http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", cutoff.AddMinutes(-1)));
             http.Expect("GET", "/files/workspace/revisions", Revisions(Revision("on-time", cutoff.AddMinutes(-1))));
+            ExpectSubmittedExamPublish(http);
             http.Expect("GET", "/files/workspace/export", "%PDF-exam", query: "mimeType=application%2Fpdf");
             var artifact = ExamArtifact();
 
@@ -984,13 +998,17 @@ namespace itexam_v2.Tests
         {
             DateTime cutoff = DateTime.Now.AddMinutes(-10);
             var http = new FakeDriveHandler();
-            ExpectSubmittedExamLock(http);
+            ExpectRoleUpdate(http, "reader");
             http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", cutoff.AddMinutes(5)));
             http.Expect("GET", "/files/workspace/revisions", Revisions(Revision("late", cutoff.AddMinutes(5))));
             var artifact = ExamArtifact();
 
             using (var drive = NewDrive(http))
-                await ExamPracticeService.CaptureArtifactAsync(new GoogleDriveStorageProvider(() => drive), artifact, cutoff, cutoff);
+            {
+                artifact.DriveVerificationCutoff = cutoff;
+                Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(new GoogleDriveStorageProvider(() => drive),
+                    artifact, true, false, CancellationToken.None), Is.Not.Null);
+            }
 
             http.AssertDone();
             Assert.That(artifact.CaptureError, Does.Contain("người chỉnh sửa ẩn danh").And.Contain("sau giờ nộp"));
@@ -1499,7 +1517,7 @@ namespace itexam_v2.Tests
             DateTime submitted = DateTime.Now.AddMinutes(-10);
             DateTime modified = submitted.AddMinutes(lateFile ? 5 : -1);
             var http = new FakeDriveHandler();
-            ExpectSubmittedExamLock(http);
+            ExpectRoleUpdate(http, "reader");
             http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", modified));
             http.Expect("GET", "/files/workspace/revisions", apiError ? "{}" : Revisions(),
                 status: apiError ? HttpStatusCode.Forbidden : HttpStatusCode.OK);
@@ -1903,13 +1921,11 @@ namespace itexam_v2.Tests
             });
         }
 
-        private static void ExpectSubmittedExamLock(FakeDriveHandler http)
+        private static void ExpectSubmittedExamPublish(FakeDriveHandler http)
         {
             http.Expect("GET", "/files/workspace", PrivateFile("workspace"));
-            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student.Replace("writer", "reader")));
             http.Expect("PATCH", "/files/workspace", @"{""id"":""workspace""}");
-            http.Expect("PATCH", "/files/workspace/permissions/student", @"{""id"":""student""}",
-                verifyBody: body => Assert.That(body, Does.Contain(@"""role"":""reader""")));
             http.Expect("POST", "/files/workspace/permissions", @"{""id"":""anyoneWithLink""}", verifyBody: AssertLinkReaderBody);
         }
 

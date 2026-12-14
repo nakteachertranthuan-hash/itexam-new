@@ -60,7 +60,8 @@ namespace itexam_v2.Services.Admin
                 (a.Attempt.Status == ExamAttemptStatus.Submitted || a.Attempt.Status == ExamAttemptStatus.TimeoutSubmitted) &&
                 (a.AppType == WorkspaceAppType.DrawIO
                     ? a.CapturedAt != null && a.DrawingFileId != null && a.DrawingFileId != ""
-                    : a.DriveLockedAt != null && a.EditUrl == null && a.CloudFileId != null && a.CloudFileId != ""));
+                    : a.DriveLockedAt != null && a.EditUrl == null && a.DriveVerifiedAtUtc != null &&
+                        (a.CaptureError == null || a.CaptureError == "") && a.CloudFileId != null && a.CloudFileId != ""));
 
         private static async Task RunAsync(CancellationToken stopping)
         {

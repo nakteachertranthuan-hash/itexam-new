@@ -117,7 +117,7 @@ namespace itexam_v2.Services.Exams
                     artifact.PermissionId = await _storage.OpenPracticeFileAsync(artifact.CloudFileId, artifact.PermissionId, studentEmail);
                     if (DateTime.Now >= context.ExpiresAt)
                     {
-                        await LockDriveArtifactAsync(_storage, artifact, submitted: false);
+                        await LockDriveArtifactAsync(_storage, artifact);
                     }
                     await _db.SaveChangesAsync();
                     transaction.Commit();
@@ -262,13 +262,22 @@ namespace itexam_v2.Services.Exams
                 artifact.AppType == WorkspaceAppType.DrawIO ? artifact.DrawingFileId : artifact.CloudFileId,
                 artifact.PermissionId, artifact.AppType);
 
-        internal static async Task LockDriveArtifactAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact,
-            bool submitted = true)
+        internal static async Task TryPublishSubmittedArtifactAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact)
         {
-            if (submitted)
+            try
+            {
                 await PublishSubmittedArtifactAsync(storage, artifact);
-            else
-                await storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                Trace.TraceWarning("Submitted exam practice sharing failed: attemptId={0}; questionId={1}; exception={2}",
+                    artifact.AttemptId, artifact.QuestionId, ex.GetType().Name);
+            }
+        }
+
+        internal static async Task LockDriveArtifactAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact)
+        {
+            await storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
             artifact.DriveLockedAt = artifact.DriveLockedAt ?? DateTime.Now;
             artifact.EditUrl = null;
         }
@@ -286,8 +295,12 @@ namespace itexam_v2.Services.Exams
                 var verification = await storage.VerifyPracticeFileAsync(artifact.CloudFileId, cutoff);
                 StoreDriveVerification(artifact, verification);
                 artifact.CapturedAt = DateTime.Now;
-                if (capturePdfSnapshot && artifact.DriveVerifiedAtUtc.HasValue)
-                    await CapturePdfArchiveAsync(storage, artifact);
+                if (artifact.DriveVerifiedAtUtc.HasValue)
+                {
+                    await TryPublishSubmittedArtifactAsync(storage, artifact);
+                    if (capturePdfSnapshot)
+                        await CapturePdfArchiveAsync(storage, artifact);
+                }
             }
             catch (Exception ex)
             {
@@ -329,6 +342,7 @@ namespace itexam_v2.Services.Exams
                     return false;
 
                 artifact.CapturedAt = artifact.CapturedAt ?? DateTime.Now;
+                await TryPublishSubmittedArtifactAsync(storage, artifact);
                 return true;
             }
             catch (Exception ex)

@@ -416,14 +416,14 @@ namespace itexam_v2.Tests
             Assert.That(error, Is.Not.Null);
             Assert.That(artifact.DriveVerifiedAtUtc, Is.Null);
             Assert.That(ExamWorkflowService.ArtifactSummary.Compile()(artifact).BlocksGrading, Is.True);
-            Assert.That(drive.EditabilityChanges.Count, Is.EqualTo(2));
-            Assert.That(drive.SubmittedViewerCalls, Is.EqualTo(1));
+            Assert.That(drive.EditabilityChanges.Count, Is.EqualTo(1));
+            Assert.That(drive.SubmittedViewerCalls, Is.Zero);
 
             drive.ModifiedUtc = deadline.AddSeconds(-1).ToUniversalTime();
             Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, false, CancellationToken.None), Is.Null);
             Assert.That(ExamWorkflowService.ArtifactSummary.Compile()(artifact).HasVerifiedOriginal, Is.True);
-            Assert.That(drive.EditabilityChanges.Count, Is.EqualTo(3));
-            Assert.That(drive.SubmittedViewerCalls, Is.EqualTo(2));
+            Assert.That(drive.EditabilityChanges.Count, Is.EqualTo(1));
+            Assert.That(drive.SubmittedViewerCalls, Is.EqualTo(1));
             Assert.That(ExamPracticeCaptureOutbox.Cutoff(deadline.AddMinutes(-5), deadline), Is.EqualTo(deadline.AddMinutes(-5)));
         }
 
@@ -767,7 +767,7 @@ namespace itexam_v2.Tests
             public Task SetSubmittedPracticeViewerAsync(string fileId, string permissionId, WorkspaceAppType appType, bool allowPrivateDrawing = false)
             {
                 SubmittedViewerCalls++;
-                return SetPracticeFileEditableAsync(fileId, permissionId, false);
+                return Task.CompletedTask;
             }
             public Task<string> GrantPracticeViewerAsync(string cloudFileId, string studentPermissionId, string teacherEmail, DateTime? cutoffLocal = null, DateTime? expiresAtUtc = null)
                 => throw new NotSupportedException();

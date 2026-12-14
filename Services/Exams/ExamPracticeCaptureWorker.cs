@@ -159,10 +159,15 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", toke
             await DriveSlots.WaitAsync(stopping);
             try
             {
-                bool publish = submitted || capture;
-                if (publish || !artifact.DriveLockedAt.HasValue)
-                    await ExamPracticeService.LockDriveArtifactAsync(storage, artifact, publish);
-                if (!capture || artifact.AppType == WorkspaceAppType.DrawIO)
+                if (artifact.AppType == WorkspaceAppType.DrawIO)
+                {
+                    if (submitted || capture)
+                        await ExamPracticeService.PublishSubmittedArtifactAsync(storage, artifact);
+                    return null;
+                }
+                if (!artifact.DriveLockedAt.HasValue)
+                    await ExamPracticeService.LockDriveArtifactAsync(storage, artifact);
+                if (!capture)
                     return null;
 
                 var verification = await storage.VerifyPracticeFileAsync(artifact.CloudFileId, artifact.DriveVerificationCutoff.Value);
@@ -171,6 +176,7 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", toke
                     return artifact.CaptureError;
 
                 artifact.CapturedAt = artifact.CapturedAt ?? DateTime.Now;
+                await ExamPracticeService.TryPublishSubmittedArtifactAsync(storage, artifact);
                 if (archivePdf && !(artifact.Content?.Length > 0 &&
                     string.Equals(artifact.ContentType, "application/pdf", StringComparison.OrdinalIgnoreCase)))
                     await ExamPracticeService.CapturePdfArchiveAsync(storage, artifact);
