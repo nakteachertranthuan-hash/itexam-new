@@ -328,6 +328,22 @@ namespace itexam_v2.Services.CloudStorage
             DateTime? cutoffLocal = null)
         {
             var drive = _getPracticeDrive();
+            await VerifyLockedPracticeAsync(drive, cloudFileId, studentPermissionId, cutoffLocal);
+            return await ExportFileAsync(drive, cloudFileId, mimeType, CancellationToken.None);
+        }
+
+        internal async Task<string> GetLockedSheetPreviewUrlAsync(string cloudFileId, string studentPermissionId,
+            DateTime cutoffLocal)
+        {
+            var grants = await VerifyLockedPracticeAsync(_getPracticeDrive(), cloudFileId, studentPermissionId, cutoffLocal);
+            return grants.Any(IsDirectLinkReader)
+                ? "https://docs.google.com/spreadsheets/d/" + Uri.EscapeDataString(cloudFileId) + "/preview"
+                : null;
+        }
+
+        private static async Task<List<Permission>> VerifyLockedPracticeAsync(DriveService drive, string cloudFileId,
+            string studentPermissionId, DateTime? cutoffLocal)
+        {
             var get = drive.Files.Get(cloudFileId);
             get.Fields = PracticeVerificationFields;
             var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
@@ -343,8 +359,8 @@ namespace itexam_v2.Services.CloudStorage
                     throw new InvalidOperationException(verification.Error);
             }
 
-            await GetLockedPracticePermissionsAsync(drive, cloudFileId, studentPermissionId);
-            return await ExportFileAsync(drive, cloudFileId, mimeType, CancellationToken.None);
+            var (grants, _) = await GetLockedPracticePermissionsAsync(drive, cloudFileId, studentPermissionId);
+            return grants;
         }
 
         private const string PracticeVerificationFields = "id,ownedByMe,writersCanShare,driveId,modifiedTime,owners(emailAddress)";

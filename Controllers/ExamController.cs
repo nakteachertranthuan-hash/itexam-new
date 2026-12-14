@@ -279,7 +279,7 @@ namespace itexam_v2.Controllers
 
         [HttpGet]
         [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
-        public async Task<ActionResult> OriginalPracticeContent(int attemptId, int questionId, bool pdf = false)
+        public async Task<ActionResult> OriginalPracticeContent(int attemptId, int questionId, bool pdf = false, bool sheetPreview = false)
         {
             Response.Cache.SetCacheability(HttpCacheability.NoCache);
             Response.Cache.SetNoStore();
@@ -296,19 +296,27 @@ namespace itexam_v2.Controllers
             }
 
             var (artifact, cutoff) = access.Data;
+            if (sheetPreview && (pdf || artifact.AppType != WorkspaceAppType.GoogleSheets))
+                return HttpNotFound();
             string mimeType = PracticeOriginalPreview.GetExportMimeType(artifact.AppType, pdf);
             if (mimeType == null)
                 return HttpNotFound();
 
             try
             {
+                if (sheetPreview)
+                {
+                    var url = await _storage.GetLockedSheetPreviewUrlAsync(artifact.CloudFileId, artifact.PermissionId, cutoff);
+                    return Json(new { url }, JsonRequestBehavior.AllowGet);
+                }
+
                 var source = await _storage.ExportLockedPracticeAsync(artifact.CloudFileId, artifact.PermissionId, mimeType, cutoff);
                 if (mimeType == PracticeOriginalPreview.PdfMimeType)
                     return File(source, mimeType);
 
                 using (source)
                 {
-                    string html = PracticeOriginalPreview.RenderArchive(source);
+                    string html = PracticeOriginalPreview.RenderArchive(source, sheetsStyle: artifact.AppType == WorkspaceAppType.GoogleSheets);
                     Response.AppendHeader("Content-Security-Policy",
                         "sandbox; frame-ancestors 'self'; " + PracticeOriginalPreview.ContentPolicy);
                     return Content(html, "text/html", Encoding.UTF8);

@@ -58,7 +58,7 @@ namespace itexam_v2.Services.Practices
         internal const string ContentPolicy =
             "default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
 
-        internal static string RenderArchive(Stream source)
+        internal static string RenderArchive(Stream source, bool sheetsStyle = false)
         {
             if (!source.CanSeek || source.Length > MaxArchiveBytes)
             {
@@ -114,7 +114,15 @@ namespace itexam_v2.Services.Practices
                     "<title>Bản xem bài thực hành</title><style>body{font:16px/1.55 system-ui,sans-serif;" +
                     "margin:24px;color:#172033;background:#fff;overflow-wrap:anywhere}img{max-width:100%;height:auto}" +
                     "table{border-collapse:collapse}td,th{border:1px solid #ced5df;padding:4px 8px}" +
-                    "h2.sheet{border-bottom:1px solid #ced5df;padding-bottom:8px}pre{white-space:pre-wrap}</style></head><body>");
+                    "h2.sheet{border-bottom:1px solid #ced5df;padding-bottom:8px}pre{white-space:pre-wrap}");
+                if (sheetsStyle)
+                {
+                    output.Append("body{margin:12px;font:13px Arial,sans-serif}td,th{border-color:#dadce0;" +
+                        "min-width:42px;padding:3px 6px;white-space:pre-wrap}th,thead td{background:#f1f3f4;color:#444746}" +
+                        "thead{position:sticky;top:0}h2.sheet{width:fit-content;padding:6px 12px;margin:12px 0 6px;" +
+                        "background:#e6f4ea;color:#137333;font-size:13px;border-bottom:2px solid #1e8e3e}");
+                }
+                output.Append("</style></head><body>");
                 int remainingHtml = MaxHtmlBytes;
                 int remainingImages = MaxInlineImageBytes;
                 foreach (var page in pages)

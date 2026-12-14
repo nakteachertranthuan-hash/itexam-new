@@ -936,6 +936,29 @@ namespace itexam_v2.Tests
                 Is.EqualTo(ExamPracticeRules.NoVerifiedCopyMessage));
         }
 
+        [TestCase(null, false, false)]
+        [TestCase("{\"id\":\"link\",\"type\":\"anyone\",\"role\":\"reader\",\"allowFileDiscovery\":false}", true, false)]
+        [TestCase("{\"id\":\"link\",\"type\":\"anyone\",\"role\":\"reader\",\"allowFileDiscovery\":false,\"permissionDetails\":[{\"inherited\":true}]}", false, false)]
+        [TestCase("{\"id\":\"link\",\"type\":\"anyone\",\"role\":\"writer\",\"allowFileDiscovery\":false}", false, true)]
+        public async Task GoogleSheetPreviewUsesOnlyExistingDirectUnlistedReader(string link, bool hasPreview, bool invalid)
+        {
+            DateTime cutoff = DateTime.Now.AddMinutes(-10);
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", cutoff.AddMinutes(-1)));
+            http.Expect("GET", "/files/workspace/revisions", Revisions(Revision("on-time", cutoff.AddMinutes(-1))));
+            http.Expect("GET", "/files/workspace/permissions", link == null ? Permissions(Owner) : Permissions(Owner, link));
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                if (invalid)
+                    Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetLockedSheetPreviewUrlAsync("workspace", "u:link:", cutoff));
+                else
+                    Assert.That(await provider.GetLockedSheetPreviewUrlAsync("workspace", "u:link:", cutoff),
+                        Is.EqualTo(hasPreview ? "https://docs.google.com/spreadsheets/d/workspace/preview" : null));
+            }
+            http.AssertDone();
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public async Task ExamInlineExportChecksRevisionsAndNeverWritesDrivePermissions(bool lateEdit)
