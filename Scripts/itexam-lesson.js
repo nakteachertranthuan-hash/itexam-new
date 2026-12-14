@@ -20,7 +20,8 @@
             var body = document.body;
             if (!body) return;
             var bounds = body.getBoundingClientRect();
-            var height = Math.ceil(Math.max(bounds.height, body.scrollHeight) + bounds.top + window.scrollY);
+            var height = Math.ceil(Math.max(document.documentElement.scrollHeight,
+                Math.max(bounds.height, body.scrollHeight) + bounds.top + window.scrollY));
             if (height !== lastHeight) {
                 lastHeight = height;
                 send({ type: 'itexam:resize', height: height });

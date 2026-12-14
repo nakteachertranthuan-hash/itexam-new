@@ -39,7 +39,7 @@ namespace itexam_v2.Services.Lessons
             position = SkipPreamble(html, SkipTag(html, position, "<!doctype"));
             position = SkipPreamble(html, SkipTag(html, position, "<html"));
             position = SkipTag(html, position, "<head");
-            return html.Insert(position, "<script>\n" + script + "\n//# sourceURL=itexam-lesson.js?v=1\n</script>");
+            return html.Insert(position, "<script>\n" + script + "\n//# sourceURL=itexam-lesson.js?v=2\n</script>");
         }
 
         private static int SkipPreamble(string html, int position)

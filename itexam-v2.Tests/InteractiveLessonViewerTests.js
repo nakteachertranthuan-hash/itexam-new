@@ -33,7 +33,7 @@ const selectors = {
 };
 run('lesson-interactive-viewer.js', {
     document: { fullscreenEnabled: true, querySelectorAll: () => [{ querySelector: selector => selectors[selector] }] },
-    window: { addEventListener: (type, listener) => { onMessage = listener; } }
+    window: { innerHeight: 800, addEventListener: (type, listener) => { onMessage = listener; } }
 });
 
 assert.equal(frame.src, frame.dataset.frameUrl);
@@ -47,15 +47,15 @@ assert.equal(status.textContent, '');
 onMessage({ source: frameWindow, origin: 'null', data: { type: 'itexam:resize', height: 10000 } });
 assert.equal(frame.height, 1600);
 onMessage({ source: frameWindow, origin: 'null', data: { type: 'itexam:resize', height: 1 } });
-assert.equal(frame.height, 320);
+assert.equal(frame.height, 600);
 onMessage({ source: frameWindow, origin: 'null', data: { type: 'itexam:resize', height: Infinity } });
-assert.equal(frame.height, 320);
+assert.equal(frame.height, 600);
 click();
 assert.equal(fullscreenRequests, 1);
 
 let onReady;
 const types = [];
-const body = { scrollHeight: 730, getBoundingClientRect: () => ({ height: 720, top: 0 }) };
+const body = { scrollHeight: 20, getBoundingClientRect: () => ({ height: 20, top: 0 }) };
 const window = {
     scrollY: 0,
     addEventListener() {},
@@ -67,7 +67,8 @@ const window = {
         }
     }
 };
-run('itexam-lesson.js', { window, document: { body, addEventListener: (type, listener) => { onReady = listener; } } });
+run('itexam-lesson.js', { window, document: { body, documentElement: { scrollHeight: 730 },
+    addEventListener: (type, listener) => { onReady = listener; } } });
 onReady();
 assert.equal(frame.height, 730);
 window.ITExamLesson.checkpoint('first', ['a']);
