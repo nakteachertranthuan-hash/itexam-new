@@ -2,13 +2,25 @@
     'use strict';
 
     document.querySelectorAll('[data-interactive-viewer]').forEach(function (viewer) {
-        var frame = viewer.querySelector('iframe');
+        var template = viewer.querySelector('[data-interactive-frame]');
+        var frame = template.content.querySelector('iframe').cloneNode();
         var status = viewer.querySelector('[data-interactive-status]');
         var fullscreen = viewer.querySelector('[data-interactive-fullscreen]');
         var checkpoints = new Set();
+        var loads = 0;
+        var blocked = false;
+
+        frame.addEventListener('load', function () {
+            if (blocked || ++loads === 1) return;
+            blocked = true;
+            frame.src = 'about:blank';
+            frame.hidden = true;
+            fullscreen.hidden = true;
+            status.textContent = 'Bài học đã cố chuyển sang trang khác nên đã bị chặn. Hãy tải lại trang.';
+        });
 
         window.addEventListener('message', function (event) {
-            if (event.source !== frame.contentWindow || !event.data) return;
+            if (blocked || event.source !== frame.contentWindow || !event.data) return;
             var message = event.data;
             if (message.type === 'itexam:resize' && Number.isFinite(message.height)) {
                 frame.height = Math.min(1600, Math.max(320, Math.ceil(message.height)));
@@ -28,5 +40,6 @@
             });
         });
         frame.src = frame.dataset.frameUrl;
+        template.replaceWith(frame);
     });
 })();
