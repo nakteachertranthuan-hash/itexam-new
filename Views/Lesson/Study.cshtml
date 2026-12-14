@@ -1,10 +1,12 @@
 ﻿@model itexam_v2.Models.Lessons.LessonDetailViewModel
 @using itexam_v2.Common.Enums
+@using itexam_v2.Models.Entities
 @{
     ViewBag.Title = Model.Title;
     bool isCompleted = Model.Status == LearningStatus.Completed;
     bool hasPractice = Model.PracticeTopicId.HasValue;
     bool hasQuiz = Model.QuizQuestions != null && Model.QuizQuestions.Count > 0;
+    bool isInteractive = Model.ContentType == LessonContentType.InteractiveHtml;
 }
 
 <div class="container py-4">
@@ -99,9 +101,18 @@
                 }
             </div>
 
-            <div class="card-body p-4 p-md-5 lesson-html-body">
-                @Html.Raw(Model.ContentHtml)
-            </div>
+            @if (isInteractive)
+            {
+                <div class="card-body">
+                    @Html.Partial("_InteractiveViewer", Model.InteractiveViewer)
+                </div>
+            }
+            else
+            {
+                <div class="card-body p-4 p-md-5 lesson-html-body">
+                    @Html.Raw(Model.ContentHtml)
+                </div>
+            }
         </div>
 
         <!-- Vùng thông báo phản hồi khi bấm Hoàn thành -->
@@ -311,7 +322,7 @@
                     }
                 </div>
 
-                @if (Model.IsStudentView)
+                @if (Model.IsStudentView && !isInteractive)
                 {
                     <div>
                         @if (isCompleted)
@@ -361,6 +372,10 @@
 </div>
 
 @section scripts {
+    @if (isInteractive)
+    {
+        <script src="@Url.Content("~/Scripts/lesson-interactive-viewer.js?v=3")"></script>
+    }
     <script>
     (function ($) {
         $('#show-instruction-pdf').on('click', function () {

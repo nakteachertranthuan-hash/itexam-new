@@ -33,6 +33,64 @@ namespace itexam_v2.Services.Lessons
             return type == LessonContentType.RichText || (type == LessonContentType.InteractiveHtml && hasCheckpoints);
         }
 
+        internal static string AddFrameBridge(string html, string script)
+        {
+            int position = SkipPreamble(html, 0);
+            position = SkipPreamble(html, SkipTag(html, position, "<!doctype"));
+            position = SkipPreamble(html, SkipTag(html, position, "<html"));
+            position = SkipTag(html, position, "<head");
+            return html.Insert(position, "<script>\n" + script + "\n//# sourceURL=itexam-lesson.js?v=2\n</script>");
+        }
+
+        private static int SkipPreamble(string html, int position)
+        {
+            while (position < html.Length)
+            {
+                if (IsHtmlSpace(html[position]))
+                    position++;
+                else if (MatchesAt(html, position, "<!--"))
+                {
+                    int end = html.IndexOf("-->", position + 4, StringComparison.Ordinal);
+                    if (end < 0)
+                        break;
+                    position = end + 3;
+                }
+                else
+                    break;
+            }
+            return position;
+        }
+
+        private static int SkipTag(string html, int position, string start)
+        {
+            int next = position + start.Length;
+            if (next >= html.Length || !MatchesAt(html, position, start) ||
+                (!IsHtmlSpace(html[next]) && html[next] != '>'))
+                return position;
+
+            char quote = '\0';
+            for (int i = next; i < html.Length; i++)
+            {
+                char ch = html[i];
+                if (quote != '\0')
+                {
+                    if (ch == quote) quote = '\0';
+                }
+                else if (ch == '"' || ch == '\'') quote = ch;
+                else if (ch == '>') return i + 1;
+                else if (ch == '<') break;
+            }
+            return position;
+        }
+
+        private static bool MatchesAt(string html, int position, string text)
+        {
+            return html.Length - position >= text.Length &&
+                string.Compare(html, position, text, 0, text.Length, StringComparison.OrdinalIgnoreCase) == 0;
+        }
+
+        private static bool IsHtmlSpace(char ch) => ch == ' ' || ch == '\t' || ch == '\n' || ch == '\f' || ch == '\r';
+
         internal static bool TryReadUpload(Stream input, string fileName, int contentLength,
             out LessonInteractivePackage package, out string error)
         {
