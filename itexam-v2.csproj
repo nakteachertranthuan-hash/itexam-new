@@ -437,6 +437,7 @@
     <Compile Include="Models\Entities\LearningEntities.cs" />
     <Compile Include="Models\Entities\OrganizationEntities.cs" />
     <Compile Include="Models\Entities\PracticeEntities.cs" />
+    <Compile Include="Models\Exams\ExamPracticeGradeImportModels.cs" />
     <Compile Include="Models\Exams\ExamViewModels.cs" />
     <Compile Include="Models\Lessons\LessonViewModels.cs" />
     <Compile Include="Models\Practices\PracticeTopicManageViewModels.cs" />
@@ -478,6 +479,7 @@
     <Compile Include="Services\Exams\ExamQuestionMatrix.cs" />
     <Compile Include="Services\Exams\ExamWorkflowService.cs" />
     <Compile Include="Services\Exams\QuestionIssueReportService.cs" />
+    <Compile Include="Services\Exams\ExamPracticeGradeImportService.cs" />
     <Compile Include="Services\Exams\ExamPracticeRules.cs" />
     <Compile Include="Services\Exams\ExamPracticeService.cs" />
     <Compile Include="Services\Exams\ExamPracticeCaptureOutbox.cs" />

@@ -61,6 +61,7 @@
     <Compile Include="AdminSubjectCreationTests.cs" />
     <Compile Include="ExamMatrixTests.cs" />
     <Compile Include="ExamOptionDisplayTests.cs" />
+    <Compile Include="ExamPracticeNavigationAndExcelImportTests.cs" />
     <Compile Include="ExamPracticeTests.cs" />
     <Compile Include="ExamVersionPinningTests.cs" />
     <Compile Include="OrderingQuestionTests.cs" />

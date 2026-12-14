@@ -713,14 +713,127 @@ ELSE
                 var manageable = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking()
                     .Where(a => a.Id == attemptId), currentUser);
                 result.HistoricalReadOnly = !await manageable.AnyAsync();
+                if (!result.HistoricalReadOnly && !result.VoidedAtUtc.HasValue &&
+                    result.QuestionReviews.Any(q => q.QuestionType == QuestionType.CloudPractice || q.RequiresManualGrading))
+                {
+                    result.PracticeNavigation = await LoadPracticeNavigationAsync(result.AttemptId, result.ExamId, result.ClassId, currentUser);
+                }
             }
             return model_Result<ExamAttemptResultViewModel>.Success(result);
+        }
+
+        internal sealed class PracticeNavigationCandidate
+        {
+            public int AttemptId { get; set; }
+            public int StudentId { get; set; }
+            public string StudentName { get; set; }
+            public string Username { get; set; }
+            public DateTime? SubmitTime { get; set; }
+            public int PendingPracticeCount { get; set; }
+        }
+
+        private async Task<ExamPracticeNavigationViewModel> LoadPracticeNavigationAsync(
+            int currentAttemptId, int examId, int? classId, UserSessionModel currentUser)
+        {
+            var baseQuery = _db.ExamAttempts.AsNoTracking()
+                .Where(a => a.ExamId == examId && !a.VoidedAtUtc.HasValue && CanReviewStatuses.Contains(a.Status));
+            if (classId.HasValue)
+            {
+                int targetClassId = classId.Value;
+                baseQuery = baseQuery.Where(a => a.ClassId == targetClassId || (!a.ClassId.HasValue && a.Student.ClassId == targetClassId));
+            }
+            var scoped = await StaffReviewableAttemptsAsync(baseQuery, currentUser);
+            if (scoped == null) return null;
+
+            var practiceAnswers = ExamPracticeRules.PracticeAnswers(_db.ExamAttemptAnswers);
+            var candidates = await scoped
+                .Where(a => practiceAnswers.Any(ans => ans.AttemptId == a.Id))
+                .Select(a => new PracticeNavigationCandidate
+                {
+                    AttemptId = a.Id,
+                    StudentId = a.StudentId,
+                    StudentName = a.Student == null ? null : a.Student.FullName,
+                    Username = a.Student == null ? null : a.Student.Username,
+                    SubmitTime = a.SubmitTime,
+                    PendingPracticeCount = practiceAnswers.Count(ans => ans.AttemptId == a.Id && ans.RequiresManualGrading && !ans.ManualGradedAt.HasValue)
+                })
+                .ToListAsync();
+
+            return BuildPracticeNavigation(currentAttemptId, classId, candidates);
+        }
+
+        internal static ExamPracticeNavigationViewModel BuildPracticeNavigation(
+            int currentAttemptId, int? classId, IEnumerable<PracticeNavigationCandidate> candidates)
+        {
+            var latestPerStudent = (candidates ?? Enumerable.Empty<PracticeNavigationCandidate>())
+                .GroupBy(c => c.StudentId)
+                .Select(g => g.OrderByDescending(c => c.SubmitTime).ThenByDescending(c => c.AttemptId).First())
+                .OrderBy(c => c.StudentName)
+                .ThenBy(c => c.Username)
+                .ThenBy(c => c.AttemptId)
+                .ToList();
+
+            int total = latestPerStudent.Count;
+            int pending = latestPerStudent.Count(c => c.PendingPracticeCount > 0);
+            int currentIndex = latestPerStudent.FindIndex(c => c.AttemptId == currentAttemptId);
+
+            PracticeNavigationCandidate prev = currentIndex > 0 ? latestPerStudent[currentIndex - 1] : null;
+            PracticeNavigationCandidate next = null;
+            bool nextIsPending = false;
+
+            if (total > 0)
+            {
+                int startAfter = currentIndex >= 0 ? currentIndex + 1 : 0;
+                for (int i = startAfter; i < total; i++)
+                {
+                    if (latestPerStudent[i].AttemptId != currentAttemptId && latestPerStudent[i].PendingPracticeCount > 0)
+                    {
+                        next = latestPerStudent[i];
+                        nextIsPending = true;
+                        break;
+                    }
+                }
+                if (next == null && currentIndex > 0)
+                {
+                    for (int i = 0; i < currentIndex; i++)
+                    {
+                        if (latestPerStudent[i].PendingPracticeCount > 0)
+                        {
+                            next = latestPerStudent[i];
+                            nextIsPending = true;
+                            break;
+                        }
+                    }
+                }
+                if (next == null && currentIndex >= 0 && currentIndex + 1 < total)
+                {
+                    next = latestPerStudent[currentIndex + 1];
+                }
+                else if (next == null && currentIndex < 0)
+                {
+                    next = latestPerStudent.FirstOrDefault(c => c.AttemptId != currentAttemptId);
+                }
+            }
+
+            return new ExamPracticeNavigationViewModel
+            {
+                ClassId = classId,
+                PrevAttemptId = prev?.AttemptId,
+                PrevStudentName = prev?.StudentName,
+                NextAttemptId = next?.AttemptId,
+                NextStudentName = next?.StudentName,
+                NextIsPending = nextIsPending,
+                CurrentPosition = currentIndex >= 0 ? currentIndex + 1 : 0,
+                TotalPracticeAttempts = total,
+                GradedPracticeAttempts = total - pending,
+                PendingPracticeAttempts = pending
+            };
         }
 
         /// <summary>
         /// Phạm vi lượt thi giáo viên/quản trị được xem và chấm (cùng quy tắc với trang kết quả). Null nếu không có quyền.
         /// </summary>
-        private Task<IQueryable<ExamAttempt>> StaffReviewableAttemptsAsync(IQueryable<ExamAttempt> query,
+        internal Task<IQueryable<ExamAttempt>> StaffReviewableAttemptsAsync(IQueryable<ExamAttempt> query,
             UserSessionModel currentUser, bool allowHistoricalSubjects = false)
         {
             if (AccessScopeService.IsSystemAdmin(currentUser))
@@ -1308,6 +1421,7 @@ ELSE
                 {
                     AttemptId = attempt.Id,
                     ExamId = attempt.ExamId,
+                    ClassId = attempt.ClassId ?? (attempt.Student == null ? (int?)null : attempt.Student.ClassId),
                     ExamTitle = attempt.Exam == null ? null : attempt.Exam.Title,
                     StudentFullName = attempt.Student == null ? null : attempt.Student.FullName,
                     ClassName = attempt.Student == null || attempt.Student.SchoolClass == null

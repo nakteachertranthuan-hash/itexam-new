@@ -1,6 +1,10 @@
-﻿using System.Threading.Tasks;
+﻿using System;
+using System.IO;
+using System.Threading.Tasks;
+using System.Web;
 using System.Web.Mvc;
 using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
 using itexam_v2.Data;
 using itexam_v2.Filters;
 using itexam_v2.Helpers.Session;
@@ -65,6 +69,7 @@ namespace itexam_v2.Controllers
         private readonly ISessionHelper _sessionHelper;
         private readonly IDashboardService _dashboardService;
         private readonly IExamWorkflowService _examService;
+        private readonly ExamPracticeGradeImportService _practiceGradeImportService;
         private readonly IActivationReissueService _reissueService;
 
         public TeacherDashboardController()
@@ -74,8 +79,10 @@ namespace itexam_v2.Controllers
             var authVerify = new AuthVerificationService(_db, _sessionHelper);
             var cloudProvider = new GoogleDriveStorageProvider();
             _dashboardService = new DashboardService(_db, authVerify, cloudProvider);
-            _examService = new ExamWorkflowService(_db, authVerify, new QuestionStrategyFactory(),
+            var examService = new ExamWorkflowService(_db, authVerify, new QuestionStrategyFactory(),
                 practiceService: new ExamPracticeService(_db, authVerify, cloudProvider));
+            _examService = examService;
+            _practiceGradeImportService = new ExamPracticeGradeImportService(_db, examService);
             _reissueService = new ActivationReissueService(_db);
         }
 
@@ -119,6 +126,64 @@ namespace itexam_v2.Controllers
                 return Content(result.Message, "text/plain", System.Text.Encoding.UTF8);
             }
             return File(result.Data.Content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", result.Data.FileName);
+        }
+
+        [HttpGet]
+        public async Task<ActionResult> DownloadPracticeGradeTemplate(int examId, int? classId = null)
+        {
+            var currentUser = _sessionHelper.GetCurrentSession();
+            await _examService.FinalizeExpiredAttemptsForExamAsync(examId, currentUser);
+            var result = await _practiceGradeImportService.BuildTemplateAsync(examId, classId, currentUser);
+            if (!result.IsSuccess)
+            {
+                Response.StatusCode = 403;
+                return Content(result.Message, "text/plain", System.Text.Encoding.UTF8);
+            }
+            return File(result.Data.Content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", result.Data.FileName);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> PreviewPracticeGradeImport(int examId, HttpPostedFileBase file)
+        {
+            string fileError = ValidateUploadedExcelFile(file);
+            if (fileError != null)
+                return Json(model_Result<object>.Fail(fileError));
+
+            var currentUser = _sessionHelper.GetCurrentSession();
+            await _examService.FinalizeExpiredAttemptsForExamAsync(examId, currentUser);
+            var result = await _practiceGradeImportService.PreviewImportAsync(examId, file.InputStream, currentUser);
+            var json = Json(result);
+            json.MaxJsonLength = int.MaxValue;
+            return json;
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> CommitPracticeGradeImport(int examId, HttpPostedFileBase file)
+        {
+            string fileError = ValidateUploadedExcelFile(file);
+            if (fileError != null)
+                return Json(model_Result<object>.Fail(fileError));
+
+            var currentUser = _sessionHelper.GetCurrentSession();
+            await _examService.FinalizeExpiredAttemptsForExamAsync(examId, currentUser);
+            var result = await _practiceGradeImportService.CommitImportAsync(examId, file.InputStream, currentUser);
+            var json = Json(result);
+            json.MaxJsonLength = int.MaxValue;
+            return json;
+        }
+
+        private static string ValidateUploadedExcelFile(HttpPostedFileBase file)
+        {
+            if (file == null || file.ContentLength <= 0)
+                return "Vui lòng chọn tệp Excel (.xlsx) cần nhập.";
+            if (file.ContentLength > ExamPracticeGradeWorkbook.MaxFileBytes)
+                return "Tệp Excel vượt quá dung lượng tối đa 5 MB.";
+            string ext = Path.GetExtension(file.FileName ?? string.Empty);
+            if (!string.Equals(ext, ".xlsx", StringComparison.OrdinalIgnoreCase))
+                return "Chỉ hỗ trợ định dạng tệp Excel .xlsx.";
+            return null;
         }
 
         [HttpGet]

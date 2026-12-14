@@ -786,7 +786,8 @@ namespace itexam_v2.Services.Dashboard
                     Status = a.Status,
                     SubmitTime = a.SubmitTime,
                     VoidedAtUtc = a.VoidedAtUtc,
-                    HasPracticeQuestions = practiceAnswers.Any(ans => ans.AttemptId == a.Id)
+                    HasPracticeQuestions = practiceAnswers.Any(ans => ans.AttemptId == a.Id),
+                    PendingPracticeCount = practiceAnswers.Count(ans => ans.AttemptId == a.Id && ans.RequiresManualGrading && !ans.ManualGradedAt.HasValue)
                 })
                 .ToListAsync();
 
@@ -830,6 +831,7 @@ namespace itexam_v2.Services.Dashboard
             public DateTime? SubmitTime { get; set; }
             public DateTime? VoidedAtUtc { get; set; }
             public bool HasPracticeQuestions { get; set; }
+            public int PendingPracticeCount { get; set; }
         }
 
         internal static ClassExamStudentStatusItem BuildExamRosterResult(IEnumerable<ClassExamAttempt> attempts,
@@ -845,6 +847,8 @@ namespace itexam_v2.Services.Dashboard
                 AttemptNumber = latestCompleted?.AttemptNumber,
                 TotalScore = hidePracticeScores ? null : latestCompleted?.TotalScore,
                 HasPracticeQuestions = canManageAttempts && latestCompleted?.HasPracticeQuestions == true,
+                PendingPracticeCount = canManageAttempts && latestCompleted != null ? latestCompleted.PendingPracticeCount : 0,
+                HasPendingPracticeGrade = canManageAttempts && latestCompleted != null && latestCompleted.PendingPracticeCount > 0,
                 CanVoidAttempt = canManageAttempts && latestCompleted != null,
                 IsCurrentlyRetaking = latestCompleted != null && hasDoingAttempt,
                 SubmitTimeText = latestCompleted != null ? latestCompleted.SubmitTime?.ToString("dd/MM/yyyy HH:mm") ?? "-"
