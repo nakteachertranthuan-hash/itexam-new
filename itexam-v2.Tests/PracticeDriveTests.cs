@@ -1260,16 +1260,36 @@ namespace itexam_v2.Tests
         {
             const string png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mMAAQAABQABDQottAAAAABJRU5ErkJggg==";
             using (var archive = MakeOriginalArchive(
-                ("sheets\\A | B: C?.html", Encoding.UTF8.GetBytes(
+                ("sheets\\A _ B_ C_.html", Encoding.UTF8.GetBytes(
                     "<table><tr><td>First sheet</td></tr></table>" +
-                    "<img src='../images/5%25%20%7C%20a%3Ab%3F.png'>")),
+                    "<img src='../images/%C4%91%25%20%7C%20a%3Ab%3F.png'>")),
                 ("sheets/second.htm", Encoding.UTF8.GetBytes("<p>Second sheet</p>")),
-                ("images\\5% | a:b?.png", Convert.FromBase64String(png))))
+                ("images\\đ% _ a_b_.png", Convert.FromBase64String(png))))
             {
-                string html = PracticeOriginalPreview.RenderArchive(archive);
-                Assert.That(html, Does.Contain("<h2 class=\"sheet\">A | B: C?</h2>")
-                    .And.Contain("<td>First sheet</td>").And.Contain("<p>Second sheet</p>")
-                    .And.Contain("data:image/png;base64," + png));
+                byte[] bytes = archive.ToArray();
+                PatchZipEntryName(bytes, "sheets\\A _ B_ C_.html", "sheets\\A | B: C?.html");
+                PatchZipEntryName(bytes, "images\\đ% _ a_b_.png", "images\\đ% | a:b?.png");
+                using (var raw = new MemoryStream(bytes))
+                {
+                    string html = PracticeOriginalPreview.RenderArchive(raw);
+                    Assert.That(html, Does.Contain("<h2 class=\"sheet\">A _ B_ C_</h2>")
+                        .And.Contain("<td>First sheet</td>").And.Contain("<p>Second sheet</p>")
+                        .And.Contain("data:image/png;base64," + png));
+                }
+            }
+        }
+
+        [Test]
+        public void OriginalHtmlPreviewRejectsInvalidLocalZipOffset()
+        {
+            using (var archive = MakeOriginalArchive(("sheet.html", Encoding.UTF8.GetBytes("<p>Sheet</p>"))))
+            {
+                byte[] bytes = archive.ToArray();
+                int centralOffset = BitConverter.ToInt32(bytes, bytes.Length - 6);
+                for (int i = 0; i < 4; i++)
+                    bytes[centralOffset + 42 + i] = 0xff;
+                using (var raw = new MemoryStream(bytes))
+                    Assert.Throws<InvalidDataException>(() => PracticeOriginalPreview.RenderArchive(raw));
             }
         }
 
@@ -1835,6 +1855,23 @@ namespace itexam_v2.Tests
             }
             stream.Position = 0;
             return stream;
+        }
+
+        private static void PatchZipEntryName(byte[] archive, string safe, string invalid)
+        {
+            byte[] from = Encoding.UTF8.GetBytes(safe);
+            byte[] to = Encoding.UTF8.GetBytes(invalid);
+            Assert.That(to.Length, Is.EqualTo(from.Length));
+            int patched = 0;
+            for (int offset = 0; offset <= archive.Length - from.Length; offset++)
+            {
+                if (!from.SequenceEqual(archive.Skip(offset).Take(from.Length)))
+                    continue;
+                Buffer.BlockCopy(to, 0, archive, offset, to.Length);
+                patched++;
+                offset += from.Length - 1;
+            }
+            Assert.That(patched, Is.EqualTo(2));
         }
 
         private static PracticeController NewOriginalController(OriginalPracticeGrants grants, GoogleDriveStorageProvider storage = null)

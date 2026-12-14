@@ -65,7 +65,18 @@ namespace itexam_v2.Services.Practices
                 throw new InvalidDataException("Invalid preview archive size.");
             }
 
-            using (var archive = new ZipArchive(source, ZipArchiveMode.Read, leaveOpen: true))
+            var bytesToRead = new byte[(int)source.Length];
+            source.Position = 0;
+            for (int offset = 0; offset < bytesToRead.Length;)
+            {
+                int read = source.Read(bytesToRead, offset, bytesToRead.Length - offset);
+                if (read == 0)
+                    throw new InvalidDataException("Incomplete preview archive.");
+                offset += read;
+            }
+
+            SanitizeZipNames(bytesToRead);
+            using (var archive = new ZipArchive(new MemoryStream(bytesToRead, writable: false), ZipArchiveMode.Read))
             {
                 if (archive.Entries.Count > MaxEntries)
                 {
@@ -126,6 +137,81 @@ namespace itexam_v2.Services.Practices
                 return output.Append("</body></html>").ToString();
             }
         }
+
+        private static void SanitizeZipNames(byte[] bytes)
+        {
+            const int eocdSize = 22;
+            const int directoryHeaderSize = 46;
+            const int localHeaderSize = 30;
+            int end = bytes.Length - eocdSize;
+            int searchLimit = Math.Max(0, end - ushort.MaxValue);
+            for (; end >= searchLimit; end--)
+            {
+                if (ReadZipUInt32(bytes, end) == 0x06054b50 &&
+                    ReadZipUInt16(bytes, end + 20) == bytes.Length - end - eocdSize)
+                    break;
+            }
+
+            if (end < searchLimit)
+                throw new InvalidDataException("Missing preview ZIP end record.");
+
+            int count = ReadZipUInt16(bytes, end + 10);
+            uint directorySize = ReadZipUInt32(bytes, end + 12);
+            uint directoryOffset = ReadZipUInt32(bytes, end + 16);
+            if (count > MaxEntries || ReadZipUInt16(bytes, end + 4) != 0 ||
+                ReadZipUInt16(bytes, end + 6) != 0 || ReadZipUInt16(bytes, end + 8) != count ||
+                (long)directoryOffset + directorySize != end)
+                throw new InvalidDataException("Invalid preview ZIP directory.");
+
+            int directoryStart = (int)directoryOffset;
+            int central = directoryStart;
+            var localHeaders = new HashSet<uint>();
+            for (int i = 0; i < count; i++)
+            {
+                if (central > end - directoryHeaderSize || ReadZipUInt32(bytes, central) != 0x02014b50)
+                    throw new InvalidDataException("Invalid preview ZIP directory entry.");
+
+                int nameLength = ReadZipUInt16(bytes, central + 28);
+                int centralName = central + directoryHeaderSize;
+                int next = centralName + nameLength + ReadZipUInt16(bytes, central + 30) +
+                    ReadZipUInt16(bytes, central + 32);
+                uint localOffset = ReadZipUInt32(bytes, central + 42);
+                if (nameLength == 0 || next > end || ReadZipUInt16(bytes, central + 34) != 0 ||
+                    (long)localOffset + localHeaderSize + nameLength > directoryStart ||
+                    !localHeaders.Add(localOffset))
+                    throw new InvalidDataException("Invalid preview ZIP entry offsets.");
+
+                int local = (int)localOffset;
+                int localName = local + localHeaderSize;
+                uint compressedSize = ReadZipUInt32(bytes, central + 20);
+                if (ReadZipUInt32(bytes, local) != 0x04034b50 ||
+                    ReadZipUInt16(bytes, local + 26) != nameLength ||
+                    (long)localName + nameLength + ReadZipUInt16(bytes, local + 28) + compressedSize > directoryStart)
+                    throw new InvalidDataException("Invalid preview ZIP local entry.");
+
+                for (int j = 0; j < nameLength; j++)
+                {
+                    byte value = bytes[centralName + j];
+                    if (value != bytes[localName + j])
+                        throw new InvalidDataException("Mismatched preview ZIP entry names.");
+                    if (IsInvalidZipNameCharacter((char)value))
+                        bytes[centralName + j] = bytes[localName + j] = (byte)'_';
+                }
+                central = next;
+            }
+
+            if (central != end)
+                throw new InvalidDataException("Invalid preview ZIP directory size.");
+        }
+
+        private static int ReadZipUInt16(byte[] bytes, int offset) =>
+            bytes[offset] | (bytes[offset + 1] << 8);
+
+        private static uint ReadZipUInt32(byte[] bytes, int offset) =>
+            (uint)ReadZipUInt16(bytes, offset) | ((uint)ReadZipUInt16(bytes, offset + 2) << 16);
+
+        private static bool IsInvalidZipNameCharacter(char value) =>
+            value < ' ' || "\"<>|:*?".IndexOf(value) >= 0;
 
         private static void AppendChildren(HtmlNode parent, StringBuilder output,
             IDictionary<string, ZipArchiveEntry> entries, string page, int depth, ref int remainingImages)
@@ -246,7 +332,9 @@ namespace itexam_v2.Services.Practices
                 return false;
             }
 
-            return TryNormalizeArchivePath(page, Uri.UnescapeDataString(relative), out path);
+            string decoded = Uri.UnescapeDataString(relative);
+            string sanitized = new string(decoded.Select(c => IsInvalidZipNameCharacter(c) ? '_' : c).ToArray());
+            return TryNormalizeArchivePath(page, sanitized, out path);
         }
 
         private static bool TryNormalizeArchivePath(string page, string relative, out string path)
