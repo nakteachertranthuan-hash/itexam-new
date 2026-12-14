@@ -8,10 +8,12 @@ function createLessonInteractiveEditor($, checkpointsUrl, getAntiForgeryToken, m
     const $paste = $('#lesson-interactive-paste');
     const $current = $('#lesson-interactive-current');
     const $checkpoints = $('#lesson-interactive-checkpoints');
+    const $keys = $('#lesson-interactive-keys');
     const $status = $('#lesson-interactive-status');
     let editRequest = 0;
     let version = null;
     let originalCheckpoints = '';
+    let checkpointKeys = [];
 
     function selectedFile() {
         return $file[0].files[0];
@@ -37,11 +39,13 @@ function createLessonInteractiveEditor($, checkpointsUrl, getAntiForgeryToken, m
             const editing = id !== null;
             version = null;
             originalCheckpoints = '';
+            checkpointKeys = [];
             $type.val(isInteractive ? interactive : richText).prop('disabled', editing);
             $file.val('');
             $paste.val('');
             $status.text('');
             $checkpoints.val('').prop('disabled', false);
+            $keys.val('');
             $current.prop('hidden', true);
             toggleFields();
 
@@ -54,8 +58,10 @@ function createLessonInteractiveEditor($, checkpointsUrl, getAntiForgeryToken, m
                         $status.text('Chưa có bản HTML đã lưu.');
                         return;
                     }
+                    checkpointKeys = data.Checkpoints.map(entry => entry.Key);
+                    $keys.val(checkpointKeys.join('\n'));
                     const entries = data.Checkpoints.map(function (entry) {
-                        const checkpoint = { id: entry.Key, prompt: entry.Prompt, answer: JSON.parse(entry.AnswerJson) };
+                        const checkpoint = { prompt: entry.Prompt, answer: JSON.parse(entry.AnswerJson) };
                         if (entry.IgnoreAnswerOrder) checkpoint.ignoreOrder = true;
                         return checkpoint;
                     });
@@ -88,10 +94,16 @@ function createLessonInteractiveEditor($, checkpointsUrl, getAntiForgeryToken, m
             if (payload) {
                 data.append('interactiveFile', payload, file ? file.name : 'bai-hoc.html');
             } else if (version !== null && $checkpoints.val() !== originalCheckpoints) {
-                const change = $checkpoints.val().trim();
-                if (!change) throw new Error('Checkpoint không được để trống.');
+                let change;
+                try { change = JSON.parse($checkpoints.val()); }
+                catch (_) { throw new Error('Danh sách checkpoint phải là JSON hợp lệ.'); }
+                if (!Array.isArray(change) || change.length !== checkpointKeys.length ||
+                    change.some(entry => !entry || typeof entry !== 'object' || Array.isArray(entry) || 'id' in entry)) {
+                    throw new Error('Muốn thay đổi mã checkpoint, hãy tải lại tệp HTML với danh sách mã mới.');
+                }
+                const edits = change.map((entry, i) => Object.assign({ id: checkpointKeys[i] }, entry));
                 data.append('InteractiveVersion', version);
-                data.append('InteractiveCheckpointsJson', change);
+                data.append('InteractiveCheckpointsJson', JSON.stringify(edits));
             }
             return { data: data, processData: false, contentType: false };
         }
