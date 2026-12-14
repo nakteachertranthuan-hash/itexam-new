@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
 using System.IO;
@@ -220,6 +221,106 @@ namespace itexam_v2.Tests
                 Assert.That(result.IsSuccess, Is.False);
                 Assert.That(result.Message, Is.EqualTo("Không thể đánh dấu hoàn thành thủ công cho bài học này."));
             }
+        }
+
+        [TestCase("\"  Xin Chào \"", "\"xin chào\"", false, true)]
+        [TestCase("\"YES\"", "\"no\"", false, false)]
+        [TestCase("1.50", "1.5", false, true)]
+        [TestCase("1", "\"1\"", false, false)]
+        [TestCase("true", "true", false, true)]
+        [TestCase("[1,2]", "[2,1]", false, false)]
+        [TestCase("[1,2,1]", "[2,1,1]", true, true)]
+        [TestCase("[1,2,1]", "[2,2,1]", true, false)]
+        [TestCase("[1,2]", "[[1],2]", false, false)]
+        public void CheckpointAnswerComparisonIsNormalized(string expected, string submitted, bool ignoreOrder, bool correct)
+        {
+            Assert.That(InteractiveCheckpointService.Matches(
+                new LessonInteractiveCheckpoint { AnswerJson = expected, IgnoreAnswerOrder = ignoreOrder }, submitted),
+                Is.EqualTo(correct));
+        }
+
+        [Test]
+        public void ManifestAllowsUnorderedArraysOnlyWhenDeclared()
+        {
+            const string unordered = "[{\"id\":\"q1\",\"prompt\":\"P\",\"answer\":[1,2],\"ignoreOrder\":true}]";
+            Assert.That(InteractiveLessonContent.TryParseCheckpoints(unordered, out var checkpoints, out _), Is.True);
+            Assert.That(checkpoints.Single().IgnoreAnswerOrder, Is.True);
+            Assert.That(InteractiveLessonContent.TryParseCheckpoints(unordered.Replace("[1,2]", "1"), out _, out _), Is.False);
+            Assert.That(InteractiveLessonContent.TryParseCheckpoints(unordered.Replace("true", "1"), out _, out _), Is.False);
+        }
+
+        [Test]
+        public void StaleOrOutOfScopeVersionsCannotBeSubmitted()
+        {
+            var student = new UserSessionModel { Role = UserRole.Student, UserId = 9, SchoolId = 1, Grade = GradeLevel.Grade6 };
+            var lessons = new[] { InteractiveLesson(0), InteractiveLesson(1, schoolId: 2) }.AsQueryable();
+            var packages = new[] { new LessonInteractivePackage { LessonId = 0, Version = 2 },
+                new LessonInteractivePackage { LessonId = 1, Version = 1 } }.AsQueryable();
+            int? Version(int lessonId) => LessonScope.InteractivePackagesForStudent(packages, lessons, student, lessonId)
+                .Select(p => (int?)p.Version).SingleOrDefault();
+            Assert.That(InteractiveCheckpointService.VersionError(Version(0), 1), Does.Contain("phiên bản mới"));
+            Assert.That(InteractiveCheckpointService.VersionError(Version(1), 1), Does.Contain("chưa được mở"));
+            Assert.That(InteractiveCheckpointService.VersionError(Version(0), 2), Is.Null);
+        }
+
+        [Test]
+        public void OpeningWithoutAnswersDoesNotCompleteLesson()
+        {
+            var visit = LessonService.RecordLessonVisit(null, 0, 9, DateTime.Now);
+            Assert.That(visit.Status, Is.EqualTo(LearningStatus.Learning));
+            Assert.That(visit.CompletedAt, Is.Null);
+            Assert.That(LessonService.RecordLessonVisit(visit, 0, 9, DateTime.Now).Status, Is.EqualTo(LearningStatus.Learning));
+        }
+
+        [Test]
+        public void CompletionNeedsAllCurrentAnswersAndDuplicateCreditIsIdempotent()
+        {
+            var checkpoints = new[]
+            {
+                new LessonInteractiveCheckpoint { Id = 10, Key = "one", AnswerJson = "10" },
+                new LessonInteractiveCheckpoint { Id = 11, Key = "two", AnswerJson = "11" }
+            };
+            var verified = new HashSet<int>();
+            var request = new SubmitCheckpointRequest { CheckpointId = "one", AnswerJson = "0" };
+            var result = InteractiveCheckpointService.Grade(checkpoints, verified, request, false, out var inserted);
+            Assert.That(result.Data.Verified, Is.False);
+            Assert.That(result.Data.Completed, Is.False);
+            Assert.That(inserted, Is.Null);
+            request.AnswerJson = "10";
+            result = InteractiveCheckpointService.Grade(checkpoints, verified, request, false, out inserted);
+            Assert.That(inserted, Is.EqualTo(10));
+            Assert.That(result.Data.Completed, Is.False);
+            result = InteractiveCheckpointService.Grade(checkpoints, verified, request, false, out inserted);
+            Assert.That(inserted, Is.Null);
+            Assert.That(result.Data.VerifiedCount, Is.EqualTo(1));
+            request.CheckpointId = "two";
+            request.AnswerJson = "11";
+            result = InteractiveCheckpointService.Grade(checkpoints, verified, request, false, out inserted);
+            Assert.That(inserted, Is.EqualTo(11));
+            Assert.That(result.Data.Completed, Is.True);
+            verified.Clear(); // New version has its own checkpoint IDs.
+            request.AnswerJson = "0";
+            Assert.That(InteractiveCheckpointService.Grade(checkpoints, verified, request, true, out inserted).Data.Completed, Is.True);
+            Assert.That(InteractiveCheckpointService.Grade(checkpoints, verified, request, false, out inserted).Data.Completed, Is.False);
+        }
+
+        [Test]
+        public void SubmissionRequiresStudentAntiForgeryAndEnforcesPerLessonMinuteLimit()
+        {
+            var method = typeof(LessonController).GetMethod(nameof(LessonController.SubmitCheckpoint));
+            var auth = method.GetCustomAttribute<CustomAuthAttribute>();
+            Assert.That(auth.VerifyWithDatabase, Is.True);
+            var roles = typeof(CustomAuthAttribute).GetField("_allowedRoles", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(roles.GetValue(auth), Is.EqualTo(new[] { UserRole.Student }));
+            Assert.That(method.GetCustomAttribute<HttpPostAttribute>(), Is.Not.Null);
+            Assert.That(method.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>(), Is.Not.Null);
+            var now = DateTimeOffset.UtcNow;
+            for (int i = 0; i < 20; i++)
+                Assert.That(CheckpointRateLimit.Allow(42, 0, now), Is.True);
+            Assert.That(CheckpointRateLimit.Allow(42, 0, now), Is.False);
+            Assert.That(CheckpointRateLimit.Allow(42, 1, now), Is.True);
+            Assert.That(CheckpointRateLimit.Allow(43, 0, now), Is.True);
+            Assert.That(CheckpointRateLimit.Allow(42, 0, now.AddMinutes(1)), Is.True);
         }
 
         private static Lesson InteractiveLesson(int id, bool locked = false, bool published = true,

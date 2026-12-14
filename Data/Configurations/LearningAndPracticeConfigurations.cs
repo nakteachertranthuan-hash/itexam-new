@@ -67,6 +67,17 @@ namespace itexam_v2.Data.Configurations
         }
     }
 
+    public class StudentLessonCheckpointConfiguration : EntityTypeConfiguration<StudentLessonCheckpoint>
+    {
+        public StudentLessonCheckpointConfiguration()
+        {
+            ToTable("StudentLessonCheckpoints");
+            HasKey(x => new { x.CheckpointId, x.StudentId });
+            HasRequired(x => x.Checkpoint).WithMany().HasForeignKey(x => x.CheckpointId).WillCascadeOnDelete(true);
+            HasRequired(x => x.Student).WithMany().HasForeignKey(x => x.StudentId).WillCascadeOnDelete(false);
+        }
+    }
+
     public class StudentLessonQuizAttemptConfiguration : EntityTypeConfiguration<StudentLessonQuizAttempt>
     {
         public StudentLessonQuizAttemptConfiguration()

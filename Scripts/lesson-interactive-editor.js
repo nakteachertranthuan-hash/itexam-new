@@ -55,7 +55,9 @@ function createLessonInteractiveEditor($, checkpointsUrl, getAntiForgeryToken, m
                         return;
                     }
                     const entries = data.Checkpoints.map(function (entry) {
-                        return { id: entry.Key, prompt: entry.Prompt, answer: JSON.parse(entry.AnswerJson) };
+                        const checkpoint = { id: entry.Key, prompt: entry.Prompt, answer: JSON.parse(entry.AnswerJson) };
+                        if (entry.IgnoreAnswerOrder) checkpoint.ignoreOrder = true;
+                        return checkpoint;
                     });
                     version = data.Version;
                     originalCheckpoints = JSON.stringify(entries, null, 2);

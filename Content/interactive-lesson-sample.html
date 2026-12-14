@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Thực hành phép cộng</title>
+    <style>body { margin: 1rem; font: 1rem/1.5 system-ui, sans-serif; } label { display: block; } button { margin: .5rem; }</style>
+    <script type="application/json" id="itexam-checkpoints">
+    [{"id":"tong","prompt":"Tính tổng số quả táo","answer":5}]
+    </script>
+</head>
+<body>
+    <h1>Thực hành phép cộng</h1>
+    <p>Em có 2 quả táo. Bạn cho em thêm 3 quả. Bây giờ em có bao nhiêu quả táo?</p>
+    <label for="answer">Số quả táo</label>
+    <input id="answer" type="number" step="1">
+    <button type="button" id="check">Kiểm tra</button>
+    <p id="result" role="status"></p>
+    <script>
+        const input = document.getElementById('answer');
+        const status = document.getElementById('result');
+        document.getElementById('check').addEventListener('click', () => {
+            if (!window.ITExamLesson) {
+                status.textContent = 'Hãy mở bài này trong ITExam để kiểm tra đáp án.';
+                return;
+            }
+            if (!Number.isInteger(input.valueAsNumber)) {
+                status.textContent = 'Em hãy nhập một số nguyên.';
+                return;
+            }
+            ITExamLesson.checkpoint('tong', input.valueAsNumber);
+        });
+        if (window.ITExamLesson) {
+            ITExamLesson.onCheckpointResult = result => {
+                if (result.id === 'tong') {
+                    status.textContent = result.error || (result.verified ? 'Chính xác!' : 'Chưa đúng. Em hãy thử lại.');
+                }
+            };
+        }
+    </script>
+</body>
+</html>

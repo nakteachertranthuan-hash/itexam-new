@@ -145,6 +145,38 @@ namespace itexam_v2.Models.Lessons
         public string Title { get; set; }
         public int Version { get; set; }
         public string FrameToken { get; set; }
+        public IReadOnlyList<InteractiveCheckpointState> Checkpoints { get; set; }
+    }
+
+    public class InteractiveCheckpointState
+    {
+        public string Key { get; set; }
+        public string Prompt { get; set; }
+        public bool Verified { get; set; }
+    }
+
+    public class CheckpointStudentProgress
+    {
+        public string Name { get; set; }
+        public string ClassName { get; set; }
+        public int VerifiedCount { get; set; }
+        public bool Completed { get; set; }
+    }
+
+    public class SubmitCheckpointRequest
+    {
+        public int? LessonId { get; set; }
+        public int Version { get; set; }
+        public string CheckpointId { get; set; }
+        [AllowHtml]
+        public string AnswerJson { get; set; }
+    }
+
+    public class SubmitCheckpointResult
+    {
+        public bool Verified { get; set; }
+        public bool Completed { get; set; }
+        public int VerifiedCount { get; set; }
     }
 
     public class LessonPracticeOptionViewModel
