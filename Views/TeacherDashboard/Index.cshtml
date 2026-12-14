@@ -404,6 +404,12 @@
         </aside>
         </div>
     </div>
+    <style>
+        #quickGradeModal .modal-footer .btn.d-none {
+            display: none !important;
+        }
+    </style>
+
     <div class="modal fade" id="quickGradeModal" tabindex="-1" aria-hidden="true" aria-labelledby="modal-grade-heading">
         <div class="modal-dialog modal-dialog-centered">
             <div class="modal-content border-0 shadow">
@@ -1883,8 +1889,8 @@
 
             if (!target || !target.isExam) {
                 $navStatus.addClass('d-none');
-                $nextBtn.addClass('d-none');
-                $saveNextBtn.addClass('d-none');
+                $nextBtn.addClass('d-none').prop('disabled', true).removeAttr('title').text('Bài tiếp theo →');
+                $saveNextBtn.addClass('d-none').prop('disabled', true).removeAttr('title');
                 return;
             }
 
@@ -1910,8 +1916,8 @@
                     .attr('title', 'Lưu điểm bài hiện tại và mở ngay: ' + nav.nextItem.StudentName)
                     .text('Lưu & bài tiếp theo →');
             } else {
-                $nextBtn.addClass('d-none');
-                $saveNextBtn.addClass('d-none');
+                $nextBtn.addClass('d-none').prop('disabled', true).removeAttr('title').text('Bài tiếp theo →');
+                $saveNextBtn.addClass('d-none').prop('disabled', true).removeAttr('title');
             }
         }
 
