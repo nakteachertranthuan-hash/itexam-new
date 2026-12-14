@@ -40,6 +40,7 @@ console.log('PASS video viewer: pauses at checkpoints, rewinds past the earliest
 function createEndScenario(duration) {
     const posts = [];
     const playback = [];
+    const completionEvents = [];
     const state = { ENDED: 0, PLAYING: 1 };
     const endQuestions = [10, 40].map(seconds => ({
         TimeSeconds: seconds, Key: 'q' + seconds, Prompt: 'Question ' + seconds, Verified: false, Options: ['A', 'B']
@@ -81,24 +82,25 @@ function createEndScenario(duration) {
     };
     const document = {
         querySelectorAll: () => [root], querySelector: () => ({ value: 'token' }),
-        createElement: node, createTextNode: node
+        createElement: node, createTextNode: node,
+        dispatchEvent: event => completionEvents.push(event.type)
     };
     const fetch = async (url, request) => {
         posts.push([url, request.body.get('CheckpointId')]);
         return { json: async () => ({ IsSuccess: true, Data: { Verified: true } }) };
     };
     vm.runInNewContext(fs.readFileSync(require.resolve('../Scripts/lesson-video-viewer.js'), 'utf8'),
-        { window, document, fetch, URL, URLSearchParams });
+        { window, document, fetch, URL, URLSearchParams, Event });
     window.onYouTubeIframeAPIReady();
     return {
-        posts, playback, panel, prompt, status,
+        posts, playback, panel, prompt, status, completionEvents,
         changeState: name => events.onStateChange({ data: state[name] }),
         answer: () => form.submit({ preventDefault() {} })
     };
 }
 
 async function testEndCheckpoints() {
-    const { changeState, answer, posts, playback, panel, prompt, status } = createEndScenario(10);
+    const { changeState, answer, posts, playback, panel, prompt, status, completionEvents } = createEndScenario(10);
     changeState('PLAYING');
     assert.equal(prompt.textContent, undefined);
     changeState('ENDED');
@@ -107,10 +109,12 @@ async function testEndCheckpoints() {
     await answer();
     assert.equal(prompt.textContent, 'Question 40');
     assert.deepEqual(posts, [['/submit', 'q10']]);
+    assert.deepEqual(completionEvents, []);
     await answer();
     assert.equal(panel.hidden, true);
     assert.equal(status.textContent, 'Đã hoàn thành bài học.');
     assert.deepEqual(posts, [['/submit', 'q10'], ['/submit', 'q40'], ['/end', null]]);
+    assert.deepEqual(completionEvents, ['itexam:lesson-completed']);
     assert.deepEqual(playback, []);
 }
 
@@ -135,6 +139,7 @@ async function testSeekToEndWithUnansweredCheckpoint() {
 
 testEndCheckpoints().then(() => {
     console.log('PASS video viewer: asks checkpoints at and past duration before reporting completion');
+    console.log('PASS video viewer: signals the Study badge after the server confirms completion');
     return testSeekToEndWithUnansweredCheckpoint();
 }).then(() => {
     console.log('PASS video viewer: seek to end rewinds to unanswered mid-video checkpoint and requires playback to resume');

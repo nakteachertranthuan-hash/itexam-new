@@ -94,6 +94,7 @@
                 if (!result.IsSuccess) throw new Error(result.Message);
                 completed = true;
                 status.textContent = 'Đã hoàn thành bài học.';
+                document.dispatchEvent(new Event('itexam:lesson-completed'));
             } catch (error) {
                 status.textContent = error.message || 'Không thể lưu hoàn thành video.';
                 retryEnd.hidden = false;
