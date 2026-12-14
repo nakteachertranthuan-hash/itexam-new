@@ -237,6 +237,7 @@ namespace itexam_v2.Services.Exams
 
                 int lastRowNumber = lastRow.RowNumber();
                 var rows = new List<PracticeGradeImportParsedRow>();
+                int gradedRowCount = 0;
                 for (int r = 2; r <= lastRowNumber; r++)
                 {
                     string rawExamId = ReadCellText(ws.Cell(r, 1));
@@ -252,8 +253,15 @@ namespace itexam_v2.Services.Exams
                         continue;
                     }
 
-                    if (rows.Count >= MaxRows)
-                        return model_Result<List<PracticeGradeImportParsedRow>>.Fail($"Tệp Excel vượt quá giới hạn tối đa {MaxRows} dòng dữ liệu.");
+                    if (rows.Count >= MaxWorksheetRows)
+                        return model_Result<List<PracticeGradeImportParsedRow>>.Fail($"Tệp Excel vượt quá giới hạn tối đa {MaxWorksheetRows} dòng.");
+
+                    if (!string.IsNullOrWhiteSpace(rawScore))
+                    {
+                        gradedRowCount++;
+                        if (gradedRowCount > MaxRows)
+                            return model_Result<List<PracticeGradeImportParsedRow>>.Fail($"Tệp Excel vượt quá giới hạn tối đa {MaxRows} dòng có điểm trong một lần nhập.");
+                    }
 
                     var parsed = new PracticeGradeImportParsedRow
                     {
