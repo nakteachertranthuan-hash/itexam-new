@@ -438,8 +438,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
                 (practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && !(practice.EditExpiresAt <= DateTime.Now)))
                 return null;
 
-            if (practice.AccessMode == WorkspaceAccessMode.AnyoneViewOnly &&
-                (practice.Status == PracticeStatus.Submitted || practice.Status == PracticeStatus.Reviewed || practice.Status == PracticeStatus.Graded))
+            if (IsReadyToShare(practice))
             {
                 await PracticeWorkspaceService.PublishSubmittedFileAsync(storage, practice);
                 return null;
@@ -448,22 +447,28 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
                 return null;
 
             await storage.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
-            if (practice.AccessMode != WorkspaceAccessMode.AnyoneCanEdit)
-                return null;
 
             return async (db, ct) =>
             {
                 await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, practice.Id);
                 var tracked = await db.StudentPractices.FindAsync(ct, practice.Id);
-                DateTime now = DateTime.Now;
-                if (tracked?.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && tracked.EditExpiresAt <= now)
-                {
-                    PracticeWorkspaceService.MarkPracticeClosed(tracked, now, submitted: true);
+                if (FinalizeExpiryLock(tracked, DateTime.Now))
                     await EnqueueAsync(db, PracticeDriveJobKind.ShareSubmittedPracticeFile, tracked.Id);
-                }
                 return false;
             };
         }
+
+        internal static bool FinalizeExpiryLock(StudentPractice practice, DateTime now)
+        {
+            if (practice?.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && practice.EditExpiresAt <= now)
+                PracticeWorkspaceService.MarkPracticeClosed(practice, now, submitted: true);
+
+            return IsReadyToShare(practice);
+        }
+
+        private static bool IsReadyToShare(StudentPractice practice) =>
+            practice?.AccessMode == WorkspaceAccessMode.AnyoneViewOnly &&
+            (practice.Status == PracticeStatus.Submitted || practice.Status == PracticeStatus.Reviewed || practice.Status == PracticeStatus.Graded);
 
         private static async Task RenewLeaseAsync(int jobId, Guid token, CancellationToken stopping)
         {
