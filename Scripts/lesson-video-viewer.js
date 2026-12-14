@@ -1,8 +1,12 @@
 (function (root) {
     'use strict';
 
+    function firstUnanswered(questions) {
+        return questions.find(question => !question.Verified);
+    }
+
     function controlPlayback(player, questions, active, reachedEnd) {
-        var first = questions.find(question => !question.Verified);
+        var first = firstUnanswered(questions);
         if (reachedEnd) return first || null;
         if (player.getPlaybackRate() > 1) player.setPlaybackRate(1);
         if (!first) return null;
@@ -148,6 +152,15 @@
             },
             onStateChange: function (event) {
                 if (event.data === root.YT.PlayerState.ENDED) {
+                    var pending = firstUnanswered(questions);
+                    var duration = player.getDuration() || player.getCurrentTime();
+                    if (pending && pending.TimeSeconds < duration) {
+                        reachedEnd = false;
+                        player.seekTo(pending.TimeSeconds, true);
+                        player.pauseVideo();
+                        showQuestion(pending);
+                        return;
+                    }
                     reachedEnd = true;
                     tick();
                     recordEnd();
