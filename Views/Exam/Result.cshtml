@@ -21,6 +21,14 @@
     bool isStudent = currentUser != null && currentUser.IsStudent;
     bool isTeacherOrAdmin = currentUser != null && (currentUser.IsTeacher || currentUser.IsAdmin);
     bool canGradePractice = currentUser != null && currentUser.IsTeacher && !Model.VoidedAtUtc.HasValue && !Model.HistoricalReadOnly;
+    var practiceNav = canGradePractice ? Model.PracticeNavigation : null;
+    string rawReturnUrl = Request.QueryString["returnUrl"];
+    string nextPracticeUrl = (practiceNav != null && practiceNav.NextAttemptId.HasValue)
+        ? Url.Action("Result", "Exam", new { id = practiceNav.NextAttemptId.Value, returnUrl = rawReturnUrl })
+        : null;
+    string prevPracticeUrl = (practiceNav != null && practiceNav.PrevAttemptId.HasValue)
+        ? Url.Action("Result", "Exam", new { id = practiceNav.PrevAttemptId.Value, returnUrl = rawReturnUrl })
+        : null;
 
     string backUrl = ViewBag.BackUrl as string
         ?? (isTeacherOrAdmin ? Url.Action("Index", "TeacherDashboard") : Url.Action("Index", "Exam"));
@@ -133,6 +141,48 @@
                 </div>
             </div>
         </div>
+        if (practiceNav != null && practiceNav.TotalPracticeAttempts > 0)
+        {
+            <div id="result-practice-nav-bar" class="card border-0 shadow-sm mb-4">
+                <div class="card-body py-3 px-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div class="d-flex flex-wrap align-items-center gap-2 small">
+                        <span class="fw-bold text-primary">Chấm thực hành theo lớp:</span>
+                        <span class="badge bg-light text-dark border">Bài @practiceNav.CurrentPosition / @practiceNav.TotalPracticeAttempts</span>
+                        <span class="badge bg-primary">Đã chấm @practiceNav.GradedPracticeAttempts / @practiceNav.TotalPracticeAttempts</span>
+                        @if (practiceNav.PendingPracticeAttempts > 0)
+                        {
+                            <span class="badge bg-warning text-dark">Còn @practiceNav.PendingPracticeAttempts bài chưa chấm</span>
+                        }
+                        else
+                        {
+                            <span class="badge bg-success">Đã chấm hết</span>
+                        }
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        @if (!string.IsNullOrEmpty(prevPracticeUrl))
+                        {
+                            <a href="@prevPracticeUrl" id="btn-result-prev-practice" class="btn btn-sm btn-outline-secondary"
+                               title="Bài trước: @practiceNav.PrevStudentName">
+                                &larr; Bài trước
+                            </a>
+                        }
+                        @if (!string.IsNullOrEmpty(nextPracticeUrl))
+                        {
+                            <a href="@nextPracticeUrl" id="btn-result-next-practice" class="btn btn-sm btn-primary fw-semibold"
+                               title="@(practiceNav.NextIsPending ? "Bài chưa chấm tiếp theo: " : "Bài tiếp theo: ")@practiceNav.NextStudentName">
+                                Bài thực hành tiếp theo (@practiceNav.NextStudentName) &rarr;
+                            </a>
+                        }
+                        else
+                        {
+                            <button type="button" class="btn btn-sm btn-outline-success" disabled>
+                                Đã hết bài thực hành trong lớp
+                            </button>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
         if (canGradePractice || Model.TeacherGradedAt.HasValue)
         {
             <div class="card border-0 shadow-sm mb-4">
@@ -341,13 +391,19 @@
                                                        min="0" max="@(item.MaxScore?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))" step="0.001" required
                                                        value="@(item.IsManuallyGraded ? item.EarnedScore.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) : "")" />
                                             </div>
-                                            <div class="col-sm-7">
+                                            <div class="col-sm-6">
                                                 <label class="form-label small fw-bold" for="grade-feedback-@item.QuestionId">Nhận xét</label>
                                                 <textarea class="form-control form-control-sm" id="grade-feedback-@item.QuestionId" name="TeacherFeedback"
                                                           rows="2" maxlength="2000">@item.TeacherFeedback</textarea>
                                             </div>
-                                            <div class="col-sm-2 d-grid">
+                                            <div class="col-sm-3 d-grid gap-1">
                                                 <button type="submit" class="btn btn-sm btn-primary">@(item.IsManuallyGraded ? "Cập nhật điểm" : "Lưu điểm")</button>
+                                                @if (!string.IsNullOrEmpty(nextPracticeUrl))
+                                                {
+                                                    <button type="button" class="btn btn-sm btn-success btn-practice-save-next">
+                                                        Lưu &amp; bài tiếp theo &rarr;
+                                                    </button>
+                                                }
                                             </div>
                                         </form>
                                     }
@@ -443,6 +499,13 @@
                             }
                             @if (isTeacherOrAdmin)
                             {
+                                if (!string.IsNullOrEmpty(nextPracticeUrl))
+                                {
+                                    <a href="@nextPracticeUrl" class="btn btn-primary fw-semibold"
+                                       title="Chuyển sang bài thực hành tiếp theo: @practiceNav.NextStudentName">
+                                        Bài thực hành tiếp theo &rarr;
+                                    </a>
+                                }
                                 <a href="javascript:void(0);" onclick="closeOrGoBack('@backUrl');" class="btn btn-secondary">
                                     Đóng / Quay lại
                                 </a>
@@ -516,10 +579,10 @@
                 }).always(function () { $btn.prop('disabled', false); });
             });
 
-            $('.practice-grade-form').on('submit', function (e) {
-                e.preventDefault();
-                const $form = $(this);
-                const $btn = $form.find('button[type="submit"]').prop('disabled', true);
+            const nextPracticeUrl = @Html.Raw(Newtonsoft.Json.JsonConvert.SerializeObject(nextPracticeUrl));
+
+            function submitPracticeGradeForm($form, goNextAfterSave) {
+                const $buttons = $form.find('button').prop('disabled', true);
                 $.post('@Url.Action("GradePracticeAnswer", "Exam")', {
                     __RequestVerificationToken: $('#practice-grade-antiforgery input[name="__RequestVerificationToken"]').val(),
                     AttemptId: @Model.AttemptId,
@@ -528,13 +591,29 @@
                     TeacherFeedback: $form.find('[name="TeacherFeedback"]').val()
                 }).done(function (res) {
                     if (res && res.IsSuccess) {
-                        window.location.reload();
+                        if (goNextAfterSave && nextPracticeUrl) {
+                            window.location.href = nextPracticeUrl;
+                        } else {
+                            window.location.reload();
+                        }
                     } else {
                         window.alert((res && res.Message) || 'Chưa lưu được điểm.');
                     }
                 }).fail(function () {
                     window.alert('Mất kết nối, chưa lưu được điểm.');
-                }).always(function () { $btn.prop('disabled', false); });
+                }).always(function () { $buttons.prop('disabled', false); });
+            }
+
+            $('.practice-grade-form').on('submit', function (e) {
+                e.preventDefault();
+                submitPracticeGradeForm($(this), false);
+            });
+
+            $('.btn-practice-save-next').on('click', function () {
+                const $form = $(this).closest('.practice-grade-form');
+                if ($form.length && $form[0].reportValidity()) {
+                    submitPracticeGradeForm($form, true);
+                }
             });
         </script>
     }

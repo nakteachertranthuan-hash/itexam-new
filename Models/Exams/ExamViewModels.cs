@@ -347,6 +347,7 @@ namespace itexam_v2.Models.Exams
         public string VoidReason { get; set; }
         public int AttemptId { get; set; }
         public int ExamId { get; set; }
+        public int? ClassId { get; set; }
         public string ExamTitle { get; set; }
         public string StudentFullName { get; set; }
         public string ClassName { get; set; }
@@ -370,6 +371,21 @@ namespace itexam_v2.Models.Exams
         public decimal ProvisionalMaxScore => System.Math.Max(0m, (MaxPossibleScore ?? 0m) - PendingManualMaxScore);
 
         public List<ExamQuestionReviewViewModel> QuestionReviews { get; set; } = new List<ExamQuestionReviewViewModel>();
+        public ExamPracticeNavigationViewModel PracticeNavigation { get; set; }
+    }
+
+    public class ExamPracticeNavigationViewModel
+    {
+        public int? ClassId { get; set; }
+        public int? PrevAttemptId { get; set; }
+        public string PrevStudentName { get; set; }
+        public int? NextAttemptId { get; set; }
+        public string NextStudentName { get; set; }
+        public bool NextIsPending { get; set; }
+        public int CurrentPosition { get; set; }
+        public int TotalPracticeAttempts { get; set; }
+        public int GradedPracticeAttempts { get; set; }
+        public int PendingPracticeAttempts { get; set; }
     }
 
     public class SubmitQuestionIssueReportInputModel
