@@ -102,12 +102,10 @@ namespace itexam_v2.Services.Lessons
             var checkpoint = checkpoints.SingleOrDefault(c => string.Equals(c.Key, request.CheckpointId, StringComparison.Ordinal));
             if (checkpoint == null)
                 return model_Result<SubmitCheckpointResult>.Fail("Không tìm thấy checkpoint.");
-            bool correct = verified.Contains(checkpoint.Id);
-            if (!correct && Matches(checkpoint, request.AnswerJson))
+            bool correct = Matches(checkpoint, request.AnswerJson);
+            if (correct && verified.Add(checkpoint.Id))
             {
                 newlyVerified = checkpoint.Id;
-                verified.Add(checkpoint.Id);
-                correct = true;
             }
             return model_Result<SubmitCheckpointResult>.Success(new SubmitCheckpointResult
             {

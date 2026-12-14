@@ -306,6 +306,12 @@ namespace itexam_v2.Tests
             result = InteractiveCheckpointService.Grade(checkpoints, verified, request, false, out inserted);
             Assert.That(inserted, Is.Null);
             Assert.That(result.Data.VerifiedCount, Is.EqualTo(1));
+            request.AnswerJson = "0";
+            result = InteractiveCheckpointService.Grade(checkpoints, verified, request, false, out inserted);
+            Assert.That(result.Data.Verified, Is.False);
+            Assert.That(result.Data.VerifiedCount, Is.EqualTo(1));
+            Assert.That(verified, Does.Contain(10));
+            Assert.That(inserted, Is.Null);
             request.CheckpointId = "two";
             request.AnswerJson = "11";
             result = InteractiveCheckpointService.Grade(checkpoints, verified, request, false, out inserted);
