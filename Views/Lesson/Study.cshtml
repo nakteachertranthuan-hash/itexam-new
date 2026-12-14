@@ -8,6 +8,13 @@
     bool hasQuiz = Model.QuizQuestions != null && Model.QuizQuestions.Count > 0;
     bool isInteractive = Model.ContentType == LessonContentType.InteractiveHtml;
 }
+@helper CompletedLessonBadge(string completedTime)
+{
+    <span class="badge bg-success px-3 py-2 d-inline-flex align-items-center gap-1">
+        <span class="iconify" data-icon="mdi:check-decagram" data-width="16"></span>
+        <span>Đã hoàn thành lý thuyết (@completedTime)</span>
+    </span>
+}
 
 <div class="container py-4">
     @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "lesson-antiforgery-form", style = "display:none;" }))
@@ -35,10 +42,7 @@
                 <div id="lesson-status-badge">
                 @if (isCompleted)
                 {
-                    <span class="badge bg-success px-3 py-2 d-inline-flex align-items-center gap-1">
-                        <span class="iconify" data-icon="mdi:check-decagram" data-width="16"></span>
-                        <span>Đã hoàn thành lý thuyết (@(Model.CompletedAt?.ToString("dd/MM/yyyy HH:mm") ?? "Hôm nay"))</span>
-                    </span>
+                    @CompletedLessonBadge(Model.CompletedAt?.ToString("dd/MM/yyyy HH:mm") ?? "Hôm nay")
                 }
                 else
                 {
@@ -46,6 +50,7 @@
                         <span class="iconify" data-icon="mdi:book-clock-outline" data-width="16"></span>
                         <span>Đang học bài này</span>
                     </span>
+                    <template id="lesson-completed-badge">@CompletedLessonBadge("Vừa xong")</template>
                 }
                 </div>
             </div>
@@ -374,8 +379,14 @@
 @section scripts {
     @if (isInteractive)
     {
-        <script src="@Url.Content("~/Scripts/lesson-interactive-viewer.js?v=4")"></script>
+        <script src="@Url.Content("~/Scripts/lesson-interactive-viewer.js?v=5")"></script>
     }
+    <script>
+        document.addEventListener('itexam:lesson-completed', function () {
+            const template = document.getElementById('lesson-completed-badge');
+            if (template) template.parentNode.replaceChildren(template.content.cloneNode(true));
+        });
+    </script>
     <script>
     (function ($) {
         $('#show-instruction-pdf').on('click', function () {
@@ -407,11 +418,7 @@
                         $btn.removeClass('btn-primary').addClass('btn-success')
                             .html('<span class="iconify" data-icon="mdi:check-circle" data-width="20"></span><span>Bạn đã hoàn thành lý thuyết</span>');
 
-                        $('#lesson-status-badge').html(
-                            '<span class="badge bg-success px-3 py-2 d-inline-flex align-items-center gap-1">' +
-                            '<span class="iconify" data-icon="mdi:check-decagram" data-width="16"></span>' +
-                            '<span>Đã hoàn thành lý thuyết (Vừa xong)</span></span>'
-                        );
+                        document.dispatchEvent(new Event('itexam:lesson-completed'));
 
                         $('#complete-feedback-text').text(res.Message || 'Đã ghi nhận hoàn thành lý thuyết!');
                         $('#complete-feedback-alert').removeClass('d-none').addClass('d-flex');

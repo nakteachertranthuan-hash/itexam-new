@@ -60,7 +60,10 @@
                 state.textContent = state.dataset.verified === '1' ? 'Đã xác minh' : 'Chưa đúng — hãy thử lại';
                 progress.value = Math.max(progress.value, data.VerifiedCount);
                 count.textContent = progress.value + ' / ' + progress.max;
-                completed = completed || data.Completed;
+                if (data.Completed && !completed) {
+                    completed = true;
+                    document.dispatchEvent(new Event('itexam:lesson-completed'));
+                }
                 status.textContent = completed ? 'Đã hoàn thành bài học.' : '';
                 frame.contentWindow.postMessage({ type: 'itexam:checkpoint-result', id: message.id,
                     verified: data.Verified, completed: completed }, '*');

@@ -115,16 +115,28 @@ async function checkStudentSubmission() {
     lessonWindow.ITExamLesson.onCheckpointResult = result => { callback = result; };
     frameListener({ source: {}, data: { type: 'itexam:checkpoint-result' } });
     assert.equal(callback, undefined);
+    const studyView = fs.readFileSync(path.join(__dirname, '../Views/Lesson/Study.cshtml'), 'utf8');
+    const [, badgeListener] = studyView.match(/<script>\s*(document\.addEventListener\('itexam:lesson-completed',[\s\S]*?)<\/script>/);
+    assert.match(studyView, /<template id="lesson-completed-badge">@CompletedLessonBadge\("Vừa xong"\)<\/template>/);
+    const completedBadge = {};
+    let displayedBadge = 'in-progress';
+    const badgeTemplate = {
+        content: { cloneNode: deep => { assert.equal(deep, true); return completedBadge; } },
+        parentNode: { replaceChildren: badge => { displayedBadge = badge; } }
+    };
+    const document = Object.assign(new EventTarget(), {
+        fullscreenEnabled: true,
+        getElementById: id => id === 'lesson-completed-badge' && displayedBadge === 'in-progress' ? badgeTemplate : null,
+        querySelector: () => ({ value: 'anti-forgery' }),
+        querySelectorAll: () => [{
+            dataset: { submitUrl: '/Lesson/SubmitCheckpoint', lessonId: '0', version: '2' },
+            querySelector: selector => studentSelectors[selector],
+            querySelectorAll: () => [state]
+        }]
+    });
+    vm.runInNewContext(badgeListener, { document });
     run('lesson-interactive-viewer.js', {
-        document: {
-            fullscreenEnabled: true,
-            querySelector: () => ({ value: 'anti-forgery' }),
-            querySelectorAll: () => [{
-                dataset: { submitUrl: '/Lesson/SubmitCheckpoint', lessonId: '0', version: '2' },
-                querySelector: selector => studentSelectors[selector],
-                querySelectorAll: () => [state]
-            }]
-        },
+        document, Event,
         window: { addEventListener: (type, listener) => { onMessage = listener; } },
         URLSearchParams,
         fetch: async (url, options) => {
@@ -141,6 +153,7 @@ async function checkStudentSubmission() {
     assert.equal(submission, undefined);
     await send(8);
     assert.match(state.textContent, /Chưa đúng/);
+    assert.equal(displayedBadge, 'in-progress');
     assert.equal(callback.verified, false);
     assert.equal(submission.url, '/Lesson/SubmitCheckpoint');
     assert.equal(submission.body.get('__RequestVerificationToken'), 'anti-forgery');
@@ -151,7 +164,9 @@ async function checkStudentSubmission() {
     assert.equal(count.textContent, '1 / 1');
     assert.equal(resultMessage.completed, true);
     assert.equal(callback, resultMessage);
+    assert.equal(displayedBadge, completedBadge);
     console.log('PASS student checkpoint viewer: protected POST, incorrect/verified progress, and frame callback');
+    console.log('PASS HTML checkpoint completion replaces the Study status badge');
 }
 
 checkStudentSubmission().catch(error => { console.error(error); process.exitCode = 1; });
