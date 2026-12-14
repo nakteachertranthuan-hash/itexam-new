@@ -240,6 +240,19 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void EditingCheckpointMetadataCannotAddRemoveOrRenameManifestKeys()
+        {
+            var keys = new[] { "q1", "q2" };
+            bool Same(params string[] edits) => InteractiveLessonContent.HasSameCheckpointKeys(keys,
+                edits.Select(key => new LessonInteractiveCheckpoint { Key = key }));
+            Assert.That(Same("q2", "q1"), Is.True);
+            Assert.That(Same("Q1", "q2"), Is.False);
+            Assert.That(Same("q3", "q2"), Is.False);
+            Assert.That(Same("q1"), Is.False);
+            Assert.That(Same("q1", "q2", "q3"), Is.False);
+        }
+
+        [Test]
         public void ManifestAllowsUnorderedArraysOnlyWhenDeclared()
         {
             const string unordered = "[{\"id\":\"q1\",\"prompt\":\"P\",\"answer\":[1,2],\"ignoreOrder\":true}]";

@@ -605,6 +605,10 @@ namespace itexam_v2.Services.Lessons
                             return model_Result<int>.Fail("Hãy nạp lại phiên bản hiện tại trước khi sửa checkpoint.");
                         if (!InteractiveLessonContent.TryParseCheckpoints(model.InteractiveCheckpointsJson, out var checkpoints, out var error))
                             return model_Result<int>.Fail(error);
+                        var currentKeys = await _db.LessonInteractiveCheckpoints.AsNoTracking()
+                            .Where(c => c.PackageId == latest.Id).Select(c => c.Key).ToListAsync();
+                        if (!InteractiveLessonContent.HasSameCheckpointKeys(currentKeys, checkpoints))
+                            return model_Result<int>.Fail(InteractiveLessonContent.CheckpointKeyChangeError);
 
                         var previous = await _db.LessonInteractivePackages.AsNoTracking().Where(p => p.Id == latest.Id)
                             .Select(p => new { p.Html, p.Sha256, p.SizeBytes }).FirstOrDefaultAsync();

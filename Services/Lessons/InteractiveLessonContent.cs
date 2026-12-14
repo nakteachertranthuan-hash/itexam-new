@@ -17,6 +17,7 @@ namespace itexam_v2.Services.Lessons
         internal const int MaxBytes = 3 * 1024 * 1024;
         internal const string ManifestId = "itexam-checkpoints";
         internal const string PublishError = "Cần có tệp HTML tương tác với ít nhất một checkpoint hợp lệ trước khi xuất bản.";
+        internal const string CheckpointKeyChangeError = "Muốn thay đổi mã checkpoint, hãy tải lại tệp HTML với danh sách mã mới.";
         internal const string FramePolicy = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
             + "style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; "
             + "connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
@@ -251,6 +252,9 @@ namespace itexam_v2.Services.Lessons
         }
 
         internal static bool IsValidCheckpointKey(string value) => value != null && KeyPattern.IsMatch(value);
+
+        internal static bool HasSameCheckpointKeys(IEnumerable<string> current, IEnumerable<LessonInteractiveCheckpoint> edited) =>
+            new HashSet<string>(current, StringComparer.Ordinal).SetEquals(edited.Select(checkpoint => checkpoint.Key));
 
         private static bool IsAnswerValue(JToken answer)
         {
