@@ -861,8 +861,9 @@ namespace itexam_v2.Tests
             http.AssertDone();
         }
 
-        [Test]
-        public async Task SubmittedExamDrawingIsSharedWithoutReverification()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task SubmittedExamDrawingKeepsCaptureWhenSharingIsDenied(bool sharingDenied)
         {
             const string png = @"{""ownedByMe"":true,""writersCanShare"":false,""mimeType"":""image/png"",""contentRestrictions"":[{""readOnly"":true,""ownerRestricted"":true}]}";
             var artifact = new ExamPracticeArtifact
@@ -873,11 +874,14 @@ namespace itexam_v2.Tests
             var http = new FakeDriveHandler();
             http.Expect("GET", "/files/drawing", png);
             http.Expect("GET", "/files/drawing/permissions", Permissions(Owner));
-            http.Expect("POST", "/files/drawing/permissions", @"{""id"":""anyoneWithLink""}", verifyBody: AssertLinkReaderBody);
+            http.Expect("POST", "/files/drawing/permissions",
+                sharingDenied ? DriveError(403, "domainPolicy") : @"{""id"":""anyoneWithLink""}",
+                status: sharingDenied ? HttpStatusCode.Forbidden : HttpStatusCode.OK, verifyBody: AssertLinkReaderBody);
             using (var drive = NewDrive(http))
                 Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(new GoogleDriveStorageProvider(() => drive),
                     artifact, true, true, CancellationToken.None), Is.Null);
             Assert.That(artifact.CapturedAt, Is.EqualTo(capturedAt));
+            Assert.That(artifact.CaptureError, Is.Null);
             Assert.That(artifact.DriveVerificationCutoff, Is.Null);
             http.AssertDone();
         }

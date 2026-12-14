@@ -162,7 +162,7 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", toke
                 if (artifact.AppType == WorkspaceAppType.DrawIO)
                 {
                     if (submitted || capture)
-                        await ExamPracticeService.PublishSubmittedArtifactAsync(storage, artifact);
+                        await ExamPracticeService.TryPublishSubmittedArtifactAsync(storage, artifact);
                     return null;
                 }
                 if (!artifact.DriveLockedAt.HasValue)
