@@ -236,11 +236,40 @@ namespace itexam_v2.Tests
                 }
                 Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.True);
                 Assert.That(drive.Locks, Is.EquivalentTo(new[] { fileId }));
+                Assert.That(drive.Published, Is.Empty, "No link is published before the submission commits.");
                 using (var db = OpenContext(connectionString))
                 {
                     var practice = db.StudentPractices.Single(p => p.Id == practiceId);
                     Assert.That(practice.AccessMode, Is.EqualTo(WorkspaceAccessMode.AnyoneViewOnly));
                     Assert.That(practice.Status, Is.EqualTo(PracticeStatus.Submitted));
+                    Assert.That(db.PracticeDriveJobs.Single().Kind, Is.EqualTo(PracticeDriveJobKind.ShareSubmittedPracticeFile));
+                }
+                Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.True);
+                Assert.That(drive.Published, Is.EqualTo(new[] { fileId }));
+                using (var db = OpenContext(connectionString))
+                {
+                    var practice = db.StudentPractices.Single(p => p.Id == practiceId);
+                    practice.Status = PracticeStatus.InProgress;
+                    practice.AccessMode = WorkspaceAccessMode.AnyoneCanEdit;
+                    practice.EditExpiresAt = DateTime.Now.AddMinutes(-1);
+                    await db.SaveChangesAsync();
+                }
+
+                drive.OnLock = async () =>
+                {
+                    using (var db = OpenContext(connectionString))
+                    {
+                        var practice = await db.StudentPractices.SingleAsync(p => p.Id == practiceId);
+                        PracticeWorkspaceService.MarkPracticeClosed(practice, DateTime.Now, submitted: false);
+                        await db.SaveChangesAsync();
+                    }
+                };
+                Assert.That(await PracticeDriveQueue.ExpirePracticeAsync(practiceId), Is.True);
+                Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.True);
+                Assert.That(drive.Published, Is.EqualTo(new[] { fileId }), "Pausing during the expired lock must not publish.");
+                using (var db = OpenContext(connectionString))
+                {
+                    Assert.That(db.StudentPractices.Single(p => p.Id == practiceId).Status, Is.EqualTo(PracticeStatus.InProgress));
                     Assert.That(db.PracticeDriveJobs.Any(), Is.False);
                 }
             }
@@ -273,6 +302,8 @@ namespace itexam_v2.Tests
             public readonly Dictionary<string, string> Files = new Dictionary<string, string>();
             public readonly List<string> Templates = new List<string>();
             public readonly List<string> Locks = new List<string>();
+            public readonly List<string> Published = new List<string>();
+            public Func<Task> OnLock { get; set; }
 
             public async Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileOnceAsync(string requestKey,
                 string templateFileId, string fileName, CloudNativeDocType docType, string studentEmail, string parentFolderId = null)
@@ -303,11 +334,14 @@ namespace itexam_v2.Tests
             {
                 Assert.That(editable, Is.False);
                 Locks.Add(cloudFileId);
-                return Task.CompletedTask;
+                return OnLock?.Invoke() ?? Task.CompletedTask;
             }
 
             public Task SetSubmittedPracticeViewerAsync(string fileId, string permissionId, WorkspaceAppType appType)
-                => SetPracticeFileEditableAsync(fileId, permissionId, false);
+            {
+                Published.Add(fileId);
+                return Task.CompletedTask;
+            }
 
             public Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(string templateFileId, string fileName,
                 CloudNativeDocType docType, string studentEmail, string parentFolderId = null) => throw new AssertionException("Legacy create must not be used.");
