@@ -886,8 +886,10 @@
             }).done(function (res) {
                 if (res && res.IsSuccess && res.Data) {
                     bootstrap.Modal.getOrCreateInstance(document.getElementById('practiceGradeImportModal')).hide();
-                    if ($('#exam-filter-class').val() && $('#exam-filter-exam').val()) {
-                        loadClassExamRoster();
+                    const selectedClassId = $('#exam-filter-class').val();
+                    const selectedExamId = $('#exam-filter-exam').val();
+                    if (selectedClassId && selectedExamId) {
+                        loadClassExamRoster(selectedClassId, selectedExamId);
                     }
                     Swal.fire({
                         icon: 'success',
