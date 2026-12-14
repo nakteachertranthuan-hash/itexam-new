@@ -439,7 +439,7 @@ namespace itexam_v2.Services.Dashboard
                 var savedDrawingIds = await SavedDrawingIdsAsync(practices.Where(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit));
                 result = await CollectPracticesAsync(
                     practices, savedDrawingIds,
-                    p => _cloudProvider.SetPracticeFileEditableAsync(p.CloudFileId, p.PermissionId, editable: false),
+                    p => PracticeWorkspaceService.PublishSubmittedFileAsync(_cloudProvider, p),
                     () => _db.SaveChangesAsync(),
                     p => _db.Entry(p).State = EntityState.Detached);
                 transaction.Commit();
@@ -469,7 +469,7 @@ namespace itexam_v2.Services.Dashboard
                 bool saving = false;
                 try
                 {
-                    if (!isDrawing && !preparing)
+                    if (isDrawing ? !string.IsNullOrWhiteSpace(practice.DrawingFileId) : !preparing)
                     {
                         await lockFileAsync(practice);
                     }
@@ -677,10 +677,7 @@ namespace itexam_v2.Services.Dashboard
                 {
                     try
                     {
-                        if (item.AppType != WorkspaceAppType.DrawIO && !item.IsPreparingFile)
-                        {
-                            await _cloudProvider.SetPracticeFileEditableAsync(item.CloudFileId, item.PermissionId, editable: false);
-                        }
+                        await PracticeWorkspaceService.PublishSubmittedFileAsync(_cloudProvider, item);
 
                         item.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
                         item.EditExpiresAt = null;

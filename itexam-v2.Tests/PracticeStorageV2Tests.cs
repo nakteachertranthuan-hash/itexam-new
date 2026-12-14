@@ -759,6 +759,8 @@ namespace itexam_v2.Tests
                 if (MissingFiles.Contains(cloudFileId)) throw Api(HttpStatusCode.NotFound);
                 return Task.CompletedTask;
             }
+            public Task SetSubmittedPracticeViewerAsync(string fileId, string permissionId, WorkspaceAppType appType)
+                => SetPracticeFileEditableAsync(fileId, permissionId, false);
             public Task<string> GrantPracticeViewerAsync(string cloudFileId, string studentPermissionId, string teacherEmail, DateTime? cutoffLocal = null, DateTime? expiresAtUtc = null)
                 => throw new NotSupportedException();
             public Task RevokePracticeViewerAsync(string cloudFileId, string drivePermissionId)

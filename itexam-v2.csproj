@@ -445,6 +445,7 @@
     <Compile Include="Models\Teacher\TeacherExamManageViewModels.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Services\Admin\AdminManageService.cs" />
+    <Compile Include="Services\Admin\SubmittedPracticeRepair.cs" />
     <Compile Include="Services\Admin\AdminUserImport.cs" />
     <Compile Include="Services\Admin\AdminUserImportService.cs" />
     <Compile Include="Services\Admin\AdminUserImportJobs.cs" />

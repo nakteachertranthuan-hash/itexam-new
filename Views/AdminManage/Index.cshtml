@@ -30,6 +30,29 @@
             </a>
         </div>
 
+        @if (Model.IsSuperAdmin)
+        {
+            <div class="card border-0 shadow-sm mb-3">
+                <div class="card-body">
+                    <h2 class="h6">Quyền xem tệp thực hành đã nộp</h2>
+                    <p class="small text-muted mb-2">
+                        Khôi phục quyền Chỉ xem cho bất kỳ ai có đường liên kết trên từng tệp Google Drive đã nộp của tất cả các trường.
+                        Tác vụ chạy ngầm, không thay đổi quyền thư mục hoặc bài đang làm.
+                    </p>
+                    @using (Html.BeginForm("RepairSubmittedPracticeFiles", "AdminManage", FormMethod.Post))
+                    {
+                        @Html.AntiForgeryToken()
+                        <button type="submit" class="btn btn-outline-primary btn-sm">Khôi phục quyền xem</button>
+                        <a href="@Url.Action("Index", "AdminManage")" class="btn btn-link btn-sm">Cập nhật kết quả</a>
+                    }
+                    @if (ViewBag.SubmittedPracticeRepairStatus != null)
+                    {
+                        <p class="small mt-2 mb-0" role="status">@ViewBag.SubmittedPracticeRepairStatus</p>
+                    }
+                </div>
+            </div>
+        }
+
         <!-- Thanh chọn Trường dùng chung (chỉ mở chọn nếu là SuperAdmin) -->
         <div class="card border-0 shadow-sm mb-3">
             <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2">

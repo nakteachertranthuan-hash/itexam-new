@@ -275,6 +275,96 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task SubmittedSheetDowngradesTheFileLinkAndCanBeRepairedAgain()
+        {
+            const string reader = @"{""id"":""anyoneWithLink"",""type"":""anyone"",""role"":""reader"",""allowFileDiscovery"":false,""permissionDetails"":[{""inherited"":false,""role"":""reader""}]}";
+            string sheet = PrivateFile("workspace", "spreadsheet");
+            string lockedSheet = sheet.TrimEnd('}') + @",""contentRestrictions"":[{""readOnly"":true,""ownerRestricted"":true}]}";
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", sheet);
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student, LinkWriter));
+            http.Expect("PATCH", "/files/workspace", lockedSheet, verifyBody: body =>
+                Assert.That(body, Does.Contain(@"""readOnly"":true").And.Contain(@"""ownerRestricted"":true")));
+            http.Expect("DELETE", "/files/workspace/permissions/student", "");
+            http.Expect("PATCH", "/files/workspace/permissions/anyoneWithLink", reader, verifyBody: AssertLinkReaderBody);
+            http.Expect("GET", "/files/workspace", lockedSheet);
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, reader));
+            http.Expect("GET", "/files/workspace", lockedSheet);
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, reader));
+
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                await provider.SetSubmittedPracticeViewerAsync("workspace", "u:link:student", WorkspaceAppType.GoogleSheets);
+                await provider.SetSubmittedPracticeViewerAsync("workspace", "u:link:student", WorkspaceAppType.GoogleSheets);
+                Assert.That(await provider.GrantPracticeViewerAsync("workspace", "u:link:student", "teacher@example.edu"), Is.Null);
+                http.AssertDone();
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task SubmittedDrawingGetsADirectReaderGrantAndDownloadsRegardlessOfSharing(bool inheritedReader)
+        {
+            const string png = @"{""ownedByMe"":true,""writersCanShare"":false,""mimeType"":""image/png"",""contentRestrictions"":[{""readOnly"":true,""ownerRestricted"":true}]}";
+            const string inherited = @"{""id"":""anyoneWithLink"",""type"":""anyone"",""role"":""reader"",""allowFileDiscovery"":false,""permissionDetails"":[{""inherited"":true,""role"":""reader""}]}";
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/drawing", png);
+            http.Expect("GET", "/files/drawing/permissions", inheritedReader ? Permissions(Owner, inherited) : Permissions(Owner));
+            http.Expect("POST", "/files/drawing/permissions", @"{""id"":""anyoneWithLink""}", verifyBody: body =>
+            {
+                AssertLinkReaderBody(body);
+                Assert.That(body, Does.Contain(@"""type"":""anyone"""));
+            });
+            http.Expect("GET", "/files/drawing", png);
+            http.Expect("GET", "/files/drawing", "drawing", query: "alt=media");
+
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                await provider.SetSubmittedPracticeViewerAsync("drawing", null, WorkspaceAppType.DrawIO);
+                Assert.That(Encoding.UTF8.GetString(await provider.DownloadPrivateImageAsync("drawing")), Is.EqualTo("drawing"));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public void SubmittedRepairDoesNotPublishAFileWithAnUnexpectedWriter()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", PrivateFile("workspace", "spreadsheet"));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student, LinkWriter));
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                Assert.ThrowsAsync<InvalidOperationException>(() =>
+                    provider.SetSubmittedPracticeViewerAsync("workspace", "u:link:", WorkspaceAppType.GoogleSheets));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public async Task LegacySubmittedSheetUsesItsOriginalDriveIdentity()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/legacy", PrivateFile("legacy", "spreadsheet"));
+            http.Expect("GET", "/files/legacy/permissions", Permissions(Owner));
+            http.Expect("PATCH", "/files/legacy", @"{""id"":""legacy""}");
+            http.Expect("POST", "/files/legacy/permissions", @"{""id"":""anyoneWithLink""}", verifyBody: AssertLinkReaderBody);
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(
+                    () => throw new AssertionException("Legacy files are not owned by the delegated account."),
+                    getLegacyPracticeDrive: () => drive);
+                await provider.SetSubmittedPracticeViewerAsync("legacy", "anyoneWithLink", WorkspaceAppType.GoogleSheets);
+                http.AssertDone();
+            }
+        }
+
+        private static void AssertLinkReaderBody(string body) =>
+            Assert.That(body, Does.Contain(@"""role"":""reader""").And.Contain(@"""allowFileDiscovery"":false"));
+
+        [Test]
         public async Task LockRemovesBothStudentGrantsButRetainsTeacherReader()
         {
             const string teacher = @"{""id"":""teacher"",""type"":""user"",""role"":""reader"",""emailAddress"":""teacher@example.edu""}";
@@ -580,13 +670,18 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public async Task GradingAnOpenWorkspaceLocksOnlyTheNamedStudentGrant()
+        public async Task GradingAnOpenWorkspaceLocksTheNamedStudentGrantAndSharesTheFileViewOnly()
         {
             var http = new FakeDriveHandler();
-            ExpectRoleUpdate(http, "reader");
+            http.Expect("GET", "/files/workspace", PrivateFile("workspace"));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student));
+            http.Expect("PATCH", "/files/workspace", @"{""id"":""workspace""}");
+            http.Expect("PATCH", "/files/workspace/permissions/student", @"{""id"":""student""}", verifyBody: body =>
+                Assert.That(body, Does.Contain(@"""role"":""reader""").And.Not.Contain("anyone")));
+            http.Expect("POST", "/files/workspace/permissions", @"{""id"":""anyoneWithLink""}", verifyBody: AssertLinkReaderBody);
             using (var drive = NewDrive(http))
             {
-                var practice = new StudentPractice { CloudFileId = "workspace", PermissionId = "u:student" };
+                var practice = new StudentPractice { CloudFileId = "workspace", PermissionId = "u:student", AppType = WorkspaceAppType.GoogleDocs };
                 var provider = new GoogleDriveStorageProvider(() => drive);
                 Assert.That(await PracticeWorkspaceService.ApplyGradeAsync(provider, practice, 30, 8m, null), Is.True);
                 Assert.That(practice.AccessMode, Is.EqualTo(WorkspaceAccessMode.AnyoneViewOnly));

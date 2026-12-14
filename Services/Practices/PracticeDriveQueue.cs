@@ -436,7 +436,10 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
                 (practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && !(practice.EditExpiresAt <= DateTime.Now)))
                 return null;
 
-            await storage.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
+            if (practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit || practice.Status != PracticeStatus.InProgress)
+                await PracticeWorkspaceService.PublishSubmittedFileAsync(storage, practice);
+            else
+                await storage.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
             if (practice.AccessMode != WorkspaceAccessMode.AnyoneCanEdit)
                 return null;
 

@@ -306,6 +306,9 @@ namespace itexam_v2.Tests
                 return Task.CompletedTask;
             }
 
+            public Task SetSubmittedPracticeViewerAsync(string fileId, string permissionId, WorkspaceAppType appType)
+                => SetPracticeFileEditableAsync(fileId, permissionId, false);
+
             public Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(string templateFileId, string fileName,
                 CloudNativeDocType docType, string studentEmail, string parentFolderId = null) => throw new AssertionException("Legacy create must not be used.");
             public Task<string> OpenPracticeFileAsync(string cloudFileId, string permissionId, string studentEmail) => throw new NotSupportedException();
