@@ -6,6 +6,7 @@
     }
 
     window.ITExamLesson = {
+        onCheckpointResult: null,
         checkpoint: function (id, answer) {
             send({ type: 'itexam:checkpoint', id: id, answer: answer });
         },
@@ -13,6 +14,13 @@
             send({ type: 'itexam:finish' });
         }
     };
+
+    window.addEventListener('message', function (event) {
+        if (event.source === window.parent && event.data && event.data.type === 'itexam:checkpoint-result' &&
+            typeof window.ITExamLesson.onCheckpointResult === 'function') {
+            window.ITExamLesson.onCheckpointResult(event.data);
+        }
+    });
 
     function observe() {
         var lastHeight = 0;

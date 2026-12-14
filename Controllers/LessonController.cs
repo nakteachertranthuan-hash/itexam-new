@@ -81,7 +81,9 @@ namespace itexam_v2.Controllers
 
                 var viewer = new InteractiveLessonViewerViewModel
                 {
-                    LessonId = id, Version = result.Data.InteractiveVersion.Value, Title = result.Data.Title
+                    LessonId = id, Version = result.Data.InteractiveVersion.Value, Title = result.Data.Title,
+                    Checkpoints = await new InteractiveCheckpointService(_db).ReadStatesAsync(
+                        id, result.Data.InteractiveVersion.Value, currentUser.UserId)
                 };
                 IssueFrameToken(viewer, currentUser.UserId);
                 result.Data.InteractiveViewer = viewer;
@@ -140,6 +142,56 @@ namespace itexam_v2.Controllers
             return Json(result);
         }
 
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> SubmitCheckpoint(SubmitCheckpointRequest request)
+        {
+            var student = CustomAuthAttribute.GetVerifiedStudentSession(HttpContext);
+            if (student != null && request?.LessonId >= 0 &&
+                !CheckpointRateLimit.Allow(student.UserId, request.LessonId.Value, DateTimeOffset.UtcNow))
+            {
+                Response.StatusCode = 429;
+                Response.TrySkipIisCustomErrors = true;
+                return Json(model_Result<SubmitCheckpointResult>.Fail("Em trả lời quá nhanh. Hãy thử lại sau một phút."));
+            }
+            return Json(await new InteractiveCheckpointService(_db).SubmitAsync(request, student));
+        }
+
+        [HttpGet]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public async Task<ActionResult> CheckpointProgress(int id)
+        {
+            var teacher = _sessionHelper.GetCurrentSession();
+            var preview = await _lessonService.GetInteractivePreviewAsync(id, teacher);
+            if (preview == null)
+                return HttpNotFound();
+            var lesson = await _db.Lessons.AsNoTracking().SingleOrDefaultAsync(l => l.Id == id);
+            if (lesson == null)
+                return HttpNotFound();
+            var classes = AccessScopeService.ClassAssignmentsForTeacher(_db.TeacherClassAssignments.AsNoTracking(),
+                teacher, includeArchivedClasses: false).Where(a => a.SubjectId == lesson.SubjectId)
+                .Select(a => a.ClassId);
+            var checkpoints = _db.LessonInteractiveCheckpoints.AsNoTracking()
+                .Where(c => c.Package.LessonId == id && c.Package.Version == preview.Version);
+            ViewBag.Title = "Tiến độ checkpoint · " + preview.Title;
+            ViewBag.Version = preview.Version;
+            ViewBag.Total = await checkpoints.CountAsync();
+            var students = await _db.Users.AsNoTracking()
+                .Where(u => u.Role == UserRole.Student && u.SchoolId == teacher.SchoolId && u.ClassId.HasValue &&
+                    u.SchoolClass.Grade == lesson.Grade && classes.Contains(u.ClassId.Value))
+                .OrderBy(u => u.SchoolClass.ClassName).ThenBy(u => u.FullName)
+                .Select(u => new CheckpointStudentProgress
+                {
+                    Name = u.FullName, ClassName = u.SchoolClass.ClassName,
+                    VerifiedCount = _db.StudentLessonCheckpoints.Count(s => s.StudentId == u.Id &&
+                        checkpoints.Any(c => c.Id == s.CheckpointId)),
+                    Completed = _db.StudentLessons.Any(l => l.StudentId == u.Id && l.LessonId == id &&
+                        l.Status == LearningStatus.Completed)
+                }).ToListAsync();
+            return View(students);
+        }
+
         /// <summary>
         /// Học sinh nộp bài kiểm tra cuối bài học ({Q1} / {Q2}).
         /// </summary>
@@ -191,7 +243,7 @@ namespace itexam_v2.Controllers
             return Json(package == null ? null : new
             {
                 package.Version,
-                Checkpoints = package.Checkpoints.Select(c => new { c.Key, c.Prompt, c.AnswerJson })
+                Checkpoints = package.Checkpoints.Select(c => new { c.Key, c.Prompt, c.AnswerJson, c.IgnoreAnswerOrder })
             });
         }
 

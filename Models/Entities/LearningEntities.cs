@@ -86,8 +86,18 @@ namespace itexam_v2.Models.Entities
         public string Key { get; set; }
         public string Prompt { get; set; }
         public string AnswerJson { get; set; }
+        public bool IgnoreAnswerOrder { get; set; }
         public int OrderIndex { get; set; }
         public virtual LessonInteractivePackage Package { get; set; }
+    }
+
+    public class StudentLessonCheckpoint
+    {
+        public int CheckpointId { get; set; }
+        public int StudentId { get; set; }
+        public DateTime CorrectAtUtc { get; set; }
+        public virtual LessonInteractiveCheckpoint Checkpoint { get; set; }
+        public virtual AppUser Student { get; set; }
     }
 
     /// <summary>
