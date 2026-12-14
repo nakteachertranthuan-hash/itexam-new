@@ -274,10 +274,15 @@ namespace itexam_v2.Tests
             }
         }
 
-        [Test]
-        public async Task SubmittedSheetDowngradesTheFileLinkAndCanBeRepairedAgain()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task SubmittedSheetDowngradesTheFileLinkAndCanBeRepairedAgain(bool inheritedWriter)
         {
             const string reader = @"{""id"":""anyoneWithLink"",""type"":""anyone"",""role"":""reader"",""allowFileDiscovery"":false,""permissionDetails"":[{""inherited"":false,""role"":""reader""}]}";
+            string repairedReader = inheritedWriter
+                ? reader.Replace(@"""role"":""reader"",""allowFileDiscovery""", @"""role"":""writer"",""allowFileDiscovery""")
+                    .Replace("]}", @",{""inherited"":true,""role"":""writer""}]}")
+                : reader;
             string sheet = PrivateFile("workspace", "spreadsheet");
             string lockedSheet = sheet.TrimEnd('}') + @",""contentRestrictions"":[{""readOnly"":true,""ownerRestricted"":true}]}";
             var http = new FakeDriveHandler();
@@ -288,9 +293,9 @@ namespace itexam_v2.Tests
             http.Expect("DELETE", "/files/workspace/permissions/student", "");
             http.Expect("PATCH", "/files/workspace/permissions/anyoneWithLink", reader, verifyBody: AssertLinkReaderBody);
             http.Expect("GET", "/files/workspace", lockedSheet);
-            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, reader));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, repairedReader));
             http.Expect("GET", "/files/workspace", lockedSheet);
-            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, reader));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, repairedReader));
 
             using (var drive = NewDrive(http))
             {
@@ -425,6 +430,37 @@ namespace itexam_v2.Tests
 
         private static void AssertLinkReaderBody(string body) =>
             Assert.That(body, Does.Contain(@"""role"":""reader""").And.Contain(@"""allowFileDiscovery"":false"));
+
+        [Test]
+        public async Task FolderPermissionsDoNotBlockSheetLockRepairOrTeacherView()
+        {
+            const string inheritedLink = @"{""id"":""anyoneWithLink"",""type"":""anyone"",""role"":""reader"",""allowFileDiscovery"":false,""permissionDetails"":[{""inherited"":true,""role"":""reader""}]}";
+            const string inheritedWriter = @"{""id"":""student"",""type"":""user"",""role"":""writer"",""permissionDetails"":[{""inherited"":true,""role"":""writer""}]}";
+            const string inheritedDomain = @"{""id"":""school"",""type"":""domain"",""role"":""reader"",""permissionDetails"":[{""inherited"":true,""role"":""reader""}]}";
+            const string directLink = @"{""id"":""anyoneWithLink"",""type"":""anyone"",""role"":""reader"",""allowFileDiscovery"":false}";
+            string sheet = PrivateFile("workspace", "spreadsheet");
+            string folderGrants = Permissions(Owner, inheritedLink, inheritedWriter, inheritedDomain);
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", sheet);
+            http.Expect("GET", "/files/workspace/permissions", folderGrants);
+            http.Expect("GET", "/files/workspace", sheet);
+            http.Expect("GET", "/files/workspace/permissions", folderGrants);
+            http.Expect("PATCH", "/files/workspace", sheet);
+            http.Expect("POST", "/files/workspace/permissions", directLink, verifyBody: AssertLinkReaderBody);
+            http.Expect("GET", "/files/workspace", sheet);
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, directLink, inheritedWriter, inheritedDomain));
+            http.Expect("GET", "/files/workspace/export", "%PDF-test", query: "mimeType=application%2Fpdf");
+
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                await provider.SetPracticeFileEditableAsync("workspace", "u:link:student", editable: false);
+                await provider.SetSubmittedPracticeViewerAsync("workspace", "u:link:student", WorkspaceAppType.GoogleSheets);
+                using (var preview = await provider.ExportLockedPracticeAsync("workspace", "u:link:student", "application/pdf"))
+                    Assert.That(preview.Length, Is.GreaterThan(0));
+                http.AssertDone();
+            }
+        }
 
         [Test]
         public async Task LockRemovesBothStudentGrantsButRetainsTeacherReader()
@@ -643,7 +679,7 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public void UnexpectedInheritedPublicPermissionStopsCreationBeforeSharing()
+        public void PublicPermissionWithoutInheritanceDetailsStopsCreationBeforeSharing()
         {
             var http = new FakeDriveHandler();
             http.Expect("POST", "/files", PrivateFile("workspace"));
@@ -1369,15 +1405,22 @@ namespace itexam_v2.Tests
         public async Task RevokePracticeViewerDeletesPermissionAndIgnoresNotFound()
         {
             var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace/permissions",
+                Permissions(Owner, @"{""id"":""teacher-perm"",""type"":""user"",""role"":""reader""}"));
             http.Expect("DELETE", "/files/workspace/permissions/teacher-perm", "");
+            http.Expect("GET", "/files/workspace/permissions",
+                Permissions(Owner, @"{""id"":""gone-perm"",""type"":""user"",""role"":""reader""}"));
             http.Expect("DELETE", "/files/workspace/permissions/gone-perm", @"{""error"":{""code"":404,""message"":""Not Found""}}",
                 status: HttpStatusCode.NotFound);
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner,
+                @"{""id"":""folder-teacher"",""type"":""user"",""role"":""reader"",""permissionDetails"":[{""inherited"":true,""role"":""reader""}]}"));
 
             using (var drive = NewDrive(http))
             {
                 var provider = new GoogleDriveStorageProvider(() => drive);
                 await provider.RevokePracticeViewerAsync("workspace", "teacher-perm");
                 await provider.RevokePracticeViewerAsync("workspace", "gone-perm");
+                await provider.RevokePracticeViewerAsync("workspace", "folder-teacher");
                 http.AssertDone();
             }
         }
@@ -1397,6 +1440,8 @@ namespace itexam_v2.Tests
             var list = new List<PracticeGradingGrant> { grant };
 
             var failHttp = new FakeDriveHandler();
+            const string teacher = @"{""id"":""teacher-perm"",""type"":""user"",""role"":""reader""}";
+            failHttp.Expect("GET", "/files/workspace/permissions", Permissions(Owner, teacher));
             failHttp.Expect("DELETE", "/files/workspace/permissions/teacher-perm",
                 @"{""error"":{""code"":403,""message"":""Forbidden""}}",
                 status: HttpStatusCode.Forbidden);
@@ -1412,6 +1457,7 @@ namespace itexam_v2.Tests
             }
 
             var retryHttp = new FakeDriveHandler();
+            retryHttp.Expect("GET", "/files/workspace/permissions", Permissions(Owner, teacher));
             retryHttp.Expect("DELETE", "/files/workspace/permissions/teacher-perm", "");
             using (var drive = NewDrive(retryHttp))
             {
