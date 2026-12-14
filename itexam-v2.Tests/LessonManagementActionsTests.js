@@ -183,14 +183,29 @@ function runInteractiveEditor() {
     const manifest = fields['#lesson-interactive-checkpoints'];
     assert.match(view, /id="lesson-interactive-keys"[^>]*readonly/);
     assert.equal(fields['#lesson-interactive-keys'].val(), 'q1');
-    assert.deepEqual(JSON.parse(manifest.val()), [{ prompt: '<b>Câu hỏi</b>', answer: 42 }]);
+    assert.deepEqual(JSON.parse(manifest.val()), [{ id: 'q1', prompt: '<b>Câu hỏi</b>', answer: 42 }]);
     assert.equal(editor.buildSubmission({}).data.fields.has('InteractiveCheckpointsJson'), false);
     manifest.val('[{"id":"renamed","prompt":"Câu hỏi","answer":43}]');
     assert.throws(() => editor.buildSubmission({}), /tải lại tệp HTML/);
-    manifest.val('[{"prompt":"Câu hỏi","answer":43}]');
+    manifest.val('[{"id":"q1","prompt":"Câu hỏi","answer":43}]');
     assert.equal(editor.buildSubmission({}).data.fields.get('InteractiveVersion').value, 2);
     assert.deepEqual(JSON.parse(editor.buildSubmission({}).data.fields.get('InteractiveCheckpointsJson').value),
         [{ id: 'q1', prompt: 'Câu hỏi', answer: 43 }]);
+
+    editor.setLesson(0, true);
+    checkpoints({ Version: 2, Checkpoints: [
+        { Key: 'q1', Prompt: 'First', AnswerJson: '1' },
+        { Key: 'q2', Prompt: 'Second', AnswerJson: '2' }
+    ] });
+    const reversed = JSON.parse(manifest.val()).reverse();
+    reversed[0].answer = 20;
+    manifest.val(JSON.stringify(reversed));
+    assert.deepEqual(JSON.parse(editor.buildSubmission({}).data.fields.get('InteractiveCheckpointsJson').value),
+        [{ id: 'q2', prompt: 'Second', answer: 20 }, { id: 'q1', prompt: 'First', answer: 1 }]);
+    manifest.val(JSON.stringify([reversed[0], reversed[0]]));
+    assert.throws(() => editor.buildSubmission({}), /tải lại tệp HTML/);
+    manifest.val(JSON.stringify([reversed[0], { prompt: 'Missing ID', answer: 1 }]));
+    assert.throws(() => editor.buildSubmission({}), /tải lại tệp HTML/);
 
     const paste = fields['#lesson-interactive-paste'];
     paste.val('ế'.repeat(1024 * 1024 + 1));

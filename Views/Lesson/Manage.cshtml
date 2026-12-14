@@ -111,9 +111,9 @@ Khi học sinh trả lời, gọi ITExamLesson.checkpoint("q1", cauTraLoi). Có 
                             <div id="lesson-interactive-current" hidden>
                                 <label for="lesson-interactive-keys" class="form-label small fw-bold">Mã checkpoint theo thứ tự (chỉ đọc)</label>
                                 <textarea id="lesson-interactive-keys" class="form-control font-monospace mb-2" rows="3" readonly></textarea>
-                                <label for="lesson-interactive-checkpoints" class="form-label small fw-bold">Câu hỏi và đáp án theo thứ tự mã</label>
+                                <label for="lesson-interactive-checkpoints" class="form-label small fw-bold">Câu hỏi và đáp án theo mã</label>
                                 <textarea id="lesson-interactive-checkpoints" class="form-control font-monospace" rows="6" spellcheck="false"></textarea>
-                                <div class="form-text">Sửa từng mục theo thứ tự mã. Muốn thêm, xóa hoặc đổi mã checkpoint, hãy tải lại tệp HTML.</div>
+                                <div class="form-text">Sửa câu hỏi và đáp án, giữ nguyên mã (id). Muốn thêm, xóa hoặc đổi mã checkpoint, hãy tải lại tệp HTML.</div>
                             </div>
                             <p id="lesson-interactive-status" class="form-text" role="status"></p>
                         </div>
@@ -322,7 +322,7 @@ Khi học sinh trả lời, gọi ITExamLesson.checkpoint("q1", cauTraLoi). Có 
 
 @section scripts {
     <script src="~/Scripts/tinymce/tinymce.min.js"></script>
-    <script src="~/Scripts/lesson-interactive-editor.js?v=4"></script>
+    <script src="~/Scripts/lesson-interactive-editor.js?v=4.1"></script>
     <script>
         $(document).ready(function () {
             EditorHelper.init(".tinymce-editor");

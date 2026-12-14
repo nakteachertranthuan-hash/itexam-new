@@ -99,7 +99,7 @@ function createLessonInteractiveEditor($, checkpointsUrl, getAntiForgeryToken, m
                     checkpointKeys = data.Checkpoints.map(entry => entry.Key);
                     $keys.val(checkpointKeys.join('\n'));
                     const entries = data.Checkpoints.map(function (entry) {
-                        const checkpoint = { prompt: entry.Prompt, answer: JSON.parse(entry.AnswerJson) };
+                        const checkpoint = { id: entry.Key, prompt: entry.Prompt, answer: JSON.parse(entry.AnswerJson) };
                         if (entry.IgnoreAnswerOrder) checkpoint.ignoreOrder = true;
                         return checkpoint;
                     });
@@ -152,13 +152,13 @@ function createLessonInteractiveEditor($, checkpointsUrl, getAntiForgeryToken, m
                 let change;
                 try { change = JSON.parse($checkpoints.val()); }
                 catch (_) { throw new Error('Danh sách checkpoint phải là JSON hợp lệ.'); }
+                const remainingKeys = new Set(checkpointKeys);
                 if (!Array.isArray(change) || change.length !== checkpointKeys.length ||
-                    change.some(entry => !entry || typeof entry !== 'object' || Array.isArray(entry) || 'id' in entry)) {
+                    change.some(entry => !entry || typeof entry !== 'object' || Array.isArray(entry) || !remainingKeys.delete(entry.id))) {
                     throw new Error('Muốn thay đổi mã checkpoint, hãy tải lại tệp HTML với danh sách mã mới.');
                 }
-                const edits = change.map((entry, i) => Object.assign({ id: checkpointKeys[i] }, entry));
                 data.append('InteractiveVersion', version);
-                data.append('InteractiveCheckpointsJson', JSON.stringify(edits));
+                data.append('InteractiveCheckpointsJson', JSON.stringify(change));
             }
             return { data: data, processData: false, contentType: false };
         }
