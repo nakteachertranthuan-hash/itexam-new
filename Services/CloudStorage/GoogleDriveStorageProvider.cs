@@ -324,14 +324,23 @@ namespace itexam_v2.Services.CloudStorage
             return ExportFileAsync(drive, cloudFileId, "application/pdf", CancellationToken.None);
         }
 
-        internal async Task<Stream> ExportLockedPracticeAsync(string cloudFileId, string studentPermissionId, string mimeType)
+        internal async Task<Stream> ExportLockedPracticeAsync(string cloudFileId, string studentPermissionId, string mimeType,
+            DateTime? cutoffLocal = null)
         {
             var drive = _getPracticeDrive();
             var get = drive.Files.Get(cloudFileId);
             get.Fields = PracticeVerificationFields;
-            if (!IsPrivatePracticeFile(await DriveRetry.ExecuteAsync(get, "files.get", read: true)))
+            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
+            if (!IsPrivatePracticeFile(file))
             {
                 throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp thực hành.");
+            }
+
+            if (cutoffLocal.HasValue)
+            {
+                var verification = await VerifyPracticeRevisionsAsync(drive, cloudFileId, file, cutoffLocal.Value);
+                if (verification.Error != null)
+                    throw new InvalidOperationException(verification.Error);
             }
 
             await GetLockedPracticePermissionsAsync(drive, cloudFileId, studentPermissionId);

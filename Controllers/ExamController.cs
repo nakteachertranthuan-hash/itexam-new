@@ -1,4 +1,6 @@
-﻿using System.IO;
+﻿using System;
+using System.IO;
+using System.Text;
 using System.Threading.Tasks;
 using System.Web;
 using System.Web.Mvc;
@@ -27,6 +29,7 @@ namespace itexam_v2.Controllers
         private readonly ExamWorkflowService _examService;
         private readonly IExamPracticeService _practiceService;
         private readonly IPracticeGradingGrantService _gradingGrantService;
+        private readonly GoogleDriveStorageProvider _storage;
         private readonly IQuestionIssueReportService _issueReportService;
         private readonly IWrongQuestionPracticeService _wrongQuestionService;
 
@@ -36,9 +39,9 @@ namespace itexam_v2.Controllers
             _sessionHelper = new SessionHelper();
             var authVerifyService = new AuthVerificationService(_db, _sessionHelper);
             var questionStrategyFactory = new QuestionStrategyFactory();
-            var storage = new GoogleDriveStorageProvider();
-            _practiceService = new ExamPracticeService(_db, authVerifyService, storage);
-            _gradingGrantService = new PracticeGradingGrantService(_db, storage);
+            _storage = new GoogleDriveStorageProvider();
+            _practiceService = new ExamPracticeService(_db, authVerifyService, _storage);
+            _gradingGrantService = new PracticeGradingGrantService(_db, _storage);
             _examService = new ExamWorkflowService(_db, authVerifyService, questionStrategyFactory,
                 practiceService: _practiceService);
             _issueReportService = new QuestionIssueReportService(_db);
@@ -272,6 +275,56 @@ namespace itexam_v2.Controllers
             }
 
             return Redirect(result.Data.ViewUrl);
+        }
+
+        [HttpGet]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public async Task<ActionResult> OriginalPracticeContent(int attemptId, int questionId, bool pdf = false)
+        {
+            Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            Response.Cache.SetNoStore();
+            Response.AppendHeader("X-Content-Type-Options", "nosniff");
+            var access = await _gradingGrantService.GetOriginalExamArtifactAsync(
+                attemptId, questionId, _sessionHelper.GetCurrentSession());
+            if (!access.IsSuccess)
+            {
+                if (access.Message != PracticeGradingGrantService.GoogleLinkRequiredMessage)
+                    return HttpNotFound();
+                Response.StatusCode = 403;
+                Response.TrySkipIisCustomErrors = true;
+                return Content(PracticeGradingGrantService.GoogleLinkRequiredMessage, "text/plain", Encoding.UTF8);
+            }
+
+            var (artifact, cutoff) = access.Data;
+            string mimeType = PracticeOriginalPreview.GetExportMimeType(artifact.AppType, pdf);
+            if (mimeType == null)
+                return HttpNotFound();
+
+            try
+            {
+                var source = await _storage.ExportLockedPracticeAsync(artifact.CloudFileId, artifact.PermissionId, mimeType, cutoff);
+                if (mimeType == PracticeOriginalPreview.PdfMimeType)
+                    return File(source, mimeType);
+
+                using (source)
+                {
+                    string html = PracticeOriginalPreview.RenderArchive(source);
+                    Response.AppendHeader("Content-Security-Policy",
+                        "sandbox; frame-ancestors 'self'; " + PracticeOriginalPreview.ContentPolicy);
+                    return Content(html, "text/html", Encoding.UTF8);
+                }
+            }
+            catch (Exception ex) when (DriveBusyException.IsBusy(ex) || ex is IOException || ex is InvalidDataException ||
+                ex is ArgumentException || ex is InvalidOperationException || ex is Google.GoogleApiException ||
+                ex is System.Configuration.ConfigurationErrorsException)
+            {
+                System.Diagnostics.Trace.TraceWarning(
+                    "Exam original preview failed: attempt={0}, question={1}, type={2}, exception={3}",
+                    attemptId, questionId, mimeType, ex.GetType().Name);
+                Response.StatusCode = DriveBusyException.IsBusy(ex) ? 503 : 502;
+                Response.TrySkipIisCustomErrors = true;
+                return Content("Không thể tải bản xem. Vui lòng thử lại.", "text/plain", Encoding.UTF8);
+            }
         }
 
         /// <summary>
