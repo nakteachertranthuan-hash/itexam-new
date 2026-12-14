@@ -80,7 +80,7 @@ namespace itexam_v2.Services.Admin
                             stopping.ThrowIfCancellationRequested();
                             try
                             {
-                                await PracticeWorkspaceService.PublishSubmittedFileAsync(storage, practice);
+                                await PracticeWorkspaceService.PublishSubmittedFileAsync(storage, practice, allowPrivateDrawing: false);
                                 done++;
                             }
                             catch (Exception ex)

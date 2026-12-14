@@ -934,7 +934,8 @@ namespace itexam_v2.Services.CloudStorage
             return permissions;
         }
 
-        public async Task SetSubmittedPracticeViewerAsync(string fileId, string permissionId, WorkspaceAppType appType)
+        public async Task SetSubmittedPracticeViewerAsync(string fileId, string permissionId, WorkspaceAppType appType,
+            bool allowPrivateDrawing = false)
         {
             if (string.IsNullOrWhiteSpace(fileId))
                 throw new ArgumentException(nameof(fileId));
@@ -996,17 +997,30 @@ namespace itexam_v2.Services.CloudStorage
                 return;
 
             var reader = new Permission { Type = "anyone", Role = "reader", AllowFileDiscovery = false };
-            if (link != null && (link.PermissionDetails?.Any(d => d.Inherited == false) == true ||
-                (link.PermissionDetails == null && link.Role != "reader")))
+            try
             {
-                reader.Type = null;
-                await DriveRetry.ExecuteAsync(drive.Permissions.Update(reader, fileId, link.Id), "permissions.update");
+                if (link != null && (link.PermissionDetails?.Any(d => d.Inherited == false) == true ||
+                    (link.PermissionDetails == null && link.Role != "reader")))
+                {
+                    reader.Type = null;
+                    await DriveRetry.ExecuteAsync(drive.Permissions.Update(reader, fileId, link.Id), "permissions.update");
+                }
+                else
+                {
+                    await DriveRetry.ExecuteAsync(drive.Permissions.Create(reader, fileId), "permissions.create");
+                }
             }
-            else
+            catch (Google.GoogleApiException ex) when (allowPrivateDrawing && appType == WorkspaceAppType.DrawIO &&
+                (link == null || link.Role == "reader") && IsSharingDenied(ex))
             {
-                await DriveRetry.ExecuteAsync(drive.Permissions.Create(reader, fileId), "permissions.create");
+                System.Diagnostics.Trace.TraceWarning("Drive link sharing denied for a submitted drawing; using the ITExam preview.");
             }
         }
+
+        private static bool IsSharingDenied(Google.GoogleApiException ex) =>
+            (ex.HttpStatusCode == HttpStatusCode.Forbidden || ex.HttpStatusCode == HttpStatusCode.BadRequest) &&
+            ex.Error?.Errors?.Any(error => error.Reason == "domainPolicy" || error.Reason == "invalidSharingRequest" ||
+                error.Reason == "sharingOutsideDomainNotAllowed") == true;
 
         private static bool IsDirectLinkReader(Permission grant) =>
             grant?.Type == "anyone" && grant.Role == "reader" && grant.AllowFileDiscovery == false &&

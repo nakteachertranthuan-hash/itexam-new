@@ -689,12 +689,13 @@ namespace itexam_v2.Services.Practices
         internal static Task LockPracticeForUpdateAsync(ItExamDbContext db, int id) =>
             db.Database.SqlQuery<int>("SELECT Id FROM dbo.StudentPractices WITH (UPDLOCK) WHERE Id = @p0", id).ToListAsync();
 
-        internal static Task PublishSubmittedFileAsync(IPracticeFileStorage storage, StudentPractice practice)
+        internal static Task PublishSubmittedFileAsync(IPracticeFileStorage storage, StudentPractice practice,
+            bool allowPrivateDrawing = true)
         {
             var fileId = practice.AppType == WorkspaceAppType.DrawIO ? practice.DrawingFileId : practice.CloudFileId;
             return string.IsNullOrWhiteSpace(fileId)
                 ? Task.CompletedTask
-                : storage.SetSubmittedPracticeViewerAsync(fileId, practice.PermissionId, practice.AppType);
+                : storage.SetSubmittedPracticeViewerAsync(fileId, practice.PermissionId, practice.AppType, allowPrivateDrawing);
         }
 
         internal static void MarkPracticeClosed(StudentPractice practice, DateTime closedAt, bool submitted)

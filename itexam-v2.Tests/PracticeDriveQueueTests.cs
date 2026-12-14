@@ -337,7 +337,7 @@ namespace itexam_v2.Tests
                 return OnLock?.Invoke() ?? Task.CompletedTask;
             }
 
-            public Task SetSubmittedPracticeViewerAsync(string fileId, string permissionId, WorkspaceAppType appType)
+            public Task SetSubmittedPracticeViewerAsync(string fileId, string permissionId, WorkspaceAppType appType, bool allowPrivateDrawing = false)
             {
                 Published.Add(fileId);
                 return Task.CompletedTask;

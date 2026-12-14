@@ -329,6 +329,31 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task DrawingGradingCanUseTheProxyWhenTheDomainDeniesPublicLinksButRepairReportsFailure()
+        {
+            const string png = @"{""ownedByMe"":true,""writersCanShare"":false,""mimeType"":""image/png"",""contentRestrictions"":[{""readOnly"":true,""ownerRestricted"":true}]}";
+            var http = new FakeDriveHandler();
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                http.Expect("GET", "/files/drawing", png);
+                http.Expect("GET", "/files/drawing/permissions", Permissions(Owner));
+                http.Expect("POST", "/files/drawing/permissions", DriveError(403, "domainPolicy"), status: HttpStatusCode.Forbidden);
+            }
+
+            using (var drive = NewDrive(http))
+            {
+                var practice = new StudentPractice { DrawingFileId = "drawing", AppType = WorkspaceAppType.DrawIO };
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                Assert.That(await PracticeWorkspaceService.ApplyGradeAsync(provider, practice, 30, 8m, null), Is.True);
+                Assert.That(practice.Status, Is.EqualTo(PracticeStatus.Graded));
+                Assert.That(practice.AccessMode, Is.EqualTo(WorkspaceAccessMode.AnyoneViewOnly));
+                Assert.ThrowsAsync<Google.GoogleApiException>(() =>
+                    PracticeWorkspaceService.PublishSubmittedFileAsync(provider, practice, allowPrivateDrawing: false));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
         public void SubmittedRepairDoesNotPublishAFileWithAnUnexpectedWriter()
         {
             var http = new FakeDriveHandler();
