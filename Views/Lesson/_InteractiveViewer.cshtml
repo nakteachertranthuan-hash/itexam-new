@@ -5,6 +5,8 @@
         <button type="button" class="btn btn-sm btn-outline-secondary" data-interactive-fullscreen hidden>Toàn màn hình</button>
         <span class="small text-muted" data-interactive-status role="status"></span>
     </div>
-    <iframe class="w-100 border rounded bg-white" height="680" sandbox="allow-scripts" referrerpolicy="no-referrer"
-            title="Nội dung HTML tương tác" data-frame-url="@Url.Action("InteractiveFrame", "Lesson", new { id = Model.LessonId, version = Model.Version, token = Model.FrameToken })"></iframe>
+    <template data-interactive-frame>
+        <iframe class="w-100 border rounded bg-white" height="680" sandbox="allow-scripts" referrerpolicy="no-referrer"
+                title="Nội dung HTML tương tác" data-frame-url="@Url.Action("InteractiveFrame", "Lesson", new { id = Model.LessonId, version = Model.Version, token = Model.FrameToken })"></iframe>
+    </template>
 </div>
