@@ -7,7 +7,8 @@ namespace itexam_v2.Models.Entities
     public enum LessonContentType
     {
         RichText = 0,
-        InteractiveHtml = 1
+        InteractiveHtml = 1,
+        Video = 2
     }
 
     /// <summary>
@@ -70,6 +71,7 @@ namespace itexam_v2.Models.Entities
         public int Id { get; set; }
         public int LessonId { get; set; }
         public int Version { get; set; }
+        public string YouTubeVideoId { get; set; }
         public string Html { get; set; }
         public string Sha256 { get; set; }
         public int SizeBytes { get; set; }
@@ -87,6 +89,8 @@ namespace itexam_v2.Models.Entities
         public string Prompt { get; set; }
         public string AnswerJson { get; set; }
         public bool IgnoreAnswerOrder { get; set; }
+        public int? VideoTimeSeconds { get; set; }
+        public string VideoOptionsJson { get; set; }
         public int OrderIndex { get; set; }
         public virtual LessonInteractivePackage Package { get; set; }
     }
@@ -132,6 +136,7 @@ namespace itexam_v2.Models.Entities
         public DateTime StartedAt { get; set; } = DateTime.Now;
         public DateTime LastAccessedAt { get; set; } = DateTime.Now;
         public DateTime? CompletedAt { get; set; }
+        public int? VideoEndedVersion { get; set; }
 
         // Navigation properties
         public virtual Lesson Lesson { get; set; }

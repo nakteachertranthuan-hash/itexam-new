@@ -88,6 +88,14 @@ namespace itexam_v2.Controllers
                 IssueFrameToken(viewer, currentUser.UserId);
                 result.Data.InteractiveViewer = viewer;
             }
+            else if (result.Data.ContentType == LessonContentType.Video)
+            {
+                result.Data.VideoViewer = await new InteractiveCheckpointService(_db).ReadVideoViewerAsync(
+                    id, result.Data.InteractiveVersion.Value, currentUser);
+                if (result.Data.VideoViewer == null) return HttpNotFound();
+                Response.AppendHeader("Content-Security-Policy", VideoLessonContent.StudyPolicy);
+                Response.Cache.SetNoStore();
+            }
 
             return View(result.Data);
         }
@@ -156,6 +164,22 @@ namespace itexam_v2.Controllers
                 return Json(model_Result<SubmitCheckpointResult>.Fail("Em trả lời quá nhanh. Hãy thử lại sau một phút."));
             }
             return Json(await new InteractiveCheckpointService(_db).SubmitAsync(request, student));
+        }
+
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> MarkVideoEnded(VideoEndedRequest request)
+        {
+            var student = CustomAuthAttribute.GetVerifiedStudentSession(HttpContext);
+            if (student != null && request?.LessonId >= 0 &&
+                !CheckpointRateLimit.Allow(student.UserId, request.LessonId.Value, DateTimeOffset.UtcNow, "video-end"))
+            {
+                Response.StatusCode = 429;
+                Response.TrySkipIisCustomErrors = true;
+                return Json(model_Result<SubmitCheckpointResult>.Fail("Em thao tác quá nhanh. Hãy thử lại sau một phút."));
+            }
+            return Json(await new InteractiveCheckpointService(_db).MarkVideoEndedAsync(request, student));
         }
 
         [HttpGet]
@@ -243,7 +267,9 @@ namespace itexam_v2.Controllers
             return Json(package == null ? null : new
             {
                 package.Version,
-                Checkpoints = package.Checkpoints.Select(c => new { c.Key, c.Prompt, c.AnswerJson, c.IgnoreAnswerOrder })
+                package.YouTubeVideoId,
+                Checkpoints = package.Checkpoints.Select(c => new
+                    { c.Key, c.Prompt, c.AnswerJson, c.IgnoreAnswerOrder, c.VideoTimeSeconds, c.VideoOptionsJson })
             });
         }
 
@@ -253,7 +279,7 @@ namespace itexam_v2.Controllers
         {
             var currentUser = _sessionHelper.GetCurrentSession();
             var preview = await _lessonService.GetInteractivePreviewAsync(id, currentUser);
-            if (preview == null)
+            if (preview == null || preview.ContentType != LessonContentType.InteractiveHtml)
             {
                 TempData["ErrorMessage"] = "Không tìm thấy bản HTML để xem trước. Hãy tải tệp lên và lưu bài học trước.";
                 return RedirectToAction(nameof(Manage));

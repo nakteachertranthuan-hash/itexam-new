@@ -158,6 +158,7 @@ function runInteractiveEditor() {
         0: { files: [] },
         on() {},
         prop(key, value) { this[key] = value; return this; },
+        empty() { return this; },
         text(value) { this.value = value; return this; },
         val(value) {
             if (value === undefined) return this.value;
