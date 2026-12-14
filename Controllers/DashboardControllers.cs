@@ -179,7 +179,7 @@ namespace itexam_v2.Controllers
             if (file == null || file.ContentLength <= 0)
                 return "Vui lòng chọn tệp Excel (.xlsx) cần nhập.";
             if (file.ContentLength > ExamPracticeGradeWorkbook.MaxFileBytes)
-                return "Tệp Excel vượt quá dung lượng tối đa 5 MB.";
+                return "Tệp Excel vượt quá dung lượng tối đa 2 MB.";
             string ext = Path.GetExtension(file.FileName ?? string.Empty);
             if (!string.Equals(ext, ".xlsx", StringComparison.OrdinalIgnoreCase))
                 return "Chỉ hỗ trợ định dạng tệp Excel .xlsx.";

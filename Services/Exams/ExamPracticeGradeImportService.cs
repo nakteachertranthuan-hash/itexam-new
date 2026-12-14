@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Data.Entity;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -22,8 +23,10 @@ namespace itexam_v2.Services.Exams
     {
         public const string DataSheet = "NhapDiem";
         public const string GuideSheet = "HuongDan";
-        public const int MaxFileBytes = 5 * 1024 * 1024;
+        public const int MaxFileBytes = 2 * 1024 * 1024;
+        public const long MaxUncompressedBytes = 40L * 1024 * 1024;
         public const int MaxRows = 1000;
+        public const int MaxWorksheetRows = 5000;
         public const int MaxFeedbackLength = 2000;
 
         public static readonly string[] Headers =
@@ -173,10 +176,43 @@ namespace itexam_v2.Services.Exams
             }
         }
 
+        private static long UncompressedSize(Stream stream)
+        {
+            using (var zip = new ZipArchive(stream, ZipArchiveMode.Read, true))
+            {
+                long total = 0;
+                foreach (var entry in zip.Entries)
+                {
+                    total += entry.Length;
+                    if (total > MaxUncompressedBytes) break;
+                }
+                return total;
+            }
+        }
+
         public static model_Result<List<PracticeGradeImportParsedRow>> ParseWorkbook(Stream stream)
         {
+            const string unreadable = "Không đọc được tệp Excel. Vui lòng dùng tệp .xlsx hợp lệ.";
             if (stream == null || !stream.CanRead)
                 return model_Result<List<PracticeGradeImportParsedRow>>.Fail("Vui lòng chọn tệp Excel (.xlsx).");
+
+            if (!stream.CanSeek)
+            {
+                var copy = new MemoryStream();
+                stream.CopyTo(copy);
+                stream = copy;
+            }
+            stream.Position = 0;
+            try
+            {
+                if (UncompressedSize(stream) > MaxUncompressedBytes)
+                    return model_Result<List<PracticeGradeImportParsedRow>>.Fail("Tệp Excel giải nén quá lớn. Vui lòng dùng tệp tải từ nút \"Tải tệp mẫu\".");
+            }
+            catch (Exception)
+            {
+                return model_Result<List<PracticeGradeImportParsedRow>>.Fail(unreadable);
+            }
+            stream.Position = 0;
 
             XLWorkbook wb;
             try
@@ -185,7 +221,7 @@ namespace itexam_v2.Services.Exams
             }
             catch (Exception)
             {
-                return model_Result<List<PracticeGradeImportParsedRow>>.Fail("Không đọc được tệp Excel. Vui lòng dùng tệp .xlsx hợp lệ.");
+                return model_Result<List<PracticeGradeImportParsedRow>>.Fail(unreadable);
             }
 
             using (wb)
