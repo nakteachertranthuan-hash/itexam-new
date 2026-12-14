@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
 const controlPlayback = require('../Scripts/lesson-video-viewer.js');
 
 let time = 8;
@@ -6,6 +8,7 @@ let rate = 2;
 const calls = [];
 const player = {
     getCurrentTime: () => time,
+    getDuration: () => 30,
     getPlaybackRate: () => rate,
     setPlaybackRate: value => { rate = value; calls.push(['rate', value]); },
     pauseVideo: () => calls.push(['pause']),
@@ -33,3 +36,73 @@ second.Verified = true;
 assert.equal(controlPlayback(player, questions, null), null);
 assert.deepEqual(calls, []);
 console.log('PASS video viewer: pauses at checkpoints, rewinds past the earliest unanswered checkpoint, and caps playback rate');
+
+async function testEndCheckpoints() {
+    const posts = [];
+    const state = { ENDED: 0, PLAYING: 1 };
+    const endQuestions = [10, 40].map(seconds => ({
+        TimeSeconds: seconds, Key: 'q' + seconds, Prompt: 'Question ' + seconds, Verified: false, Options: ['A', 'B']
+    }));
+    const node = () => ({
+        append() {}, replaceChildren() {}, focus() {},
+        querySelector() { return this; },
+        addEventListener(event, fn) { this[event] = fn; }
+    });
+    const input = node();
+    input.value = '0';
+    const panel = node();
+    const prompt = node();
+    const choices = node();
+    choices.querySelector = () => input;
+    const form = node();
+    const status = node();
+    const frame = { dataset: { videoSrc: 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ' } };
+    const nodes = {
+        '[data-video-questions]': { textContent: JSON.stringify(endQuestions) }, iframe: frame,
+        '[data-video-status]': status, '[data-video-progress]': node(), '[data-video-question]': panel,
+        '[data-video-prompt]': prompt, '[data-video-options]': choices,
+        '[data-video-answer-form]': form, '[data-video-retry-end]': node()
+    };
+    let events;
+    const root = {
+        dataset: { lessonId: '3', version: '2', submitUrl: '/submit', endUrl: '/end' },
+        querySelector: selector => nodes[selector]
+    };
+    const endPlayer = {
+        getDuration: () => 10, getCurrentTime: () => 10, getPlaybackRate: () => 1,
+        pauseVideo: () => assert.fail('Must let the video actually end'),
+        seekTo: () => assert.fail('Must not seek to an unreachable timestamp'),
+        playVideo: () => assert.fail('Must not replay after answering an end checkpoint')
+    };
+    const window = {
+        location: { origin: 'https://example.test' },
+        YT: { PlayerState: state, Player: function (_, config) { events = config.events; return endPlayer; } }
+    };
+    const document = {
+        querySelectorAll: () => [root], querySelector: () => ({ value: 'token' }),
+        createElement: node, createTextNode: node
+    };
+    const fetch = async (url, request) => {
+        posts.push([url, request.body.get('CheckpointId')]);
+        return { json: async () => ({ IsSuccess: true, Data: { Verified: true } }) };
+    };
+    vm.runInNewContext(fs.readFileSync(require.resolve('../Scripts/lesson-video-viewer.js'), 'utf8'),
+        { window, document, fetch, URL, URLSearchParams });
+    window.onYouTubeIframeAPIReady();
+    events.onStateChange({ data: state.PLAYING });
+    assert.equal(prompt.textContent, undefined);
+    events.onStateChange({ data: state.ENDED });
+    assert.equal(prompt.textContent, 'Question 10');
+    assert.deepEqual(posts, []);
+    await form.submit({ preventDefault() {} });
+    assert.equal(prompt.textContent, 'Question 40');
+    assert.deepEqual(posts, [['/submit', 'q10']]);
+    await form.submit({ preventDefault() {} });
+    assert.equal(panel.hidden, true);
+    assert.equal(status.textContent, 'Đã hoàn thành bài học.');
+    assert.deepEqual(posts, [['/submit', 'q10'], ['/submit', 'q40'], ['/end', null]]);
+}
+
+testEndCheckpoints().then(() => {
+    console.log('PASS video viewer: asks checkpoints at and past duration before reporting completion');
+}).catch(error => { console.error(error); process.exitCode = 1; });

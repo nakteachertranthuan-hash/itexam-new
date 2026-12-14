@@ -1,10 +1,13 @@
 (function (root) {
     'use strict';
 
-    function controlPlayback(player, questions, active) {
+    function controlPlayback(player, questions, active, reachedEnd) {
         var first = questions.find(question => !question.Verified);
+        if (reachedEnd) return first || null;
         if (player.getPlaybackRate() > 1) player.setPlaybackRate(1);
         if (!first) return null;
+        var duration = player.getDuration();
+        if (duration > 0 && first.TimeSeconds >= duration) return null;
         var time = player.getCurrentTime();
         if (active !== first && time < first.TimeSeconds) return null;
         player.pauseVideo();
@@ -41,7 +44,6 @@
         function showQuestion(question) {
             if (!question || question === active) return;
             active = question;
-            reachedEnd = false;
             prompt.textContent = question.Prompt;
             choices.replaceChildren();
             question.Options.forEach(function (text, index) {
@@ -56,12 +58,14 @@
                 choices.append(label);
             });
             questionPanel.hidden = false;
-            status.textContent = options.submitUrl ? 'Trả lời đúng để xem tiếp.' : 'Xem trước: chọn một đáp án để xem tiếp.';
+            status.textContent = reachedEnd ? 'Video đã kết thúc. Hãy trả lời các câu hỏi còn lại.' :
+                options.submitUrl ? 'Trả lời đúng để xem tiếp.' : 'Xem trước: chọn một đáp án để xem tiếp.';
             choices.querySelector('input').focus();
         }
 
         function tick() {
-            if (player.getDuration() > 0) showQuestion(controlPlayback(player, questions, active));
+            if (reachedEnd || player.getDuration() > 0)
+                showQuestion(controlPlayback(player, questions, active, reachedEnd));
         }
 
         async function post(url, fields) {
@@ -115,6 +119,11 @@
                 active = null;
                 questionPanel.hidden = true;
                 updateProgress();
+                if (reachedEnd) {
+                    tick();
+                    await recordEnd();
+                    return;
+                }
                 status.textContent = allAnswered() ? 'Đã trả lời đủ câu hỏi. Hãy xem đến hết video.' : 'Tiếp tục xem video.';
                 player.playVideo();
             } catch (_) {
@@ -139,12 +148,8 @@
             },
             onStateChange: function (event) {
                 if (event.data === root.YT.PlayerState.ENDED) {
-                    tick();
-                    if (!allAnswered()) {
-                        if (!active) status.textContent = 'Video đã kết thúc trước mốc câu hỏi. Hãy báo giáo viên kiểm tra lại.';
-                        return;
-                    }
                     reachedEnd = true;
+                    tick();
                     recordEnd();
                 } else if (event.data === root.YT.PlayerState.PLAYING) {
                     tick();
