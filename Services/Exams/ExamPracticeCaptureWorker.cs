@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Hosting;
+using itexam_v2.Common.Enums;
 using itexam_v2.Data;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.CloudStorage;
@@ -132,7 +133,7 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", toke
                     try
                     {
                         error = await ProcessDriveAsync(storage, artifact, capture,
-                            PracticeStorageSettings.AutoCapturePracticePdf, stopping);
+                            PracticeStorageSettings.AutoCapturePracticePdf, stopping, submitted: claim.CaptureRequested);
                     }
                     catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
                     {
@@ -153,14 +154,15 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", toke
         }
 
         internal static async Task<string> ProcessDriveAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact,
-            bool capture, bool archivePdf, CancellationToken stopping)
+            bool capture, bool archivePdf, CancellationToken stopping, bool submitted = false)
         {
             await DriveSlots.WaitAsync(stopping);
             try
             {
-                if (!artifact.DriveLockedAt.HasValue)
-                    await ExamPracticeService.LockDriveArtifactAsync(storage, artifact);
-                if (!capture)
+                bool publish = submitted || capture;
+                if (publish || !artifact.DriveLockedAt.HasValue)
+                    await ExamPracticeService.LockDriveArtifactAsync(storage, artifact, publish);
+                if (!capture || artifact.AppType == WorkspaceAppType.DrawIO)
                     return null;
 
                 var verification = await storage.VerifyPracticeFileAsync(artifact.CloudFileId, artifact.DriveVerificationCutoff.Value);

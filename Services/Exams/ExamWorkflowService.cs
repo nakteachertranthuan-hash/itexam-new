@@ -1562,7 +1562,8 @@ ELSE
             bool queuedCapture = false;
             if (practiceAnswerIds.Count != 0 || attempt.Answers.Any(a => a.RequiresManualGrading))
             {
-                var artifacts = await ExamPracticeCaptureOutbox.DriveArtifacts(_db, attempt.Id)
+                var artifacts = await _db.ExamPracticeArtifacts.Where(a => a.AttemptId == attempt.Id &&
+                        (a.AppType == WorkspaceAppType.DrawIO ? a.DrawingFileId != null : a.CloudFileId != null))
                     .OrderBy(a => a.Id).ToListAsync();
                 foreach (var artifact in artifacts)
                     queuedCapture |= await ExamPracticeCaptureOutbox.EnqueueAsync(_db, artifact, submittedAt,

@@ -409,18 +409,21 @@ namespace itexam_v2.Tests
             Assert.That(artifact.DriveLockedAt, Is.Not.Null);
             Assert.That(artifact.EditUrl, Is.Null);
             Assert.That(drive.VerificationCalls, Is.Zero);
+            Assert.That(drive.SubmittedViewerCalls, Is.Zero);
 
             artifact.DriveVerificationCutoff = ExamPracticeCaptureOutbox.Cutoff(deadline.AddSeconds(5), deadline);
             string error = await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, false, CancellationToken.None);
             Assert.That(error, Is.Not.Null);
             Assert.That(artifact.DriveVerifiedAtUtc, Is.Null);
             Assert.That(ExamWorkflowService.ArtifactSummary.Compile()(artifact).BlocksGrading, Is.True);
-            Assert.That(drive.EditabilityChanges.Count, Is.EqualTo(1));
+            Assert.That(drive.EditabilityChanges.Count, Is.EqualTo(2));
+            Assert.That(drive.SubmittedViewerCalls, Is.EqualTo(1));
 
             drive.ModifiedUtc = deadline.AddSeconds(-1).ToUniversalTime();
             Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, false, CancellationToken.None), Is.Null);
             Assert.That(ExamWorkflowService.ArtifactSummary.Compile()(artifact).HasVerifiedOriginal, Is.True);
-            Assert.That(drive.EditabilityChanges.Count, Is.EqualTo(1));
+            Assert.That(drive.EditabilityChanges.Count, Is.EqualTo(3));
+            Assert.That(drive.SubmittedViewerCalls, Is.EqualTo(2));
             Assert.That(ExamPracticeCaptureOutbox.Cutoff(deadline.AddMinutes(-5), deadline), Is.EqualTo(deadline.AddMinutes(-5)));
         }
 
@@ -759,8 +762,13 @@ namespace itexam_v2.Tests
                 if (MissingFiles.Contains(cloudFileId)) throw Api(HttpStatusCode.NotFound);
                 return Task.CompletedTask;
             }
+            public int SubmittedViewerCalls { get; private set; }
+
             public Task SetSubmittedPracticeViewerAsync(string fileId, string permissionId, WorkspaceAppType appType, bool allowPrivateDrawing = false)
-                => SetPracticeFileEditableAsync(fileId, permissionId, false);
+            {
+                SubmittedViewerCalls++;
+                return SetPracticeFileEditableAsync(fileId, permissionId, false);
+            }
             public Task<string> GrantPracticeViewerAsync(string cloudFileId, string studentPermissionId, string teacherEmail, DateTime? cutoffLocal = null, DateTime? expiresAtUtc = null)
                 => throw new NotSupportedException();
             public Task RevokePracticeViewerAsync(string cloudFileId, string drivePermissionId)

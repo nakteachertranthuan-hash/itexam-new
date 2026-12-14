@@ -117,7 +117,7 @@ namespace itexam_v2.Services.Exams
                     artifact.PermissionId = await _storage.OpenPracticeFileAsync(artifact.CloudFileId, artifact.PermissionId, studentEmail);
                     if (DateTime.Now >= context.ExpiresAt)
                     {
-                        await LockDriveArtifactAsync(_storage, artifact);
+                        await LockDriveArtifactAsync(_storage, artifact, submitted: false);
                     }
                     await _db.SaveChangesAsync();
                     transaction.Commit();
@@ -257,9 +257,18 @@ namespace itexam_v2.Services.Exams
             }
         }
 
-        internal static async Task LockDriveArtifactAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact)
+        internal static Task PublishSubmittedArtifactAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact) =>
+            storage.SetSubmittedPracticeViewerAsync(
+                artifact.AppType == WorkspaceAppType.DrawIO ? artifact.DrawingFileId : artifact.CloudFileId,
+                artifact.PermissionId, artifact.AppType);
+
+        internal static async Task LockDriveArtifactAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact,
+            bool submitted = true)
         {
-            await storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
+            if (submitted)
+                await PublishSubmittedArtifactAsync(storage, artifact);
+            else
+                await storage.SetPracticeFileEditableAsync(artifact.CloudFileId, artifact.PermissionId, editable: false);
             artifact.DriveLockedAt = artifact.DriveLockedAt ?? DateTime.Now;
             artifact.EditUrl = null;
         }
