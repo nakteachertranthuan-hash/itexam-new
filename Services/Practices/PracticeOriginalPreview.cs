@@ -75,7 +75,9 @@ namespace itexam_v2.Services.Practices
                 var entries = new Dictionary<string, ZipArchiveEntry>(StringComparer.Ordinal);
                 foreach (var entry in archive.Entries)
                 {
-                    if (!TryResolvePath("", entry.FullName, out var path) || entry.Name.Length == 0)
+                    string name = entry.FullName;
+                    if (name.EndsWith("/", StringComparison.Ordinal) || name.EndsWith("\\", StringComparison.Ordinal) ||
+                        !TryNormalizeArchivePath("", name, out var path))
                     {
                         continue;
                     }
@@ -112,8 +114,9 @@ namespace itexam_v2.Services.Practices
                     document.LoadHtml(Encoding.UTF8.GetString(bytes));
                     if (pages.Count > 1)
                     {
+                        string name = page.Key.Substring(page.Key.LastIndexOf('/') + 1);
                         output.Append("<h2 class=\"sheet\">").Append(HttpUtility.HtmlEncode(
-                            Path.GetFileNameWithoutExtension(page.Key))).Append("</h2>");
+                            name.Substring(0, name.LastIndexOf('.')))).Append("</h2>");
                     }
 
                     var body = document.DocumentNode.SelectSingleNode("//body") ?? document.DocumentNode;
@@ -237,18 +240,26 @@ namespace itexam_v2.Services.Practices
         private static bool TryResolvePath(string page, string relative, out string path)
         {
             path = null;
-            if (string.IsNullOrEmpty(relative) || relative.Length > 1024)
+            if (string.IsNullOrEmpty(relative) || relative.Length > 1024 ||
+                Regex.IsMatch(relative, @"[?#]|^\s*[a-z][a-z0-9+.-]*:", RegexOptions.IgnoreCase))
             {
                 return false;
             }
 
-            relative = Uri.UnescapeDataString(relative);
-            if (relative.StartsWith("/", StringComparison.Ordinal) || Regex.IsMatch(relative, @"[:\\?#\x00-\x1f]"))
+            return TryNormalizeArchivePath(page, Uri.UnescapeDataString(relative), out path);
+        }
+
+        private static bool TryNormalizeArchivePath(string page, string relative, out string path)
+        {
+            path = null;
+            relative = relative.Replace('\\', '/');
+            if (relative.Length > 1024 || relative.StartsWith("/", StringComparison.Ordinal) ||
+                Regex.IsMatch(relative, @"[\x00-\x1f]"))
             {
                 return false;
             }
 
-            var parts = page.Split('/').TakeWhile((_, index) => index < page.Count(c => c == '/')).ToList();
+            var parts = page.Split('/').Take(page.Count(c => c == '/')).ToList();
             foreach (string part in relative.Split('/'))
             {
                 if (part == "." || part.Length == 0) continue;

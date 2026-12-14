@@ -1256,6 +1256,24 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void OriginalHtmlPreviewMatchesZipNamesWithWindowsInvalidPathCharacters()
+        {
+            const string png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mMAAQAABQABDQottAAAAABJRU5ErkJggg==";
+            using (var archive = MakeOriginalArchive(
+                ("sheets\\A | B: C?.html", Encoding.UTF8.GetBytes(
+                    "<table><tr><td>First sheet</td></tr></table>" +
+                    "<img src='../images/5%25%20%7C%20a%3Ab%3F.png'>")),
+                ("sheets/second.htm", Encoding.UTF8.GetBytes("<p>Second sheet</p>")),
+                ("images\\5% | a:b?.png", Convert.FromBase64String(png))))
+            {
+                string html = PracticeOriginalPreview.RenderArchive(archive);
+                Assert.That(html, Does.Contain("<h2 class=\"sheet\">A | B: C?</h2>")
+                    .And.Contain("<td>First sheet</td>").And.Contain("<p>Second sheet</p>")
+                    .And.Contain("data:image/png;base64," + png));
+            }
+        }
+
+        [Test]
         public void OriginalHtmlPreviewRejectsOversizedInflatedMarkup()
         {
             using (var archive = MakeOriginalArchive(("sheet.html", new byte[3 * 1024 * 1024 + 1])))
