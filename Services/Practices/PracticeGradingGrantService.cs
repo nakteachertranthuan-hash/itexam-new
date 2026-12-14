@@ -31,6 +31,8 @@ namespace itexam_v2.Services.Practices
     {
         Task<model_Result<PracticeGradingAccessResult>> GrantExamArtifactAccessAsync(
             int attemptId, int questionId, UserSessionModel currentUser);
+        Task<model_Result<(ExamPracticeArtifact Artifact, DateTime Cutoff)>> GetOriginalExamArtifactAsync(
+            int attemptId, int questionId, UserSessionModel currentUser);
         Task<model_Result<PracticeGradingAccessResult>> GrantStudentPracticeAccessAsync(
             int practiceId, UserSessionModel currentUser);
         Task<model_Result<OriginalPracticeAccess>> GetOriginalPracticeAsync(int practiceId, UserSessionModel currentUser);
@@ -114,37 +116,14 @@ namespace itexam_v2.Services.Practices
             }
 
             var teacher = teacherCheck.Data;
-            var attempt = await FindAuthorizedExamAttemptAsync(attemptId, teacher);
-            if (attempt == null)
-            {
-                return model_Result<PracticeGradingAccessResult>.Fail(
-                    "Không tìm thấy lượt thi đã nộp thuộc phạm vi phụ trách của bạn.");
-            }
-
-            var artifact = await _db.ExamPracticeArtifacts.AsNoTracking()
-                .FirstOrDefaultAsync(f =>
-                    f.AttemptId == attempt.Id &&
-                    f.QuestionId == questionId &&
-                    f.SchoolId == attempt.Exam.SchoolId &&
-                    f.StudentId == attempt.StudentId);
-
-            if (artifact == null || artifact.AppType == WorkspaceAppType.DrawIO ||
-                !IsPrivatePermission(artifact.PermissionId) ||
-                string.IsNullOrWhiteSpace(artifact.CloudFileId))
-            {
-                return model_Result<PracticeGradingAccessResult>.Fail(
-                    "Không tìm thấy tệp Google Drive gốc riêng tư của câu thực hành này.");
-            }
-
-            if (!artifact.DriveVerifiedAtUtc.HasValue || !string.IsNullOrWhiteSpace(artifact.CaptureError))
-            {
-                return model_Result<PracticeGradingAccessResult>.Fail(ExamPracticeRules.NoVerifiedCopyMessage);
-            }
+            var access = await FindAuthorizedExamArtifactAsync(attemptId, questionId, teacher);
+            if (!access.IsSuccess)
+                return model_Result<PracticeGradingAccessResult>.Fail(access.Message);
+            var (attempt, artifact) = access.Data;
 
             DateTime nowUtc = _utcNow();
             DateTime expiresAtUtc = nowUtc.Add(PracticeStorageSettings.GradingGrantLifetime);
-            DateTime cutoff = ExamPracticeRules.SubmissionCutoff(attempt.SubmitTime, attempt.ExpiresAt,
-                artifact.DriveLockedAt, recordedCutoff: artifact.DriveVerificationCutoff);
+            DateTime cutoff = GetExamArtifactCutoff(attempt, artifact);
             string drivePermissionId;
             try
             {
@@ -203,6 +182,53 @@ namespace itexam_v2.Services.Practices
                 AppType = artifact.AppType,
                 ExpiresAtUtc = expiresAtUtc
             });
+        }
+
+        public async Task<model_Result<(ExamPracticeArtifact Artifact, DateTime Cutoff)>> GetOriginalExamArtifactAsync(
+            int attemptId, int questionId, UserSessionModel currentUser)
+        {
+            var teacher = await VerifyActiveTeacherGoogleAsync(currentUser, requireGoogleLink: false);
+            if (!teacher.IsSuccess)
+                return model_Result<(ExamPracticeArtifact, DateTime)>.Fail(teacher.Message);
+
+            var access = await FindAuthorizedExamArtifactAsync(attemptId, questionId, teacher.Data);
+            if (!access.IsSuccess)
+                return model_Result<(ExamPracticeArtifact, DateTime)>.Fail(access.Message);
+            if (teacher.Data.GoogleLink == null)
+                return model_Result<(ExamPracticeArtifact, DateTime)>.Fail(GoogleLinkRequiredMessage);
+            var (attempt, artifact) = access.Data;
+            return model_Result<(ExamPracticeArtifact, DateTime)>.Success((artifact, GetExamArtifactCutoff(attempt, artifact)));
+        }
+
+        private static DateTime GetExamArtifactCutoff(ExamAttempt attempt, ExamPracticeArtifact artifact) =>
+            ExamPracticeRules.SubmissionCutoff(attempt.SubmitTime, attempt.ExpiresAt,
+                artifact.DriveLockedAt, recordedCutoff: artifact.DriveVerificationCutoff);
+
+        private async Task<model_Result<(ExamAttempt, ExamPracticeArtifact)>> FindAuthorizedExamArtifactAsync(
+            int attemptId, int questionId, VerifiedTeacherContext teacher)
+        {
+            var attempt = await FindAuthorizedExamAttemptAsync(attemptId, teacher);
+            if (attempt == null)
+                return model_Result<(ExamAttempt, ExamPracticeArtifact)>.Fail(
+                    "Không tìm thấy lượt thi đã nộp thuộc phạm vi phụ trách của bạn.");
+
+            var artifact = await _db.ExamPracticeArtifacts.AsNoTracking()
+                .FirstOrDefaultAsync(f =>
+                    f.AttemptId == attempt.Id &&
+                    f.QuestionId == questionId &&
+                    f.SchoolId == attempt.Exam.SchoolId &&
+                    f.StudentId == attempt.StudentId);
+
+            if (artifact == null || artifact.AppType == WorkspaceAppType.DrawIO ||
+                !IsPrivatePermission(artifact.PermissionId) ||
+                string.IsNullOrWhiteSpace(artifact.CloudFileId))
+                return model_Result<(ExamAttempt, ExamPracticeArtifact)>.Fail(
+                    "Không tìm thấy tệp Google Drive gốc riêng tư của câu thực hành này.");
+
+            if (!artifact.DriveVerifiedAtUtc.HasValue || !string.IsNullOrWhiteSpace(artifact.CaptureError))
+                return model_Result<(ExamAttempt, ExamPracticeArtifact)>.Fail(ExamPracticeRules.NoVerifiedCopyMessage);
+
+            return model_Result<(ExamAttempt, ExamPracticeArtifact)>.Success((attempt, artifact));
         }
 
         public async Task<model_Result<PracticeGradingAccessResult>> GrantStudentPracticeAccessAsync(

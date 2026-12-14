@@ -301,13 +301,44 @@
                                         {
                                             if (isTeacher && artifact.HasVerifiedOriginal)
                                             {
+                                                bool isSlides = artifact.AppType == WorkspaceAppType.GoogleSlides;
+                                                string inlineUrl = Url.Action("OriginalPracticeContent", "Exam", new { attemptId = Model.AttemptId, questionId = item.QuestionId });
+                                                string pdfUrl = Url.Action("OriginalPracticeContent", "Exam", new { attemptId = Model.AttemptId, questionId = item.QuestionId, pdf = true });
+                                                string previewId = "exam-original-preview-" + item.QuestionId;
                                                 <div class="border rounded bg-light p-3 mb-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
                                                     <div class="small text-secondary">
                                                         Mở tệp Google gốc đã khóa ở chế độ <strong>Chỉ xem</strong> bằng tài khoản Google đã xác minh (giữ nguyên hiệu ứng Slides, định dạng Docs/Sheets).
                                                     </div>
-                                                    <a href="@originalPracticeUrl" target="_blank" rel="noopener" class="btn btn-sm btn-primary fw-semibold">
-                                                        Mở tệp gốc (Chỉ xem)
-                                                    </a>
+                                                    <div class="d-flex flex-wrap gap-2">
+                                                        <a href="@originalPracticeUrl" target="_blank" rel="noopener" class="btn btn-sm btn-primary fw-semibold">
+                                                            Mở tệp gốc (Chỉ xem)
+                                                        </a>
+                                                        <button type="button" class="btn btn-sm btn-outline-primary fw-semibold js-exam-original"
+                                                                aria-expanded="false" aria-controls="@previewId">
+                                                            Xem tại trang
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                                <div id="@previewId" class="border rounded p-2 mb-3"
+                                                     data-preview-url="@inlineUrl" data-pdf-url="@pdfUrl"
+                                                     data-preview-type="@(isSlides ? "application/pdf" : "text/html")" hidden>
+                                                    @if (isSlides)
+                                                    {
+                                                        <p class="small text-secondary mb-2">
+                                                            Bản xem PDF không có hiệu ứng trình chiếu. Dùng <strong>Mở tệp gốc (Chỉ xem)</strong> để xem hiệu ứng trong Google.
+                                                        </p>
+                                                    }
+                                                    else
+                                                    {
+                                                        <button type="button" class="btn btn-sm btn-outline-secondary mb-2 js-exam-original-pdf">PDF dự phòng</button>
+                                                    }
+                                                    <p class="small text-secondary mb-1 js-exam-original-status" role="status"></p>
+                                                    <iframe class="w-100 border rounded js-exam-original-frame"
+                                                            title="Bản xem bài làm câu @item.DisplayOrder"
+                                                            sandbox="" style="height: min(70vh, 680px)" hidden></iframe>
+                                                    <iframe class="w-100 border rounded js-exam-original-pdf-frame"
+                                                            title="Bản PDF bài làm câu @item.DisplayOrder"
+                                                            style="height: min(70vh, 680px)" hidden></iframe>
                                                 </div>
                                             }
                                             else
@@ -618,6 +649,70 @@
         </script>
     }
     <script>
+        (() => {
+            const loads = new WeakMap();
+
+            function clearPreview(panel) {
+                const frame = panel.querySelector('.js-exam-original-frame');
+                const pdfFrame = panel.querySelector('.js-exam-original-pdf-frame');
+                if (pdfFrame.src.startsWith('blob:')) URL.revokeObjectURL(pdfFrame.src);
+                pdfFrame.hidden = true;
+                pdfFrame.removeAttribute('src');
+                frame.hidden = true;
+                frame.removeAttribute('srcdoc');
+                if (loads.has(panel)) loads.get(panel).abort();
+                loads.delete(panel);
+            }
+
+            async function loadPreview(panel, pdf) {
+                clearPreview(panel);
+                const load = new AbortController();
+                loads.set(panel, load);
+                const status = panel.querySelector('.js-exam-original-status');
+                const type = pdf ? 'application/pdf' : panel.dataset.previewType;
+                const frame = panel.querySelector(type === 'text/html' ? '.js-exam-original-frame' : '.js-exam-original-pdf-frame');
+                status.textContent = 'Đang tải bài làm…';
+                try {
+                    const response = await fetch(pdf ? panel.dataset.pdfUrl : panel.dataset.previewUrl, { signal: load.signal });
+                    if (response.status === 403 && !response.redirected) {
+                        status.textContent = 'Không có quyền xem tệp. Hãy kiểm tra liên kết Google tại Bàn làm việc Giáo viên.';
+                        return;
+                    }
+                    const contentType = (response.headers.get('Content-Type') || '').split(';')[0].trim();
+                    if (!response.ok || response.redirected || contentType !== type) throw new Error();
+                    if (type === 'text/html') {
+                        if (!(response.headers.get('Content-Security-Policy') || '').startsWith('sandbox;')) throw new Error();
+                        const html = await response.text();
+                        if (load.signal.aborted) return;
+                        frame.srcdoc = html;
+                    } else {
+                        const blob = await response.blob();
+                        if (load.signal.aborted) return;
+                        frame.src = URL.createObjectURL(blob);
+                    }
+                    frame.hidden = false;
+                    status.textContent = '';
+                } catch {
+                    if (!load.signal.aborted) {
+                        status.textContent = 'Không thể tải bản xem. Hãy đóng bản xem rồi mở lại hoặc dùng nút mở tệp gốc.';
+                    }
+                }
+            }
+
+            document.querySelectorAll('.js-exam-original').forEach(button => {
+                const panel = document.getElementById(button.getAttribute('aria-controls'));
+                button.addEventListener('click', () => {
+                    panel.hidden = !panel.hidden;
+                    button.setAttribute('aria-expanded', String(!panel.hidden));
+                    button.textContent = panel.hidden ? 'Xem tại trang' : 'Đóng bản xem';
+                    if (panel.hidden) clearPreview(panel);
+                    else loadPreview(panel, false);
+                });
+                const fallback = panel.querySelector('.js-exam-original-pdf');
+                if (fallback) fallback.addEventListener('click', () => loadPreview(panel, true));
+            });
+        })();
+
         function closeOrGoBack(fallbackUrl) {
             // Cố gắng đóng tab
             window.close();

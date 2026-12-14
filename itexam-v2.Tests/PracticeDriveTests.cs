@@ -936,6 +936,39 @@ namespace itexam_v2.Tests
                 Is.EqualTo(ExamPracticeRules.NoVerifiedCopyMessage));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ExamInlineExportChecksRevisionsAndNeverWritesDrivePermissions(bool lateEdit)
+        {
+            DateTime cutoff = DateTime.Now.AddMinutes(-10);
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", cutoff.AddMinutes(lateEdit ? 5 : -1)));
+            http.Expect("GET", "/files/workspace/revisions",
+                Revisions(Revision("revision", cutoff.AddMinutes(lateEdit ? 5 : -1))));
+            if (!lateEdit)
+            {
+                http.Expect("GET", "/files/workspace/permissions", Permissions(Owner));
+                http.Expect("GET", "/files/workspace/export", "%PDF-1.4", query: "application%2Fpdf");
+            }
+
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                if (lateEdit)
+                {
+                    Assert.ThrowsAsync<InvalidOperationException>(() => provider.ExportLockedPracticeAsync(
+                        "workspace", "u:link:", "application/pdf", cutoff));
+                }
+                else
+                {
+                    using (var stream = await provider.ExportLockedPracticeAsync("workspace", "u:link:", "application/pdf", cutoff))
+                    using (var reader = new StreamReader(stream))
+                        Assert.That(reader.ReadToEnd(), Is.EqualTo("%PDF-1.4"));
+                }
+            }
+            http.AssertDone();
+        }
+
         [Test]
         public async Task PracticeClassScopeDoesNotUseClassHistoryWhenStudentScopeDeniesUnrecordedClass()
         {
@@ -1864,6 +1897,7 @@ namespace itexam_v2.Tests
                 }));
             }
             public Task<model_Result<PracticeGradingAccessResult>> GrantExamArtifactAccessAsync(int attemptId, int questionId, UserSessionModel currentUser) => throw new NotSupportedException();
+            public Task<model_Result<(ExamPracticeArtifact Artifact, DateTime Cutoff)>> GetOriginalExamArtifactAsync(int attemptId, int questionId, UserSessionModel currentUser) => throw new NotSupportedException();
             public Task RevokeForTeacherAsync(int teacherUserId, string reason) => throw new NotSupportedException();
             public Task RevokeForStudentAsync(int studentId, string reason) => throw new NotSupportedException();
             public Task RevokeForStudentsAsync(IEnumerable<int> studentIds, string reason) => throw new NotSupportedException();
