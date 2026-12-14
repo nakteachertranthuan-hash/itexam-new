@@ -342,6 +342,84 @@ namespace itexam_v2.Tests
             Assert.That(CheckpointRateLimit.Allow(42, 0, now.AddMinutes(1)), Is.True);
         }
 
+        [TestCase("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1")]
+        [TestCase(" https://youtu.be/dQw4w9WgXcQ?si=abc ")]
+        [TestCase("https://m.youtube.com/shorts/dQw4w9WgXcQ")]
+        [TestCase("https://www.youtube.com/embed/dQw4w9WgXcQ?start=42")]
+        [TestCase("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ")]
+        public void ParsesSupportedYouTubeUrls(string url)
+        {
+            Assert.That(VideoLessonContent.TryGetVideoId(url, out string id), Is.True);
+            Assert.That(id, Is.EqualTo("dQw4w9WgXcQ"));
+        }
+
+        [TestCase("https://youtube.com.example.org/watch?v=dQw4w9WgXcQ")]
+        [TestCase("https://evil.example@www.youtube.com/watch?v=dQw4w9WgXcQ")]
+        [TestCase("https://youtube.com/watch?v=dQw4w9WgXcQ&v=otherAnswer")]
+        [TestCase("https://youtu.be/dQw4w9WgXcQQ")]
+        [TestCase("https://youtu.be/dQw4w9WgXcQ/another")]
+        [TestCase("ftp://www.youtube.com/watch?v=dQw4w9WgXcQ")]
+        public void RejectsUnsupportedOrAmbiguousYouTubeUrls(string url)
+        {
+            Assert.That(VideoLessonContent.TryGetVideoId(url, out _), Is.False);
+        }
+
+        [Test]
+        public void VideoPackageKeepsVersionedQuestionsOrderedWithServerOnlyAnswer()
+        {
+            const string questions = "[{\"time\":\"01:05\",\"prompt\":\"Q2\",\"options\":[\"A\",\"B\"],\"correct\":1}," +
+                "{\"time\":\"00:03\",\"prompt\":\"Q1\",\"options\":[\"A\",\"B\"],\"correct\":0}]";
+            const string video = "https://youtu.be/dQw4w9WgXcQ";
+            Assert.That(VideoLessonContent.TryCreatePackage(video, questions, out var package, out var error), Is.True, error);
+            Assert.That(package.Checkpoints.Select(q => q.VideoTimeSeconds), Is.EqualTo(new[] { 3, 65 }));
+            Assert.That(package.Checkpoints.Last().AnswerJson, Is.EqualTo("1"));
+            Assert.That(package.Checkpoints.Last().VideoOptionsJson, Is.EqualTo("[\"A\",\"B\"]"));
+            Assert.That(VideoLessonContent.TryCreatePackage(video, questions.Replace("01:05", "00:03"), out _, out _), Is.False);
+            Assert.That(VideoLessonContent.TryCreatePackage(video, questions.Replace("01:05", "00:60"), out _, out _), Is.False);
+        }
+
+        [Test]
+        public void VideoScopeRequiresSchoolGradePublishAndUnlockedState()
+        {
+            var student = new UserSessionModel { Role = UserRole.Student, UserId = 9, SchoolId = 1, Grade = GradeLevel.Grade6 };
+            var lessons = new[]
+            {
+                InteractiveLesson(0), InteractiveLesson(1, locked: true), InteractiveLesson(2, published: false),
+                InteractiveLesson(3, schoolId: 2), InteractiveLesson(4, grade: GradeLevel.Grade7)
+            };
+            foreach (var lesson in lessons) lesson.ContentType = LessonContentType.Video;
+            var query = lessons.AsQueryable();
+            var packages = lessons.Select(l => new LessonInteractivePackage { LessonId = l.Id, Version = 1 }).AsQueryable();
+            Assert.That(LessonScope.ForStudent(query, student).Select(l => l.Id), Is.EqualTo(new[] { 0, 1 }));
+            Assert.That(LessonScope.ManuallyCompletableForStudent(query, student), Is.Empty);
+            Assert.That(LessonScope.InteractivePackagesForStudent(packages, query, student, 0).Single().Version, Is.EqualTo(1));
+            foreach (int id in new[] { 1, 2, 3, 4 })
+                Assert.That(LessonScope.InteractivePackagesForStudent(packages, query, student, id), Is.Empty);
+        }
+
+        [Test]
+        public void VideoEndRequiresAllCurrentCheckpointsAndAnswerAloneDoesNotComplete()
+        {
+            var checkpoints = new[] { new LessonInteractiveCheckpoint { Id = 9, Key = "video-2", AnswerJson = "0" } };
+            var verified = new HashSet<int>();
+            var answer = new SubmitCheckpointRequest { CheckpointId = "video-2", AnswerJson = "0" };
+            var result = InteractiveCheckpointService.Grade(checkpoints, verified, answer, false, out var newlyVerified,
+                canComplete: false);
+            Assert.That(result.Data.Verified, Is.True);
+            Assert.That(result.Data.Completed, Is.False);
+            Assert.That(newlyVerified, Is.EqualTo(9));
+            Assert.That(InteractiveCheckpointService.CanRecordVideoEnd(true, verified.Count, checkpoints.Length), Is.True);
+            Assert.That(InteractiveCheckpointService.CanRecordVideoEnd(true, 0, 1), Is.False);
+            Assert.That(InteractiveCheckpointService.CanRecordVideoEnd(true, 0, 0), Is.False);
+            Assert.That(InteractiveCheckpointService.CanRecordVideoEnd(false, 1, 1), Is.False);
+            Assert.That(InteractiveCheckpointService.Grade(checkpoints, verified, answer, true, out _, canComplete: false)
+                .Data.Completed, Is.True);
+            var endpoint = typeof(LessonController).GetMethod(nameof(LessonController.MarkVideoEnded));
+            Assert.That(endpoint.GetCustomAttribute<HttpPostAttribute>(), Is.Not.Null);
+            Assert.That(endpoint.GetCustomAttribute<ValidateAntiForgeryTokenAttribute>(), Is.Not.Null);
+            Assert.That(endpoint.GetCustomAttribute<CustomAuthAttribute>().VerifyWithDatabase, Is.True);
+        }
+
         private static Lesson InteractiveLesson(int id, bool locked = false, bool published = true,
             int schoolId = 1, GradeLevel grade = GradeLevel.Grade6)
         {

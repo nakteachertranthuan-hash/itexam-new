@@ -88,6 +88,7 @@ Khi học sinh trả lời, gọi ITExamLesson.checkpoint("q1", cauTraLoi). Có 
                             <select id="lesson-content-type" class="form-select">
                                 <option value="RichText">Bài học văn bản (TinyMCE)</option>
                                 <option value="InteractiveHtml">Bài học HTML tương tác</option>
+                                <option value="Video">Video YouTube tương tác</option>
                             </select>
                         </div>
 
@@ -97,7 +98,6 @@ Khi học sinh trả lời, gọi ITExamLesson.checkpoint("q1", cauTraLoi). Có 
                         </div>
 
                         <div id="lesson-interactive-fields" class="mb-4" hidden>
-                            <div class="alert alert-info small">Hiện chỉ giáo viên có thể xem trước dạng bài này, kể cả khi đã xuất bản.</div>
                             <label for="lesson-interactive-file" class="form-label small fw-bold">Tệp HTML (UTF-8, tối đa 3 MB)</label>
                             <input type="file" id="lesson-interactive-file" class="form-control mb-2" accept=".html" />
                             <label for="lesson-interactive-paste" class="form-label small fw-bold">Hoặc dán mã HTML</label>
@@ -116,6 +116,32 @@ Khi học sinh trả lời, gọi ITExamLesson.checkpoint("q1", cauTraLoi). Có 
                                 <div class="form-text">Sửa từng mục theo thứ tự mã. Muốn thêm, xóa hoặc đổi mã checkpoint, hãy tải lại tệp HTML.</div>
                             </div>
                             <p id="lesson-interactive-status" class="form-text" role="status"></p>
+                        </div>
+
+                        <div id="lesson-video-fields" class="mb-4" hidden>
+                            <label for="lesson-youtube-url" class="form-label fw-semibold">URL video YouTube</label>
+                            <input type="url" id="lesson-youtube-url" class="form-control" placeholder="https://www.youtube.com/watch?v=…" />
+                            <p class="form-text">Hãy tải video lên YouTube ở chế độ “Không công khai”. Video “Riêng tư” không nhúng được.</p>
+                            <p class="small mb-2">Thêm ít nhất một câu hỏi tại một mốc trước khi video kết thúc. Hai lựa chọn đầu là bắt buộc.</p>
+                            <div id="lesson-video-questions"></div>
+                            <button type="button" id="lesson-video-add" class="btn btn-sm btn-outline-primary">Thêm câu hỏi</button>
+                            <p id="lesson-video-status" class="form-text" role="status"></p>
+                            <template id="lesson-video-question-template">
+                                <fieldset class="border rounded p-2 mb-2">
+                                    <legend class="float-none w-auto h6">Câu hỏi tại mốc thời gian</legend>
+                                    <input class="form-control mb-2" data-time aria-label="Mốc mm:ss" placeholder="mm:ss" />
+                                    <input class="form-control mb-2" data-prompt aria-label="Nội dung câu hỏi" placeholder="Nội dung câu hỏi" maxlength="500" />
+                                    <input class="form-control mb-2" data-option aria-label="Lựa chọn 1" placeholder="Lựa chọn 1" maxlength="200" />
+                                    <input class="form-control mb-2" data-option aria-label="Lựa chọn 2" placeholder="Lựa chọn 2" maxlength="200" />
+                                    <input class="form-control mb-2" data-option aria-label="Lựa chọn 3" placeholder="Lựa chọn 3 (tùy chọn)" maxlength="200" />
+                                    <input class="form-control mb-2" data-option aria-label="Lựa chọn 4" placeholder="Lựa chọn 4 (tùy chọn)" maxlength="200" />
+                                    <select class="form-select mb-2" data-correct aria-label="Lựa chọn đúng">
+                                        <option value="0">Lựa chọn 1 đúng</option><option value="1">Lựa chọn 2 đúng</option>
+                                        <option value="2">Lựa chọn 3 đúng</option><option value="3">Lựa chọn 4 đúng</option>
+                                    </select>
+                                    <button type="button" class="btn btn-sm btn-outline-danger" data-remove>Xóa câu hỏi</button>
+                                </fieldset>
+                            </template>
                         </div>
 
                         <!-- Chặng 2: Thực hành (tùy chọn) -->
@@ -188,6 +214,7 @@ Khi học sinh trả lời, gọi ITExamLesson.checkpoint("q1", cauTraLoi). Có 
                         {
                             bool canEdit = editableLessonIds.Contains(item.Id);
                             bool isInteractive = item.ContentType == LessonContentType.InteractiveHtml;
+                            bool isVideo = item.ContentType == LessonContentType.Video;
                             var quizList = LessonLearningPath.ParseQuizJson(item.QuizQuestionsJson);
                             <div class="p-3 border rounded mb-2 bg-white d-flex flex-column flex-sm-row justify-content-between gap-3 js-managed-lesson">
                                 <div class="flex-grow-1 text-break">
@@ -197,6 +224,10 @@ Khi học sinh trả lời, gọi ITExamLesson.checkpoint("q1", cauTraLoi). Có 
                                         @if (isInteractive)
                                         {
                                             <span class="badge bg-info text-dark">HTML tương tác</span>
+                                        }
+                                        @if (isVideo)
+                                        {
+                                            <span class="badge bg-info text-dark">Video tương tác</span>
                                         }
                                         @if (!item.IsPublished)
                                         {
@@ -232,7 +263,7 @@ Khi học sinh trả lời, gọi ITExamLesson.checkpoint("q1", cauTraLoi). Có 
                                             item.OrderIndex,
                                             item.Title,
                                             item.Summary,
-                                            ContentHtml = isInteractive ? null : item.ContentHtml,
+                                            ContentHtml = isInteractive || isVideo ? null : item.ContentHtml,
                                             ContentType = (int)item.ContentType,
                                             item.PracticeTopicId,
                                             item.QuizPassScore,
@@ -273,7 +304,7 @@ Khi học sinh trả lời, gọi ITExamLesson.checkpoint("q1", cauTraLoi). Có 
                                                 <a href="@Url.Action(isInteractive ? "PreviewInteractive" : "Study", "Lesson", new { id = item.Id })"
                                                    target="_blank" rel="noopener" class="dropdown-item">Xem trước</a>
                                             </li>
-                                            @if (isInteractive)
+                                            @if (isInteractive || isVideo)
                                             {
                                                 <li><a class="dropdown-item" href="@Url.Action("CheckpointProgress", "Lesson", new { id = item.Id })">Tiến độ checkpoint</a></li>
                                             }
@@ -291,7 +322,7 @@ Khi học sinh trả lời, gọi ITExamLesson.checkpoint("q1", cauTraLoi). Có 
 
 @section scripts {
     <script src="~/Scripts/tinymce/tinymce.min.js"></script>
-    <script src="~/Scripts/lesson-interactive-editor.js?v=3"></script>
+    <script src="~/Scripts/lesson-interactive-editor.js?v=4"></script>
     <script>
         $(document).ready(function () {
             EditorHelper.init(".tinymce-editor");
@@ -501,7 +532,8 @@ Khi học sinh trả lời, gọi ITExamLesson.checkpoint("q1", cauTraLoi). Có 
             try {
                 const raw = JSON.parse($('#raw-lesson-' + id).text());
                 $('#lesson-id').val(raw.Id);
-                interactiveEditor.setLesson(raw.Id, raw.ContentType === @((int)LessonContentType.InteractiveHtml));
+                interactiveEditor.setLesson(raw.Id, raw.ContentType === @((int)LessonContentType.InteractiveHtml),
+                    raw.ContentType === @((int)LessonContentType.Video));
                 $('#lesson-subject').val(raw.SubjectId).prop('disabled', true);
                 $('#lesson-grade').val(raw.Grade);
                 const $practice = $('#lesson-practice-topic');
@@ -564,10 +596,11 @@ Khi học sinh trả lời, gọi ITExamLesson.checkpoint("q1", cauTraLoi). Có 
             syncQuizItemsFromDom();
             const contentType = $('#lesson-content-type').val();
             const isInteractive = contentType === 'InteractiveHtml';
+            const isVideo = contentType === 'Video';
             let contentHtml = '';
-            if (!isInteractive && window.tinymce && tinymce.get('lesson-content-html')) {
+            if (!isInteractive && !isVideo && window.tinymce && tinymce.get('lesson-content-html')) {
                 contentHtml = tinymce.get('lesson-content-html').getContent();
-            } else if (!isInteractive) {
+            } else if (!isInteractive && !isVideo) {
                 contentHtml = $('#lesson-content-html').html() || $('#lesson-content-html').val() || '';
             }
 
@@ -588,9 +621,9 @@ Khi học sinh trả lời, gọi ITExamLesson.checkpoint("q1", cauTraLoi). Có 
                 QuizQuestionsJson: quizItems.length > 0 ? JSON.stringify(quizItems) : ''
             };
             let submission = { data: fields };
-            if (isInteractive) {
+            if (isInteractive || isVideo) {
                 try {
-                    submission = interactiveEditor.buildSubmission(fields);
+                    submission = isVideo ? interactiveEditor.buildVideoSubmission(fields) : interactiveEditor.buildSubmission(fields);
                 } catch (error) {
                     showLessonActionError(error.message);
                     return;

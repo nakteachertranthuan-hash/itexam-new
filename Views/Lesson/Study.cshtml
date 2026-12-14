@@ -6,6 +6,7 @@
     bool hasPractice = Model.PracticeTopicId.HasValue;
     bool hasQuiz = Model.QuizQuestions != null && Model.QuizQuestions.Count > 0;
     bool isInteractive = Model.ContentType == LessonContentType.InteractiveHtml;
+    bool isVideo = Model.ContentType == LessonContentType.Video;
 }
 
 <div class="container py-4">
@@ -104,6 +105,12 @@
             {
                 <div class="card-body">
                     @Html.Partial("_InteractiveViewer", Model.InteractiveViewer)
+                </div>
+            }
+            else if (isVideo)
+            {
+                <div class="card-body">
+                    @Html.Partial("_VideoViewer", Model.VideoViewer)
                 </div>
             }
             else
@@ -321,7 +328,7 @@
                     }
                 </div>
 
-                @if (Model.IsStudentView && !isInteractive)
+                @if (Model.IsStudentView && !isInteractive && !isVideo)
                 {
                     <div>
                         @if (isCompleted)
@@ -374,6 +381,11 @@
     @if (isInteractive)
     {
         <script src="@Url.Content("~/Scripts/lesson-interactive-viewer.js?v=4")"></script>
+    }
+    @if (isVideo)
+    {
+        <script src="@Url.Content("~/Scripts/lesson-video-viewer.js?v=1")"></script>
+        <script src="https://www.youtube.com/iframe_api" async></script>
     }
     <script>
     (function ($) {

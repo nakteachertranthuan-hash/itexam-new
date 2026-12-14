@@ -1,0 +1,25 @@
+﻿@model itexam_v2.Models.Lessons.VideoLessonViewerViewModel
+
+<div data-video-lesson data-lesson-id="@Model.LessonId" data-version="@Model.Version"
+     data-submit-url="@(Model.IsStudent ? Url.Action("SubmitCheckpoint", "Lesson") : null)"
+     data-end-url="@(Model.IsStudent ? Url.Action("MarkVideoEnded", "Lesson") : null)">
+    <div class="ratio ratio-16x9 bg-dark">
+        <iframe title="Video YouTube của bài học" loading="eager" allowfullscreen
+                referrerpolicy="strict-origin-when-cross-origin"
+                data-video-src="https://www.youtube-nocookie.com/embed/@(Model.YouTubeVideoId)"></iframe>
+    </div>
+    <p class="mt-2 mb-1" data-video-progress></p>
+    <p class="mb-2" role="status" data-video-status>Đang tải video…</p>
+    <div data-video-question class="p-3 border rounded" hidden>
+        <form data-video-answer-form>
+            <fieldset>
+                <legend class="h6" data-video-prompt></legend>
+                <div data-video-options></div>
+                <button type="submit" class="btn btn-sm btn-primary mt-2">Tiếp tục</button>
+            </fieldset>
+        </form>
+    </div>
+    <button type="button" class="btn btn-sm btn-outline-primary" data-video-retry-end hidden>Thử lưu hoàn thành</button>
+    <script type="application/json" data-video-questions>@Html.Raw(Newtonsoft.Json.JsonConvert.SerializeObject(Model.Questions,
+        new Newtonsoft.Json.JsonSerializerSettings { StringEscapeHandling = Newtonsoft.Json.StringEscapeHandling.EscapeHtml }))</script>
+</div>

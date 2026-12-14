@@ -52,7 +52,8 @@ namespace itexam_v2.Services.Lessons
 
             var grade = student.Grade.Value;
             return ForUser(lessons, student).Where(l => l.Grade == grade && l.IsPublished &&
-                (l.ContentType == LessonContentType.RichText || l.ContentType == LessonContentType.InteractiveHtml));
+                (l.ContentType == LessonContentType.RichText || l.ContentType == LessonContentType.InteractiveHtml ||
+                 l.ContentType == LessonContentType.Video));
         }
 
         internal static IQueryable<Lesson> ForTeacher(IQueryable<Lesson> lessons, UserSessionModel teacher,
@@ -79,7 +80,8 @@ namespace itexam_v2.Services.Lessons
             IQueryable<LessonInteractivePackage> packages, IQueryable<Lesson> lessons, UserSessionModel student, int lessonId)
         {
             var allowed = OpenForStudent(lessons, student)
-                .Where(l => l.Id == lessonId && l.ContentType == LessonContentType.InteractiveHtml);
+                .Where(l => l.Id == lessonId &&
+                    (l.ContentType == LessonContentType.InteractiveHtml || l.ContentType == LessonContentType.Video));
             return packages.Where(p => allowed.Any(l => l.Id == p.LessonId))
                 .OrderByDescending(p => p.Version).Take(1);
         }
@@ -89,7 +91,8 @@ namespace itexam_v2.Services.Lessons
             IEnumerable<int> subjects, int lessonId)
         {
             var allowed = ForTeacher(lessons, teacher, subjects)
-                .Where(l => l.Id == lessonId && l.ContentType == LessonContentType.InteractiveHtml);
+                .Where(l => l.Id == lessonId &&
+                    (l.ContentType == LessonContentType.InteractiveHtml || l.ContentType == LessonContentType.Video));
             return packages.Where(p => allowed.Any(l => l.Id == p.LessonId));
         }
     }
@@ -279,11 +282,14 @@ namespace itexam_v2.Services.Lessons
             }
 
             int? interactiveVersion = null;
-            if (currentUser.IsStudent && lesson.ContentType == LessonContentType.InteractiveHtml)
+            if (lesson.ContentType == LessonContentType.Video ||
+                (currentUser.IsStudent && lesson.ContentType == LessonContentType.InteractiveHtml))
             {
-                interactiveVersion = await StudentPackages(lessonId, currentUser).Select(p => (int?)p.Version).FirstOrDefaultAsync();
+                var packages = currentUser.IsStudent ? StudentPackages(lessonId, currentUser) : TeacherPackages(lessonId, currentUser)
+                    .OrderByDescending(p => p.Version).Take(1);
+                interactiveVersion = await packages.Select(p => (int?)p.Version).FirstOrDefaultAsync();
                 if (!interactiveVersion.HasValue)
-                    return model_Result<LessonDetailViewModel>.Fail("Bài học chưa có nội dung HTML tương tác.");
+                    return model_Result<LessonDetailViewModel>.Fail("Bài học chưa có nội dung tương tác.");
             }
 
             LearningStatus currentStatus = LearningStatus.NotStarted;
@@ -635,6 +641,22 @@ namespace itexam_v2.Services.Lessons
                     }
                     contentHtml = "<p></p>";
                     break;
+                case LessonContentType.Video:
+                    if (!VideoLessonContent.TryCreatePackage(model.YouTubeUrl, model.VideoQuestionsJson, out var video, out var videoError))
+                        return model_Result<int>.Fail(videoError);
+                    var previousVideo = entity == null ? null : await LatestPackage(entity.Id)
+                        .Select(p => new { p.Version, p.Sha256 }).FirstOrDefaultAsync();
+                    if (entity != null && (previousVideo == null || previousVideo.Version != model.InteractiveVersion))
+                        return model_Result<int>.Fail("Hãy nạp lại phiên bản hiện tại trước khi sửa video.");
+                    if (previousVideo == null || !string.Equals(previousVideo.Sha256, video.Sha256, StringComparison.Ordinal))
+                    {
+                        video.Version = (previousVideo?.Version ?? 0) + 1;
+                        video.UploadedByUserId = currentUser.UserId;
+                        video.UploadedAtUtc = DateTime.UtcNow;
+                        nextPackage = video;
+                    }
+                    contentHtml = "<p></p>";
+                    break;
                 default:
                     return model_Result<int>.Fail("Loại bài học không hợp lệ.");
             }
@@ -749,26 +771,30 @@ namespace itexam_v2.Services.Lessons
         public Task<InteractiveLessonViewerViewModel> GetInteractivePreviewAsync(int lessonId, UserSessionModel teacher)
         {
             return TeacherPackages(lessonId, teacher).OrderByDescending(p => p.Version)
-                .Select(p => new InteractiveLessonViewerViewModel { LessonId = p.LessonId, Title = p.Lesson.Title, Version = p.Version })
+                .Select(p => new InteractiveLessonViewerViewModel
+                {
+                    LessonId = p.LessonId, Title = p.Lesson.Title, Version = p.Version, ContentType = p.Lesson.ContentType
+                })
                 .FirstOrDefaultAsync();
         }
 
         public Task<string> GetInteractiveFrameAsync(int lessonId, int version, UserSessionModel viewer)
         {
             var packages = viewer.IsStudent ? StudentPackages(lessonId, viewer) : TeacherPackages(lessonId, viewer);
-            return packages.Where(p => p.Version == version).Select(p => p.Html).FirstOrDefaultAsync();
+            return packages.Where(p => p.Version == version && p.Lesson.ContentType == LessonContentType.InteractiveHtml)
+                .Select(p => p.Html).FirstOrDefaultAsync();
         }
 
         public async Task<LessonInteractivePackage> GetInteractiveEditorPackageAsync(int lessonId, UserSessionModel teacher)
         {
             var latest = await TeacherPackages(lessonId, teacher).OrderByDescending(p => p.Version)
-                .Select(p => new { p.Id, p.Version }).FirstOrDefaultAsync();
+                .Select(p => new { p.Id, p.Version, p.YouTubeVideoId }).FirstOrDefaultAsync();
             if (latest == null)
                 return null;
 
             var checkpoints = await _db.LessonInteractiveCheckpoints.AsNoTracking()
                 .Where(c => c.PackageId == latest.Id).OrderBy(c => c.OrderIndex).ToListAsync();
-            return new LessonInteractivePackage { Version = latest.Version, Checkpoints = checkpoints };
+            return new LessonInteractivePackage { Version = latest.Version, YouTubeVideoId = latest.YouTubeVideoId, Checkpoints = checkpoints };
         }
 
         private IQueryable<LessonInteractivePackage> LatestPackage(int lessonId)
@@ -822,9 +848,13 @@ namespace itexam_v2.Services.Lessons
             if (lesson == null)
                 return model_Result<bool>.Fail("Không tìm thấy bài giảng.");
 
-            if (publishing && lesson.ContentType != LessonContentType.RichText &&
-                !InteractiveLessonContent.CanPublish(lesson.ContentType, await LatestPackage(lesson.Id).AnyAsync(p => p.Checkpoints.Any())))
-                return model_Result<bool>.Fail(InteractiveLessonContent.PublishError);
+            if (publishing && lesson.ContentType != LessonContentType.RichText)
+            {
+                var packages = LatestPackage(lesson.Id).Where(p => p.Checkpoints.Any());
+                bool isVideo = lesson.ContentType == LessonContentType.Video;
+                if (!await packages.AnyAsync(p => !isVideo || p.YouTubeVideoId != null))
+                    return model_Result<bool>.Fail(isVideo ? VideoLessonContent.PublishError : InteractiveLessonContent.PublishError);
+            }
 
             update(lesson);
             await _db.SaveChangesAsync();

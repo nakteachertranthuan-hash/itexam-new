@@ -58,6 +58,7 @@ namespace itexam_v2.Models.Lessons
         public LessonContentType ContentType { get; set; }
         public int? InteractiveVersion { get; set; }
         public InteractiveLessonViewerViewModel InteractiveViewer { get; set; }
+        public VideoLessonViewerViewModel VideoViewer { get; set; }
         public LearningStatus Status { get; set; }
         public DateTime? CompletedAt { get; set; }
 
@@ -101,6 +102,9 @@ namespace itexam_v2.Models.Lessons
 
         [AllowHtml]
         public string InteractiveCheckpointsJson { get; set; }
+        public string YouTubeUrl { get; set; }
+        [AllowHtml]
+        public string VideoQuestionsJson { get; set; }
 
         [Required(ErrorMessage = "Vui lòng chọn Khối lớp cho bài học.")]
         public GradeLevel Grade { get; set; }
@@ -145,6 +149,7 @@ namespace itexam_v2.Models.Lessons
         public string Title { get; set; }
         public int Version { get; set; }
         public string FrameToken { get; set; }
+        public LessonContentType ContentType { get; set; }
         public IReadOnlyList<InteractiveCheckpointState> Checkpoints { get; set; }
     }
 
@@ -153,6 +158,27 @@ namespace itexam_v2.Models.Lessons
         public string Key { get; set; }
         public string Prompt { get; set; }
         public bool Verified { get; set; }
+    }
+
+    public class VideoLessonViewerViewModel
+    {
+        public int LessonId { get; set; }
+        public int Version { get; set; }
+        public string YouTubeVideoId { get; set; }
+        public bool IsStudent { get; set; }
+        public IReadOnlyList<VideoQuestionViewModel> Questions { get; set; }
+    }
+
+    public class VideoQuestionViewModel : InteractiveCheckpointState
+    {
+        public int TimeSeconds { get; set; }
+        public string[] Options { get; set; }
+    }
+
+    public class VideoEndedRequest
+    {
+        public int? LessonId { get; set; }
+        public int Version { get; set; }
     }
 
     public class CheckpointStudentProgress
