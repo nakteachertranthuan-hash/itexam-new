@@ -4,6 +4,12 @@ using itexam_v2.Common.Enums;
 
 namespace itexam_v2.Models.Entities
 {
+    public enum LessonContentType
+    {
+        RichText = 0,
+        InteractiveHtml = 1
+    }
+
     /// <summary>
     /// Thực thể Bài học lý thuyết (nội dung HTML do giáo viên thiết kế theo Khối).
     /// </summary>
@@ -14,6 +20,7 @@ namespace itexam_v2.Models.Entities
         public string Title { get; set; }
         public string Summary { get; set; }
         public string ContentHtml { get; set; }
+        public LessonContentType ContentType { get; set; }
         public int OrderIndex { get; set; }
         public bool IsPublished { get; set; } = true;
         public bool IsLocked { get; set; }
@@ -56,6 +63,31 @@ namespace itexam_v2.Models.Entities
 
         public virtual ICollection<StudentLessonQuizAttempt> QuizAttempts { get; set; } = new HashSet<StudentLessonQuizAttempt>();
         public virtual ICollection<StudentLessonNote> StudentNotes { get; set; } = new HashSet<StudentLessonNote>();
+    }
+
+    public class LessonInteractivePackage
+    {
+        public int Id { get; set; }
+        public int LessonId { get; set; }
+        public int Version { get; set; }
+        public string Html { get; set; }
+        public string Sha256 { get; set; }
+        public int SizeBytes { get; set; }
+        public int UploadedByUserId { get; set; }
+        public DateTime UploadedAtUtc { get; set; }
+        public virtual Lesson Lesson { get; set; }
+        public virtual ICollection<LessonInteractiveCheckpoint> Checkpoints { get; set; } = new List<LessonInteractiveCheckpoint>();
+    }
+
+    public class LessonInteractiveCheckpoint
+    {
+        public int Id { get; set; }
+        public int PackageId { get; set; }
+        public string Key { get; set; }
+        public string Prompt { get; set; }
+        public string AnswerJson { get; set; }
+        public int OrderIndex { get; set; }
+        public virtual LessonInteractivePackage Package { get; set; }
     }
 
     /// <summary>

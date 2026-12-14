@@ -75,6 +75,7 @@
     <Compile Include="QuestionWordImportTests.cs" />
     <Compile Include="SchoolYearRolloverTests.cs" />
     <Compile Include="LessonLearningPathTests.cs" />
+    <Compile Include="InteractiveLessonTests.cs" />
     <Compile Include="SchoolAdminScopeTests.cs" />
     <Compile Include="StudentProfileAvatarTests.cs" />
     <Compile Include="PasswordResetTests.cs" />

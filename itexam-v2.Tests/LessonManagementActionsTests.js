@@ -100,6 +100,7 @@ async function run() {
         $,
         window: { tinymce },
         tinymce,
+        interactiveEditor: { setLesson() {} },
         quizItems: [{ Content: 'Draft question' }],
         renderQuizBuilder: () => { fields['lesson-quiz-builder'] = ''; },
         filterPracticeTopicsByGrade() {},
@@ -147,5 +148,62 @@ async function run() {
     assert.match(message, /chưa lưu/);
 }
 
-run().then(() => console.log('PASS lesson management: row actions preserve other drafts; deleting the edited lesson updates the count and clears the editor'))
+function runInteractiveEditor() {
+    const editorScript = fs.readFileSync(path.join(__dirname, '../Scripts/lesson-interactive-editor.js'), 'utf8');
+    const fields = {};
+    let checkpoints;
+    let request;
+    const $ = selector => fields[selector] ||= {
+        value: '',
+        0: { files: [] },
+        on() {},
+        prop(key, value) { this[key] = value; return this; },
+        text(value) { this.value = value; return this; },
+        val(value) {
+            if (value === undefined) return this.value;
+            if (selector === '#lesson-interactive-file' && value === '') this[0].files = [];
+            this.value = value;
+            return this;
+        }
+    };
+    $.post = (_, data) => {
+        request = data;
+        return { done(callback) { checkpoints = callback; return this; }, fail() { return this; } };
+    };
+    class CaptureForm {
+        constructor() { this.fields = new Map(); }
+        append(key, value, name) { this.fields.set(key, { value, name }); }
+    }
+    const createEditor = vm.runInNewContext(editorScript + '\ncreateLessonInteractiveEditor', { Blob, FormData: CaptureForm });
+    const editor = createEditor($, '/checkpoints', () => 'token', 3 * 1024 * 1024);
+    editor.setLesson(0, true);
+    assert.deepEqual({ ...request }, { lessonId: 0, __RequestVerificationToken: 'token' });
+    checkpoints({ Version: 2, Checkpoints: [{ Key: 'q1', Prompt: '<b>Câu hỏi</b>', AnswerJson: '42' }] });
+    const manifest = fields['#lesson-interactive-checkpoints'];
+    assert.deepEqual(JSON.parse(manifest.val()), [{ id: 'q1', prompt: '<b>Câu hỏi</b>', answer: 42 }]);
+    assert.equal(editor.buildSubmission({}).data.fields.has('InteractiveCheckpointsJson'), false);
+    manifest.val('[{"id":"q1","prompt":"Câu hỏi","answer":43}]');
+    assert.equal(editor.buildSubmission({}).data.fields.get('InteractiveVersion').value, 2);
+
+    const paste = fields['#lesson-interactive-paste'];
+    paste.val('ế'.repeat(1024 * 1024 + 1));
+    assert.throws(() => editor.buildSubmission({}), /3 MB/);
+    paste.val('<html>Chào</html>');
+    const upload = editor.buildSubmission({ __RequestVerificationToken: 'token' });
+    assert.equal(upload.contentType, false);
+    assert.equal(upload.data.fields.get('interactiveFile').name, 'bai-hoc.html');
+    assert.equal(upload.data.fields.get('interactiveFile').value.size, Buffer.byteLength(paste.val(), 'utf8'));
+    assert.equal(upload.data.fields.has('InteractiveCheckpointsJson'), false);
+
+    editor.setLesson(1, true);
+    editor.setLesson(null, false);
+    checkpoints({ Version: 3, Checkpoints: [] });
+    assert.equal(manifest.val(), '', 'a late response must not overwrite a newer draft');
+}
+
+run().then(() => {
+    console.log('PASS lesson management: row actions preserve other drafts; deleting the edited lesson updates the count and clears the editor');
+    runInteractiveEditor();
+    console.log('PASS interactive editor: UTF-8 limit, checkpoint version, upload/paste payload, and stale response');
+})
     .catch(error => { console.error(error); process.exitCode = 1; });

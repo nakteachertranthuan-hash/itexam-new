@@ -1,5 +1,6 @@
 ﻿@model List<itexam_v2.Models.Entities.Lesson>
 @using itexam_v2.Models.Lessons
+@using itexam_v2.Models.Entities
 @using itexam_v2.Services.Lessons
 @{
     ViewBag.Title = "Biên soạn Bài giảng & Lộ trình học - ITExam";
@@ -73,9 +74,37 @@
                             <div id="lesson-summary" class="form-control tinymce-editor" contenteditable="true"></div>
                         </div>
 
-                        <div class="mb-4">
+                        <div class="mb-3">
+                            <label for="lesson-content-type" class="form-label small fw-bold">Loại bài học</label>
+                            <select id="lesson-content-type" class="form-select">
+                                <option value="RichText">Bài học văn bản (TinyMCE)</option>
+                                <option value="InteractiveHtml">Bài học HTML tương tác</option>
+                            </select>
+                        </div>
+
+                        <div id="lesson-rich-text-fields" class="mb-4">
                             <label class="form-label small fw-bold">Nội dung Lý thuyết (HTML)</label>
                             <div id="lesson-content-html" class="form-control tinymce-editor" style="min-height: 200px;" contenteditable="true"></div>
+                        </div>
+
+                        <div id="lesson-interactive-fields" class="mb-4" hidden>
+                            <div class="alert alert-info small">Hiện chỉ giáo viên có thể xem trước dạng bài này, kể cả khi đã xuất bản.</div>
+                            <label for="lesson-interactive-file" class="form-label small fw-bold">Tệp HTML (UTF-8, tối đa 3 MB)</label>
+                            <input type="file" id="lesson-interactive-file" class="form-control mb-2" accept=".html" />
+                            <label for="lesson-interactive-paste" class="form-label small fw-bold">Hoặc dán mã HTML</label>
+                            <textarea id="lesson-interactive-paste" class="form-control font-monospace" rows="5" spellcheck="false"></textarea>
+                            <div class="form-text mb-3">
+                                Chèn CSS, JavaScript và tài nguyên trực tiếp vào tệp; không dùng URL bên ngoài.
+                                Khai báo ít nhất một checkpoint, ví dụ:
+                                <code>&lt;script type="application/json" id="itexam-checkpoints"&gt;[{"id":"q1","prompt":"2 + 2 bằng bao nhiêu?","answer":4}]&lt;/script&gt;</code>.
+                                Sau khi lưu, mở lại bài để xem hoặc sửa checkpoint và chọn “Xem trước” để chạy HTML.
+                            </div>
+                            <div id="lesson-interactive-current" hidden>
+                                <label for="lesson-interactive-checkpoints" class="form-label small fw-bold">Checkpoint của bản đã lưu</label>
+                                <textarea id="lesson-interactive-checkpoints" class="form-control font-monospace" rows="6" spellcheck="false"></textarea>
+                                <div class="form-text">Chỉ giáo viên được phép chỉnh sửa bài mới xem được đáp án. Khi tải HTML mới, hệ thống dùng checkpoint trong tệp mới.</div>
+                            </div>
+                            <p id="lesson-interactive-status" class="form-text" role="status"></p>
                         </div>
 
                         <!-- Chặng 2: Thực hành (tùy chọn) -->
@@ -147,12 +176,17 @@
                         @foreach (var item in lessons)
                         {
                             bool canEdit = editableLessonIds.Contains(item.Id);
+                            bool isInteractive = item.ContentType == LessonContentType.InteractiveHtml;
                             var quizList = LessonLearningPath.ParseQuizJson(item.QuizQuestionsJson);
                             <div class="p-3 border rounded mb-2 bg-white d-flex flex-column flex-sm-row justify-content-between gap-3 js-managed-lesson">
                                 <div class="flex-grow-1 text-break">
                                     <div class="d-flex flex-wrap gap-1 mb-1">
                                         <span class="badge bg-primary">Khối @((int)item.Grade)</span>
                                         <span class="badge bg-light text-dark border">Bài số @item.OrderIndex</span>
+                                        @if (isInteractive)
+                                        {
+                                            <span class="badge bg-info text-dark">HTML tương tác</span>
+                                        }
                                         @if (!item.IsPublished)
                                         {
                                             <span class="badge bg-secondary js-lesson-status">Đã ẩn</span>
@@ -187,7 +221,8 @@
                                             item.OrderIndex,
                                             item.Title,
                                             item.Summary,
-                                            item.ContentHtml,
+                                            ContentHtml = isInteractive ? null : item.ContentHtml,
+                                            ContentType = (int)item.ContentType,
                                             item.PracticeTopicId,
                                             item.QuizPassScore,
                                             QuizQuestions = quizList
@@ -224,7 +259,7 @@
                                                 </li>
                                             }
                                             <li>
-                                                <a href="@Url.Action("Study", "Lesson", new { id = item.Id })"
+                                                <a href="@Url.Action(isInteractive ? "PreviewInteractive" : "Study", "Lesson", new { id = item.Id })"
                                                    target="_blank" rel="noopener" class="dropdown-item">Xem trước</a>
                                             </li>
                                         </ul>
@@ -241,6 +276,7 @@
 
 @section scripts {
     <script src="~/Scripts/tinymce/tinymce.min.js"></script>
+    <script src="~/Scripts/lesson-interactive-editor.js?v=1"></script>
     <script>
         $(document).ready(function () {
             EditorHelper.init(".tinymce-editor");
@@ -443,10 +479,14 @@
             return ($el.val() || $el.text() || '').trim();
         }
 
+        const interactiveEditor = createLessonInteractiveEditor($, '@Url.Action("GetInteractiveCheckpoints", "Lesson")',
+            getAntiForgeryToken, @ViewBag.InteractiveMaxBytes);
+
         window.loadLessonToEdit = function (id) {
             try {
                 const raw = JSON.parse($('#raw-lesson-' + id).text());
                 $('#lesson-id').val(raw.Id);
+                interactiveEditor.setLesson(raw.Id, raw.ContentType === @((int)LessonContentType.InteractiveHtml));
                 $('#lesson-subject').val(raw.SubjectId).prop('disabled', true);
                 $('#lesson-grade').val(raw.Grade);
                 const $practice = $('#lesson-practice-topic');
@@ -484,6 +524,7 @@
 
         $('#btn-reset-lesson').on('click', function () {
             $('#lesson-id').val('');
+            interactiveEditor.setLesson(null, false);
             $('#lesson-availability-field').show();
             $('#lesson-availability').val('open');
             $('#lesson-subject').prop('selectedIndex', 0).prop('disabled', false);
@@ -506,31 +547,45 @@
 
         $('#btn-save-lesson').on('click', function () {
             syncQuizItemsFromDom();
+            const contentType = $('#lesson-content-type').val();
+            const isInteractive = contentType === 'InteractiveHtml';
             let contentHtml = '';
-            if (window.tinymce && tinymce.get('lesson-content-html')) {
+            if (!isInteractive && window.tinymce && tinymce.get('lesson-content-html')) {
                 contentHtml = tinymce.get('lesson-content-html').getContent();
-            } else {
+            } else if (!isInteractive) {
                 contentHtml = $('#lesson-content-html').html() || $('#lesson-content-html').val() || '';
             }
 
-            $.ajax({
+            const fields = {
+                __RequestVerificationToken: getAntiForgeryToken(),
+                Id: $('#lesson-id').val() || null,
+                Grade: $('#lesson-grade').val(),
+                SubjectId: $('#lesson-subject').val(),
+                OrderIndex: $('#lesson-order').val(),
+                Title: readEditorPlainText('lesson-title'),
+                Summary: readEditorPlainText('lesson-summary'),
+                ContentType: contentType,
+                ContentHtml: contentHtml,
+                IsPublished: $('#lesson-id').val() ? '' : $('#lesson-availability').val() !== 'hidden',
+                IsLocked: $('#lesson-availability').val() === 'locked',
+                PracticeTopicId: $('#lesson-practice-topic').val() || null,
+                QuizPassScore: $('#lesson-quiz-pass-score').val() || 6.5,
+                QuizQuestionsJson: quizItems.length > 0 ? JSON.stringify(quizItems) : ''
+            };
+            let submission = { data: fields };
+            if (isInteractive) {
+                try {
+                    submission = interactiveEditor.buildSubmission(fields);
+                } catch (error) {
+                    showLessonActionError(error.message);
+                    return;
+                }
+            }
+
+            const $save = $(this).prop('disabled', true);
+            $.ajax($.extend({
                 url: '@Url.Action("SaveLesson", "Lesson")',
                 type: 'POST',
-                data: {
-                    __RequestVerificationToken: getAntiForgeryToken(),
-                    Id: $('#lesson-id').val() || null,
-                    Grade: $('#lesson-grade').val(),
-                    SubjectId: $('#lesson-subject').val(),
-                    OrderIndex: $('#lesson-order').val(),
-                    Title: readEditorPlainText('lesson-title'),
-                    Summary: readEditorPlainText('lesson-summary'),
-                    ContentHtml: contentHtml,
-                    IsPublished: $('#lesson-id').val() ? '' : $('#lesson-availability').val() !== 'hidden',
-                    IsLocked: $('#lesson-availability').val() === 'locked',
-                    PracticeTopicId: $('#lesson-practice-topic').val() || null,
-                    QuizPassScore: $('#lesson-quiz-pass-score').val() || 6.5,
-                    QuizQuestionsJson: quizItems.length > 0 ? JSON.stringify(quizItems) : ''
-                },
                 success: function (res) {
                     if (res && res.IsSuccess) {
                         Swal.fire({
@@ -547,8 +602,10 @@
                             confirmButtonText: 'Đóng'
                         });
                     }
-                }
-            });
+                },
+                error: function () { showLessonActionError('Không thể lưu bài giảng. Vui lòng thử lại.'); },
+                complete: function () { $save.prop('disabled', false); }
+            }, submission));
         });
 
         function postLessonAction(url, $control, data, onSuccess) {
