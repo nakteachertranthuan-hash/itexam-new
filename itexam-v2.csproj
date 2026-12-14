@@ -416,6 +416,10 @@
     <Compile Include="Migrations\202612101500000_AddClassMaxStudents.Designer.cs">
       <DependentUpon>202612101500000_AddClassMaxStudents.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202612140443520_AddInteractiveHtmlLessons.cs" />
+    <Compile Include="Migrations\202612140443520_AddInteractiveHtmlLessons.Designer.cs">
+      <DependentUpon>202612140443520_AddInteractiveHtmlLessons.cs</DependentUpon>
+    </Compile>
     <Compile Include="Models\Admin\AdminManageViewModels.cs" />
     <Compile Include="Models\Admin\SchoolYearRolloverViewModels.cs" />
     <Compile Include="Models\Auth\AuthModels.cs" />
@@ -474,6 +478,7 @@
     <Compile Include="Services\Exams\TeacherExamManageService.cs" />
     <Compile Include="Services\Exams\WrongQuestionPracticeService.cs" />
     <Compile Include="Services\Lessons\LessonLearningPath.cs" />
+    <Compile Include="Services\Lessons\InteractiveLessonContent.cs" />
     <Compile Include="Services\Lessons\LessonService.cs" />
     <Compile Include="Services\Lessons\StudentLessonNoteService.cs" />
     <Compile Include="Services\Practices\PracticeGradingGrantService.cs" />
@@ -524,6 +529,7 @@
     <Content Include="Scripts\customFetch.js" />
     <Content Include="Scripts\activation-codes.js" />
     <Content Include="Scripts\main_js.js" />
+    <Content Include="Scripts\lesson-interactive-editor.js" />
     <Content Include="Scripts\workspace-navigation.js" />
     <Content Include="Scripts\requiredJS\tom-select.complete.min.js" />
     <Content Include="Scripts\requiredJS\tom-select-LICENSE.txt" />
@@ -731,6 +737,7 @@
     <Content Include="Views\TeacherExam\_ImportQuestionsModal.cshtml" />
     <Content Include="Views\Lesson\Index.cshtml" />
     <Content Include="Views\Lesson\Manage.cshtml" />
+    <Content Include="Views\Lesson\PreviewInteractive.cshtml" />
     <Content Include="Views\Lesson\Study.cshtml" />
     <Content Include="Views\StudentPortal\Index.cshtml" />
     <Content Include="Views\StudentPortal\ExamHistory.cshtml" />
@@ -882,6 +889,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612101500000_AddClassMaxStudents.resx">
       <DependentUpon>202612101500000_AddClassMaxStudents.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612140443520_AddInteractiveHtmlLessons.resx">
+      <DependentUpon>202612140443520_AddInteractiveHtmlLessons.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

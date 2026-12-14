@@ -3,6 +3,7 @@ using itexam_v2.Common.Models;
 using itexam_v2.Data;
 using itexam_v2.Filters;
 using itexam_v2.Helpers.Session;
+using itexam_v2.Models.Entities;
 using itexam_v2.Models.Lessons;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Lessons;
@@ -11,7 +12,9 @@ using System.ComponentModel;
 using System.Data.Entity;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
+using System.Web;
 using System.Web.Mvc;
 
 namespace itexam_v2.Controllers
@@ -70,6 +73,9 @@ namespace itexam_v2.Controllers
                 return RedirectToAction(currentUser?.IsTeacher == true ? "Manage" : "Index");
             }
 
+            if (result.Data.ContentType == LessonContentType.InteractiveHtml)
+                return RedirectToAction(nameof(PreviewInteractive), new { id });
+
             return View(result.Data);
         }
         /// <summary>
@@ -106,6 +112,7 @@ namespace itexam_v2.Controllers
                 .ToListAsync();
 
             ViewBag.PracticeTopics = practiceTopics;
+            ViewBag.InteractiveMaxBytes = InteractiveLessonContent.MaxBytes;
             ViewBag.EditableLessonIds = new HashSet<int>(
                 allLessons.Select(l => l.Id));
             return View(allLessons);
@@ -140,15 +147,69 @@ namespace itexam_v2.Controllers
         [HttpPost]
         [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> SaveLesson([ModelBinder(typeof(LessonUpsertModelBinder))] LessonUpsertViewModel model)
+        public async Task<JsonResult> SaveLesson([ModelBinder(typeof(LessonUpsertModelBinder))] LessonUpsertViewModel model,
+            HttpPostedFileBase interactiveFile = null)
         {
-            if (!ModelState.IsValid)
+            if (model == null || !ModelState.IsValid)
             {
                 return Json(model_Result<int>.Fail("Dữ liệu bài học chưa hợp lệ. Vui lòng kiểm tra lại các trường bắt buộc."));
             }
 
-            var result = await _lessonService.SaveLessonByTeacherAsync(model);
+            LessonInteractivePackage upload = null;
+            if (interactiveFile != null)
+            {
+                if (model.ContentType != LessonContentType.InteractiveHtml)
+                    return Json(model_Result<int>.Fail("Chỉ bài học HTML tương tác mới nhận tệp HTML."));
+
+                if (!InteractiveLessonContent.TryReadUpload(interactiveFile.InputStream, interactiveFile.FileName,
+                    interactiveFile.ContentLength, out upload, out string error))
+                    return Json(model_Result<int>.Fail(error));
+            }
+
+            var result = await _lessonService.SaveLessonByTeacherAsync(model, upload);
             return Json(result);
+        }
+
+        [HttpPost]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> GetInteractiveCheckpoints(int lessonId)
+        {
+            Response.Cache.SetNoStore();
+            var package = await _lessonService.GetInteractiveEditorPackageAsync(lessonId, _sessionHelper.GetCurrentSession());
+            return Json(package == null ? null : new
+            {
+                package.Version,
+                Checkpoints = package.Checkpoints.Select(c => new { c.Key, c.Prompt, c.AnswerJson })
+            });
+        }
+
+        [HttpGet]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public async Task<ActionResult> PreviewInteractive(int id)
+        {
+            var preview = await _lessonService.GetInteractivePreviewAsync(id, _sessionHelper.GetCurrentSession());
+            if (preview == null)
+            {
+                TempData["ErrorMessage"] = "Không tìm thấy bản HTML để xem trước. Hãy tải tệp lên và lưu bài học trước.";
+                return RedirectToAction(nameof(Manage));
+            }
+            return View(preview);
+        }
+
+        [HttpGet]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public async Task<ActionResult> InteractiveFrame(int id, int version)
+        {
+            var html = await _lessonService.GetInteractiveFrameAsync(id, version, _sessionHelper.GetCurrentSession());
+            if (html == null)
+                return HttpNotFound();
+
+            Response.AppendHeader("Content-Security-Policy", InteractiveLessonContent.FramePolicy);
+            Response.AppendHeader("X-Content-Type-Options", "nosniff");
+            Response.AppendHeader("Referrer-Policy", "no-referrer");
+            Response.Cache.SetNoStore();
+            return Content(html, "text/html", Encoding.UTF8);
         }
 
         [HttpPost]

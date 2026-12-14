@@ -40,6 +40,33 @@ namespace itexam_v2.Data.Configurations
         }
     }
 
+    public class LessonInteractivePackageConfiguration : EntityTypeConfiguration<LessonInteractivePackage>
+    {
+        public LessonInteractivePackageConfiguration()
+        {
+            ToTable("LessonInteractivePackages");
+            HasKey(x => x.Id);
+            Property(x => x.Html).IsRequired().IsMaxLength();
+            Property(x => x.Sha256).IsRequired().IsUnicode(false).IsFixedLength().HasMaxLength(64);
+            HasIndex(x => new { x.LessonId, x.Version }).IsUnique();
+            HasRequired(x => x.Lesson).WithMany().HasForeignKey(x => x.LessonId).WillCascadeOnDelete(true);
+        }
+    }
+
+    public class LessonInteractiveCheckpointConfiguration : EntityTypeConfiguration<LessonInteractiveCheckpoint>
+    {
+        public LessonInteractiveCheckpointConfiguration()
+        {
+            ToTable("LessonInteractiveCheckpoints");
+            HasKey(x => x.Id);
+            Property(x => x.Key).IsRequired().IsUnicode(false).HasMaxLength(64);
+            Property(x => x.Prompt).IsRequired().HasMaxLength(500);
+            Property(x => x.AnswerJson).IsRequired().HasMaxLength(2000);
+            HasIndex(x => new { x.PackageId, x.Key }).IsUnique();
+            HasRequired(x => x.Package).WithMany(x => x.Checkpoints).HasForeignKey(x => x.PackageId).WillCascadeOnDelete(true);
+        }
+    }
+
     public class StudentLessonQuizAttemptConfiguration : EntityTypeConfiguration<StudentLessonQuizAttempt>
     {
         public StudentLessonQuizAttemptConfiguration()

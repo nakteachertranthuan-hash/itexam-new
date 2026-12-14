@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Web.Mvc;
 using itexam_v2.Common.Enums;
+using itexam_v2.Models.Entities;
 using itexam_v2.Services.Lessons;
 
 namespace itexam_v2.Models.Lessons
@@ -54,6 +55,7 @@ namespace itexam_v2.Models.Lessons
         public string Title { get; set; }
         public string Summary { get; set; }
         public string ContentHtml { get; set; }
+        public LessonContentType ContentType { get; set; }
         public LearningStatus Status { get; set; }
         public DateTime? CompletedAt { get; set; }
 
@@ -92,6 +94,11 @@ namespace itexam_v2.Models.Lessons
     {
         public int? Id { get; set; }
         public int? SubjectId { get; set; }
+        public LessonContentType ContentType { get; set; }
+        public int? InteractiveVersion { get; set; }
+
+        [AllowHtml]
+        public string InteractiveCheckpointsJson { get; set; }
 
         [Required(ErrorMessage = "Vui lòng chọn Khối lớp cho bài học.")]
         public GradeLevel Grade { get; set; }
@@ -107,7 +114,6 @@ namespace itexam_v2.Models.Lessons
         /// Cho phép nhận mã HTML từ trình soạn thảo (CKEditor / TinyMCE) của Giáo viên.
         /// </summary>
         [AllowHtml]
-        [Required(ErrorMessage = "Nội dung bài học không được để trống.")]
         public string ContentHtml { get; set; }
 
         [Range(1, 500, ErrorMessage = "Thứ tự bài học phải từ 1 đến 500.")]
@@ -129,6 +135,13 @@ namespace itexam_v2.Models.Lessons
 
         [Range(typeof(decimal), "1", "10", ErrorMessage = "Ngưỡng điểm đạt phải từ 1 đến 10.")]
         public decimal QuizPassScore { get; set; } = 6.5m;
+    }
+
+    public class InteractiveLessonPreviewViewModel
+    {
+        public int LessonId { get; set; }
+        public string Title { get; set; }
+        public int Version { get; set; }
     }
 
     public class LessonPracticeOptionViewModel
