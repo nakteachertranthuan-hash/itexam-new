@@ -19,6 +19,15 @@
             <h1 class="work-page-title">Biên soạn bài giảng</h1>
             <p class="text-muted mb-0">Chuẩn bị nội dung, kết nối bài thực hành và xây dựng lộ trình học tập cho từng khối lớp.</p>
         </div>
+        <details class="card p-3 mb-4">
+            <summary class="fw-semibold">Tạo bài học HTML tương tác bằng AI</summary>
+            <p class="mt-2 mb-2"><a href="@Url.Content("~/Content/interactive-lesson-sample.html")" download>Tải bài mẫu HTML</a>. Sao chép lời nhắc dưới đây vào công cụ AI:</p>
+            <textarea class="form-control" aria-label="Lời nhắc mẫu cho AI" rows="8" readonly>
+Tạo một bài học HTML tương tác cho học sinh [khối lớp] về [chủ đề]. Chỉ trả về một tệp HTML UTF-8 không quá 3 MB. Đặt CSS và JavaScript trực tiếp trong tệp, không tải tài nguyên bên ngoài.
+Thêm đúng một thẻ &lt;script type="application/json" id="itexam-checkpoints"&gt; chứa mảng JSON các checkpoint, ví dụ [{"id":"q1","prompt":"2 + 3 bằng bao nhiêu?","answer":5}]. Mỗi id là duy nhất. Đáp án có thể là văn bản, số, đúng/sai hoặc mảng phẳng. Mảng mặc định so khớp theo thứ tự; đặt "ignoreOrder":true nếu thứ tự không quan trọng. Không lặp lại đáp án trong JavaScript hay nội dung bài.
+Khi học sinh trả lời, gọi ITExamLesson.checkpoint("q1", cauTraLoi). Có thể đặt ITExamLesson.onCheckpointResult = function (result) { ... } để đọc result.id, result.verified, result.completed hoặc result.error. ITExam tự đánh dấu hoàn thành khi xác minh đủ checkpoint. ITExamLesson.finish() chỉ báo kết thúc, không xác nhận hoàn thành.
+            </textarea>
+        </details>
         @if (TempData["ErrorMessage"] != null)
         {
             <div class="alert alert-warning" role="alert">@TempData["ErrorMessage"]</div>
@@ -100,9 +109,11 @@
                                 Sau khi lưu, mở lại bài để xem hoặc sửa checkpoint và chọn “Xem trước” để chạy HTML.
                             </div>
                             <div id="lesson-interactive-current" hidden>
-                                <label for="lesson-interactive-checkpoints" class="form-label small fw-bold">Checkpoint của bản đã lưu</label>
+                                <label for="lesson-interactive-keys" class="form-label small fw-bold">Mã checkpoint theo thứ tự (chỉ đọc)</label>
+                                <textarea id="lesson-interactive-keys" class="form-control font-monospace mb-2" rows="3" readonly></textarea>
+                                <label for="lesson-interactive-checkpoints" class="form-label small fw-bold">Câu hỏi và đáp án theo mã</label>
                                 <textarea id="lesson-interactive-checkpoints" class="form-control font-monospace" rows="6" spellcheck="false"></textarea>
-                                <div class="form-text">Chỉ giáo viên được phép chỉnh sửa bài mới xem được đáp án. Khi tải HTML mới, hệ thống dùng checkpoint trong tệp mới.</div>
+                                <div class="form-text">Sửa câu hỏi và đáp án, giữ nguyên mã (id). Muốn thêm, xóa hoặc đổi mã checkpoint, hãy tải lại tệp HTML.</div>
                             </div>
                             <p id="lesson-interactive-status" class="form-text" role="status"></p>
                         </div>
@@ -262,6 +273,10 @@
                                                 <a href="@Url.Action(isInteractive ? "PreviewInteractive" : "Study", "Lesson", new { id = item.Id })"
                                                    target="_blank" rel="noopener" class="dropdown-item">Xem trước</a>
                                             </li>
+                                            @if (isInteractive)
+                                            {
+                                                <li><a class="dropdown-item" href="@Url.Action("CheckpointProgress", "Lesson", new { id = item.Id })">Tiến độ checkpoint</a></li>
+                                            }
                                         </ul>
                                     </div>
                                 </div>
@@ -276,7 +291,7 @@
 
 @section scripts {
     <script src="~/Scripts/tinymce/tinymce.min.js"></script>
-    <script src="~/Scripts/lesson-interactive-editor.js?v=1"></script>
+    <script src="~/Scripts/lesson-interactive-editor.js?v=3.1"></script>
     <script>
         $(document).ready(function () {
             EditorHelper.init(".tinymce-editor");

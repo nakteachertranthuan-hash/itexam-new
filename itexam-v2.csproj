@@ -417,6 +417,10 @@
       <DependentUpon>202612101500000_AddClassMaxStudents.cs</DependentUpon>
     </Compile>
     <Compile Include="Migrations\202612140443520_AddInteractiveHtmlLessons.cs" />
+    <Compile Include="Migrations\202612140456100_AddStudentLessonCheckpoints.cs" />
+    <Compile Include="Migrations\202612140456100_AddStudentLessonCheckpoints.Designer.cs">
+      <DependentUpon>202612140456100_AddStudentLessonCheckpoints.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\202612140443520_AddInteractiveHtmlLessons.Designer.cs">
       <DependentUpon>202612140443520_AddInteractiveHtmlLessons.cs</DependentUpon>
     </Compile>
@@ -479,6 +483,7 @@
     <Compile Include="Services\Exams\WrongQuestionPracticeService.cs" />
     <Compile Include="Services\Lessons\LessonLearningPath.cs" />
     <Compile Include="Services\Lessons\InteractiveLessonContent.cs" />
+    <Compile Include="Services\Lessons\InteractiveCheckpointService.cs" />
     <Compile Include="Services\Lessons\InteractiveLessonFrameToken.cs" />
     <Compile Include="Services\Lessons\LessonService.cs" />
     <Compile Include="Services\Lessons\StudentLessonNoteService.cs" />
@@ -742,6 +747,8 @@
     <Content Include="Views\Lesson\Manage.cshtml" />
     <Content Include="Views\Lesson\PreviewInteractive.cshtml" />
     <Content Include="Views\Lesson\_InteractiveViewer.cshtml" />
+    <Content Include="Views\Lesson\CheckpointProgress.cshtml" />
+    <Content Include="Content\interactive-lesson-sample.html" />
     <Content Include="Views\Lesson\Study.cshtml" />
     <Content Include="Views\StudentPortal\Index.cshtml" />
     <Content Include="Views\StudentPortal\ExamHistory.cshtml" />
@@ -896,6 +903,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612140443520_AddInteractiveHtmlLessons.resx">
       <DependentUpon>202612140443520_AddInteractiveHtmlLessons.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612140456100_AddStudentLessonCheckpoints.resx">
+      <DependentUpon>202612140456100_AddStudentLessonCheckpoints.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

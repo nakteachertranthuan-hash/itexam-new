@@ -1,0 +1,25 @@
+﻿@model List<itexam_v2.Models.Lessons.CheckpointStudentProgress>
+<main class="container py-4">
+    <a class="btn btn-sm btn-outline-secondary mb-3" href="@Url.Action("Manage", "Lesson")">Quay lại soạn bài</a>
+    <h1 class="h3">@ViewBag.Title</h1>
+    <p class="text-muted">Bản @ViewBag.Version · Hiển thị học sinh thuộc lớp được phân công dạy môn của bài học.</p>
+    @if (Model.Count == 0)
+    {
+        <p>Không có học sinh trong các lớp phù hợp.</p>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table">
+                <thead><tr><th>Lớp</th><th>Học sinh</th><th>Đạt / Tổng</th><th>Trạng thái</th></tr></thead>
+                <tbody>
+                    @foreach (var student in Model)
+                    {
+                        <tr><td>@student.ClassName</td><td>@student.Name</td><td>@student.VerifiedCount / @ViewBag.Total</td>
+                            <td>@(student.Completed ? "Đã hoàn thành" : "Chưa hoàn thành")</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</main>

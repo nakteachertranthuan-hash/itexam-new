@@ -17,6 +17,7 @@ namespace itexam_v2.Services.Lessons
         internal const int MaxBytes = 3 * 1024 * 1024;
         internal const string ManifestId = "itexam-checkpoints";
         internal const string PublishError = "Cần có tệp HTML tương tác với ít nhất một checkpoint hợp lệ trước khi xuất bản.";
+        internal const string CheckpointKeyChangeError = "Muốn thay đổi mã checkpoint, hãy tải lại tệp HTML với danh sách mã mới.";
         internal const string FramePolicy = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
             + "style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; "
             + "connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
@@ -39,7 +40,7 @@ namespace itexam_v2.Services.Lessons
             position = SkipPreamble(html, SkipTag(html, position, "<!doctype"));
             position = SkipPreamble(html, SkipTag(html, position, "<html"));
             position = SkipTag(html, position, "<head");
-            return html.Insert(position, "<script>\n" + script + "\n//# sourceURL=itexam-lesson.js?v=2\n</script>");
+            return html.Insert(position, "<script>\n" + script + "\n//# sourceURL=itexam-lesson.js?v=3\n</script>");
         }
 
         private static int SkipPreamble(string html, int position)
@@ -203,7 +204,8 @@ namespace itexam_v2.Services.Lessons
             var parsed = new List<LessonInteractiveCheckpoint>();
             try
             {
-                using (var reader = new JsonTextReader(new StringReader(json)) { DateParseHandling = DateParseHandling.None, MaxDepth = 8 })
+                using (var reader = new JsonTextReader(new StringReader(json))
+                { DateParseHandling = DateParseHandling.None, FloatParseHandling = FloatParseHandling.Decimal, MaxDepth = 8 })
                 {
                     var items = JArray.Load(reader, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
                     if (reader.Read() || items.Count == 0 || items.Count > MaxCheckpoints)
@@ -218,7 +220,9 @@ namespace itexam_v2.Services.Lessons
                         string key = (string)entry["id"];
                         string prompt = ((string)entry["prompt"]).Trim();
                         var answer = entry["answer"];
+                        var ignoreOrder = entry["ignoreOrder"];
                         if (!KeyPattern.IsMatch(key) || !keys.Add(key) || prompt.Length == 0 || prompt.Length > 500 ||
+                            (ignoreOrder != null && (!(answer is JArray) || ignoreOrder.Type != JTokenType.Boolean)) ||
                             !(IsAnswerValue(answer) || (answer is JArray choices && choices.Count > 0 && choices.All(IsAnswerValue))))
                             return false;
 
@@ -231,6 +235,7 @@ namespace itexam_v2.Services.Lessons
                             Key = key,
                             Prompt = prompt,
                             AnswerJson = answerJson,
+                            IgnoreAnswerOrder = (bool?)ignoreOrder ?? false,
                             OrderIndex = parsed.Count
                         });
                     }
@@ -246,11 +251,18 @@ namespace itexam_v2.Services.Lessons
             return true;
         }
 
+        internal static bool IsValidCheckpointKey(string value) => value != null && KeyPattern.IsMatch(value);
+
+        internal static bool HasSameCheckpointKeys(IEnumerable<string> current, IEnumerable<LessonInteractiveCheckpoint> edited) =>
+            new HashSet<string>(current, StringComparer.Ordinal).SetEquals(edited.Select(checkpoint => checkpoint.Key));
+
         private static bool IsAnswerValue(JToken answer)
         {
-            return answer != null && (answer.Type == JTokenType.Integer || answer.Type == JTokenType.Boolean ||
-                (answer.Type == JTokenType.Float && !double.IsNaN((double)answer) && !double.IsInfinity((double)answer)) ||
-                (answer.Type == JTokenType.String && !string.IsNullOrWhiteSpace((string)answer)));
+            if (answer?.Type == JTokenType.Integer || answer?.Type == JTokenType.Float)
+                return decimal.TryParse(answer.ToString(Formatting.None), System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out _);
+            return answer?.Type == JTokenType.Boolean ||
+                (answer?.Type == JTokenType.String && !string.IsNullOrWhiteSpace((string)answer));
         }
     }
 }

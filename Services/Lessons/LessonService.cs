@@ -295,25 +295,11 @@ namespace itexam_v2.Services.Lessons
                 var studentLesson = await _db.StudentLessons
                     .FirstOrDefaultAsync(sl => sl.LessonId == lessonId && sl.StudentId == currentUser.UserId);
 
-                if (studentLesson == null)
+                var isFirstVisit = studentLesson == null;
+                studentLesson = RecordLessonVisit(studentLesson, lessonId, currentUser.UserId, DateTime.Now);
+                if (isFirstVisit)
                 {
-                    studentLesson = new StudentLesson
-                    {
-                        LessonId = lessonId,
-                        StudentId = currentUser.UserId,
-                        Status = LearningStatus.Learning,
-                        StartedAt = DateTime.Now,
-                        LastAccessedAt = DateTime.Now
-                    };
                     _db.StudentLessons.Add(studentLesson);
-                }
-                else
-                {
-                    studentLesson.LastAccessedAt = DateTime.Now;
-                    if (studentLesson.Status == LearningStatus.NotStarted)
-                    {
-                        studentLesson.Status = LearningStatus.Learning;
-                    }
                 }
 
                 await _db.SaveChangesAsync();
@@ -433,6 +419,15 @@ namespace itexam_v2.Services.Lessons
             };
 
             return model_Result<LessonDetailViewModel>.Success(detailVm);
+        }
+
+        internal static StudentLesson RecordLessonVisit(StudentLesson progress, int lessonId, int studentId, DateTime now)
+        {
+            progress = progress ?? new StudentLesson { LessonId = lessonId, StudentId = studentId, StartedAt = now };
+            progress.LastAccessedAt = now;
+            if (progress.Status == LearningStatus.NotStarted)
+                progress.Status = LearningStatus.Learning;
+            return progress;
         }
 
         // =====================================================================
@@ -610,6 +605,10 @@ namespace itexam_v2.Services.Lessons
                             return model_Result<int>.Fail("Hãy nạp lại phiên bản hiện tại trước khi sửa checkpoint.");
                         if (!InteractiveLessonContent.TryParseCheckpoints(model.InteractiveCheckpointsJson, out var checkpoints, out var error))
                             return model_Result<int>.Fail(error);
+                        var currentKeys = await _db.LessonInteractiveCheckpoints.AsNoTracking()
+                            .Where(c => c.PackageId == latest.Id).Select(c => c.Key).ToListAsync();
+                        if (!InteractiveLessonContent.HasSameCheckpointKeys(currentKeys, checkpoints))
+                            return model_Result<int>.Fail(InteractiveLessonContent.CheckpointKeyChangeError);
 
                         var previous = await _db.LessonInteractivePackages.AsNoTracking().Where(p => p.Id == latest.Id)
                             .Select(p => new { p.Html, p.Sha256, p.SizeBytes }).FirstOrDefaultAsync();
