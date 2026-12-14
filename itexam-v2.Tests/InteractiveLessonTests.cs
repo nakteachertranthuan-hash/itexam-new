@@ -379,6 +379,17 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void VideoStudyAllowsSameOriginPracticePdfWithoutOpeningTheHtmlSandbox()
+        {
+            string frames = VideoLessonContent.StudyPolicy.Split(';').Select(item => item.Trim())
+                .Single(item => item.StartsWith("frame-src "));
+            Assert.That(frames.Split(' ').Skip(1),
+                Is.EquivalentTo(new[] { "'self'", "https://www.youtube-nocookie.com", "https://www.youtube.com" }));
+            Assert.That(InteractiveLessonContent.FramePolicy.Split(';').Select(item => item.Trim()),
+                Does.Contain("frame-src 'none'"));
+        }
+
+        [Test]
         public void VideoScopeRequiresSchoolGradePublishAndUnlockedState()
         {
             var student = new UserSessionModel { Role = UserRole.Student, UserId = 9, SchoolId = 1, Grade = GradeLevel.Grade6 };

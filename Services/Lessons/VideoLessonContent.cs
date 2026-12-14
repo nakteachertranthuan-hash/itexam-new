@@ -18,7 +18,7 @@ namespace itexam_v2.Services.Lessons
         private static readonly Regex VideoId = new Regex(@"\A[A-Za-z0-9_-]{11}\z");
         private static readonly Regex Timestamp = new Regex(@"\A([0-9]{2,4}):([0-5][0-9])\z");
         internal const string StudyPolicy = "script-src 'self' 'unsafe-inline' https://www.youtube.com; "
-            + "frame-src https://www.youtube-nocookie.com https://www.youtube.com; object-src 'none'; base-uri 'self'";
+            + "frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com; object-src 'none'; base-uri 'self'";
         internal const string PublishError = "Cần có video YouTube và ít nhất một câu hỏi hợp lệ trước khi xuất bản.";
 
         internal static bool TryGetVideoId(string text, out string videoId)
