@@ -23,7 +23,8 @@
             if (blocked || event.source !== frame.contentWindow || !event.data) return;
             var message = event.data;
             if (message.type === 'itexam:resize' && Number.isFinite(message.height)) {
-                frame.height = Math.min(1600, Math.max(320, Math.ceil(message.height)));
+                var minHeight = Math.max(320, Math.ceil(window.innerHeight * 0.75));
+                frame.height = Math.max(minHeight, Math.min(1600, Math.ceil(message.height)));
             } else if (message.type === 'itexam:checkpoint' &&
                 typeof message.id === 'string' && message.id.length > 0 && message.id.length <= 128) {
                 if (checkpoints.size < 100) checkpoints.add(message.id);
