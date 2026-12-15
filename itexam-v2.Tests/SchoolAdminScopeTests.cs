@@ -226,6 +226,24 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void QuestionBankPageProjectsFullHtmlAlongsideThePreview()
+        {
+            var html = "<p>" + new string('T', 250) + "</p><img src=\"data:image/png;base64," +
+                new string('A', 5000) + "\" /><table><tr><td>Cuối câu hỏi</td></tr></table>";
+            var questions = new[]
+            {
+                new Question { Id = 2, ContentHtml = html, Difficulty = QuestionDifficulty.Medium },
+                new Question { Id = 1, ContentHtml = string.Empty }
+            }.AsQueryable();
+            var page = TeacherExamManageService.SelectQuestionBankPage(questions, 1);
+            var items = TeacherExamManageService.ProjectQuestionBank(page, null).ToList();
+            Assert.That(items[0].ContentHtml, Is.EqualTo(html));
+            Assert.That(items[0].Difficulty, Is.EqualTo(QuestionDifficulty.Medium));
+            Assert.That(TeacherExamManageService.FormatQuestionSummary(items[0].Summary), Has.Length.EqualTo(180));
+            Assert.That(items[1].ContentHtml, Is.Empty);
+        }
+
+        [Test]
         public void SchoolAdminCannotReplaceAnExamPoolWithHiddenQuestions()
         {
             var admin = new UserSessionModel { Role = UserRole.Admin, SchoolId = OwnSchool };

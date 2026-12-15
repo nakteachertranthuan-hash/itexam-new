@@ -115,7 +115,9 @@ namespace itexam_v2.Controllers
         {
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _teacherExamService.GetQuestionBankAsync(filter, currentUser);
-            return Json(result, JsonRequestBehavior.AllowGet);
+            var json = Json(result, JsonRequestBehavior.AllowGet);
+            json.MaxJsonLength = int.MaxValue;
+            return json;
         }
 
         [HttpPost]

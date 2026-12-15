@@ -16,6 +16,7 @@ function submit(view, button, files, outcome) {
     let focused = false;
     let request;
     let click;
+    let editorHidden = false;
     const saveButton = { disabled: false, focus() { focused = true; } };
     const dialog = source.match(/<div class="modal" id="(save(?:Topic|Question)ProgressModal)"[^>]*>/)[0];
     assert.match(dialog, /data-bs-backdrop="static"/);
@@ -46,12 +47,18 @@ function submit(view, button, files, outcome) {
         };
     };
 
-    vm.runInNewContext(source.slice(start, end + '\n        });'.length), {
-        $, Swal: { fire: warning => {
+    const reportWarning = warning => {
             assert.equal(overlay, false, 'progress modal closes before showing the result');
             assert.equal(saveButton.disabled, false);
             warnings.push(warning.text);
-        } },
+    };
+    vm.runInNewContext(source.slice(start, end + '\n        });'.length), {
+        $, Swal: { fire: reportWarning },
+        showQuestionEditorNotice: reportWarning,
+        setQuestionEditorSaveState: (saving, reopen) => {
+            assert.equal(overlay, false, 'question editor and progress modal do not overlap');
+            editorHidden = saving || !reopen;
+        },
         bootstrap: { Modal: { getOrCreateInstance: element => {
             assert.ok(dialog.includes('id="' + element.id + '"'));
             return {
@@ -79,7 +86,12 @@ function submit(view, button, files, outcome) {
         callbacks.forEach(callback => callback(outcome.error || outcome.response));
         assert.equal(overlay, false);
         assert.equal(saveButton.disabled, false);
-        assert.equal(focused, true);
+        if (button !== '#btn-save-question' || outcome.error || !outcome.response.IsSuccess) {
+            assert.equal(focused, true);
+        }
+        if (button === '#btn-save-question') {
+            assert.equal(editorHidden, !outcome.error && outcome.response.IsSuccess);
+        }
         click.call(saveButton);
         assert.equal(requested, 2, 'saving is available again after completion');
         assert.equal(overlay, true);

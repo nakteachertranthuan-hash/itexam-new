@@ -41,6 +41,8 @@ namespace itexam_v2.Models.Teacher
         public GradeLevel Grade { get; set; }
         public QuestionType QuestionType { get; set; }
         public string QuestionTypeName { get; set; }
+        public QuestionDifficulty Difficulty { get; set; }
+        public string ContentHtml { get; set; }
         public string Summary { get; set; }
         public int UsageCount { get; set; }
     }
