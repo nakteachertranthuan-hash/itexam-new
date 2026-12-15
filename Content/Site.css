@@ -1502,6 +1502,10 @@ button { cursor: pointer; border: none; font-family: inherit; }
     margin-bottom: 0;
 }
 
+.tox.tox-tinymce-inline.question-editor-toolbar {
+    z-index: 1060;
+}
+
 .selected-exam-question-row {
     background-color: #fff;
     border: 1px solid #dee2e6;
