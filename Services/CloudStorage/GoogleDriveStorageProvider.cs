@@ -332,13 +332,11 @@ namespace itexam_v2.Services.CloudStorage
             return await ExportFileAsync(drive, cloudFileId, mimeType, CancellationToken.None);
         }
 
-        internal async Task<string> GetLockedSheetPreviewUrlAsync(string cloudFileId, string studentPermissionId,
-            DateTime cutoffLocal)
+        internal async Task<bool> HasLockedPracticeLinkReaderAsync(string cloudFileId, string studentPermissionId,
+            DateTime? cutoffLocal = null)
         {
             var grants = await VerifyLockedPracticeAsync(_getPracticeDrive(), cloudFileId, studentPermissionId, cutoffLocal);
-            return grants.Any(IsDirectLinkReader)
-                ? "https://docs.google.com/spreadsheets/d/" + Uri.EscapeDataString(cloudFileId) + "/preview"
-                : null;
+            return grants.Any(IsDirectLinkReader);
         }
 
         private static async Task<List<Permission>> VerifyLockedPracticeAsync(DriveService drive, string cloudFileId,

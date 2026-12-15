@@ -1025,7 +1025,8 @@ namespace itexam_v2.Tests
         [TestCase("{\"id\":\"link\",\"type\":\"anyone\",\"role\":\"reader\",\"allowFileDiscovery\":false}", true, false)]
         [TestCase("{\"id\":\"link\",\"type\":\"anyone\",\"role\":\"reader\",\"allowFileDiscovery\":false,\"permissionDetails\":[{\"inherited\":true}]}", false, false)]
         [TestCase("{\"id\":\"link\",\"type\":\"anyone\",\"role\":\"writer\",\"allowFileDiscovery\":false}", false, true)]
-        public async Task GoogleSheetPreviewUsesOnlyExistingDirectUnlistedReader(string link, bool hasPreview, bool invalid)
+        [TestCase("{\"id\":\"link\",\"type\":\"anyone\",\"role\":\"reader\",\"allowFileDiscovery\":true}", false, true)]
+        public async Task GoogleViewerOptionsRequireAnExistingDirectUnlistedReader(string link, bool expected, bool invalid)
         {
             DateTime cutoff = DateTime.Now.AddMinutes(-10);
             var http = new FakeDriveHandler();
@@ -1036,11 +1037,22 @@ namespace itexam_v2.Tests
             {
                 var provider = new GoogleDriveStorageProvider(() => drive);
                 if (invalid)
-                    Assert.ThrowsAsync<InvalidOperationException>(() => provider.GetLockedSheetPreviewUrlAsync("workspace", "u:link:", cutoff));
+                    Assert.ThrowsAsync<InvalidOperationException>(() => provider.HasLockedPracticeLinkReaderAsync("workspace", "u:link:", cutoff));
                 else
-                    Assert.That(await provider.GetLockedSheetPreviewUrlAsync("workspace", "u:link:", cutoff),
-                        Is.EqualTo(hasPreview ? "https://docs.google.com/spreadsheets/d/workspace/preview" : null));
+                    Assert.That(await provider.HasLockedPracticeLinkReaderAsync("workspace", "u:link:", cutoff), Is.EqualTo(expected));
             }
+            http.AssertDone();
+        }
+
+        [Test]
+        public async Task PracticeGoogleViewerCheckCanUseTheLockedPermissionWithoutAnExamCutoff()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", PrivateFile("workspace", "presentation"));
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student.Replace("writer", "reader")));
+            using (var drive = NewDrive(http))
+                Assert.That(await new GoogleDriveStorageProvider(() => drive)
+                    .HasLockedPracticeLinkReaderAsync("workspace", "u:student"), Is.False);
             http.AssertDone();
         }
 
@@ -1093,27 +1105,45 @@ namespace itexam_v2.Tests
             Assert.That(await AccessScopeService.CanAccessPracticeClassAsync(scope, teacher, practice, true), Is.True);
         }
 
-        [Test]
-        public async Task OriginalPracticeZeroOpensInAppAndOnlySlidesRawUsesNamedGrant()
+        [TestCase(true, false)]
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        public async Task OriginalPracticeZeroOpensInAppAndOnlySharedSlidesRedirect(bool hasReader, bool driveUnavailable)
         {
             var grants = new OriginalPracticeGrants(WorkspaceAppType.GoogleSlides);
-            using (var controller = NewOriginalController(grants))
+            const string reader = @"{""id"":""link"",""type"":""anyone"",""role"":""reader"",""allowFileDiscovery"":false}";
+            var http = new FakeDriveHandler();
+            for (int i = 0; i < 2; i++)
+            {
+                http.Expect("GET", "/files/workspace",
+                    driveUnavailable ? DriveError(403, "forbidden") : PrivateFile("workspace", "presentation"),
+                    status: driveUnavailable ? HttpStatusCode.Forbidden : HttpStatusCode.OK);
+                if (!driveUnavailable)
+                    http.Expect("GET", "/files/workspace/permissions", hasReader ? Permissions(Owner, reader) : Permissions(Owner));
+            }
+            using (var drive = NewDrive(http))
+            using (var controller = NewOriginalController(grants, new GoogleDriveStorageProvider(() => drive)))
             {
                 var page = (ViewResult)await controller.OpenOriginalFile(0, returnUrl: "/TeacherDashboard");
                 Assert.That(page.ViewName, Is.EqualTo("Review"));
                 Assert.That(((StudentPractice)page.Model).Id, Is.Zero);
                 Assert.That(page.ViewData["HasGoogleLink"], Is.True);
+                Assert.That(page.ViewData["HasOriginalLinkReader"], Is.EqualTo(driveUnavailable ? (bool?)null : hasReader));
                 Assert.That(grants.NamedGrants, Is.Zero);
 
-                var redirect = (RedirectResult)await controller.OpenOriginalFile(0, raw: true);
-                Assert.That(redirect.Url, Is.EqualTo("https://docs.google.com/presentation/d/workspace/view"));
-                Assert.That(grants.NamedGrants, Is.EqualTo(1));
+                var raw = await controller.OpenOriginalFile(0, raw: true, returnUrl: "/TeacherDashboard");
+                if (hasReader)
+                    Assert.That(((RedirectResult)raw).Url, Is.EqualTo("https://docs.google.com/presentation/d/workspace/view"));
+                else
+                    Assert.That(raw, Is.TypeOf<ViewResult>());
+                Assert.That(grants.NamedGrants, Is.Zero);
 
                 grants.Access.Data.Practice.AppType = WorkspaceAppType.GoogleDocs;
                 Assert.That(await controller.OpenOriginalFile(0, raw: true), Is.TypeOf<HttpNotFoundResult>());
-                Assert.That(grants.NamedGrants, Is.EqualTo(1));
+                Assert.That(grants.NamedGrants, Is.Zero);
                 Assert.That(await controller.OpenOriginalFile(null), Is.TypeOf<HttpNotFoundResult>());
             }
+            http.AssertDone();
         }
 
         [Test]
