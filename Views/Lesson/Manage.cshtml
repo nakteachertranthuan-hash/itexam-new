@@ -122,10 +122,24 @@ Khi học sinh trả lời, gọi ITExamLesson.checkpoint("q1", cauTraLoi). Có 
                             <label for="lesson-youtube-url" class="form-label fw-semibold">URL video YouTube</label>
                             <input type="url" id="lesson-youtube-url" class="form-control" placeholder="https://www.youtube.com/watch?v=…" />
                             <p class="form-text">Hãy tải video lên YouTube ở chế độ “Không công khai”. Video “Riêng tư” không nhúng được.</p>
+                            <details class="card p-3 mb-3" id="lesson-video-ai">
+                                <summary class="fw-semibold">Tạo câu hỏi bằng AI</summary>
+                                <p class="mt-2 mb-2">Trên trang xem YouTube, mở phần mô tả và chọn “Hiện bản chép lời”. Sao chép bản chép lời kèm mốc thời gian rồi dán cùng lời nhắc dưới đây vào công cụ AI.</p>
+                                <textarea class="form-control mb-2" aria-label="Lời nhắc tạo câu hỏi video cho AI" rows="6" readonly>
+Từ bản chép lời YouTube có mốc thời gian, hãy tạo câu hỏi trắc nghiệm bằng tiếng Việt. Chỉ trả về một mảng JSON, không thêm giải thích hay Markdown, theo mẫu:
+[{"time":"01:30","prompt":"Câu hỏi?","options":["Đáp án A","Đáp án B"],"correct":0}]
+Tạo từ 1 đến 50 câu. Mỗi mốc thời gian phải khác nhau, đặt sau đoạn cung cấp đáp án và trước khi video kết thúc. Dùng mm:ss (phút gồm 2–4 chữ số, giây từ 00 đến 59); ví dụ đổi 1:02:30 thành 62:30.
+Mỗi câu hỏi viết trên một dòng, tối đa 500 ký tự; có 2–4 lựa chọn khác nhau (không phân biệt hoa thường), mỗi lựa chọn viết trên một dòng, tối đa 200 ký tự. Chỉ có một đáp án đúng. "correct" là chỉ số nguyên bắt đầu từ 0: 0 là lựa chọn đầu tiên.
+                                </textarea>
+                                <label for="lesson-video-ai-result" class="form-label small fw-semibold">Dán kết quả AI</label>
+                                <textarea id="lesson-video-ai-result" class="form-control font-monospace mb-2" rows="5" spellcheck="false"></textarea>
+                                <div class="form-text mb-2">Thao tác này thay thế danh sách câu hỏi hiện tại. Hãy rà soát câu hỏi, đáp án và mốc thời gian trước khi lưu.</div>
+                                <div><button type="button" id="lesson-video-ai-fill" class="btn btn-sm btn-outline-primary">Điền câu hỏi</button></div>
+                            </details>
+                            <p id="lesson-video-status" class="form-text" role="status"></p>
                             <p class="small mb-2">Thêm ít nhất một câu hỏi tại một mốc trước khi video kết thúc. Hai lựa chọn đầu là bắt buộc.</p>
                             <div id="lesson-video-questions"></div>
                             <button type="button" id="lesson-video-add" class="btn btn-sm btn-outline-primary">Thêm câu hỏi</button>
-                            <p id="lesson-video-status" class="form-text" role="status"></p>
                             <template id="lesson-video-question-template">
                                 <fieldset class="border rounded p-2 mb-2">
                                     <legend class="float-none w-auto h6">Câu hỏi tại mốc thời gian</legend>
@@ -322,7 +336,7 @@ Khi học sinh trả lời, gọi ITExamLesson.checkpoint("q1", cauTraLoi). Có 
 
 @section scripts {
     <script src="~/Scripts/tinymce/tinymce.min.js"></script>
-    <script src="~/Scripts/lesson-interactive-editor.js?v=4.1"></script>
+    <script src="~/Scripts/lesson-interactive-editor.js?v=4.2"></script>
     <script>
         $(document).ready(function () {
             EditorHelper.init(".tinymce-editor");
