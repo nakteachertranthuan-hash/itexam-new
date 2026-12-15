@@ -25,6 +25,15 @@
         var completed = false;
         var progress = viewer.querySelector('[data-interactive-progress]');
         var count = viewer.querySelector('[data-interactive-count]');
+        var toggle = viewer.querySelector('[data-interactive-details-toggle]');
+        var details = viewer.querySelector('[data-interactive-details]');
+        if (toggle && details) {
+            toggle.addEventListener('click', function () {
+                details.hidden = !details.hidden;
+                toggle.setAttribute('aria-expanded', String(!details.hidden));
+                toggle.textContent = details.hidden ? 'Xem chi tiết' : 'Thu gọn';
+            });
+        }
         if (options.submitUrl) {
             viewer.querySelectorAll('[data-checkpoint-key]').forEach(function (element) {
                 states.set(element.dataset.checkpointKey, element);
@@ -56,10 +65,16 @@
                     return;
                 }
                 var data = result.Data;
-                if (data.Verified) state.dataset.verified = '1';
-                state.textContent = state.dataset.verified === '1' ? 'Đã xác minh' : 'Chưa đúng — hãy thử lại';
+                if (data.Verified) {
+                    state.dataset.verified = '1';
+                    state.classList.add('text-success');
+                    state.querySelector('[data-checkpoint-pending]').hidden = true;
+                    state.querySelector('[data-checkpoint-done]').hidden = false;
+                }
+                state.querySelector('[data-checkpoint-retry]').hidden = state.dataset.verified === '1';
                 progress.value = Math.max(progress.value, data.VerifiedCount);
                 count.textContent = progress.value + ' / ' + progress.max;
+                count.classList.toggle('text-success', progress.value === progress.max);
                 if (data.Completed && !completed) {
                     completed = true;
                     document.dispatchEvent(new Event('itexam:lesson-completed'));

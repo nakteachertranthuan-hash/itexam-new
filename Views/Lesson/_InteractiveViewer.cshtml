@@ -7,17 +7,40 @@
         <button type="button" class="btn btn-sm btn-outline-secondary" data-interactive-fullscreen hidden>Toàn màn hình</button>
         <span class="small text-muted" data-interactive-status role="status"></span>
     </div>
-    @if (Model.Checkpoints != null)
+    @if (Model.Checkpoints != null && Model.Checkpoints.Count > 0)
     {
         var verified = Model.Checkpoints.Count(c => c.Verified);
+        var total = Model.Checkpoints.Count;
         <div class="mb-3">
-            <label for="interactive-checkpoint-progress" class="fw-semibold">Checkpoint đã xác minh</label>
-            <progress id="interactive-checkpoint-progress" class="w-100" data-interactive-progress max="@Model.Checkpoints.Count" value="@verified"></progress>
-            <span class="small" data-interactive-count>@verified / @Model.Checkpoints.Count</span>
-            <ul class="small mb-0">
+            <div class="d-flex align-items-center flex-wrap gap-2">
+                <label for="interactive-checkpoint-progress" class="fw-semibold me-auto">Checkpoint cần đạt</label>
+                <span class="small fw-semibold @(verified == total ? "text-success" : null)" data-interactive-count>@verified / @total</span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-interactive-details-toggle
+                        aria-controls="interactive-checkpoint-details" aria-expanded="false">Xem chi tiết</button>
+            </div>
+            <progress id="interactive-checkpoint-progress" class="w-100" data-interactive-progress max="@total" value="@verified"></progress>
+            <ul id="interactive-checkpoint-details" class="list-unstyled small mb-0" data-interactive-details hidden>
                 @foreach (var checkpoint in Model.Checkpoints)
                 {
-                    <li>@checkpoint.Prompt — <span data-checkpoint-key="@checkpoint.Key" data-verified="@(checkpoint.Verified ? "1" : "0")">@(checkpoint.Verified ? "Đã xác minh" : "Chưa trả lời")</span></li>
+                    <li class="d-flex align-items-start gap-2 mb-1 @(checkpoint.Verified ? "text-success" : null)"
+                        data-checkpoint-key="@checkpoint.Key" data-verified="@(checkpoint.Verified ? "1" : "0")">
+                        <span class="flex-shrink-0">
+                            <span role="img" aria-label="Chưa đạt" data-checkpoint-pending hidden="@checkpoint.Verified">
+                                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                                    <circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.5" />
+                                </svg>
+                            </span>
+                            <span role="img" aria-label="Đã đạt" data-checkpoint-done hidden="@(!checkpoint.Verified)">
+                                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                                    <path d="M3 8l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                                </svg>
+                            </span>
+                        </span>
+                        <span>
+                            @checkpoint.Prompt
+                            <span class="small text-muted ms-1" data-checkpoint-retry hidden>Chưa đúng — hãy thử lại</span>
+                        </span>
+                    </li>
                 }
             </ul>
         </div>

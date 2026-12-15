@@ -183,6 +183,26 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void CheckpointDetailsMarkupIsCollapsedAndRendersVerifiedAndPendingStates()
+        {
+            var markup = File.ReadAllText(Path.Combine(TestContext.CurrentContext.TestDirectory,
+                "..", "..", "..", "Views", "Lesson", "_InteractiveViewer.cshtml"));
+
+            Assert.That(markup, Does.Contain("Model.Checkpoints != null && Model.Checkpoints.Count > 0"));
+            Assert.That(markup, Does.Contain("Checkpoint cần đạt"));
+            Assert.That(markup, Does.Contain("verified == total ? \"text-success\" : null"));
+            Assert.That(markup, Does.Contain("aria-controls=\"interactive-checkpoint-details\" aria-expanded=\"false\">Xem chi tiết"));
+            Assert.That(markup, Does.Contain("id=\"interactive-checkpoint-details\" class=\"list-unstyled small mb-0\" data-interactive-details hidden"));
+            Assert.That(markup.IndexOf("data-interactive-details hidden", StringComparison.Ordinal),
+                Is.GreaterThan(markup.IndexOf("data-interactive-progress", StringComparison.Ordinal)));
+            Assert.That(markup, Does.Contain("checkpoint.Verified ? \"text-success\" : null"));
+            Assert.That(markup, Does.Contain("data-checkpoint-pending hidden=\"@checkpoint.Verified\""));
+            Assert.That(markup, Does.Contain("data-checkpoint-done hidden=\"@(!checkpoint.Verified)\""));
+            Assert.That(markup, Does.Contain("data-checkpoint-retry hidden>Chưa đúng — hãy thử lại"));
+            Assert.That(markup, Does.Not.Contain("Đã xác minh").And.Not.Contain("Chưa trả lời"));
+        }
+
+        [Test]
         public void FrameTokenIsShortLivedBoundToEveryIdAndTamperProof()
         {
             var signer = InteractiveLessonFrameToken.Current;
