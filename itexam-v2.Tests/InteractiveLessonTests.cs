@@ -11,6 +11,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Mvc;
+using System.Web.Security;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Controllers;
@@ -184,7 +185,7 @@ namespace itexam_v2.Tests
         [Test]
         public void FrameTokenIsShortLivedBoundToEveryIdAndTamperProof()
         {
-            var signer = new InteractiveLessonFrameToken(new byte[32]);
+            var signer = InteractiveLessonFrameToken.Current;
             var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             string token = signer.Issue(9, 0, 2, now);
             Assert.That(signer.IsValid(token, 9, 0, 2, now.AddMinutes(4)), Is.True);
@@ -195,6 +196,37 @@ namespace itexam_v2.Tests
             var data = System.Web.HttpServerUtility.UrlTokenDecode(token);
             data[data.Length - 1] ^= 1;
             Assert.That(signer.IsValid(System.Web.HttpServerUtility.UrlTokenEncode(data), 9, 0, 2, now), Is.False);
+        }
+
+        [Test]
+        public void DefaultFrameTokenUsesPurposeScopedMachineKeyWithoutHostedConfiguration()
+        {
+            var signer = InteractiveLessonFrameToken.Current;
+            var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            string token = signer.Issue(9, 0, 2, now);
+            Assert.That(token, Does.Match("^[A-Za-z0-9_-]+$"));
+            var encoded = System.Web.HttpServerUtility.UrlTokenDecode(token);
+            var payload = MachineKey.Unprotect(encoded, "ITExam.InteractiveLessonFrame.v1");
+            var wrongPurpose = MachineKey.Protect(payload, "OtherPurpose");
+            Assert.That(signer.IsValid(System.Web.HttpServerUtility.UrlTokenEncode(wrongPurpose), 9, 0, 2, now), Is.False);
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        [TestCase("0")]
+        [TestCase("not-a-token!")]
+        [TestCase("not+a-token0")]
+        public void DefaultFrameTokenRejectsMissingAndMalformedInput(string token)
+        {
+            Assert.That(InteractiveLessonFrameToken.Current.IsValid(token, 9, 0, 2, DateTime.UtcNow), Is.False);
+        }
+
+        [Test]
+        public void FrameTokenRejectsUnexpectedUnprotectedPayloadSize()
+        {
+            var signer = new InteractiveLessonFrameToken(payload => payload, payload => payload);
+            string token = System.Web.HttpServerUtility.UrlTokenEncode(new byte[] { 1 });
+            Assert.That(signer.IsValid(token, 9, 0, 2, DateTime.UtcNow), Is.False);
         }
 
         [TestCase("<!DOCTYPE html><!--intro--><html lang='vi'><head data-label='a>b'>")]
