@@ -278,7 +278,6 @@
                             {
                                 var artifact = item.Artifact;
                                 string artifactUrl = Url.Action("PracticeArtifact", "Exam", new { attemptId = Model.AttemptId, questionId = item.QuestionId });
-                                string originalPracticeUrl = Url.Action("OpenOriginalPractice", "Exam", new { attemptId = Model.AttemptId, questionId = item.QuestionId });
                                 bool isTeacher = currentUser != null && currentUser.IsTeacher && !Model.HistoricalReadOnly;
                                 <div class="practice-review mb-3">
                                     @if (isStudent && artifact != null && artifact.HasArchivedPdfPreview)
@@ -305,14 +304,15 @@
                                                 bool isSheets = artifact.AppType == WorkspaceAppType.GoogleSheets;
                                                 string inlineUrl = Url.Action("OriginalPracticeContent", "Exam", new { attemptId = Model.AttemptId, questionId = item.QuestionId });
                                                 string pdfUrl = Url.Action("OriginalPracticeContent", "Exam", new { attemptId = Model.AttemptId, questionId = item.QuestionId, pdf = true });
-                                                string sheetUrl = isSheets ? Url.Action("OriginalPracticeContent", "Exam", new { attemptId = Model.AttemptId, questionId = item.QuestionId, sheetPreview = true }) : null;
+                                                string googleOptionsUrl = Url.Action("OriginalPracticeContent", "Exam", new { attemptId = Model.AttemptId, questionId = item.QuestionId, googleOptions = true });
                                                 string previewId = "exam-original-preview-" + item.QuestionId;
-                                                <div class="border rounded bg-light p-3 mb-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                                <div class="border rounded bg-light p-3 mb-2 d-flex flex-wrap justify-content-between align-items-center gap-2 js-exam-original-toolbar">
                                                     <div class="small text-secondary">
-                                                        Mở tệp Google gốc đã khóa ở chế độ <strong>Chỉ xem</strong> bằng tài khoản Google đã xác minh (giữ nguyên hiệu ứng Slides, định dạng Docs/Sheets).
+                                                        Tệp gốc đã khóa ở chế độ <strong>Chỉ xem</strong>.
+                                                        <span class="js-exam-google-note" role="status"></span>
                                                     </div>
                                                     <div class="d-flex flex-wrap gap-2">
-                                                        <a href="@originalPracticeUrl" target="_blank" rel="noopener" class="btn btn-sm btn-primary fw-semibold">
+                                                        <a target="_blank" rel="noopener" class="btn btn-sm btn-primary fw-semibold d-none js-exam-google-link">
                                                             Mở tệp gốc (Chỉ xem)
                                                         </a>
                                                         <button type="button" class="btn btn-sm btn-outline-primary fw-semibold js-exam-original"
@@ -323,12 +323,12 @@
                                                 </div>
                                                 <div id="@previewId" class="border rounded p-2 mb-3"
                                                      data-preview-url="@inlineUrl" data-pdf-url="@pdfUrl"
-                                                     data-sheet-url="@sheetUrl"
+                                                     data-google-options-url="@googleOptionsUrl"
                                                      data-preview-type="@(isSlides ? "application/pdf" : "text/html")" hidden>
                                                     @if (isSlides)
                                                     {
                                                         <p class="small text-secondary mb-2">
-                                                            Bản xem PDF không có hiệu ứng trình chiếu. Dùng <strong>Mở tệp gốc (Chỉ xem)</strong> để xem hiệu ứng trong Google.
+                                                            Bản xem PDF không có hiệu ứng trình chiếu.
                                                         </p>
                                                     }
                                                     else
@@ -336,14 +336,14 @@
                                                         <div class="d-flex flex-wrap gap-2 mb-2">
                                                             @if (isSheets)
                                                             {
-                                                                <button type="button" class="btn btn-sm btn-outline-primary js-exam-sheet-google" aria-pressed="false">Google Sheets</button>
-                                                                <button type="button" class="btn btn-sm btn-outline-primary js-exam-sheet-table" aria-pressed="false">Bảng ITExam (không cần đăng nhập Google)</button>
+                                                                <button type="button" class="btn btn-sm btn-outline-primary d-none js-exam-sheet-google" aria-pressed="false">Google Sheets</button>
+                                                                <button type="button" class="btn btn-sm btn-outline-primary d-none js-exam-sheet-table" aria-pressed="false">Bảng ITExam (không cần đăng nhập Google)</button>
                                                             }
                                                             <button type="button" class="btn btn-sm btn-outline-secondary js-exam-original-pdf">PDF dự phòng</button>
                                                         </div>
                                                         if (isSheets)
                                                         {
-                                                            <p class="small text-secondary mb-2">Nếu Google Sheets không hiển thị, hãy chuyển sang Bảng ITExam.</p>
+                                                            <p class="small text-secondary mb-2 d-none js-exam-sheet-hint">Google Sheets giữ giao diện gốc; Bảng ITExam hiển thị bản sao chỉ đọc.</p>
                                                             <iframe class="w-100 border rounded js-exam-sheet-frame" title="Bản xem Google Sheets"
                                                                     referrerpolicy="no-referrer" style="height: min(70vh, 680px)" hidden></iframe>
                                                         }
@@ -700,7 +700,7 @@
                 loads.delete(panel);
             }
 
-            async function loadPreview(panel, pdf, google = false) {
+            async function loadPreview(panel, pdf, embedUrl = null) {
                 clearPreview(panel);
                 const load = new AbortController();
                 loads.set(panel, load);
@@ -709,15 +709,9 @@
                 const frame = panel.querySelector(type === 'text/html' ? '.js-exam-original-frame' : '.js-exam-original-pdf-frame');
                 status.textContent = 'Đang tải bài làm…';
                 try {
-                    if (google) {
-                        const response = await fetch(panel.dataset.sheetUrl, { signal: load.signal });
-                        if (!response.ok || response.redirected) throw new Error();
-                        const { url } = await response.json();
-                        if (load.signal.aborted) return;
-                        if (!url) return loadPreview(panel, false);
-                        if (!/^https:\/\/docs\.google\.com\/spreadsheets\/d\/[\w%-]+\/preview$/.test(url)) throw new Error();
+                    if (embedUrl) {
                         const sheetFrame = panel.querySelector('.js-exam-sheet-frame');
-                        sheetFrame.src = url;
+                        sheetFrame.src = embedUrl;
                         sheetFrame.hidden = false;
                         selectSheetView(panel, true);
                         status.textContent = '';
@@ -745,26 +739,63 @@
                     status.textContent = '';
                 } catch {
                     if (!load.signal.aborted) {
-                        if (google) return loadPreview(panel, false);
-                        status.textContent = 'Không thể tải bản xem. Hãy đóng bản xem rồi mở lại hoặc dùng nút mở tệp gốc.';
+                        status.textContent = 'Không thể tải bản xem. Hãy đóng bản xem rồi mở lại.';
                     }
                 }
             }
 
             document.querySelectorAll('.js-exam-original').forEach(button => {
                 const panel = document.getElementById(button.getAttribute('aria-controls'));
-                button.addEventListener('click', () => {
+                const toolbar = button.closest('.js-exam-original-toolbar');
+                const external = toolbar.querySelector('.js-exam-google-link');
+                const note = toolbar.querySelector('.js-exam-google-note');
+                const sheetOptions = panel.querySelectorAll('.js-exam-sheet-google, .js-exam-sheet-table, .js-exam-sheet-hint');
+                let check;
+                let embedUrl;
+                button.addEventListener('click', async () => {
                     panel.hidden = !panel.hidden;
                     button.setAttribute('aria-expanded', String(!panel.hidden));
                     button.textContent = panel.hidden ? 'Xem tại trang' : 'Đóng bản xem';
-                    if (panel.hidden) clearPreview(panel);
-                    else loadPreview(panel, false, Boolean(panel.dataset.sheetUrl) && preferGoogleSheets());
+                    if (panel.hidden) {
+                        if (check) check.abort();
+                        clearPreview(panel);
+                        return;
+                    }
+
+                    const request = new AbortController();
+                    check = request;
+                    external.classList.add('d-none');
+                    external.removeAttribute('href');
+                    sheetOptions.forEach(option => option.classList.add('d-none'));
+                    embedUrl = null;
+                    note.textContent = '';
+                    const defaultGoogle = Boolean(sheetOptions.length) && preferGoogleSheets();
+                    if (!defaultGoogle) loadPreview(panel, false);
+                    else panel.querySelector('.js-exam-original-status').textContent = 'Đang tải bài làm…';
+                    try {
+                        const response = await fetch(panel.dataset.googleOptionsUrl, { signal: request.signal });
+                        if (!response.ok || response.redirected) throw new Error();
+                        const options = await response.json();
+                        if (request.signal.aborted) return;
+                        if (options.viewUrl) {
+                            external.href = options.viewUrl;
+                            external.classList.remove('d-none');
+                            embedUrl = options.embedUrl;
+                            if (embedUrl) sheetOptions.forEach(option => option.classList.remove('d-none'));
+                        } else {
+                            note.textContent = 'Tệp chưa được chia sẻ qua liên kết. Quản trị viên có thể dùng “Khôi phục quyền xem”.';
+                        }
+                    } catch {
+                        if (request.signal.aborted) return;
+                        note.textContent = 'Chưa kiểm tra được quyền mở trong Google. Hãy dùng bản xem tại trang.';
+                    }
+                    if (defaultGoogle && !loads.has(panel)) loadPreview(panel, false, embedUrl);
                 });
                 panel.querySelectorAll('.js-exam-sheet-google, .js-exam-sheet-table').forEach(switchButton => {
                     switchButton.addEventListener('click', () => {
                         const google = switchButton.matches('.js-exam-sheet-google');
                         try { localStorage.setItem(sheetPreferenceKey, google ? 'google' : 'table'); } catch { }
-                        loadPreview(panel, false, google);
+                        loadPreview(panel, false, google ? embedUrl : null);
                     });
                 });
                 const fallback = panel.querySelector('.js-exam-original-pdf');

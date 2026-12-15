@@ -199,6 +199,8 @@ namespace itexam_v2.Controllers
                 ViewBag.IsOriginalPreview = true;
                 ViewBag.HasGoogleLink = original.IsSuccess && original.Data.HasGoogleLink;
                 ViewBag.OriginalPreviewError = original.IsSuccess ? null : original.Message;
+                if (original.IsSuccess && original.Data.HasGoogleLink && PracticeOriginalPreview.CanOpenInGoogle(original.Data.Practice.AppType))
+                    ViewBag.HasOriginalLinkReader = await CheckOriginalLinkReaderAsync(original.Data.Practice);
             }
 
             return View(result.Data);
@@ -268,6 +270,8 @@ namespace itexam_v2.Controllers
                 return RedirectToAction("Review", new { id, returnUrl });
             }
 
+            bool canOpenInGoogle = access.Data.HasGoogleLink && PracticeOriginalPreview.CanOpenInGoogle(access.Data.Practice.AppType);
+            bool? hasLinkReader = canOpenInGoogle ? await CheckOriginalLinkReaderAsync(access.Data.Practice) : (bool?)null;
             if (raw && access.Data.HasGoogleLink)
             {
                 if (!PracticeOriginalPreview.CanOpenInGoogle(access.Data.Practice.AppType))
@@ -275,20 +279,33 @@ namespace itexam_v2.Controllers
                     return HttpNotFound();
                 }
 
-                var grant = await _gradingGrantService.GrantStudentPracticeAccessAsync(id.Value, currentUser);
-                if (grant.IsSuccess)
+                if (hasLinkReader == true)
                 {
-                    return Redirect(grant.Data.ViewUrl);
+                    return Redirect(PracticeGradingGrantService.BuildViewOnlyUrl(access.Data.Practice.AppType, access.Data.Practice.CloudFileId));
                 }
-
-                TempData["ErrorMessage"] = grant.Message;
-                return RedirectToAction("OpenOriginalFile", new { id, returnUrl });
             }
 
             ViewBag.IsOriginalPreview = true;
             ViewBag.HasGoogleLink = access.Data.HasGoogleLink;
+            ViewBag.HasOriginalLinkReader = hasLinkReader;
             ViewBag.BackUrl = ResolveSafeBackUrl(currentUser, returnUrl);
             return View("Review", access.Data.Practice);
+        }
+
+        private async Task<bool?> CheckOriginalLinkReaderAsync(StudentPractice practice)
+        {
+            try
+            {
+                return await _cloudProvider.HasLockedPracticeLinkReaderAsync(practice.CloudFileId, practice.PermissionId);
+            }
+            catch (Exception ex) when (DriveBusyException.IsBusy(ex) || ex is IOException || ex is InvalidOperationException ||
+                ex is ArgumentException || ex is Google.GoogleApiException || ex is System.Configuration.ConfigurationErrorsException ||
+                ex is System.Net.Http.HttpRequestException || ex is TaskCanceledException)
+            {
+                System.Diagnostics.Trace.TraceWarning("Practice Google link check failed: practice={0}, exception={1}",
+                    practice.Id, ex.GetType().Name);
+                return null;
+            }
         }
 
         [HttpGet]

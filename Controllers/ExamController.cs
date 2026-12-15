@@ -279,7 +279,7 @@ namespace itexam_v2.Controllers
 
         [HttpGet]
         [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
-        public async Task<ActionResult> OriginalPracticeContent(int attemptId, int questionId, bool pdf = false, bool sheetPreview = false)
+        public async Task<ActionResult> OriginalPracticeContent(int attemptId, int questionId, bool pdf = false, bool googleOptions = false)
         {
             Response.Cache.SetCacheability(HttpCacheability.NoCache);
             Response.Cache.SetNoStore();
@@ -296,7 +296,7 @@ namespace itexam_v2.Controllers
             }
 
             var (artifact, cutoff) = access.Data;
-            if (sheetPreview && (pdf || artifact.AppType != WorkspaceAppType.GoogleSheets))
+            if (googleOptions && pdf)
                 return HttpNotFound();
             string mimeType = PracticeOriginalPreview.GetExportMimeType(artifact.AppType, pdf);
             if (mimeType == null)
@@ -304,10 +304,16 @@ namespace itexam_v2.Controllers
 
             try
             {
-                if (sheetPreview)
+                if (googleOptions)
                 {
-                    var url = await _storage.GetLockedSheetPreviewUrlAsync(artifact.CloudFileId, artifact.PermissionId, cutoff);
-                    return Json(new { url }, JsonRequestBehavior.AllowGet);
+                    if (!await _storage.HasLockedPracticeLinkReaderAsync(artifact.CloudFileId, artifact.PermissionId, cutoff))
+                        return Json(new { viewUrl = (string)null }, JsonRequestBehavior.AllowGet);
+
+                    string viewUrl = PracticeGradingGrantService.BuildViewOnlyUrl(artifact.AppType, artifact.CloudFileId);
+                    string embedUrl = artifact.AppType == WorkspaceAppType.GoogleSheets
+                        ? viewUrl.Substring(0, viewUrl.Length - "/view".Length) + "/preview"
+                        : null;
+                    return Json(new { viewUrl, embedUrl }, JsonRequestBehavior.AllowGet);
                 }
 
                 var source = await _storage.ExportLockedPracticeAsync(artifact.CloudFileId, artifact.PermissionId, mimeType, cutoff);

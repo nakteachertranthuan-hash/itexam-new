@@ -19,6 +19,7 @@
     bool isOriginalPreview = ViewBag.IsOriginalPreview == true;
     bool hasGoogleLink = ViewBag.HasGoogleLink == true;
     bool isSlides = Model.AppType == WorkspaceAppType.GoogleSlides;
+    bool? hasOriginalLinkReader = ViewBag.HasOriginalLinkReader as bool?;
     string originalPreviewError = ViewBag.OriginalPreviewError as string;
 
     string scoreInputValue = Model.Score.HasValue
@@ -65,7 +66,7 @@
                 @if (isOriginalPreview)
                 {
                     <span class="badge bg-light text-dark border px-3 py-2">Tệp gốc đã khóa</span>
-                    if (hasGoogleLink && isSlides)
+                    if (hasGoogleLink && isSlides && hasOriginalLinkReader == true)
                     {
                         <a href="@Url.Action("OpenOriginalFile", "Practice", new { id = Model.Id, raw = true, returnUrl = backUrl })"
                            target="_blank" rel="noopener" class="btn btn-primary">Mở trong Google</a>
@@ -138,8 +139,19 @@
                         if (isSlides)
                         {
                             <div class="alert alert-info py-2 small">
-                                Bản xem PDF không có hiệu ứng trình chiếu. Chọn <strong>Mở trong Google</strong> để xem hiệu ứng;
-                                chỉ thao tác mở ngoài này có thể cần đăng nhập Google bằng tài khoản đã liên kết.
+                                Bản xem PDF không có hiệu ứng trình chiếu.
+                                @if (hasOriginalLinkReader == true)
+                                {
+                                    <text>Chọn <strong>Mở trong Google</strong> để xem hiệu ứng.</text>
+                                }
+                                else if (hasOriginalLinkReader == false)
+                                {
+                                    <text>Tệp chưa được chia sẻ qua liên kết. Quản trị viên có thể dùng “Khôi phục quyền xem”.</text>
+                                }
+                                else
+                                {
+                                    <text>Chưa kiểm tra được quyền mở trong Google.</text>
+                                }
                             </div>
                         }
                         <div id="original-preview-loading" class="alert alert-info" role="status">
