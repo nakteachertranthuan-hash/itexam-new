@@ -14,6 +14,9 @@ function createLessonInteractiveEditor($, checkpointsUrl, getAntiForgeryToken, m
     const $videoUrl = $('#lesson-youtube-url');
     const $videoQuestions = $('#lesson-video-questions');
     const $videoStatus = $('#lesson-video-status');
+    const $videoAi = $('#lesson-video-ai');
+    const $videoAiResult = $('#lesson-video-ai-result');
+    const $videoAiFill = $('#lesson-video-ai-fill');
     let editRequest = 0;
     let version = null;
     let originalCheckpoints = '';
@@ -43,13 +46,10 @@ function createLessonInteractiveEditor($, checkpointsUrl, getAntiForgeryToken, m
         const template = document.getElementById('lesson-video-question-template');
         const row = template.content.firstElementChild.cloneNode(true);
         if (question) {
-            const seconds = question.VideoTimeSeconds;
-            row.querySelector('[data-time]').value = String(Math.floor(seconds / 60)).padStart(2, '0') + ':' +
-                String(seconds % 60).padStart(2, '0');
-            row.querySelector('[data-prompt]').value = question.Prompt;
-            const choices = JSON.parse(question.VideoOptionsJson);
-            row.querySelectorAll('[data-option]').forEach((input, i) => { input.value = choices[i] || ''; });
-            row.querySelector('[data-correct]').value = JSON.parse(question.AnswerJson);
+            row.querySelector('[data-time]').value = question.time;
+            row.querySelector('[data-prompt]').value = question.prompt;
+            row.querySelectorAll('[data-option]').forEach((input, i) => { input.value = question.options[i] || ''; });
+            row.querySelector('[data-correct]').value = question.correct;
         }
         row.querySelector('[data-remove]').addEventListener('click', () => row.remove());
         $videoQuestions[0].appendChild(row);
@@ -57,6 +57,64 @@ function createLessonInteractiveEditor($, checkpointsUrl, getAntiForgeryToken, m
 
     $('#lesson-video-add').on('click', function () {
         if ($videoQuestions[0].children.length < 50) addVideoQuestion();
+    });
+
+    function parseAiVideoQuestions(text) {
+        const json = text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1');
+        if (!json) throw new Error('Hãy dán kết quả AI trước khi điền câu hỏi.');
+
+        let entries;
+        try { entries = JSON.parse(json); }
+        catch (_) { throw new Error('Kết quả AI không phải JSON hợp lệ. Hãy sao chép lại toàn bộ mảng JSON.'); }
+        if (!Array.isArray(entries) || entries.length < 1 || entries.length > 50)
+            throw new Error('Kết quả AI phải là một mảng JSON chứa từ 1 đến 50 câu hỏi.');
+
+        const times = new Set();
+        const questions = entries.map((entry, i) => {
+            const error = message => new Error('Câu ' + (i + 1) + ': ' + message);
+            if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+                throw error('phải là một đối tượng JSON.');
+
+            const time = typeof entry.time === 'string' ? entry.time.trim() : '';
+            const match = /^([0-9]{2,4}):([0-5][0-9])$/.exec(time);
+            if (!match) throw error('mốc thời gian phải theo dạng mm:ss (phút có 2–4 chữ số, giây từ 00 đến 59).');
+            const seconds = Number(match[1]) * 60 + Number(match[2]);
+            if (times.has(seconds)) throw error('mốc thời gian trùng với một câu trước đó.');
+            times.add(seconds);
+
+            const prompt = typeof entry.prompt === 'string' ? entry.prompt.trim() : '';
+            if (!prompt || prompt.length > 500 || /[\r\n]/.test(prompt))
+                throw error('nội dung câu hỏi phải có từ 1 đến 500 ký tự trên một dòng.');
+
+            if (!Array.isArray(entry.options) || entry.options.length < 2 || entry.options.length > 4)
+                throw error('cần có từ 2 đến 4 lựa chọn.');
+            const options = entry.options.map(option => typeof option === 'string' ? option.trim() : '');
+            if (options.some(option => !option || option.length > 200 || /[\r\n]/.test(option)))
+                throw error('mỗi lựa chọn phải có từ 1 đến 200 ký tự trên một dòng.');
+            if (new Set(options.map(option => option.toUpperCase())).size !== options.length)
+                throw error('các lựa chọn phải khác nhau (không phân biệt hoa thường).');
+            if (JSON.stringify(options).replace(/[\u0085\u2028\u2029]/g, '\\u0000').length > 2000)
+                throw error('phần lựa chọn quá dài sau khi mã hóa JSON.');
+            if (!Number.isInteger(entry.correct) || entry.correct < 0 || entry.correct >= options.length)
+                throw error('chỉ số đáp án đúng phải là số nguyên từ 0 đến ' + (options.length - 1) + '.');
+
+            return { time: time, prompt: prompt, options: options, correct: entry.correct };
+        });
+        if (JSON.stringify(questions).length > 128 * 1024)
+            throw new Error('Kết quả AI quá dài. Hãy giảm số câu hỏi hoặc rút ngắn nội dung.');
+        return questions;
+    }
+
+    $videoAiFill.on('click', function () {
+        let questions;
+        try { questions = parseAiVideoQuestions($videoAiResult.val()); }
+        catch (error) {
+            $videoStatus.text(error.message);
+            return;
+        }
+        $videoQuestions.empty();
+        questions.forEach(addVideoQuestion);
+        $videoStatus.text('Đã điền ' + questions.length + ' câu hỏi. Hãy kiểm tra nội dung, đáp án và mốc thời gian trước khi lưu.');
     });
 
     return {
@@ -68,6 +126,9 @@ function createLessonInteractiveEditor($, checkpointsUrl, getAntiForgeryToken, m
             checkpointKeys = [];
             $type.val(isVideo ? 'Video' : isInteractive ? interactive : richText).prop('disabled', editing);
             $videoUrl.val('');
+            $videoAi.prop('open', false);
+            $videoAiResult.val('');
+            $videoAiFill.prop('disabled', isVideo && editing);
             $videoQuestions.empty();
             $videoStatus.text('');
             $file.val('');
@@ -84,6 +145,7 @@ function createLessonInteractiveEditor($, checkpointsUrl, getAntiForgeryToken, m
             $.post(checkpointsUrl, { lessonId: id, __RequestVerificationToken: getAntiForgeryToken() }, null, 'json')
                 .done(function (data) {
                     if (request !== editRequest) return;
+                    if (isVideo) $videoAiFill.prop('disabled', false);
                     if (!data) {
                         $loadStatus.text('Chưa có nội dung tương tác đã lưu.');
                         return;
@@ -91,7 +153,15 @@ function createLessonInteractiveEditor($, checkpointsUrl, getAntiForgeryToken, m
                     if (isVideo) {
                         $videoQuestions.empty();
                         $videoUrl.val('https://www.youtube.com/watch?v=' + data.YouTubeVideoId);
-                        data.Checkpoints.forEach(addVideoQuestion);
+                        data.Checkpoints.forEach(function (question) {
+                            const seconds = question.VideoTimeSeconds;
+                            addVideoQuestion({
+                                time: String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0'),
+                                prompt: question.Prompt,
+                                options: JSON.parse(question.VideoOptionsJson),
+                                correct: JSON.parse(question.AnswerJson)
+                            });
+                        });
                         version = data.Version;
                         $loadStatus.text('Phiên bản đã lưu: ' + version);
                         return;
@@ -110,7 +180,9 @@ function createLessonInteractiveEditor($, checkpointsUrl, getAntiForgeryToken, m
                     $status.text('Phiên bản đã lưu: ' + version);
                     toggleCheckpoints();
                 }).fail(function () {
-                    if (request === editRequest) $loadStatus.text('Không thể tải checkpoint. Hãy mở lại bài học để thử lại.');
+                    if (request !== editRequest) return;
+                    if (isVideo) $videoAiFill.prop('disabled', false);
+                    $loadStatus.text('Không thể tải checkpoint. Hãy mở lại bài học để thử lại.');
                 });
         },
 
