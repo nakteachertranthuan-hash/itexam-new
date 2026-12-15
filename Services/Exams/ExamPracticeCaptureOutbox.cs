@@ -50,7 +50,7 @@ namespace itexam_v2.Services.Exams
                 db.ExamPracticeCaptureJobs.Add(job);
             }
 
-            if (capture)
+            if (capture && artifact.AppType != WorkspaceAppType.DrawIO)
             {
                 artifact.DriveVerificationCutoff = CaptureCutoff(artifact, submitTime, expiresAt, useLegacyCutoff);
                 artifact.DriveVerifiedAtUtc = null;

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Hosting;
+using itexam_v2.Common.Enums;
 using itexam_v2.Data;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.CloudStorage;
@@ -132,7 +133,7 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", toke
                     try
                     {
                         error = await ProcessDriveAsync(storage, artifact, capture,
-                            PracticeStorageSettings.AutoCapturePracticePdf, stopping);
+                            PracticeStorageSettings.AutoCapturePracticePdf, stopping, submitted: claim.CaptureRequested);
                     }
                     catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
                     {
@@ -153,11 +154,17 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", toke
         }
 
         internal static async Task<string> ProcessDriveAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact,
-            bool capture, bool archivePdf, CancellationToken stopping)
+            bool capture, bool archivePdf, CancellationToken stopping, bool submitted = false)
         {
             await DriveSlots.WaitAsync(stopping);
             try
             {
+                if (artifact.AppType == WorkspaceAppType.DrawIO)
+                {
+                    if (submitted || capture)
+                        await ExamPracticeService.TryPublishSubmittedArtifactAsync(storage, artifact);
+                    return null;
+                }
                 if (!artifact.DriveLockedAt.HasValue)
                     await ExamPracticeService.LockDriveArtifactAsync(storage, artifact);
                 if (!capture)
@@ -169,6 +176,7 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", toke
                     return artifact.CaptureError;
 
                 artifact.CapturedAt = artifact.CapturedAt ?? DateTime.Now;
+                await ExamPracticeService.TryPublishSubmittedArtifactAsync(storage, artifact);
                 if (archivePdf && !(artifact.Content?.Length > 0 &&
                     string.Equals(artifact.ContentType, "application/pdf", StringComparison.OrdinalIgnoreCase)))
                     await ExamPracticeService.CapturePdfArchiveAsync(storage, artifact);

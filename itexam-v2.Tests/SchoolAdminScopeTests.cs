@@ -54,6 +54,31 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void SubmittedDriveRepairIncludesOnlyClosedExamDriveFiles()
+        {
+            var submitted = new ExamAttempt { Status = ExamAttemptStatus.Submitted };
+            var timedOut = new ExamAttempt { Status = ExamAttemptStatus.TimeoutSubmitted };
+            var open = new ExamAttempt { Status = ExamAttemptStatus.Doing };
+            var voided = new ExamAttempt { Status = ExamAttemptStatus.Submitted, VoidedAtUtc = DateTime.UtcNow };
+            var lockedAt = DateTime.Now;
+            var rows = new[]
+            {
+                new ExamPracticeArtifact { Id = 1, CloudFileId = "sheet", Attempt = submitted, DriveLockedAt = lockedAt, DriveVerifiedAtUtc = lockedAt },
+                new ExamPracticeArtifact { Id = 2, CloudFileId = "doc", Attempt = timedOut, DriveLockedAt = lockedAt, DriveVerifiedAtUtc = lockedAt },
+                new ExamPracticeArtifact { Id = 3, CloudFileId = "expired", Attempt = open, DriveLockedAt = lockedAt, DriveVerifiedAtUtc = lockedAt },
+                new ExamPracticeArtifact { Id = 4, CloudFileId = "pending", Attempt = submitted, DriveVerifiedAtUtc = lockedAt },
+                new ExamPracticeArtifact { Id = 5, CloudFileId = "voided", Attempt = voided, DriveLockedAt = lockedAt, DriveVerifiedAtUtc = lockedAt },
+                new ExamPracticeArtifact { Id = 6, CloudFileId = "editable", Attempt = submitted, DriveLockedAt = lockedAt, EditUrl = "edit", DriveVerifiedAtUtc = lockedAt },
+                new ExamPracticeArtifact { Id = 7, AppType = WorkspaceAppType.DrawIO, DrawingFileId = "png", CapturedAt = lockedAt, Attempt = submitted },
+                new ExamPracticeArtifact { Id = 8, AppType = WorkspaceAppType.DrawIO, DrawingFileId = "draft", CapturedAt = lockedAt, Attempt = open },
+                new ExamPracticeArtifact { Id = 9, AppType = WorkspaceAppType.DrawIO, Content = new byte[] { 1 }, CapturedAt = lockedAt, Attempt = submitted },
+                new ExamPracticeArtifact { Id = 10, CloudFileId = "late", Attempt = submitted, DriveLockedAt = lockedAt, CaptureError = "late revision" }
+            };
+            Assert.That(SubmittedPracticeRepair.ExamCandidates(rows.AsQueryable()).Select(a => a.Id),
+                Is.EqualTo(new[] { 1, 2, 7 }));
+        }
+
+        [Test]
         public void TeacherManageAndSaveCanOnlyFindOwnSchoolLessons()
         {
             var user = new UserSessionModel { Role = UserRole.Teacher, SchoolId = OwnSchool };

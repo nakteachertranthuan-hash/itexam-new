@@ -10,6 +10,7 @@ using itexam_v2.Common.Models;
 using itexam_v2.Data;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.CloudStorage;
+using itexam_v2.Services.Exams;
 using itexam_v2.Services.Practices;
 
 namespace itexam_v2.Services.Admin
@@ -54,6 +55,14 @@ namespace itexam_v2.Services.Admin
                 (p.AppType == WorkspaceAppType.DrawIO ? p.DrawingFileId != null && p.DrawingFileId != "" :
                     p.CloudFileId != null && p.CloudFileId != ""));
 
+        internal static IQueryable<ExamPracticeArtifact> ExamCandidates(IQueryable<ExamPracticeArtifact> artifacts) =>
+            artifacts.Where(a => a.Attempt != null && a.Attempt.VoidedAtUtc == null &&
+                (a.Attempt.Status == ExamAttemptStatus.Submitted || a.Attempt.Status == ExamAttemptStatus.TimeoutSubmitted) &&
+                (a.AppType == WorkspaceAppType.DrawIO
+                    ? a.CapturedAt != null && a.DrawingFileId != null && a.DrawingFileId != ""
+                    : a.DriveLockedAt != null && a.EditUrl == null && a.DriveVerifiedAtUtc != null &&
+                        (a.CaptureError == null || a.CaptureError == "") && a.CloudFileId != null && a.CloudFileId != ""));
+
         private static async Task RunAsync(CancellationToken stopping)
         {
             int done = 0, failed = 0;
@@ -63,36 +72,24 @@ namespace itexam_v2.Services.Admin
                 var storage = new GoogleDriveStorageProvider();
                 using (var db = new ItExamDbContext())
                 {
-                    var candidates = Candidates(db.StudentPractices.AsNoTracking());
-                    var lastCandidate = await candidates.Select(p => (int?)p.Id).MaxAsync(stopping);
-                    int? cursor = null;
-                    while (lastCandidate.HasValue)
+                    void RecordProgress(bool success)
                     {
-                        var page = candidates.Where(p => p.Id <= lastCandidate.Value);
-                        if (cursor.HasValue)
-                            page = page.Where(p => p.Id > cursor.Value);
-                        var batch = await page.OrderBy(p => p.Id).Take(50).ToListAsync(stopping);
-                        if (batch.Count == 0)
-                            break;
-
-                        foreach (var practice in batch)
-                        {
-                            stopping.ThrowIfCancellationRequested();
-                            try
-                            {
-                                await PracticeWorkspaceService.PublishSubmittedFileAsync(storage, practice, allowPrivateDrawing: false);
-                                done++;
-                            }
-                            catch (Exception ex)
-                            {
-                                failed++;
-                                Trace.TraceWarning("Submitted practice repair failed: practiceId={0}; exception={1}",
-                                    practice.Id, ex.GetType().Name);
-                            }
-                        }
-                        cursor = batch[batch.Count - 1].Id;
+                        if (success) done++;
+                        else failed++;
                         lock (Sync) _status = FormatStatus("Đang xử lý…", done, failed);
                     }
+
+                    var practices = Candidates(db.StudentPractices.AsNoTracking());
+                    await RepairAsync<StudentPractice>(practices.Select(p => (int?)p.Id),
+                        (min, max) => practices.Where(p => p.Id <= max && (!min.HasValue || p.Id > min.Value)).OrderBy(p => p.Id),
+                        p => p.Id, p => PracticeWorkspaceService.PublishSubmittedFileAsync(storage, p, allowPrivateDrawing: false),
+                        "practiceId", RecordProgress, stopping);
+
+                    var exams = ExamCandidates(db.ExamPracticeArtifacts.AsNoTracking());
+                    await RepairAsync<ExamPracticeArtifact>(exams.Select(a => (int?)a.Id),
+                        (min, max) => exams.Where(a => a.Id <= max && (!min.HasValue || a.Id > min.Value)).OrderBy(a => a.Id),
+                        a => a.Id, a => ExamPracticeService.PublishSubmittedArtifactAsync(storage, a),
+                        "examArtifactId", RecordProgress, stopping);
                 }
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
@@ -111,6 +108,36 @@ namespace itexam_v2.Services.Admin
                     _status = FormatStatus(outcome, done, failed);
                     _running = false;
                 }
+            }
+        }
+
+        private static async Task RepairAsync<T>(IQueryable<int?> ids,
+            Func<int?, int, IQueryable<T>> page, Func<T, int> id, Func<T, Task> repair,
+            string idLabel, Action<bool> recordProgress, CancellationToken stopping)
+        {
+            var lastCandidate = await ids.MaxAsync(stopping);
+            int? cursor = null;
+            while (lastCandidate.HasValue)
+            {
+                var batch = await page(cursor, lastCandidate.Value).Take(50).ToListAsync(stopping);
+                if (batch.Count == 0)
+                    break;
+                foreach (var row in batch)
+                {
+                    stopping.ThrowIfCancellationRequested();
+                    try
+                    {
+                        await repair(row);
+                        recordProgress(true);
+                    }
+                    catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
+                    {
+                        Trace.TraceWarning("Submitted practice repair failed: {0}={1}; exception={2}",
+                            idLabel, id(row), ex.GetType().Name);
+                        recordProgress(false);
+                    }
+                }
+                cursor = id(batch[batch.Count - 1]);
             }
         }
 
