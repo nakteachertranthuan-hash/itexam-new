@@ -1,4 +1,4 @@
-const assert = require('node:assert/strict');
+﻿const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
@@ -87,9 +87,32 @@ assert.match(status.textContent, /Bài học đã cố chuyển sang trang khác
 console.log('PASS interactive lesson viewer: verified frame source, bounded resize, fullscreen, and unverified checkpoint messages');
 
 async function checkStudentSubmission() {
+    function classes() {
+        const values = new Set();
+        return {
+            add: value => values.add(value),
+            contains: value => values.has(value),
+            toggle: (value, force) => force ? values.add(value) : values.delete(value)
+        };
+    }
     const progress = { value: 0, max: 1 };
-    const count = { textContent: '' };
-    const state = { dataset: { checkpointKey: 'first', verified: '0' } };
+    const count = { textContent: '0 / 1', classList: classes() };
+    const pendingIcon = { hidden: false };
+    const doneIcon = { hidden: true };
+    const retry = { hidden: true, textContent: 'Chưa đúng — hãy thử lại' };
+    const stateParts = {
+        '[data-checkpoint-pending]': pendingIcon,
+        '[data-checkpoint-done]': doneIcon,
+        '[data-checkpoint-retry]': retry
+    };
+    const state = { dataset: { checkpointKey: 'first', verified: '0' }, classList: classes(),
+        querySelector: selector => stateParts[selector] };
+    const details = { hidden: true };
+    let toggleClick;
+    const toggleAttributes = { 'aria-expanded': 'false' };
+    const toggle = { textContent: 'Xem chi tiết',
+        addEventListener: (type, listener) => { assert.equal(type, 'click'); toggleClick = listener; },
+        setAttribute: (name, value) => { toggleAttributes[name] = value; } };
     let submission;
     let resultMessage;
     let frameListener;
@@ -109,7 +132,9 @@ async function checkStudentSubmission() {
         content: { querySelector: () => ({ cloneNode: () => studentFrame }) },
         replaceWith() {}
     }, '[data-interactive-progress]': progress,
-        '[data-interactive-count]': count };
+        '[data-interactive-count]': count,
+        '[data-interactive-details]': details,
+        '[data-interactive-details-toggle]': toggle };
     const lessonWindow = { parent, addEventListener: (type, listener) => { frameListener = listener; } };
     run('itexam-lesson.js', { window: lessonWindow, document: { addEventListener() {} } });
     lessonWindow.ITExamLesson.onCheckpointResult = result => { callback = result; };
@@ -141,6 +166,9 @@ async function checkStudentSubmission() {
         URLSearchParams,
         fetch: async (url, options) => {
             submission = { url, ...options };
+            if (options.body.get('AnswerJson') === 'null') {
+                return { json: async () => ({ IsSuccess: false, Message: 'Không thể kiểm tra câu trả lời.' }) };
+            }
             const correct = options.body.get('AnswerJson') === '5';
             return { json: async () => ({ IsSuccess: true, Data: { Verified: correct, VerifiedCount: +correct, Completed: correct } }) };
         }
@@ -149,10 +177,30 @@ async function checkStudentSubmission() {
         onMessage({ source, data: { type: 'itexam:checkpoint', id: 'first', answer } });
         await new Promise(resolve => setImmediate(resolve));
     };
+    assert.equal(details.hidden, true);
+    toggleClick();
+    assert.equal(details.hidden, false);
+    assert.equal(toggleAttributes['aria-expanded'], 'true');
+    assert.equal(toggle.textContent, 'Thu gọn');
+    toggleClick();
+    assert.equal(details.hidden, true);
+    assert.equal(toggleAttributes['aria-expanded'], 'false');
+    assert.equal(toggle.textContent, 'Xem chi tiết');
+    console.log('PASS checkpoint details open and close with synchronized button and aria-expanded');
     await send(8, {});
     assert.equal(submission, undefined);
+    await send(null);
+    assert.equal(retry.hidden, true);
+    assert.equal(callback.error, 'Không thể kiểm tra câu trả lời.');
     await send(8);
-    assert.match(state.textContent, /Chưa đúng/);
+    assert.equal(retry.hidden, false);
+    assert.match(retry.textContent, /Chưa đúng/);
+    assert.equal(state.dataset.verified, '0');
+    assert.equal(state.classList.contains('text-success'), false);
+    assert.equal(pendingIcon.hidden, false);
+    assert.equal(doneIcon.hidden, true);
+    assert.equal(progress.value, 0);
+    assert.equal(count.classList.contains('text-success'), false);
     assert.equal(displayedBadge, 'in-progress');
     assert.equal(callback.verified, false);
     assert.equal(submission.url, '/Lesson/SubmitCheckpoint');
@@ -161,7 +209,13 @@ async function checkStudentSubmission() {
     assert.equal(submission.body.get('Version'), '2');
     await send(5);
     assert.equal(state.dataset.verified, '1');
+    assert.equal(state.classList.contains('text-success'), true);
+    assert.equal(pendingIcon.hidden, true);
+    assert.equal(doneIcon.hidden, false);
+    assert.equal(retry.hidden, true);
+    assert.equal(progress.value, 1);
     assert.equal(count.textContent, '1 / 1');
+    assert.equal(count.classList.contains('text-success'), true);
     assert.equal(resultMessage.completed, true);
     assert.equal(callback, resultMessage);
     assert.equal(displayedBadge, completedBadge);
