@@ -104,189 +104,82 @@
             <!-- TAB 1: BIÊN SOẠN CÂU HỎI ĐA HÌNH & DANH SÁCH NGÂN HÀNG CÂU HỎI     -->
             <!-- ================================================================= -->
             <div class="tab-pane fade show active" id="pane-question-bank" role="tabpanel" aria-labelledby="tab-question-bank">
-                <div class="row g-4">
-                    <!-- Cột trái: Form tạo mới / chỉnh sửa câu hỏi đa hình -->
-                    <div class="col-lg-5">
-                        <div class="card border-0 shadow-sm" id="question-editor-card">
-                            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
-                                <h5 class="fw-bold mb-0 text-primary" id="question-editor-title">
-                                    Thêm câu hỏi mới vào Ngân hàng
-                                </h5>
-                                <div class="d-flex gap-2">
-                                    <button type="button"
-                                            id="btn-open-word-import"
-                                            class="btn btn-sm btn-outline-primary fw-semibold d-flex align-items-center gap-1"
-                                            data-bs-toggle="modal"
-                                            data-bs-target="#importQuestionsWordModal">
-                                        <span class="iconify" data-icon="mdi:file-word-box-outline" data-width="18"></span>
-                                        <span>Nhập từ Word (.docx)</span>
-                                    </button>
-                                    <button type="button"
-                                            id="btn-cancel-edit-question"
-                                            class="btn btn-sm btn-outline-secondary d-none">
-                                        Hủy sửa
-                                    </button>
-                                </div>
+                <div class="card mb-3">
+                    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <h2 class="h5 fw-bold mb-0">Ngân hàng câu hỏi</h2>
+                            <span id="question-bank-total" class="badge bg-light text-dark border" hidden></span>
+                        </div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button type="button" class="btn btn-primary" id="btn-create-question">
+                                <span class="iconify" data-icon="mdi:plus" aria-hidden="true"></span> Tạo câu hỏi mới
+                            </button>
+                            <button type="button" id="btn-open-word-import" class="btn btn-outline-primary"
+                                    data-bs-toggle="modal" data-bs-target="#importQuestionsWordModal">
+                                <span class="iconify" data-icon="mdi:file-word-box-outline" aria-hidden="true"></span> Nhập từ Word (.docx)
+                            </button>
+                        </div>
+                    </div>
+                    <div class="card-body py-3">
+                        <div class="row g-2 align-items-end">
+                            <div class="col-sm-6 col-xl">
+                                <label for="filter-subject" class="form-label mb-1">Môn học</label>
+                                <select id="filter-subject" class="form-select form-select-sm js-searchable-select" aria-label="Lọc theo môn học">
+                                    <option value="">-- Tất cả Môn học --</option>
+                                    @foreach (var subject in questionSubjects)
+                                    {
+                                        <option value="@subject.Value">@subject.Text</option>
+                                    }
+                                </select>
                             </div>
-                            <div class="card-body" id="question-editor-start">
-                                <button type="button" class="btn btn-primary" id="btn-create-question">Tạo câu hỏi mới</button>
+                            <div class="col-sm-6 col-xl">
+                                <label for="filter-grade" class="form-label mb-1">Khối</label>
+                                <select id="filter-grade" class="form-select form-select-sm" aria-label="Lọc theo khối">
+                                    <option value="">-- Tất cả Khối --</option>
+                                    <option value="6">Khối 6</option>
+                                    <option value="7">Khối 7</option>
+                                    <option value="8">Khối 8</option>
+                                    <option value="9">Khối 9</option>
+                                </select>
                             </div>
-                            <div class="card-body d-none" id="question-editor-form" inert>
-                                <!-- Lưu Id câu hỏi khi ở chế độ Chỉnh sửa (Rỗng khi Thêm mới) -->
-                                <input type="hidden" id="q-id" value="" />
-                                <div class="mb-3">
-                                    <label for="q-subject-id" class="form-label small fw-bold">Môn học</label>
-                                    @Html.DropDownList("QuestionSubjectId", questionSubjects, new { id = "q-subject-id", @class = "form-select js-searchable-select" })
-                                </div>
-                                @if (examSchools != null)
-                                {
-                                    <div class="mb-3" id="q-school-field">
-                                        <label for="q-school-id" class="form-label small fw-bold">Trường của câu hỏi</label>
-                                        <select id="q-school-id" class="form-select js-searchable-select" required>
-                                            <option value="">-- Chọn trường --</option>
-                                            @foreach (var school in examSchools)
-                                            {
-                                                <option value="@school.Value">@school.Text</option>
-                                            }
-                                        </select>
-                                    </div>
-                                }
-
-                                <div class="row g-2 mb-3">
-                                    <div class="col-md-4">
-                                        <label class="form-label small fw-bold">Khối lớp</label>
-                                        <select id="q-grade" class="form-select form-select-sm">
-                                            <option value="6">Khối 6</option>
-                                            <option value="7">Khối 7</option>
-                                            <option value="8">Khối 8</option>
-                                            <option value="9">Khối 9</option>
-                                        </select>
-                                    </div>
-                                    <div class="col-md-4">
-                                        <label class="form-label small fw-bold">Mức độ</label>
-                                        <select id="q-difficulty" class="form-select form-select-sm">
-                                            <option value="1">Nhận biết</option>
-                                            <option value="2" selected>Thông hiểu</option>
-                                            <option value="3">Vận dụng</option>
-                                            <option value="4">Vận dụng cao</option>
-                                        </select>
-                                    </div>
-                                    <div class="col-md-4">
-                                        <label class="form-label small fw-bold">Cách tính điểm</label>
-                                        <select id="q-scoring-rule" class="form-select form-select-sm">
-                                            <option value="1">Đúng hết mới có điểm</option>
-                                            <option value="2">Chia đều từng ý</option>
-                                            <option value="3">Lũy tiến (10-25-50-100%)</option>
-                                        </select>
-                                    </div>
-                                </div>
-
-                                <div class="mb-3">
-                                    <label class="form-label small fw-bold">Loại câu hỏi (Đa hình)</label>
-                                    <select id="q-type-selector" class="form-select fw-semibold text-primary">
-                                        <option value="1">1. Một lựa chọn đúng (4 - 6 phương án)</option>
-                                        <option value="2">2. Nhiều lựa chọn đúng (4 - 6 phương án, chọn từ 2 đáp án)</option>
-                                        <option value="3">3. Đúng / Sai (Chùm 4 nhận định)</option>
-                                        <option value="4">4. Điền từ vào chỗ trống (Kéo thả vào {{1}}, {{2}})</option>
-                                        <option value="5">5. Ghép nối cặp giá trị (Cột A - Cột B)</option>
-                                        <option value="8">6. Sắp xếp thứ tự (3 - 8 bước)</option>
-                                        <option value="7">7. Bài thực hành (Google Docs, Sheets, Slides, draw.io)</option>
-                                    </select>
-                                </div>
-
-                                <div class="mb-3">
-                                    <label class="form-label small fw-bold">Nội dung câu hỏi (Hỗ trợ HTML)</label>
-                                    <div id="q-content-html"
-                                         class="form-control tinymce-editor"
-                                         contenteditable="true"></div>
-                                    <div class="text-muted" placeholder="Nhập nội dung câu hỏi... (Với câu điền từ, gõ {{1}}, {{2}} tại vị trí ô trống)"></div>
-                                </div>
-
-                                <!-- Khung thiết kế đáp án động theo từng QuestionType -->
-                                <div class="builder-panel mb-3" id="dynamic-options-builder"></div>
-
-                                <div class="mb-3">
-                                    <label class="form-label small fw-bold">Giải thích đáp án (Hiển thị sau khi học sinh nộp bài)</label>
-                                    <div id="q-explanation-html"
-                                         class="form-control form-control-sm tinymce-editor"
-                                         contenteditable="true"></div>
-                                </div>
-
-                                <div class="d-flex gap-2">
-                                    <button type="button"
-                                            id="btn-save-question"
-                                            class="btn btn-primary flex-grow-1 fw-bold d-flex align-items-center justify-content-center gap-2">
-                                        <span class="iconify" data-icon="mdi:content-save-check-outline" data-width="20"></span>
-                                        <span id="btn-save-question-text">Lưu vào Ngân hàng câu hỏi</span>
-                                    </button>
-                                </div>
+                            <div class="col-sm-6 col-xl">
+                                <label for="filter-type" class="form-label mb-1">Loại câu hỏi</label>
+                                <select id="filter-type" class="form-select form-select-sm" aria-label="Lọc theo loại câu hỏi">
+                                    <option value="">-- Tất cả Loại câu hỏi --</option>
+                                    <option value="1">1 lựa chọn đúng</option>
+                                    <option value="2">Nhiều lựa chọn đúng</option>
+                                    <option value="3">Đúng / Sai (4 ý)</option>
+                                    <option value="4">Điền từ kéo thả</option>
+                                    <option value="5">Ghép nối cột A - B</option>
+                                    <option value="6">Tự luận</option>
+                                    <option value="8">Sắp xếp thứ tự</option>
+                                    <option value="7">Bài thực hành</option>
+                                </select>
+                            </div>
+                            <div class="col-sm-6 col-xl">
+                                <label for="filter-keyword" class="form-label mb-1">Tìm nội dung</label>
+                                <input type="text" id="filter-keyword" class="form-control form-control-sm" placeholder="Tìm nội dung..." aria-label="Tìm nội dung câu hỏi" />
+                            </div>
+                            <div class="col-sm-auto">
+                                <button type="button" id="btn-filter-bank" class="btn btn-sm btn-primary w-100"><span class="iconify" data-icon="mdi:filter-outline"> </span> Lọc</button>
                             </div>
                         </div>
                     </div>
+                </div>
 
-                    <!-- Cột phải: Bộ lọc & Danh sách Ngân hàng câu hỏi (Xem chi tiết, Sửa, Chọn vào đề) -->
-                    <div class="col-lg-7">
-                        <div class="card border-0 shadow-sm">
-                            <div class="card-header bg-white py-3">
-                                <div class="row g-2 align-items-center">
-                                    <div class="col-sm-6 col-xl-3">
-                                        <select id="filter-subject" class="form-select form-select-sm js-searchable-select" aria-label="Lọc theo môn học">
-                                            <option value="">-- Tất cả Môn học --</option>
-                                            @foreach (var subject in questionSubjects)
-                                            {
-                                                <option value="@subject.Value">@subject.Text</option>
-                                            }
-                                        </select>
-                                    </div>
-                                    <div class="col-sm-6 col-xl-3">
-                                        <select id="filter-grade" class="form-select form-select-sm" aria-label="Lọc theo khối">
-                                            <option value="">-- Tất cả Khối --</option>
-                                            <option value="6">Khối 6</option>
-                                            <option value="7">Khối 7</option>
-                                            <option value="8">Khối 8</option>
-                                            <option value="9">Khối 9</option>
-                                        </select>
-                                    </div>
-                                    <div class="col-sm-6 col-xl-3">
-                                        <select id="filter-type" class="form-select form-select-sm" aria-label="Lọc theo loại câu hỏi">
-                                            <option value="">-- Tất cả Loại câu hỏi --</option>
-                                            <option value="1">1 lựa chọn đúng</option>
-                                            <option value="2">Nhiều lựa chọn đúng</option>
-                                            <option value="3">Đúng / Sai (4 ý)</option>
-                                            <option value="4">Điền từ kéo thả</option>
-                                            <option value="5">Ghép nối cột A - B</option>
-                                            <option value="6">Tự luận</option>
-                                            <option value="8">Sắp xếp thứ tự</option>
-                                            <option value="7">Bài thực hành</option>
-                                        </select>
-                                    </div>
-                                    <div class="col-sm-6 col-xl-3">
-                                        <input type="text" id="filter-keyword" class="form-control form-control-sm" placeholder="Tìm nội dung..." aria-label="Tìm nội dung câu hỏi" />
-                                    </div>
-                                    <div class="col-md-2">
-                                        <button type="button" id="btn-filter-bank" class="btn btn-sm btn-primary w-100"><span class="iconify" data-icon="mdi:filter-outline"> </span> Lọc</button>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="card-body bank-scroll-list">
-                                <div class="text-center text-muted py-4" id="question-bank-loading" role="status">
-                                    <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Đang tải câu hỏi...
-                                </div>
-                                <div class="alert alert-danger d-none" id="question-bank-error" role="alert">
-                                    <span id="question-bank-error-message"></span>
-                                    <button type="button" class="btn btn-sm btn-outline-danger ms-2" id="btn-retry-question-bank">Thử lại</button>
-                                </div>
-                                <div id="question-bank-list" aria-busy="true"></div>
-                            </div>
-                            <div class="card-footer bg-white d-none d-flex flex-wrap justify-content-between align-items-center gap-2" id="question-bank-pagination">
-                                <span id="question-bank-page-status" class="small text-muted" role="status"></span>
-                                <div class="btn-group" role="group" aria-label="Phân trang ngân hàng câu hỏi">
-                                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-question-bank-prev">Trang trước</button>
-                                    <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-question-bank-next">Trang sau</button>
-                                </div>
-                            </div>
-                        </div>
+                <div class="text-center text-muted py-4" id="question-bank-loading" role="status">
+                    <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Đang tải câu hỏi...
+                </div>
+                <div class="alert alert-danger d-none" id="question-bank-error" role="alert">
+                    <span id="question-bank-error-message"></span>
+                    <button type="button" class="btn btn-sm btn-outline-danger ms-2" id="btn-retry-question-bank">Thử lại</button>
+                </div>
+                <div id="question-bank-list" aria-busy="true"></div>
+                <div class="card p-3 bg-white mt-3 d-none d-flex flex-wrap justify-content-between align-items-center gap-2" id="question-bank-pagination">
+                    <span id="question-bank-page-status" class="small text-muted" role="status"></span>
+                    <div class="btn-group" role="group" aria-label="Phân trang ngân hàng câu hỏi">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-question-bank-prev">Trang trước</button>
+                        <button type="button" class="btn btn-sm btn-outline-secondary" id="btn-question-bank-next">Trang sau</button>
                     </div>
                 </div>
             </div>
@@ -542,6 +435,109 @@
                 </div>
             </div>
             <!-- KẾT THÚC TAB 4 -->
+        </div>
+    </div>
+
+    <div class="modal" id="questionEditorModal" tabindex="-1" aria-labelledby="question-editor-title" aria-hidden="true"
+         data-bs-backdrop="static">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h2 class="modal-title h5 fw-bold" id="question-editor-title">Tạo câu hỏi mới</h2>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                </div>
+                <div id="question-editor-status" class="modal-body text-muted" role="status">
+                    <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Đang tải trình soạn thảo...
+                </div>
+                <div class="modal-body d-none" id="question-editor-form" inert>
+                    <!-- Lưu Id câu hỏi khi ở chế độ Chỉnh sửa (Rỗng khi Thêm mới) -->
+                    <input type="hidden" id="q-id" value="" />
+                    <div class="mb-3">
+                        <label for="q-subject-id" class="form-label small fw-bold">Môn học</label>
+                        @Html.DropDownList("QuestionSubjectId", questionSubjects, new { id = "q-subject-id", @class = "form-select js-searchable-select" })
+                    </div>
+                    @if (examSchools != null)
+                    {
+                        <div class="mb-3" id="q-school-field">
+                            <label for="q-school-id" class="form-label small fw-bold">Trường của câu hỏi</label>
+                            <select id="q-school-id" class="form-select js-searchable-select" required>
+                                <option value="">-- Chọn trường --</option>
+                                @foreach (var school in examSchools)
+                                {
+                                    <option value="@school.Value">@school.Text</option>
+                                }
+                            </select>
+                        </div>
+                    }
+
+                    <div class="row g-2 mb-3">
+                        <div class="col-md-4">
+                            <label class="form-label small fw-bold">Khối lớp</label>
+                            <select id="q-grade" class="form-select form-select-sm">
+                                <option value="6">Khối 6</option>
+                                <option value="7">Khối 7</option>
+                                <option value="8">Khối 8</option>
+                                <option value="9">Khối 9</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-bold">Mức độ</label>
+                            <select id="q-difficulty" class="form-select form-select-sm">
+                                <option value="1">Nhận biết</option>
+                                <option value="2" selected>Thông hiểu</option>
+                                <option value="3">Vận dụng</option>
+                                <option value="4">Vận dụng cao</option>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label small fw-bold">Cách tính điểm</label>
+                            <select id="q-scoring-rule" class="form-select form-select-sm">
+                                <option value="1">Đúng hết mới có điểm</option>
+                                <option value="2">Chia đều từng ý</option>
+                                <option value="3">Lũy tiến (10-25-50-100%)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">Loại câu hỏi (Đa hình)</label>
+                        <select id="q-type-selector" class="form-select fw-semibold text-primary">
+                            <option value="1">1. Một lựa chọn đúng (4 - 6 phương án)</option>
+                            <option value="2">2. Nhiều lựa chọn đúng (4 - 6 phương án, chọn từ 2 đáp án)</option>
+                            <option value="3">3. Đúng / Sai (Chùm 4 nhận định)</option>
+                            <option value="4">4. Điền từ vào chỗ trống (Kéo thả vào {{1}}, {{2}})</option>
+                            <option value="5">5. Ghép nối cặp giá trị (Cột A - Cột B)</option>
+                            <option value="8">6. Sắp xếp thứ tự (3 - 8 bước)</option>
+                            <option value="7">7. Bài thực hành (Google Docs, Sheets, Slides, draw.io)</option>
+                        </select>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">Nội dung câu hỏi (Hỗ trợ HTML)</label>
+                        <div id="q-content-html"
+                             class="form-control tinymce-editor"
+                             contenteditable="true"></div>
+                        <div class="text-muted" placeholder="Nhập nội dung câu hỏi... (Với câu điền từ, gõ {{1}}, {{2}} tại vị trí ô trống)"></div>
+                    </div>
+
+                    <!-- Khung thiết kế đáp án động theo từng QuestionType -->
+                    <div class="builder-panel mb-3" id="dynamic-options-builder"></div>
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-bold">Giải thích đáp án (Hiển thị sau khi học sinh nộp bài)</label>
+                        <div id="q-explanation-html"
+                             class="form-control form-control-sm tinymce-editor"
+                             contenteditable="true"></div>
+                    </div>
+                </div>
+                <div class="modal-footer gap-2">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal" id="btn-cancel-edit-question">Hủy</button>
+                    <button type="button" class="btn btn-primary" id="btn-save-question" disabled>
+                        <span class="iconify me-1" data-icon="mdi:content-save-check-outline" aria-hidden="true"></span>
+                        <span id="btn-save-question-text">Lưu vào Ngân hàng câu hỏi</span>
+                    </button>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -1374,12 +1370,62 @@
 
         let questionEditorReady = null;
         const questionEditorIds = ['q-content-html', 'q-explanation-html'];
+        const questionEditorModal = document.getElementById('questionEditorModal');
+        let questionEditorOpener = null;
+        let questionEditorSaving = false;
+        let questionEditorOpenId = 0;
 
-        function showQuestionEditor(onOpen) {
+        document.addEventListener('focusin', function (event) {
+            if (questionEditorModal.classList.contains('show') && event.target instanceof Element &&
+                event.target.closest('.question-editor-toolbar, .tox-tinymce-aux')) {
+                event.stopImmediatePropagation();
+            }
+        });
+
+        function restoreQuestionEditorFocus() {
+            const opener = questionEditorOpener;
+            questionEditorOpener = null;
+            (opener && opener.isConnected ? opener : document.getElementById('btn-create-question')).focus();
+        }
+
+        questionEditorModal.addEventListener('hidden.bs.modal', function () {
+            if (questionEditorSaving) return;
+            questionEditorOpenId++;
+            $('#dynamic-options-builder').empty();
+            restoreQuestionEditorFocus();
+        });
+
+        function setQuestionEditorSaveState(saving, reopen) {
+            const editor = bootstrap.Modal.getOrCreateInstance(questionEditorModal);
+            questionEditorSaving = saving;
+            if (saving) {
+                editor.hide();
+            } else if (reopen) {
+                editor.show();
+            } else {
+                $('#dynamic-options-builder').empty();
+                restoreQuestionEditorFocus();
+            }
+        }
+
+        function showQuestionEditorNotice(options) {
+            options.target = questionEditorModal;
+            Swal.fire(options);
+        }
+
+        function showQuestionEditor(question, opener) {
+            const openId = ++questionEditorOpenId;
+            questionEditorOpener = opener;
+            $('#question-editor-title').text(question ? 'Chỉnh sửa Câu hỏi #' + question.Id : 'Tạo câu hỏi mới');
+            $('#btn-save-question').prop('disabled', true);
+            bootstrap.Modal.getOrCreateInstance(questionEditorModal).show();
+            questionEditorModal.querySelector('.modal-body:not(.d-none)').scrollTop = 0;
+
             if (!questionEditorReady) {
                 const loading = $.Deferred();
                 questionEditorReady = loading.promise();
                 const $form = $('#question-editor-form');
+                const $status = $('#question-editor-status');
                 const script = document.createElement('script');
                 script.src = '@Url.Content("~/Scripts/tinymce/tinymce.min.js")';
                 const pendingEditors = new Set(questionEditorIds);
@@ -1389,33 +1435,49 @@
                     if (loading.state() !== 'pending') return;
                     window.clearTimeout(editorTimeout);
                     loading.reject();
-                    $form.addClass('d-none');
+                    $form.addClass('d-none').attr('inert', '');
+                    $status.removeClass('d-none');
                     if (window.tinymce) {
                         questionEditorIds.forEach(function (id) {
                             const editor = tinymce.get(id);
                             if (editor) editor.remove();
                             $('#' + id).removeData('tinymce-initialized');
+                            $(window).off('resize.tinymce_' + id);
                         });
                     }
                     script.remove();
                     questionEditorReady = null;
-                    Swal.fire({ icon: 'error', text: 'Không tải được trình soạn thảo. Vui lòng thử lại.' });
+                    if (questionEditorModal.classList.contains('show')) {
+                        bootstrap.Modal.getOrCreateInstance(questionEditorModal).hide();
+                        Swal.fire({ icon: 'error', text: 'Không tải được trình soạn thảo. Vui lòng thử lại.' });
+                    }
                 }
 
                 function onEditorReady(editor) {
                     if (loading.state() !== 'pending' || !pendingEditors.delete(editor.id) || pendingEditors.size) return;
                     window.clearTimeout(editorTimeout);
-                    $('#question-editor-start').addClass('d-none');
+                    $status.addClass('d-none');
                     $form.removeAttr('inert');
                     loading.resolve();
                 }
 
                 script.onload = function () {
                     try {
+                        if (!questionEditorModal.classList.contains('show')) {
+                            questionEditorReady = null;
+                            loading.reject();
+                            return;
+                        }
                         $form.removeClass('d-none');
+                        $status.addClass('d-none');
                         editorTimeout = window.setTimeout(showEditorError, 30000);
                         const initialization = EditorHelper.init({
                             selector: '#question-editor-form .tinymce-editor',
+                            setup: function (editor) {
+                                editor.on('init', function () {
+                                    editor.getContainer().classList.add('question-editor-toolbar');
+                                });
+                            },
                             init_instance_callback: onEditorReady
                         });
                         if (initialization) initialization.catch(showEditorError);
@@ -1424,9 +1486,16 @@
                     }
                 };
                 script.onerror = showEditorError;
-                document.head.appendChild(script);
+                if (window.tinymce) script.onload();
+                else document.head.appendChild(script);
             }
-            questionEditorReady.done(onOpen);
+            if (questionEditorReady) questionEditorReady.done(function () {
+                if (openId !== questionEditorOpenId) return;
+                if (question) applyQuestionDataToEditor(question);
+                else resetQuestionEditorToCreateMode();
+                $('#btn-save-question').prop('disabled', false);
+                bootstrap.Modal.getOrCreateInstance(questionEditorModal).handleUpdate();
+            });
         }
 
         function resetQuestionEditorContent(id, html) {
@@ -1450,31 +1519,14 @@
             const keyObj = parseJsonSafe(q.AnswerKeyJson);
             renderDynamicBuilder(q.QuestionType, optionsObj, keyObj, q.TemplateFileName);
 
-            // Chuyển giao diện khung biên soạn sang trạng thái Chỉnh sửa
-            $('#question-editor-card').addClass('editor-card-editing');
-            $('#question-editor-title')
-                .removeClass('text-primary')
-                .addClass('text-warning')
-                .text('Chỉnh sửa Câu hỏi #' + q.Id);
-            $('#btn-cancel-edit-question').removeClass('d-none');
             $('#btn-save-question')
-                .removeClass('btn-primary')
-                .addClass('btn-warning')
                 .find('#btn-save-question-text')
                 .text('Cập nhật Câu hỏi #' + q.Id);
-
-            const editorEl = document.getElementById('question-editor-card');
-            if (editorEl) {
-                editorEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }
-            refreshQuestionBankSelection();
         }
 
-        function startEditQuestion(questionId) {
+        function startEditQuestion(questionId, opener) {
             requestQuestionDetail(questionId, function (q) {
-                showQuestionEditor(function () {
-                    applyQuestionDataToEditor(q);
-                });
+                showQuestionEditor(q, opener);
             });
         }
 
@@ -1483,21 +1535,17 @@
             $('#q-subject-id').prop('selectedIndex', 0).prop('disabled', false);
             $('#q-school-id').val('');
             $('#q-school-field').removeClass('d-none');
+            $('#q-grade, #q-difficulty, #q-scoring-rule, #q-type-selector').each(function () {
+                const defaultIndex = Array.from(this.options).findIndex(option => option.defaultSelected);
+                this.selectedIndex = Math.max(0, defaultIndex);
+            });
             resetQuestionEditorContent('q-content-html', '');
             resetQuestionEditorContent('q-explanation-html', '');
 
             const qType = parseInt($('#q-type-selector').val(), 10);
             renderDynamicBuilder(qType, null, null);
 
-            $('#question-editor-card').removeClass('editor-card-editing');
-            $('#question-editor-title')
-                .removeClass('text-warning')
-                .addClass('text-primary')
-                .text('Thêm câu hỏi mới vào Ngân hàng');
-            $('#btn-cancel-edit-question').addClass('d-none');
             $('#btn-save-question')
-                .removeClass('btn-warning')
-                .addClass('btn-primary')
                 .find('#btn-save-question-text')
                 .text('Lưu vào Ngân hàng câu hỏi');
         }
@@ -1534,6 +1582,7 @@
             $('#question-bank-list').empty().attr('aria-busy', 'true');
             $('#question-bank-loading').removeClass('d-none');
             $('#question-bank-error, #question-bank-pagination').addClass('d-none');
+            $('#question-bank-total').prop('hidden', true);
 
             function showBankError(response) {
                 $('#question-bank-error-message').text((response && response.Message) || 'Không tải được ngân hàng câu hỏi.');
@@ -1552,6 +1601,7 @@
                 bankTotalPages = res.Data.TotalPages;
                 bankItems = res.Data.Items;
                 renderQuestionBankList(bankItems);
+                $('#question-bank-total').text(res.Data.TotalCount + ' câu hỏi').prop('hidden', false);
                 $('#question-bank-page-status').text('Trang ' + bankPage + '/' + bankTotalPages + ' · ' + res.Data.TotalCount + ' câu hỏi');
                 $('#btn-question-bank-prev').prop('disabled', bankPage <= 1);
                 $('#btn-question-bank-next').prop('disabled', bankPage >= bankTotalPages);
@@ -1569,6 +1619,56 @@
             if (bankItems.length) renderQuestionBankList(bankItems);
         }
 
+        function renderQuestionStem(html) {
+            const $stem = $('<div class="question-bank-stem"></div>');
+            if (!html) return $stem.text('Mở chi tiết để xem nội dung câu hỏi.');
+            const template = document.createElement('template');
+            template.innerHTML = html;
+            const tags = new Set('a abbr audio b blockquote br caption cite code col colgroup dd del div dl dt em h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p pre q s samp small source span strong sub sup table tbody td th thead tfoot tr u ul var video'.split(' '));
+            const attributes = new Set('alt colspan controls height reversed rowspan scope start title type width'.split(' '));
+            const styles = ['background-color', 'color', 'font-family', 'font-size', 'font-style', 'font-weight', 'text-align', 'text-decoration-line', 'vertical-align'];
+            template.content.querySelectorAll('*').forEach(function (el) {
+                if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml' || !tags.has(el.localName)) {
+                    el.remove();
+                    return;
+                }
+                const formatting = styles.map(name => [name, el.style.getPropertyValue(name)]);
+                Array.from(el.attributes).forEach(function (attr) {
+                    const name = attr.name;
+                    if (attributes.has(name)) return;
+                    if (name === 'href' && el.localName === 'a' ||
+                        name === 'src' && ['img', 'source', 'audio', 'video'].includes(el.localName)) {
+                        const url = attr.value.trim();
+                        try {
+                            const protocol = new URL(url, document.baseURI).protocol;
+                            if (['https:', 'http:'].includes(protocol) || name === 'href' && protocol === 'mailto:' ||
+                                el.localName === 'img' && /^data:image\/(?:png|jpeg|gif|webp|bmp|avif);base64,/i.test(url)) return;
+                        } catch (_) {
+                        }
+                    }
+                    el.removeAttribute(name);
+                });
+                formatting.forEach(([name, value]) => { if (value) el.style.setProperty(name, value); });
+                if (el.localName === 'img') {
+                    el.loading = 'lazy';
+                    el.decoding = 'async';
+                } else if (el.localName === 'video' || el.localName === 'audio') {
+                    el.controls = true;
+                    el.preload = 'none';
+                }
+            });
+            template.content.querySelectorAll('table, pre').forEach(function (el) {
+                const scroll = document.createElement('div');
+                scroll.className = 'table-responsive';
+                scroll.tabIndex = 0;
+                scroll.setAttribute('role', 'region');
+                scroll.setAttribute('aria-label', el.localName === 'table' ? 'Bảng trong câu hỏi' : 'Văn bản định dạng sẵn');
+                el.replaceWith(scroll);
+                scroll.append(el);
+            });
+            return $stem.append(template.content);
+        }
+
         function renderQuestionBankList(questions) {
             const $list = $('#question-bank-list');
             $list.empty();
@@ -1580,46 +1680,37 @@
 
             questions.forEach(function (q) {
                 const isPicked = Boolean(pickedExamQuestions[q.Id]);
-                const isBeingEdited = String($('#q-id').val()) === String(q.Id);
+                const $card = $('<article class="card p-3 mb-2"></article>');
 
-                const $card = $('<div class="p-3 border rounded mb-2 bg-white d-flex justify-content-between align-items-start gap-3"></div>');
-                if (isBeingEdited) {
-                    $card.addClass('border-warning bg-warning bg-opacity-10');
-                }
-
-                const $info = $('<div class="flex-grow-1"></div>');
-                const $meta = $('<div class="mb-1 d-flex flex-wrap gap-1 align-items-center"></div>');
+                const $header = $('<div class="mb-2 d-flex flex-wrap justify-content-between align-items-center gap-2"></div>');
+                const $meta = $('<div class="d-flex flex-wrap gap-1 align-items-center"></div>');
                 $meta.append($('<span class="badge bg-secondary"></span>').text('#' + q.Id + ' - Khối ' + q.Grade));
                 $meta.append($('<span class="badge bg-info text-dark"></span>').text(q.QuestionTypeName));
-                $meta.append($('<span class="text-muted small ms-1"></span>').text('(Đã dùng trong ' + q.UsageCount + ' đề)'));
+                $meta.append($('<span class="text-muted small ms-1"></span>').text(q.UsageCount ? '(Đã dùng trong ' + q.UsageCount + ' đề)' : '(Chưa dùng trong đề nào)'));
+                if (DifficultyLabels[q.Difficulty]) {
+                    $meta.append($('<span class="badge bg-light text-dark border"></span>').text(DifficultyLabels[q.Difficulty]));
+                }
 
-                const $stem = $('<div class="small text-dark"></div>').text(q.Summary || 'Mở chi tiết để xem nội dung câu hỏi.');
-                $info.append($meta).append($stem);
-
-                // Nhóm 3 nút thao tác: Xem chi tiết | Sửa | Chọn vào đề
-                const $actions = $('<div class="d-flex flex-column gap-1 flex-shrink-0" style="min-width: 118px;"></div>');
-
-                const $topRowBtns = $('<div class="d-flex gap-1"></div>');
+                const $actions = $('<div class="d-flex flex-wrap gap-1 ms-auto"></div>');
                 // button xem chi tiết
-                const $btnView = $('<button type="button" class="btn btn-sm btn-outline-secondary acction-btn" title="Xem toàn bộ chi tiết & đáp án"></button>')
+                const $btnView = $('<button type="button" class="btn btn-sm btn-outline-secondary acction-btn" aria-label="Xem chi tiết" title="Xem toàn bộ chi tiết & đáp án"></button>')
                     .html('<span class="iconify" data-icon="bi:eye"></span>')
                     .on('click', function () {
                         openQuestionDetailModal(q.Id);
                     });
                 //button chỉnh sửa
-                const $btnEdit = $('<button type="button" class="btn btn-sm btn-outline-warning acction-btn" title="Chỉnh sửa nội dung câu hỏi"></button>')
+                const $btnEdit = $('<button type="button" class="btn btn-sm btn-outline-warning acction-btn" aria-label="Sửa câu hỏi" title="Chỉnh sửa nội dung câu hỏi"></button>')
                     .html('<span class="iconify" data-icon="bi:pencil-square"></span>')
                     .on('click', function () {
-                        startEditQuestion(q.Id);
+                        startEditQuestion(q.Id, this);
                     });
                 //button chọn / bỏ chọn câu hỏi vào đề kiểm tra
                 const $btnPick = $('<button type="button" class="btn btn-sm acction-btn"></button>')
                     .addClass(isPicked ? 'btn-outline-danger' : 'btn-outline-primary')
-                    .attr('title','Thêm hoặc xóa câu hỏi khỏi kỳ kiểm tra')
+                    .attr({ 'aria-label': isPicked ? 'Bỏ khỏi đề' : 'Thêm vào đề', 'aria-pressed': isPicked, title: isPicked ? 'Bỏ khỏi đề' : 'Thêm vào đề' })
                     .html(!isPicked ? '<span class="iconify" data-icon="akar-icons:circle-plus"></span>' : '<span class="iconify" data-icon="akar-icons:circle-minus"></span>');
-                    //.text(isPicked ? '-' : '+');
 
-                $topRowBtns.append($btnView).append($btnEdit).append($btnPick);
+                $actions.append($btnView, $btnEdit, $btnPick);
                 
                 if ($examSchool.length && !currentExamSchool())
                     $btnPick.prop('disabled', true).text('Chọn trường của đề trước');
@@ -1649,8 +1740,7 @@
                     renderSelectedExamQuestions();
                 });
 
-                $actions.append($topRowBtns);//.append($btnPick);
-                $card.append($info).append($actions);
+                $card.append($header.append($meta, $actions), renderQuestionStem(q.ContentHtml));
                 $list.append($card);
             });
         }
@@ -1938,14 +2028,14 @@
             const editingId = $('#q-id').val();
             const $school = $('#q-school-id');
             if (!editingId && $school.length && !$school.val()) {
-                Swal.fire({ icon: 'warning', text: 'Vui lòng chọn trường cho câu hỏi.' });
+                showQuestionEditorNotice({ icon: 'warning', text: 'Vui lòng chọn trường cho câu hỏi.' });
                 return;
             }
             const qType = parseInt($('#q-type-selector').val(), 10);
             const upload = document.getElementById('practice-template-file');
             const template = upload && !upload.disabled ? upload.files[0] : null;
             if (template && template.size > 20 * 1024 * 1024) {
-                Swal.fire({ icon: 'warning', text: 'Tệp mẫu không được vượt quá 20 MB.' });
+                showQuestionEditorNotice({ icon: 'warning', text: 'Tệp mẫu không được vượt quá 20 MB.' });
                 return;
             }
             const contentHtml = EditorHelper.getContent('#q-content-html');//$('#q-content-html').val();
@@ -1974,12 +2064,14 @@
                 : 'Vui lòng chờ và không đóng trang.');
             const progress = bootstrap.Modal.getOrCreateInstance(document.getElementById('saveQuestionProgressModal'));
             $btn.prop('disabled', true);
+            setQuestionEditorSaveState(true);
             progress.show();
 
-            const finishSave = () => {
+            const finishSave = (reopen) => {
                 progress.hide();
                 $btn.prop('disabled', false);
-                this.focus();
+                setQuestionEditorSaveState(false, reopen);
+                if (reopen) this.focus();
             };
             $.ajax({
                 url: '@Url.Action("SaveQuestion", "TeacherExam")',
@@ -1988,8 +2080,8 @@
                 processData: false,
                 contentType: false,
                 success: function (res) {
-                    finishSave();
                     if (res && res.IsSuccess) {
+                        finishSave(false);
                         Swal.fire({
                             icon: 'success',
                             text: res.Message,
@@ -2007,10 +2099,10 @@
                             renderSelectedExamQuestions();
                         }
 
-                        resetQuestionEditorToCreateMode();
                         loadBankFromServer();
                     } else {
-                        Swal.fire({
+                        finishSave(true);
+                        showQuestionEditorNotice({
                             icon: 'error',
                             text: (res && res.Message) ? res.Message : 'Không thể lưu câu hỏi.',
                             confirmButtonText: 'Đóng'
@@ -2018,9 +2110,9 @@
                     }
                 },
                 error: function (xhr) {
-                    finishSave();
+                    finishSave(true);
                     const uploadRejected = xhr.status === 413 || (xhr.status === 404 && template);
-                    Swal.fire({
+                    showQuestionEditorNotice({
                         icon: 'error',
                         text: uploadRejected
                             ? 'Máy chủ từ chối yêu cầu tải tệp. Vui lòng chọn tệp mẫu không quá 20 MB rồi thử lại.'
@@ -2031,22 +2123,15 @@
             });
         });
 
-        $('#btn-cancel-edit-question').on('click', function () {
-            resetQuestionEditorToCreateMode();
-            refreshQuestionBankSelection();
-        });
-
         $('#btn-modal-switch-to-edit').on('click', function () {
             if (!currentModalQuestionData) return;
-            const modalEl = document.getElementById('questionDetailModal');
-            if (window.bootstrap) {
-                if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).hide();
-                bootstrap.Tab.getOrCreateInstance(document.getElementById('tab-question-bank')).show();
-            }
             const question = currentModalQuestionData;
-            showQuestionEditor(function () {
-                applyQuestionDataToEditor(question);
-            });
+            const modalEl = document.getElementById('questionDetailModal');
+            modalEl.addEventListener('hidden.bs.modal', function () {
+                bootstrap.Tab.getOrCreateInstance(document.getElementById('tab-question-bank')).show();
+                showQuestionEditor(question, document.getElementById('btn-create-question'));
+            }, { once: true });
+            bootstrap.Modal.getOrCreateInstance(modalEl).hide();
         });
 
         // Cập nhật sự kiện lưu đề kiểm tra (Hỗ trợ cả Tạo mới và Cập nhật đề cũ + Mã kỳ thi)
@@ -2707,7 +2792,7 @@
                         if (tabBtn && window.bootstrap && bootstrap.Tab) {
                             bootstrap.Tab.getOrCreateInstance(tabBtn).show();
                         }
-                        startEditQuestion(item.QuestionId);
+                        startEditQuestion(item.QuestionId, document.getElementById('btn-create-question'));
                     });
                     const $btnTriage = $('<button type="button" class="btn btn-sm btn-outline-primary"></button>').text('Xử lý');
                     $btnTriage.on('click', function () {
@@ -2781,7 +2866,7 @@
                 renderDynamicBuilder(parseInt($(this).val(), 10), null, null);
             });
             $('#btn-create-question').on('click', function () {
-                showQuestionEditor(resetQuestionEditorToCreateMode);
+                showQuestionEditor(null, this);
             });
 
             $('#btn-filter-bank').on('click', applyQuestionBankFilters);

@@ -1437,9 +1437,6 @@ button { cursor: pointer; border: none; font-family: inherit; }
    (Quản lý bài thực hành & Ngân hàng đề của giáo viên)
    ========================================================= */
 
-.editor-card-editing {
-    border: 2px solid #ffc107 !important;
-}
 .acction-btn {
     min-width: 36px;
     display: flex;
@@ -1491,9 +1488,22 @@ button { cursor: pointer; border: none; font-family: inherit; }
     padding: 16px;
 }
 
-.bank-scroll-list {
-    max-height: 620px;
-    overflow-y: auto;
+.question-bank-stem {
+    overflow-wrap: anywhere;
+}
+
+.question-bank-stem img,
+.question-bank-stem video {
+    max-width: 100%;
+    height: auto;
+}
+
+.question-bank-stem > :last-child {
+    margin-bottom: 0;
+}
+
+.tox.tox-tinymce-inline.question-editor-toolbar {
+    z-index: 1060;
 }
 
 .selected-exam-question-row {

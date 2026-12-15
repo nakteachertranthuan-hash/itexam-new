@@ -419,6 +419,8 @@ namespace itexam_v2.Services.Exams
                 SubjectId = q.SubjectId,
                 Grade = q.Grade,
                 QuestionType = q.QuestionType,
+                Difficulty = q.Difficulty,
+                ContentHtml = q.ContentHtml,
                 Summary = q.ContentHtml == null ? null : q.ContentHtml.Substring(0,
                     q.ContentHtml.Length < QuestionPreviewSourceLength ? q.ContentHtml.Length : QuestionPreviewSourceLength),
                 UsageCount = q.ExamQuestions.Count(eq =>
