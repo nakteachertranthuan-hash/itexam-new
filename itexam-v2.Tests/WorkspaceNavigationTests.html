@@ -13,12 +13,12 @@
     const base = new URL('../', location.href).href;
     const wait = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     function assert(condition, message) { if (!condition) throw new Error(message); }
-    async function fixture(width, saved, denyStorage) {
+    async function fixture(width, saved, denyStorage, examHash) {
         if (saved === null) localStorage.removeItem(key); else localStorage.setItem(key, saved);
         const frame = document.createElement('iframe');
         frame.style.cssText = 'position:absolute;left:-10000px;height:850px;border:0;width:' + width + 'px';
         const loaded = new Promise(resolve => frame.onload = resolve);
-        frame.srcdoc = `<!doctype html><html><head><base href="${base}"><link rel="stylesheet" href="Content/requiredCSS/bootstrap.css"><link rel="stylesheet" href="Content/Site.css"><link rel="stylesheet" href="Content/learning-ui.css"></head>
+        const html = `<!doctype html><html><head><base href="${base}"><link rel="stylesheet" href="Content/requiredCSS/bootstrap.css"><link rel="stylesheet" href="Content/Site.css"><link rel="stylesheet" href="Content/learning-ui.css"></head>
           <body class="workspace-shell workspace-refined">
           <aside id="workspace-sidebar" class="workspace-sidebar"><a id="brand" href="#home">Home</a><button id="workspace-drawer-close" class="workspace-drawer-close">Close</button><nav class="workspace-menu"><a id="first-link" href="#first">First</a>
             <div id="dashboard-group" class="workspace-menu-group">
@@ -30,15 +30,36 @@
                 <a id="practices" href="#practices" data-dashboard-tab="practices">Practices</a>
                 <a id="student-accounts" href="#student-accounts" data-dashboard-tab="student-accounts">Student accounts</a>
               </div>
-            </div><button id="last-link">Last</button></nav></aside>
+            </div>
+            <div id="teacher-exam-group" class="workspace-menu-group">
+              <a class="workspace-link" href="#question-bank"><span class="workspace-label">Ngân hàng &amp; đề thi</span></a>
+              <button id="teacher-exam-toggle" class="workspace-link workspace-submenu-toggle" aria-label="Ngân hàng &amp; đề thi" aria-controls="teacher-exam-submenu" aria-expanded="false">Icon</button>
+              <div id="teacher-exam-submenu" class="workspace-submenu" role="group" aria-label="Ngân hàng &amp; đề thi">
+                <span class="workspace-submenu-title" aria-hidden="true">Ngân hàng &amp; đề thi</span>
+                <a id="question-bank" href="#question-bank" data-teacher-exam-tab="question-bank">Ngân hàng câu hỏi</a>
+                <a id="exam-builder" href="#exam-builder" data-teacher-exam-tab="exam-builder">Lắp ghép đề</a>
+                <a id="exam-manager" href="#exam-manager" data-teacher-exam-tab="exam-manager">Mở &amp; quản lý đề</a>
+                <a id="question-issues" href="#question-issues" data-teacher-exam-tab="question-issues">Báo lỗi câu hỏi</a>
+              </div>
+            </div>
+            <button id="last-link">Last</button></nav></aside>
           <button id="workspace-backdrop" class="workspace-backdrop" hidden>Backdrop</button>
           <header class="workspace-topbar"><button id="workspace-menu-toggle">Menu</button><div class="workspace-topbar-actions"><button id="workspace-focus-toggle">Focus</button></div></header>
           <main id="workspace-main" class="workspace-main"><button id="content-button">Content</button></main>
           <div id="login-owner-alerts"></div><footer class="workspace-footer"></footer>
           ${denyStorage ? '<script>Object.defineProperty(window,"localStorage",{get(){throw new Error("denied")}})<\/script>' : ''}
+          ${examHash ? `<div id="teacherExamTabs" role="tablist">
+            ${['question-bank', 'exam-builder', 'exam-manager', 'question-issues'].map((tab, i) =>
+              `<button id="tab-${tab}" type="button" role="tab" class="${i === 0 ? 'active' : ''}" data-bs-toggle="tab" data-bs-target="#pane-${tab}">${tab}</button>`).join('')}
+          </div>
+          <script src="Scripts/requiredJS/bootstrap.bundle.min.js"><\/script>` : ''}
           <script src="Scripts/workspace-navigation.js"><\/script></body></html>`;
+        const examUrl = examHash && URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+        if (examUrl) frame.src = examUrl + examHash;
+        else frame.srcdoc = html;
         document.body.appendChild(frame);
         await loaded; await wait();
+        if (examUrl) URL.revokeObjectURL(examUrl);
         const win = frame.contentWindow, doc = win.document;
         return { frame, win, doc, get: id => doc.getElementById(id), click: id => doc.getElementById(id).click(),
             key: (value, shift) => (doc.activeElement || doc).dispatchEvent(new win.KeyboardEvent('keydown', { key: value, shiftKey: !!shift, bubbles: true, cancelable: true })),
@@ -105,6 +126,40 @@
             assert(!f.visible('exams'), 'Outside pointer interaction closes the flyout');
             f.click('workspace-dashboard-submenu-toggle'); f.click('workspace-dashboard-submenu-toggle');
             assert(!f.visible('exams'), 'Clicking the pinned trigger again closes it');
+        });
+        await check('Question bank: the second sidebar group is inline when expanded and opens its own flyout on hover', async () => {
+            const f = await fixture(1440, 'false');
+            const tabs = ['question-bank', 'exam-builder', 'exam-manager', 'question-issues'];
+            assert(tabs.every(f.visible), 'All exam links are visible inline when expanded');
+            f.click('workspace-menu-toggle'); await wait();
+            assert(!tabs.some(f.visible), 'Exam links are hidden before hovering the collapsed rail');
+            f.pointer('dashboard-group', 'pointerenter');
+            f.pointer('teacher-exam-group', 'pointerenter');
+            assert(tabs.every(f.visible) && !f.visible('exams'), 'The hovered exam flyout replaces the dashboard flyout');
+            assert(f.get('teacher-exam-toggle').getAttribute('aria-expanded') === 'true', 'Exam disclosure announces that it is open');
+            f.pointer('teacher-exam-group', 'pointerleave');
+            assert(!tabs.some(f.visible), 'Leaving the exam group closes its unpinned flyout');
+        });
+        await check('Question bank: deep links, Back, and Bootstrap tabs keep the current sidebar section in sync', async () => {
+            const f = await fixture(1440, 'false', false, '#exam-manager');
+            const current = id => f.get('tab-' + id).classList.contains('active') &&
+                f.doc.querySelectorAll('[data-teacher-exam-tab][aria-current="page"]').length === 1 &&
+                f.get(id).getAttribute('aria-current') === 'page';
+            const setHash = async hash => {
+                const changed = new Promise(resolve => f.win.addEventListener('hashchange', resolve, { once: true }));
+                f.win.location.hash = hash;
+                await changed;
+            };
+            assert(current('exam-manager'), 'Initial deep link opens the matching Bootstrap tab and marks its sidebar link current');
+            await setHash('exam-builder');
+            assert(current('exam-builder'), 'Changing the hash switches the tab and current sidebar link');
+            const back = new Promise(resolve => f.win.addEventListener('hashchange', resolve, { once: true }));
+            f.win.history.back(); await back;
+            assert(current('exam-manager'), 'Back restores the previous section');
+            f.click('tab-question-issues');
+            assert(current('question-issues') && f.win.location.hash === '#question-issues', 'An in-page tab click updates the sidebar and deep link');
+            await setHash('unknown');
+            assert(current('question-bank'), 'An unknown hash falls back to the question bank');
         });
         await check('Collapsed sidebar: keyboard enters the links, tabbing away and selecting a link close the flyout', async () => {
             const f = await fixture(1440, 'true');
