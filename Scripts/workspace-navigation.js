@@ -7,42 +7,47 @@
     const close = document.getElementById('workspace-drawer-close');
     const backdrop = document.getElementById('workspace-backdrop');
     const focusToggle = document.getElementById('workspace-focus-toggle');
-    const submenu = document.getElementById('workspace-dashboard-submenu');
-    const submenuToggle = document.getElementById('workspace-dashboard-submenu-toggle');
-    const submenuGroup = submenu && submenu.parentElement;
+    const submenuToggles = sidebar.querySelectorAll('.workspace-submenu-toggle');
     const mobile = window.matchMedia('(max-width: 991.98px)');
     const storageKey = 'itexam.workspace.sidebarCollapsed';
     let collapsed = window.matchMedia('(max-width: 1199.98px)').matches;
     let drawerOpen = false;
     let focused = false;
-    let submenuPinned = false;
+    let openGroup = null;
     try {
         const saved = localStorage.getItem(storageKey);
         if (saved !== null) collapsed = saved === 'true';
     } catch (error) { /* Navigation must also work with storage disabled. */ }
 
     function isSubmenuMode() {
-        return submenu && collapsed && !mobile.matches && !focused;
+        return collapsed && !mobile.matches && !focused;
     }
 
     function closeSubmenu(restoreFocus) {
-        if (!submenu) return;
+        if (!openGroup) return;
+        const {group, submenu, submenuToggle} = openGroup;
         const hadFocus = submenu.contains(document.activeElement);
-        submenuGroup.classList.remove('is-submenu-open');
+        openGroup = null;
+        group.classList.remove('is-submenu-open');
         submenuToggle.setAttribute('aria-expanded', 'false');
-        submenuPinned = false;
         if ((restoreFocus || hadFocus) && isSubmenuMode()) submenuToggle.focus();
     }
 
-    function openSubmenu(pin, focusFirst) {
+    function openSubmenu(entry, pin, focusFirst) {
         if (!isSubmenuMode()) return;
-        submenuPinned = submenuPinned || pin;
-        submenuGroup.classList.add('is-submenu-open');
+        if (openGroup !== entry) {
+            closeSubmenu();
+            openGroup = entry;
+            entry.pinned = false;
+        }
+        const {group, submenu, submenuToggle} = entry;
+        entry.pinned = entry.pinned || pin;
+        group.classList.add('is-submenu-open');
         submenuToggle.setAttribute('aria-expanded', 'true');
         const anchor = submenuToggle.getBoundingClientRect();
-        submenuGroup.style.setProperty('--workspace-submenu-trigger-top', anchor.top + 'px');
-        submenuGroup.style.setProperty('--workspace-submenu-trigger-right', anchor.right + 'px');
-        submenuGroup.style.setProperty('--workspace-submenu-trigger-height', anchor.height + 'px');
+        group.style.setProperty('--workspace-submenu-trigger-top', anchor.top + 'px');
+        group.style.setProperty('--workspace-submenu-trigger-right', anchor.right + 'px');
+        group.style.setProperty('--workspace-submenu-trigger-height', anchor.height + 'px');
         const top = Math.min(anchor.top, window.innerHeight - submenu.offsetHeight - 8);
         submenu.style.top = Math.max(8, top) + 'px';
         if (focusFirst) submenu.querySelector('a').focus();
@@ -78,8 +83,8 @@
         focusToggle.setAttribute('aria-label', focused ? 'Thoát chế độ tập trung' : 'Chế độ tập trung');
         focusToggle.title = focusToggle.getAttribute('aria-label');
         closeSubmenu();
-        if (submenuToggle && document.activeElement === submenuToggle && !isSubmenuMode() && !sidebarHidden) {
-            submenuGroup.querySelector('a.workspace-link').focus();
+        if (!isSubmenuMode() && !sidebarHidden && Array.from(submenuToggles).includes(document.activeElement)) {
+            document.activeElement.parentElement.querySelector('a.workspace-link').focus();
         }
     }
 
@@ -115,7 +120,7 @@
     });
 
     document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && submenu && submenuGroup.classList.contains('is-submenu-open')) {
+        if (event.key === 'Escape' && openGroup) {
             event.preventDefault();
             closeSubmenu(true);
         } else if (event.key === 'Escape' && drawerOpen) {
@@ -138,6 +143,7 @@
         }
     });
     document.addEventListener('focusin', function (event) {
+        if (openGroup && !openGroup.group.contains(event.target)) closeSubmenu();
         if (mobile.matches && drawerOpen && !sidebar.contains(event.target)) close.focus();
     });
     function resetForViewport() {
@@ -151,35 +157,37 @@
     else mobile.addListener(resetForViewport);
     window.addEventListener('pageshow', resetForViewport);
 
-    if (submenu) {
+    submenuToggles.forEach(function (submenuToggle) {
+        const submenu = document.getElementById(submenuToggle.getAttribute('aria-controls'));
+        const group = submenuToggle.parentElement;
+        const entry = {group, submenu, submenuToggle, pinned: false};
         submenuToggle.addEventListener('click', function (event) {
-            if (submenuPinned) closeSubmenu(true);
-            else openSubmenu(true, event.detail === 0);
+            if (openGroup === entry && entry.pinned) closeSubmenu(true);
+            else openSubmenu(entry, true, event.detail === 0);
         });
         submenuToggle.addEventListener('keydown', function (event) {
             if (event.key === 'ArrowDown' && isSubmenuMode()) {
                 event.preventDefault();
-                openSubmenu(true, true);
+                openSubmenu(entry, true, true);
             }
         });
-        submenuGroup.addEventListener('pointerenter', function (event) {
-            if (event.pointerType === 'mouse') openSubmenu(false, false);
+        group.addEventListener('pointerenter', function (event) {
+            if (event.pointerType === 'mouse') openSubmenu(entry, false, false);
         });
-        submenuGroup.addEventListener('pointerleave', function () {
-            if (!submenuPinned && !submenuGroup.contains(document.activeElement)) closeSubmenu();
-        });
-        submenuGroup.addEventListener('focusout', function (event) {
-            if (!submenuGroup.contains(event.relatedTarget)) closeSubmenu();
+        group.addEventListener('pointerleave', function () {
+            if (openGroup === entry && !entry.pinned && !group.contains(document.activeElement)) closeSubmenu();
         });
         submenu.querySelectorAll('a').forEach(function (link) {
-            link.addEventListener('click', function () { closeSubmenu(); });
+            link.addEventListener('click', function () {
+                if (openGroup === entry) closeSubmenu();
+            });
         });
-        document.addEventListener('pointerdown', function (event) {
-            if (!submenuGroup.contains(event.target)) closeSubmenu();
-        });
-        sidebar.querySelector('.workspace-menu').addEventListener('scroll', function () { closeSubmenu(); });
-        window.addEventListener('resize', function () { closeSubmenu(); });
-    }
+    });
+    document.addEventListener('pointerdown', function (event) {
+        if (openGroup && !openGroup.group.contains(event.target)) closeSubmenu();
+    });
+    sidebar.querySelector('.workspace-menu').addEventListener('scroll', function () { closeSubmenu(); });
+    window.addEventListener('resize', function () { closeSubmenu(); });
 
     function updateDashboardLink() {
         const links = sidebar.querySelectorAll('[data-dashboard-tab]');
@@ -194,5 +202,39 @@
     }
     window.addEventListener('hashchange', updateDashboardLink);
     updateDashboardLink();
+
+    const examTabs = document.getElementById('teacherExamTabs');
+    if (examTabs) {
+        const links = sidebar.querySelectorAll('[data-teacher-exam-tab]');
+        const tabs = Array.from(examTabs.querySelectorAll('[role="tab"]'));
+
+        function updateExamLinks() {
+            const active = examTabs.querySelector('[role="tab"].active');
+            links.forEach(function (link) {
+                const current = !!active && active.id === 'tab-' + link.dataset.teacherExamTab;
+                link.classList.toggle('is-active', current);
+                if (current) link.setAttribute('aria-current', 'page');
+                else link.removeAttribute('aria-current');
+            });
+        }
+
+        function openExamTabFromHash() {
+            const tab = tabs.find(function (button) { return 'tab-' + window.location.hash.slice(1) === button.id; }) || tabs[0];
+            bootstrap.Tab.getOrCreateInstance(tab).show();
+            updateExamLinks();
+        }
+
+        examTabs.addEventListener('shown.bs.tab', function (event) {
+            const hash = '#' + event.target.id.slice(4);
+            if (window.location.hash !== hash) {
+                const url = new URL(window.location.href);
+                url.hash = hash;
+                history.replaceState(history.state, '', url);
+            }
+            updateExamLinks();
+        });
+        window.addEventListener('hashchange', openExamTabFromHash);
+        document.addEventListener('DOMContentLoaded', openExamTabFromHash);
+    }
     render();
 }());

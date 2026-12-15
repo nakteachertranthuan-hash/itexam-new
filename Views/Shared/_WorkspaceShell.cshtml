@@ -52,7 +52,20 @@
             <p class="workspace-menu-heading workspace-label">Chuẩn bị học liệu</p>
             @MenuLink("Soạn bài giảng", "bi:journal-code", "Manage", "Lesson", controller == "lesson" && action == "manage")
             @MenuLink("Quản lý thực hành", "mdi:monitor-edit", "Manage", "Practice", controller == "practice")
-            @MenuLink("Ngân hàng & đề thi", "mdi:database-outline", "Index", "TeacherExam", controller == "teacherexam")
+            <div class="workspace-menu-group">
+                @MenuLink("Ngân hàng & đề thi", "mdi:database-outline", "Index", "TeacherExam", controller == "teacherexam")
+                <button type="button" class="workspace-link workspace-submenu-toggle @(controller == "teacherexam" ? "is-active" : "")"
+                        aria-label="Ngân hàng &amp; đề thi" title="Ngân hàng &amp; đề thi" aria-controls="workspace-teacher-exam-submenu" aria-expanded="false">
+                    <span class="iconify" data-icon="mdi:database-outline" aria-hidden="true"></span>
+                </button>
+                <div id="workspace-teacher-exam-submenu" class="workspace-submenu" role="group" aria-label="Ngân hàng &amp; đề thi">
+                    <span class="workspace-submenu-title" aria-hidden="true">Ngân hàng &amp; đề thi</span>
+                    <a href="@Url.Action("Index", "TeacherExam")#question-bank" data-teacher-exam-tab="question-bank">Ngân hàng câu hỏi</a>
+                    <a href="@Url.Action("Index", "TeacherExam")#exam-builder" data-teacher-exam-tab="exam-builder">Lắp ghép đề</a>
+                    <a href="@Url.Action("Index", "TeacherExam")#exam-manager" data-teacher-exam-tab="exam-manager">Mở &amp; quản lý đề</a>
+                    <a href="@Url.Action("Index", "TeacherExam")#question-issues" data-teacher-exam-tab="question-issues">Báo lỗi câu hỏi</a>
+                </div>
+            </div>
             <p class="workspace-menu-heading workspace-label">Cá nhân</p>
             @MenuLink("Hồ sơ giáo viên", "bi:person-circle", "TeacherProfile", "Account", controller == "account" && action == "teacherprofile")
         }
