@@ -76,6 +76,7 @@ body.workspace-shell.workspace-refined.workspace-midnight {
 }
 .workspace-shell.workspace-refined.workspace-midnight :is(.form-control:disabled, .form-select:disabled) { background-color: var(--bg-page); color: var(--text-secondary); }
 .workspace-shell.workspace-refined.workspace-midnight .form-select { --bs-form-select-bg-img: var(--select-indicator); }
+.workspace-shell.workspace-refined.workspace-midnight .ts-wrapper.single .ts-control { background-image: var(--select-indicator); }
 .workspace-shell.workspace-refined.workspace-midnight :is(.form-control::placeholder, .ts-control input::placeholder) { color: var(--text-secondary); opacity: 1; }
 .workspace-shell.workspace-refined.workspace-midnight :is(.ts-control .item, .ts-dropdown .option) { color: var(--text-main); }
 .workspace-shell.workspace-refined.workspace-midnight :is(.ts-dropdown .active, .ts-dropdown .selected) { background: var(--color-primary-soft); color: var(--color-primary-text); }
