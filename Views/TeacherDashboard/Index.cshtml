@@ -681,7 +681,8 @@
         bindRosterStatusBadges('#exam-roster-summary', '#exam-filter-status');
 
         const exportExamResultsUrl = '@Url.Action("ExportExamResults", "TeacherDashboard")';
-        const downloadExamDrawingsUrl = '@Url.Action("DownloadExamDrawingZip", "TeacherDashboard")';
+        const downloadExamDrawingsUrl = '@Url.Action("Download", "ExamDrawingZip")';
+        const examDrawingZipProgressUrl = '@Url.Action("Progress", "ExamDrawingZip")';
         const downloadPracticeGradeTemplateUrl = '@Url.Action("DownloadPracticeGradeTemplate", "TeacherDashboard")';
         const previewPracticeGradeImportUrl = '@Url.Action("PreviewPracticeGradeImport", "TeacherDashboard")';
         const commitPracticeGradeImportUrl = '@Url.Action("CommitPracticeGradeImport", "TeacherDashboard")';
@@ -745,6 +746,78 @@
             return name.replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '') || 'Anh-drawio.zip';
         }
 
+        function watchExamDrawingZipProgress(progressToken, $button) {
+            let stopped = false;
+            let timer = setTimeout(poll, 700);
+
+            async function poll() {
+                try {
+                    const response = await fetch(examDrawingZipProgressUrl + '?progressToken=' + progressToken,
+                        { credentials: 'same-origin' });
+                    if (response.ok && !response.redirected && response.status !== 204) {
+                        const progress = await response.json();
+                        if (!stopped && progress.Stage === 'fetching') {
+                            $button.text('Đang lấy ảnh ' + progress.Completed + '/' + progress.Total + '…');
+                        } else if (!stopped && progress.Stage === 'compressing') {
+                            $button.text('Đang nén…');
+                        }
+                    }
+                } catch {
+                    // Progress is optional; the download request handles its own errors.
+                } finally {
+                    if (!stopped) timer = setTimeout(poll, 700);
+                }
+            }
+
+            return function () {
+                stopped = true;
+                clearTimeout(timer);
+            };
+        }
+
+        async function readExamDrawingZip(response, $button) {
+            const label = 'Đang tải về…';
+            $button.text(label);
+            const length = Number(response.headers.get('Content-Length'));
+            const encoding = response.headers.get('Content-Encoding');
+            if (!Number.isFinite(length) || length <= 0 || !response.body || !response.body.getReader ||
+                (encoding && encoding.toLowerCase() !== 'identity')) {
+                return response.blob();
+            }
+
+            const reader = response.body.getReader();
+            const type = 'application/zip';
+            const batchSize = 8 * 1024 * 1024;
+            const parts = [];
+            let pending = [];
+            let pendingBytes = 0;
+            let received = 0;
+            let lastPercent = -1;
+            try {
+                while (true) {
+                    const chunk = await reader.read();
+                    if (chunk.done) break;
+                    const size = chunk.value.byteLength;
+                    pending.push(chunk.value);
+                    pendingBytes += size;
+                    if (pendingBytes >= batchSize) {
+                        parts.push(new Blob(pending, { type }));
+                        pending = [];
+                        pendingBytes = 0;
+                    }
+                    received += size;
+                    const percent = Math.min(100, Math.floor(received / length * 100));
+                    if (percent !== lastPercent) {
+                        lastPercent = percent;
+                        $button.text('Đang tải về… ' + percent + '%');
+                    }
+                }
+            } finally {
+                reader.releaseLock();
+            }
+            return new Blob(parts.concat(pending), { type });
+        }
+
         $('#btn-download-exam-drawings').on('click', async function () {
             const examId = $('#exam-filter-exam').val();
             const classId = $('#exam-filter-class').val();
@@ -754,10 +827,18 @@
             const label = $button.text();
             downloadingExamDrawings = true;
             $button.prop('disabled', true).text('Đang tải ZIP...');
+            let stopProgress = function () {};
             try {
-                const url = downloadExamDrawingsUrl + '?examId=' + encodeURIComponent(examId) +
+                let url = downloadExamDrawingsUrl + '?examId=' + encodeURIComponent(examId) +
                     '&classId=' + encodeURIComponent(classId);
+                if (window.crypto && window.crypto.getRandomValues) {
+                    const random = window.crypto.getRandomValues(new Uint8Array(16));
+                    const token = Array.from(random, byte => byte.toString(16).padStart(2, '0')).join('');
+                    url += '&progressToken=' + token;
+                    stopProgress = watchExamDrawingZipProgress(token, $button);
+                }
                 const response = await fetch(url, { credentials: 'same-origin' });
+                stopProgress();
                 if (response.redirected || response.status === 401) {
                     Swal.fire({ icon: 'error', text: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để tải ZIP ảnh draw.io.' });
                     return;
@@ -774,7 +855,7 @@
                 }
 
                 const fileName = examDrawingZipFileName(response.headers.get('Content-Disposition'));
-                const objectUrl = URL.createObjectURL(await response.blob());
+                const objectUrl = URL.createObjectURL(await readExamDrawingZip(response, $button));
                 const link = document.createElement('a');
                 link.href = objectUrl;
                 link.download = fileName;
@@ -785,6 +866,7 @@
             } catch {
                 Swal.fire({ icon: 'error', text: 'Không thể tải ZIP ảnh draw.io. Vui lòng thử lại.' });
             } finally {
+                stopProgress();
                 downloadingExamDrawings = false;
                 $button.text(label);
                 refreshExamActions();

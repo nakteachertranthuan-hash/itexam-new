@@ -56,6 +56,14 @@ async function checkDrawingZipDownload() {
     const downloads = [];
     const alerts = [];
     const revoked = [];
+    const blobParts = [];
+    const timers = new Map();
+    const token = '01010101010101010101010101010101';
+    const progressUpdates = [
+        { Stage: 'fetching', Completed: 2, Total: 5 },
+        { Stage: 'compressing', Completed: 5, Total: 5 }
+    ];
+    let nextTimer = 0;
     let handler;
     let respond;
     let requests = 0;
@@ -79,14 +87,24 @@ async function checkDrawingZipDownload() {
             return { prop() {} };
         },
         Swal: { fire({ icon, text }) { assert.equal(icon, 'error'); alerts.push(text); } },
+        window: { crypto: { getRandomValues: bytes => bytes.fill(1) } },
+        Blob: class extends Blob {
+            constructor(parts, options) {
+                super(parts, options);
+                blobParts.push(parts);
+            }
+        },
         fetch(url, options) {
-            assert.equal(url, '/TeacherDashboard/DownloadExamDrawingZip?examId=0&classId=8%20A');
             assert.equal(options.credentials, 'same-origin');
+            if (url === '/ExamDrawingZip/Progress?progressToken=' + token) {
+                return Promise.resolve({ ok: true, json: async () => progressUpdates.shift() });
+            }
+            assert.equal(url, '/ExamDrawingZip/Download?examId=0&classId=8%20A&progressToken=' + token);
             requests++;
             return new Promise(resolve => { respond = resolve; });
         },
         URL: {
-            createObjectURL(blob) { assert.equal(blob, 'zip bytes'); return 'blob:zip'; },
+            createObjectURL(blob) { assert.equal(blob.size, 10); assert.equal(blob.type, 'application/zip'); return 'blob:zip'; },
             revokeObjectURL(url) { revoked.push(url); }
         },
         document: {
@@ -96,7 +114,13 @@ async function checkDrawingZipDownload() {
                 return { click() { assert.equal(this.href, 'blob:zip'); downloads.push(this.download); }, remove() {} };
             }
         },
-        setTimeout(callback) { callback(); }
+        setTimeout(callback, delay) {
+            if (delay === 0) return callback();
+            assert.equal(delay, 700);
+            timers.set(++nextTimer, callback);
+            return nextTimer;
+        },
+        clearTimeout(id) { timers.delete(id); }
     };
     const refreshStart = source.indexOf('function refreshExamActions()');
     const refreshEnd = source.indexOf("$('#exam-filter-class, #exam-filter-exam').on", refreshStart);
@@ -104,7 +128,8 @@ async function checkDrawingZipDownload() {
     const zipEnd = source.indexOf('function resetPracticeGradeImportUi()', zipStart);
     assert.ok(refreshStart >= 0 && refreshEnd > refreshStart && zipStart >= 0 && zipEnd > zipStart);
     vm.createContext(downloadContext);
-    vm.runInContext("let downloadingExamDrawings = false; const downloadExamDrawingsUrl = '/TeacherDashboard/DownloadExamDrawingZip';" +
+    vm.runInContext("let downloadingExamDrawings = false; const downloadExamDrawingsUrl = '/ExamDrawingZip/Download';" +
+        "const examDrawingZipProgressUrl = '/ExamDrawingZip/Progress';" +
         source.slice(refreshStart, refreshEnd) + source.slice(zipStart, zipEnd), downloadContext);
 
     for (const [status, text] of [[403, 'Bạn không có quyền tải.'], [404, 'Lớp chưa có ảnh.']]) {
@@ -122,6 +147,7 @@ async function checkDrawingZipDownload() {
     }
     assert.equal(requests, 2);
     assert.deepEqual(downloads, []);
+    assert.equal(timers.size, 0);
 
     const htmlResponse = {
         ok: true,
@@ -143,28 +169,77 @@ async function checkDrawingZipDownload() {
     assert.deepEqual(downloads, []);
 
     const pending = handler.call(button);
+    for (const label of ['Đang lấy ảnh 2/5…', 'Đang nén…']) {
+        const [id, poll] = timers.entries().next().value;
+        timers.delete(id);
+        await poll();
+        assert.equal(button.label, label);
+    }
     selection.classId = '';
+    const chunks = [
+        { label: 'Đang tải về…', value: new Uint8Array(4) },
+        { label: 'Đang tải về… 40%', value: new Uint8Array(6) },
+        { label: 'Đang tải về… 100%', done: true }
+    ];
     respond({
         ok: true,
         headers: {
             get: header => ({
                 'Content-Type': 'application/zip',
+                'Content-Length': '10',
                 'Content-Disposition': 'attachment; filename="fallback.zip"; filename*=UTF-8\'vi\'%E1%BA%A2nh%20l%E1%BB%9Bp.zip'
             })[header]
         },
-        blob: async () => 'zip bytes'
+        body: { getReader: () => ({
+            async read() {
+                const chunk = chunks.shift();
+                assert.equal(button.label, chunk.label);
+                return chunk;
+            },
+            releaseLock() {}
+        }) }
     });
     await pending;
     assert.deepEqual(downloads, ['Ảnh lớp.zip']);
     assert.deepEqual(revoked, ['blob:zip']);
     assert.equal(button.disabled, true, 'Do not re-enable if the teacher cleared the class while downloading');
     assert.equal(button.label, originalLabel);
+    assert.equal(timers.size, 0);
+
+    const withoutLength = await downloadContext.readExamDrawingZip({
+        headers: { get: () => null },
+        blob: async () => 'zip bytes'
+    }, button);
+    assert.equal(withoutLength, 'zip bytes');
+    assert.equal(button.label, 'Đang tải về…');
+
+    const batchSize = 8 * 1024 * 1024;
+    const fullBatch = new Uint8Array(batchSize).fill(37);
+    const tail = Uint8Array.of(61);
+    const largeZipChunks = [fullBatch, fullBatch, tail];
+    const largeZip = await downloadContext.readExamDrawingZip({
+        headers: { get: header => header === 'Content-Length' ? String(2 * batchSize + 1) : null },
+        body: { getReader: () => ({
+            async read() {
+                assert.equal(blobParts.length, 1 + Math.min(2, 3 - largeZipChunks.length));
+                return largeZipChunks.length ? { value: largeZipChunks.shift() } : { done: true };
+            },
+            releaseLock() {}
+        }) }
+    }, button);
+    assert.equal(largeZip.type, 'application/zip');
+    assert.equal(largeZip.size, 2 * batchSize + 1);
+    assert.equal(blobParts.length, 4);
+    assert.equal(blobParts[3].length, 3);
+    assert.ok(blobParts[3][0] instanceof Blob && blobParts[3][1] instanceof Blob);
+    assert.equal(Buffer.from(await largeZip.arrayBuffer()).compare(Buffer.concat([fullBatch, fullBatch, tail])), 0);
+    assert.equal(button.label, 'Đang tải về… 100%');
 
     const name = downloadContext.examDrawingZipFileName;
     assert.equal(name('attachment; filename="Đề; lớp.zip"; filename*=UTF-8\'\'%GG'), 'Đề; lớp.zip');
     assert.equal(name("attachment; filename*=UTF-8''..%2F8A.zip"), '_8A.zip');
     assert.equal(name(null), 'Anh-drawio.zip');
-    console.log('PASS teacher desk: ZIP errors and expired sessions stay in place; only ZIP responses are saved with UTF-8 filenames');
+    console.log('PASS teacher desk: ZIP errors and expired sessions stay in place; ZIP stages, download percentage, and UTF-8 filenames');
 }
 
 checkDrawingZipDownload().catch(error => {
