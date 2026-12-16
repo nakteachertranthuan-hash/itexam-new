@@ -1,15 +1,6 @@
 /* Functional-page theme. Public homepage tokens and marketing styles are untouched. */
 body.workspace-shell,
 main.auth-index {
-    --work-ink: #18332f;
-    --work-green: #216b56;
-    --work-paper: #f5f8f6;
-    --work-muted: #536760;
-    --work-line: #d5e2db;
-    --font-body: 'Be Vietnam Pro', 'Nunito', sans-serif;
-    --font-display: 'Be Vietnam Pro', 'Nunito', sans-serif;
-    --dark: var(--work-ink);
-    --brown: var(--work-muted);
     font-family: var(--font-body);
 }
 
@@ -179,15 +170,6 @@ main.auth-index { background: var(--work-paper); padding: 56px 32px; gap: 72px; 
 
 /* Revised functional layout only. Home, auth and live assessment surfaces keep the first theme. */
 body.workspace-shell.workspace-refined {
-    --work-ink: #172c49;
-    --work-green: #2459b8;
-    --work-paper: #f3f6fb;
-    --work-muted: #5c6e87;
-    --work-line: #dbe4ef;
-    --font-body: 'Be Vietnam Pro', 'Nunito', sans-serif;
-    --font-display: 'Be Vietnam Pro', 'Nunito', sans-serif;
-    --dark: var(--work-ink);
-    --brown: var(--work-muted);
     font-family: var(--font-body);
 }
 .workspace-shell.workspace-refined :focus-visible { outline: 3px solid #2459b8; outline-offset: 3px; }

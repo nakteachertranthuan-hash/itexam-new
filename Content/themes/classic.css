@@ -1,0 +1,20 @@
+/* Original functional-page tokens. Keep this palette independent of layout. */
+body.workspace-shell,
+main.auth-index {
+    --work-ink: #18332f;
+    --work-green: #216b56;
+    --work-paper: #f5f8f6;
+    --work-muted: #536760;
+    --work-line: #d5e2db;
+    --font-body: 'Be Vietnam Pro', 'Nunito', sans-serif;
+    --font-display: 'Be Vietnam Pro', 'Nunito', sans-serif;
+    --dark: var(--work-ink);
+    --brown: var(--work-muted);
+}
+body.workspace-shell.workspace-refined {
+    --work-ink: #172c49;
+    --work-green: #2459b8;
+    --work-paper: #f3f6fb;
+    --work-muted: #5c6e87;
+    --work-line: #dbe4ef;
+}

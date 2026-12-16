@@ -93,6 +93,7 @@
     <Compile Include="PresenceCommandTests.cs" />
     <Compile Include="ClassCapacityTests.cs" />
     <Compile Include="Program.cs" />
+    <Compile Include="WorkspaceStyleTests.cs" />
     <None Include="packages.config" />
   </ItemGroup>
   <Import Project="$(MSBuildBinPath)\Microsoft.CSharp.targets" />
