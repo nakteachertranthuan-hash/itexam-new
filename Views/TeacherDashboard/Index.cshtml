@@ -58,7 +58,25 @@
         }
 
         <div class="teacher-desk-layout">
+        <aside id="teacher-class-rail" class="teacher-class-rail" aria-labelledby="teacher-class-rail-title" hidden>
+            <div class="teacher-rail-heading">
+                <h2 id="teacher-class-rail-title">Lớp phụ trách</h2>
+                <span id="teacher-class-count" aria-live="polite"></span>
+            </div>
+            <label class="teacher-rail-filter" for="teacher-class-filter">Lọc lớp hoặc khối
+                <input id="teacher-class-filter" type="search" placeholder="Tìm lớp, khối…" autocomplete="off" aria-controls="teacher-class-list" />
+            </label>
+            <div id="teacher-class-list" class="teacher-class-list" role="region" aria-label="Danh sách lớp phụ trách" tabindex="0"></div>
+            <p id="teacher-class-empty" class="teacher-rail-empty" hidden>Không tìm thấy lớp phù hợp.</p>
+        </aside>
         <section class="teacher-working-area" aria-labelledby="classroom-work-title">
+            <div id="teacher-selected-class" class="teacher-selected-class" hidden>
+                <div><h2 id="teacher-selected-class-name">Chọn lớp học</h2><p id="teacher-selected-class-context"></p></div>
+                <div class="teacher-submission-progress">
+                    <output id="teacher-submission-label" aria-live="polite">Chọn đề kiểm tra</output>
+                    <progress id="teacher-submission-progress" value="0" max="1" aria-label="Tiến độ nộp bài" hidden></progress>
+                </div>
+            </div>
             <h2 id="classroom-work-title" class="desk-section-title">Theo dõi lớp học</h2>
             <nav class="desk-section-nav" aria-label="Nội dung bàn làm việc">
                 <a href="#exams" data-desk-tab="exams" class="is-active" aria-current="page">Kết quả kiểm tra</a>
@@ -73,7 +91,7 @@
                 <div id="pane-teacher-exams" class="teacher-tab-pane">
                     <div class="filter-toolbar">
                         <div class="row g-2 align-items-end">
-                            <div class="col-lg-3 col-md-6">
+                            <div class="col-lg-3 col-md-6 dashboard-class-filter">
                                 <label for="exam-filter-class" class="form-label small fw-bold text-secondary mb-1">
                                     Lớp học
                                 </label>
@@ -102,7 +120,7 @@
                                                 cls.StudentCount,
                                                 archivedTag);
 
-                                            <option value="@cls.Id" data-grade="@gradeNumber" data-subject-ids="@string.Join(",", cls.SubjectIds)" data-school-year="@(cls.SchoolYear ?? string.Empty)">@optionText</option>
+                                            <option value="@cls.Id" data-grade="@gradeNumber" data-class-name="@cls.ClassName" data-student-count="@cls.StudentCount" data-subject-ids="@string.Join(",", cls.SubjectIds)" data-school-year="@(cls.SchoolYear ?? string.Empty)">@optionText</option>
                                         }
                                     }
                                 </select>
@@ -200,7 +218,7 @@
                 <div id="pane-teacher-practices" class="teacher-tab-pane d-none">
                     <div class="filter-toolbar">
                         <div class="row g-2 align-items-end">
-                            <div class="col-lg-3 col-md-6">
+                            <div class="col-lg-3 col-md-6 dashboard-class-filter">
                                 <label for="practice-filter-class" class="form-label small fw-bold text-secondary mb-1">
                                     Lớp học
                                 </label>
@@ -226,7 +244,7 @@
                                                 schoolSuffix,
                                                 archivedTag);
 
-                                            <option value="@cls.Id" data-grade="@gradeNumber" data-subject-ids="@string.Join(",", cls.PracticeSubjectIds)" data-school-year="@(cls.SchoolYear ?? string.Empty)">@optionText</option>
+                                            <option value="@cls.Id" data-grade="@gradeNumber" data-class-name="@cls.ClassName" data-student-count="@cls.StudentCount" data-subject-ids="@string.Join(",", cls.PracticeSubjectIds)" data-school-year="@(cls.SchoolYear ?? string.Empty)">@optionText</option>
                                         }
                                     }
                                 </select>
@@ -309,7 +327,7 @@
                 <div id="pane-teacher-student-accounts" class="teacher-tab-pane d-none">
                     <div class="filter-toolbar">
                         <div class="row g-2 align-items-end">
-                            <div class="col-lg-4 col-md-5">
+                            <div class="col-lg-4 col-md-5 dashboard-class-filter">
                                 <label for="account-filter-class" class="form-label small fw-bold text-secondary mb-1">Chọn lớp học</label>
                                 <select id="account-filter-class" class="form-select form-select-sm js-searchable-select">
                                     <option value="">-- Chọn lớp học --</option>
@@ -317,7 +335,7 @@
                                     {
                                         foreach (var cls in Model.StudentAccountClasses)
                                         {
-                                            <option value="@cls.Id" data-school-year="@cls.SchoolYear">Lớp @cls.ClassName (@cls.SchoolYear)</option>
+                                            <option value="@cls.Id" data-grade="@((int)cls.Grade)" data-class-name="@cls.ClassName" data-student-count="@cls.StudentCount" data-school-year="@cls.SchoolYear">Lớp @cls.ClassName (@cls.SchoolYear)</option>
                                         }
                                     }
                                 </select>
@@ -535,6 +553,7 @@
 </main>
 @section scripts {
     <script src="@Url.Content("~/Scripts/activation-codes.js")"></script>
+    <script src="@Url.Content("~/Scripts/teacher-class-rail.js")?v=20261216-1"></script>
     <script>
     (function ($) {
         const examResultDetailBaseUrl = '@Url.Action("Result", "Exam")';
@@ -547,6 +566,7 @@
 
         // Lưu trữ danh sách sĩ số lớp vừa tải về để lọc nhanh theo Trạng thái (Đã nộp / Đang làm / Chưa làm)
         let currentExamRosterData = [];
+        let examRequestVersion = 0;
         let lastExamUpdatedTime = '';
 
         let currentPracticeRosterData = [];
@@ -554,6 +574,19 @@
         let practiceRequestVersion = 0;
         let openPracticeCount = null;
         let practiceLockPending = false;
+
+        function notifyDeskRoster(tab, state, roster) {
+            const prefix = tab === 'exams' ? 'exam' : 'practice';
+            document.dispatchEvent(new CustomEvent('itexam:roster-state', { detail: {
+                tab: tab, state: state, classId: $('#' + prefix + '-filter-class').val(),
+                assessmentId: $('#' + prefix + '-filter-' + (tab === 'exams' ? 'exam' : 'topic')).val(),
+                total: roster ? roster.length : 0,
+                submitted: roster ? roster.filter(function (row) {
+                    return tab === 'exams' ? row.StatusCode === 'Completed'
+                        : ['Submitted', 'Reviewed', 'Graded'].includes(row.StatusCode);
+                }).length : 0
+            } }));
+        }
 
         function bindRosterStatusBadges(summarySelector, filterSelector) {
             $(summarySelector).on('click', 'button[data-status]', function () {
@@ -1260,6 +1293,8 @@
         });
 
         function resetExamRosterPrompt() {
+            examRequestVersion++;
+            notifyDeskRoster('exams', 'prompt');
             currentExamRosterData = [];
             lastExamUpdatedTime = '';
             currentExamScoreSort = 'none';
@@ -1292,6 +1327,8 @@
         }
 
         function loadClassExamRoster(classId, examId) {
+            const requestVersion = ++examRequestVersion;
+            notifyDeskRoster('exams', 'loading');
             const $reloadBtn = $('#btn-reload-exam-roster');
             $reloadBtn.prop('disabled', true);
             $reloadBtn.find('.btn-reload-text').text('Đang tải...');
@@ -1311,8 +1348,10 @@
                 _t: new Date().getTime()
             })
             .done(function (res) {
+                if (requestVersion !== examRequestVersion) return;
                 if (!res || !res.IsSuccess || !Array.isArray(res.Data)) {
                     currentExamRosterData = [];
+                    notifyDeskRoster('exams', 'error');
                     $('#exam-roster-summary').text('Không tải được dữ liệu.');
                     $('#exam-roster-container').html(
                         '<div class="alert alert-danger mb-0">' +
@@ -1328,13 +1367,16 @@
                 renderClassExamRosterTable(currentExamRosterData);
             })
             .fail(function () {
+                if (requestVersion !== examRequestVersion) return;
                 currentExamRosterData = [];
+                notifyDeskRoster('exams', 'error');
                 $('#exam-roster-summary').text('Không tải được dữ liệu.');
                 $('#exam-roster-container').html(
                     '<div class="alert alert-danger mb-0">Lỗi kết nối máy chủ khi tải lại dữ liệu. Vui lòng thử lại.</div>'
                 );
             })
             .always(function () {
+                if (requestVersion !== examRequestVersion) return;
                 $reloadBtn.prop('disabled', false);
                 $reloadBtn.find('.btn-reload-text').text('Làm mới');
             });
@@ -1379,6 +1421,7 @@
         }
 
         function renderClassExamRosterSummary(fullRoster) {
+            notifyDeskRoster('exams', 'ready', fullRoster);
             const $summary = $('#exam-roster-summary').empty();
             if (fullRoster.length === 0) return;
             // 1. Thống kê tổng quan trên sĩ số cả lớp
@@ -1655,6 +1698,7 @@
         });
 
         function resetPracticeRosterPrompt() {
+            notifyDeskRoster('practices', 'prompt');
             practiceRequestVersion++;
             currentPracticeRosterData = [];
             lastPracticeUpdatedTime = '';
@@ -1675,6 +1719,7 @@
         }
 
         function loadClassPracticeRoster(classId, topicId) {
+            notifyDeskRoster('practices', 'loading');
             const requestVersion = ++practiceRequestVersion;
             openPracticeCount = null;
             currentPracticeRosterData = [];
@@ -1703,6 +1748,7 @@
                 if (requestVersion !== practiceRequestVersion) return;
                 if (!res || !res.IsSuccess || !Array.isArray(res.Data)) {
                     currentPracticeRosterData = [];
+                    notifyDeskRoster('practices', 'error');
                     $('#practice-roster-summary').text('Không tải được dữ liệu.');
                     $('#practice-list-container').empty().append($('<div class="alert alert-danger mb-0"></div>')
                         .text((res && res.Message) ? res.Message : 'Không tải được danh sách bài thực hành.'));
@@ -1718,6 +1764,7 @@
             .fail(function () {
                 if (requestVersion !== practiceRequestVersion) return;
                 currentPracticeRosterData = [];
+                notifyDeskRoster('practices', 'error');
                 $('#practice-roster-summary').text('Không tải được dữ liệu.');
                 $('#practice-list-container').html(
                     '<div class="alert alert-danger mb-0">Lỗi kết nối máy chủ khi tải dữ liệu thực hành. Vui lòng thử lại.</div>'
@@ -1732,6 +1779,7 @@
         }
 
         function renderClassPracticeRosterSummary(fullRoster) {
+            notifyDeskRoster('practices', 'ready', fullRoster);
             const $summary = $('#practice-roster-summary').empty();
             if (fullRoster.length === 0) return;
 

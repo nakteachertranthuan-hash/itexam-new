@@ -3,6 +3,7 @@
 @using itexam_v2.Helpers.Session
 @using itexam_v2.Services.Auth
 @using itexam_v2.Services.CloudStorage
+@using itexam_v2.Helpers
 @{
     ISessionHelper sessionHelper = new SessionHelper();
     UserSessionModel currentUser = sessionHelper.GetCurrentSession();
@@ -17,6 +18,10 @@
          currentController == "teacherexam" || currentController == "account" ||
          ((currentController == "lesson" || currentController == "practice" || currentController == "exam") &&
           (currentAction == "index" || currentAction == "manage")));
+
+    string workspaceStyle = useWorkspaceContentTheme ? WorkspaceStyle.Current : WorkspaceStyle.Classic;
+    bool useMidnightStyle = useWorkspaceContentTheme && workspaceStyle != WorkspaceStyle.Classic;
+    ViewBag.UseMidnightStyle = useMidnightStyle;
 
     // Xác định trang chủ mặc định khi bấm vào Logo dựa theo vai trò đăng nhập
     string brandHomeUrl = Url.Action("Index", "Home");
@@ -37,13 +42,17 @@
     }
 }
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="vi" data-workspace-style="@workspaceStyle">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    @if (useMidnightStyle)
+    {
+        <script src="@Url.Content("~/Scripts/workspace-theme.js")?v=20261216-1"></script>
+    }
     <meta name="description" content="ITExam.online - Nền tảng học tập và thi trực tuyến dành cho học sinh. Cung cấp hệ thống bài giảng và kho đề kiểm tra đa dạng, giúp đánh giá năng lực hiệu quả." />
     <meta name="author" content="Hustle Bee">
-    <meta name="theme-color" content="#FFBA08">
+    <meta name="theme-color" content="@(useMidnightStyle ? "#090D16" : "#FFBA08")">
     <title>@(string.IsNullOrWhiteSpace(ViewBag.Title as string) ? "ITExam — Nền tảng giáo dục" : ViewBag.Title + " — ITExam")</title>
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -61,6 +70,11 @@
     @Styles.Render("~/Content/css")
     <link href="@Url.Content("~/Content/requiredCSS/tom-select.bootstrap5.min.css")" rel="stylesheet" />
     <link href="@Url.Content("~/Content/searchable-selects.css")" rel="stylesheet" />
+    @if (useMidnightStyle)
+    {
+        <link href="@Url.Content("~/Content/themes/" + workspaceStyle + ".css")?v=20261216-1" rel="stylesheet" />
+        <link href="@Url.Content("~/Content/workspace-midnight.css")?v=20261216-1" rel="stylesheet" />
+    }
     @if (isLoginPage)
     {
         <link href="@Url.Content("~/Content/login.css")?v=20261214-2" rel="stylesheet" />
@@ -151,7 +165,7 @@
         }
     </style>
 </head>
-<body class="@(currentUser != null ? "workspace-shell" : "") @(useWorkspaceContentTheme ? "workspace-refined" : "")">
+<body class="@(currentUser != null ? "workspace-shell" : "") @(useWorkspaceContentTheme ? "workspace-refined" : "") @(useMidnightStyle ? "workspace-midnight" : "")">
     @if (currentUser != null)
     {
         @Html.Partial("_WorkspaceShell", currentUser)
@@ -257,7 +271,7 @@
     <script src="~/Scripts/main_js.js"></script>
     @if (currentUser != null)
     {
-        <script src="@Url.Content("~/Scripts/workspace-navigation.js")?v=2"></script>
+        <script src="@Url.Content("~/Scripts/workspace-navigation.js")?v=20261216-1"></script>
     }
     <!-- Nạp js và css của Sweetalert2 -->
     <!--<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11.7.12/dist/sweetalert2.min.css">

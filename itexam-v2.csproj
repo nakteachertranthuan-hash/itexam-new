@@ -263,6 +263,7 @@
     </Compile>
     <Compile Include="Helpers\Encryption.cs" />
     <Compile Include="Helpers\ExamOptionDisplay.cs" />
+    <Compile Include="Helpers\WorkspaceStyle.cs" />
     <Compile Include="Helpers\Security\AccountActivation.cs" />
     <Compile Include="Helpers\Security\PasswordHasherHelper.cs" />
     <Compile Include="Helpers\Session\SessionHelper.cs" />
@@ -535,6 +536,10 @@
     <Content Include="Global.asax" />
     <Content Include="Content\Site.css" />
     <Content Include="Content\learning-ui.css" />
+    <Content Include="Content\themes\classic.css" />
+    <Content Include="Content\themes\midnight.css" />
+    <Content Include="Content\workspace-midnight.css" />
+    <Content Include="App_Data\config.xml" />
     <Content Include="Content\login.css" />
     <Content Include="Content\requiredCSS\tom-select.bootstrap5.min.css" />
     <Content Include="Content\searchable-selects.css" />
@@ -549,6 +554,8 @@
     <Content Include="Scripts\lesson-interactive-viewer.js" />
     <Content Include="Scripts\lesson-video-viewer.js" />
     <Content Include="Scripts\workspace-navigation.js" />
+    <Content Include="Scripts\workspace-theme.js" />
+    <Content Include="Scripts\teacher-class-rail.js" />
     <Content Include="Scripts\requiredJS\tom-select.complete.min.js" />
     <Content Include="Scripts\requiredJS\tom-select-LICENSE.txt" />
     <Content Include="Scripts\searchable-selects.js" />

@@ -123,6 +123,14 @@
         }
     </div>
     <div class="workspace-topbar-actions">
+        @if (ViewBag.UseMidnightStyle == true)
+        {
+            <button type="button" id="workspace-theme-toggle" class="workspace-theme-toggle" role="switch"
+                    aria-label="Giao diện tối" aria-checked="false">
+                <span class="workspace-theme-track" aria-hidden="true"><span></span></span>
+                <span data-theme-label>Sáng</span>
+            </button>
+        }
         <button type="button" id="workspace-focus-toggle" class="workspace-icon-button" title="Chế độ tập trung" aria-label="Chế độ tập trung" aria-pressed="false">
             <span class="iconify" data-icon="mdi:arrow-expand" aria-hidden="true"></span>
         </button>

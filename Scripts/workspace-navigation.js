@@ -20,7 +20,7 @@
     } catch (error) { /* Navigation must also work with storage disabled. */ }
 
     function isSubmenuMode() {
-        return collapsed && !mobile.matches && !focused;
+        return collapsed && !mobile.matches && !focused && !body.classList.contains('workspace-midnight');
     }
 
     function closeSubmenu(restoreFocus) {
