@@ -70,6 +70,7 @@ namespace itexam_v2.Controllers
         private readonly IDashboardService _dashboardService;
         private readonly IExamWorkflowService _examService;
         private readonly ExamPracticeGradeImportService _practiceGradeImportService;
+        private readonly ExamDrawingZipService _examDrawingZipService;
         private readonly IActivationReissueService _reissueService;
 
         public TeacherDashboardController()
@@ -79,10 +80,11 @@ namespace itexam_v2.Controllers
             var authVerify = new AuthVerificationService(_db, _sessionHelper);
             var cloudProvider = new GoogleDriveStorageProvider();
             _dashboardService = new DashboardService(_db, authVerify, cloudProvider);
-            var examService = new ExamWorkflowService(_db, authVerify, new QuestionStrategyFactory(),
-                practiceService: new ExamPracticeService(_db, authVerify, cloudProvider));
+            var practiceService = new ExamPracticeService(_db, authVerify, cloudProvider);
+            var examService = new ExamWorkflowService(_db, authVerify, new QuestionStrategyFactory(), practiceService: practiceService);
             _examService = examService;
             _practiceGradeImportService = new ExamPracticeGradeImportService(_db, examService);
+            _examDrawingZipService = new ExamDrawingZipService(_db, practiceService);
             _reissueService = new ActivationReissueService(_db);
         }
 
@@ -126,6 +128,33 @@ namespace itexam_v2.Controllers
                 return Content(result.Message, "text/plain", System.Text.Encoding.UTF8);
             }
             return File(result.Data.Content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", result.Data.FileName);
+        }
+
+        [HttpGet]
+        public async Task<ActionResult> DownloadExamDrawingZip(int? examId, int? classId)
+        {
+            Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            Response.Cache.SetNoStore();
+            Response.AppendHeader("X-Content-Type-Options", "nosniff");
+
+            if (!examId.HasValue || !classId.HasValue)
+                return ExamDrawingDownloadError(400, "Vui lòng chọn đầy đủ lớp học và đề kiểm tra.");
+
+            var result = await _examDrawingZipService.BuildAsync(examId.Value, classId.Value, _sessionHelper.GetCurrentSession());
+            if (!result.IsSuccess)
+                return ExamDrawingDownloadError(403, result.Message);
+            if (result.Data == null)
+                return ExamDrawingDownloadError(404, "Lớp đã chọn chưa có bài làm draw.io đã nộp cho đề kiểm tra này.");
+
+            Response.BufferOutput = false;
+            return File(result.Data.Content, "application/zip", result.Data.FileName);
+        }
+
+        private ActionResult ExamDrawingDownloadError(int statusCode, string message)
+        {
+            Response.StatusCode = statusCode;
+            Response.TrySkipIisCustomErrors = true;
+            return Content(message, "text/plain", System.Text.Encoding.UTF8);
         }
 
         [HttpGet]

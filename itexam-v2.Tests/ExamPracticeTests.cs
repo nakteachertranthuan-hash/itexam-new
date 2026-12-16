@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -26,6 +27,142 @@ namespace ItExam.Tests
     [TestFixture]
     public class ExamPracticeTests
     {
+        [Test]
+        public void DrawingZipRequiresAnAssignmentForTheSameSchoolClassAndExamSubject()
+        {
+            var teacher = new UserSessionModel { Role = UserRole.Teacher, UserId = 1, SchoolId = 10, SubjectId = 1 };
+            var classA = new SchoolClass { Id = 20, SchoolId = 10, ClassName = "8A" };
+            var classB = new SchoolClass { Id = 21, SchoolId = 10, ClassName = "8B" };
+            var foreignClass = new SchoolClass { Id = 22, SchoolId = 11 };
+            var exams = new[]
+            {
+                new Exam { Id = 0, SchoolId = 10, SubjectId = 2, Title = "Sơ đồ" },
+                new Exam { Id = 2, SchoolId = 11, SubjectId = 2 },
+                new Exam { Id = 3, SchoolId = 10, SubjectId = 3 }
+            }.AsQueryable();
+            var assignments = new[]
+            {
+                new TeacherClassAssignment { TeacherId = 1, ClassId = 20, SchoolClass = classA, SubjectId = 2 },
+                new TeacherClassAssignment { TeacherId = 1, ClassId = 20, SchoolClass = classA, SubjectId = 3, IsActive = false },
+                new TeacherClassAssignment { TeacherId = 1, ClassId = 21, SchoolClass = classB, SubjectId = 1 },
+                new TeacherClassAssignment { TeacherId = 1, ClassId = 22, SchoolClass = foreignClass, SubjectId = 2 },
+                new TeacherClassAssignment { TeacherId = 9, ClassId = 21, SchoolClass = classB, SubjectId = 2 }
+            }.AsQueryable();
+
+            var allowed = ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 0, 20).Single();
+            Assert.That(allowed.ClassName, Is.EqualTo("8A"));
+            Assert.That(allowed.ExamTitle, Is.EqualTo("Sơ đồ"));
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 0, 21), Is.Empty);
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 0, 22), Is.Empty);
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 2, 20), Is.Empty);
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 3, 20), Is.Empty);
+            teacher.Role = UserRole.Admin;
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 0, 20), Is.Empty);
+            teacher.Role = UserRole.Student;
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 0, 20), Is.Empty);
+        }
+
+        [Test]
+        public void DrawingZipAllowsReadOnlyAccessForAnArchivedSecondarySubjectAssignment()
+        {
+            var teacher = new UserSessionModel { Role = UserRole.Teacher, UserId = 1, SchoolId = 10, SubjectId = 1 };
+            var archivedClass = new SchoolClass { Id = 20, SchoolId = 10, ClassName = "8A", IsActive = false };
+            var exams = new[] { new Exam { Id = 4, SchoolId = 10, SubjectId = 2 } }.AsQueryable();
+            var assignment = new TeacherClassAssignment { TeacherId = 1, ClassId = 20, SchoolClass = archivedClass, SubjectId = 2 };
+            var assignments = new[] { assignment }.AsQueryable();
+
+            Assert.That(AccessScopeService.TeachingAssignments(assignments, teacher, 1, includeArchivedClasses: true), Is.Empty);
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 4, 20).Single().ClassName, Is.EqualTo("8A"));
+            assignment.IsActive = false;
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 4, 20), Is.Empty);
+        }
+
+        [Test]
+        public void DrawingZipIncludesRetakesAndOnlyFinalizedNonVoidedDrawingsForTheSelectedClass()
+        {
+            var exam = new Exam { Id = 4, SchoolId = 10 };
+            var student = new AppUser { Id = 7, SchoolId = 10, ClassId = 20, Role = UserRole.Student };
+            ExamAttempt Attempt(int id, int? classId, ExamAttemptStatus status) => new ExamAttempt
+            {
+                Id = id, Exam = exam, ExamId = exam.Id, Student = student, StudentId = student.Id, ClassId = classId, Status = status
+            };
+            var voided = Attempt(6, 20, ExamAttemptStatus.Submitted);
+            voided.VoidedAtUtc = DateTime.UtcNow;
+            var otherExam = Attempt(7, 20, ExamAttemptStatus.Submitted);
+            otherExam.ExamId = 5;
+            var attempts = new[]
+            {
+                Attempt(1, 20, ExamAttemptStatus.Submitted),
+                Attempt(2, 20, ExamAttemptStatus.TimeoutSubmitted),
+                Attempt(3, null, ExamAttemptStatus.Submitted),
+                Attempt(4, 21, ExamAttemptStatus.Submitted),
+                Attempt(5, 20, ExamAttemptStatus.Doing),
+                voided,
+                otherExam
+            }.AsQueryable();
+            var artifacts = attempts.Select(a => new ExamPracticeArtifact
+            {
+                AttemptId = a.Id, SchoolId = 10, StudentId = 7, QuestionId = 1, AppType = WorkspaceAppType.DrawIO
+            }).ToList();
+            artifacts.Add(new ExamPracticeArtifact { AttemptId = 1, SchoolId = 10, StudentId = 7, QuestionId = 2, AppType = WorkspaceAppType.GoogleDocs });
+            artifacts.Add(new ExamPracticeArtifact { AttemptId = 1, SchoolId = 11, StudentId = 7, QuestionId = 3, AppType = WorkspaceAppType.DrawIO });
+            artifacts.Add(new ExamPracticeArtifact { AttemptId = 1, SchoolId = 10, StudentId = 8, QuestionId = 4, AppType = WorkspaceAppType.DrawIO });
+
+            var scoped = ExamDrawingZipService.SelectedAttempts(attempts, 10, 4, 20);
+            var drawings = ExamDrawingZipService.Drawings(scoped, artifacts.AsQueryable(), 10).ToList();
+            Assert.That(drawings.Select(a => a.AttemptId), Is.EqualTo(new[] { 1, 2, 3 }));
+            Assert.That(drawings.Select(a => a.QuestionId), Is.All.EqualTo(1));
+        }
+
+        [Test]
+        public async Task DrawingZipWritesLegacyAndDrivePngsAndListsMissingFiles()
+        {
+            byte[] legacyPng = { 137, 80, 78, 71, 13, 10, 26, 10, 1 };
+            byte[] drivePng = { 137, 80, 78, 71, 13, 10, 26, 10, 2 };
+            var drawings = new[]
+            {
+                new ExamDrawingZipService.Drawing { AttemptId = 1, StudentName = "Ảnh / Tên", QuestionId = 10, ArtifactId = 2 },
+                new ExamDrawingZipService.Drawing { AttemptId = 2, StudentName = "Ảnh / Tên", QuestionId = 10, DrawingFileId = "drive-ok" },
+                new ExamDrawingZipService.Drawing { AttemptId = 2, StudentName = "Ảnh / Tên", QuestionId = 11, DrawingFileId = "drive-missing" },
+                new ExamDrawingZipService.Drawing { AttemptId = 3, StudentName = "..", QuestionId = 10 },
+                new ExamDrawingZipService.Drawing { AttemptId = 4, StudentName = "Lỗi", QuestionId = 10, ArtifactId = 4 }
+            };
+
+            using (var buffer = new MemoryStream())
+            {
+                await ExamDrawingZipService.WriteArchiveAsync(buffer, drawings,
+                    id => Task.FromResult(id == 2 ? legacyPng : new byte[] { 0 }),
+                    id => id == "drive-ok" ? Task.FromResult(drivePng) : Task.FromException<byte[]>(new IOException()));
+                buffer.Position = 0;
+                using (var zip = new ZipArchive(buffer, ZipArchiveMode.Read))
+                {
+                    const string legacyName = "[Thi #1]_Ảnh _ Tên_Cau10.png";
+                    const string driveName = "[Thi #2]_Ảnh _ Tên_Cau10.png";
+                    Assert.That(zip.Entries.Select(entry => entry.FullName),
+                        Is.EqualTo(new[] { legacyName, driveName, "THIEU_TEP.txt" }));
+                    byte[] ReadPng(string name)
+                    {
+                        using (var stream = zip.GetEntry(name).Open())
+                        using (var bytes = new MemoryStream())
+                        {
+                            stream.CopyTo(bytes);
+                            return bytes.ToArray();
+                        }
+                    }
+                    CollectionAssert.AreEqual(legacyPng, ReadPng(legacyName));
+                    CollectionAssert.AreEqual(drivePng, ReadPng(driveName));
+                    using (var report = new StreamReader(zip.GetEntry("THIEU_TEP.txt").Open()))
+                    {
+                        var lines = (await report.ReadToEndAsync()).Split(new[] { Environment.NewLine }, StringSplitOptions.None);
+                        Assert.That(lines, Has.Length.EqualTo(3));
+                        Assert.That(lines[0], Does.StartWith("[Thi #2]_Ảnh _ Tên_Cau11.png").And.Contain("Google Drive"));
+                        Assert.That(lines[1], Does.StartWith("[Thi #3]_Hoc-sinh_Cau10.png"));
+                        Assert.That(lines[2], Does.StartWith("[Thi #4]_Lỗi_Cau10.png"));
+                    }
+                }
+            }
+        }
+
         [Test]
         public async Task TeacherDashboardSchedulesSweepWithoutWaitingAndCoalescesPendingWork()
         {
