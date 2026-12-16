@@ -52,7 +52,7 @@ body.workspace-shell.workspace-refined.workspace-midnight {
 .workspace-shell.workspace-refined.workspace-midnight .badge:is(.bg-secondary, .bg-info, .bg-dark) { background: var(--bg-elevated) !important; color: var(--text-main) !important; }
 .workspace-shell.workspace-refined.workspace-midnight :is(.bg-warning, .bg-success) .text-dark { color: var(--on-accent) !important; }
 .workspace-shell.workspace-refined.workspace-midnight :is(.modal-content, .dropdown-menu, .swal2-popup, .workspace-submenu) {
-    background: var(--bg-surface); color: var(--text-main); border: 1px solid var(--border-subtle);
+    background: var(--bg-surface) !important; color: var(--text-main); border: 1px solid var(--border-subtle);
     box-shadow: inset 0 1px 0 var(--surface-highlight);
 }
 .workspace-shell.workspace-refined.workspace-midnight :is(.dropdown-item, .dropdown-header, .swal2-title, .swal2-html-container) { color: var(--text-main); }
