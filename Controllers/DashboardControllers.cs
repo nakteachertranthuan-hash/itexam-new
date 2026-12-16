@@ -146,6 +146,7 @@ namespace itexam_v2.Controllers
             if (result.Data == null)
                 return ExamDrawingDownloadError(404, "Lớp đã chọn chưa có bài làm draw.io đã nộp cho đề kiểm tra này.");
 
+            Response.BufferOutput = false;
             return File(result.Data.Content, "application/zip", result.Data.FileName);
         }
 
