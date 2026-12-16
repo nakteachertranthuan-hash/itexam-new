@@ -50,3 +50,100 @@ for (const hash of ['', '#practices', '#student-accounts', '#exams', '#practices
     assert.deepEqual(links.filter(link => link.attributes['aria-current'] === 'page').map(link => link.key), [expected]);
 }
 console.log('PASS teacher desk: deep links, Back/Forward state, unknown-hash fallback and one accessible current section');
+
+async function checkDrawingZipDownload() {
+    const selection = { classId: '8 A', examId: '0' };
+    const downloads = [];
+    const alerts = [];
+    const revoked = [];
+    let handler;
+    let respond;
+    let requests = 0;
+    const button = {
+        disabled: false,
+        label: 'Tải ZIP ảnh draw.io (tất cả lượt đã nộp)',
+        text(label) {
+            if (label === undefined) return this.label;
+            this.label = label;
+            return this;
+        },
+        prop(name, value) { this[name] = value; return this; },
+        on(event, callback) { assert.equal(event, 'click'); handler = callback; }
+    };
+    const originalLabel = button.label;
+    const downloadContext = {
+        $(selector) {
+            if (selector === button || selector === '#btn-download-exam-drawings') return button;
+            if (selector === '#exam-filter-class') return { val: () => selection.classId };
+            if (selector === '#exam-filter-exam') return { val: () => selection.examId };
+            return { prop() {} };
+        },
+        Swal: { fire({ icon, text }) { assert.equal(icon, 'error'); alerts.push(text); } },
+        fetch(url, options) {
+            assert.equal(url, '/TeacherDashboard/DownloadExamDrawingZip?examId=0&classId=8%20A');
+            assert.equal(options.credentials, 'same-origin');
+            requests++;
+            return new Promise(resolve => { respond = resolve; });
+        },
+        URL: {
+            createObjectURL(blob) { assert.equal(blob, 'zip bytes'); return 'blob:zip'; },
+            revokeObjectURL(url) { revoked.push(url); }
+        },
+        document: {
+            body: { appendChild() {} },
+            createElement(tag) {
+                assert.equal(tag, 'a');
+                return { click() { assert.equal(this.href, 'blob:zip'); downloads.push(this.download); }, remove() {} };
+            }
+        },
+        setTimeout(callback) { callback(); }
+    };
+    const refreshStart = source.indexOf('function refreshExamActions()');
+    const refreshEnd = source.indexOf("$('#exam-filter-class, #exam-filter-exam').on", refreshStart);
+    const zipStart = source.indexOf('function examDrawingZipFileName(');
+    const zipEnd = source.indexOf('function resetPracticeGradeImportUi()', zipStart);
+    assert.ok(refreshStart >= 0 && refreshEnd > refreshStart && zipStart >= 0 && zipEnd > zipStart);
+    vm.createContext(downloadContext);
+    vm.runInContext("let downloadingExamDrawings = false; const downloadExamDrawingsUrl = '/TeacherDashboard/DownloadExamDrawingZip';" +
+        source.slice(refreshStart, refreshEnd) + source.slice(zipStart, zipEnd), downloadContext);
+
+    for (const [status, text] of [[403, 'Bạn không có quyền tải.'], [404, 'Lớp chưa có ảnh.']]) {
+        const pending = handler.call(button);
+        assert.equal(button.disabled, true);
+        assert.equal(button.label, 'Đang tải ZIP...');
+        downloadContext.refreshExamActions();
+        assert.equal(button.disabled, true, 'Changing filters may not re-enable an in-flight request');
+        await handler.call(button);
+        respond({ ok: false, status, text: async () => text });
+        await pending;
+        assert.equal(alerts.at(-1), text);
+        assert.equal(button.label, originalLabel);
+        assert.equal(button.disabled, false);
+    }
+    assert.equal(requests, 2);
+    assert.deepEqual(downloads, []);
+
+    const pending = handler.call(button);
+    selection.classId = '';
+    respond({
+        ok: true,
+        headers: { get: () => 'attachment; filename="fallback.zip"; filename*=UTF-8\'vi\'%E1%BA%A2nh%20l%E1%BB%9Bp.zip' },
+        blob: async () => 'zip bytes'
+    });
+    await pending;
+    assert.deepEqual(downloads, ['Ảnh lớp.zip']);
+    assert.deepEqual(revoked, ['blob:zip']);
+    assert.equal(button.disabled, true, 'Do not re-enable if the teacher cleared the class while downloading');
+    assert.equal(button.label, originalLabel);
+
+    const name = downloadContext.examDrawingZipFileName;
+    assert.equal(name('attachment; filename="Đề; lớp.zip"; filename*=UTF-8\'\'%GG'), 'Đề; lớp.zip');
+    assert.equal(name("attachment; filename*=UTF-8''..%2F8A.zip"), '_8A.zip');
+    assert.equal(name(null), 'Anh-drawio.zip');
+    console.log('PASS teacher desk: ZIP errors stay in place; loading state, UTF-8 filenames and blob saving');
+}
+
+checkDrawingZipDownload().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});

@@ -685,12 +685,13 @@
         const downloadPracticeGradeTemplateUrl = '@Url.Action("DownloadPracticeGradeTemplate", "TeacherDashboard")';
         const previewPracticeGradeImportUrl = '@Url.Action("PreviewPracticeGradeImport", "TeacherDashboard")';
         const commitPracticeGradeImportUrl = '@Url.Action("CommitPracticeGradeImport", "TeacherDashboard")';
+        let downloadingExamDrawings = false;
 
         function refreshExamActions() {
             const hasExam = !!$('#exam-filter-exam').val();
             $('#btn-export-exam-results').prop('disabled', !hasExam);
             $('#btn-open-import-exam-grades').prop('disabled', !hasExam);
-            $('#btn-download-exam-drawings').prop('disabled', !hasExam || !$('#exam-filter-class').val());
+            $('#btn-download-exam-drawings').prop('disabled', downloadingExamDrawings || !hasExam || !$('#exam-filter-class').val());
         }
         $('#exam-filter-class, #exam-filter-exam').on('change', refreshExamActions);
 
@@ -726,12 +727,58 @@
             }
         });
 
-        $('#btn-download-exam-drawings').on('click', function () {
+        function examDrawingZipFileName(disposition) {
+            const header = disposition || '';
+            const extended = /(?:^|;)\s*filename\*\s*=\s*UTF-8'[^']*'([^;]*)/i.exec(header);
+            let name = '';
+            if (extended) {
+                try {
+                    name = decodeURIComponent(extended[1].trim());
+                } catch {
+                    // Use the plain filename if the extended value is malformed.
+                }
+            }
+            if (!name) {
+                const plain = /(?:^|;)\s*filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]*))/i.exec(header);
+                if (plain) name = plain[1] === undefined ? plain[2] : plain[1].replace(/\\(.)/g, '$1');
+            }
+            return name.replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '') || 'Anh-drawio.zip';
+        }
+
+        $('#btn-download-exam-drawings').on('click', async function () {
             const examId = $('#exam-filter-exam').val();
             const classId = $('#exam-filter-class').val();
-            if (examId && classId) {
-                window.location.href = downloadExamDrawingsUrl + '?examId=' + encodeURIComponent(examId) +
+            if (downloadingExamDrawings || !examId || !classId) return;
+
+            const $button = $(this);
+            const label = $button.text();
+            downloadingExamDrawings = true;
+            $button.prop('disabled', true).text('Đang tải ZIP...');
+            try {
+                const url = downloadExamDrawingsUrl + '?examId=' + encodeURIComponent(examId) +
                     '&classId=' + encodeURIComponent(classId);
+                const response = await fetch(url, { credentials: 'same-origin' });
+                if (!response.ok) {
+                    const message = (await response.text()).trim();
+                    Swal.fire({ icon: 'error', text: message || 'Không thể tải ZIP ảnh draw.io.' });
+                    return;
+                }
+
+                const fileName = examDrawingZipFileName(response.headers.get('Content-Disposition'));
+                const objectUrl = URL.createObjectURL(await response.blob());
+                const link = document.createElement('a');
+                link.href = objectUrl;
+                link.download = fileName;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 0);
+            } catch {
+                Swal.fire({ icon: 'error', text: 'Không thể tải ZIP ảnh draw.io. Vui lòng thử lại.' });
+            } finally {
+                downloadingExamDrawings = false;
+                $button.text(label);
+                refreshExamActions();
             }
         });
 
