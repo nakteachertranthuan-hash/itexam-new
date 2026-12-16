@@ -75,6 +75,7 @@ body.workspace-shell.workspace-refined.workspace-midnight {
     background-color: var(--bg-elevated); color: var(--text-main); border-color: var(--border-subtle);
 }
 .workspace-shell.workspace-refined.workspace-midnight :is(.form-control:disabled, .form-select:disabled) { background-color: var(--bg-page); color: var(--text-secondary); }
+.workspace-shell.workspace-refined.workspace-midnight .form-select { --bs-form-select-bg-img: var(--select-indicator); }
 .workspace-shell.workspace-refined.workspace-midnight :is(.form-control::placeholder, .ts-control input::placeholder) { color: var(--text-secondary); opacity: 1; }
 .workspace-shell.workspace-refined.workspace-midnight :is(.ts-control .item, .ts-dropdown .option) { color: var(--text-main); }
 .workspace-shell.workspace-refined.workspace-midnight :is(.ts-dropdown .active, .ts-dropdown .selected) { background: var(--color-primary-soft); color: var(--color-primary-text); }
@@ -130,6 +131,7 @@ body.workspace-shell.workspace-refined.workspace-midnight {
 .teacher-rail-heading span { font-size: .7rem; color: var(--text-secondary); white-space: nowrap; }
 .teacher-rail-filter { display: block; margin: 0 0 10px; font-size: .72rem; color: var(--text-secondary); }
 .teacher-rail-filter input { display: block; width: 100%; margin-top: 6px; min-height: 40px; padding: 8px; border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-elevated); color: var(--text-main); }
+.teacher-rail-filter input::placeholder { color: var(--text-secondary); opacity: 1; }
 .teacher-class-list { height: 410px; max-height: calc(100dvh - 338px); min-height: 180px; overflow-y: auto; overscroll-behavior: contain; scroll-padding: 12px; scrollbar-width: thin; scrollbar-color: var(--text-muted) transparent; padding: 3px 5px 3px 3px; }
 .teacher-class-group { margin-bottom: 12px; }
 .teacher-class-group h3 { font-size: .7rem !important; font-weight: 600; color: var(--text-secondary); margin: 0 0 6px; }

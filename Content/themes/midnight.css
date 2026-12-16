@@ -22,6 +22,7 @@
     --surface-highlight: rgba(255, 255, 255, .6);
     --backdrop: rgba(9, 13, 22, .6);
     --close-filter: none;
+    --select-indicator: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23475569' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3E%3C/svg%3E");
     color-scheme: light;
 }
 :root[data-workspace-style="midnight"][data-theme="dark"] {
@@ -40,6 +41,7 @@
     --status-success-soft: #23331C;
     --surface-highlight: rgba(255, 255, 255, .06);
     --close-filter: invert(1) grayscale(1) brightness(2);
+    --select-indicator: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%2394A3B8' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3E%3C/svg%3E");
     color-scheme: dark;
 }
 /* Bridge existing workspace/Bootstrap components to the selected palette. */
