@@ -80,6 +80,12 @@ async function fixture(style = 'midnight') {
     assert.equal(doc.getElementById('teacher-submission-progress').value, 2);
     assert.equal(doc.getElementById('teacher-submission-progress').max, 3);
     assert.doesNotMatch(doc.getElementById('teacher-selected-class').textContent, /35/);
+    let repeatedExamChanges = 0;
+    $('#exam-filter-class').on('change.reselect-test', () => repeatedExamChanges++);
+    f.cards()[0].click();
+    assert.equal(repeatedExamChanges, 0, 'Clicking the active class does not reset the exam roster');
+    assert.equal($('#exam-filter-exam').val(), '0', 'Selected exam survives clicking the active class');
+    assert.equal(doc.getElementById('teacher-submission-label').textContent, '2 / 3 đã nộp bài');
     w.notifyDeskRoster('exams', 'loading');
     assert.equal(doc.getElementById('teacher-submission-progress').hidden, true);
     w.notifyDeskRoster('exams', 'error');
@@ -93,6 +99,12 @@ async function fixture(style = 'midnight') {
     assert.deepEqual([...doc.getElementById('practice-filter-topic').options].map(o => o.value), ['', '0']);
     $('#practice-filter-topic').val('0').trigger('change');
     w.notifyDeskRoster('practices', 'ready', ['Submitted', 'Reviewed', 'Graded', 'Open', 'Locked', 'NotStarted'].map(StatusCode => ({ StatusCode })));
+    assert.equal(doc.getElementById('teacher-submission-label').textContent, '3 / 6 đã nộp bài');
+    let repeatedPracticeChanges = 0;
+    $('#practice-filter-class').on('change.reselect-test', () => repeatedPracticeChanges++);
+    f.cards().find(card => card.getAttribute('aria-pressed') === 'true').click();
+    assert.equal(repeatedPracticeChanges, 0, 'Clicking the active class does not reset the practice roster');
+    assert.equal($('#practice-filter-topic').val(), '0', 'Selected practice survives clicking the active class');
     assert.equal(doc.getElementById('teacher-submission-label').textContent, '3 / 6 đã nộp bài');
     await f.tab('#student-accounts');
     assert.equal(f.cards().length, 21, 'Account scope can contain additional assigned classes');

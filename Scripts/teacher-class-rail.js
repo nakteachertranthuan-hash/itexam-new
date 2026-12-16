@@ -117,6 +117,7 @@
                 if (option.dataset.studentCount !== undefined) card.appendChild(element('small', '', option.dataset.studentCount + ' HS'));
                 if (option.dataset.schoolYear) card.appendChild(element('span', '', option.dataset.schoolYear));
                 card.addEventListener('click', function () {
+                    if (select.value === option.value) return;
                     $(select).val(option.value).trigger('change');
                 });
                 groups.get(grade).appendChild(card);
