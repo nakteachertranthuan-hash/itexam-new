@@ -92,13 +92,13 @@ body.workspace-shell.workspace-refined.workspace-midnight {
 }
 .workspace-shell.workspace-refined.workspace-midnight .btn-primary:hover { background: var(--color-primary-hover); color: var(--on-primary); border-color: var(--color-primary-hover); }
 .workspace-shell.workspace-refined.workspace-midnight .btn-outline-success { color: var(--status-success); border-color: var(--status-success); }
-.workspace-shell.workspace-refined.workspace-midnight .btn-outline-success:is(:hover, :active) { background: var(--status-success); color: var(--bg-surface); border-color: var(--status-success); }
+.workspace-shell.workspace-refined.workspace-midnight .btn-outline-success:is(:hover, :active, :focus-visible) { background: var(--status-success); color: var(--bg-surface); border-color: var(--status-success); }
 .workspace-shell.workspace-refined.workspace-midnight :is(.btn-outline-primary, .btn-outline-secondary, .btn-light) {
     background: var(--bg-surface); color: var(--color-primary-text); border-color: var(--border-subtle);
 }
-.workspace-shell.workspace-refined.workspace-midnight :is(.btn-outline-primary, .btn-outline-secondary, .btn-light):hover { background: var(--color-primary-soft); color: var(--color-primary-text); border-color: var(--color-primary-text); }
+.workspace-shell.workspace-refined.workspace-midnight :is(.btn-outline-primary, .btn-outline-secondary, .btn-light):is(:hover, :active, :focus-visible) { background: var(--color-primary-soft); color: var(--color-primary-text); border-color: var(--color-primary-text); }
 .workspace-shell.workspace-refined.workspace-midnight .btn-outline-danger { color: var(--status-danger); border-color: var(--status-danger); }
-.workspace-shell.workspace-refined.workspace-midnight .btn-outline-danger:hover { background: var(--status-danger-soft); }
+.workspace-shell.workspace-refined.workspace-midnight .btn-outline-danger:is(:hover, :active, :focus-visible) { background: var(--status-danger-soft); }
 .workspace-shell.workspace-refined.workspace-midnight .btn-link { color: var(--color-primary-text); }
 .workspace-shell.workspace-refined.workspace-midnight .alert { background: var(--color-primary-soft); color: var(--text-main); border-color: var(--border-subtle); }
 .workspace-shell.workspace-refined.workspace-midnight .alert-danger { background: var(--status-danger-soft); color: var(--status-danger); }
