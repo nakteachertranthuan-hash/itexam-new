@@ -4,6 +4,7 @@ using System.Data.Entity;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Runtime.Caching;
 using System.Text;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
@@ -26,7 +27,7 @@ namespace itexam_v2.Services.Exams
             _practiceService = practiceService;
         }
 
-        internal async Task<model_Result<Download>> BuildAsync(int examId, int classId, UserSessionModel teacher)
+        internal async Task<model_Result<Download>> BuildAsync(int examId, int classId, UserSessionModel teacher, Guid? progressToken = null)
         {
             var selection = await AuthorizedSelections(_db.Exams.AsNoTracking(), _db.TeacherClassAssignments.AsNoTracking(),
                 teacher, examId, classId).FirstOrDefaultAsync();
@@ -63,7 +64,8 @@ namespace itexam_v2.Services.Exams
             try
             {
                 await WriteArchiveAsync(stream, artifacts, id => _db.ExamPracticeArtifacts.AsNoTracking()
-                    .Where(a => a.Id == id).Select(a => a.Content).FirstOrDefaultAsync(), _practiceService.DownloadDrawingAsync);
+                    .Where(a => a.Id == id).Select(a => a.Content).FirstOrDefaultAsync(), _practiceService.DownloadDrawingAsync,
+                    progress => ReportProgress(teacher, progressToken, progress));
                 stream.Position = 0;
                 return model_Result<Download>.Success(new Download
                 {
@@ -115,16 +117,20 @@ namespace itexam_v2.Services.Exams
         }
 
         internal static async Task WriteArchiveAsync(Stream destination, IEnumerable<Drawing> drawings,
-            Func<int, Task<byte[]>> readLegacy, Func<string, Task<byte[]>> readDrive)
+            Func<int, Task<byte[]>> readLegacy, Func<string, Task<byte[]>> readDrive, Action<ZipProgress> report = null)
         {
+            var ordered = drawings.OrderBy(d => d.AttemptId).ThenBy(d => d.QuestionId).ToList();
             var missing = new List<string>();
+            int completed = 0;
+            report?.Invoke(new ZipProgress("fetching", completed, ordered.Count));
             using (var archive = new ZipArchive(destination, ZipArchiveMode.Create, leaveOpen: true))
             {
-                foreach (var drawing in drawings.OrderBy(d => d.AttemptId).ThenBy(d => d.QuestionId))
+                foreach (var drawing in ordered)
                 {
                     string name = ExamPracticeGradeWorkbook.BuildSubmissionFileName(drawing.AttemptId,
                         SafeName(drawing.StudentName, "Hoc-sinh"), drawing.QuestionId) + ".png";
                     byte[] content = null;
+                    string failure = null;
                     if (!string.IsNullOrWhiteSpace(drawing.DrawingFileId))
                     {
                         try
@@ -133,8 +139,7 @@ namespace itexam_v2.Services.Exams
                         }
                         catch (Exception ex) when (!(ex is OperationCanceledException))
                         {
-                            missing.Add(name + " — Không đọc được ảnh từ Google Drive.");
-                            continue;
+                            failure = "Không đọc được ảnh từ Google Drive.";
                         }
                     }
                     else if (drawing.ArtifactId.HasValue)
@@ -142,22 +147,59 @@ namespace itexam_v2.Services.Exams
                         content = await readLegacy(drawing.ArtifactId.Value);
                     }
 
-                    if (!ExamPracticeRules.IsPng(content))
+                    if (ExamPracticeRules.IsPng(content))
                     {
-                        missing.Add(name + " — Không có ảnh PNG hợp lệ.");
-                        continue;
+                        using (var entry = archive.CreateEntry(name, CompressionLevel.NoCompression).Open())
+                            await entry.WriteAsync(content, 0, content.Length);
                     }
-
-                    using (var entry = archive.CreateEntry(name, CompressionLevel.NoCompression).Open())
-                        await entry.WriteAsync(content, 0, content.Length);
+                    else
+                    {
+                        missing.Add(name + " — " + (failure ?? "Không có ảnh PNG hợp lệ."));
+                    }
+                    report?.Invoke(new ZipProgress("fetching", ++completed, ordered.Count));
                 }
 
+                report?.Invoke(new ZipProgress("compressing", completed, ordered.Count));
                 if (missing.Count > 0)
                 {
                     using (var writer = new StreamWriter(archive.CreateEntry("THIEU_TEP.txt").Open(), Encoding.UTF8))
                         await writer.WriteAsync(string.Join(Environment.NewLine, missing));
                 }
             }
+        }
+
+        internal static ZipProgress GetProgress(UserSessionModel teacher, Guid? progressToken)
+        {
+            string key = ProgressKey(teacher, progressToken);
+            return key == null ? null : MemoryCache.Default.Get(key) as ZipProgress;
+        }
+
+        internal static void ReportProgress(UserSessionModel teacher, Guid? progressToken, ZipProgress progress)
+        {
+            string key = ProgressKey(teacher, progressToken);
+            if (key != null)
+                MemoryCache.Default.Set(key, progress, DateTimeOffset.UtcNow.AddMinutes(5));
+        }
+
+        private static string ProgressKey(UserSessionModel teacher, Guid? progressToken)
+        {
+            return ExamWorkflowService.CanGradePractice(teacher) && progressToken.HasValue && progressToken.Value != Guid.Empty
+                ? $"ExamDrawingZip:{teacher.UserId}:{progressToken.Value:N}"
+                : null;
+        }
+
+        internal sealed class ZipProgress
+        {
+            public ZipProgress(string stage, int completed, int total)
+            {
+                Stage = stage;
+                Completed = completed;
+                Total = total;
+            }
+
+            public string Stage { get; }
+            public int Completed { get; }
+            public int Total { get; }
         }
 
         internal static string SafeName(string name, string fallback)

@@ -10,8 +10,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web;
 using System.Web.Mvc;
+using System.Web.SessionState;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
+using itexam_v2.Controllers;
+using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
 using itexam_v2.Models.Teacher;
@@ -130,9 +133,14 @@ namespace ItExam.Tests
 
             using (var buffer = new MemoryStream())
             {
+                var progress = new List<ExamDrawingZipService.ZipProgress>();
                 await ExamDrawingZipService.WriteArchiveAsync(buffer, drawings,
                     id => Task.FromResult(id == 2 ? legacyPng : new byte[] { 0 }),
-                    id => id == "drive-ok" ? Task.FromResult(drivePng) : Task.FromException<byte[]>(new IOException()));
+                    id => id == "drive-ok" ? Task.FromResult(drivePng) : Task.FromException<byte[]>(new IOException()),
+                    progress.Add);
+                Assert.That(progress.Select(p => (p.Stage, p.Completed, p.Total)),
+                    Is.EqualTo(new[] { ("fetching", 0, 5), ("fetching", 1, 5), ("fetching", 2, 5), ("fetching", 3, 5),
+                        ("fetching", 4, 5), ("fetching", 5, 5), ("compressing", 5, 5) }));
                 buffer.Position = 0;
                 using (var zip = new ZipArchive(buffer, ZipArchiveMode.Read))
                 {
@@ -161,6 +169,53 @@ namespace ItExam.Tests
                     }
                 }
             }
+        }
+
+        [Test]
+        public void DrawingZipProgressEndpointOnlyReturnsTheRequestingTeachersProgress()
+        {
+            var token = Guid.NewGuid();
+            var owner = new UserSessionModel { UserId = 14, SchoolId = 1, Role = UserRole.Teacher };
+            var snapshot = new ExamDrawingZipService.ZipProgress("fetching", 2, 5);
+            ExamDrawingZipService.ReportProgress(owner, token, snapshot);
+            var session = new ZipProgressSession { User = owner };
+            using (var controller = new ExamDrawingZipController(session))
+            {
+                controller.ControllerContext = new ControllerContext { HttpContext = new ZipProgressContext() };
+                Assert.That(((JsonResult)controller.Progress(token)).Data, Is.SameAs(snapshot));
+                session.User = new UserSessionModel { UserId = 15, SchoolId = 1, Role = UserRole.Teacher };
+                Assert.That(((HttpStatusCodeResult)controller.Progress(token)).StatusCode, Is.EqualTo(204));
+                session.User = new UserSessionModel { UserId = 14, SchoolId = 1, Role = UserRole.Admin };
+                Assert.That(((HttpStatusCodeResult)controller.Progress(token)).StatusCode, Is.EqualTo(204));
+            }
+            var sessionState = (SessionStateAttribute)Attribute.GetCustomAttribute(typeof(ExamDrawingZipController), typeof(SessionStateAttribute));
+            Assert.That(sessionState.Behavior, Is.EqualTo(SessionStateBehavior.ReadOnly));
+        }
+
+        private sealed class ZipProgressSession : ISessionHelper
+        {
+            public UserSessionModel User { get; set; }
+            public UserSessionModel GetCurrentSession() => User;
+            public void SetSession(UserSessionModel session) => throw new NotSupportedException();
+            public void SetAuthCookie(UserSessionModel session) => throw new NotSupportedException();
+            public void RenewAuthCookie(string username, TimeSpan minimumLifetime) => throw new NotSupportedException();
+            public void ClearSession() => throw new NotSupportedException();
+        }
+
+        private sealed class ZipProgressContext : HttpContextBase
+        {
+            public override HttpResponseBase Response { get; } = new ZipProgressResponse();
+        }
+
+        private sealed class ZipProgressResponse : HttpResponseBase
+        {
+            public override HttpCachePolicyBase Cache { get; } = new ZipProgressCache();
+        }
+
+        private sealed class ZipProgressCache : HttpCachePolicyBase
+        {
+            public override void SetCacheability(HttpCacheability cacheability) { }
+            public override void SetNoStore() { }
         }
 
         [Test]
