@@ -369,7 +369,10 @@ namespace itexam_v2.Services.Dashboard
                     {
                         Id = c.Id,
                         ClassName = c.ClassName,
-                        SchoolYear = c.SchoolYear
+                        Grade = c.Grade,
+                        SchoolYear = c.SchoolYear,
+                        StudentCount = _db.Users.Count(u => u.ClassId == c.Id && u.Role == UserRole.Student &&
+                            u.IsActive && u.SchoolId == currentUser.SchoolId)
                     })
                     .ToListAsync();
             }
