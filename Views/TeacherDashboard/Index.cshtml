@@ -758,9 +758,18 @@
                 const url = downloadExamDrawingsUrl + '?examId=' + encodeURIComponent(examId) +
                     '&classId=' + encodeURIComponent(classId);
                 const response = await fetch(url, { credentials: 'same-origin' });
+                if (response.redirected || response.status === 401) {
+                    Swal.fire({ icon: 'error', text: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để tải ZIP ảnh draw.io.' });
+                    return;
+                }
                 if (!response.ok) {
                     const message = (await response.text()).trim();
                     Swal.fire({ icon: 'error', text: message || 'Không thể tải ZIP ảnh draw.io.' });
+                    return;
+                }
+                const contentType = (response.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+                if (contentType !== 'application/zip') {
+                    Swal.fire({ icon: 'error', text: 'Máy chủ không trả về tệp ZIP ảnh draw.io. Vui lòng thử lại.' });
                     return;
                 }
 

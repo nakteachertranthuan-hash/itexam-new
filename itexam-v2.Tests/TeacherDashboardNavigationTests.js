@@ -123,11 +123,35 @@ async function checkDrawingZipDownload() {
     assert.equal(requests, 2);
     assert.deepEqual(downloads, []);
 
+    const htmlResponse = {
+        ok: true,
+        headers: { get: () => 'text/html; charset=utf-8' },
+        blob: async () => assert.fail('HTML must not be downloaded')
+    };
+    for (const [response, expectedMessage] of [
+        [{ ...htmlResponse, redirected: true }, /Vui lòng đăng nhập lại/],
+        [{ ok: false, status: 401 }, /Vui lòng đăng nhập lại/],
+        [htmlResponse, /Máy chủ không trả về tệp ZIP/]
+    ]) {
+        const rejected = handler.call(button);
+        respond(response);
+        await rejected;
+        assert.match(alerts.at(-1), expectedMessage);
+        assert.equal(button.disabled, false);
+        assert.equal(button.label, originalLabel);
+    }
+    assert.deepEqual(downloads, []);
+
     const pending = handler.call(button);
     selection.classId = '';
     respond({
         ok: true,
-        headers: { get: () => 'attachment; filename="fallback.zip"; filename*=UTF-8\'vi\'%E1%BA%A2nh%20l%E1%BB%9Bp.zip' },
+        headers: {
+            get: header => ({
+                'Content-Type': 'application/zip',
+                'Content-Disposition': 'attachment; filename="fallback.zip"; filename*=UTF-8\'vi\'%E1%BA%A2nh%20l%E1%BB%9Bp.zip'
+            })[header]
+        },
         blob: async () => 'zip bytes'
     });
     await pending;
@@ -140,7 +164,7 @@ async function checkDrawingZipDownload() {
     assert.equal(name('attachment; filename="Đề; lớp.zip"; filename*=UTF-8\'\'%GG'), 'Đề; lớp.zip');
     assert.equal(name("attachment; filename*=UTF-8''..%2F8A.zip"), '_8A.zip');
     assert.equal(name(null), 'Anh-drawio.zip');
-    console.log('PASS teacher desk: ZIP errors stay in place; loading state, UTF-8 filenames and blob saving');
+    console.log('PASS teacher desk: ZIP errors and expired sessions stay in place; only ZIP responses are saved with UTF-8 filenames');
 }
 
 checkDrawingZipDownload().catch(error => {
