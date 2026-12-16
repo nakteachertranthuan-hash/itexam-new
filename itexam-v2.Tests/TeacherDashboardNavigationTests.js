@@ -56,6 +56,7 @@ async function checkDrawingZipDownload() {
     const downloads = [];
     const alerts = [];
     const revoked = [];
+    const blobParts = [];
     const timers = new Map();
     const token = '01010101010101010101010101010101';
     const progressUpdates = [
@@ -87,7 +88,12 @@ async function checkDrawingZipDownload() {
         },
         Swal: { fire({ icon, text }) { assert.equal(icon, 'error'); alerts.push(text); } },
         window: { crypto: { getRandomValues: bytes => bytes.fill(1) } },
-        Blob,
+        Blob: class extends Blob {
+            constructor(parts, options) {
+                super(parts, options);
+                blobParts.push(parts);
+            }
+        },
         fetch(url, options) {
             assert.equal(options.credentials, 'same-origin');
             if (url === '/ExamDrawingZip/Progress?progressToken=' + token) {
@@ -206,6 +212,28 @@ async function checkDrawingZipDownload() {
     }, button);
     assert.equal(withoutLength, 'zip bytes');
     assert.equal(button.label, 'Đang tải về…');
+
+    const batchSize = 8 * 1024 * 1024;
+    const fullBatch = new Uint8Array(batchSize).fill(37);
+    const tail = Uint8Array.of(61);
+    const largeZipChunks = [fullBatch, fullBatch, tail];
+    const largeZip = await downloadContext.readExamDrawingZip({
+        headers: { get: header => header === 'Content-Length' ? String(2 * batchSize + 1) : null },
+        body: { getReader: () => ({
+            async read() {
+                assert.equal(blobParts.length, 1 + Math.min(2, 3 - largeZipChunks.length));
+                return largeZipChunks.length ? { value: largeZipChunks.shift() } : { done: true };
+            },
+            releaseLock() {}
+        }) }
+    }, button);
+    assert.equal(largeZip.type, 'application/zip');
+    assert.equal(largeZip.size, 2 * batchSize + 1);
+    assert.equal(blobParts.length, 4);
+    assert.equal(blobParts[3].length, 3);
+    assert.ok(blobParts[3][0] instanceof Blob && blobParts[3][1] instanceof Blob);
+    assert.equal(Buffer.from(await largeZip.arrayBuffer()).compare(Buffer.concat([fullBatch, fullBatch, tail])), 0);
+    assert.equal(button.label, 'Đang tải về… 100%');
 
     const name = downloadContext.examDrawingZipFileName;
     assert.equal(name('attachment; filename="Đề; lớp.zip"; filename*=UTF-8\'\'%GG'), 'Đề; lớp.zip');

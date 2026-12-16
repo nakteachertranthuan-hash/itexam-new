@@ -786,15 +786,26 @@
             }
 
             const reader = response.body.getReader();
-            const chunks = [];
+            const type = 'application/zip';
+            const batchSize = 8 * 1024 * 1024;
+            const parts = [];
+            let pending = [];
+            let pendingBytes = 0;
             let received = 0;
             let lastPercent = -1;
             try {
                 while (true) {
                     const chunk = await reader.read();
                     if (chunk.done) break;
-                    chunks.push(chunk.value);
-                    received += chunk.value.byteLength;
+                    const size = chunk.value.byteLength;
+                    pending.push(chunk.value);
+                    pendingBytes += size;
+                    if (pendingBytes >= batchSize) {
+                        parts.push(new Blob(pending, { type }));
+                        pending = [];
+                        pendingBytes = 0;
+                    }
+                    received += size;
                     const percent = Math.min(100, Math.floor(received / length * 100));
                     if (percent !== lastPercent) {
                         lastPercent = percent;
@@ -804,7 +815,7 @@
             } finally {
                 reader.releaseLock();
             }
-            return new Blob(chunks, { type: 'application/zip' });
+            return new Blob(parts.concat(pending), { type });
         }
 
         $('#btn-download-exam-drawings').on('click', async function () {
