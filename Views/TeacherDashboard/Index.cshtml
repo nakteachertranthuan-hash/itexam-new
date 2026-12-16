@@ -164,7 +164,7 @@
                                     <span class="btn-reload-text">Làm mới</span>
                                 </button>
                             </div>
-                            <div class="d-flex align-items-end gap-2">
+                            <div class="d-flex align-items-end flex-wrap gap-2">
                                 <button type="button" id="btn-export-exam-results" class="btn btn-sm btn-outline-success flex-fill" disabled
                                         title="Xuất kết quả đề đang chọn cho tất cả lớp được phân công, mỗi lớp một sheet">
                                     Xuất Excel (mỗi lớp 1 sheet)
@@ -172,6 +172,10 @@
                                 <button type="button" id="btn-open-import-exam-grades" class="btn btn-sm btn-outline-primary flex-fill" disabled
                                         title="Nhập điểm và nhận xét phần thực hành từ tệp Excel">
                                     Nhập điểm Excel
+                                </button>
+                                <button type="button" id="btn-download-exam-drawings" class="btn btn-sm btn-outline-primary flex-fill" disabled
+                                        title="Tải ảnh draw.io của lớp đang chọn, gồm tất cả lượt đã nộp hợp lệ">
+                                    Tải ZIP ảnh draw.io (tất cả lượt đã nộp)
                                 </button>
                             </div>
                         </div>
@@ -677,6 +681,7 @@
         bindRosterStatusBadges('#exam-roster-summary', '#exam-filter-status');
 
         const exportExamResultsUrl = '@Url.Action("ExportExamResults", "TeacherDashboard")';
+        const downloadExamDrawingsUrl = '@Url.Action("DownloadExamDrawingZip", "TeacherDashboard")';
         const downloadPracticeGradeTemplateUrl = '@Url.Action("DownloadPracticeGradeTemplate", "TeacherDashboard")';
         const previewPracticeGradeImportUrl = '@Url.Action("PreviewPracticeGradeImport", "TeacherDashboard")';
         const commitPracticeGradeImportUrl = '@Url.Action("CommitPracticeGradeImport", "TeacherDashboard")';
@@ -685,6 +690,7 @@
             const hasExam = !!$('#exam-filter-exam').val();
             $('#btn-export-exam-results').prop('disabled', !hasExam);
             $('#btn-open-import-exam-grades').prop('disabled', !hasExam);
+            $('#btn-download-exam-drawings').prop('disabled', !hasExam || !$('#exam-filter-class').val());
         }
         $('#exam-filter-class, #exam-filter-exam').on('change', refreshExamActions);
 
@@ -717,6 +723,15 @@
                 let url = exportExamResultsUrl + '?examId=' + encodeURIComponent(examId);
                 if (schoolYear) url += '&schoolYear=' + encodeURIComponent(schoolYear);
                 window.location.href = url;
+            }
+        });
+
+        $('#btn-download-exam-drawings').on('click', function () {
+            const examId = $('#exam-filter-exam').val();
+            const classId = $('#exam-filter-class').val();
+            if (examId && classId) {
+                window.location.href = downloadExamDrawingsUrl + '?examId=' + encodeURIComponent(examId) +
+                    '&classId=' + encodeURIComponent(classId);
             }
         });
 

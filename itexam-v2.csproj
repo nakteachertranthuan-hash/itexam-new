@@ -480,6 +480,7 @@
     <Compile Include="Services\Exams\ExamQuestionMatrix.cs" />
     <Compile Include="Services\Exams\ExamWorkflowService.cs" />
     <Compile Include="Services\Exams\QuestionIssueReportService.cs" />
+    <Compile Include="Services\Exams\ExamDrawingZipService.cs" />
     <Compile Include="Services\Exams\ExamPracticeGradeImportService.cs" />
     <Compile Include="Services\Exams\ExamPracticeRules.cs" />
     <Compile Include="Services\Exams\ExamPracticeService.cs" />
