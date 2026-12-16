@@ -18,20 +18,18 @@ namespace itexam_v2.Services.Exams
     internal sealed class ExamDrawingZipService
     {
         private readonly ItExamDbContext _db;
-        private readonly AccessScopeService _accessScope;
         private readonly IExamPracticeService _practiceService;
 
         internal ExamDrawingZipService(ItExamDbContext db, IExamPracticeService practiceService)
         {
             _db = db;
-            _accessScope = new AccessScopeService(db);
             _practiceService = practiceService;
         }
 
         internal async Task<model_Result<Download>> BuildAsync(int examId, int classId, UserSessionModel teacher)
         {
             var selection = await AuthorizedSelections(_db.Exams.AsNoTracking(), _db.TeacherClassAssignments.AsNoTracking(),
-                teacher, _accessScope.GetEffectiveTeacherSubjectId(teacher), examId, classId).FirstOrDefaultAsync();
+                teacher, examId, classId).FirstOrDefaultAsync();
             if (selection == null)
                 return model_Result<Download>.Fail("Bạn không được phân công phụ trách lớp và môn của đề kiểm tra này.");
 
@@ -81,12 +79,12 @@ namespace itexam_v2.Services.Exams
         }
 
         internal static IQueryable<Selection> AuthorizedSelections(IQueryable<Exam> exams,
-            IQueryable<TeacherClassAssignment> assignments, UserSessionModel teacher, int primarySubject, int examId, int classId)
+            IQueryable<TeacherClassAssignment> assignments, UserSessionModel teacher, int examId, int classId)
         {
             if (!ExamWorkflowService.CanGradePractice(teacher))
                 return exams.Where(e => false).Select(e => new Selection());
 
-            var scopedAssignments = AccessScopeService.TeachingAssignments(assignments, teacher, primarySubject, includeArchivedClasses: true);
+            var scopedAssignments = AccessScopeService.HistoricalTeachingAssignments(assignments, teacher);
             return from exam in AccessScopeService.ExamsInScope(exams, teacher)
                    where exam.Id == examId
                    from assignment in scopedAssignments

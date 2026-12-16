@@ -49,17 +49,32 @@ namespace ItExam.Tests
                 new TeacherClassAssignment { TeacherId = 9, ClassId = 21, SchoolClass = classB, SubjectId = 2 }
             }.AsQueryable();
 
-            var allowed = ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 1, 0, 20).Single();
+            var allowed = ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 0, 20).Single();
             Assert.That(allowed.ClassName, Is.EqualTo("8A"));
             Assert.That(allowed.ExamTitle, Is.EqualTo("Sơ đồ"));
-            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 1, 0, 21), Is.Empty);
-            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 1, 0, 22), Is.Empty);
-            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 1, 2, 20), Is.Empty);
-            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 1, 3, 20), Is.Empty);
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 0, 21), Is.Empty);
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 0, 22), Is.Empty);
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 2, 20), Is.Empty);
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 3, 20), Is.Empty);
             teacher.Role = UserRole.Admin;
-            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 1, 0, 20), Is.Empty);
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 0, 20), Is.Empty);
             teacher.Role = UserRole.Student;
-            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 1, 0, 20), Is.Empty);
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 0, 20), Is.Empty);
+        }
+
+        [Test]
+        public void DrawingZipAllowsReadOnlyAccessForAnArchivedSecondarySubjectAssignment()
+        {
+            var teacher = new UserSessionModel { Role = UserRole.Teacher, UserId = 1, SchoolId = 10, SubjectId = 1 };
+            var archivedClass = new SchoolClass { Id = 20, SchoolId = 10, ClassName = "8A", IsActive = false };
+            var exams = new[] { new Exam { Id = 4, SchoolId = 10, SubjectId = 2 } }.AsQueryable();
+            var assignment = new TeacherClassAssignment { TeacherId = 1, ClassId = 20, SchoolClass = archivedClass, SubjectId = 2 };
+            var assignments = new[] { assignment }.AsQueryable();
+
+            Assert.That(AccessScopeService.TeachingAssignments(assignments, teacher, 1, includeArchivedClasses: true), Is.Empty);
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 4, 20).Single().ClassName, Is.EqualTo("8A"));
+            assignment.IsActive = false;
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, 4, 20), Is.Empty);
         }
 
         [Test]
