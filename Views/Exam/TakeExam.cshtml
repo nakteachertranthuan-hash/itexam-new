@@ -375,6 +375,29 @@
             error: 'Chưa lưu được'
         };
 
+        if (!isPreviewMode) {
+            const pageScrollKeys = new Set(['Home', 'End', 'PageUp', 'PageDown', ' ']);
+            const interactiveTargets = 'input, textarea, select, button, a[href], summary, iframe, ' +
+                '[role~="button"], [role~="link"], [role~="checkbox"], [role~="radio"], [role~="switch"], ' +
+                '[role~="tab"], [role~="option"], [role~="menuitem"], [role~="menuitemcheckbox"], ' +
+                '[role~="menuitemradio"], [role~="slider"], [role~="spinbutton"], [role~="combobox"], [role~="textbox"]';
+            const openDialogs = 'dialog[open], .modal.show, [role="dialog"][aria-modal="true"], ' +
+                '[role="alertdialog"][aria-modal="true"]';
+
+            function acceptsKeys(element) {
+                return element instanceof Element &&
+                    (element.isContentEditable || element.closest(interactiveTargets + ', ' + openDialogs));
+            }
+
+            document.addEventListener('keydown', function (event) {
+                if (event.isComposing || event.keyCode === 229 || event.altKey || event.metaKey ||
+                    !pageScrollKeys.has(event.key)) return;
+                if (!acceptsKeys(event.target) && !acceptsKeys(document.activeElement)) {
+                    event.preventDefault();
+                }
+            }, true);
+        }
+
         function getAntiForgeryToken() {
             return $('#exam-antiforgery-form input[name="__RequestVerificationToken"]').val();
         }
