@@ -62,4 +62,7 @@ for (const dark of [true, false]) {
 }
 const structure = fs.readFileSync(path.join(__dirname, '../Content/workspace-midnight.css'), 'utf8');
 assert.doesNotMatch(structure, /#[a-f\d]{3,8}\b|rgba?\(/i, 'New component CSS must use palette tokens');
-console.log('PASS workspace theme: light/dark, saved/OS preference, cross-tab changes, denied storage, classic isolation, palette-only colors');
+assert.match(structure, /\.swal2-popup::before,\s*[\r\n]+.*\.swal2-popup::after\s*\{\s*content:\s*none;\s*\}/, 'Midnight SweetAlert2 must disable Site.css white ::after overlay');
+assert.match(structure, /\.swal2-icon\.swal2-success\s+:is\(\[class\^="swal2-success-circular-line"\],\s*\.swal2-success-fix\)\s*\{\s*background-color:\s*var\(--bg-surface\)\s*!important;\s*\}/, 'Midnight SweetAlert2 success masks must follow --bg-surface');
+assert.match(structure, /:is\(\.swal2-title,\s*\.swal2-html-container\)\s*\{\s*color:\s*var\(--text-main\)\s*!important;\s*\}/, 'Midnight SweetAlert2 title and body text must override Site.css !important colors');
+console.log('PASS workspace theme: light/dark, saved/OS preference, cross-tab changes, denied storage, classic isolation, palette-only colors, SweetAlert2 dark-mode rules');
