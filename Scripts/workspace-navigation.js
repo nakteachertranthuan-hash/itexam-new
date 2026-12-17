@@ -30,6 +30,11 @@
         return !sidebar.inert && (midnight || isCollapsedSidebar());
     }
 
+    function dismissOutsideSubmenu(event) {
+        // Inline drawer links must stay in place from press and focus through click.
+        if (openGroup && !drawerOpen && !openGroup.group.contains(event.target)) closeSubmenu();
+    }
+
     function closeSubmenu(restoreFocus) {
         if (!openGroup) return;
         const entry = openGroup;
@@ -160,7 +165,7 @@
         }
     });
     document.addEventListener('focusin', function (event) {
-        if (openGroup && !openGroup.group.contains(event.target)) closeSubmenu();
+        dismissOutsideSubmenu(event);
         if (mobile.matches && drawerOpen && !sidebar.contains(event.target)) close.focus();
     });
     function resetForViewport() {
@@ -194,7 +199,7 @@
             }
         });
         group.addEventListener('pointerenter', function (event) {
-            if (event.pointerType === 'mouse') openSubmenu(entry, false, false);
+            if (event.pointerType === 'mouse' && !(entry.isNavigation && mobile.matches)) openSubmenu(entry, false, false);
         });
         group.addEventListener('pointerleave', function () {
             if (openGroup === entry && !entry.pinned && !group.contains(document.activeElement)) closeSubmenu();
@@ -205,9 +210,7 @@
             });
         });
     });
-    document.addEventListener('pointerdown', function (event) {
-        if (openGroup && !openGroup.group.contains(event.target)) closeSubmenu();
-    });
+    document.addEventListener('pointerdown', dismissOutsideSubmenu);
     sidebar.querySelector('.workspace-menu').addEventListener('scroll', function () {
         if (isCollapsedSidebar() && openGroup && openGroup.isNavigation) closeSubmenu();
     });

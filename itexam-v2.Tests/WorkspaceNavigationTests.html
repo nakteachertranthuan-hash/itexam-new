@@ -32,6 +32,7 @@
                 <a id="student-accounts" href="#student-accounts" data-dashboard-tab="student-accounts">Student accounts</a>
               </div>
             </div>
+            <a id="lesson-link" class="workspace-link" href="#lesson">Soạn bài giảng</a>
             <div id="teacher-exam-group" class="workspace-menu-group">
               <a class="workspace-link" href="#question-bank"><span class="workspace-label">Ngân hàng &amp; đề thi</span></a>
               <button id="teacher-exam-toggle" class="workspace-link workspace-submenu-toggle" aria-label="Ngân hàng &amp; đề thi" aria-controls="teacher-exam-submenu" aria-expanded="false">Icon</button>
@@ -205,6 +206,23 @@
             assert(!f.visible('exams') && f.visible('exam-builder'), 'Second disclosure replaces the first');
             f.click('exam-builder');
             assert(f.get('workspace-backdrop').hidden && f.get('teacher-exam-toggle').getAttribute('aria-expanded') === 'false', 'Selecting a shortcut closes both the disclosure and the drawer');
+        });
+        await check('Midnight mobile: adjacent links stay in place until their click activates', async () => {
+            const f = await fixture(375, 'true', false, null, 'dark');
+            const lesson = f.get('lesson-link');
+            f.click('workspace-menu-toggle'); await wait();
+            f.pointer('dashboard-group', 'pointerenter');
+            assert(!f.visible('exams'), 'Mouse hover does not shift inline drawer links either');
+            f.click('workspace-dashboard-submenu-toggle');
+            const beforePress = lesson.getBoundingClientRect().top;
+            f.pointer('lesson-link', 'pointerdown', 'touch');
+            const afterPress = lesson.getBoundingClientRect().top;
+            lesson.focus({ preventScroll: true });
+            const afterFocus = lesson.getBoundingClientRect().top;
+            assert(afterPress === beforePress && afterFocus === beforePress && f.visible('exams'),
+                'Press and focus must not move the link before click (top: ' + [beforePress, afterPress, afterFocus].join(' → ') + ')');
+            f.click('lesson-link');
+            assert(f.get('workspace-backdrop').hidden && !f.visible('exams'), 'Click closes the drawer and submenu');
         });
         await check('Exam results: hover, touch and keyboard reveal all four existing actions without hiding refresh', async () => {
             const f = await fixture(375, 'false', false, null, 'dark');
