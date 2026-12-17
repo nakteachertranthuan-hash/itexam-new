@@ -195,6 +195,9 @@
                                         title="Tải ảnh draw.io của lớp đang chọn, gồm tất cả lượt đã nộp hợp lệ">
                                     Tải ZIP ảnh draw.io (tất cả lượt đã nộp)
                                 </button>
+                                <button type="button" id="btn-open-gemini-grading" class="btn btn-sm btn-outline-primary flex-fill" disabled>
+                                    Chấm draw.io bằng Gemini
+                                </button>
                             </div>
                         </div>
 
@@ -550,6 +553,46 @@
             </div>
         </div>
     </div>
+    <div class="modal fade" id="geminiGradingModal" tabindex="-1" aria-hidden="true" aria-labelledby="geminiGradingLabel">
+        <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content border-0 shadow">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="geminiGradingLabel">Chấm draw.io bằng Gemini</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
+                </div>
+                <div class="modal-body">
+                    <p id="gemini-grading-scope" class="fw-semibold mb-2"></p>
+                    <p id="gemini-config-status" class="small mb-2" aria-live="polite"></p>
+                    <p class="small text-muted">Ảnh bài làm, tên tệp có họ tên học sinh và tiêu chí sẽ được gửi tới Gemini của Google.
+                        Chỉ bắt đầu nếu nhà trường cho phép sử dụng dịch vụ bên ngoài với dữ liệu này. Điểm chỉ được lưu sau khi giáo viên duyệt.</p>
+                    <div class="form-check mb-2">
+                        <input type="checkbox" id="gemini-only-ungraded" class="form-check-input" checked />
+                        <label for="gemini-only-ungraded" class="form-check-label">Chỉ chấm các bài chưa có điểm</label>
+                    </div>
+                    <label for="gemini-custom-criteria" class="form-label">Tiêu chí bổ sung (không bắt buộc nếu câu hỏi đã có tiêu chí)</label>
+                    <textarea id="gemini-custom-criteria" class="form-control mb-3" rows="3" maxlength="4000"></textarea>
+                    <button type="button" id="btn-start-gemini-grading" class="btn btn-primary mb-2" disabled>
+                        Bắt đầu chấm bằng Gemini
+                    </button>
+                    <p id="gemini-grading-status" class="small mt-2" role="status"></p>
+                    <div id="gemini-results" class="table-responsive d-none">
+                        <table class="table table-sm align-middle">
+                            <thead>
+                                <tr><th scope="col">Duyệt</th><th scope="col">Học sinh / Tên tệp</th><th scope="col">Điểm</th>
+                                    <th scope="col">Nhận xét</th><th scope="col">Trạng thái</th></tr>
+                            </thead>
+                            <tbody id="gemini-result-rows"></tbody>
+                        </table>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <a id="gemini-web-zip" class="btn btn-outline-primary" target="_blank" rel="noopener">Tải ZIP cho Gemini Web</a>
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Đóng</button>
+                    <button type="button" id="btn-apply-gemini-grades" class="btn btn-success" disabled>Lưu điểm đã duyệt</button>
+                </div>
+            </div>
+        </div>
+    </div>
 </main>
 @section scripts {
     <script src="@Url.Content("~/Scripts/activation-codes.js")"></script>
@@ -726,6 +769,7 @@
             $('#btn-export-exam-results').prop('disabled', !hasExam);
             $('#btn-open-import-exam-grades').prop('disabled', !hasExam);
             $('#btn-download-exam-drawings').prop('disabled', downloadingExamDrawings || !hasExam || !$('#exam-filter-class').val());
+            $('#btn-open-gemini-grading').prop('disabled', !hasExam || !$('#exam-filter-class').val());
         }
         $('#exam-filter-class, #exam-filter-exam').on('change', refreshExamActions);
 
@@ -912,6 +956,199 @@
             $('#practice-grade-import-preview').addClass('d-none').empty();
             $('#btn-commit-practice-grade-import').prop('disabled', true).text('Xác nhận nhập điểm');
         }
+
+        (function setupGeminiGrading() {
+            const modal = document.getElementById('geminiGradingModal');
+            const urls = {
+                status: '@Url.Action("GeminiGradingStatus", "TeacherDashboard")',
+                start: '@Url.Action("GradeDrawioWithGemini", "TeacherDashboard")',
+                progress: '@Url.Action("GeminiGradingProgress", "TeacherDashboard")',
+                apply: '@Url.Action("ApplyGeminiDrawioGrades", "TeacherDashboard")'
+            };
+            const $start = $('#btn-start-gemini-grading');
+            const $apply = $('#btn-apply-gemini-grades');
+            const $status = $('#gemini-grading-status');
+            const $body = $('#gemini-result-rows');
+            let scope, jobId, busy = false, configured = false, entries = [];
+
+            async function request(url, body) {
+                const response = await fetch(url, { method: body ? 'POST' : 'GET', body, credentials: 'same-origin', cache: 'no-store' });
+                if (response.redirected || response.status === 401)
+                    throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+                if (!response.ok || !(response.headers.get('Content-Type') || '').includes('application/json'))
+                    throw new Error('Không thể kết nối máy chủ. Vui lòng thử lại.');
+                const result = await response.json();
+                if (result.IsSuccess === false) throw new Error(result.Message);
+                return result;
+            }
+
+            function form(values) {
+                const data = new FormData();
+                data.append('__RequestVerificationToken', $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val());
+                data.append('examId', scope.examId);
+                data.append('classId', scope.classId);
+                Object.keys(values).forEach(key => data.append(key, values[key]));
+                return data;
+            }
+
+            function refreshControls() {
+                $start.prop('disabled', busy || !configured);
+                $apply.prop('disabled', busy || !entries.some(entry => entry.$select && !entry.saved && entry.$select.prop('checked')));
+                $('#gemini-only-ungraded, #gemini-custom-criteria').prop('disabled', busy);
+            }
+
+            function render(data, id) {
+                jobId = id;
+                entries = [];
+                $body.empty();
+                $('#gemini-results').toggleClass('d-none', !data.Rows.length);
+                let graded = 0;
+                data.Rows.forEach(row => {
+                    const $tr = $('<tr>').appendTo($body);
+                    const $approval = $('<td>').appendTo($tr);
+                    $('<td>').append($('<strong>').text(row.StudentName), $('<div class="small text-break">').text(row.FileName)).appendTo($tr);
+                    const $score = $('<td>').appendTo($tr);
+                    const $feedback = $('<td>').appendTo($tr);
+                    const $badge = $('<span>').appendTo($('<td>').appendTo($tr));
+                    const entry = { row, $badge };
+                    if (row.Score !== null && row.Score !== undefined) {
+                        graded++;
+                        entry.$select = $('<input type="checkbox" class="form-check-input">')
+                            .attr('aria-label', 'Duyệt điểm cho ' + row.FileName).prop('checked', !row.IsOverwrite)
+                            .on('change', refreshControls).appendTo($approval);
+                        entry.$score = $('<input type="text" inputmode="decimal" class="form-control form-control-sm" size="6">')
+                            .attr('aria-label', 'Điểm cho ' + row.FileName).val(row.Score).appendTo($score);
+                        $('<small class="text-muted">').text('Tối đa ' + row.MaxScore).appendTo($score);
+                        entry.$feedback = $('<textarea rows="2" maxlength="2000" class="form-control form-control-sm">')
+                            .attr('aria-label', 'Nhận xét cho ' + row.FileName).val(row.Feedback || '').appendTo($feedback);
+                        $badge.addClass(row.IsOverwrite ? 'badge text-bg-warning' : 'badge text-bg-primary')
+                            .text(row.IsOverwrite ? 'Ghi đè điểm ' + row.CurrentScore : 'Chờ duyệt');
+                    } else {
+                        $badge.text(row.Message || 'Chưa chấm');
+                    }
+                    entries.push(entry);
+                });
+                let summary = data.Rows.length
+                    ? 'Gemini đề xuất điểm cho ' + graded + '/' + data.Rows.length + ' bài. Kiểm tra trước khi lưu.'
+                    : 'Không có bài draw.io nào phù hợp với lựa chọn này.';
+                if (data.QuotaExhausted) summary += ' Đã hết hạn mức. Hãy lưu các điểm đã duyệt, rồi chấm tiếp khi hạn mức được làm mới hoặc dùng ZIP.';
+                if (data.ServiceUnavailable) summary += ' Gemini không khả dụng với cấu hình hiện tại. Có thể tải ZIP thay thế.';
+                $status.text(summary);
+            }
+
+            $('#btn-open-gemini-grading').on('click', async function () {
+                const examId = $('#exam-filter-exam').val();
+                const classId = $('#exam-filter-class').val();
+                if (!examId || !classId || !window.bootstrap) return;
+                if (scope && (scope.examId !== examId || scope.classId !== classId) && busy) {
+                    Swal.fire({ icon: 'info', text: 'Đang xử lý lượt chấm Gemini của lớp và đề khác.' });
+                    return;
+                }
+                if (!scope || scope.examId !== examId || scope.classId !== classId) {
+                    scope = { examId, classId };
+                    jobId = null;
+                    entries = [];
+                    $body.empty();
+                    $('#gemini-results').addClass('d-none');
+                    $status.empty();
+                    $('#gemini-only-ungraded').prop('checked', true);
+                    $('#gemini-custom-criteria').val('');
+                    $('#gemini-grading-scope').text($('#exam-filter-class option:selected').text().trim() + ' · ' +
+                        $('#exam-filter-exam option:selected').text().trim());
+                    $('#gemini-web-zip').attr('href', downloadExamDrawingsUrl + '?examId=' + encodeURIComponent(examId) +
+                        '&classId=' + encodeURIComponent(classId));
+                }
+                bootstrap.Modal.getOrCreateInstance(modal).show();
+                if (busy) return;
+                const $config = $('#gemini-config-status').text('Đang kiểm tra cấu hình Gemini…');
+                const checkedScope = scope;
+                configured = false;
+                refreshControls();
+                try {
+                    const result = await request(urls.status);
+                    if (checkedScope !== scope) return;
+                    configured = result.configured;
+                    $config.text(configured ? 'Mô hình đang dùng: ' + result.model
+                        : 'Gemini chưa được cấu hình. Quản trị máy chủ cần thêm Gemini:ApiKey vào AppSettings.config. Có thể dùng ZIP cho Gemini Web.');
+                } catch (error) {
+                    if (checkedScope === scope) $config.text(error.message);
+                } finally {
+                    refreshControls();
+                }
+            });
+
+            $start.on('click', async function () {
+                if (busy || !configured) return;
+                if (entries.some(entry => entry.$select && !entry.saved) &&
+                    !window.confirm('Kết quả chưa lưu sẽ bị thay thế. Bắt đầu lượt chấm mới?')) return;
+                busy = true;
+                refreshControls();
+                $status.text('Đang gửi bài cho Gemini. Hệ thống sẽ thử chấm cả lớp trước; quá trình có thể mất vài phút.');
+                try {
+                    const started = await request(urls.start, form({
+                        onlyUngraded: $('#gemini-only-ungraded').prop('checked'),
+                        customCriteria: $('#gemini-custom-criteria').val()
+                    }));
+                    const url = urls.progress + '?id=' + encodeURIComponent(started.Data);
+                    for (let check = 0; check < 300; check++) {
+                        await new Promise(resolve => setTimeout(resolve, 3000));
+                        const result = await request(url);
+                        if (result.Data) {
+                            render(result.Data, started.Data);
+                            return;
+                        }
+                    }
+                    $status.text('Lượt chấm chưa hoàn tất. Bấm Bắt đầu để kết nối lại hoặc sử dụng ZIP.');
+                } catch (error) {
+                    $status.text(error.message);
+                } finally {
+                    busy = false;
+                    refreshControls();
+                }
+            });
+
+            $apply.on('click', async function () {
+                if (busy) return;
+                const selected = entries.filter(entry => entry.$select && !entry.saved && entry.$select.prop('checked'));
+                const grades = [];
+                for (const entry of selected) {
+                    const raw = entry.$score.val().trim().replace(',', '.');
+                    const score = Number(raw);
+                    if (!/^\d+(\.\d{1,3})?$/.test(raw) || !Number.isFinite(score) || score > entry.row.MaxScore) {
+                        $status.text('Điểm không hợp lệ: ' + entry.row.FileName);
+                        entry.$score.trigger('focus');
+                        return;
+                    }
+                    grades.push({ AttemptId: entry.row.AttemptId, QuestionId: entry.row.QuestionId,
+                        GradeVersion: entry.row.GradeVersion, Score: score, Feedback: entry.$feedback.val() });
+                }
+                if (!grades.length) return;
+                busy = true;
+                refreshControls();
+                $status.text('Đang lưu điểm đã duyệt…');
+                try {
+                    const { Data } = await request(urls.apply, form({ jobId, grades: JSON.stringify(grades) }));
+                    const byKey = new Map(Data.Rows.map(row => [row.AttemptId + ':' + row.QuestionId, row]));
+                    selected.forEach(entry => {
+                        const row = byKey.get(entry.row.AttemptId + ':' + entry.row.QuestionId);
+                        if (row && !row.Message) {
+                            entry.saved = true;
+                            entry.$select.add(entry.$score).add(entry.$feedback).prop('disabled', true);
+                        }
+                        entry.$badge.removeClass('badge text-bg-warning text-bg-primary')
+                            .text(entry.saved ? 'Đã lưu' : (row && row.Message) || 'Chưa lưu');
+                    });
+                    $status.text('Đã lưu ' + Data.AppliedCount + '/' + grades.length + ' điểm đã duyệt.');
+                    if (Data.AppliedCount && scope.classId === $('#exam-filter-class').val() && scope.examId === $('#exam-filter-exam').val())
+                        loadClassExamRoster(scope.classId, scope.examId);
+                } catch (error) {
+                    $status.text(error.message);
+                } finally {
+                    busy = false;
+                    refreshControls();
+                }
+            });
+        })();
 
         function showPracticeGradeImportAlert(type, message) {
             $('#practice-grade-import-alert')

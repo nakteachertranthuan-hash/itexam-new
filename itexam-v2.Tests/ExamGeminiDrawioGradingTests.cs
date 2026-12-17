@@ -1,0 +1,261 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using itexam_v2.Common.Enums;
+using itexam_v2.Models.Entities;
+using itexam_v2.Services.Exams;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using NUnit.Framework;
+
+namespace itexam_v2.Tests
+{
+    [TestFixture]
+    public class ExamGeminiDrawioGradingTests
+    {
+        [Test]
+        public async Task GradesOneClassInOneCallAndMatchesReorderedResultsByFileName()
+        {
+            var drawings = Drawings(35);
+            var client = new FakeClient(batch => Success(batch.Reverse(), d => d.Row.AttemptId / 10m));
+            var preview = await Service(client).GradeDrawingsAsync(drawings);
+            Assert.That(client.Calls.Select(call => call.Length), Is.EqualTo(new[] { 35 }));
+            Assert.That(preview.Rows.Select(r => r.Score), Is.EqualTo(Enumerable.Range(0, 35).Select(i => i / 10m)));
+            Assert.That(preview.QuotaExhausted, Is.False);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task RetriesOnlyMissingDrawingsInSmallerBatches(bool partial)
+        {
+            var drawings = Drawings(12);
+            var client = new FakeClient(batch => batch.Count == 12
+                ? partial ? Success(batch.Take(3)) : new GeminiBatchResult()
+                : Success(batch));
+            var waits = new List<TimeSpan>();
+            var preview = await Service(client, waits).GradeDrawingsAsync(drawings);
+            var expected = partial ? new[] { 12, 5, 4 } : new[] { 12, 5, 5, 2 };
+            Assert.That(client.Calls.Select(call => call.Length), Is.EqualTo(expected));
+            Assert.That(client.Calls.Skip(1).SelectMany(call => call),
+                Is.EqualTo(drawings.Skip(partial ? 3 : 0).Select(d => d.Row.FileName)));
+            Assert.That(waits.Count, Is.EqualTo(expected.Length - 1));
+            Assert.That(preview.Rows.All(r => r.Score == 2), Is.True);
+        }
+
+        [Test]
+        public async Task RateLimitBackoffRetainsEarlierGradesAndStopsSendingLaterBatches()
+        {
+            var drawings = Drawings(14);
+            var waits = new List<TimeSpan>();
+            var client = new FakeClient(batch =>
+            {
+                if (batch.Count == drawings.Count) return Success(batch.Take(1));
+                if (batch[0] == drawings[1]) return Success(batch);
+                return new GeminiBatchResult { Status = GeminiBatchStatus.RateLimited, RetryAfter = TimeSpan.FromSeconds(5) };
+            });
+            var preview = await Service(client, waits).GradeDrawingsAsync(drawings);
+            Assert.That(preview.QuotaExhausted, Is.True);
+            Assert.That(preview.Rows.Take(6).All(r => r.Score == 2), Is.True);
+            Assert.That(preview.Rows.Skip(6).All(r => r.Score == null && r.Message.Contains("hết hạn mức")), Is.True);
+            Assert.That(waits.Select(t => t.TotalSeconds), Is.EqualTo(new[] { 2d, 2d, 5d, 8d }));
+            Assert.That(client.Calls.Select(call => call.Length), Is.EqualTo(new[] { 14, 5, 5, 5, 5 }));
+        }
+
+        [Test]
+        public async Task RateLimitCanRecoverWithoutSplittingTheWholeClass()
+        {
+            var drawings = Drawings(4);
+            int call = 0;
+            var client = new FakeClient(batch => ++call == 1
+                ? new GeminiBatchResult { Status = GeminiBatchStatus.RateLimited }
+                : Success(batch));
+            var waits = new List<TimeSpan>();
+            var preview = await Service(client, waits).GradeDrawingsAsync(drawings);
+            Assert.That(waits.Single(), Is.EqualTo(TimeSpan.FromSeconds(4)));
+            Assert.That(client.Calls.Select(c => c.Length), Is.EqualTo(new[] { 4, 4 }));
+            Assert.That(preview.Rows.All(r => r.Score == 2), Is.True);
+        }
+
+        [Test]
+        public async Task MissingImageIsNeverSentAndAnEmptyBatchDoesNotUseQuota()
+        {
+            var drawings = Drawings(2);
+            drawings[0].Image = null;
+            var client = new FakeClient(batch => Success(batch));
+            var service = Service(client);
+            var preview = await service.GradeDrawingsAsync(drawings);
+            Assert.That(preview.Rows[0].Score, Is.Null);
+            Assert.That(preview.Rows[0].Message, Does.Contain("Không có ảnh PNG"));
+            Assert.That(client.Calls.Single(), Is.EqualTo(new[] { drawings[1].Row.FileName }));
+            Assert.That((await service.GradeDrawingsAsync(new[] { drawings[0] })).Rows.Single().Score, Is.Null);
+            Assert.That((await service.GradeDrawingsAsync(Array.Empty<GeminiDrawing>())).Rows, Is.Empty);
+            Assert.That(client.Calls.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task RejectsDuplicateUnknownAndInvalidSuggestionsInsteadOfGuessingScores()
+        {
+            var drawings = Drawings(4);
+            var client = new FakeClient(batch => new GeminiBatchResult
+            {
+                Status = GeminiBatchStatus.Success,
+                Results = new List<GeminiGradeSuggestion>
+                {
+                    Suggest(drawings[0], 2), Suggest(drawings[0], 3), Suggest(drawings[1], 10.001m),
+                    Suggest(drawings[2], 3.0001m), Suggest(drawings[3], 2, new string('a', 2001)),
+                    new GeminiGradeSuggestion { FileName = "unknown.png", Score = 0, Feedback = "unknown" }
+                }
+            });
+            var preview = await Service(client).GradeDrawingsAsync(drawings);
+            Assert.That(preview.Rows.All(r => r.Score == null && !string.IsNullOrEmpty(r.Message)), Is.True);
+            Assert.That(client.Calls.Select(c => c.Length), Is.EqualTo(new[] { 4, 2, 2 }));
+            Assert.That(ExamGeminiDrawioGradingService.GradeError(0, "", 10), Is.Null);
+            Assert.That(ExamGeminiDrawioGradingService.GradeError(-1, "", 10), Is.Not.Null);
+            Assert.That(ExamGeminiDrawioGradingService.GradeError(null, "", 10), Is.Not.Null);
+        }
+
+        [Test]
+        public void ResumeUsesManualGradeStampEvenWhenEarnedScoreIsZeroAndUsesPinnedRubric()
+        {
+            var answer = new ExamAttemptAnswer
+            {
+                RequiresManualGrading = true, QuestionTypeAtStart = QuestionType.CloudPractice,
+                OptionsJsonAtStart = "{\"appType\":4}", AnswerKeyJsonAtStart = "{\"rubric\":\"Tiêu chí gốc\"}",
+                Question = new Question { AnswerKeyJson = "{\"rubric\":\"Tiêu chí đã sửa\"}" }
+            };
+            Assert.That(ExamGeminiDrawioGradingService.IsEligibleAnswer(answer, true), Is.True);
+            Assert.That(ExamGeminiDrawioGradingService.Criteria(answer, "Tiêu chí bổ sung"), Is.EqualTo("Tiêu chí gốc\nTiêu chí bổ sung"));
+            answer.ManualGradedAt = DateTime.Now;
+            Assert.That(ExamGeminiDrawioGradingService.IsEligibleAnswer(answer, true), Is.False);
+            Assert.That(ExamGeminiDrawioGradingService.IsEligibleAnswer(answer, false), Is.True);
+            answer.OptionsJsonAtStart = "{\"appType\":1}";
+            Assert.That(ExamGeminiDrawioGradingService.IsEligibleAnswer(answer, false), Is.False);
+            answer.AnswerKeyJsonAtStart = null;
+            Assert.That(ExamGeminiDrawioGradingService.Criteria(answer, "Dùng tiêu chí bổ sung"), Is.EqualTo("Dùng tiêu chí bổ sung"));
+        }
+
+        [Test]
+        public async Task SendsLabeledImagesWithStructuredSchemaAndKeepsKeyOutOfContentAndResponse()
+        {
+            const string fakeKey = "fake-gemini-key-for-test";
+            var drawings = Drawings(2);
+            var structured = JsonConvert.SerializeObject(new
+            {
+                results = new[] { Suggest(drawings[0], 2.125m), Suggest(drawings[1], 3, "echo " + fakeKey) }
+                    .Select(r => new { fileName = r.FileName, score = r.Score, feedback = r.Feedback })
+            });
+            using (var http = new HttpClient(new FakeHttp(async request =>
+            {
+                Assert.That(request.RequestUri.ToString(),
+                    Is.EqualTo("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"));
+                Assert.That(request.Headers.GetValues("x-goog-api-key"), Is.EqualTo(new[] { fakeKey }));
+                var raw = await request.Content.ReadAsStringAsync();
+                Assert.That(raw, Does.Not.Contain(fakeKey));
+                var payload = JObject.Parse(raw);
+                Assert.That((string)payload.SelectToken("generationConfig.responseMimeType"), Is.EqualTo("application/json"));
+                Assert.That((string)payload.SelectToken("generationConfig.responseSchema.properties.results.items.properties.score.type"), Is.EqualTo("NUMBER"));
+                var parts = (JArray)payload.SelectToken("contents[0].parts");
+                Assert.That(parts.Count, Is.EqualTo(5));
+                Assert.That((string)JObject.Parse((string)parts[1]["text"])["fileName"], Is.EqualTo(drawings[0].Row.FileName));
+                Assert.That((string)parts[2]["inlineData"]["mimeType"], Is.EqualTo("image/png"));
+                Assert.That((string)JObject.Parse((string)parts[3]["text"])["criteria"], Is.EqualTo(drawings[1].Criteria));
+                return Response(HttpStatusCode.OK, JsonConvert.SerializeObject(new
+                {
+                    candidates = new[] { new { content = new { parts = new[] { new { text = structured } } } } }
+                }));
+            })))
+            {
+                var result = await new GeminiHttpClient(http, fakeKey, null, null).GradeAsync(drawings);
+                Assert.That(result.Results.Single().Score, Is.EqualTo(2.125m));
+                Assert.That(JsonConvert.SerializeObject(result.Results), Does.Not.Contain(fakeKey));
+            }
+        }
+
+        [Test]
+        public async Task ReadsGoogleRetryInfoWhenRetryAfterHeaderIsAbsent()
+        {
+            using (var http = new HttpClient(new FakeHttp(request => Task.FromResult(Response((HttpStatusCode)429,
+                "{\"error\":{\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"47.5s\"}]}}")))))
+            {
+                var result = await new GeminiHttpClient(http, "test-key", null, null).GradeAsync(Drawings(1));
+                Assert.That(result.Status, Is.EqualTo(GeminiBatchStatus.RateLimited));
+                Assert.That(result.RetryAfter, Is.EqualTo(TimeSpan.FromSeconds(47.5)));
+            }
+        }
+
+        [TestCase(429, "RateLimited")]
+        [TestCase(403, "Unavailable")]
+        [TestCase(200, "Failed")]
+        public async Task HttpFailuresNeverExposeProviderErrorBody(int code, string expected)
+        {
+            const string fakeKey = "fake-gemini-key-for-test";
+            using (var http = new HttpClient(new FakeHttp(request =>
+            {
+                var response = Response((HttpStatusCode)code, "provider error contains " + fakeKey);
+                response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(7));
+                return Task.FromResult(response);
+            })))
+            {
+                var result = await new GeminiHttpClient(http, fakeKey, null, null).GradeAsync(Drawings(1));
+                Assert.That(result.Status.ToString(), Is.EqualTo(expected));
+                Assert.That(result.Results, Is.Null);
+                if (code == 429) Assert.That(result.RetryAfter, Is.EqualTo(TimeSpan.FromSeconds(7)));
+            }
+        }
+
+        private static ExamGeminiDrawioGradingService Service(FakeClient client, List<TimeSpan> waits = null) =>
+            new ExamGeminiDrawioGradingService(null, null, client, duration =>
+            {
+                waits?.Add(duration);
+                return Task.CompletedTask;
+            });
+
+        private static List<GeminiDrawing> Drawings(int count) => Enumerable.Range(0, count).Select(i => new GeminiDrawing
+        {
+            Row = new GeminiGradingRow { AttemptId = i, FileName = "[Thi #" + i + "]_Nguyễn Hà_Cau1.png", MaxScore = 10 },
+            Criteria = "Tiêu chí " + i,
+            Image = new byte[] { 1 }
+        }).ToList();
+
+        private static GeminiGradeSuggestion Suggest(GeminiDrawing drawing, decimal score, string feedback = "Nhận xét") =>
+            new GeminiGradeSuggestion { FileName = drawing.Row.FileName, Score = score, Feedback = feedback };
+
+        private static GeminiBatchResult Success(IEnumerable<GeminiDrawing> drawings, Func<GeminiDrawing, decimal> score = null) =>
+            new GeminiBatchResult
+            {
+                Status = GeminiBatchStatus.Success,
+                Results = drawings.Select(d => Suggest(d, score == null ? 2 : score(d))).ToList()
+            };
+
+        private static HttpResponseMessage Response(HttpStatusCode code, string body) =>
+            new HttpResponseMessage(code) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+        private sealed class FakeClient : IGeminiGradingClient
+        {
+            private readonly Func<IReadOnlyList<GeminiDrawing>, GeminiBatchResult> _respond;
+            internal FakeClient(Func<IReadOnlyList<GeminiDrawing>, GeminiBatchResult> respond) { _respond = respond; }
+            internal List<string[]> Calls { get; } = new List<string[]>();
+            public bool Configured => true;
+            public string Model => "test";
+            public Task<GeminiBatchResult> GradeAsync(IReadOnlyList<GeminiDrawing> drawings)
+            {
+                Calls.Add(drawings.Select(d => d.Row.FileName).ToArray());
+                return Task.FromResult(_respond(drawings));
+            }
+        }
+
+        private sealed class FakeHttp : HttpMessageHandler
+        {
+            private readonly Func<HttpRequestMessage, Task<HttpResponseMessage>> _respond;
+            internal FakeHttp(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) { _respond = respond; }
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+                _respond(request);
+        }
+    }
+}
