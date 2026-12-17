@@ -15,6 +15,7 @@ using itexam_v2.Data;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
 using itexam_v2.Models.QuestionPayloads;
+using itexam_v2.Services.Auth;
 using itexam_v2.Services.Questions.Strategies;
 using Newtonsoft.Json;
 
@@ -198,7 +199,8 @@ namespace itexam_v2.Services.Exams
             var result = new GeminiApplyResult();
             using (var transaction = _db.Database.BeginTransaction())
             {
-                var selection = await GetSelectionAsync(examId, classId, teacher);
+                var selection = await WritableSelections(_db.Exams.AsNoTracking(), _db.TeacherClassAssignments.AsNoTracking(),
+                    teacher, examId, classId, new AccessScopeService(_db).GetEffectiveTeacherSubjectId(teacher)).FirstOrDefaultAsync();
                 if (selection == null)
                     return model_Result<GeminiApplyResult>.Fail("Bạn không được phân công phụ trách lớp và môn của đề kiểm tra này.");
 
@@ -265,6 +267,14 @@ namespace itexam_v2.Services.Exams
         internal Task<ExamDrawingZipService.Selection> GetSelectionAsync(int examId, int classId, UserSessionModel teacher) =>
             ExamDrawingZipService.AuthorizedSelections(_db.Exams.AsNoTracking(), _db.TeacherClassAssignments.AsNoTracking(),
                 teacher, examId, classId).FirstOrDefaultAsync();
+
+        internal static IQueryable<ExamDrawingZipService.Selection> WritableSelections(IQueryable<Exam> exams,
+            IQueryable<TeacherClassAssignment> assignments, UserSessionModel teacher, int examId, int classId, int primarySubjectId)
+        {
+            var writable = AccessScopeService.TeachingAssignments(assignments, teacher, primarySubjectId, includeArchivedClasses: true);
+            var writableExams = exams.Where(exam => writable.Any(a => a.ClassId == classId && a.SubjectId == exam.SubjectId));
+            return ExamDrawingZipService.AuthorizedSelections(writableExams, assignments, teacher, examId, classId);
+        }
 
         private IQueryable<ExamAttempt> LatestAttempts(int examId, int classId, int schoolId)
         {

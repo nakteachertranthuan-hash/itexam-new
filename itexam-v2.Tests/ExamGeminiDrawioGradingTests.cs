@@ -8,6 +8,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.Exams;
 using Newtonsoft.Json;
@@ -19,6 +20,30 @@ namespace itexam_v2.Tests
     [TestFixture]
     public class ExamGeminiDrawioGradingTests
     {
+        [Test]
+        public void SavingGradesRequiresWritableSubjectScopeNotJustHistoricalReadAccess()
+        {
+            var teacher = new UserSessionModel { Role = UserRole.Teacher, UserId = 1, SchoolId = 10, SubjectId = 1 };
+            var archivedClass = new SchoolClass { Id = 20, SchoolId = 10, IsActive = false };
+            var activeClass = new SchoolClass { Id = 21, SchoolId = 10, IsActive = true };
+            var exams = new[]
+            {
+                new Exam { Id = 1, SchoolId = 10, SubjectId = 1 },
+                new Exam { Id = 2, SchoolId = 10, SubjectId = 2 }
+            }.AsQueryable();
+            var archived = new[]
+            {
+                new TeacherClassAssignment { TeacherId = 1, ClassId = 20, SchoolClass = archivedClass, SubjectId = 1 },
+                new TeacherClassAssignment { TeacherId = 1, ClassId = 20, SchoolClass = archivedClass, SubjectId = 2 }
+            };
+            var active = new TeacherClassAssignment { TeacherId = 1, ClassId = 21, SchoolClass = activeClass, SubjectId = 2 };
+
+            Assert.That(ExamDrawingZipService.AuthorizedSelections(exams, archived.AsQueryable(), teacher, 2, 20).Count(), Is.EqualTo(1));
+            Assert.That(ExamGeminiDrawioGradingService.WritableSelections(exams, archived.AsQueryable(), teacher, 2, 20, 1), Is.Empty);
+            Assert.That(ExamGeminiDrawioGradingService.WritableSelections(exams, archived.AsQueryable(), teacher, 1, 20, 1).Count(), Is.EqualTo(1));
+            Assert.That(ExamGeminiDrawioGradingService.WritableSelections(exams, archived.Append(active).AsQueryable(), teacher, 2, 20, 1).Count(), Is.EqualTo(1));
+        }
+
         [Test]
         public async Task GradesOneClassInOneCallAndMatchesReorderedResultsByFileName()
         {
