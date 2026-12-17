@@ -13,13 +13,14 @@
     const base = new URL('../', location.href).href;
     const wait = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     function assert(condition, message) { if (!condition) throw new Error(message); }
-    async function fixture(width, saved, denyStorage, examHash) {
+    async function fixture(width, saved, denyStorage, examHash, midnightTheme) {
         if (saved === null) localStorage.removeItem(key); else localStorage.setItem(key, saved);
         const frame = document.createElement('iframe');
         frame.style.cssText = 'position:absolute;left:-10000px;height:850px;border:0;width:' + width + 'px';
         const loaded = new Promise(resolve => frame.onload = resolve);
-        const html = `<!doctype html><html><head><base href="${base}"><link rel="stylesheet" href="Content/requiredCSS/bootstrap.css"><link rel="stylesheet" href="Content/Site.css"><link rel="stylesheet" href="Content/learning-ui.css"></head>
-          <body class="workspace-shell workspace-refined">
+        const html = `<!doctype html><html data-theme="${midnightTheme || 'light'}"><head><base href="${base}"><link rel="stylesheet" href="Content/requiredCSS/bootstrap.css"><link rel="stylesheet" href="Content/Site.css"><link rel="stylesheet" href="Content/learning-ui.css">
+          ${midnightTheme ? '<link rel="stylesheet" href="Content/themes/midnight.css"><link rel="stylesheet" href="Content/workspace-midnight.css">' : ''}</head>
+          <body class="workspace-shell workspace-refined ${midnightTheme ? 'workspace-midnight' : ''}">
           <aside id="workspace-sidebar" class="workspace-sidebar"><a id="brand" href="#home">Home</a><button id="workspace-drawer-close" class="workspace-drawer-close">Close</button><nav class="workspace-menu"><a id="first-link" href="#first">First</a>
             <div id="dashboard-group" class="workspace-menu-group">
               <a id="dashboard-home" class="workspace-link" href="#dashboard"><span class="workspace-label">Dashboard</span></a>
@@ -31,6 +32,7 @@
                 <a id="student-accounts" href="#student-accounts" data-dashboard-tab="student-accounts">Student accounts</a>
               </div>
             </div>
+            <a id="lesson-link" class="workspace-link" href="#lesson">Soạn bài giảng</a>
             <div id="teacher-exam-group" class="workspace-menu-group">
               <a class="workspace-link" href="#question-bank"><span class="workspace-label">Ngân hàng &amp; đề thi</span></a>
               <button id="teacher-exam-toggle" class="workspace-link workspace-submenu-toggle" aria-label="Ngân hàng &amp; đề thi" aria-controls="teacher-exam-submenu" aria-expanded="false">Icon</button>
@@ -45,7 +47,19 @@
             <button id="last-link">Last</button></nav></aside>
           <button id="workspace-backdrop" class="workspace-backdrop" hidden>Backdrop</button>
           <header class="workspace-topbar"><button id="workspace-menu-toggle">Menu</button><div class="workspace-topbar-actions"><button id="workspace-focus-toggle">Focus</button></div></header>
-          <main id="workspace-main" class="workspace-main"><button id="content-button">Content</button></main>
+          <main id="workspace-main" class="workspace-main workspace-content-ui"><button id="content-button">Content</button>
+            <div class="exam-result-filters"><div><button id="reload">Làm mới</button></div>
+              <div id="result-actions" class="exam-result-actions position-relative">
+                <button id="result-actions-toggle" class="btn btn-sm btn-outline-primary w-100 dropdown-toggle exam-result-actions-toggle" aria-controls="result-actions-panel" aria-expanded="false">Thao tác khác</button>
+                <div id="result-actions-panel" class="dropdown-menu dropdown-menu-end p-2">
+                  <button id="export" disabled>Xuất Excel (mỗi lớp 1 sheet)</button>
+                  <button id="import">Nhập điểm Excel</button>
+                  <button id="zip">Tải ZIP ảnh draw.io (tất cả lượt đã nộp)</button>
+                  <button id="gemini">Chấm draw.io bằng Gemini</button>
+                </div>
+              </div>
+            </div>
+          </main>
           <div id="login-owner-alerts"></div><footer class="workspace-footer"></footer>
           ${denyStorage ? '<script>Object.defineProperty(window,"localStorage",{get(){throw new Error("denied")}})<\/script>' : ''}
           ${examHash ? `<div id="teacherExamTabs" role="tablist">
@@ -160,6 +174,80 @@
             assert(current('question-issues') && f.win.location.hash === '#question-issues', 'An in-page tab click updates the sidebar and deep link');
             await setHash('unknown');
             assert(current('question-bank'), 'An unknown hash falls back to the question bank');
+        });
+        await check('Midnight desktop: both flyouts open below their parent by hover or keyboard in light and dark', async () => {
+            for (const [theme, width, saved] of [['light', 1440, 'false'], ['dark', 1024, 'true']]) {
+                const f = await fixture(width, saved, false, null, theme);
+                assert(!f.visible('dashboard-home') && !f.visible('exams') && !f.visible('question-bank'), 'Only the disclosure triggers are shown at first');
+                f.pointer('dashboard-group', 'pointerenter');
+                assert(['exams', 'practices', 'student-accounts'].every(f.visible), 'Dashboard reveals its three shortcuts');
+                const trigger = f.get('workspace-dashboard-submenu-toggle').getBoundingClientRect();
+                const panel = f.get('workspace-dashboard-submenu').getBoundingClientRect();
+                assert(panel.top === trigger.bottom && panel.left === trigger.left, 'Panel sits directly below the trigger, with no hover gap');
+                f.pointer('teacher-exam-group', 'pointerenter');
+                assert(['question-bank', 'exam-builder', 'exam-manager', 'question-issues'].every(f.visible) && !f.visible('exams'), 'Question bank replaces the first panel and reveals all four links');
+                assert(f.win.getComputedStyle(f.get('teacher-exam-submenu')).backgroundColor === f.win.getComputedStyle(f.get('workspace-sidebar')).backgroundColor, 'Panel uses the current theme surface');
+                f.pointer('teacher-exam-group', 'pointerleave');
+                f.get('teacher-exam-toggle').focus(); f.key('ArrowDown');
+                assert(f.doc.activeElement === f.get('question-bank'), 'Keyboard opens and enters the flyout');
+                f.key('Escape');
+                assert(!f.visible('question-bank') && f.doc.activeElement === f.get('teacher-exam-toggle'), 'Escape closes and restores focus');
+            }
+        });
+        await check('Midnight mobile: tap expands inline shortcuts; selecting a shortcut closes the drawer', async () => {
+            const f = await fixture(375, 'true', false, null, 'dark');
+            f.click('workspace-menu-toggle');
+            assert(!f.visible('exams') && !f.visible('exam-builder'), 'Both groups start closed even with a saved desktop preference');
+            f.pointer('dashboard-group', 'pointerenter', 'touch');
+            assert(!f.visible('exams'), 'Touch does not trigger hover');
+            f.click('workspace-dashboard-submenu-toggle');
+            assert(f.visible('exams') && f.visible('student-accounts'), 'Tap reveals dashboard shortcuts');
+            f.click('teacher-exam-toggle');
+            assert(!f.visible('exams') && f.visible('exam-builder'), 'Second disclosure replaces the first');
+            f.click('exam-builder');
+            assert(f.get('workspace-backdrop').hidden && f.get('teacher-exam-toggle').getAttribute('aria-expanded') === 'false', 'Selecting a shortcut closes both the disclosure and the drawer');
+        });
+        await check('Midnight mobile: adjacent links stay in place until their click activates', async () => {
+            const f = await fixture(375, 'true', false, null, 'dark');
+            const lesson = f.get('lesson-link');
+            f.click('workspace-menu-toggle'); await wait();
+            f.pointer('dashboard-group', 'pointerenter');
+            assert(!f.visible('exams'), 'Mouse hover does not shift inline drawer links either');
+            f.click('workspace-dashboard-submenu-toggle');
+            const beforePress = lesson.getBoundingClientRect().top;
+            f.pointer('lesson-link', 'pointerdown', 'touch');
+            const afterPress = lesson.getBoundingClientRect().top;
+            lesson.focus({ preventScroll: true });
+            const afterFocus = lesson.getBoundingClientRect().top;
+            assert(afterPress === beforePress && afterFocus === beforePress && f.visible('exams'),
+                'Press and focus must not move the link before click (top: ' + [beforePress, afterPress, afterFocus].join(' → ') + ')');
+            f.click('lesson-link');
+            assert(f.get('workspace-backdrop').hidden && !f.visible('exams'), 'Click closes the drawer and submenu');
+        });
+        await check('Exam results: hover, touch and keyboard reveal all four existing actions without hiding refresh', async () => {
+            const f = await fixture(375, 'false', false, null, 'dark');
+            const actions = ['export', 'import', 'zip', 'gemini'];
+            assert(f.visible('reload') && !actions.some(f.visible), 'Refresh is always visible and options start closed');
+            f.pointer('result-actions', 'pointerenter');
+            assert(actions.every(f.visible) && f.visible('reload'), 'Hover reveals the four actions alongside refresh');
+            f.pointer('result-actions', 'pointerleave');
+            assert(!actions.some(f.visible), 'Hover closes after leaving the action group');
+            f.pointer('result-actions', 'pointerenter', 'touch');
+            assert(!actions.some(f.visible), 'Touch does not trigger hover');
+            f.click('result-actions-toggle');
+            assert(actions.every(f.visible) && f.get('export').disabled, 'Tap opens the panel without enabling disabled actions');
+            let downloaded = false;
+            f.get('zip').addEventListener('click', () => { downloaded = true; });
+            f.click('zip');
+            assert(downloaded && f.visible('zip'), 'The action handler still runs and its button remains visible for progress');
+            f.pointer('content-button', 'pointerdown');
+            f.get('content-button').focus(); f.key('Tab');
+            f.get('result-actions-toggle').focus();
+            assert(f.visible('import'), 'Keyboard focus reveals the actions');
+            f.key('ArrowDown');
+            assert(f.doc.activeElement === f.get('import'), 'ArrowDown skips disabled actions');
+            f.key('Escape');
+            assert(!f.visible('import') && f.doc.activeElement === f.get('result-actions-toggle'), 'Escape closes without reopening on restored focus');
         });
         await check('Collapsed sidebar: keyboard enters the links, tabbing away and selecting a link close the flyout', async () => {
             const f = await fixture(1440, 'true');

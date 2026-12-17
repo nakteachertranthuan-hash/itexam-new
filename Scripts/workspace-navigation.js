@@ -7,34 +7,51 @@
     const close = document.getElementById('workspace-drawer-close');
     const backdrop = document.getElementById('workspace-backdrop');
     const focusToggle = document.getElementById('workspace-focus-toggle');
-    const submenuToggles = sidebar.querySelectorAll('.workspace-submenu-toggle');
+    const submenuToggles = document.querySelectorAll('.workspace-submenu-toggle, .exam-result-actions-toggle');
+    const midnight = body.classList.contains('workspace-midnight');
     const mobile = window.matchMedia('(max-width: 991.98px)');
     const storageKey = 'itexam.workspace.sidebarCollapsed';
     let collapsed = window.matchMedia('(max-width: 1199.98px)').matches;
     let drawerOpen = false;
     let focused = false;
     let openGroup = null;
+    let restoringSubmenuFocus = false;
     try {
         const saved = localStorage.getItem(storageKey);
         if (saved !== null) collapsed = saved === 'true';
     } catch (error) { /* Navigation must also work with storage disabled. */ }
 
-    function isSubmenuMode() {
-        return collapsed && !mobile.matches && !focused && !body.classList.contains('workspace-midnight');
+    function isCollapsedSidebar() {
+        return collapsed && !mobile.matches && !midnight;
+    }
+
+    function canOpen(entry) {
+        if (!entry.isNavigation) return !drawerOpen;
+        return !sidebar.inert && (midnight || isCollapsedSidebar());
+    }
+
+    function dismissOutsideSubmenu(event) {
+        // Inline drawer links must stay in place from press and focus through click.
+        if (openGroup && !drawerOpen && !openGroup.group.contains(event.target)) closeSubmenu();
     }
 
     function closeSubmenu(restoreFocus) {
         if (!openGroup) return;
-        const {group, submenu, submenuToggle} = openGroup;
+        const entry = openGroup;
+        const {group, submenu, submenuToggle} = entry;
         const hadFocus = submenu.contains(document.activeElement);
         openGroup = null;
         group.classList.remove('is-submenu-open');
         submenuToggle.setAttribute('aria-expanded', 'false');
-        if ((restoreFocus || hadFocus) && isSubmenuMode()) submenuToggle.focus();
+        if ((restoreFocus || hadFocus) && canOpen(entry)) {
+            restoringSubmenuFocus = true;
+            submenuToggle.focus();
+            restoringSubmenuFocus = false;
+        }
     }
 
     function openSubmenu(entry, pin, focusFirst) {
-        if (!isSubmenuMode()) return;
+        if (!canOpen(entry)) return;
         if (openGroup !== entry) {
             closeSubmenu();
             openGroup = entry;
@@ -44,13 +61,18 @@
         entry.pinned = entry.pinned || pin;
         group.classList.add('is-submenu-open');
         submenuToggle.setAttribute('aria-expanded', 'true');
-        const anchor = submenuToggle.getBoundingClientRect();
-        group.style.setProperty('--workspace-submenu-trigger-top', anchor.top + 'px');
-        group.style.setProperty('--workspace-submenu-trigger-right', anchor.right + 'px');
-        group.style.setProperty('--workspace-submenu-trigger-height', anchor.height + 'px');
-        const top = Math.min(anchor.top, window.innerHeight - submenu.offsetHeight - 8);
-        submenu.style.top = Math.max(8, top) + 'px';
-        if (focusFirst) submenu.querySelector('a').focus();
+        if (entry.isNavigation && isCollapsedSidebar()) {
+            const anchor = submenuToggle.getBoundingClientRect();
+            group.style.setProperty('--workspace-submenu-trigger-top', anchor.top + 'px');
+            group.style.setProperty('--workspace-submenu-trigger-right', anchor.right + 'px');
+            group.style.setProperty('--workspace-submenu-trigger-height', anchor.height + 'px');
+            const top = Math.min(anchor.top, window.innerHeight - submenu.offsetHeight - 8);
+            submenu.style.top = Math.max(8, top) + 'px';
+        }
+        if (focusFirst) {
+            const first = submenu.querySelector('a[href], button:not([disabled])');
+            if (first) first.focus();
+        }
     }
 
     function render() {
@@ -83,7 +105,7 @@
         focusToggle.setAttribute('aria-label', focused ? 'Thoát chế độ tập trung' : 'Chế độ tập trung');
         focusToggle.title = focusToggle.getAttribute('aria-label');
         closeSubmenu();
-        if (!isSubmenuMode() && !sidebarHidden && Array.from(submenuToggles).includes(document.activeElement)) {
+        if (!midnight && !isCollapsedSidebar() && !sidebarHidden && document.activeElement.matches('.workspace-submenu-toggle')) {
             document.activeElement.parentElement.querySelector('a.workspace-link').focus();
         }
     }
@@ -143,7 +165,7 @@
         }
     });
     document.addEventListener('focusin', function (event) {
-        if (openGroup && !openGroup.group.contains(event.target)) closeSubmenu();
+        dismissOutsideSubmenu(event);
         if (mobile.matches && drawerOpen && !sidebar.contains(event.target)) close.focus();
     });
     function resetForViewport() {
@@ -160,33 +182,38 @@
     submenuToggles.forEach(function (submenuToggle) {
         const submenu = document.getElementById(submenuToggle.getAttribute('aria-controls'));
         const group = submenuToggle.parentElement;
-        const entry = {group, submenu, submenuToggle, pinned: false};
+        const entry = {group, submenu, submenuToggle, pinned: false, isNavigation: sidebar.contains(group)};
+        if (!entry.isNavigation) {
+            submenuToggle.addEventListener('focus', function (event) {
+                if (!restoringSubmenuFocus && submenuToggle.matches(':focus-visible') && !group.contains(event.relatedTarget)) openSubmenu(entry, false, false);
+            });
+        }
         submenuToggle.addEventListener('click', function (event) {
             if (openGroup === entry && entry.pinned) closeSubmenu(true);
             else openSubmenu(entry, true, event.detail === 0);
         });
         submenuToggle.addEventListener('keydown', function (event) {
-            if (event.key === 'ArrowDown' && isSubmenuMode()) {
+            if (event.key === 'ArrowDown' && canOpen(entry)) {
                 event.preventDefault();
                 openSubmenu(entry, true, true);
             }
         });
         group.addEventListener('pointerenter', function (event) {
-            if (event.pointerType === 'mouse') openSubmenu(entry, false, false);
+            if (event.pointerType === 'mouse' && !(entry.isNavigation && mobile.matches)) openSubmenu(entry, false, false);
         });
         group.addEventListener('pointerleave', function () {
             if (openGroup === entry && !entry.pinned && !group.contains(document.activeElement)) closeSubmenu();
         });
-        submenu.querySelectorAll('a').forEach(function (link) {
-            link.addEventListener('click', function () {
+        submenu.querySelectorAll('a[href]').forEach(function (item) {
+            item.addEventListener('click', function () {
                 if (openGroup === entry) closeSubmenu();
             });
         });
     });
-    document.addEventListener('pointerdown', function (event) {
-        if (openGroup && !openGroup.group.contains(event.target)) closeSubmenu();
+    document.addEventListener('pointerdown', dismissOutsideSubmenu);
+    sidebar.querySelector('.workspace-menu').addEventListener('scroll', function () {
+        if (isCollapsedSidebar() && openGroup && openGroup.isNavigation) closeSubmenu();
     });
-    sidebar.querySelector('.workspace-menu').addEventListener('scroll', function () { closeSubmenu(); });
     window.addEventListener('resize', function () { closeSubmenu(); });
 
     function updateDashboardLink() {
