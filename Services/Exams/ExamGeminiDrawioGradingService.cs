@@ -124,16 +124,27 @@ namespace itexam_v2.Services.Exams
                 return preview;
             }
 
+            var fallback = new LinkedList<List<GeminiDrawing>>();
             for (int offset = 0; offset < remaining.Count; offset += batchSize)
+                fallback.AddLast(remaining.Skip(offset).Take(batchSize).ToList());
+            while (fallback.First != null)
             {
-                var batch = remaining.Skip(offset).Take(batchSize).ToList();
+                var batch = fallback.First.Value;
+                fallback.RemoveFirst();
                 await _delay(BatchDelay);
                 result = await CallWithBackoffAsync(batch);
                 var missing = MatchSuggestions(batch, result);
                 if (Stop(result, preview))
                 {
-                    MarkPending(missing.Concat(remaining.Skip(offset + batch.Count)), preview);
+                    MarkPending(missing.Concat(fallback.SelectMany(next => next)), preview);
                     break;
+                }
+                if (result.Status == GeminiBatchStatus.PayloadTooLarge && missing.Count > 1)
+                {
+                    int middle = missing.Count / 2;
+                    fallback.AddFirst(missing.Skip(middle).ToList());
+                    fallback.AddFirst(missing.Take(middle).ToList());
+                    continue;
                 }
                 MarkPending(missing, preview);
             }

@@ -74,6 +74,34 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task SplitsOversizedFallbackBatchesUntilIndividualDrawingsCanBeGraded()
+        {
+            var drawings = Drawings(10);
+            var client = new FakeClient(batch => batch.Count == 1 ? Success(batch)
+                : new GeminiBatchResult { Status = GeminiBatchStatus.PayloadTooLarge });
+            var preview = await Service(client).GradeDrawingsAsync(drawings);
+            Assert.That(client.Calls[0].Length, Is.EqualTo(10));
+            Assert.That(client.Calls[1].Length, Is.EqualTo(5));
+            Assert.That(client.Calls.Where(c => c.Length == 1).Select(c => c[0]),
+                Is.EqualTo(drawings.Select(d => d.Row.FileName)));
+            Assert.That(preview.Rows.All(r => r.Score == 2), Is.True);
+        }
+
+        [Test]
+        public async Task IdentifiesAnOversizedInlinePayloadWithoutAnHttpRequest()
+        {
+            var drawings = Drawings(5);
+            var bytes = new byte[4 * 1024 * 1024];
+            foreach (var drawing in drawings)
+                drawing.Image = bytes;
+            using (var http = new HttpClient(new FakeHttp(_ => throw new AssertionException("Oversized payload reached HTTP."))))
+            {
+                var result = await new GeminiHttpClient(http, "test-key", null, null).GradeAsync(drawings);
+                Assert.That(result.Status, Is.EqualTo(GeminiBatchStatus.PayloadTooLarge));
+            }
+        }
+
+        [Test]
         public async Task RateLimitBackoffRetainsEarlierGradesAndStopsSendingLaterBatches()
         {
             var drawings = Drawings(14);
@@ -216,6 +244,7 @@ namespace itexam_v2.Tests
 
         [TestCase(429, "RateLimited")]
         [TestCase(403, "Unavailable")]
+        [TestCase(413, "PayloadTooLarge")]
         [TestCase(200, "Failed")]
         public async Task HttpFailuresNeverExposeProviderErrorBody(int code, string expected)
         {

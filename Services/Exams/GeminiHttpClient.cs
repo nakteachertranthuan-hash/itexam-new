@@ -20,7 +20,7 @@ namespace itexam_v2.Services.Exams
         Task<GeminiBatchResult> GradeAsync(IReadOnlyList<GeminiDrawing> drawings);
     }
 
-    internal enum GeminiBatchStatus { Failed, Success, RateLimited, Unavailable }
+    internal enum GeminiBatchStatus { Failed, Success, RateLimited, Unavailable, PayloadTooLarge }
 
     internal sealed class GeminiBatchResult
     {
@@ -77,7 +77,7 @@ namespace itexam_v2.Services.Exams
                 return new GeminiBatchResult { Status = GeminiBatchStatus.Unavailable };
 
             if (drawings.Sum(d => ((long)d.Image.Length + 2) / 3 * 4) >= MaxInlineBytes)
-                return new GeminiBatchResult();
+                return new GeminiBatchResult { Status = GeminiBatchStatus.PayloadTooLarge };
 
             var parts = new List<object>
             {
@@ -125,7 +125,7 @@ namespace itexam_v2.Services.Exams
             };
             var payload = JsonConvert.SerializeObject(body);
             if (Encoding.UTF8.GetByteCount(payload) >= MaxInlineBytes)
-                return new GeminiBatchResult();
+                return new GeminiBatchResult { Status = GeminiBatchStatus.PayloadTooLarge };
 
             try
             {
@@ -136,6 +136,8 @@ namespace itexam_v2.Services.Exams
                     using (var response = await _http.SendAsync(request).ConfigureAwait(false))
                     {
                         int status = (int)response.StatusCode;
+                        if (status == 413)
+                            return new GeminiBatchResult { Status = GeminiBatchStatus.PayloadTooLarge };
                         if (status == 429)
                         {
                             var retry = response.Headers.RetryAfter;
