@@ -8,6 +8,7 @@ using itexam_v2.Data;
 using itexam_v2.Helpers.Session;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
+using itexam_v2.Services.Questions;
 
 namespace itexam_v2.Services.Exams
 {
@@ -28,7 +29,10 @@ namespace itexam_v2.Services.Exams
         internal static model_Result<Guid> Start(int examId, int classId, bool onlyUngraded, string criteria,
             UserSessionModel owner, string sessionId)
         {
-            var scope = new UserSessionModel { UserId = owner.UserId, SchoolId = owner.SchoolId, Role = owner.Role };
+            var scope = new UserSessionModel
+            {
+                UserId = owner.UserId, SchoolId = owner.SchoolId, Role = owner.Role, SubjectId = owner.SubjectId
+            };
             var job = new ExamGeminiGradingJobs
             {
                 ExamId = examId, ClassId = classId, SchoolId = scope.SchoolId, SessionId = sessionId
@@ -73,7 +77,9 @@ namespace itexam_v2.Services.Exams
                 {
                     var auth = new AuthVerificationService(db, new SessionHelper());
                     var practice = new ExamPracticeService(db, auth, new GoogleDriveStorageProvider());
-                    var service = new ExamGeminiDrawioGradingService(db, practice, new GeminiHttpClient(), wait => Task.Delay(wait, stopping));
+                    var workflow = new ExamWorkflowService(db, auth, new QuestionStrategyFactory(), practiceService: practice);
+                    var service = new ExamGeminiDrawioGradingService(db, practice, new GeminiHttpClient(),
+                        workflow.FinalizeExpiredAttemptsForExamAsync, wait => Task.Delay(wait, stopping));
                     result = await service.GradeAsync(job.ExamId, job.ClassId, onlyUngraded, criteria, scope);
                 }
             }

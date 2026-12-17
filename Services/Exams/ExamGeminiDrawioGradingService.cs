@@ -30,14 +30,16 @@ namespace itexam_v2.Services.Exams
         private readonly ItExamDbContext _db;
         private readonly IExamPracticeService _practiceService;
         private readonly IGeminiGradingClient _gemini;
+        private readonly Func<int, UserSessionModel, Task<int>> _finalizeExpired;
         private readonly Func<TimeSpan, Task> _delay;
 
         internal ExamGeminiDrawioGradingService(ItExamDbContext db, IExamPracticeService practiceService,
-            IGeminiGradingClient gemini, Func<TimeSpan, Task> delay = null)
+            IGeminiGradingClient gemini, Func<int, UserSessionModel, Task<int>> finalizeExpired, Func<TimeSpan, Task> delay = null)
         {
             _db = db;
             _practiceService = practiceService;
             _gemini = gemini;
+            _finalizeExpired = finalizeExpired;
             _delay = delay ?? Task.Delay;
         }
 
@@ -54,8 +56,9 @@ namespace itexam_v2.Services.Exams
             if (selection == null)
                 return model_Result<GeminiGradingPreview>.Fail("Bạn không được phân công phụ trách lớp và môn của đề kiểm tra này.");
 
-            var attempts = await LatestAttempts(examId, classId, selection.SchoolId).AsNoTracking()
-                .Include(a => a.Student).Include(a => a.Answers.Select(x => x.Question)).ToListAsync();
+            var attempts = await LoadAfterExpirySweepAsync(examId, teacher, () =>
+                LatestAttempts(examId, classId, selection.SchoolId).AsNoTracking()
+                    .Include(a => a.Student).Include(a => a.Answers.Select(x => x.Question)).ToListAsync());
             var ids = attempts.Select(a => a.Id).ToList();
             var artifacts = await _db.ExamPracticeArtifacts.AsNoTracking()
                 .Where(a => ids.Contains(a.AttemptId) && a.SchoolId == selection.SchoolId && a.AppType == WorkspaceAppType.DrawIO)
@@ -104,6 +107,13 @@ namespace itexam_v2.Services.Exams
                 }
             }
             return model_Result<GeminiGradingPreview>.Success(await GradeDrawingsAsync(drawings));
+        }
+
+        internal async Task<List<ExamAttempt>> LoadAfterExpirySweepAsync(int examId, UserSessionModel teacher,
+            Func<Task<List<ExamAttempt>>> loadFinalizedAttempts)
+        {
+            await _finalizeExpired(examId, teacher);
+            return await loadFinalizedAttempts();
         }
 
         internal async Task<GeminiGradingPreview> GradeDrawingsAsync(IReadOnlyList<GeminiDrawing> drawings)

@@ -21,6 +21,31 @@ namespace itexam_v2.Tests
     public class ExamGeminiDrawioGradingTests
     {
         [Test]
+        public async Task AwaitsScopedExamFinalizationBeforeSelectingLatestSubmissions()
+        {
+            var teacher = new UserSessionModel { Role = UserRole.Teacher, UserId = 1, SchoolId = 10, SubjectId = 2 };
+            var expired = new ExamAttempt { Id = 7, ExamId = 4, Status = ExamAttemptStatus.Doing, ExpiresAt = DateTime.Now.AddMinutes(-5) };
+            var allowFinalization = new TaskCompletionSource<bool>();
+            var service = new ExamGeminiDrawioGradingService(null, null, null, async (examId, owner) =>
+            {
+                Assert.That(examId, Is.EqualTo(expired.ExamId));
+                Assert.That(owner, Is.SameAs(teacher));
+                await allowFinalization.Task;
+                expired.Status = ExamAttemptStatus.TimeoutSubmitted;
+                return 1;
+            });
+            bool loaded = false;
+            var pending = service.LoadAfterExpirySweepAsync(4, teacher, () =>
+            {
+                loaded = true;
+                return Task.FromResult(ExamWorkflowService.FinalizedResultAttempts(new[] { expired }.AsQueryable()).ToList());
+            });
+            Assert.That(loaded, Is.False);
+            allowFinalization.SetResult(true);
+            Assert.That(await pending, Is.EqualTo(new[] { expired }));
+        }
+
+        [Test]
         public void SavingGradesRequiresWritableSubjectScopeNotJustHistoricalReadAccess()
         {
             var teacher = new UserSessionModel { Role = UserRole.Teacher, UserId = 1, SchoolId = 10, SubjectId = 1 };
@@ -264,7 +289,7 @@ namespace itexam_v2.Tests
         }
 
         private static ExamGeminiDrawioGradingService Service(FakeClient client, List<TimeSpan> waits = null) =>
-            new ExamGeminiDrawioGradingService(null, null, client, duration =>
+            new ExamGeminiDrawioGradingService(null, null, client, (exam, teacher) => Task.FromResult(0), duration =>
             {
                 waits?.Add(duration);
                 return Task.CompletedTask;

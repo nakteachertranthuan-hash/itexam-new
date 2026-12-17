@@ -89,7 +89,8 @@ namespace itexam_v2.Controllers
             _examService = examService;
             _practiceGradeImportService = new ExamPracticeGradeImportService(_db, examService);
             _geminiClient = new GeminiHttpClient();
-            _geminiGrading = new ExamGeminiDrawioGradingService(_db, practiceService, _geminiClient);
+            _geminiGrading = new ExamGeminiDrawioGradingService(_db, practiceService, _geminiClient,
+                examService.FinalizeExpiredAttemptsForExamAsync);
             _reissueService = new ActivationReissueService(_db);
         }
 
