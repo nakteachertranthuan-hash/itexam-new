@@ -19,6 +19,18 @@ body.workspace-shell.workspace-refined.workspace-midnight {
 .workspace-shell.workspace-refined.workspace-midnight .workspace-context strong { color: var(--text-main); }
 .workspace-shell.workspace-refined.workspace-midnight .workspace-link > .iconify { color: inherit; }
 .workspace-shell.workspace-refined.workspace-midnight .workspace-link.is-active { box-shadow: inset 3px 0 var(--color-primary-text); }
+.workspace-shell.workspace-refined.workspace-midnight .workspace-menu-group > a.workspace-link { display: none; }
+.workspace-shell.workspace-refined.workspace-midnight .workspace-submenu-toggle { display: flex; }
+.workspace-shell.workspace-refined.workspace-midnight .workspace-submenu-chevron {
+    width: 7px; height: 7px; margin-left: auto; flex-shrink: 0;
+    border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-2px) rotate(45deg);
+}
+.workspace-shell.workspace-refined.workspace-midnight .workspace-submenu-toggle[aria-expanded="true"] .workspace-submenu-chevron { transform: translateY(2px) rotate(225deg); }
+.workspace-shell.workspace-refined.workspace-midnight .workspace-submenu { display: none; border-radius: 8px; padding: 6px; }
+.workspace-shell.workspace-refined.workspace-midnight .is-submenu-open > .workspace-submenu { display: block; }
+.workspace-shell.workspace-refined.workspace-midnight .workspace-submenu-title,
+.workspace-shell.workspace-refined.workspace-midnight .workspace-menu-group::after { display: none; }
 .workspace-shell.workspace-refined.workspace-midnight .workspace-submenu a { color: var(--text-secondary); }
 .workspace-shell.workspace-refined.workspace-midnight .workspace-submenu a:is(:hover, .is-active) { background: var(--color-primary-soft); color: var(--color-primary-text); }
 .workspace-shell.workspace-refined.workspace-midnight :is(.workspace-link, .workspace-context, .workspace-page-title, .workspace-user, .workspace-icon-button) { color: var(--text-secondary); }
@@ -170,9 +182,14 @@ body.workspace-shell.workspace-refined.workspace-midnight {
     .workspace-shell.workspace-refined.workspace-midnight .workspace-sidebar .workspace-wordmark { display: inline; }
     .workspace-shell.workspace-refined.workspace-midnight .workspace-menu { display: flex; flex: 1; align-items: center; gap: 6px; overflow: visible; padding: 0; }
     .workspace-shell.workspace-refined.workspace-midnight .workspace-menu > .workspace-link,
-    .workspace-shell.workspace-refined.workspace-midnight .workspace-menu-group > .workspace-link:not(.workspace-submenu-toggle) { display: flex; flex-direction: row; gap: 7px; margin: 0; min-height: 44px; padding: 10px 12px; border: 0; border-radius: 6px; white-space: nowrap; width: auto; }
+    .workspace-shell.workspace-refined.workspace-midnight .workspace-submenu-toggle { display: flex; flex-direction: row; gap: 7px; margin: 0; min-height: 44px; padding: 10px 12px; border: 0; border-radius: 6px; white-space: nowrap; width: auto; }
+    .workspace-shell.workspace-refined.workspace-midnight .workspace-menu-group { position: relative; }
+    .workspace-shell.workspace-refined.workspace-midnight .workspace-submenu {
+        position: absolute; inset: 100% auto auto 0; width: max-content; min-width: 100%; margin: 0;
+        max-height: calc(100vh - 64px); overflow-y: auto;
+    }
     .workspace-shell.workspace-refined.workspace-midnight .workspace-sidebar .workspace-menu .workspace-label { display: inline; font-size: .78rem; }
-    .workspace-shell.workspace-refined.workspace-midnight :is(.workspace-context, .workspace-menu-heading, .workspace-sidebar-caption, .workspace-submenu-toggle, .workspace-submenu, #workspace-menu-toggle) { display: none !important; }
+    .workspace-shell.workspace-refined.workspace-midnight :is(.workspace-context, .workspace-menu-heading, .workspace-sidebar-caption, #workspace-menu-toggle) { display: none !important; }
     .workspace-shell.workspace-refined.workspace-midnight .workspace-sidebar-bottom { padding: 0 0 0 12px; border: 0; }
     .workspace-shell.workspace-refined.workspace-midnight .workspace-logout { margin: 0; padding: 10px; }
     .workspace-shell.workspace-refined.workspace-midnight .workspace-logout .workspace-label { display: none; }
@@ -186,7 +203,7 @@ body.workspace-shell.workspace-refined.workspace-midnight {
     .workspace-shell.workspace-refined.workspace-midnight .workspace-brand-row { padding-right: 12px; }
     .workspace-shell.workspace-refined.workspace-midnight .workspace-menu { gap: 2px; }
     .workspace-shell.workspace-refined.workspace-midnight .workspace-menu > .workspace-link,
-    .workspace-shell.workspace-refined.workspace-midnight .workspace-menu-group > .workspace-link:not(.workspace-submenu-toggle) { padding: 10px 8px; }
+    .workspace-shell.workspace-refined.workspace-midnight .workspace-submenu-toggle { padding: 10px 8px; }
     .workspace-shell.workspace-refined.workspace-midnight .workspace-menu .workspace-link > .iconify { display: none; }
 }
 @media (max-width: 991.98px) {

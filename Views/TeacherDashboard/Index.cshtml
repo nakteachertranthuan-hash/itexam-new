@@ -182,22 +182,28 @@
                                     <span class="btn-reload-text">Làm mới</span>
                                 </button>
                             </div>
-                            <div class="d-flex align-items-end flex-wrap gap-2">
-                                <button type="button" id="btn-export-exam-results" class="btn btn-sm btn-outline-success flex-fill" disabled
-                                        title="Xuất kết quả đề đang chọn cho tất cả lớp được phân công, mỗi lớp một sheet">
-                                    Xuất Excel (mỗi lớp 1 sheet)
+                            <div class="exam-result-actions d-flex align-items-end position-relative">
+                                <button type="button" class="btn btn-sm btn-outline-primary w-100 dropdown-toggle exam-result-actions-toggle"
+                                        aria-controls="exam-result-actions-panel" aria-expanded="false">
+                                    Thao tác khác
                                 </button>
-                                <button type="button" id="btn-open-import-exam-grades" class="btn btn-sm btn-outline-primary flex-fill" disabled
-                                        title="Nhập điểm và nhận xét phần thực hành từ tệp Excel">
-                                    Nhập điểm Excel
-                                </button>
-                                <button type="button" id="btn-download-exam-drawings" class="btn btn-sm btn-outline-primary flex-fill" disabled
-                                        title="Tải ảnh draw.io của lớp đang chọn, gồm tất cả lượt đã nộp hợp lệ">
-                                    Tải ZIP ảnh draw.io (tất cả lượt đã nộp)
-                                </button>
-                                <button type="button" id="btn-open-gemini-grading" class="btn btn-sm btn-outline-primary flex-fill" disabled>
-                                    Chấm draw.io bằng Gemini
-                                </button>
+                                <div id="exam-result-actions-panel" class="dropdown-menu dropdown-menu-end p-2" role="group" aria-label="Thao tác khác">
+                                    <button type="button" id="btn-export-exam-results" class="btn btn-sm btn-outline-success text-start" disabled
+                                            title="Xuất kết quả đề đang chọn cho tất cả lớp được phân công, mỗi lớp một sheet">
+                                        Xuất Excel (mỗi lớp 1 sheet)
+                                    </button>
+                                    <button type="button" id="btn-open-import-exam-grades" class="btn btn-sm btn-outline-primary text-start" disabled
+                                            title="Nhập điểm và nhận xét phần thực hành từ tệp Excel">
+                                        Nhập điểm Excel
+                                    </button>
+                                    <button type="button" id="btn-download-exam-drawings" class="btn btn-sm btn-outline-primary text-start" disabled
+                                            title="Tải ảnh draw.io của lớp đang chọn, gồm tất cả lượt đã nộp hợp lệ">
+                                        Tải ZIP ảnh draw.io (tất cả lượt đã nộp)
+                                    </button>
+                                    <button type="button" id="btn-open-gemini-grading" class="btn btn-sm btn-outline-primary text-start" disabled>
+                                        Chấm draw.io bằng Gemini
+                                    </button>
+                                </div>
                             </div>
                         </div>
 

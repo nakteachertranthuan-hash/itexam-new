@@ -302,6 +302,11 @@ body.workspace-shell.workspace-refined {
 .workspace-refined .workspace-content-ui .exam-result-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .workspace-refined .workspace-content-ui .exam-result-filters > div { min-width: 0; }
 .workspace-refined .workspace-content-ui .exam-result-filters .btn { min-height: 42px; white-space: normal; line-height: 1.3; }
+.exam-result-actions > .dropdown-menu { top: 100%; right: 0; width: min(19rem, 100vw - 48px); }
+.exam-result-actions.is-submenu-open > .dropdown-menu { display: grid; gap: 6px; }
+@media (max-width: 575.98px) {
+    .exam-result-actions > .dropdown-menu { min-width: 0; max-width: 100%; }
+}
 .wrapping-filter-value { display: none; }
 @media (min-width: 768px) {
     /* Give the dependent class/assessment choices a full row; secondary filters sit below. */
