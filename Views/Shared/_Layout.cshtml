@@ -11,6 +11,8 @@
     string currentController = (ViewContext.RouteData.Values["controller"] as string ?? "").ToLowerInvariant();
     string currentAction = (ViewContext.RouteData.Values["action"] as string ?? "").ToLowerInvariant();
     bool isLoginPage = currentController == "account" && currentAction == "login";
+    bool isHomeIndex = currentController == "home" && currentAction == "index";
+    bool isPublicHome = currentUser == null && isHomeIndex;
     // Theme functional pages without restyling live assessment/document surfaces.
     bool useWorkspaceContentTheme = currentUser != null &&
         (currentController == "teacherdashboard" || currentController == "studentportal" ||
@@ -57,113 +59,36 @@
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    @*<link rel="preload" href="https://fonts.gstatic.com/s/nunito/v32/XRXV3I6Li01BKofINeaB.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="preload" href="https://fonts.gstatic.com/s/baloo2/v23/wXKrE3kTposypRyd51jcAA.woff2" as="font" type="font/woff2" crossorigin>*@
-    <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@400;500;600;700;800&family=Nunito:wght@400;500;600;700&display=swap" rel="stylesheet">
-    @if (currentUser != null || (currentController == "account" && currentAction == "login"))
+    @if (isHomeIndex)
     {
-        <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
+        <link rel="preload" as="image" href="/Resources/images/tim_hieu_kien_thuc.webp" fetchpriority="high">
     }
-    <!-- Bootstrap Icons -->
-    <!--<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">-->
-
-    @Styles.Render("~/Content/css")
-    <link href="@Url.Content("~/Content/requiredCSS/tom-select.bootstrap5.min.css")" rel="stylesheet" />
-    <link href="@Url.Content("~/Content/searchable-selects.css")" rel="stylesheet" />
-    @if (useMidnightStyle)
+    @if (isPublicHome)
     {
-        <link href="@Url.Content("~/Content/themes/" + workspaceStyle + ".css")?v=20261216-1" rel="stylesheet" />
-        <link href="@Url.Content("~/Content/workspace-midnight.css")?v=20261217-3" rel="stylesheet" />
+        <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
+        @Styles.Render("~/Content/home")
     }
-    @if (isLoginPage)
+    else
     {
-        <link href="@Url.Content("~/Content/login.css")?v=20261214-2" rel="stylesheet" />
+        <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Nunito:wght@400;500;600;700&display=swap" rel="stylesheet">
+        if (currentUser != null || isLoginPage)
+        {
+            <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
+        }
+        @Styles.Render("~/Content/css")
+        <link href="@Url.Content("~/Content/requiredCSS/tom-select.bootstrap5.min.css")" rel="stylesheet" />
+        <link href="@Url.Content("~/Content/searchable-selects.css")" rel="stylesheet" />
+        <link href="~/Content/sweetalert2.min.css" rel="stylesheet" />
+        if (useMidnightStyle)
+        {
+            <link href="@Url.Content("~/Content/themes/" + workspaceStyle + ".css")?v=20261216-1" rel="stylesheet" />
+            <link href="@Url.Content("~/Content/workspace-midnight.css")?v=20261217-3" rel="stylesheet" />
+        }
+        if (isLoginPage)
+        {
+            <link href="@Url.Content("~/Content/login.css")?v=20261214-2" rel="stylesheet" />
+        }
     }
-    @*@Scripts.Render("~/bundles/modernizr")*@
-
-    <style>
-        /* Bổ sung định dạng trạng thái đang chọn (active) và huy hiệu người dùng trên thanh nav */
-        .nav-links li a.active-nav-link {
-            color: rgb(3, 164, 237) !important;
-            font-weight: 700;
-            position: relative;
-        }
-
-            .nav-links li a.active-nav-link::after {
-                content: "";
-                position: absolute;
-                bottom: -4px;
-                left: 0;
-                width: 100%;
-                height: 3px;
-                background: rgb(3, 164, 237);
-                border-radius: 2px;
-            }
-
-        .nav-user-pill {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            padding: 4px 12px;
-            border-radius: 20px;
-            background-color: rgba(3, 164, 237, 0.1);
-            color: #1e293b;
-            font-size: 0.88rem;
-            font-weight: 600;
-        }
-
-        a.nav-user-pill-link {
-            text-decoration: none;
-            transition: background-color 0.18s ease, box-shadow 0.18s ease;
-        }
-
-            a.nav-user-pill-link:hover,
-            a.nav-user-pill-link.active-profile-pill {
-                background-color: rgba(3, 164, 237, 0.2);
-                color: #0f172a;
-                box-shadow: 0 0 0 2px rgba(3, 164, 237, 0.28);
-            }
-
-        .nav-avatar-img {
-            width: 28px;
-            height: 28px;
-            border-radius: 50%;
-            object-fit: cover;
-            border: 1px solid rgba(3, 164, 237, 0.35);
-            flex-shrink: 0;
-        }
-
-        .nav-avatar-initials {
-            width: 28px;
-            height: 28px;
-            border-radius: 50%;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            background: linear-gradient(135deg, #03a4ed, #2563eb);
-            color: #ffffff;
-            font-size: 0.72rem;
-            font-weight: 800;
-            letter-spacing: 0.3px;
-            flex-shrink: 0;
-        }
-
-        .nav-profile-tag {
-            font-size: 0.72rem;
-            color: #0369a1;
-            font-weight: 700;
-            padding-left: 4px;
-            border-left: 1px solid rgba(3, 164, 237, 0.3);
-        }
-
-        .nav-logout-btn {
-            border: none;
-            cursor: pointer;
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-        }
-    </style>
 </head>
 <body class="@(currentUser != null ? "workspace-shell" : "") @(useWorkspaceContentTheme ? "workspace-refined" : "") @(useMidnightStyle ? "workspace-midnight" : "")" data-expired-form-user="@(currentUser?.UserId)">
     @if (currentUser != null)
@@ -177,15 +102,15 @@
         <div class="nav-inner">
             <!-- Logo & Tên thương hiệu ITExam -->
             <a class="navbar-brand logo-wrapper" href="@brandHomeUrl" style="gap: 10px; text-decoration: none; display: inline-flex; align-items: center;">
-                <img src="~/Resources/logo.png" height="32" width="32" alt="ITExam Logo" />
+                <img src="~/Resources/logo.png" height="32" width="32" decoding="async" alt="ITExam Logo" />
                 <span class="itexam-wordmark" style="font-size: 1.4rem;">
                     <span class="itexam-brand-it">IT</span><span class="itexam-brand-exam">Exam</span>
                 </span>
             </a>
 
             <button class="nav-toggle" id="navToggle" type="button" aria-label="Menu" aria-controls="navLinks" aria-expanded="false">
-                <span class="iconify nav-toggle-menu" data-icon="mdi:menu" data-width="24" aria-hidden="true"></span>
-                <span class="iconify nav-toggle-close" data-icon="mdi:close" data-width="24" aria-hidden="true"></span>
+                <svg class="icon-svg nav-toggle-menu" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+                <svg class="icon-svg nav-toggle-close" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
             </button>
 
             <!-- Danh sách liên kết điều hướng phân quyền theo Role -->
@@ -196,7 +121,7 @@
                     <li>
                         <a href="@Url.Action("Index", "Home")"
                            class="@(currentController == "home" ? "active-nav-link" : "")">
-                            <span class="iconify me-1" data-icon="bi:house-door"></span>Trang chủ
+                            <svg class="icon-svg me-1" width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8.354 1.146a.5.5 0 0 0-.708 0l-6 6A.5.5 0 0 0 1.5 7.5v7a.5.5 0 0 0 .5.5h4.5a.5.5 0 0 0 .5-.5v-4h2v4a.5.5 0 0 0 .5.5H14a.5.5 0 0 0 .5-.5v-7a.5.5 0 0 0-.146-.354L13 5.793V2.5a.5.5 0 0 0-.5-.5h-1a.5.5 0 0 0-.5.5v1.293zM2.5 14V7.707l5.5-5.5 5.5 5.5V14H10v-4a.5.5 0 0 0-.5-.5h-3a.5.5 0 0 0-.5.5v4z"/></svg>Trang chủ
                         </a>
                     </li>
                     <li><a href="@Url.Action("Index", "Home")#about">Giới thiệu</a></li>
@@ -204,7 +129,7 @@
                     <li><a href="@Url.Action("Index", "Home")#education">Chương trình THCS</a></li>
                     <li>
                         <a href="@Url.Action("Login", "Account")" class="nav-cta animate-blue-green">
-                            <span class="iconify me-1" data-icon="bi:person-circle"></span>Đăng nhập
+                            <svg class="icon-svg me-1" width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0"/><path fill-rule="evenodd" d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8m8-7a7 7 0 0 0-5.468 11.37C3.242 11.226 4.805 10 8 10s4.757 1.225 5.468 2.37A7 7 0 0 0 8 1"/></svg>Đăng nhập
                         </a>
                     </li>
                 }
@@ -256,37 +181,41 @@
                     <a href="#" aria-label="Dribbble"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.375 0 0 5.375 0 12s5.375 12 12 12 12-5.375 12-12S18.625 0 12 0zm7.938 5.563a10.18 10.18 0 012.25 6.375c-.328-.063-3.625-.734-6.938-.313-.063-.156-.125-.281-.188-.438-.187-.437-.375-.875-.593-1.312 3.688-1.5 5.344-3.656 5.469-3.813z" /></svg></a>
                     <a href="#" aria-label="LinkedIn">in</a>
                 </div>
-                <p class="footer-text">Crafted with <span class="iconify footer-heart" data-icon="bi:heart-fill" aria-hidden="true"></span> by Hustle Bee · © 2026 · Redesign: Trần Minh Thuận - 0909 981 816</p>
+                <p class="footer-text">Crafted with <svg class="icon-svg footer-heart" width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M8 1.314C12.438-3.248 23.534 4.735 8 15-7.534 4.736 3.562-3.248 8 1.314"/></svg> by Hustle Bee · © 2026 · Redesign: Trần Minh Thuận - 0909 981 816</p>
             </div>
         </footer>
     </div>
     }
 
-    <!-- Nạp jQuery, Bootstrap và Iconify trước main_js.js và các script của View con -->
-    @Scripts.Render("~/bundles/jquery")
-    @Scripts.Render("~/bundles/bootstrap")
-    <script src="@Url.Content("~/Scripts/requiredJS/tom-select.complete.min.js")"></script>
-    <script src="@Url.Content("~/Scripts/searchable-selects.js")"></script>
-    <script src="https://code.iconify.design/3/3.1.1/iconify.min.js"></script>
-    <script src="~/Scripts/main_js.js"></script>
-    @if (currentUser != null)
+    @if (isPublicHome)
     {
-        <script src="@Url.Content("~/Scripts/workspace-navigation.js")?v=20261217-2"></script>
+        <script src="@Url.Content("~/Scripts/main_js.js")?v=20261218-1" defer></script>
     }
-    <!-- Nạp js và css của Sweetalert2 -->
-    <!--<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/sweetalert2@11.7.12/dist/sweetalert2.min.css">
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.7.12/dist/sweetalert2.all.min.js"></script>-->
-    <script src="~/Scripts/sweetalert2.all.min.js"></script>
-    <link href="~/Content/sweetalert2.min.css" rel="stylesheet" />
-    <dialog id="expired-form-dialog" class="border-0 rounded p-4 shadow bg-body text-body" aria-label="Tải lại trang" aria-describedby="expired-form-message">
-        <p id="expired-form-message">Trang đã mở quá lâu nên chưa lưu được. Điểm và nhận xét thầy cô vừa nhập vẫn còn. Bấm Tải lại trang rồi lưu lại.</p>
-        <button type="button" class="btn btn-primary" autofocus>Tải lại trang</button>
-    </dialog>
-    <script src="@Url.Content("~/Scripts/expired-form-recovery.js")?v=1"></script>
-    @if (currentUser != null)
+    else
     {
-        <script src="@Url.Content("~/Scripts/requiredJS/jquery.signalR-2.4.3.min.js")"></script>
-        <script src="@Url.Content("~/Scripts/login-owner-alerts.js")"></script>
+        <!-- Nạp jQuery, Bootstrap và Iconify trước main_js.js và các script của View con -->
+        @Scripts.Render("~/bundles/jquery")
+        @Scripts.Render("~/bundles/bootstrap")
+        <script src="@Url.Content("~/Scripts/requiredJS/tom-select.complete.min.js")"></script>
+        <script src="@Url.Content("~/Scripts/searchable-selects.js")"></script>
+        <script src="https://code.iconify.design/3/3.1.1/iconify.min.js"></script>
+        <script src="@Url.Content("~/Scripts/main_js.js")?v=20261218-1"></script>
+        <script src="@Url.Content("~/Scripts/editor-helper.js")?v=20261218-1"></script>
+        if (currentUser != null)
+        {
+            <script src="@Url.Content("~/Scripts/workspace-navigation.js")?v=20261217-2"></script>
+        }
+        <script src="~/Scripts/sweetalert2.all.min.js"></script>
+        <dialog id="expired-form-dialog" class="border-0 rounded p-4 shadow bg-body text-body" aria-label="Tải lại trang" aria-describedby="expired-form-message">
+            <p id="expired-form-message">Trang đã mở quá lâu nên chưa lưu được. Điểm và nhận xét thầy cô vừa nhập vẫn còn. Bấm Tải lại trang rồi lưu lại.</p>
+            <button type="button" class="btn btn-primary" autofocus>Tải lại trang</button>
+        </dialog>
+        <script src="@Url.Content("~/Scripts/expired-form-recovery.js")?v=1"></script>
+        if (currentUser != null)
+        {
+            <script src="@Url.Content("~/Scripts/requiredJS/jquery.signalR-2.4.3.min.js")"></script>
+            <script src="@Url.Content("~/Scripts/login-owner-alerts.js")"></script>
+        }
     }
     <!-- Nạp js từ các trang con -->
     @RenderSection("scripts", required: false)

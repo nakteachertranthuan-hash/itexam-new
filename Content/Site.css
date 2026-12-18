@@ -717,7 +717,10 @@ button { cursor: pointer; border: none; font-family: inherit; }
   color: var(--brown); padding: 8px 16px; border-radius: var(--radius-full);
   transition: all 0.3s var(--bounce);
 }
-.nav-links a:hover { color: var(--dark); background: var(--honey-glow); transform: scale(1.05); }
+.nav-links a:hover,
+.nav-links a.section-active { color: var(--dark); background: var(--honey-glow); }
+.nav-links a:hover { transform: scale(1.05); }
+.icon-svg { display: inline-block; vertical-align: -0.125em; flex-shrink: 0; }
 .nav-cta { color: var(--white) !important; font-weight: 700 !important; padding: 8px 20px !important; }
 .nav-cta:hover { background: var(--amber) !important; transform: scale(1.08) !important; }
 .nav-toggle {
@@ -754,13 +757,12 @@ button { cursor: pointer; border: none; font-family: inherit; }
   display: inline-flex; align-items: center; gap: 8px; background: var(--white);
   border: 2px solid var(--honey-glow); border-radius: var(--radius-full);
   padding: 8px 20px; font-size: 0.85rem; font-weight: 600; color: var(--amber);
-  margin-bottom: 28px; animation: hero-text-in 0.8s var(--ease-out) both; animation-delay: 0.2s;
+  margin-bottom: 28px;
 }
 .hero-badge .status-dot { width: 8px; height: 8px; background: #10B981; border-radius: 50%; animation: pulse-dot 2s ease infinite; }
 .hero-name {
   font-family: var(--font-display); font-size: clamp(2.8rem, 7vw, 5rem); font-weight: 800;
   line-height: 1.05; color: var(--dark); margin-bottom: 16px;
-  animation: hero-text-in 0.8s var(--ease-out) both; animation-delay: 0.35s;
 }
 .hero-name .highlight { color: var(--honey); position: relative; display: inline-block; }
 .hero-name .highlight::after {
@@ -769,9 +771,9 @@ button { cursor: pointer; border: none; font-family: inherit; }
 }
 .hero-tagline {
   font-size: clamp(1rem, 2vw, 1.2rem); color: var(--brown); max-width: 460px;
-  line-height: 1.7; margin-bottom: 36px; animation: hero-text-in 0.8s var(--ease-out) both; animation-delay: 0.5s;
+  line-height: 1.7; margin-bottom: 36px;
 }
-.hero-actions { display: flex; flex-wrap: wrap; gap: 16px; animation: hero-text-in 0.8s var(--ease-out) both; animation-delay: 0.65s; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 16px; }
 .btn {
   display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-display);
 /*  font-size: 1rem; font-weight: 700; padding: 16px 32px; border-radius: var(--radius-full);*/
@@ -791,8 +793,6 @@ button { cursor: pointer; border: none; font-family: inherit; }
   grid-template-rows: 1fr 1fr;
   gap: 16px;
   height: 460px;
-  animation: hero-text-in 1s var(--ease-out) both;
-  animation-delay: 0.5s;
 }
 .hero-img-card {
   border-radius: 20px;
@@ -1082,7 +1082,8 @@ button { cursor: pointer; border: none; font-family: inherit; }
   margin-top: -42px; position: relative; z-index: 3; margin-bottom: 14px;
   box-shadow: var(--shadow-soft); overflow: hidden;
 }
-.edu-card-icon .iconify { color: var(--brown); }
+.edu-card-icon .iconify,
+.edu-card-icon .icon-svg { color: var(--brown); }
 .edu-card-title { font-family: var(--font-display); font-size: 1.12rem; font-weight: 700; color: var(--dark); margin-bottom: 4px; line-height: 1.3; }
 .edu-card-place { font-size: 0.88rem; font-weight: 600; color: var(--amber); margin-bottom: 10px; }
 .edu-card-desc { font-size: 0.85rem; color: var(--brown); line-height: 1.7; }

@@ -538,6 +538,7 @@
     <Content Include="favicon.ico" />
     <Content Include="Global.asax" />
     <Content Include="Content\Site.css" />
+    <Content Include="Content\home-public.css" />
     <Content Include="Content\learning-ui.css" />
     <Content Include="Content\themes\classic.css" />
     <Content Include="Content\themes\midnight.css" />
@@ -552,6 +553,7 @@
     <Content Include="Scripts\customFetch.js" />
     <Content Include="Scripts\activation-codes.js" />
     <Content Include="Scripts\main_js.js" />
+    <Content Include="Scripts\editor-helper.js" />
     <Content Include="Scripts\lesson-interactive-editor.js" />
     <Content Include="Scripts\itexam-lesson.js" />
     <Content Include="Scripts\lesson-interactive-viewer.js" />
@@ -934,6 +936,7 @@
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
+    <Folder Include="Cheat\" />
     <Folder Include="Resources\images\" />
     <Folder Include="Views\DashboardControllers\" />
   </ItemGroup>

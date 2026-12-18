@@ -27,6 +27,9 @@ namespace itexam_v2
                       "~/Content/Site.css",
                       "~/Content/themes/classic.css",
                       "~/Content/learning-ui.css"));
+
+            bundles.Add(new StyleBundle("~/Content/home").Include(
+                      "~/Content/home-public.css"));
         }
     }
 }
