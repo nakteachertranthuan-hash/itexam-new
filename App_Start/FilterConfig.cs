@@ -21,6 +21,7 @@ namespace itexam_v2
     {
         internal const string NoticeKey = "ITExam_ExpiredFormNotice";
         internal const string Notice = "Phiên làm việc của trang đã hết hạn. Vui lòng tải lại trang và thử lại.";
+        internal const string ResponseHeader = "X-ITExam-Expired-Form";
 
         public void OnException(ExceptionContext context)
         {
@@ -33,6 +34,7 @@ namespace itexam_v2
                 && string.Equals(context.RouteData.Values["action"] as string, "Login", StringComparison.OrdinalIgnoreCase);
             if (IsJson(request))
             {
+                context.HttpContext.Response.Headers[ResponseHeader] = "1";
                 context.Result = new JsonResult { Data = model_Result<object>.Fail(Notice) };
             }
             else if (isLogin)

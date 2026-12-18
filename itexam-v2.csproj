@@ -753,6 +753,7 @@
     <Content Include="Views\Emails\LoginTransferCode.cshtml" />
     <Content Include="Views\Account\LoginTransfer.cshtml" />
     <Content Include="Scripts\login-owner-alerts.js" />
+    <Content Include="Scripts\expired-form-recovery.js" />
     <Content Include="Scripts\matching-question.js" />
     <Content Include="Scripts\requiredJS\jquery.signalR-2.4.3.min.js" />
     <Content Include="Scripts\requiredJS\jquery.signalR-LICENSE.txt" />

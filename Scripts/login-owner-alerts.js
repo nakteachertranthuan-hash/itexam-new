@@ -21,10 +21,10 @@
     let read = new Set();
     try { read = new Set(JSON.parse(sessionStorage.getItem(readKey) || '[]')); } catch (error) {}
 
-    function post(url, fields) {
+    function post(url, fields, recoverExpiredForm = true) {
         const body = new URLSearchParams(fields);
         body.set('__RequestVerificationToken', token.value);
-        return fetch(url, { method: 'POST', body: body, headers: { Accept: 'application/json' } }).then(function (response) {
+        return fetch(url, { method: 'POST', body: body, headers: { Accept: 'application/json' }, recoverExpiredForm }).then(function (response) {
             if (!response.ok) throw new Error('Request failed');
             return response.json();
         });
@@ -168,7 +168,7 @@
             fields = exam ? { examAttemptId: exam.dataset.sessionExamAttempt } : { userActivity: 'true' };
             lastActivityPing = now;
         }
-        pendingFetch = post(container.dataset.ping, fields).then(function (data) {
+        pendingFetch = post(container.dataset.ping, fields, false).then(function (data) {
             if (data.active === false) {
                 signedOut = true;
                 if (connection) connection.stop();
