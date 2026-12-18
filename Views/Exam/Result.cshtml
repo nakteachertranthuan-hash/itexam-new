@@ -593,6 +593,15 @@
     {
         <form id="practice-grade-antiforgery" hidden>@Html.AntiForgeryToken()</form>
         <script>
+            let expiredGradeFormId = null;
+            window.itexamExpiredForm?.register('exam-result-grade', {
+                capture: () => expiredGradeFormId,
+                restore(id) {
+                    const field = document.getElementById(id);
+                    if (field) field.focus();
+                }
+            });
+
             $('#exam-attempt-grade-form').on('submit', function (e) {
                 e.preventDefault();
                 const $form = $(this);
@@ -603,7 +612,11 @@
                     } else {
                         window.alert((res && res.Message) || 'Chưa lưu được điểm.');
                     }
-                }).fail(function () {
+                }).fail(function (xhr) {
+                    if (window.itexamExpiredForm?.isExpired(xhr)) {
+                        expiredGradeFormId = 'attempt-grade-score';
+                        return;
+                    }
                     window.alert('Mất kết nối, chưa lưu được điểm.');
                 }).always(function () { $btn.prop('disabled', false); });
             });
@@ -646,7 +659,11 @@
                     } else {
                         window.alert((res && res.Message) || 'Chưa lưu được điểm.');
                     }
-                }).fail(function () {
+                }).fail(function (xhr) {
+                    if (window.itexamExpiredForm?.isExpired(xhr)) {
+                        expiredGradeFormId = $form.find('[name="Score"]').attr('id');
+                        return;
+                    }
                     window.alert('Mất kết nối, chưa lưu được điểm.');
                 }).always(function () { $buttons.prop('disabled', false); });
             }
