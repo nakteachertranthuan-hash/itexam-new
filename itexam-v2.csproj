@@ -935,7 +935,7 @@
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
-    <Folder Include="Cheat\" />
+    <Folder Include="Cheats\" />
     <Folder Include="Resources\images\" />
     <Folder Include="Views\DashboardControllers\" />
   </ItemGroup>
