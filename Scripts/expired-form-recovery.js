@@ -121,7 +121,7 @@
                 init = Object.assign({}, init, { headers });
             }
             return fetch(input, init).then(function (response) {
-                handleResponse(response);
+                if (init?.recoverExpiredForm !== false) handleResponse(response);
                 return response;
             });
         };

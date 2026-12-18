@@ -102,3 +102,13 @@ test('Fetch identifies same-origin writes as AJAX and exposes the original expir
     assert.equal(tab.calls[1][1], undefined);
     assert.equal(tab.calls[2][1].headers, undefined);
 });
+
+test('SessionPing can opt out of the dialog without changing its expired response', async () => {
+    const tab = page();
+    assert.equal(await tab.window.fetch('/LoginAlerts/SessionPing', {
+        method: 'POST', recoverExpiredForm: false
+    }), expired);
+    assert.equal(tab.dialog.open, false);
+    await tab.window.fetch('/Account/DecideLoginTransfer', { method: 'POST' });
+    assert.equal(tab.dialog.open, true);
+});
