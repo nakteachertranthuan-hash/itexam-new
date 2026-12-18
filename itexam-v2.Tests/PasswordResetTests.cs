@@ -84,6 +84,7 @@ namespace itexam_v2.Tests
             new ExpiredFormFilter().OnException(context);
 
             Assert.That(context.ExceptionHandled, Is.True);
+            Assert.That(context.HttpContext.Response.Headers[ExpiredFormFilter.ResponseHeader], Is.Null);
             Assert.That(context.Controller.TempData[ExpiredFormFilter.NoticeKey], Is.EqualTo(ExpiredFormFilter.Notice));
             var redirect = (RedirectToRouteResult)context.Result;
             Assert.That(redirect.RouteValues["controller"], Is.EqualTo("Account"));
@@ -104,6 +105,7 @@ namespace itexam_v2.Tests
 
             Assert.That(context.ExceptionHandled, Is.True);
             Assert.That(context.HttpContext.Response.StatusCode, Is.EqualTo(400));
+            Assert.That(context.HttpContext.Response.Headers[ExpiredFormFilter.ResponseHeader], Is.EqualTo("1"));
             Assert.That(context.HttpContext.Response.TrySkipIisCustomErrors, Is.True);
             var failure = (itexam_v2.Common.Models.model_Result<object>)((JsonResult)context.Result).Data;
             Assert.That(failure.IsSuccess, Is.False);
@@ -167,6 +169,7 @@ namespace itexam_v2.Tests
 
         private sealed class ExpiredFormResponse : HttpResponseBase
         {
+            public override NameValueCollection Headers { get; } = new NameValueCollection();
             public override int StatusCode { get; set; }
             public override bool TrySkipIisCustomErrors { get; set; }
         }

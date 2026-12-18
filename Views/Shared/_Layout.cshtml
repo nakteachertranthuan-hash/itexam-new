@@ -90,7 +90,7 @@
         }
     }
 </head>
-<body class="@(currentUser != null ? "workspace-shell" : "") @(useWorkspaceContentTheme ? "workspace-refined" : "") @(useMidnightStyle ? "workspace-midnight" : "")">
+<body class="@(currentUser != null ? "workspace-shell" : "") @(useWorkspaceContentTheme ? "workspace-refined" : "") @(useMidnightStyle ? "workspace-midnight" : "")" data-expired-form-user="@(currentUser?.UserId)">
     @if (currentUser != null)
     {
         @Html.Partial("_WorkspaceShell", currentUser)
@@ -206,10 +206,15 @@
             <script src="@Url.Content("~/Scripts/workspace-navigation.js")?v=20261217-2"></script>
         }
         <script src="~/Scripts/sweetalert2.all.min.js"></script>
+        <dialog id="expired-form-dialog" class="border-0 rounded p-4 shadow bg-body text-body" aria-label="Tải lại trang" aria-describedby="expired-form-message">
+            <p id="expired-form-message">Trang đã mở quá lâu nên chưa lưu được. Điểm và nhận xét thầy cô vừa nhập vẫn còn. Bấm Tải lại trang rồi lưu lại.</p>
+            <button type="button" class="btn btn-primary" autofocus>Tải lại trang</button>
+        </dialog>
+        <script src="@Url.Content("~/Scripts/expired-form-recovery.js")?v=2"></script>
         if (currentUser != null)
         {
             <script src="@Url.Content("~/Scripts/requiredJS/jquery.signalR-2.4.3.min.js")"></script>
-            <script src="@Url.Content("~/Scripts/login-owner-alerts.js")"></script>
+            <script src="@Url.Content("~/Scripts/login-owner-alerts.js")?v=20261218-1"></script>
         }
     }
     <!-- Nạp js từ các trang con -->
