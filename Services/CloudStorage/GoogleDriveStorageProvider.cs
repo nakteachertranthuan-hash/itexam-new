@@ -325,11 +325,25 @@ namespace itexam_v2.Services.CloudStorage
         }
 
         internal async Task<Stream> ExportLockedPracticeAsync(string cloudFileId, string studentPermissionId, string mimeType,
-            DateTime? cutoffLocal = null)
+            DateTime? cutoffLocal = null, string expectedRevision = null, CancellationToken token = default)
         {
             var drive = _getPracticeDrive();
-            await VerifyLockedPracticeAsync(drive, cloudFileId, studentPermissionId, cutoffLocal);
-            return await ExportFileAsync(drive, cloudFileId, mimeType, CancellationToken.None);
+            token.ThrowIfCancellationRequested();
+            await VerifyLockedPracticeAsync(drive, cloudFileId, studentPermissionId, cutoffLocal, expectedRevision);
+            var exported = await ExportFileAsync(drive, cloudFileId, mimeType, token);
+            if (expectedRevision == null)
+                return exported;
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                await VerifyLockedPracticeAsync(drive, cloudFileId, studentPermissionId, cutoffLocal, expectedRevision);
+                return exported;
+            }
+            catch
+            {
+                exported.Dispose();
+                throw;
+            }
         }
 
         internal async Task<bool> HasLockedPracticeLinkReaderAsync(string cloudFileId, string studentPermissionId,
@@ -340,7 +354,7 @@ namespace itexam_v2.Services.CloudStorage
         }
 
         private static async Task<List<Permission>> VerifyLockedPracticeAsync(DriveService drive, string cloudFileId,
-            string studentPermissionId, DateTime? cutoffLocal)
+            string studentPermissionId, DateTime? cutoffLocal, string expectedRevision = null)
         {
             var get = drive.Files.Get(cloudFileId);
             get.Fields = PracticeVerificationFields;
@@ -355,6 +369,8 @@ namespace itexam_v2.Services.CloudStorage
                 var verification = await VerifyPracticeRevisionsAsync(drive, cloudFileId, file, cutoffLocal.Value);
                 if (verification.Error != null)
                     throw new InvalidOperationException(verification.Error);
+                if (expectedRevision != null && !string.Equals(expectedRevision, verification.RevisionId, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Phiên bản tệp đã thay đổi sau khi nộp bài.");
             }
 
             var (grants, _) = await GetLockedPracticePermissionsAsync(drive, cloudFileId, studentPermissionId);

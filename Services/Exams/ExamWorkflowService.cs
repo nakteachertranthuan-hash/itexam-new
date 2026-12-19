@@ -1242,15 +1242,18 @@ ELSE
         /// </summary>
         public Task<int> FinalizeExpiredAttemptsForExamAsync(int examId, UserSessionModel currentUser)
         {
-            return FinalizeExpiredAttemptsCoreAsync(currentUser, examId, int.MaxValue, CancellationToken.None);
+            return FinalizeExpiredAttemptsForExamAsync(examId, currentUser, CancellationToken.None);
         }
+
+        internal Task<int> FinalizeExpiredAttemptsForExamAsync(int examId, UserSessionModel currentUser, CancellationToken stopping) =>
+            FinalizeExpiredAttemptsCoreAsync(currentUser, examId, int.MaxValue, stopping);
 
         private async Task<int> FinalizeExpiredAttemptsCoreAsync(UserSessionModel currentUser, int? examId, int limit,
             CancellationToken stopping)
         {
             if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
                 return 0;
-            DateTime graceEnded = DateTime.Now.AddSeconds(-NetworkGracePeriodSeconds);
+            DateTime graceEnded = ExpirySweepCutoff(DateTime.Now);
             var scoped = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking()
                 .Where(a => a.Status == ExamAttemptStatus.Doing && a.ExpiresAt < graceEnded &&
                     (!examId.HasValue || a.ExamId == examId.Value)), currentUser);
@@ -1492,6 +1495,8 @@ ELSE
         {
             return attempt.Status == ExamAttemptStatus.Doing && !AcceptsAnswers(attempt, now);
         }
+
+        internal static DateTime ExpirySweepCutoff(DateTime now) => now.AddSeconds(-NetworkGracePeriodSeconds);
 
         internal static bool AcceptsAnswers(ExamAttempt attempt, DateTime now)
         {

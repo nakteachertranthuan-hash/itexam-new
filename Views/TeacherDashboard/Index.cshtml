@@ -203,6 +203,9 @@
                                     <button type="button" id="btn-open-gemini-grading" class="btn btn-sm btn-outline-primary text-start" disabled>
                                         Chấm draw.io bằng Gemini
                                     </button>
+                                    <button type="button" id="btn-open-gemini-sheets" class="btn btn-sm btn-outline-primary text-start" disabled>
+                                        Chấm tự động (Gemini) – Excel/Sheets
+                                    </button>
                                 </div>
                             </div>
                         </div>
@@ -569,14 +572,30 @@
                 <div class="modal-body">
                     <p id="gemini-grading-scope" class="fw-semibold mb-2"></p>
                     <p id="gemini-config-status" class="small mb-2" aria-live="polite"></p>
-                    <p class="small text-muted">Ảnh bài làm, tên tệp có họ tên học sinh và tiêu chí sẽ được gửi tới Gemini của Google.
+                    <p class="small text-muted"><span id="gemini-privacy-note">Ảnh bài làm, tên tệp có họ tên học sinh và tiêu chí sẽ được gửi tới Gemini của Google.</span>
                         Chỉ bắt đầu nếu nhà trường cho phép sử dụng dịch vụ bên ngoài với dữ liệu này. Điểm chỉ được lưu sau khi giáo viên duyệt.</p>
                     <div class="form-check mb-2">
                         <input type="checkbox" id="gemini-only-ungraded" class="form-check-input" checked />
                         <label for="gemini-only-ungraded" class="form-check-label">Chỉ chấm các bài chưa có điểm</label>
                     </div>
-                    <label for="gemini-custom-criteria" class="form-label">Tiêu chí bổ sung (không bắt buộc nếu câu hỏi đã có tiêu chí)</label>
-                    <textarea id="gemini-custom-criteria" class="form-control mb-3" rows="3" maxlength="4000"></textarea>
+                    <div id="gemini-drawio-criteria">
+                        <label for="gemini-custom-criteria" class="form-label">Tiêu chí bổ sung (không bắt buộc nếu câu hỏi đã có tiêu chí)</label>
+                        <textarea id="gemini-custom-criteria" class="form-control mb-3" rows="3" maxlength="4000"></textarea>
+                    </div>
+                    <div id="gemini-sheets-upload" class="mb-3" hidden>
+                        <div id="gemini-sheets-question-field" class="mb-2" hidden>
+                            <label for="gemini-sheets-question" class="form-label">Câu hỏi Excel/Sheets (bắt buộc)</label>
+                            <select id="gemini-sheets-question" class="form-select"></select>
+                        </div>
+                        <label for="gemini-sheets-file" class="form-label">Tệp chấm điểm Excel (bắt buộc)</label>
+                        <input type="file" id="gemini-sheets-file" class="form-control" accept=".xlsx" aria-describedby="gemini-sheets-file-help" required />
+                        <div id="gemini-sheets-file-help" class="form-text">
+                            Tệp .xlsx tối đa 20 MB, gồm đúng hai sheet: sheet 1 chứa toàn bộ bảng dữ liệu, sheet 2 chứa yêu cầu chấm.
+                            Nếu có sheet tên YEU_CAU, sheet đó là sheet yêu cầu. Trong sheet yêu cầu, ghi từng mục ở cột A và số điểm lớn hơn 0 ở cột B.
+                            Hệ thống đối chiếu bảng dữ liệu với sheet cùng tên trong bài làm, hoặc sheet đầu tiên nếu không trùng tên.
+                            Tệp này dùng để chấm bài Excel/Sheets của một câu hỏi.
+                        </div>
+                    </div>
                     <button type="button" id="btn-start-gemini-grading" class="btn btn-primary mb-2" disabled>
                         Bắt đầu chấm bằng Gemini
                     </button>
@@ -584,15 +603,17 @@
                     <div id="gemini-results" class="table-responsive d-none">
                         <table class="table table-sm align-middle">
                             <thead>
-                                <tr><th scope="col">Duyệt</th><th scope="col">Học sinh / Tên tệp</th><th scope="col">Điểm</th>
-                                    <th scope="col">Nhận xét</th><th scope="col">Trạng thái</th></tr>
+                                <tr><th scope="col">Duyệt</th><th scope="col" id="gemini-submission-label">Học sinh / Tên tệp</th><th scope="col">Điểm đề xuất</th>
+                                    <th scope="col">Lời nhận xét</th><th scope="col">Trạng thái</th></tr>
                             </thead>
                             <tbody id="gemini-result-rows"></tbody>
                         </table>
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <a id="gemini-web-zip" class="btn btn-outline-primary" target="_blank" rel="noopener">Tải ZIP cho Gemini Web</a>
+                    <template id="gemini-web-zip-template">
+                        <a id="gemini-web-zip" class="btn btn-outline-primary" target="_blank" rel="noopener">Tải ZIP cho Gemini Web</a>
+                    </template>
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Đóng</button>
                     <button type="button" id="btn-apply-gemini-grades" class="btn btn-success" disabled>Lưu điểm đã duyệt</button>
                 </div>
@@ -776,7 +797,7 @@
             $('#btn-export-exam-results').prop('disabled', !hasExam);
             $('#btn-open-import-exam-grades').prop('disabled', !hasExam);
             $('#btn-download-exam-drawings').prop('disabled', downloadingExamDrawings || !hasExam || !$('#exam-filter-class').val());
-            $('#btn-open-gemini-grading').prop('disabled', !hasExam || !$('#exam-filter-class').val());
+            $('#btn-open-gemini-grading, #btn-open-gemini-sheets').prop('disabled', !hasExam || !$('#exam-filter-class').val());
         }
         $('#exam-filter-class, #exam-filter-exam').on('change', refreshExamActions);
 
@@ -969,13 +990,20 @@
             const urls = {
                 status: '@Url.Action("GeminiGradingStatus", "TeacherDashboard")',
                 start: '@Url.Action("GradeDrawioWithGemini", "TeacherDashboard")',
+                startSheets: '@Url.Action("GradeSheetsWithGemini", "TeacherDashboard")',
                 progress: '@Url.Action("GeminiGradingProgress", "TeacherDashboard")',
-                apply: '@Url.Action("ApplyGeminiDrawioGrades", "TeacherDashboard")'
+                apply: '@Url.Action("ApplyGeminiDrawioGrades", "TeacherDashboard")',
+                applySheets: '@Url.Action("ApplyGeminiSheetsGrades", "TeacherDashboard")'
             };
             const $start = $('#btn-start-gemini-grading');
             const $apply = $('#btn-apply-gemini-grades');
             const $status = $('#gemini-grading-status');
             const $body = $('#gemini-result-rows');
+            const $file = $('#gemini-sheets-file');
+            const $question = $('#gemini-sheets-question');
+            const $questionField = $('#gemini-sheets-question-field');
+            const zipTemplate = document.getElementById('gemini-web-zip-template');
+            const zipLink = zipTemplate.content.firstElementChild.cloneNode(true);
             let scope, jobId, busy = false, configured = false, entries = [];
 
             async function request(url, body) {
@@ -999,10 +1027,16 @@
             }
 
             function refreshControls() {
-                $start.prop('disabled', busy || !configured);
+                $start.prop('disabled', busy || !configured || (scope && scope.sheets && (!$file[0].files.length || !$question.val())));
                 $apply.prop('disabled', busy || !entries.some(entry => entry.$select && !entry.saved && entry.$select.prop('checked')));
-                $('#gemini-only-ungraded, #gemini-custom-criteria').prop('disabled', busy);
+                entries.forEach(entry => {
+                    if (entry.$confirm) entry.$confirm.prop('disabled', busy || entry.saved);
+                });
+                $('#gemini-only-ungraded, #gemini-custom-criteria, #gemini-sheets-file, #gemini-sheets-question').prop('disabled', busy);
             }
+
+            $file.on('change', refreshControls);
+            $question.on('change', refreshControls);
 
             function render(data, id) {
                 jobId = id;
@@ -1013,23 +1047,30 @@
                 data.Rows.forEach(row => {
                     const $tr = $('<tr>').appendTo($body);
                     const $approval = $('<td>').appendTo($tr);
-                    $('<td>').append($('<strong>').text(row.StudentName), $('<div class="small text-break">').text(row.FileName)).appendTo($tr);
+                    const name = scope.sheets ? row.StudentName + ' · câu #' + row.QuestionId : row.FileName;
+                    $('<td>').append($('<strong>').text(row.StudentName), $('<div class="small text-break">')
+                        .text(scope.sheets ? 'Câu #' + row.QuestionId : row.FileName)).appendTo($tr);
                     const $score = $('<td>').appendTo($tr);
                     const $feedback = $('<td>').appendTo($tr);
                     const $badge = $('<span>').appendTo($('<td>').appendTo($tr));
-                    const entry = { row, $badge };
+                    const entry = { row, $badge, name };
                     if (row.Score !== null && row.Score !== undefined) {
                         graded++;
                         entry.$select = $('<input type="checkbox" class="form-check-input">')
-                            .attr('aria-label', 'Duyệt điểm cho ' + row.FileName).prop('checked', !row.IsOverwrite)
+                            .attr('aria-label', 'Duyệt điểm cho ' + name).prop('checked', !row.IsOverwrite)
                             .on('change', refreshControls).appendTo($approval);
                         entry.$score = $('<input type="text" inputmode="decimal" class="form-control form-control-sm" size="6">')
-                            .attr('aria-label', 'Điểm cho ' + row.FileName).val(row.Score).appendTo($score);
+                            .attr('aria-label', 'Điểm cho ' + name).val(row.Score).appendTo($score);
                         $('<small class="text-muted">').text('Tối đa ' + row.MaxScore).appendTo($score);
                         entry.$feedback = $('<textarea rows="2" maxlength="2000" class="form-control form-control-sm">')
-                            .attr('aria-label', 'Nhận xét cho ' + row.FileName).val(row.Feedback || '').appendTo($feedback);
+                            .attr('aria-label', 'Nhận xét cho ' + name).val(row.Feedback || '').appendTo($feedback);
                         $badge.addClass(row.IsOverwrite ? 'badge text-bg-warning' : 'badge text-bg-primary')
                             .text(row.IsOverwrite ? 'Ghi đè điểm ' + row.CurrentScore : 'Chờ duyệt');
+                        if (scope.sheets) {
+                            entry.$confirm = $('<button type="button" class="btn btn-sm btn-outline-success d-block mt-1">Xác nhận</button>')
+                                .attr('aria-label', 'Xác nhận điểm cho ' + name).appendTo($badge.parent())
+                                .on('click', () => saveSelected([entry]));
+                        }
                     } else {
                         $badge.text(row.Message || 'Chưa chấm');
                     }
@@ -1037,22 +1078,25 @@
                 });
                 let summary = data.Rows.length
                     ? 'Gemini đề xuất điểm cho ' + graded + '/' + data.Rows.length + ' bài. Kiểm tra trước khi lưu.'
-                    : 'Không có bài draw.io nào phù hợp với lựa chọn này.';
-                if (data.QuotaExhausted) summary += ' Đã hết hạn mức. Hãy lưu các điểm đã duyệt, rồi chấm tiếp khi hạn mức được làm mới hoặc dùng ZIP.';
-                if (data.ServiceUnavailable) summary += ' Gemini không khả dụng với cấu hình hiện tại. Có thể tải ZIP thay thế.';
+                    : (scope.sheets ? 'Không có bài Sheets nào phù hợp với lựa chọn này.' : 'Không có bài draw.io nào phù hợp với lựa chọn này.');
+                if (data.QuotaExhausted) summary += ' Đã hết hạn mức. Hãy lưu các điểm đã duyệt, rồi chấm tiếp khi hạn mức được làm mới' +
+                    (scope.sheets ? '.' : ' hoặc dùng ZIP.');
+                if (data.ServiceUnavailable) summary += scope.sheets ? ' Gemini không khả dụng.'
+                    : ' Gemini không khả dụng với cấu hình hiện tại. Có thể tải ZIP thay thế.';
                 $status.text(summary);
             }
 
-            $('#btn-open-gemini-grading').on('click', async function () {
+            $('#btn-open-gemini-grading, #btn-open-gemini-sheets').on('click', async function () {
+                const sheets = this.id === 'btn-open-gemini-sheets';
                 const examId = $('#exam-filter-exam').val();
                 const classId = $('#exam-filter-class').val();
                 if (!examId || !classId || !window.bootstrap) return;
-                if (scope && (scope.examId !== examId || scope.classId !== classId) && busy) {
-                    Swal.fire({ icon: 'info', text: 'Đang xử lý lượt chấm Gemini của lớp và đề khác.' });
+                if (scope && (scope.examId !== examId || scope.classId !== classId || scope.sheets !== sheets) && busy) {
+                    Swal.fire({ icon: 'info', text: 'Đang xử lý lượt chấm Gemini khác.' });
                     return;
                 }
-                if (!scope || scope.examId !== examId || scope.classId !== classId) {
-                    scope = { examId, classId };
+                if (!scope || scope.examId !== examId || scope.classId !== classId || scope.sheets !== sheets) {
+                    scope = { examId, classId, sheets };
                     jobId = null;
                     entries = [];
                     $body.empty();
@@ -1060,10 +1104,25 @@
                     $status.empty();
                     $('#gemini-only-ungraded').prop('checked', true);
                     $('#gemini-custom-criteria').val('');
+                    $file.val('');
+                    $question.empty();
+                    $questionField.prop('hidden', true);
+                    $('#gemini-drawio-criteria').prop('hidden', sheets);
+                    $('#gemini-sheets-upload').prop('hidden', !sheets);
+                    $('#geminiGradingLabel').text(sheets ? 'Chấm tự động (Gemini) – Excel/Sheets' : 'Chấm draw.io bằng Gemini');
+                    $('#gemini-submission-label').text(sheets ? 'Học sinh / Câu hỏi' : 'Học sinh / Tên tệp');
+                    $('#gemini-privacy-note').text(sheets
+                        ? 'Yêu cầu chấm, dữ liệu đối chiếu từ tệp chấm điểm và phần thay đổi của bài làm sẽ được gửi tới Gemini của Google bằng mã ẩn danh. Không nhập dữ liệu cá nhân trong bảng tính.'
+                        : 'Ảnh bài làm, tên tệp có họ tên học sinh và tiêu chí sẽ được gửi tới Gemini của Google.');
+                    $apply.text(sheets ? 'Xác nhận các điểm đã chọn' : 'Lưu điểm đã duyệt');
                     $('#gemini-grading-scope').text($('#exam-filter-class option:selected').text().trim() + ' · ' +
                         $('#exam-filter-exam option:selected').text().trim());
-                    $('#gemini-web-zip').attr('href', downloadExamDrawingsUrl + '?examId=' + encodeURIComponent(examId) +
-                        '&classId=' + encodeURIComponent(classId));
+                    if (sheets) zipLink.remove();
+                    else {
+                        zipLink.href = downloadExamDrawingsUrl + '?examId=' + encodeURIComponent(examId) +
+                            '&classId=' + encodeURIComponent(classId);
+                        zipTemplate.before(zipLink);
+                    }
                 }
                 bootstrap.Modal.getOrCreateInstance(modal).show();
                 if (busy) return;
@@ -1072,11 +1131,26 @@
                 configured = false;
                 refreshControls();
                 try {
-                    const result = await request(urls.status);
+                    const result = await request(urls.status + (sheets ? '?examId=' + encodeURIComponent(examId) +
+                        '&classId=' + encodeURIComponent(classId) : ''));
                     if (checkedScope !== scope) return;
                     configured = result.configured;
+                    if (sheets) {
+                        const questionIds = result.questionIds;
+                        const previous = $question.val();
+                        $question.empty();
+                        $questionField.prop('hidden', questionIds.length <= 1);
+                        if (questionIds.length > 1) $question.append($('<option>').val('').text('Chọn câu hỏi cần chấm'));
+                        questionIds.forEach(id => $question.append($('<option>').val(id).text('Câu #' + id)));
+                        if (questionIds.includes(Number(previous))) $question.val(previous);
+                        if (!questionIds.length && configured) {
+                            $config.text('Không có câu hỏi Excel/Sheets nào trong lớp này.');
+                            return;
+                        }
+                    }
                     $config.text(configured ? 'Mô hình đang dùng: ' + result.model
-                        : 'Gemini chưa được cấu hình. Quản trị máy chủ cần thêm Gemini:ApiKey vào AppSettings.config. Có thể dùng ZIP cho Gemini Web.');
+                        : 'Gemini chưa được cấu hình. Quản trị máy chủ cần thêm Gemini:ApiKey vào AppSettings.config.' +
+                            (sheets ? '' : ' Có thể dùng ZIP cho Gemini Web.'));
                 } catch (error) {
                     if (checkedScope === scope) $config.text(error.message);
                 } finally {
@@ -1086,16 +1160,26 @@
 
             $start.on('click', async function () {
                 if (busy || !configured) return;
+                const file = scope.sheets ? $file[0].files[0] : null;
+                if (scope.sheets && !$question.val()) return;
+                if (scope.sheets && (!file || !/\.xlsx$/i.test(file.name) || !file.size || file.size > 20 * 1024 * 1024)) {
+                    $status.text('Vui lòng chọn tệp chấm điểm .xlsx không trống, tối đa 20 MB.');
+                    return;
+                }
                 if (entries.some(entry => entry.$select && !entry.saved) &&
                     !window.confirm('Kết quả chưa lưu sẽ bị thay thế. Bắt đầu lượt chấm mới?')) return;
                 busy = true;
                 refreshControls();
-                $status.text('Đang gửi bài cho Gemini. Hệ thống sẽ thử chấm cả lớp trước; quá trình có thể mất vài phút.');
+                $status.text(scope.sheets ? 'Đang đọc bài Sheets đã khóa và gửi từng nhóm tới Gemini. Quá trình có thể mất vài phút.'
+                    : 'Đang gửi bài cho Gemini. Hệ thống sẽ thử chấm cả lớp trước; quá trình có thể mất vài phút.');
                 try {
-                    const started = await request(urls.start, form({
-                        onlyUngraded: $('#gemini-only-ungraded').prop('checked'),
-                        customCriteria: $('#gemini-custom-criteria').val()
-                    }));
+                    const data = form({ onlyUngraded: $('#gemini-only-ungraded').prop('checked') });
+                    if (scope.sheets) {
+                        data.append('questionId', $question.val());
+                        data.append('gradingFile', file);
+                    }
+                    else data.append('customCriteria', $('#gemini-custom-criteria').val());
+                    const started = await request(scope.sheets ? urls.startSheets : urls.start, data);
                     const url = urls.progress + '?id=' + encodeURIComponent(started.Data);
                     for (let check = 0; check < 300; check++) {
                         await new Promise(resolve => setTimeout(resolve, 3000));
@@ -1105,7 +1189,7 @@
                             return;
                         }
                     }
-                    $status.text('Lượt chấm chưa hoàn tất. Bấm Bắt đầu để kết nối lại hoặc sử dụng ZIP.');
+                    $status.text('Lượt chấm chưa hoàn tất. Bấm Bắt đầu để kết nối lại' + (scope.sheets ? '.' : ' hoặc sử dụng ZIP.'));
                 } catch (error) {
                     $status.text(error.message);
                 } finally {
@@ -1114,15 +1198,16 @@
                 }
             });
 
-            $apply.on('click', async function () {
+            $apply.on('click', () => saveSelected(entries.filter(entry => entry.$select && !entry.saved && entry.$select.prop('checked'))));
+
+            async function saveSelected(selected) {
                 if (busy) return;
-                const selected = entries.filter(entry => entry.$select && !entry.saved && entry.$select.prop('checked'));
                 const grades = [];
                 for (const entry of selected) {
                     const raw = entry.$score.val().trim().replace(',', '.');
                     const score = Number(raw);
                     if (!/^\d+(\.\d{1,3})?$/.test(raw) || !Number.isFinite(score) || score > entry.row.MaxScore) {
-                        $status.text('Điểm không hợp lệ: ' + entry.row.FileName);
+                        $status.text('Điểm không hợp lệ: ' + entry.name);
                         entry.$score.trigger('focus');
                         return;
                     }
@@ -1134,7 +1219,7 @@
                 refreshControls();
                 $status.text('Đang lưu điểm đã duyệt…');
                 try {
-                    const { Data } = await request(urls.apply, form({ jobId, grades: JSON.stringify(grades) }));
+                    const { Data } = await request(scope.sheets ? urls.applySheets : urls.apply, form({ jobId, grades: JSON.stringify(grades) }));
                     const byKey = new Map(Data.Rows.map(row => [row.AttemptId + ':' + row.QuestionId, row]));
                     selected.forEach(entry => {
                         const row = byKey.get(entry.row.AttemptId + ':' + entry.row.QuestionId);
@@ -1154,7 +1239,7 @@
                     busy = false;
                     refreshControls();
                 }
-            });
+            }
         })();
 
         function showPracticeGradeImportAlert(type, message) {
