@@ -225,12 +225,20 @@ namespace itexam_v2.Services.Exams
             {
                 var candidates = byName[drawing.Row.FileName];
                 var grade = candidates.Count() == 1 ? candidates.First() : null;
-                if (grade == null || GradeError(grade.Score, grade.Feedback, drawing.Row.MaxScore) != null)
+                var score = grade?.Score;
+                var maxScore = drawing.Row.MaxScore;
+                if (!score.HasValue || !maxScore.HasValue || score.Value < 0 || score.Value > maxScore.Value)
                 {
                     missing.Add(drawing);
                     continue;
                 }
-                drawing.Row.Score = grade.Score;
+                decimal rounded = decimal.Round(score.Value, ExamPracticeRules.ManualScoreDecimalPlaces);
+                if (GradeError(rounded, grade.Feedback, maxScore) != null)
+                {
+                    missing.Add(drawing);
+                    continue;
+                }
+                drawing.Row.Score = rounded;
                 drawing.Row.Feedback = grade.Feedback;
             }
             return missing;

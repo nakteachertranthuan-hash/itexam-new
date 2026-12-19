@@ -15,6 +15,7 @@ namespace itexam_v2.Services.Exams
     {
         internal const decimal AutoGradedTotal = 7m;
         internal const decimal PracticeTotal = 3m;
+        internal const int ManualScoreDecimalPlaces = 3;
         internal const int MaxImageBytes = 5 * 1024 * 1024;
         // app.diagrams.net cấm nhúng (CSP frame-ancestors); embed.diagrams.net cho phép đặt trong iframe
         // và chạy giao thức embed: trang thi gửi sơ đồ trống khi "init" và yêu cầu xuất PNG.
@@ -149,7 +150,7 @@ namespace itexam_v2.Services.Exams
                 return "Câu hỏi chưa có điểm tối đa, không thể chấm.";
             if (score < 0 || score > maxScore.Value)
                 return string.Format(CultureInfo.InvariantCulture, "Điểm phải nằm trong khoảng 0 – {0:0.###}.", maxScore.Value);
-            if (decimal.Round(score, 3) != score)
+            if (decimal.Round(score, ManualScoreDecimalPlaces) != score)
                 return "Điểm chỉ được có tối đa 3 chữ số thập phân.";
             return null;
         }

@@ -192,8 +192,9 @@ namespace itexam_v2.Tests
                 }
             });
             var preview = await Service(client).GradeDrawingsAsync(drawings);
-            Assert.That(preview.Rows.All(r => r.Score == null && !string.IsNullOrEmpty(r.Message)), Is.True);
-            Assert.That(client.Calls.Select(c => c.Length), Is.EqualTo(new[] { 4, 2, 2 }));
+            Assert.That(preview.Rows[2].Score, Is.EqualTo(3m));
+            Assert.That(preview.Rows.Where((r, i) => i != 2).All(r => r.Score == null && !string.IsNullOrEmpty(r.Message)), Is.True);
+            Assert.That(client.Calls.Select(c => c.Length), Is.EqualTo(new[] { 4, 2, 1 }));
             Assert.That(ExamGeminiDrawioGradingService.GradeError(0, "", 10), Is.Null);
             Assert.That(ExamGeminiDrawioGradingService.GradeError(-1, "", 10), Is.Not.Null);
             Assert.That(ExamGeminiDrawioGradingService.GradeError(null, "", 10), Is.Not.Null);
@@ -317,6 +318,21 @@ namespace itexam_v2.Tests
             Assert.That(preview.Rows.Take(5).All(r => r.Score == 2), Is.True);
             Assert.That(preview.Rows.Skip(5).All(r => !r.Score.HasValue && r.Message.Contains("hạn mức")), Is.True);
             Assert.That(preview.QuotaExhausted, Is.True);
+        }
+
+        [Test]
+        public async Task SheetsRoundsInRangeSuggestionsButDoesNotRoundOutOfRangeScoresIntoRange()
+        {
+            var drawings = Sheets(4);
+            var client = new FakeClient(batch => new GeminiBatchResult
+            {
+                Status = GeminiBatchStatus.Success,
+                Results = new List<GeminiGradeSuggestion> { Suggest(drawings[0], 1.666666m), Suggest(drawings[1], 9.9999m),
+                    Suggest(drawings[2], 10.0001m), Suggest(drawings[3], -0.0001m) }
+            });
+            var preview = await Service(client).GradeDrawingsAsync(drawings, sheets: true);
+            Assert.That(preview.Rows.Select(r => r.Score), Is.EqualTo(new decimal?[] { 1.667m, 10m, null, null }));
+            Assert.That(ExamGeminiDrawioGradingService.GradeError(1.666666m, "", 10m), Is.Not.Null);
         }
 
         [Test]
