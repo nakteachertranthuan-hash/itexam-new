@@ -167,17 +167,22 @@ namespace itexam_v2.Services.Exams
         private static string CellValue(IXLCell cell) =>
             Convert.ToString(cell.HasFormula ? cell.CachedValue : cell.Value, CultureInfo.InvariantCulture) ?? string.Empty;
 
-        internal string DifferenceFrom(SheetsGradingWorkbook baseline)
+        internal string DifferenceFrom(SheetsGradingWorkbook baseline) => DifferenceFrom(baseline, out _);
+
+        internal string DifferenceFrom(SheetsGradingWorkbook baseline, out bool changesTruncated)
         {
             var evidence = new JArray();
             var rawContext = new List<(JObject Tab, List<KeyValuePair<string, Cell>> Cells)>();
-            int changeChars = 0;
-            string dataSheet = _sheets.ContainsKey(baseline._firstSheet) ? baseline._firstSheet : _firstSheet ?? baseline._firstSheet;
+            var changes = new List<(JObject Tab, string Address, Cell Before, Cell After, bool FormatOnly)>();
+            changesTruncated = false;
+            string dataSheet = _sheets.Keys.FirstOrDefault(name =>
+                StringComparer.OrdinalIgnoreCase.Equals(name, baseline._firstSheet)) ?? _firstSheet ?? baseline._firstSheet;
             foreach (string name in _sheets.Keys.Union(new[] { dataSheet }, StringComparer.OrdinalIgnoreCase))
             {
                 var before = StringComparer.OrdinalIgnoreCase.Equals(name, dataSheet) ? baseline._sheets[baseline._firstSheet] : null;
                 _sheets.TryGetValue(name, out var after);
-                var cells = new List<object>();
+                var tab = JObject.FromObject(new { sheet = name, beforeCharts = before?.Charts, afterCharts = after?.Charts,
+                    cells = Array.Empty<object>(), raw = Array.Empty<object>(), rawTruncated = false, omittedChanges = 0 });
                 var unchangedInputs = new List<KeyValuePair<string, Cell>>();
                 foreach (string address in (before?.Cells.Keys.AsEnumerable() ?? Enumerable.Empty<string>())
                     .Union(after?.Cells.Keys.AsEnumerable() ?? Enumerable.Empty<string>()))
@@ -185,27 +190,43 @@ namespace itexam_v2.Services.Exams
                     Cell old = null, current = null;
                     before?.Cells.TryGetValue(address, out old);
                     after?.Cells.TryGetValue(address, out current);
-                    if (old?.Value == current?.Value && old?.DataType == current?.DataType &&
-                        old?.Formula == current?.Formula && old?.Format == current?.Format)
+                    bool sameContent = old?.Value == current?.Value && old?.DataType == current?.DataType &&
+                        old?.Formula == current?.Formula;
+                    if (sameContent && old?.Format == current?.Format)
                     {
                         if (old != null && (!string.IsNullOrEmpty(old.Value) || old.Formula != null))
                             unchangedInputs.Add(new KeyValuePair<string, Cell>(address, old));
                         continue;
                     }
-                    changeChars += JsonConvert.SerializeObject(new
-                    {
-                        address,
-                        before = old?.ChangeContent(),
-                        after = current?.ChangeContent()
-                    }).Length + 1;
-                    if (changeChars > MaxChangeChars)
-                        throw TooLarge();
-                    cells.Add(new { address, before = old, after = current });
+                    bool formatOnly = sameContent || (string.IsNullOrEmpty(old?.Value) && old?.Formula == null &&
+                        string.IsNullOrEmpty(current?.Value) && current?.Formula == null);
+                    changes.Add((tab, address, old, current, formatOnly));
                 }
-                var tab = JObject.FromObject(new { sheet = name, beforeCharts = before?.Charts, afterCharts = after?.Charts,
-                    cells, raw = Array.Empty<object>(), rawTruncated = false });
                 evidence.Add(tab);
                 rawContext.Add((tab, unchangedInputs));
+            }
+            int remainingChanges = MaxChangeChars;
+            foreach (var change in changes.OrderBy(c => c.FormatOnly))
+            {
+                int size = JsonConvert.SerializeObject(new
+                {
+                    address = change.Address,
+                    before = change.Before?.ChangeContent(),
+                    after = change.After?.ChangeContent()
+                }).Length + 1;
+                if (size > remainingChanges)
+                {
+                    change.Tab["omittedChanges"] = (int)change.Tab["omittedChanges"] + 1;
+                    changesTruncated = true;
+                    continue;
+                }
+                ((JArray)change.Tab["cells"]).Add(JObject.FromObject(new
+                {
+                    address = change.Address,
+                    before = change.Before,
+                    after = change.After
+                }));
+                remainingChanges -= size;
             }
             int remaining = MaxRawContextChars;
             foreach (var (tab, inputs) in rawContext)
@@ -228,7 +249,7 @@ namespace itexam_v2.Services.Exams
         }
 
         private static InvalidDataException TooLarge() =>
-            new InvalidDataException("Tệp Excel hoặc số ô thay đổi vượt giới hạn chấm tự động; hãy chấm thủ công.");
+            new InvalidDataException("Tệp Excel vượt giới hạn đọc an toàn (dung lượng giải nén, số sheet hoặc số ô); hãy chấm thủ công.");
 
         private sealed class Sheet
         {

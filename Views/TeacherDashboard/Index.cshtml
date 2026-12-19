@@ -1066,6 +1066,9 @@
                             .attr('aria-label', 'Nhận xét cho ' + name).val(row.Feedback || '').appendTo($feedback);
                         $badge.addClass(row.IsOverwrite ? 'badge text-bg-warning' : 'badge text-bg-primary')
                             .text(row.IsOverwrite ? 'Ghi đè điểm ' + row.CurrentScore : 'Chờ duyệt');
+                        if (scope.sheets && row.Message) {
+                            $('<small class="d-block text-warning-emphasis">').text(row.Message).appendTo($badge.parent());
+                        }
                         if (scope.sheets) {
                             entry.$confirm = $('<button type="button" class="btn btn-sm btn-outline-success d-block mt-1">Xác nhận</button>')
                                 .attr('aria-label', 'Xác nhận điểm cho ' + name).appendTo($badge.parent())

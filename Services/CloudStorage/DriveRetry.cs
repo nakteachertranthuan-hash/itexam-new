@@ -79,7 +79,8 @@ namespace itexam_v2.Services.CloudStorage
                 capture(RetryAfterDelay(header, DateTimeOffset.UtcNow)));
         };
 
-        internal static async Task<T> ExecuteAsync<T>(ClientServiceRequest<T> request, string operation, bool read = false)
+        internal static async Task<T> ExecuteAsync<T>(ClientServiceRequest<T> request, string operation, bool read = false,
+            CancellationToken cancellationToken = default)
         {
             TimeSpan? retryAfter = null;
             var previous = request.ModifyRequest;
@@ -89,8 +90,8 @@ namespace itexam_v2.Services.CloudStorage
                 return await RunAsync(() =>
                 {
                     retryAfter = null;
-                    return request.ExecuteAsync();
-                }, operation, read, () => retryAfter);
+                    return request.ExecuteAsync(cancellationToken);
+                }, operation, read, () => retryAfter, cancellationToken);
             }
             finally { request.ModifyRequest = previous; }
         }

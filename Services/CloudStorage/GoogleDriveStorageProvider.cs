@@ -329,14 +329,14 @@ namespace itexam_v2.Services.CloudStorage
         {
             var drive = _getPracticeDrive();
             token.ThrowIfCancellationRequested();
-            await VerifyLockedPracticeAsync(drive, cloudFileId, studentPermissionId, cutoffLocal, expectedRevision);
+            await VerifyLockedPracticeAsync(drive, cloudFileId, studentPermissionId, cutoffLocal, expectedRevision, token);
             var exported = await ExportFileAsync(drive, cloudFileId, mimeType, token);
             if (expectedRevision == null)
                 return exported;
             try
             {
                 token.ThrowIfCancellationRequested();
-                await VerifyLockedPracticeAsync(drive, cloudFileId, studentPermissionId, cutoffLocal, expectedRevision);
+                await VerifyLockedPracticeAsync(drive, cloudFileId, studentPermissionId, cutoffLocal, expectedRevision, token);
                 return exported;
             }
             catch
@@ -354,11 +354,11 @@ namespace itexam_v2.Services.CloudStorage
         }
 
         private static async Task<List<Permission>> VerifyLockedPracticeAsync(DriveService drive, string cloudFileId,
-            string studentPermissionId, DateTime? cutoffLocal, string expectedRevision = null)
+            string studentPermissionId, DateTime? cutoffLocal, string expectedRevision = null, CancellationToken token = default)
         {
             var get = drive.Files.Get(cloudFileId);
             get.Fields = PracticeVerificationFields;
-            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
+            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true, cancellationToken: token);
             if (!IsPrivatePracticeFile(file))
             {
                 throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp thực hành.");
@@ -366,14 +366,14 @@ namespace itexam_v2.Services.CloudStorage
 
             if (cutoffLocal.HasValue)
             {
-                var verification = await VerifyPracticeRevisionsAsync(drive, cloudFileId, file, cutoffLocal.Value);
+                var verification = await VerifyPracticeRevisionsAsync(drive, cloudFileId, file, cutoffLocal.Value, token);
                 if (verification.Error != null)
                     throw new InvalidOperationException(verification.Error);
                 if (expectedRevision != null && !string.Equals(expectedRevision, verification.RevisionId, StringComparison.Ordinal))
                     throw new InvalidOperationException("Phiên bản tệp đã thay đổi sau khi nộp bài.");
             }
 
-            var (grants, _) = await GetLockedPracticePermissionsAsync(drive, cloudFileId, studentPermissionId);
+            var (grants, _) = await GetLockedPracticePermissionsAsync(drive, cloudFileId, studentPermissionId, token);
             return grants;
         }
 
@@ -389,7 +389,7 @@ namespace itexam_v2.Services.CloudStorage
         }
 
         private static async Task<PracticeFileVerification> VerifyPracticeRevisionsAsync(DriveService drive,
-            string cloudFileId, Google.Apis.Drive.v3.Data.File file, DateTime cutoffLocal)
+            string cloudFileId, Google.Apis.Drive.v3.Data.File file, DateTime cutoffLocal, CancellationToken token = default)
         {
             if (!IsPrivatePracticeFile(file))
                 return new PracticeFileVerification { Error = "Không thể xác minh quyền riêng tư của tệp thực hành." };
@@ -405,7 +405,7 @@ namespace itexam_v2.Services.CloudStorage
             {
                 do
                 {
-                    var page = await DriveRetry.ExecuteAsync(list, "revisions.list", read: true);
+                    var page = await DriveRetry.ExecuteAsync(list, "revisions.list", read: true, cancellationToken: token);
                     foreach (var revision in page.Revisions ?? Array.Empty<Revision>())
                     {
                         var time = revision.ModifiedTimeDateTimeOffset;
@@ -960,7 +960,7 @@ namespace itexam_v2.Services.CloudStorage
         }
 
         private static async Task<List<Permission>> ListDirectPracticePermissionsAsync(DriveService drive, string fileId,
-            bool sharedDrive = false)
+            bool sharedDrive = false, CancellationToken token = default)
         {
             var list = drive.Permissions.List(fileId);
             if (sharedDrive)
@@ -969,7 +969,7 @@ namespace itexam_v2.Services.CloudStorage
             var permissions = new List<Permission>();
             do
             {
-                var page = await DriveRetry.ExecuteAsync(list, "permissions.list", read: true);
+                var page = await DriveRetry.ExecuteAsync(list, "permissions.list", read: true, cancellationToken: token);
                 if (page.Permissions != null)
                 {
                     foreach (var permission in page.Permissions)
@@ -1278,11 +1278,11 @@ namespace itexam_v2.Services.CloudStorage
         }
 
         private static async Task<(List<Permission> Grants, Permission StudentGrant)> GetLockedPracticePermissionsAsync(
-            DriveService drive, string cloudFileId, string studentPermissionId)
+            DriveService drive, string cloudFileId, string studentPermissionId, CancellationToken token = default)
         {
             bool linkAccess = UsesLinkPermission(studentPermissionId);
             var studentId = NamedStudentPermissionId(studentPermissionId);
-            var permissions = await ListDirectPracticePermissionsAsync(drive, cloudFileId);
+            var permissions = await ListDirectPracticePermissionsAsync(drive, cloudFileId, token: token);
             var owners = permissions.Where(p => p.Role == "owner").ToList();
             var grants = permissions.Where(p => p.Role != "owner").ToList();
             var studentGrant = grants.FirstOrDefault(p => p.Id == studentId && p.Type == "user");

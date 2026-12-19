@@ -211,13 +211,17 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public void RejectsEvidenceInsteadOfSilentlyTruncatingAChangedCell()
+        public void ReportsAnOmittedLargeChangedCellWithoutDroppingOtherChanges()
         {
             using (var template = MakeWorkbook("Thêm mô tả (1 điểm)"))
-            using (var submitted = MakeWorkbook(null, new string('x', 25000)))
+            using (var submitted = MakeWorkbook(null, new string('x', 25000), addedText: "Mô tả ngắn"))
             {
-                Assert.Throws<InvalidDataException>(() => SheetsGradingWorkbook.ReadSubmission(submitted)
-                    .DifferenceFrom(SheetsGradingWorkbook.ReadGradingFile(template)));
+                var drawing = new GeminiDrawing { Row = new GeminiGradingRow() };
+                ExamGeminiDrawioGradingService.PrepareSheetsEvidence(drawing, submitted, SheetsGradingWorkbook.ReadGradingFile(template));
+                var data = JArray.Parse(drawing.Evidence).Single(tab => (string)tab["sheet"] == "DuLieu");
+                Assert.That((int)data["omittedChanges"], Is.EqualTo(1));
+                Assert.That(data["cells"].Select(cell => (string)cell["address"]), Is.EqualTo(new[] { "C1" }));
+                Assert.That(drawing.Row.Message, Does.Contain("một phần"));
             }
         }
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -7,6 +8,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using ClosedXML.Excel;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Models.Entities;
@@ -353,6 +355,126 @@ namespace itexam_v2.Tests
             Assert.That(preview.Rows.Take(5).All(r => r.Score == 2), Is.True);
             Assert.That(preview.Rows.Skip(5).All(r => !r.Score.HasValue && r.Message.Contains("hạn mức")), Is.True);
             Assert.That(preview.QuotaExhausted, Is.True);
+        }
+
+        [Test]
+        public async Task SheetsGradesAClassOfFormulaWorkbooksDespiteMalformedAndTruncatedBatches()
+        {
+            var drawings = Sheets(30);
+            SheetsGradingWorkbook gradingFile;
+            using (var template = ClassWorkbook(null))
+                gradingFile = SheetsGradingWorkbook.ReadGradingFile(template);
+            foreach (var drawing in drawings)
+            {
+                using (var workbook = ClassWorkbook(drawing.Row.AttemptId))
+                    ExamGeminiDrawioGradingService.PrepareSheetsEvidence(drawing, workbook, gradingFile);
+                Assert.That(drawing.Row.Message, Does.Contain("một phần"));
+            }
+
+            var requests = new List<int>();
+            using (var http = new HttpClient(new FakeHttp(async request =>
+            {
+                var payload = JObject.Parse(await request.Content.ReadAsStringAsync());
+                Assert.That((int)payload["generationConfig"]["maxOutputTokens"], Is.EqualTo(8192));
+                Assert.That((int)payload["generationConfig"]["thinkingConfig"]["thinkingBudget"], Is.Zero);
+                var entries = payload["contents"][0]["parts"].Skip(1).Select(p => JObject.Parse((string)p["text"])).ToArray();
+                requests.Add(entries.Length);
+                foreach (var entry in entries)
+                {
+                    Assert.That((string)entry["criteria"], Does.Contain("Tính doanh thu"));
+                    var data = entry["changes"].Single(t => (string)t["sheet"] == "Bài làm");
+                    Assert.That(data["raw"].Any(r => (string)r[0] == "A1"), Is.True);
+                    Assert.That(data["cells"].Any(c => (string)c["after"]?["Formula"] == "A2*B2"), Is.True);
+                }
+                var results = entries.Select(entry => new
+                {
+                    id = (string)entry["id"], score = 6.667m, feedback = "Công thức đúng.",
+                    items = new[] { new { criterion = "Doanh thu", score = 3.3333m }, new { criterion = "Tổng", score = 3.3333m } }
+                });
+                bool truncated = requests.Count == 3;
+                return Response(HttpStatusCode.OK, JsonConvert.SerializeObject(new
+                {
+                    candidates = new[] { new
+                    {
+                        finishReason = truncated ? "MAX_TOKENS" : "STOP",
+                        content = new { parts = new[] {
+                            new { thought = true, text = "Internal reasoning" },
+                            new { thought = false, text = truncated || requests.Count == 2
+                                ? "{\"results\":[" : JsonConvert.SerializeObject(new { results }) }
+                        } }
+                    } }
+                }));
+            })))
+            {
+                var preview = await Service(new GeminiHttpClient(http, "test-key", null, null))
+                    .GradeDrawingsAsync(drawings, sheets: true);
+                Assert.That(requests, Is.EqualTo(new[] { 5, 5, 5, 2, 3, 5, 5, 5 }));
+                Assert.That(preview.Rows.Skip(5).Take(5).All(r => r.Score == null && r.Message.Contains("vẫn chờ chấm")), Is.True);
+                Assert.That(preview.Rows.Count(r => r.Score == 6.667m), Is.EqualTo(25));
+            }
+        }
+
+        [Test]
+        public async Task SheetsDeadlineReturnsCompletedSuggestionsAndDoesNotRetryTheInFlightBatch()
+        {
+            var drawings = Sheets(15);
+            int sends = 0;
+            using (var http = new HttpClient(new FakeHttp(async (request, token) =>
+            {
+                if (++sends > 1)
+                    await Task.Delay(Timeout.Infinite, token);
+                var requestBody = JObject.Parse(await request.Content.ReadAsStringAsync());
+                var results = requestBody["contents"][0]["parts"].Skip(1).Select(part => new
+                {
+                    id = (string)JObject.Parse((string)part["text"])["id"], score = 2, feedback = "Đúng",
+                    items = new[] { new { criterion = "Tổng", score = 2 } }
+                });
+                string result = JsonConvert.SerializeObject(new { results });
+                return Response(HttpStatusCode.OK, JsonConvert.SerializeObject(new
+                {
+                    candidates = new[] { new { content = new { parts = new[] { new { text = result } } } } }
+                }));
+            })))
+            {
+                var preview = await Service(new GeminiHttpClient(http, "test-key", null, null))
+                    .GradeDrawingsAsync(drawings, sheets: true, sheetsBudget: TimeSpan.FromSeconds(1));
+                Assert.That(sends, Is.EqualTo(2));
+                Assert.That(preview.Rows.Take(5).All(r => r.Score == 2), Is.True);
+                Assert.That(preview.Rows.Skip(5).All(r => r.Score == null && r.Message.Contains("hết thời gian")), Is.True);
+            }
+        }
+
+        private static MemoryStream ClassWorkbook(int? student)
+        {
+            var stream = new MemoryStream();
+            using (var workbook = new XLWorkbook())
+            {
+                var data = workbook.Worksheets.Add(student.HasValue ? "Bài làm" : "DU_LIEU");
+                data.Cell("A1").Value = "Số lượng";
+                data.Cell("B1").Value = "Đơn giá";
+                for (int row = 2; row <= 401; row++)
+                {
+                    data.Cell(row, 1).Value = row % 9 + 1;
+                    data.Cell(row, 2).Value = row * 100;
+                    if (student.HasValue)
+                        data.Cell(row, 3).FormulaA1 = "A" + row + "*B" + row;
+                }
+                if (student.HasValue)
+                {
+                    var summary = workbook.Worksheets.Add("Tổng hợp");
+                    summary.Cell("A1").FormulaA1 = "SUM('Bài làm'!C2:C401)";
+                }
+                else
+                {
+                    var rubric = workbook.Worksheets.Add("YEU_CAU");
+                    rubric.Cell("A1").Value = "Tính doanh thu";
+                    rubric.Cell("B1").Value = 1;
+                    rubric.Cell("A2").Value = "Tổng doanh thu";
+                    rubric.Cell("B2").Value = 1;
+                }
+                workbook.SaveAs(stream);
+            }
+            return stream;
         }
 
         [Test]
