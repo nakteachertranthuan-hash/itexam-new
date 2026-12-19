@@ -484,12 +484,6 @@
     <Compile Include="Services\Exams\ExamDrawingZipService.cs" />
     <Compile Include="Services\Exams\ExamSubmissionZipService.cs" />
     <Compile Include="Services\Exams\ExamPracticeGradeImportService.cs" />
-    <Compile Include="Services\Exams\ExamGeminiDrawioGradingService.cs" />
-    <Compile Include="Services\Exams\ExamGeminiGradingJobs.cs" />
-    <Compile Include="Services\Exams\SheetsGradingWorkbook.cs" />
-    <Compile Include="Services\Exams\GeminiHttpClient.cs" />
-    <Compile Include="Services\Exams\OpenRouterHttpClient.cs" />
-    <Compile Include="Services\Exams\AiConnectionProbe.cs" />
     <Compile Include="Services\Exams\ExamPracticeRules.cs" />
     <Compile Include="Services\Exams\ExamPracticeService.cs" />
     <Compile Include="Services\Exams\ExamPracticeCaptureOutbox.cs" />

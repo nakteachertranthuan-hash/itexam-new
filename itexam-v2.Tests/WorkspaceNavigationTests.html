@@ -54,8 +54,7 @@
                 <div id="result-actions-panel" class="dropdown-menu dropdown-menu-end p-2">
                   <button id="export" disabled>Xuất Excel (mỗi lớp 1 sheet)</button>
                   <button id="import">Nhập điểm Excel</button>
-                  <button id="zip">Tải ZIP ảnh draw.io (tất cả lượt đã nộp)</button>
-                  <button id="gemini">Chấm draw.io bằng Gemini</button>
+                  <button id="zip">Tải ZIP bài làm của lớp</button>
                 </div>
               </div>
             </div>
@@ -224,12 +223,12 @@
             f.click('lesson-link');
             assert(f.get('workspace-backdrop').hidden && !f.visible('exams'), 'Click closes the drawer and submenu');
         });
-        await check('Exam results: hover, touch and keyboard reveal all four existing actions without hiding refresh', async () => {
+        await check('Exam results: hover, touch and keyboard reveal the actions without hiding refresh', async () => {
             const f = await fixture(375, 'false', false, null, 'dark');
-            const actions = ['export', 'import', 'zip', 'gemini'];
+            const actions = ['export', 'import', 'zip'];
             assert(f.visible('reload') && !actions.some(f.visible), 'Refresh is always visible and options start closed');
             f.pointer('result-actions', 'pointerenter');
-            assert(actions.every(f.visible) && f.visible('reload'), 'Hover reveals the four actions alongside refresh');
+            assert(actions.every(f.visible) && f.visible('reload'), 'Hover reveals the actions alongside refresh');
             f.pointer('result-actions', 'pointerleave');
             assert(!actions.some(f.visible), 'Hover closes after leaving the action group');
             f.pointer('result-actions', 'pointerenter', 'touch');
