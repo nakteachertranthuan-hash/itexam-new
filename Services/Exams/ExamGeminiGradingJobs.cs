@@ -21,13 +21,14 @@ namespace itexam_v2.Services.Exams
         internal Guid Id { get; } = Guid.NewGuid();
         internal int ExamId { get; private set; }
         internal int ClassId { get; private set; }
+        internal bool Sheets { get; private set; }
         private int? SchoolId { get; set; }
         private string SessionId { get; set; }
         private model_Result<GeminiGradingPreview> _result;
         internal model_Result<GeminiGradingPreview> Result => Volatile.Read(ref _result);
 
         internal static model_Result<Guid> Start(int examId, int classId, bool onlyUngraded, string criteria,
-            UserSessionModel owner, string sessionId)
+            UserSessionModel owner, string sessionId, bool sheets = false)
         {
             var scope = new UserSessionModel
             {
@@ -35,13 +36,14 @@ namespace itexam_v2.Services.Exams
             };
             var job = new ExamGeminiGradingJobs
             {
-                ExamId = examId, ClassId = classId, SchoolId = scope.SchoolId, SessionId = sessionId
+                ExamId = examId, ClassId = classId, SchoolId = scope.SchoolId, SessionId = sessionId, Sheets = sheets
             };
             string key = Key(scope.UserId);
             lock (Gate)
             {
                 if (Jobs.Get(key) is ExamGeminiGradingJobs current && current.Result == null)
-                    return current.Matches(owner, sessionId) && examId == current.ExamId && classId == current.ClassId
+                    return current.Matches(owner, sessionId) && examId == current.ExamId && classId == current.ClassId &&
+                        sheets == current.Sheets
                         ? model_Result<Guid>.Success(current.Id)
                         : model_Result<Guid>.Fail("Bạn đang có lượt chấm Gemini chưa hoàn tất.");
                 Jobs.Set(key, job, ObjectCache.InfiniteAbsoluteExpiration);
@@ -76,16 +78,19 @@ namespace itexam_v2.Services.Exams
                 using (var db = new ItExamDbContext())
                 {
                     var auth = new AuthVerificationService(db, new SessionHelper());
-                    var practice = new ExamPracticeService(db, auth, new GoogleDriveStorageProvider());
+                    var drive = new GoogleDriveStorageProvider();
+                    var practice = new ExamPracticeService(db, auth, drive);
                     var workflow = new ExamWorkflowService(db, auth, new QuestionStrategyFactory(), practiceService: practice);
                     var service = new ExamGeminiDrawioGradingService(db, practice, new GeminiHttpClient(),
-                        workflow.FinalizeExpiredAttemptsForExamAsync, wait => Task.Delay(wait, stopping));
-                    result = await service.GradeAsync(job.ExamId, job.ClassId, onlyUngraded, criteria, scope);
+                        workflow.FinalizeExpiredAttemptsForExamAsync, wait => Task.Delay(wait, stopping), drive);
+                    result = await service.GradeAsync(job.ExamId, job.ClassId, onlyUngraded, criteria, scope, job.Sheets);
                 }
             }
             catch (Exception)
             {
-                result = model_Result<GeminiGradingPreview>.Fail("Không thể chấm bằng Gemini lúc này. Vui lòng thử lại hoặc tải ZIP ảnh.");
+                result = model_Result<GeminiGradingPreview>.Fail(job.Sheets
+                    ? "Không thể chấm Sheets bằng Gemini lúc này. Vui lòng thử lại hoặc chấm thủ công."
+                    : "Không thể chấm bằng Gemini lúc này. Vui lòng thử lại hoặc tải ZIP ảnh.");
             }
 
             lock (Gate)

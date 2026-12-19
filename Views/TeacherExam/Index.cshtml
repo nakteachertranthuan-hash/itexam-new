@@ -742,6 +742,7 @@
                 const $upload = $('<input type="file" id="practice-template-file" class="form-control form-control-sm" aria-describedby="practice-template-help" />');
                 const $uploadLabel = $('<label for="practice-template-file" class="form-label small fw-bold mt-2">Hoặc tải tệp mẫu</label>');
                 const $help = $('<div id="practice-template-help" class="form-text"></div>');
+                const $requirements = $('<div class="small mt-2" role="status" style="white-space: pre-wrap"></div>');
                 const $rubric = $('<textarea id="practice-rubric" rows="3" maxlength="4000" class="form-control form-control-sm" placeholder="Tiêu chí chấm cho giáo viên (học sinh không thấy)"></textarea>')
                     .val((prefillAnswerKey && prefillAnswerKey.rubric) || '');
                 function syncTemplate() {
@@ -750,13 +751,38 @@
                     $upload.val('').prop('disabled', !extension).attr('accept', extension || '').toggleClass('d-none', !extension);
                     $uploadLabel.toggleClass('d-none', !extension);
                     $help.toggleClass('d-none', !extension).text('Chọn tệp ' + extension + ' (tối đa 20 MB). Tệp tải lên sẽ thay mã Drive ở trên.');
+                    $requirements.text($app.val() === '2'
+                        ? 'Để chấm bằng Gemini: thêm sheet YEU_CAU (yêu cầu và điểm từng ý) cùng các sheet dữ liệu thô.' : '');
                 }
                 $app.on('change', syncTemplate);
+                $upload.on('change', async function () {
+                    const file = this.files[0];
+                    if ($app.val() !== '2' || !file) return;
+                    if (file.size > 20 * 1024 * 1024) {
+                        $requirements.text('Tệp mẫu không được vượt quá 20 MB.');
+                        return;
+                    }
+                    const form = new FormData();
+                    form.append('templateFile', file);
+                    form.append('__RequestVerificationToken', getAntiForgeryToken());
+                    $requirements.text('Đang đọc sheet YEU_CAU…');
+                    try {
+                        const response = await fetch('@Url.Action("PreviewSheetsRequirements", "TeacherExam")', {
+                            method: 'POST', body: form, credentials: 'same-origin'
+                        });
+                        const result = await response.json();
+                        if (this.files[0] !== file) return;
+                        $requirements.text(result.IsSuccess ? 'Kiểm tra yêu cầu và điểm từng ý:\n' + result.Data
+                            : 'Không thể chấm tự động: ' + result.Message);
+                    } catch (error) {
+                        if (this.files[0] === file) $requirements.text('Không thể xem trước sheet YEU_CAU.');
+                    }
+                });
                 syncTemplate();
                 $box.append($('<label class="form-label small fw-bold">Ứng dụng thực hành</label>'), $app,
                     $('<label for="practice-template-id" class="form-label small fw-bold mt-2">Mã tệp mẫu Google Drive</label>'), $template,
                     templateFileName ? $('<div class="form-text"></div>').text('Tệp mẫu hiện tại: ' + templateFileName) : null,
-                    $uploadLabel, $upload, $help,
+                    $uploadLabel, $upload, $help, $requirements,
                     $('<label class="form-label small fw-bold mt-2">Tiêu chí chấm</label>'), $rubric,
                     $('<div class="small text-muted mt-2"></div>').text('Câu thực hành do giáo viên chấm tay. Đề có câu thực hành phải gồm đúng 7 điểm câu tự chấm và 3 điểm thực hành.'));
                 return;

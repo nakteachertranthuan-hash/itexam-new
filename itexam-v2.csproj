@@ -485,6 +485,7 @@
     <Compile Include="Services\Exams\ExamPracticeGradeImportService.cs" />
     <Compile Include="Services\Exams\ExamGeminiDrawioGradingService.cs" />
     <Compile Include="Services\Exams\ExamGeminiGradingJobs.cs" />
+    <Compile Include="Services\Exams\SheetsGradingWorkbook.cs" />
     <Compile Include="Services\Exams\GeminiHttpClient.cs" />
     <Compile Include="Services\Exams\ExamPracticeRules.cs" />
     <Compile Include="Services\Exams\ExamPracticeService.cs" />

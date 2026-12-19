@@ -16,6 +16,7 @@ using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
 using itexam_v2.Models.QuestionPayloads;
 using itexam_v2.Services.Auth;
+using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Questions.Strategies;
 using Newtonsoft.Json;
 
@@ -32,19 +33,22 @@ namespace itexam_v2.Services.Exams
         private readonly IGeminiGradingClient _gemini;
         private readonly Func<int, UserSessionModel, Task<int>> _finalizeExpired;
         private readonly Func<TimeSpan, Task> _delay;
+        private readonly GoogleDriveStorageProvider _drive;
 
         internal ExamGeminiDrawioGradingService(ItExamDbContext db, IExamPracticeService practiceService,
-            IGeminiGradingClient gemini, Func<int, UserSessionModel, Task<int>> finalizeExpired, Func<TimeSpan, Task> delay = null)
+            IGeminiGradingClient gemini, Func<int, UserSessionModel, Task<int>> finalizeExpired, Func<TimeSpan, Task> delay = null,
+            GoogleDriveStorageProvider drive = null)
         {
             _db = db;
             _practiceService = practiceService;
             _gemini = gemini;
             _finalizeExpired = finalizeExpired;
             _delay = delay ?? Task.Delay;
+            _drive = drive;
         }
 
         internal async Task<model_Result<GeminiGradingPreview>> GradeAsync(int examId, int classId, bool onlyUngraded,
-            string customCriteria, UserSessionModel teacher)
+            string customCriteria, UserSessionModel teacher, bool sheets = false)
         {
             if (!_gemini.Configured)
                 return model_Result<GeminiGradingPreview>.Fail("Gemini chưa được cấu hình trên máy chủ.");
@@ -52,7 +56,7 @@ namespace itexam_v2.Services.Exams
             if (customCriteria?.Length > MaxCriteriaLength)
                 return model_Result<GeminiGradingPreview>.Fail("Tiêu chí bổ sung không được vượt quá 4.000 ký tự.");
 
-            var selection = await GetSelectionAsync(examId, classId, teacher);
+            var selection = await GetSelectionAsync(examId, classId, teacher, sheets);
             if (selection == null)
                 return model_Result<GeminiGradingPreview>.Fail("Bạn không được phân công phụ trách lớp và môn của đề kiểm tra này.");
 
@@ -60,29 +64,33 @@ namespace itexam_v2.Services.Exams
                 LatestAttempts(examId, classId, selection.SchoolId).AsNoTracking()
                     .Include(a => a.Student).Include(a => a.Answers.Select(x => x.Question)).ToListAsync());
             var ids = attempts.Select(a => a.Id).ToList();
+            var app = sheets ? WorkspaceAppType.GoogleSheets : WorkspaceAppType.DrawIO;
             var artifacts = await _db.ExamPracticeArtifacts.AsNoTracking()
-                .Where(a => ids.Contains(a.AttemptId) && a.SchoolId == selection.SchoolId && a.AppType == WorkspaceAppType.DrawIO)
-                .Select(a => new { a.Id, a.AttemptId, a.QuestionId, a.StudentId, a.DrawingFileId, a.CaptureError })
+                .Where(a => ids.Contains(a.AttemptId) && a.SchoolId == selection.SchoolId && a.AppType == app)
+                .Select(a => new { a.Id, a.AttemptId, a.QuestionId, a.StudentId, a.DrawingFileId, a.CaptureError,
+                    a.CloudFileId, a.PermissionId, a.DriveLockedAt, a.DriveVerificationCutoff, a.DriveVerifiedAtUtc, a.DriveVerifiedRevisionId })
                 .ToListAsync();
             var images = artifacts.ToDictionary(a => (a.AttemptId, a.QuestionId));
+            var templates = new Dictionary<string, (SheetsGradingWorkbook Workbook, string Error)>(StringComparer.Ordinal);
             var drawings = new List<GeminiDrawing>();
             foreach (var attempt in attempts.OrderBy(a => a.Student.FullName).ThenBy(a => a.Id))
             {
-                foreach (var answer in attempt.Answers.OrderBy(a => a.Id).Where(a => IsEligibleAnswer(a, onlyUngraded)))
+                foreach (var answer in attempt.Answers.OrderBy(a => a.Id).Where(a => IsEligibleAnswer(a, onlyUngraded, app)))
                 {
                     var row = new GeminiGradingRow
                     {
                         AttemptId = attempt.Id,
                         QuestionId = answer.QuestionId,
                         StudentName = attempt.Student.FullName,
-                        FileName = ExamPracticeGradeWorkbook.BuildSubmissionFileName(attempt.Id, attempt.Student.FullName, answer.QuestionId) + ".png",
+                        FileName = sheets ? Guid.NewGuid().ToString("N") :
+                            ExamPracticeGradeWorkbook.BuildSubmissionFileName(attempt.Id, attempt.Student.FullName, answer.QuestionId) + ".png",
                         MaxScore = answer.MaxScoreAtStart,
                         CurrentScore = answer.ManualGradedAt.HasValue ? (decimal?)answer.EarnedScore : null,
                         GradeVersion = GradeVersion(answer)
                     };
                     var drawing = new GeminiDrawing { Row = row, Criteria = Criteria(answer, customCriteria) };
                     drawings.Add(drawing);
-                    if (!row.MaxScore.HasValue || string.IsNullOrWhiteSpace(drawing.Criteria))
+                    if (!row.MaxScore.HasValue || (!sheets && string.IsNullOrWhiteSpace(drawing.Criteria)))
                     {
                         row.Message = "Thiếu tiêu chí chấm hoặc điểm tối đa của câu hỏi.";
                         continue;
@@ -91,6 +99,45 @@ namespace itexam_v2.Services.Exams
                     if (!images.TryGetValue((attempt.Id, answer.QuestionId), out var image) ||
                         image.StudentId != attempt.StudentId || !string.IsNullOrWhiteSpace(image.CaptureError))
                         continue;
+                    if (sheets)
+                    {
+                        if (!HasLockedSheet(image.CloudFileId, image.PermissionId, image.DriveLockedAt,
+                            image.DriveVerificationCutoff, image.DriveVerifiedAtUtc, image.DriveVerifiedRevisionId, image.CaptureError))
+                            continue;
+                        string templateId = PracticeOptions(answer).TemplateFileId?.Trim();
+                        if (string.IsNullOrWhiteSpace(templateId))
+                        {
+                            row.Message = "Câu hỏi chưa có tệp mẫu chứa sheet YEU_CAU.";
+                            continue;
+                        }
+                        if (!templates.TryGetValue(templateId, out var template))
+                        {
+                            template = await ReadTemplateAsync(templateId);
+                            templates.Add(templateId, template);
+                        }
+                        if (template.Error != null)
+                        {
+                            row.Message = template.Error;
+                            continue;
+                        }
+                        try
+                        {
+                            using (var stream = await _drive.ExportLockedPracticeAsync(image.CloudFileId, image.PermissionId,
+                                SheetsGradingWorkbook.MimeType, image.DriveVerificationCutoff.Value, image.DriveVerifiedRevisionId))
+                            {
+                                drawing.Evidence = SheetsGradingWorkbook.Read(stream, template: false).DifferenceFrom(template.Workbook);
+                            }
+                            drawing.Criteria = string.Join("\n", new[] { template.Workbook.Requirements, drawing.Criteria }
+                                .Where(s => !string.IsNullOrWhiteSpace(s)));
+                            row.GradeVersion = SheetGradeVersion(answer, image.DriveVerifiedRevisionId, image.DriveVerifiedAtUtc.Value);
+                        }
+                        catch (InvalidDataException ex) { row.Message = ex.Message; }
+                        catch (Exception ex) when (!(ex is OperationCanceledException))
+                        {
+                            row.Message = "Không đọc được bản Sheets đã khóa và xác minh từ Google Drive.";
+                        }
+                        continue;
+                    }
                     try
                     {
                         var bytes = string.IsNullOrWhiteSpace(image.DrawingFileId)
@@ -106,7 +153,21 @@ namespace itexam_v2.Services.Exams
                     }
                 }
             }
-            return model_Result<GeminiGradingPreview>.Success(await GradeDrawingsAsync(drawings));
+            return model_Result<GeminiGradingPreview>.Success(await GradeDrawingsAsync(drawings, sheets));
+        }
+
+        private async Task<(SheetsGradingWorkbook Workbook, string Error)> ReadTemplateAsync(string templateId)
+        {
+            try
+            {
+                using (var stream = await _drive.ExportSheetsGradingTemplateAsync(templateId))
+                    return (SheetsGradingWorkbook.Read(stream, template: true), null);
+            }
+            catch (InvalidDataException ex) { return (null, ex.Message); }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                return (null, "Không đọc được tệp đề Sheets riêng từ Google Drive.");
+            }
         }
 
         internal async Task<List<ExamAttempt>> LoadAfterExpirySweepAsync(int examId, UserSessionModel teacher,
@@ -116,21 +177,24 @@ namespace itexam_v2.Services.Exams
             return await loadFinalizedAttempts();
         }
 
-        internal async Task<GeminiGradingPreview> GradeDrawingsAsync(IReadOnlyList<GeminiDrawing> drawings)
+        internal async Task<GeminiGradingPreview> GradeDrawingsAsync(IReadOnlyList<GeminiDrawing> drawings, bool sheets = false)
         {
             var preview = new GeminiGradingPreview { Rows = drawings.Select(d => d.Row).ToList() };
-            var remaining = drawings.Where(d => d.Image != null).ToList();
-            foreach (var drawing in drawings.Where(d => d.Image == null))
-                drawing.Row.Message = drawing.Row.Message ?? "Không có ảnh PNG hợp lệ; giữ bài ở trạng thái chờ.";
+            bool Ready(GeminiDrawing d) => sheets ? d.Evidence != null : d.Image != null;
+            var remaining = drawings.Where(Ready).ToList();
+            foreach (var drawing in drawings.Where(d => !Ready(d)))
+                drawing.Row.Message = drawing.Row.Message ?? (sheets ? "Không có bản Sheets đã khóa, xác minh đúng hạn; bài vẫn chờ chấm."
+                    : "Không có ảnh PNG hợp lệ; giữ bài ở trạng thái chờ.");
             if (remaining.Count == 0)
                 return preview;
 
             int batchSize = Math.Min(FallbackBatchSize, Math.Max(1, remaining.Count / 2));
-            var result = await CallWithBackoffAsync(remaining);
+            var result = sheets && remaining.Count > FallbackBatchSize
+                ? new GeminiBatchResult() : await CallWithBackoffAsync(remaining);
             remaining = MatchSuggestions(remaining, result);
             if (Stop(result, preview))
             {
-                MarkPending(remaining, preview);
+                MarkPending(remaining, preview, sheets);
                 return preview;
             }
 
@@ -146,7 +210,7 @@ namespace itexam_v2.Services.Exams
                 var missing = MatchSuggestions(batch, result);
                 if (Stop(result, preview))
                 {
-                    MarkPending(missing.Concat(fallback.SelectMany(next => next)), preview);
+                    MarkPending(missing.Concat(fallback.SelectMany(next => next)), preview, sheets);
                     break;
                 }
                 if (result.Status == GeminiBatchStatus.PayloadTooLarge && missing.Count > 1)
@@ -156,7 +220,7 @@ namespace itexam_v2.Services.Exams
                     fallback.AddFirst(missing.Take(middle).ToList());
                     continue;
                 }
-                MarkPending(missing, preview);
+                MarkPending(missing, preview, sheets);
             }
             return preview;
         }
@@ -202,16 +266,25 @@ namespace itexam_v2.Services.Exams
             return preview.QuotaExhausted || preview.ServiceUnavailable;
         }
 
-        private static void MarkPending(IEnumerable<GeminiDrawing> drawings, GeminiGradingPreview preview)
+        private static void MarkPending(IEnumerable<GeminiDrawing> drawings, GeminiGradingPreview preview, bool sheets = false)
         {
             foreach (var drawing in drawings)
                 drawing.Row.Message = preview.QuotaExhausted ? "Gemini đã hết hạn mức; bài chưa được chấm."
                     : preview.ServiceUnavailable ? "Không kết nối được Gemini với cấu hình hiện tại."
+                    : sheets ? "Gemini không trả kết quả hợp lệ cho bài Sheets này; bài vẫn chờ chấm."
                     : "Gemini không trả kết quả hợp lệ cho ảnh này; bài chưa được chấm.";
         }
 
+        internal static bool WerePreviewed(GeminiGradingPreview preview, GeminiApprovedGrade[] grades)
+        {
+            var previewed = preview.Rows.Where(row => row.Score.HasValue)
+                .ToDictionary(row => (row.AttemptId, row.QuestionId), row => row.GradeVersion);
+            return grades != null && grades.All(g => g != null && previewed.TryGetValue((g.AttemptId, g.QuestionId), out var version) &&
+                string.Equals(version, g.GradeVersion, StringComparison.Ordinal));
+        }
+
         internal async Task<model_Result<GeminiApplyResult>> ApplyAsync(int examId, int classId,
-            GeminiApprovedGrade[] grades, UserSessionModel teacher)
+            GeminiApprovedGrade[] grades, UserSessionModel teacher, bool sheets = false)
         {
             if (grades == null || grades.Length == 0 || grades.Length > ExamPracticeGradeWorkbook.MaxRows ||
                 grades.Any(g => g == null) || grades.GroupBy(g => (g.AttemptId, g.QuestionId)).Any(g => g.Count() > 1))
@@ -233,9 +306,11 @@ namespace itexam_v2.Services.Exams
 
                 var attempts = (await latest.Where(a => ids.Contains(a.Id)).Include(a => a.Answers.Select(x => x.Question))
                     .ToListAsync()).ToDictionary(a => a.Id);
+                var app = sheets ? WorkspaceAppType.GoogleSheets : WorkspaceAppType.DrawIO;
                 var artifacts = (await _db.ExamPracticeArtifacts.AsNoTracking()
-                    .Where(a => ids.Contains(a.AttemptId) && a.SchoolId == selection.SchoolId && a.AppType == WorkspaceAppType.DrawIO)
+                    .Where(a => ids.Contains(a.AttemptId) && a.SchoolId == selection.SchoolId && a.AppType == app)
                     .Select(a => new { a.AttemptId, a.QuestionId, a.StudentId, a.CaptureError, a.ContentType,
+                        a.CloudFileId, a.PermissionId, a.DriveLockedAt, a.DriveVerificationCutoff, a.DriveVerifiedAtUtc, a.DriveVerifiedRevisionId,
                         HasContent = a.Content != null || (a.DrawingFileId != null && a.DrawingFileId != "") })
                     .ToListAsync()).ToDictionary(a => (a.AttemptId, a.QuestionId));
 
@@ -249,33 +324,30 @@ namespace itexam_v2.Services.Exams
                         continue;
                     }
                     var answer = attempt.Answers.FirstOrDefault(a => a.QuestionId == grade.QuestionId);
-                    if (!IsEligibleAnswer(answer, false) ||
+                    if (!IsEligibleAnswer(answer, false, app) ||
                         !artifacts.TryGetValue((grade.AttemptId, grade.QuestionId), out var artifact) ||
-                        artifact.StudentId != attempt.StudentId || !artifact.HasContent || artifact.ContentType != "image/png" ||
-                        !string.IsNullOrWhiteSpace(artifact.CaptureError))
+                        artifact.StudentId != attempt.StudentId || (sheets
+                            ? !HasLockedSheet(artifact.CloudFileId, artifact.PermissionId, artifact.DriveLockedAt,
+                                artifact.DriveVerificationCutoff, artifact.DriveVerifiedAtUtc, artifact.DriveVerifiedRevisionId, artifact.CaptureError)
+                            : !artifact.HasContent || artifact.ContentType != "image/png" || !string.IsNullOrWhiteSpace(artifact.CaptureError)))
                     {
-                        applied.Message = "Không tìm thấy ảnh draw.io hợp lệ để lưu điểm.";
+                        applied.Message = sheets ? "Không tìm thấy bản Sheets đã khóa và xác minh để lưu điểm."
+                            : "Không tìm thấy ảnh draw.io hợp lệ để lưu điểm.";
                         continue;
                     }
-                    if (!string.Equals(grade.GradeVersion, GradeVersion(answer), StringComparison.Ordinal))
+                    string version = sheets ? SheetGradeVersion(answer, artifact.DriveVerifiedRevisionId, artifact.DriveVerifiedAtUtc.Value)
+                        : GradeVersion(answer);
+                    applied.Message = TryApplyPreviewedGrade(attempt, answer, new ExamPracticeArtifactSummary
                     {
-                        applied.Message = "Điểm đã thay đổi từ lúc xem trước. Hãy tải lại kết quả chấm.";
-                        continue;
-                    }
-                    applied.Message = GradeError(grade.Score, grade.Feedback, answer.MaxScoreAtStart);
-                    if (applied.Message != null)
-                        continue;
-                    applied.Message = ExamWorkflowService.TryApplyPracticeGrade(attempt, answer, new ExamPracticeArtifactSummary
-                    {
-                        AppType = WorkspaceAppType.DrawIO,
+                        AppType = app,
+                        HasDriveFile = sheets,
+                        HasPrivateDriveFile = sheets,
+                        DriveLockedAt = artifact.DriveLockedAt,
+                        DriveVerifiedAtUtc = artifact.DriveVerifiedAtUtc,
                         HasContent = artifact.HasContent,
                         ContentType = artifact.ContentType,
                         CaptureError = artifact.CaptureError
-                    }, new PracticeGradeInputModel
-                    {
-                        AttemptId = grade.AttemptId, QuestionId = grade.QuestionId,
-                        Score = grade.Score.Value, TeacherFeedback = grade.Feedback
-                    }, teacher.UserId, DateTime.Now);
+                    }, version, grade, teacher.UserId, DateTime.Now);
                     if (applied.Message == null)
                         result.AppliedCount++;
                 }
@@ -285,9 +357,27 @@ namespace itexam_v2.Services.Exams
             return model_Result<GeminiApplyResult>.Success(result);
         }
 
-        internal Task<ExamDrawingZipService.Selection> GetSelectionAsync(int examId, int classId, UserSessionModel teacher) =>
-            ExamDrawingZipService.AuthorizedSelections(_db.Exams.AsNoTracking(), _db.TeacherClassAssignments.AsNoTracking(),
-                teacher, examId, classId).FirstOrDefaultAsync();
+        internal static string TryApplyPreviewedGrade(ExamAttempt attempt, ExamAttemptAnswer answer,
+            ExamPracticeArtifactSummary artifact, string version, GeminiApprovedGrade grade, int teacherId, DateTime now)
+        {
+            if (!string.Equals(grade.GradeVersion, version, StringComparison.Ordinal))
+                return "Điểm hoặc bài làm đã thay đổi từ lúc xem trước. Hãy chạy lại lượt chấm.";
+            string error = GradeError(grade.Score, grade.Feedback, answer.MaxScoreAtStart);
+            return error ?? ExamWorkflowService.TryApplyPracticeGrade(attempt, answer, artifact, new PracticeGradeInputModel
+            {
+                AttemptId = grade.AttemptId, QuestionId = grade.QuestionId,
+                Score = grade.Score.Value, TeacherFeedback = grade.Feedback
+            }, teacherId, now);
+        }
+
+        internal Task<ExamDrawingZipService.Selection> GetSelectionAsync(int examId, int classId, UserSessionModel teacher, bool sheets = false)
+        {
+            var exams = _db.Exams.AsNoTracking();
+            var assignments = _db.TeacherClassAssignments.AsNoTracking();
+            return (sheets ? WritableSelections(exams, assignments, teacher, examId, classId,
+                new AccessScopeService(_db).GetEffectiveTeacherSubjectId(teacher))
+                : ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, examId, classId)).FirstOrDefaultAsync();
+        }
 
         internal static IQueryable<ExamDrawingZipService.Selection> WritableSelections(IQueryable<Exam> exams,
             IQueryable<TeacherClassAssignment> assignments, UserSessionModel teacher, int examId, int classId, int primarySubjectId)
@@ -305,11 +395,23 @@ namespace itexam_v2.Services.Exams
                  ((b.SubmitTime == a.SubmitTime || (!b.SubmitTime.HasValue && !a.SubmitTime.HasValue)) && b.Id > a.Id))));
         }
 
-        internal static bool IsEligibleAnswer(ExamAttemptAnswer answer, bool onlyUngraded) =>
+        internal static bool IsEligibleAnswer(ExamAttemptAnswer answer, bool onlyUngraded,
+            WorkspaceAppType app = WorkspaceAppType.DrawIO) =>
             answer != null && answer.RequiresManualGrading && (!onlyUngraded || !answer.ManualGradedAt.HasValue) &&
             (answer.QuestionTypeAtStart ?? answer.Question?.QuestionType) == QuestionType.CloudPractice &&
+            PracticeOptions(answer)?.AppType == app;
+
+        private static CloudPracticeOptionsPayload PracticeOptions(ExamAttemptAnswer answer) =>
             CloudPracticeQuestionHelper.TryReadOptions(answer.QuestionTypeAtStart.HasValue ? answer.OptionsJsonAtStart :
-                answer.Question?.OptionsJson, out var options) && options.AppType == WorkspaceAppType.DrawIO;
+                answer.Question?.OptionsJson, out var options) ? options : null;
+
+        internal static bool HasLockedSheet(string fileId, string permissionId, DateTime? lockedAt, DateTime? cutoff,
+            DateTime? verifiedAtUtc, string revision, string error) => !string.IsNullOrWhiteSpace(fileId) &&
+            !string.IsNullOrWhiteSpace(permissionId) && lockedAt.HasValue && cutoff.HasValue && verifiedAtUtc.HasValue &&
+            !string.IsNullOrWhiteSpace(revision) && string.IsNullOrWhiteSpace(error);
+
+        internal static string SheetGradeVersion(ExamAttemptAnswer answer, string revision, DateTime verifiedUtc) =>
+            GradeVersion(answer) + ":" + revision + ":" + verifiedUtc.Ticks.ToString(CultureInfo.InvariantCulture);
 
         internal static string Criteria(ExamAttemptAnswer answer, string customCriteria)
         {
@@ -381,6 +483,7 @@ namespace itexam_v2.Services.Exams
         internal GeminiGradingRow Row { get; set; }
         internal string Criteria { get; set; }
         internal byte[] Image { get; set; }
+        internal string Evidence { get; set; }
     }
 
     internal sealed class GeminiGradingPreview

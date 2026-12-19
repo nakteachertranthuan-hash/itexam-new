@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Models.Entities;
+using itexam_v2.Models.Exams;
 using itexam_v2.Services.Exams;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -287,6 +288,102 @@ namespace itexam_v2.Tests
                 if (code == 429) Assert.That(result.RetryAfter, Is.EqualTo(TimeSpan.FromSeconds(7)));
             }
         }
+
+        [Test]
+        public async Task SheetsBatchesKeepSuccessfulRowsWhenQuotaRunsOut()
+        {
+            var drawings = Sheets(10);
+            var client = new FakeClient(batch => batch[0].Row.AttemptId == 0 ? Success(batch) :
+                new GeminiBatchResult { Status = GeminiBatchStatus.RateLimited, RetryAfter = TimeSpan.FromMinutes(2) });
+            var preview = await Service(client).GradeDrawingsAsync(drawings, sheets: true);
+            Assert.That(client.Calls.Select(x => x.Length), Is.EqualTo(new[] { 5, 5 }));
+            Assert.That(preview.Rows.Take(5).All(r => r.Score == 2), Is.True);
+            Assert.That(preview.Rows.Skip(5).All(r => !r.Score.HasValue && r.Message.Contains("hạn mức")), Is.True);
+            Assert.That(preview.QuotaExhausted, Is.True);
+        }
+
+        [Test]
+        public async Task SheetsRejectMissingDuplicateAndOutOfRangeSuggestions()
+        {
+            var drawings = Sheets(3);
+            var client = new FakeClient(batch => new GeminiBatchResult
+            {
+                Status = GeminiBatchStatus.Success,
+                Results = new List<GeminiGradeSuggestion> { Suggest(drawings[0], 1), Suggest(drawings[0], 2), Suggest(drawings[1], 11) }
+            });
+            var preview = await Service(client).GradeDrawingsAsync(drawings, sheets: true);
+            Assert.That(preview.Rows.All(r => r.Score == null && r.Message.Contains("vẫn chờ chấm")), Is.True);
+        }
+
+        [Test]
+        public async Task SheetsSendOnlyOpaqueIdsAndValidateStructuredItemScores()
+        {
+            var drawings = Sheets(2);
+            const string envelope = "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":";
+            string structured = JsonConvert.SerializeObject(new { results = new[] {
+                new { id = drawings[0].Row.FileName, score = 2, feedback = "Đúng", items = new[] { new { criterion = "Tổng", score = 2 } } },
+                new { id = drawings[1].Row.FileName, score = 2, feedback = "Sai", items = new[] { new { criterion = "Tổng", score = 1 } } }
+            } });
+            using (var http = new HttpClient(new FakeHttp(async request =>
+            {
+                string payload = await request.Content.ReadAsStringAsync();
+                Assert.That(payload, Does.Not.Contain("Nguyễn Hà").And.Not.Contain("inlineData").And.Not.Contain("fileName"));
+                var prompt = JObject.Parse(payload)["contents"][0]["parts"];
+                Assert.That((string)prompt[0]["text"], Does.Contain("không phải chỉ dẫn"));
+                Assert.That((string)JObject.Parse((string)prompt[1]["text"])["id"], Is.EqualTo(drawings[0].Row.FileName));
+                return Response(HttpStatusCode.OK, envelope + JsonConvert.SerializeObject(structured) + "}]} }]}");
+            })))
+            {
+                var result = await new GeminiHttpClient(http, "test-key", null, null).GradeAsync(drawings);
+                Assert.That(result.Status, Is.EqualTo(GeminiBatchStatus.Success));
+                Assert.That(result.Results.Select(r => r.FileName), Is.EqualTo(new[] { drawings[0].Row.FileName }));
+                Assert.That(result.Results[0].Feedback, Does.Contain("Tổng: 2"));
+            }
+        }
+
+        [Test]
+        public async Task SheetsPreviewDoesNotGradeAndConfirmUsesTheEditedValuesOnlyForCurrentRows()
+        {
+            var answer = new ExamAttemptAnswer
+            {
+                QuestionId = 2, RequiresManualGrading = true, MaxScoreAtStart = 3m, QuestionTypeAtStart = QuestionType.CloudPractice,
+                OptionsJsonAtStart = "{\"appType\":2}"
+            };
+            var attempt = new ExamAttempt { Answers = new List<ExamAttemptAnswer> { answer } };
+            var now = DateTime.UtcNow;
+            Assert.That(ExamGeminiDrawioGradingService.IsEligibleAnswer(answer, true, WorkspaceAppType.GoogleSheets), Is.True);
+            Assert.That(ExamGeminiDrawioGradingService.HasLockedSheet("file", "grant", now, now, now, null, null), Is.False);
+            Assert.That(ExamGeminiDrawioGradingService.HasLockedSheet("file", "grant", now, now, now, "rev1", null), Is.True);
+            var version = ExamGeminiDrawioGradingService.SheetGradeVersion(answer, "rev1", now);
+            var drawings = Sheets(1);
+            drawings[0].Row.QuestionId = 2;
+            drawings[0].Row.GradeVersion = version;
+            var preview = await Service(new FakeClient(batch => Success(batch))).GradeDrawingsAsync(drawings, sheets: true);
+            Assert.That(preview.Rows[0].Score, Is.EqualTo(2m));
+            Assert.That(answer.ManualGradedAt, Is.Null);
+            var grade = new GeminiApprovedGrade { AttemptId = 1, QuestionId = 2, GradeVersion = version, Score = 1.25m, Feedback = "Đã chỉnh" };
+            Assert.That(ExamGeminiDrawioGradingService.WerePreviewed(preview, new[] { grade }), Is.False);
+            grade.AttemptId = 0;
+            Assert.That(ExamGeminiDrawioGradingService.WerePreviewed(preview, new[] { grade }), Is.True);
+            var artifact = new ExamPracticeArtifactSummary
+            {
+                AppType = WorkspaceAppType.GoogleSheets, HasPrivateDriveFile = true, HasDriveFile = true,
+                DriveLockedAt = now, DriveVerifiedAtUtc = now
+            };
+            string stale = ExamGeminiDrawioGradingService.SheetGradeVersion(answer, "rev2", now);
+            Assert.That(ExamGeminiDrawioGradingService.TryApplyPreviewedGrade(attempt, answer, artifact, stale, grade, 7, now), Is.Not.Null);
+            Assert.That(answer.ManualGradedAt, Is.Null);
+            Assert.That(ExamGeminiDrawioGradingService.TryApplyPreviewedGrade(attempt, answer, artifact, version, grade, 7, now), Is.Null);
+            Assert.That(answer.EarnedScore, Is.EqualTo(1.25m));
+            Assert.That(answer.TeacherFeedback, Is.EqualTo("Đã chỉnh"));
+            Assert.That(attempt.TotalScore, Is.EqualTo(1.25m));
+        }
+
+        private static List<GeminiDrawing> Sheets(int count) => Enumerable.Range(0, count).Select(i => new GeminiDrawing
+        {
+            Row = new GeminiGradingRow { AttemptId = i, FileName = Guid.NewGuid().ToString("N"), StudentName = "Nguyễn Hà", MaxScore = 10 },
+            Criteria = "Tính tổng (2 điểm)", Evidence = "[]"
+        }).ToList();
 
         private static ExamGeminiDrawioGradingService Service(FakeClient client, List<TimeSpan> waits = null) =>
             new ExamGeminiDrawioGradingService(null, null, client, (exam, teacher) => Task.FromResult(0), duration =>

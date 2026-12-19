@@ -325,11 +325,35 @@ namespace itexam_v2.Services.CloudStorage
         }
 
         internal async Task<Stream> ExportLockedPracticeAsync(string cloudFileId, string studentPermissionId, string mimeType,
-            DateTime? cutoffLocal = null)
+            DateTime? cutoffLocal = null, string expectedRevision = null)
         {
             var drive = _getPracticeDrive();
-            await VerifyLockedPracticeAsync(drive, cloudFileId, studentPermissionId, cutoffLocal);
-            return await ExportFileAsync(drive, cloudFileId, mimeType, CancellationToken.None);
+            await VerifyLockedPracticeAsync(drive, cloudFileId, studentPermissionId, cutoffLocal, expectedRevision);
+            var exported = await ExportFileAsync(drive, cloudFileId, mimeType, CancellationToken.None);
+            if (expectedRevision == null)
+                return exported;
+            try
+            {
+                await VerifyLockedPracticeAsync(drive, cloudFileId, studentPermissionId, cutoffLocal, expectedRevision);
+                return exported;
+            }
+            catch
+            {
+                exported.Dispose();
+                throw;
+            }
+        }
+
+        internal async Task<Stream> ExportSheetsGradingTemplateAsync(string cloudFileId)
+        {
+            var drive = _getPracticeDrive();
+            var get = drive.Files.Get(cloudFileId);
+            get.Fields = PracticeFileFields;
+            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
+            if (file.MimeType != "application/vnd.google-apps.spreadsheet" || !IsPrivatePracticeFile(file) ||
+                !IsOwnerOnly(await ListDirectPracticePermissionsAsync(drive, file.Id)))
+                throw new InvalidOperationException("Tệp đề phải là Google Sheets riêng do hệ thống sở hữu.");
+            return await ExportFileAsync(drive, cloudFileId, SheetsGradingWorkbook.MimeType, CancellationToken.None);
         }
 
         internal async Task<bool> HasLockedPracticeLinkReaderAsync(string cloudFileId, string studentPermissionId,
@@ -340,7 +364,7 @@ namespace itexam_v2.Services.CloudStorage
         }
 
         private static async Task<List<Permission>> VerifyLockedPracticeAsync(DriveService drive, string cloudFileId,
-            string studentPermissionId, DateTime? cutoffLocal)
+            string studentPermissionId, DateTime? cutoffLocal, string expectedRevision = null)
         {
             var get = drive.Files.Get(cloudFileId);
             get.Fields = PracticeVerificationFields;
@@ -355,6 +379,8 @@ namespace itexam_v2.Services.CloudStorage
                 var verification = await VerifyPracticeRevisionsAsync(drive, cloudFileId, file, cutoffLocal.Value);
                 if (verification.Error != null)
                     throw new InvalidOperationException(verification.Error);
+                if (expectedRevision != null && !string.Equals(expectedRevision, verification.RevisionId, StringComparison.Ordinal))
+                    throw new InvalidOperationException("Phiên bản tệp đã thay đổi sau khi nộp bài.");
             }
 
             var (grants, _) = await GetLockedPracticePermissionsAsync(drive, cloudFileId, studentPermissionId);
