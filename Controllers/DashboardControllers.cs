@@ -231,7 +231,7 @@ namespace itexam_v2.Controllers
                         JsonRequestBehavior.AllowGet);
                 if (sheets)
                     questionIds = await _geminiGrading.GetSheetsQuestionIdsAsync(examId.Value, classId.Value, selection.SchoolId);
-                regradeJobId = ExamGeminiGradingJobs.FindUnfinishedRegrade(examId.Value, classId.Value, sheets, teacher, Session.SessionID);
+                regradeJobId = ExamGeminiGradingJobs.FindRegrade(examId.Value, classId.Value, sheets, teacher, Session.SessionID);
             }
             return Json(new { configured = _geminiClient.Configured, model = _geminiClient.Configured ? _geminiClient.Model : null,
                 questionIds, regradeJobId },

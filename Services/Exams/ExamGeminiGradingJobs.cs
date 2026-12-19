@@ -89,9 +89,9 @@ namespace itexam_v2.Services.Exams
             owner != null && Jobs.Get(Key(owner.UserId)) is ExamGeminiGradingJobs job &&
                 id == job.Id && job.Matches(owner, sessionId) ? job : null;
 
-        internal static Guid? FindUnfinishedRegrade(int examId, int classId, bool sheets, UserSessionModel owner, string sessionId) =>
+        internal static Guid? FindRegrade(int examId, int classId, bool sheets, UserSessionModel owner, string sessionId) =>
             owner != null && Jobs.Get(Key(owner.UserId)) is ExamGeminiGradingJobs job && job.Matches(owner, sessionId) &&
-            job.ExamId == examId && job.ClassId == classId && job.Sheets == sheets && job.Result?.Data?.RegradeRemaining > 0
+            job.ExamId == examId && job.ClassId == classId && job.Sheets == sheets && !job.OnlyUngraded
                 ? (Guid?)job.Id : null;
 
         internal static model_Result<Guid> ContinueRegrade(Guid id, UserSessionModel owner, string sessionId,

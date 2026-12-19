@@ -1176,16 +1176,18 @@
                         if (questionIds.includes(Number(previous))) $question.val(previous);
                         if (!questionIds.length && configured) {
                             $config.text('Không có câu hỏi Excel/Sheets nào trong lớp này.');
-                            return;
                         }
                     }
-                    $config.text(configured ? 'Mô hình đang dùng: ' + result.model
-                        : 'Gemini chưa được cấu hình. Quản trị máy chủ cần thêm Gemini:ApiKey vào AppSettings.config.' +
-                            (sheets ? '' : ' Có thể dùng ZIP cho Gemini Web.'));
-                    if (result.regradeJobId && !jobId && !busy) {
-                        const prior = await request(urls.progress + '?id=' + encodeURIComponent(result.regradeJobId));
-                        if (checkedScope === scope && !jobId && !busy && prior.Data)
-                            render(prior.Data, result.regradeJobId);
+                    if (!configured || !sheets || result.questionIds.length)
+                        $config.text(configured ? 'Mô hình đang dùng: ' + result.model
+                            : 'Gemini chưa được cấu hình. Quản trị máy chủ cần thêm Gemini:ApiKey vào AppSettings.config.' +
+                                (sheets ? '' : ' Có thể dùng ZIP cho Gemini Web.'));
+                    if (result.regradeJobId && !busy) {
+                        const id = result.regradeJobId;
+                        const prior = await request(progressUrl(id));
+                        if (checkedScope !== scope || busy) return;
+                        if (!prior.Data) await runGemini(null, null, jobId === id, id);
+                        else render(prior.Data, id, jobId === id);
                     } else if (!result.regradeJobId && !busy) {
                         regradeRemaining = 0;
                     }
@@ -1220,24 +1222,31 @@
                 await runGemini(urls.continueRegrade, form({ jobId }), true);
             });
 
-            async function runGemini(action, data, continuing) {
+            function progressUrl(id) {
+                return urls.progress + '?id=' + encodeURIComponent(id);
+            }
+
+            async function runGemini(action, data, continuing, existingId) {
                 busy = true;
                 refreshControls();
-                $status.text(continuing ? 'Đang tiếp tục chấm lại các bài chưa xử lý…'
+                $status.text(existingId ? 'Đang kết nối lại với lượt chấm Gemini…'
+                    : continuing ? 'Đang tiếp tục chấm lại các bài chưa xử lý…'
                     : scope.sheets ? 'Đang đọc bài Sheets đã khóa và gửi từng nhóm tới Gemini. Quá trình có thể mất vài phút.'
                     : 'Đang gửi bài cho Gemini. Quá trình có thể mất vài phút.');
                 try {
-                    const started = await request(action, data);
-                    const url = urls.progress + '?id=' + encodeURIComponent(started.Data);
+                    const id = existingId || (await request(action, data)).Data;
+                    const url = progressUrl(id);
                     for (let check = 0; check < 300; check++) {
                         await new Promise(resolve => setTimeout(resolve, 3000));
                         const result = await request(url);
                         if (result.Data) {
-                            render(result.Data, started.Data, continuing);
+                            render(result.Data, id, continuing);
                             return;
                         }
                     }
-                    $status.text('Lượt chấm chưa hoàn tất. Bấm Bắt đầu để kết nối lại' + (scope.sheets ? '.' : ' hoặc sử dụng ZIP.'));
+                    $status.text('Lượt chấm chưa hoàn tất. ' +
+                        (existingId || continuing || data.get('onlyUngraded') === 'false' ? 'Mở lại bảng chấm' : 'Bấm Bắt đầu') +
+                        ' để kết nối lại' + (scope.sheets ? '.' : ' hoặc sử dụng ZIP.'));
                 } catch (error) {
                     $status.text(error.message);
                 } finally {
