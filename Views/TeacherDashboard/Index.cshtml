@@ -583,13 +583,17 @@
                         <textarea id="gemini-custom-criteria" class="form-control mb-3" rows="3" maxlength="4000"></textarea>
                     </div>
                     <div id="gemini-sheets-upload" class="mb-3" hidden>
+                        <div id="gemini-sheets-question-field" class="mb-2" hidden>
+                            <label for="gemini-sheets-question" class="form-label">Câu hỏi Excel/Sheets (bắt buộc)</label>
+                            <select id="gemini-sheets-question" class="form-select"></select>
+                        </div>
                         <label for="gemini-sheets-file" class="form-label">Tệp chấm điểm Excel (bắt buộc)</label>
                         <input type="file" id="gemini-sheets-file" class="form-control" accept=".xlsx" aria-describedby="gemini-sheets-file-help" required />
                         <div id="gemini-sheets-file-help" class="form-text">
                             Tệp .xlsx tối đa 20 MB, gồm đúng hai sheet: sheet 1 chứa toàn bộ bảng dữ liệu, sheet 2 chứa yêu cầu chấm.
                             Nếu có sheet tên YEU_CAU, sheet đó là sheet yêu cầu. Trong sheet yêu cầu, ghi từng mục ở cột A và số điểm lớn hơn 0 ở cột B.
                             Hệ thống đối chiếu bảng dữ liệu với sheet cùng tên trong bài làm, hoặc sheet đầu tiên nếu không trùng tên.
-                            Tệp này dùng để chấm các bài Excel/Sheets trong lượt chấm đang chọn.
+                            Tệp này dùng để chấm bài Excel/Sheets của một câu hỏi.
                         </div>
                     </div>
                     <button type="button" id="btn-start-gemini-grading" class="btn btn-primary mb-2" disabled>
@@ -994,6 +998,8 @@
             const $status = $('#gemini-grading-status');
             const $body = $('#gemini-result-rows');
             const $file = $('#gemini-sheets-file');
+            const $question = $('#gemini-sheets-question');
+            const $questionField = $('#gemini-sheets-question-field');
             let scope, jobId, busy = false, configured = false, entries = [];
 
             async function request(url, body) {
@@ -1017,15 +1023,16 @@
             }
 
             function refreshControls() {
-                $start.prop('disabled', busy || !configured || (scope && scope.sheets && !$file[0].files.length));
+                $start.prop('disabled', busy || !configured || (scope && scope.sheets && (!$file[0].files.length || !$question.val())));
                 $apply.prop('disabled', busy || !entries.some(entry => entry.$select && !entry.saved && entry.$select.prop('checked')));
                 entries.forEach(entry => {
                     if (entry.$confirm) entry.$confirm.prop('disabled', busy || entry.saved);
                 });
-                $('#gemini-only-ungraded, #gemini-custom-criteria, #gemini-sheets-file').prop('disabled', busy);
+                $('#gemini-only-ungraded, #gemini-custom-criteria, #gemini-sheets-file, #gemini-sheets-question').prop('disabled', busy);
             }
 
             $file.on('change', refreshControls);
+            $question.on('change', refreshControls);
 
             function render(data, id) {
                 jobId = id;
@@ -1094,6 +1101,8 @@
                     $('#gemini-only-ungraded').prop('checked', true);
                     $('#gemini-custom-criteria').val('');
                     $file.val('');
+                    $question.empty();
+                    $questionField.prop('hidden', true);
                     $('#gemini-drawio-criteria').prop('hidden', sheets);
                     $('#gemini-sheets-upload').prop('hidden', !sheets);
                     $('#geminiGradingLabel').text(sheets ? 'Chấm tự động (Gemini) – Excel/Sheets' : 'Chấm draw.io bằng Gemini');
@@ -1116,9 +1125,23 @@
                 configured = false;
                 refreshControls();
                 try {
-                    const result = await request(urls.status);
+                    const result = await request(urls.status + (sheets ? '?examId=' + encodeURIComponent(examId) +
+                        '&classId=' + encodeURIComponent(classId) : ''));
                     if (checkedScope !== scope) return;
                     configured = result.configured;
+                    if (sheets) {
+                        const questionIds = result.questionIds;
+                        const previous = $question.val();
+                        $question.empty();
+                        $questionField.prop('hidden', questionIds.length <= 1);
+                        if (questionIds.length > 1) $question.append($('<option>').val('').text('Chọn câu hỏi cần chấm'));
+                        questionIds.forEach(id => $question.append($('<option>').val(id).text('Câu #' + id)));
+                        if (questionIds.includes(Number(previous))) $question.val(previous);
+                        if (!questionIds.length && configured) {
+                            $config.text('Không có câu hỏi Excel/Sheets nào trong lớp này.');
+                            return;
+                        }
+                    }
                     $config.text(configured ? 'Mô hình đang dùng: ' + result.model
                         : 'Gemini chưa được cấu hình. Quản trị máy chủ cần thêm Gemini:ApiKey vào AppSettings.config.' +
                             (sheets ? '' : ' Có thể dùng ZIP cho Gemini Web.'));
@@ -1132,6 +1155,7 @@
             $start.on('click', async function () {
                 if (busy || !configured) return;
                 const file = scope.sheets ? $file[0].files[0] : null;
+                if (scope.sheets && !$question.val()) return;
                 if (scope.sheets && (!file || !/\.xlsx$/i.test(file.name) || !file.size || file.size > 20 * 1024 * 1024)) {
                     $status.text('Vui lòng chọn tệp chấm điểm .xlsx không trống, tối đa 20 MB.');
                     return;
@@ -1144,7 +1168,10 @@
                     : 'Đang gửi bài cho Gemini. Hệ thống sẽ thử chấm cả lớp trước; quá trình có thể mất vài phút.');
                 try {
                     const data = form({ onlyUngraded: $('#gemini-only-ungraded').prop('checked') });
-                    if (scope.sheets) data.append('gradingFile', file);
+                    if (scope.sheets) {
+                        data.append('questionId', $question.val());
+                        data.append('gradingFile', file);
+                    }
                     else data.append('customCriteria', $('#gemini-custom-criteria').val());
                     const started = await request(scope.sheets ? urls.startSheets : urls.start, data);
                     const url = urls.progress + '?id=' + encodeURIComponent(started.Data);

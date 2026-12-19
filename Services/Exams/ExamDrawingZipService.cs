@@ -94,9 +94,11 @@ namespace itexam_v2.Services.Exams
                    select new Selection { SchoolId = exam.SchoolId.Value, ExamTitle = exam.Title, ClassName = assignment.SchoolClass.ClassName };
         }
 
-        internal static IQueryable<ExamAttempt> SelectedAttempts(IQueryable<ExamAttempt> attempts, int schoolId, int examId, int classId)
+        internal static IQueryable<ExamAttempt> SelectedAttempts(IQueryable<ExamAttempt> attempts, int schoolId, int examId, int classId,
+            bool inProgress = false)
         {
-            return ExamWorkflowService.FinalizedResultAttempts(AccessScopeService.ExamAttemptsInSchool(attempts, schoolId))
+            var scoped = AccessScopeService.ExamAttemptsInSchool(attempts, schoolId);
+            return (inProgress ? scoped.Where(a => a.Status == ExamAttemptStatus.Doing) : ExamWorkflowService.FinalizedResultAttempts(scoped))
                 .Where(a => a.ExamId == examId && !a.VoidedAtUtc.HasValue && a.Student.Role == UserRole.Student &&
                     (a.ClassId == classId || (!a.ClassId.HasValue && a.Student.ClassId == classId)));
         }

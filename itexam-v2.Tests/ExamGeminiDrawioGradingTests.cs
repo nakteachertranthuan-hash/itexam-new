@@ -290,6 +290,23 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void SheetsQuestionSelectionRequiresAnInScopeChoiceAndFiltersAnswers()
+        {
+            Assert.That(ExamGeminiDrawioGradingService.SelectSheetsQuestion(new[] { 2 }, null), Is.EqualTo(2));
+            Assert.That(ExamGeminiDrawioGradingService.SelectSheetsQuestion(new[] { 2, 3 }, null), Is.Null);
+            Assert.That(ExamGeminiDrawioGradingService.SelectSheetsQuestion(new[] { 2, 3 }, 4), Is.Null);
+            Assert.That(ExamGeminiDrawioGradingService.SelectSheetsQuestion(Array.Empty<int>(), null), Is.Null);
+            var questionId = ExamGeminiDrawioGradingService.SelectSheetsQuestion(new[] { 2, 3 }, 3);
+            var answers = new[] { 2, 3 }.Select(id => new ExamAttemptAnswer
+            {
+                QuestionId = id, RequiresManualGrading = true, QuestionTypeAtStart = QuestionType.CloudPractice,
+                OptionsJsonAtStart = "{\"appType\":2}"
+            });
+            Assert.That(answers.Where(a => ExamGeminiDrawioGradingService.IsEligibleAnswer(a, true,
+                WorkspaceAppType.GoogleSheets, questionId)).Select(a => a.QuestionId), Is.EqualTo(new[] { 3 }));
+        }
+
+        [Test]
         public async Task SheetsBatchesKeepSuccessfulRowsWhenQuotaRunsOut()
         {
             var drawings = Sheets(10);

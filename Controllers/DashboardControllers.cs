@@ -217,10 +217,20 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        public JsonResult GeminiGradingStatus()
+        public async Task<JsonResult> GeminiGradingStatus(int? examId = null, int? classId = null)
         {
             Response.Cache.SetNoStore();
-            return Json(new { configured = _geminiClient.Configured, model = _geminiClient.Configured ? _geminiClient.Model : null },
+            int[] questionIds = null;
+            if (examId.HasValue && classId.HasValue)
+            {
+                var teacher = _sessionHelper.GetCurrentSession();
+                var selection = await _geminiGrading.GetSelectionAsync(examId.Value, classId.Value, teacher, sheets: true);
+                if (selection == null)
+                    return Json(model_Result<object>.Fail("Bạn không được phân công phụ trách lớp và môn của đề kiểm tra này."),
+                        JsonRequestBehavior.AllowGet);
+                questionIds = await _geminiGrading.GetSheetsQuestionIdsAsync(examId.Value, classId.Value, selection.SchoolId);
+            }
+            return Json(new { configured = _geminiClient.Configured, model = _geminiClient.Configured ? _geminiClient.Model : null, questionIds },
                 JsonRequestBehavior.AllowGet);
         }
 
@@ -231,20 +241,28 @@ namespace itexam_v2.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public Task<JsonResult> GradeSheetsWithGemini(int? examId, int? classId, HttpPostedFileBase gradingFile, bool onlyUngraded = true) =>
-            StartGeminiGradingAsync(examId, classId, onlyUngraded, sheets: true, gradingFile: gradingFile);
+        public Task<JsonResult> GradeSheetsWithGemini(int? examId, int? classId, HttpPostedFileBase gradingFile,
+            bool onlyUngraded = true, int? questionId = null) =>
+            StartGeminiGradingAsync(examId, classId, onlyUngraded, sheets: true, gradingFile: gradingFile, questionId: questionId);
 
         private async Task<JsonResult> StartGeminiGradingAsync(int? examId, int? classId, bool onlyUngraded, bool sheets,
-            HttpPostedFileBase gradingFile = null)
+            HttpPostedFileBase gradingFile = null, int? questionId = null)
         {
             if (!_geminiClient.Configured)
                 return Json(model_Result<Guid>.Fail("Gemini chưa được cấu hình trên máy chủ."));
             var teacher = _sessionHelper.GetCurrentSession();
-            if (!examId.HasValue || !classId.HasValue || await _geminiGrading.GetSelectionAsync(examId.Value, classId.Value, teacher, sheets) == null)
+            var selection = examId.HasValue && classId.HasValue
+                ? await _geminiGrading.GetSelectionAsync(examId.Value, classId.Value, teacher, sheets) : null;
+            if (selection == null)
                 return Json(model_Result<Guid>.Fail("Bạn không được phân công phụ trách lớp và môn của đề kiểm tra này."));
             SheetsGradingWorkbook workbook = null;
             if (sheets)
             {
+                var questionIds = await _geminiGrading.GetSheetsQuestionIdsAsync(examId.Value, classId.Value, selection.SchoolId);
+                questionId = ExamGeminiDrawioGradingService.SelectSheetsQuestion(questionIds, questionId);
+                if (!questionId.HasValue)
+                    return Json(model_Result<Guid>.Fail(questionIds.Length == 0 ? "Không có câu hỏi Excel/Sheets nào trong lớp này."
+                        : "Vui lòng chọn câu hỏi Excel/Sheets hợp lệ cần chấm."));
                 if (gradingFile == null || string.IsNullOrWhiteSpace(gradingFile.FileName) ||
                     !gradingFile.FileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
                     return Json(model_Result<Guid>.Fail("Vui lòng chọn tệp chấm điểm định dạng .xlsx."));
@@ -260,7 +278,7 @@ namespace itexam_v2.Controllers
             string customCriteria = sheets ? null : Request.Unvalidated.Form["customCriteria"];
             if (customCriteria?.Length > ExamGeminiDrawioGradingService.MaxCriteriaLength)
                 return Json(model_Result<Guid>.Fail("Tiêu chí bổ sung không được vượt quá 4.000 ký tự."));
-            return Json(ExamGeminiGradingJobs.Start(examId.Value, classId.Value, onlyUngraded, customCriteria, teacher, Session.SessionID, workbook));
+            return Json(ExamGeminiGradingJobs.Start(examId.Value, classId.Value, onlyUngraded, customCriteria, teacher, Session.SessionID, workbook, questionId));
         }
 
         [HttpGet]

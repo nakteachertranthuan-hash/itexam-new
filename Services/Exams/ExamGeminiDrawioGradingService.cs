@@ -48,9 +48,11 @@ namespace itexam_v2.Services.Exams
         }
 
         internal async Task<model_Result<GeminiGradingPreview>> GradeAsync(int examId, int classId, bool onlyUngraded,
-            string customCriteria, UserSessionModel teacher, SheetsGradingWorkbook gradingFile = null)
+            string customCriteria, UserSessionModel teacher, SheetsGradingWorkbook gradingFile = null, int? questionId = null)
         {
             bool sheets = gradingFile != null;
+            if (sheets && !questionId.HasValue)
+                return model_Result<GeminiGradingPreview>.Fail("Vui lòng chọn câu hỏi Excel/Sheets cần chấm.");
             if (!_gemini.Configured)
                 return model_Result<GeminiGradingPreview>.Fail("Gemini chưa được cấu hình trên máy chủ.");
             customCriteria = customCriteria?.Trim();
@@ -67,7 +69,8 @@ namespace itexam_v2.Services.Exams
             var ids = attempts.Select(a => a.Id).ToList();
             var app = sheets ? WorkspaceAppType.GoogleSheets : WorkspaceAppType.DrawIO;
             var artifacts = await _db.ExamPracticeArtifacts.AsNoTracking()
-                .Where(a => ids.Contains(a.AttemptId) && a.SchoolId == selection.SchoolId && a.AppType == app)
+                .Where(a => ids.Contains(a.AttemptId) && a.SchoolId == selection.SchoolId && a.AppType == app &&
+                    (!questionId.HasValue || a.QuestionId == questionId))
                 .Select(a => new { a.Id, a.AttemptId, a.QuestionId, a.StudentId, a.DrawingFileId, a.CaptureError,
                     a.CloudFileId, a.PermissionId, a.DriveLockedAt, a.DriveVerificationCutoff, a.DriveVerifiedAtUtc, a.DriveVerifiedRevisionId })
                 .ToListAsync();
@@ -75,7 +78,7 @@ namespace itexam_v2.Services.Exams
             var drawings = new List<GeminiDrawing>();
             foreach (var attempt in attempts.OrderBy(a => a.Student.FullName).ThenBy(a => a.Id))
             {
-                foreach (var answer in attempt.Answers.OrderBy(a => a.Id).Where(a => IsEligibleAnswer(a, onlyUngraded, app)))
+                foreach (var answer in attempt.Answers.OrderBy(a => a.Id).Where(a => IsEligibleAnswer(a, onlyUngraded, app, questionId)))
                 {
                     var row = new GeminiGradingRow
                     {
@@ -369,9 +372,27 @@ namespace itexam_v2.Services.Exams
                  ((b.SubmitTime == a.SubmitTime || (!b.SubmitTime.HasValue && !a.SubmitTime.HasValue)) && b.Id > a.Id))));
         }
 
+        internal async Task<int[]> GetSheetsQuestionIdsAsync(int examId, int classId, int schoolId)
+        {
+            var attempts = LatestAttempts(examId, classId, schoolId).Concat(
+                ExamDrawingZipService.SelectedAttempts(_db.ExamAttempts, schoolId, examId, classId, inProgress: true));
+            var options = await attempts.AsNoTracking().SelectMany(a => a.Answers)
+                .Where(a => a.RequiresManualGrading && (a.QuestionTypeAtStart ?? a.Question.QuestionType) == QuestionType.CloudPractice)
+                .Select(a => new { a.QuestionId, Options = a.QuestionTypeAtStart.HasValue ? a.OptionsJsonAtStart : a.Question.OptionsJson })
+                .Distinct().ToListAsync();
+            return options.Where(a => CloudPracticeQuestionHelper.TryReadOptions(a.Options, out var practice) &&
+                    practice.AppType == WorkspaceAppType.GoogleSheets)
+                .Select(a => a.QuestionId).Distinct().OrderBy(id => id).ToArray();
+        }
+
+        internal static int? SelectSheetsQuestion(int[] questionIds, int? requested) =>
+            requested.HasValue ? (questionIds.Contains(requested.Value) ? requested : null)
+                : (questionIds.Length == 1 ? (int?)questionIds[0] : null);
+
         internal static bool IsEligibleAnswer(ExamAttemptAnswer answer, bool onlyUngraded,
-            WorkspaceAppType app = WorkspaceAppType.DrawIO) =>
+            WorkspaceAppType app = WorkspaceAppType.DrawIO, int? questionId = null) =>
             answer != null && answer.RequiresManualGrading && (!onlyUngraded || !answer.ManualGradedAt.HasValue) &&
+            (!questionId.HasValue || answer.QuestionId == questionId.Value) &&
             (answer.QuestionTypeAtStart ?? answer.Question?.QuestionType) == QuestionType.CloudPractice &&
             PracticeOptions(answer)?.AppType == app;
 
