@@ -217,21 +217,38 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        public async Task<JsonResult> GeminiGradingStatus(int? examId = null, int? classId = null)
+        public async Task<JsonResult> GeminiGradingStatus(int? examId = null, int? classId = null, bool sheets = true)
         {
             Response.Cache.SetNoStore();
             int[] questionIds = null;
+            Guid? regradeJobId = null;
             if (examId.HasValue && classId.HasValue)
             {
                 var teacher = _sessionHelper.GetCurrentSession();
-                var selection = await _geminiGrading.GetSelectionAsync(examId.Value, classId.Value, teacher, sheets: true);
+                var selection = await _geminiGrading.GetSelectionAsync(examId.Value, classId.Value, teacher, sheets);
                 if (selection == null)
                     return Json(model_Result<object>.Fail("Bạn không được phân công phụ trách lớp và môn của đề kiểm tra này."),
                         JsonRequestBehavior.AllowGet);
-                questionIds = await _geminiGrading.GetSheetsQuestionIdsAsync(examId.Value, classId.Value, selection.SchoolId);
+                if (sheets)
+                    questionIds = await _geminiGrading.GetSheetsQuestionIdsAsync(examId.Value, classId.Value, selection.SchoolId);
+                regradeJobId = ExamGeminiGradingJobs.FindUnfinishedRegrade(examId.Value, classId.Value, sheets, teacher, Session.SessionID);
             }
-            return Json(new { configured = _geminiClient.Configured, model = _geminiClient.Configured ? _geminiClient.Model : null, questionIds },
+            return Json(new { configured = _geminiClient.Configured, model = _geminiClient.Configured ? _geminiClient.Model : null,
+                questionIds, regradeJobId },
                 JsonRequestBehavior.AllowGet);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ContinueGeminiRegrade(Guid jobId)
+        {
+            if (!_geminiClient.Configured)
+                return Json(model_Result<Guid>.Fail("Gemini chưa được cấu hình trên máy chủ."));
+            var teacher = _sessionHelper.GetCurrentSession();
+            var job = ExamGeminiGradingJobs.Find(jobId, teacher, Session.SessionID);
+            if (job == null || await _geminiGrading.GetSelectionAsync(job.ExamId, job.ClassId, teacher, job.Sheets) == null)
+                return Json(model_Result<Guid>.Fail("Không còn lượt chấm lại chưa hoàn tất để tiếp tục."));
+            return Json(ExamGeminiGradingJobs.ContinueRegrade(jobId, teacher, Session.SessionID));
         }
 
         [HttpPost]

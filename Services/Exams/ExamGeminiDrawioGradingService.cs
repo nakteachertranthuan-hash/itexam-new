@@ -29,9 +29,9 @@ namespace itexam_v2.Services.Exams
         private const int FallbackBatchSize = 5;
         private static readonly TimeSpan BatchDelay = TimeSpan.FromSeconds(2);
         private static readonly TimeSpan MaxQuotaWait = TimeSpan.FromSeconds(60);
-        private static readonly TimeSpan SheetsExportBudget = TimeSpan.FromSeconds(75);
-        private static readonly TimeSpan SheetsGeminiBudget = TimeSpan.FromSeconds(90);
-        private const string SheetsTimeLimitMessage = "Đã hết thời gian chấm của lượt này; bài vẫn chờ chấm. Hãy lưu các điểm đã duyệt rồi chấm tiếp.";
+        private static readonly TimeSpan ExportBudget = TimeSpan.FromSeconds(75);
+        private static readonly TimeSpan GeminiBudget = TimeSpan.FromSeconds(90);
+        private const string TimeLimitMessage = "Đã hết thời gian chấm của lượt này; bài vẫn chờ chấm.";
         private readonly ItExamDbContext _db;
         private readonly IExamPracticeService _practiceService;
         private readonly IGeminiGradingClient _gemini;
@@ -54,16 +54,16 @@ namespace itexam_v2.Services.Exams
 
         internal async Task<model_Result<GeminiGradingPreview>> GradeAsync(int examId, int classId, bool onlyUngraded,
             string customCriteria, UserSessionModel teacher, SheetsGradingWorkbook gradingFile = null, int? questionId = null,
-            CancellationToken token = default)
+            CancellationToken token = default, ISet<(int AttemptId, int QuestionId)> targets = null)
         {
-            using (var exports = gradingFile == null ? null : CancellationTokenSource.CreateLinkedTokenSource(token))
+            using (var exports = gradingFile == null && onlyUngraded ? null : CancellationTokenSource.CreateLinkedTokenSource(token))
                 return await GradeCoreAsync(examId, classId, onlyUngraded, customCriteria, teacher, gradingFile, questionId,
-                    exports, token);
+                    exports, token, targets);
         }
 
         private async Task<model_Result<GeminiGradingPreview>> GradeCoreAsync(int examId, int classId, bool onlyUngraded,
             string customCriteria, UserSessionModel teacher, SheetsGradingWorkbook gradingFile, int? questionId,
-            CancellationTokenSource exports, CancellationToken token)
+            CancellationTokenSource exports, CancellationToken token, ISet<(int AttemptId, int QuestionId)> targets)
         {
             bool sheets = gradingFile != null;
             if (sheets && !questionId.HasValue)
@@ -81,6 +81,11 @@ namespace itexam_v2.Services.Exams
             var attempts = await LoadAfterExpirySweepAsync(examId, teacher, () =>
                 LatestAttempts(examId, classId, selection.SchoolId).AsNoTracking()
                     .Include(a => a.Student).Include(a => a.Answers.Select(x => x.Question)).ToListAsync(token), token);
+            if (targets != null)
+            {
+                var attemptIds = new HashSet<int>(targets.Select(key => key.AttemptId));
+                attempts.RemoveAll(attempt => !attemptIds.Contains(attempt.Id));
+            }
             var ids = attempts.Select(a => a.Id).ToList();
             var app = sheets ? WorkspaceAppType.GoogleSheets : WorkspaceAppType.DrawIO;
             var artifacts = await _db.ExamPracticeArtifacts.AsNoTracking()
@@ -91,10 +96,12 @@ namespace itexam_v2.Services.Exams
                 .ToListAsync(token);
             var images = artifacts.ToDictionary(a => (a.AttemptId, a.QuestionId));
             var drawings = new List<GeminiDrawing>();
-            exports?.CancelAfter(SheetsExportBudget);
+            exports?.CancelAfter(ExportBudget);
+            var exportToken = exports?.Token ?? token;
             foreach (var attempt in attempts.OrderBy(a => a.Student.FullName).ThenBy(a => a.Id))
             {
-                foreach (var answer in attempt.Answers.OrderBy(a => a.Id).Where(a => IsEligibleAnswer(a, onlyUngraded, app, questionId)))
+                foreach (var answer in attempt.Answers.OrderBy(a => a.Id).Where(a =>
+                    IsEligibleAnswer(a, onlyUngraded, app, questionId) && (targets == null || targets.Contains((attempt.Id, a.QuestionId)))))
                 {
                     token.ThrowIfCancellationRequested();
                     var row = new GeminiGradingRow
@@ -126,17 +133,17 @@ namespace itexam_v2.Services.Exams
                             continue;
                         try
                         {
-                            exports.Token.ThrowIfCancellationRequested();
+                            exportToken.ThrowIfCancellationRequested();
                             using (var stream = await _drive.ExportLockedPracticeAsync(image.CloudFileId, image.PermissionId,
-                                SheetsGradingWorkbook.MimeType, image.DriveVerificationCutoff.Value, image.DriveVerifiedRevisionId, exports.Token))
+                                SheetsGradingWorkbook.MimeType, image.DriveVerificationCutoff.Value, image.DriveVerifiedRevisionId, exportToken))
                             {
                                 PrepareSheetsEvidence(drawing, stream, gradingFile);
                             }
                             row.GradeVersion = SheetGradeVersion(answer, image.DriveVerifiedRevisionId, image.DriveVerifiedAtUtc.Value);
                         }
-                        catch (OperationCanceledException) when (exports.IsCancellationRequested && !token.IsCancellationRequested)
+                        catch (OperationCanceledException) when (exportToken.IsCancellationRequested && !token.IsCancellationRequested)
                         {
-                            row.Message = SheetsTimeLimitMessage;
+                            MarkDeadlineDeferred(row);
                         }
                         catch (InvalidDataException ex) { row.Message = ex.Message; }
                         catch (Exception ex) when (!(ex is OperationCanceledException))
@@ -147,12 +154,19 @@ namespace itexam_v2.Services.Exams
                     }
                     try
                     {
+                        exportToken.ThrowIfCancellationRequested();
                         var bytes = string.IsNullOrWhiteSpace(image.DrawingFileId)
                             ? await _db.ExamPracticeArtifacts.AsNoTracking().Where(a => a.Id == image.Id)
-                                .Select(a => a.Content).FirstOrDefaultAsync(token)
-                            : await _practiceService.DownloadDrawingAsync(image.DrawingFileId);
+                                .Select(a => a.Content).FirstOrDefaultAsync(exportToken)
+                            : exports != null && _drive != null
+                                ? await _drive.DownloadPrivateImageAsync(image.DrawingFileId, exportToken)
+                                : await _practiceService.DownloadDrawingAsync(image.DrawingFileId);
                         if (ExamPracticeRules.IsPng(bytes))
                             drawing.Image = ResizePng(bytes);
+                    }
+                    catch (OperationCanceledException) when (exportToken.IsCancellationRequested && !token.IsCancellationRequested)
+                    {
+                        MarkDeadlineDeferred(row);
                     }
                     catch (Exception ex) when (!string.IsNullOrWhiteSpace(image.DrawingFileId) && !(ex is OperationCanceledException))
                     {
@@ -160,7 +174,7 @@ namespace itexam_v2.Services.Exams
                     }
                 }
             }
-            return model_Result<GeminiGradingPreview>.Success(await GradeDrawingsAsync(drawings, sheets, token));
+            return model_Result<GeminiGradingPreview>.Success(await GradeDrawingsAsync(drawings, sheets, token, regrade: !onlyUngraded));
         }
 
         internal static void PrepareSheetsEvidence(GeminiDrawing drawing, Stream submission, SheetsGradingWorkbook gradingFile)
@@ -180,7 +194,7 @@ namespace itexam_v2.Services.Exams
         }
 
         internal async Task<GeminiGradingPreview> GradeDrawingsAsync(IReadOnlyList<GeminiDrawing> drawings, bool sheets = false,
-            CancellationToken token = default, TimeSpan? sheetsBudget = null)
+            CancellationToken token = default, TimeSpan? sheetsBudget = null, bool regrade = false)
         {
             token.ThrowIfCancellationRequested();
             var preview = new GeminiGradingPreview { Rows = drawings.Select(d => d.Row).ToList() };
@@ -191,9 +205,9 @@ namespace itexam_v2.Services.Exams
                     : "Không có ảnh PNG hợp lệ; giữ bài ở trạng thái chờ.");
             if (remaining.Count == 0)
                 return preview;
-            if (sheets)
+            if (sheets || regrade)
             {
-                await GradeSheetsBatchesAsync(remaining, preview, sheetsBudget ?? SheetsGeminiBudget, token);
+                await GradeBoundedBatchesAsync(remaining, preview, sheets, sheetsBudget ?? GeminiBudget, token);
                 return preview;
             }
 
@@ -233,8 +247,8 @@ namespace itexam_v2.Services.Exams
             return preview;
         }
 
-        private async Task GradeSheetsBatchesAsync(List<GeminiDrawing> drawings, GeminiGradingPreview preview,
-            TimeSpan budget, CancellationToken token)
+        private async Task GradeBoundedBatchesAsync(List<GeminiDrawing> drawings, GeminiGradingPreview preview,
+            bool sheets, TimeSpan budget, CancellationToken token)
         {
             var batches = new LinkedList<List<GeminiDrawing>>();
             for (int offset = 0; offset < drawings.Count; offset += FallbackBatchSize)
@@ -247,7 +261,7 @@ namespace itexam_v2.Services.Exams
                     while (batches.First != null)
                     {
                         var batch = batches.First.Value;
-                        var result = await CallWithBackoffAsync(batch, deadline.Token, TimeSpan.FromSeconds(8));
+                        var result = await CallWithBackoffAsync(batch, deadline.Token, sheets ? TimeSpan.FromSeconds(8) : MaxQuotaWait);
                         batches.RemoveFirst();
                         var missing = MatchSuggestions(batch, result);
                         if (result.Status == GeminiBatchStatus.RequestTimedOut)
@@ -264,7 +278,7 @@ namespace itexam_v2.Services.Exams
                         }
                         if (Stop(result, preview))
                         {
-                            MarkPending(missing.Concat(batches.SelectMany(next => next)), preview, sheets: true);
+                            MarkPending(missing.Concat(batches.SelectMany(next => next)), preview, sheets);
                             return;
                         }
                         if (missing.Count > 1 && (result.Status == GeminiBatchStatus.OutputTruncated ||
@@ -275,18 +289,24 @@ namespace itexam_v2.Services.Exams
                             batches.AddFirst(missing.Take(middle).ToList());
                             continue;
                         }
-                        if (missing.Count > 0)
+                        if (sheets && missing.Count > 0)
                             System.Diagnostics.Trace.TraceWarning("Gemini Sheets: {0} of {1} rows have no valid suggestion ({2}).",
                                 missing.Count, batch.Count, result.Status);
-                        MarkPending(missing, preview, sheets: true);
+                        MarkPending(missing, preview, sheets);
                     }
                 }
                 catch (OperationCanceledException) when (deadline.IsCancellationRequested && !token.IsCancellationRequested)
                 {
                     foreach (var drawing in batches.SelectMany(batch => batch))
-                        drawing.Row.Message = SheetsTimeLimitMessage;
+                        MarkDeadlineDeferred(drawing.Row);
                 }
             }
+        }
+
+        private static void MarkDeadlineDeferred(GeminiGradingRow row)
+        {
+            row.DeadlineDeferred = true;
+            row.Message = TimeLimitMessage;
         }
 
         private async Task<GeminiBatchResult> CallWithBackoffAsync(IReadOnlyList<GeminiDrawing> drawings, CancellationToken token,
@@ -598,10 +618,13 @@ namespace itexam_v2.Services.Exams
         public List<GeminiGradingRow> Rows { get; set; }
         public bool QuotaExhausted { get; set; }
         public bool ServiceUnavailable { get; set; }
+        public int RegradeRemaining { get; set; }
+        public string ContinuationError { get; set; }
     }
 
     internal sealed class GeminiGradingRow
     {
+        internal bool DeadlineDeferred { get; set; }
         public int AttemptId { get; set; }
         public int QuestionId { get; set; }
         public string StudentName { get; set; }

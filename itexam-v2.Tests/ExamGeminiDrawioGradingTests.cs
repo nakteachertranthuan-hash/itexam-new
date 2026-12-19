@@ -444,22 +444,24 @@ namespace itexam_v2.Tests
             }
         }
 
-        [Test]
-        public async Task SheetsDeadlineReturnsCompletedSuggestionsAndDoesNotRetryTheInFlightBatch()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RegradeDeadlineKeepsSuggestionsAndMarksTheInFlightAndRemainingBatches(bool sheets)
         {
-            var drawings = Sheets(15);
+            var drawings = sheets ? Sheets(15) : Drawings(15);
             int sends = 0;
             using (var http = new HttpClient(new FakeHttp(async (request, token) =>
             {
                 if (++sends > 1)
                     await Task.Delay(Timeout.Infinite, token);
                 var requestBody = JObject.Parse(await request.Content.ReadAsStringAsync());
-                var results = requestBody["contents"][0]["parts"].Skip(1).Select(part => new
+                var results = requestBody["contents"][0]["parts"].Skip(1).Where(part => part["text"] != null).Select(part => new
                 {
-                    id = (string)JObject.Parse((string)part["text"])["id"], score = 2, feedback = "Đúng",
+                    id = (string)JObject.Parse((string)part["text"])[sheets ? "id" : "fileName"], score = 2, feedback = "Đúng",
                     items = new[] { new { criterion = "Tổng", score = 2 } }
                 });
-                string result = JsonConvert.SerializeObject(new { results });
+                string result = sheets ? JsonConvert.SerializeObject(new { results }) :
+                    JsonConvert.SerializeObject(new { results = results.Select(item => new { fileName = item.id, item.score, item.feedback }) });
                 return Response(HttpStatusCode.OK, JsonConvert.SerializeObject(new
                 {
                     candidates = new[] { new { content = new { parts = new[] { new { text = result } } } } }
@@ -467,10 +469,10 @@ namespace itexam_v2.Tests
             })))
             {
                 var preview = await Service(new GeminiHttpClient(http, "test-key", null, null))
-                    .GradeDrawingsAsync(drawings, sheets: true, sheetsBudget: TimeSpan.FromSeconds(1));
+                    .GradeDrawingsAsync(drawings, sheets: sheets, sheetsBudget: TimeSpan.FromSeconds(1), regrade: true);
                 Assert.That(sends, Is.EqualTo(2));
-                Assert.That(preview.Rows.Take(5).All(r => r.Score == 2), Is.True);
-                Assert.That(preview.Rows.Skip(5).All(r => r.Score == null && r.Message.Contains("hết thời gian")), Is.True);
+                Assert.That(preview.Rows.Take(5).All(r => r.Score == 2 && !r.DeadlineDeferred), Is.True);
+                Assert.That(preview.Rows.Skip(5).All(r => r.Score == null && r.DeadlineDeferred && r.Message.Contains("hết thời gian")), Is.True);
             }
         }
 
