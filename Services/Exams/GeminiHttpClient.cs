@@ -18,7 +18,7 @@ namespace itexam_v2.Services.Exams
     {
         bool Configured { get; }
         string Model { get; }
-        Task<GeminiBatchResult> GradeAsync(IReadOnlyList<GeminiDrawing> drawings);
+        Task<GeminiBatchResult> GradeAsync(IReadOnlyList<GeminiDrawing> drawings, CancellationToken token = default);
     }
 
     internal enum GeminiBatchStatus { Failed, Success, RateLimited, Unavailable, PayloadTooLarge }
@@ -77,8 +77,9 @@ namespace itexam_v2.Services.Exams
         public bool Configured => _endpoint != null && !string.IsNullOrWhiteSpace(_apiKey) && !Model.Contains(_apiKey);
         public string Model { get; }
 
-        public async Task<GeminiBatchResult> GradeAsync(IReadOnlyList<GeminiDrawing> drawings)
+        public async Task<GeminiBatchResult> GradeAsync(IReadOnlyList<GeminiDrawing> drawings, CancellationToken token = default)
         {
+            token.ThrowIfCancellationRequested();
             if (!Configured)
                 return new GeminiBatchResult { Status = GeminiBatchStatus.Unavailable };
 
@@ -170,7 +171,7 @@ namespace itexam_v2.Services.Exams
                 return new GeminiBatchResult { Status = GeminiBatchStatus.PayloadTooLarge };
 
             if (_shareQuota)
-                await QuotaGate.WaitAsync().ConfigureAwait(false);
+                await QuotaGate.WaitAsync(token).ConfigureAwait(false);
             try
             {
                 if (_shareQuota)
@@ -179,14 +180,14 @@ namespace itexam_v2.Services.Exams
                     if (_quotaUntilUtc > now)
                         return new GeminiBatchResult { Status = GeminiBatchStatus.RateLimited, RetryAfter = _quotaUntilUtc - now };
                     if (_nextRequestUtc > now)
-                        await Task.Delay(_nextRequestUtc - now).ConfigureAwait(false);
+                        await Task.Delay(_nextRequestUtc - now, token).ConfigureAwait(false);
                     _nextRequestUtc = DateTimeOffset.UtcNow.AddSeconds(2);
                 }
                 using (var request = new HttpRequestMessage(HttpMethod.Post, _endpoint))
                 {
                     request.Headers.Add("x-goog-api-key", _apiKey);
                     request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
-                    using (var response = await _http.SendAsync(request).ConfigureAwait(false))
+                    using (var response = await _http.SendAsync(request, token).ConfigureAwait(false))
                     {
                         int status = (int)response.StatusCode;
                         if (status == 413)
@@ -226,7 +227,7 @@ namespace itexam_v2.Services.Exams
                     }
                 }
             }
-            catch (Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException ||
+            catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !token.IsCancellationRequested) ||
                 ex is JsonException || ex is InvalidOperationException || ex is ArgumentException ||
                 ex is FormatException || ex is OverflowException)
             {

@@ -1242,8 +1242,11 @@ ELSE
         /// </summary>
         public Task<int> FinalizeExpiredAttemptsForExamAsync(int examId, UserSessionModel currentUser)
         {
-            return FinalizeExpiredAttemptsCoreAsync(currentUser, examId, int.MaxValue, CancellationToken.None);
+            return FinalizeExpiredAttemptsForExamAsync(examId, currentUser, CancellationToken.None);
         }
+
+        internal Task<int> FinalizeExpiredAttemptsForExamAsync(int examId, UserSessionModel currentUser, CancellationToken stopping) =>
+            FinalizeExpiredAttemptsCoreAsync(currentUser, examId, int.MaxValue, stopping);
 
         private async Task<int> FinalizeExpiredAttemptsCoreAsync(UserSessionModel currentUser, int? examId, int limit,
             CancellationToken stopping)

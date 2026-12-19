@@ -106,6 +106,38 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task ReplacingAndExpiringSheetsJobsCancelTheirRunningWork()
+        {
+            using (var original = MakeWorkbook("Tính tổng"))
+            using (var changed = MakeWorkbook("Tính trung bình"))
+            {
+                var first = SheetsGradingWorkbook.ReadGradingFile(original);
+                var second = SheetsGradingWorkbook.ReadGradingFile(changed);
+                var owner = new UserSessionModel { UserId = int.MinValue + 1, SchoolId = 1, Role = UserRole.Teacher };
+                Task worker = null;
+                void Enqueue(System.Func<CancellationToken, Task> run) => worker = run(CancellationToken.None);
+                async Task<model_Result<GeminiGradingPreview>> Grade(CancellationToken token)
+                {
+                    await Task.Delay(Timeout.Infinite, token);
+                    return model_Result<GeminiGradingPreview>.Success(new GeminiGradingPreview());
+                }
+                var start = ExamGeminiGradingJobs.Start(4, 5, true, null, owner, "session", first, 2, Enqueue, Grade);
+                Task superseded = worker;
+                Assert.That(superseded.IsCompleted, Is.False);
+                var replacement = ExamGeminiGradingJobs.Start(4, 5, true, null, owner, "session", second, 2, Enqueue, Grade,
+                    System.TimeSpan.FromMilliseconds(300));
+                Task expired = worker;
+                Assert.That(replacement.IsSuccess, Is.True);
+                Assert.That(replacement.Data, Is.Not.EqualTo(start.Data));
+                Assert.That(await Task.WhenAny(superseded, Task.Delay(5000)), Is.SameAs(superseded));
+                Assert.That(await Task.WhenAny(expired, Task.Delay(5000)), Is.SameAs(expired));
+                await Task.WhenAll(superseded, expired);
+                Assert.That(ExamGeminiGradingJobs.Find(start.Data, owner, "session"), Is.Null);
+                Assert.That(ExamGeminiGradingJobs.Find(replacement.Data, owner, "session"), Is.Null);
+            }
+        }
+
+        [Test]
         public void UsesUploadedRubricAndDataWhenTabNamesDiffer()
         {
             using (var grading = MakeWorkbook("Tính tổng", rubricTab: "Thang điểm", points: "1,25"))

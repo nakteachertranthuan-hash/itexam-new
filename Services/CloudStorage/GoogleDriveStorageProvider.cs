@@ -325,15 +325,17 @@ namespace itexam_v2.Services.CloudStorage
         }
 
         internal async Task<Stream> ExportLockedPracticeAsync(string cloudFileId, string studentPermissionId, string mimeType,
-            DateTime? cutoffLocal = null, string expectedRevision = null)
+            DateTime? cutoffLocal = null, string expectedRevision = null, CancellationToken token = default)
         {
             var drive = _getPracticeDrive();
+            token.ThrowIfCancellationRequested();
             await VerifyLockedPracticeAsync(drive, cloudFileId, studentPermissionId, cutoffLocal, expectedRevision);
-            var exported = await ExportFileAsync(drive, cloudFileId, mimeType, CancellationToken.None);
+            var exported = await ExportFileAsync(drive, cloudFileId, mimeType, token);
             if (expectedRevision == null)
                 return exported;
             try
             {
+                token.ThrowIfCancellationRequested();
                 await VerifyLockedPracticeAsync(drive, cloudFileId, studentPermissionId, cutoffLocal, expectedRevision);
                 return exported;
             }

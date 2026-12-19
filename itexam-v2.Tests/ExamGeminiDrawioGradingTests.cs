@@ -27,7 +27,7 @@ namespace itexam_v2.Tests
             var teacher = new UserSessionModel { Role = UserRole.Teacher, UserId = 1, SchoolId = 10, SubjectId = 2 };
             var expired = new ExamAttempt { Id = 7, ExamId = 4, Status = ExamAttemptStatus.Doing, ExpiresAt = DateTime.Now.AddMinutes(-5) };
             var allowFinalization = new TaskCompletionSource<bool>();
-            var service = new ExamGeminiDrawioGradingService(null, null, null, async (examId, owner) =>
+            var service = new ExamGeminiDrawioGradingService(null, null, null, async (examId, owner, _) =>
             {
                 Assert.That(examId, Is.EqualTo(expired.ExamId));
                 Assert.That(owner, Is.SameAs(teacher));
@@ -356,6 +356,32 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task CancellingSheetsGradingAbortsTheHttpRequestWithoutRetrying()
+        {
+            var drawings = Sheets(6);
+            var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int sends = 0;
+            using (var stop = new CancellationTokenSource())
+            using (var http = new HttpClient(new FakeHttp(async (_, token) =>
+            {
+                Interlocked.Increment(ref sends);
+                started.TrySetResult(true);
+                await Task.Delay(Timeout.Infinite, token);
+                throw new InvalidOperationException();
+            })))
+            {
+                var service = Service(new GeminiHttpClient(http, "test-key", null, null));
+                var grading = service.GradeDrawingsAsync(drawings, sheets: true, token: stop.Token);
+                Assert.That(await Task.WhenAny(started.Task, Task.Delay(5000)), Is.SameAs(started.Task));
+                stop.Cancel();
+                Assert.That(await Task.WhenAny(grading, Task.Delay(5000)), Is.SameAs(grading));
+                Assert.CatchAsync<OperationCanceledException>(async () => await grading);
+                Assert.That(sends, Is.EqualTo(1));
+                Assert.That(drawings.All(d => !d.Row.Score.HasValue), Is.True);
+            }
+        }
+
+        [Test]
         public async Task SheetsRoundsInRangeSuggestionsButDoesNotRoundOutOfRangeScoresIntoRange()
         {
             var drawings = Sheets(4);
@@ -484,8 +510,8 @@ namespace itexam_v2.Tests
             Criteria = "Tính tổng (2 điểm)", Evidence = "[]"
         }).ToList();
 
-        private static ExamGeminiDrawioGradingService Service(FakeClient client, List<TimeSpan> waits = null) =>
-            new ExamGeminiDrawioGradingService(null, null, client, (exam, teacher) => Task.FromResult(0), duration =>
+        private static ExamGeminiDrawioGradingService Service(IGeminiGradingClient client, List<TimeSpan> waits = null) =>
+            new ExamGeminiDrawioGradingService(null, null, client, (exam, teacher, _) => Task.FromResult(0), (duration, _) =>
             {
                 waits?.Add(duration);
                 return Task.CompletedTask;
@@ -518,7 +544,7 @@ namespace itexam_v2.Tests
             internal List<string[]> Calls { get; } = new List<string[]>();
             public bool Configured => true;
             public string Model => "test";
-            public Task<GeminiBatchResult> GradeAsync(IReadOnlyList<GeminiDrawing> drawings)
+            public Task<GeminiBatchResult> GradeAsync(IReadOnlyList<GeminiDrawing> drawings, CancellationToken token = default)
             {
                 Calls.Add(drawings.Select(d => d.Row.FileName).ToArray());
                 return Task.FromResult(_respond(drawings));
@@ -527,10 +553,11 @@ namespace itexam_v2.Tests
 
         private sealed class FakeHttp : HttpMessageHandler
         {
-            private readonly Func<HttpRequestMessage, Task<HttpResponseMessage>> _respond;
-            internal FakeHttp(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) { _respond = respond; }
+            private readonly Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> _respond;
+            internal FakeHttp(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : this((request, _) => respond(request)) { }
+            internal FakeHttp(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond) { _respond = respond; }
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-                _respond(request);
+                _respond(request, cancellationToken);
         }
     }
 }

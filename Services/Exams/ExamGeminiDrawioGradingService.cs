@@ -8,6 +8,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -31,12 +32,13 @@ namespace itexam_v2.Services.Exams
         private readonly ItExamDbContext _db;
         private readonly IExamPracticeService _practiceService;
         private readonly IGeminiGradingClient _gemini;
-        private readonly Func<int, UserSessionModel, Task<int>> _finalizeExpired;
-        private readonly Func<TimeSpan, Task> _delay;
+        private readonly Func<int, UserSessionModel, CancellationToken, Task<int>> _finalizeExpired;
+        private readonly Func<TimeSpan, CancellationToken, Task> _delay;
         private readonly GoogleDriveStorageProvider _drive;
 
         internal ExamGeminiDrawioGradingService(ItExamDbContext db, IExamPracticeService practiceService,
-            IGeminiGradingClient gemini, Func<int, UserSessionModel, Task<int>> finalizeExpired, Func<TimeSpan, Task> delay = null,
+            IGeminiGradingClient gemini, Func<int, UserSessionModel, CancellationToken, Task<int>> finalizeExpired,
+            Func<TimeSpan, CancellationToken, Task> delay = null,
             GoogleDriveStorageProvider drive = null)
         {
             _db = db;
@@ -48,7 +50,8 @@ namespace itexam_v2.Services.Exams
         }
 
         internal async Task<model_Result<GeminiGradingPreview>> GradeAsync(int examId, int classId, bool onlyUngraded,
-            string customCriteria, UserSessionModel teacher, SheetsGradingWorkbook gradingFile = null, int? questionId = null)
+            string customCriteria, UserSessionModel teacher, SheetsGradingWorkbook gradingFile = null, int? questionId = null,
+            CancellationToken token = default)
         {
             bool sheets = gradingFile != null;
             if (sheets && !questionId.HasValue)
@@ -59,13 +62,13 @@ namespace itexam_v2.Services.Exams
             if (customCriteria?.Length > MaxCriteriaLength)
                 return model_Result<GeminiGradingPreview>.Fail("Tiêu chí bổ sung không được vượt quá 4.000 ký tự.");
 
-            var selection = await GetSelectionAsync(examId, classId, teacher, sheets);
+            var selection = await GetSelectionAsync(examId, classId, teacher, sheets, token);
             if (selection == null)
                 return model_Result<GeminiGradingPreview>.Fail("Bạn không được phân công phụ trách lớp và môn của đề kiểm tra này.");
 
             var attempts = await LoadAfterExpirySweepAsync(examId, teacher, () =>
                 LatestAttempts(examId, classId, selection.SchoolId).AsNoTracking()
-                    .Include(a => a.Student).Include(a => a.Answers.Select(x => x.Question)).ToListAsync());
+                    .Include(a => a.Student).Include(a => a.Answers.Select(x => x.Question)).ToListAsync(token), token);
             var ids = attempts.Select(a => a.Id).ToList();
             var app = sheets ? WorkspaceAppType.GoogleSheets : WorkspaceAppType.DrawIO;
             var artifacts = await _db.ExamPracticeArtifacts.AsNoTracking()
@@ -73,13 +76,14 @@ namespace itexam_v2.Services.Exams
                     (!questionId.HasValue || a.QuestionId == questionId))
                 .Select(a => new { a.Id, a.AttemptId, a.QuestionId, a.StudentId, a.DrawingFileId, a.CaptureError,
                     a.CloudFileId, a.PermissionId, a.DriveLockedAt, a.DriveVerificationCutoff, a.DriveVerifiedAtUtc, a.DriveVerifiedRevisionId })
-                .ToListAsync();
+                .ToListAsync(token);
             var images = artifacts.ToDictionary(a => (a.AttemptId, a.QuestionId));
             var drawings = new List<GeminiDrawing>();
             foreach (var attempt in attempts.OrderBy(a => a.Student.FullName).ThenBy(a => a.Id))
             {
                 foreach (var answer in attempt.Answers.OrderBy(a => a.Id).Where(a => IsEligibleAnswer(a, onlyUngraded, app, questionId)))
                 {
+                    token.ThrowIfCancellationRequested();
                     var row = new GeminiGradingRow
                     {
                         AttemptId = attempt.Id,
@@ -110,7 +114,7 @@ namespace itexam_v2.Services.Exams
                         try
                         {
                             using (var stream = await _drive.ExportLockedPracticeAsync(image.CloudFileId, image.PermissionId,
-                                SheetsGradingWorkbook.MimeType, image.DriveVerificationCutoff.Value, image.DriveVerifiedRevisionId))
+                                SheetsGradingWorkbook.MimeType, image.DriveVerificationCutoff.Value, image.DriveVerifiedRevisionId, token))
                             {
                                 PrepareSheetsEvidence(drawing, stream, gradingFile);
                             }
@@ -127,7 +131,7 @@ namespace itexam_v2.Services.Exams
                     {
                         var bytes = string.IsNullOrWhiteSpace(image.DrawingFileId)
                             ? await _db.ExamPracticeArtifacts.AsNoTracking().Where(a => a.Id == image.Id)
-                                .Select(a => a.Content).FirstOrDefaultAsync()
+                                .Select(a => a.Content).FirstOrDefaultAsync(token)
                             : await _practiceService.DownloadDrawingAsync(image.DrawingFileId);
                         if (ExamPracticeRules.IsPng(bytes))
                             drawing.Image = ResizePng(bytes);
@@ -138,7 +142,7 @@ namespace itexam_v2.Services.Exams
                     }
                 }
             }
-            return model_Result<GeminiGradingPreview>.Success(await GradeDrawingsAsync(drawings, sheets));
+            return model_Result<GeminiGradingPreview>.Success(await GradeDrawingsAsync(drawings, sheets, token));
         }
 
         internal static void PrepareSheetsEvidence(GeminiDrawing drawing, Stream submission, SheetsGradingWorkbook gradingFile)
@@ -148,14 +152,17 @@ namespace itexam_v2.Services.Exams
         }
 
         internal async Task<List<ExamAttempt>> LoadAfterExpirySweepAsync(int examId, UserSessionModel teacher,
-            Func<Task<List<ExamAttempt>>> loadFinalizedAttempts)
+            Func<Task<List<ExamAttempt>>> loadFinalizedAttempts, CancellationToken token = default)
         {
-            await _finalizeExpired(examId, teacher);
+            await _finalizeExpired(examId, teacher, token);
+            token.ThrowIfCancellationRequested();
             return await loadFinalizedAttempts();
         }
 
-        internal async Task<GeminiGradingPreview> GradeDrawingsAsync(IReadOnlyList<GeminiDrawing> drawings, bool sheets = false)
+        internal async Task<GeminiGradingPreview> GradeDrawingsAsync(IReadOnlyList<GeminiDrawing> drawings, bool sheets = false,
+            CancellationToken token = default)
         {
+            token.ThrowIfCancellationRequested();
             var preview = new GeminiGradingPreview { Rows = drawings.Select(d => d.Row).ToList() };
             bool Ready(GeminiDrawing d) => sheets ? d.Evidence != null : d.Image != null;
             var remaining = drawings.Where(Ready).ToList();
@@ -167,7 +174,7 @@ namespace itexam_v2.Services.Exams
 
             int batchSize = Math.Min(FallbackBatchSize, Math.Max(1, remaining.Count / 2));
             var result = sheets && remaining.Count > FallbackBatchSize
-                ? new GeminiBatchResult() : await CallWithBackoffAsync(remaining);
+                ? new GeminiBatchResult() : await CallWithBackoffAsync(remaining, token);
             remaining = MatchSuggestions(remaining, result);
             if (Stop(result, preview))
             {
@@ -182,8 +189,8 @@ namespace itexam_v2.Services.Exams
             {
                 var batch = fallback.First.Value;
                 fallback.RemoveFirst();
-                await _delay(BatchDelay);
-                result = await CallWithBackoffAsync(batch);
+                await _delay(BatchDelay, token);
+                result = await CallWithBackoffAsync(batch, token);
                 var missing = MatchSuggestions(batch, result);
                 if (Stop(result, preview))
                 {
@@ -202,16 +209,20 @@ namespace itexam_v2.Services.Exams
             return preview;
         }
 
-        private async Task<GeminiBatchResult> CallWithBackoffAsync(IReadOnlyList<GeminiDrawing> drawings)
+        private async Task<GeminiBatchResult> CallWithBackoffAsync(IReadOnlyList<GeminiDrawing> drawings, CancellationToken token)
         {
-            var result = await _gemini.GradeAsync(drawings);
+            token.ThrowIfCancellationRequested();
+            var result = await _gemini.GradeAsync(drawings, token);
+            token.ThrowIfCancellationRequested();
             for (int retry = 0; result.Status == GeminiBatchStatus.RateLimited && retry < 2; retry++)
             {
                 var backoff = TimeSpan.FromSeconds(4 * (retry + 1));
                 if (result.RetryAfter > MaxQuotaWait)
                     break;
-                await _delay(result.RetryAfter > backoff ? result.RetryAfter.Value : backoff);
-                result = await _gemini.GradeAsync(drawings);
+                await _delay(result.RetryAfter > backoff ? result.RetryAfter.Value : backoff, token);
+                token.ThrowIfCancellationRequested();
+                result = await _gemini.GradeAsync(drawings, token);
+                token.ThrowIfCancellationRequested();
             }
             return result;
         }
@@ -355,13 +366,14 @@ namespace itexam_v2.Services.Exams
             }, teacherId, now);
         }
 
-        internal Task<ExamDrawingZipService.Selection> GetSelectionAsync(int examId, int classId, UserSessionModel teacher, bool sheets = false)
+        internal Task<ExamDrawingZipService.Selection> GetSelectionAsync(int examId, int classId, UserSessionModel teacher,
+            bool sheets = false, CancellationToken token = default)
         {
             var exams = _db.Exams.AsNoTracking();
             var assignments = _db.TeacherClassAssignments.AsNoTracking();
             return (sheets ? WritableSelections(exams, assignments, teacher, examId, classId,
                 new AccessScopeService(_db).GetEffectiveTeacherSubjectId(teacher))
-                : ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, examId, classId)).FirstOrDefaultAsync();
+                : ExamDrawingZipService.AuthorizedSelections(exams, assignments, teacher, examId, classId)).FirstOrDefaultAsync(token);
         }
 
         internal static IQueryable<ExamDrawingZipService.Selection> WritableSelections(IQueryable<Exam> exams,
