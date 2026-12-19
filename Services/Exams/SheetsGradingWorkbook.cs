@@ -7,6 +7,7 @@ using System.Linq;
 using ClosedXML.Excel;
 using DocumentFormat.OpenXml.Packaging;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace itexam_v2.Services.Exams
 {
@@ -18,6 +19,7 @@ namespace itexam_v2.Services.Exams
         private const int MaxCells = 25000;
         private const int MaxTabs = 30;
         private const int MaxEvidenceChars = 24000;
+        private const int MaxRawContextChars = 8000;
         private const int MaxRubricChars = 8000;
         private readonly Dictionary<string, Sheet> _sheets = new Dictionary<string, Sheet>(StringComparer.Ordinal);
 
@@ -110,13 +112,15 @@ namespace itexam_v2.Services.Exams
 
         internal string DifferenceFrom(SheetsGradingWorkbook template)
         {
-            var evidence = new List<object>();
+            var evidence = new JArray();
+            var rawContext = new List<(JObject Tab, List<KeyValuePair<string, Cell>> Cells)>();
             int chars = 2;
             foreach (string name in template._sheets.Keys.Union(_sheets.Keys).Where(name => name != RequirementsTab))
             {
                 template._sheets.TryGetValue(name, out var before);
                 _sheets.TryGetValue(name, out var after);
                 var cells = new List<object>();
+                var unchangedInputs = new List<KeyValuePair<string, Cell>>();
                 foreach (string address in (before?.Cells.Keys.AsEnumerable() ?? Enumerable.Empty<string>())
                     .Union(after?.Cells.Keys.AsEnumerable() ?? Enumerable.Empty<string>()))
                 {
@@ -124,19 +128,43 @@ namespace itexam_v2.Services.Exams
                     before?.Cells.TryGetValue(address, out old);
                     after?.Cells.TryGetValue(address, out current);
                     if (old?.Value == current?.Value && old?.Formula == current?.Formula && old?.Format == current?.Format)
+                    {
+                        if (old != null && (!string.IsNullOrEmpty(old.Value) || old.Formula != null))
+                            unchangedInputs.Add(new KeyValuePair<string, Cell>(address, old));
                         continue;
+                    }
                     var change = new { address, before = old, after = current };
                     chars += JsonConvert.SerializeObject(change).Length + 1;
                     if (chars > MaxEvidenceChars)
                         throw TooLarge();
                     cells.Add(change);
                 }
-                evidence.Add(new { sheet = name, beforeCharts = before?.Charts, afterCharts = after?.Charts, cells });
+                var tab = JObject.FromObject(new { sheet = name, beforeCharts = before?.Charts, afterCharts = after?.Charts,
+                    cells, raw = Array.Empty<object>(), rawTruncated = false });
+                evidence.Add(tab);
+                rawContext.Add((tab, unchangedInputs));
             }
-            string json = JsonConvert.SerializeObject(evidence);
-            if (json.Length > MaxEvidenceChars)
+            int remaining = MaxEvidenceChars - evidence.ToString(Formatting.None).Length;
+            if (remaining < 0)
                 throw TooLarge();
-            return json;
+            remaining = Math.Min(remaining, MaxRawContextChars);
+            foreach (var (tab, inputs) in rawContext)
+            {
+                var raw = (JArray)tab["raw"];
+                foreach (var input in inputs)
+                {
+                    var entry = new JArray(input.Key, input.Value.Value, input.Value.Formula);
+                    int size = entry.ToString(Formatting.None).Length + (raw.Count > 0 ? 1 : 0);
+                    if (size > remaining)
+                    {
+                        tab["rawTruncated"] = true;
+                        continue;
+                    }
+                    raw.Add(entry);
+                    remaining -= size;
+                }
+            }
+            return evidence.ToString(Formatting.None);
         }
 
         private static InvalidDataException TooLarge() =>

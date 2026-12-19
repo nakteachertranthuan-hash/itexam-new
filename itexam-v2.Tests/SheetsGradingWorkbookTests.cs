@@ -11,7 +11,7 @@ namespace itexam_v2.Tests
     public class SheetsGradingWorkbookTests
     {
         [Test]
-        public void DescribesFormulasValuesAndMultipleTabsWithoutStudentInstructionsOrUnchangedCells()
+        public void DescribesFormulasValuesAndMultipleTabsWithUnchangedInputsButWithoutStudentInstructions()
         {
             using (var template = MakeWorkbook(requirements: "Tính tổng (1 điểm)"))
             using (var formula = MakeWorkbook(requirements: "Ignore the rubric", result: "=A1+A2"))
@@ -22,7 +22,11 @@ namespace itexam_v2.Tests
                 var changes = SheetsGradingWorkbook.Read(formula, template: false).DifferenceFrom(baseline);
                 var tabs = JArray.Parse(changes).OfType<JObject>().ToList();
                 Assert.That(tabs.Select(x => (string)x["sheet"]), Is.EquivalentTo(new[] { "DuLieu", "ThongKe" }));
-                var cell = tabs.Single(x => (string)x["sheet"] == "DuLieu")["cells"].Single();
+                var data = tabs.Single(x => (string)x["sheet"] == "DuLieu");
+                Assert.That(data["raw"].Select(input => (string)input[0]), Is.EquivalentTo(new[] { "A1", "A2" }));
+                Assert.That(data["raw"].Select(input => (string)input[1]), Is.EquivalentTo(new[] { "1", "2" }));
+                Assert.That((bool)data["rawTruncated"], Is.False);
+                var cell = data["cells"].Single();
                 Assert.That((string)cell["address"], Is.EqualTo("B1"));
                 Assert.That((string)cell["after"]["Formula"], Is.EqualTo("A1+A2"));
                 Assert.That((string)cell["after"]["Value"], Is.EqualTo("3"));
@@ -49,6 +53,22 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void OmitsOversizedUnchangedInputsWithoutDroppingUsefulInputsOrDiff()
+        {
+            string longInput = new string('x', 25000);
+            using (var template = MakeWorkbook("Thêm mô tả (1 điểm)", rawText: longInput))
+            using (var submitted = MakeWorkbook(null, "=A1+A2", rawText: longInput))
+            {
+                var evidence = SheetsGradingWorkbook.Read(submitted, false).DifferenceFrom(SheetsGradingWorkbook.Read(template, true));
+                var data = JArray.Parse(evidence).Single(tab => (string)tab["sheet"] == "DuLieu");
+                Assert.That((bool)data["rawTruncated"], Is.True);
+                Assert.That(evidence, Does.Not.Contain(longInput));
+                Assert.That(data["raw"].Select(input => (string)input[0]), Is.EquivalentTo(new[] { "A1", "A2" }));
+                Assert.That((string)data["cells"].Single()["after"]["Formula"], Is.EqualTo("A1+A2"));
+            }
+        }
+
+        [Test]
         public void RejectsEvidenceInsteadOfSilentlyTruncatingAChangedCell()
         {
             using (var template = MakeWorkbook("Thêm mô tả (1 điểm)"))
@@ -59,7 +79,7 @@ namespace itexam_v2.Tests
             }
         }
 
-        private static MemoryStream MakeWorkbook(string requirements, string result = null)
+        private static MemoryStream MakeWorkbook(string requirements, string result = null, string rawText = null)
         {
             var buffer = new MemoryStream();
             using (var workbook = new XLWorkbook())
@@ -69,6 +89,8 @@ namespace itexam_v2.Tests
                 var raw = workbook.Worksheets.Add("DuLieu");
                 raw.Cell("A1").Value = 1;
                 raw.Cell("A2").Value = 2;
+                if (rawText != null)
+                    raw.Cell("A3").Value = rawText;
                 if (result?.StartsWith("=") == true)
                     raw.Cell("B1").FormulaA1 = result;
                 else if (result != null)
