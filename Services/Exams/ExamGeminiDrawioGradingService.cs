@@ -173,7 +173,8 @@ namespace itexam_v2.Services.Exams
                     }
                 }
             }
-            return model_Result<GeminiGradingPreview>.Success(await GradeDrawingsAsync(drawings, sheets, token, regrade: !onlyUngraded));
+            return model_Result<GeminiGradingPreview>.Success(await GradeDrawingsAsync(drawings, sheets, token,
+                regrade: !onlyUngraded, continuing: targets != null));
         }
 
         internal static void PrepareSheetsEvidence(GeminiDrawing drawing, Stream submission, SheetsGradingWorkbook gradingFile)
@@ -193,7 +194,7 @@ namespace itexam_v2.Services.Exams
         }
 
         internal async Task<GeminiGradingPreview> GradeDrawingsAsync(IReadOnlyList<GeminiDrawing> drawings, bool sheets = false,
-            CancellationToken token = default, TimeSpan? sheetsBudget = null, bool regrade = false)
+            CancellationToken token = default, TimeSpan? sheetsBudget = null, bool regrade = false, bool continuing = false)
         {
             token.ThrowIfCancellationRequested();
             var preview = new GeminiGradingPreview { Rows = drawings.Select(d => d.Row).ToList() };
@@ -209,7 +210,8 @@ namespace itexam_v2.Services.Exams
             {
                 var requestTimeout = openRouter?.RequestTimeout ?? GeminiHttpClient.RequestTimeout;
                 var budget = sheetsBudget ?? TimeSpan.FromTicks(3 * requestTimeout.Ticks) + TimeSpan.FromSeconds(15);
-                await GradeBoundedBatchesAsync(remaining, preview, sheets, budget, token, regrade);
+                await GradeBoundedBatchesAsync(remaining, preview, sheets, budget, token, regrade,
+                    continuing ? 1 : FallbackBatchSize);
                 return preview;
             }
 
@@ -250,11 +252,11 @@ namespace itexam_v2.Services.Exams
         }
 
         private async Task GradeBoundedBatchesAsync(List<GeminiDrawing> drawings, GeminiGradingPreview preview,
-            bool sheets, TimeSpan budget, CancellationToken token, bool regrade)
+            bool sheets, TimeSpan budget, CancellationToken token, bool regrade, int batchSize)
         {
             var batches = new LinkedList<List<GeminiDrawing>>();
-            for (int offset = 0; offset < drawings.Count; offset += FallbackBatchSize)
-                batches.AddLast(drawings.Skip(offset).Take(FallbackBatchSize).ToList());
+            for (int offset = 0; offset < drawings.Count; offset += batchSize)
+                batches.AddLast(drawings.Skip(offset).Take(batchSize).ToList());
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
                 deadline.CancelAfter(budget);

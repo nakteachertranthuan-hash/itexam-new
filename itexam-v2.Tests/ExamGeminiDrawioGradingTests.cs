@@ -937,6 +937,17 @@ namespace itexam_v2.Tests
             }
         }
 
+        [Test]
+        public async Task ContinuedRegradeStartsWithSingletonsInsteadOfRebuildingTimedOutBatches()
+        {
+            var drawings = Sheets(5);
+            var client = new FakeClient(batch => batch.Count == 1 ? Success(batch)
+                : new GeminiBatchResult { Status = GeminiBatchStatus.RequestTimedOut });
+            var preview = await Service(client).GradeDrawingsAsync(drawings, sheets: true, regrade: true, continuing: true);
+            Assert.That(client.Calls.Select(call => call.Length), Is.EqualTo(new[] { 1, 1, 1, 1, 1 }));
+            Assert.That(preview.Rows.All(row => row.Score == 2 && !row.RegradeDeferred), Is.True);
+        }
+
         private static MemoryStream ClassWorkbook(int? student)
         {
             var stream = new MemoryStream();
