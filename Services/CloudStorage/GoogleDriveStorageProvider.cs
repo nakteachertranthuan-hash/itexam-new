@@ -325,7 +325,9 @@ namespace itexam_v2.Services.CloudStorage
             var get = drive.Files.Get(fileId);
             get.Fields = "name,mimeType,ownedByMe,driveId,trashed";
             var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
-            if (file.Trashed == true || file.OwnedByMe != true || !string.IsNullOrEmpty(file.DriveId) ||
+            if (file.Trashed == true)
+                throw new FileNotFoundException("Tệp bài làm đã bị đưa vào thùng rác.");
+            if (file.OwnedByMe != true || !string.IsNullOrEmpty(file.DriveId) ||
                 (drawing && file.MimeType != "image/png"))
                 throw new InvalidOperationException("Không thể xác minh tệp bài làm.");
 

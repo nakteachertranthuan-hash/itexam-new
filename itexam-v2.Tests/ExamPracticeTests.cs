@@ -166,6 +166,29 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public async Task SubmissionZipUsesSavedPdfWhenVerifiedDriveOriginalWasDeleted()
+        {
+            var submission = new ExamSubmissionZipService.Submission
+            {
+                ArtifactId = 42, FileId = "deleted", HasContent = true, ContentType = "application/pdf", VerifiedAndLocked = true
+            };
+            var notFound = new Google.GoogleApiException("drive", "File not found") { HttpStatusCode = System.Net.HttpStatusCode.NotFound };
+            var (name, content) = await ExamSubmissionZipService.ReadSubmissionAsync(submission,
+                _ => Task.FromException<(string, Stream)>(new IOException("Download failed", notFound)), id =>
+                {
+                    Assert.That(id, Is.EqualTo(42));
+                    return Task.FromResult(Encoding.ASCII.GetBytes("%PDF-1.4"));
+                });
+            Assert.That(name, Is.EqualTo("Bai-lam.pdf"));
+            using (var reader = new StreamReader(content))
+                Assert.That(reader.ReadToEnd(), Is.EqualTo("%PDF-1.4"));
+
+            Assert.ThrowsAsync<InvalidOperationException>(() => ExamSubmissionZipService.ReadSubmissionAsync(submission,
+                _ => Task.FromException<(string, Stream)>(new InvalidOperationException("Revision changed")),
+                _ => throw new AssertionException("Must not mask failed revision verification")));
+        }
+
+        [Test]
         public async Task SubmissionZipKeepsDifferentFormatsAndBytesAndListsUnreadableFiles()
         {
             var submissions = new[] { "Bảng / tính.xlsx", "BẢNG _ TÍNH.XLSX", "Tài liệu.docx",

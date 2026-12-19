@@ -5,8 +5,10 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net;
 using System.Text;
 using System.Threading.Tasks;
+using Google;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
@@ -89,26 +91,47 @@ namespace itexam_v2.Services.Exams
                    };
         }
 
-        private async Task<(string FileName, Stream Content)> ReadSubmissionAsync(Submission submission)
+        private Task<(string FileName, Stream Content)> ReadSubmissionAsync(Submission submission) =>
+            ReadSubmissionAsync(submission, item => _storage.DownloadExamSubmissionAsync(item.FileId, item.IsDrawing,
+                item.PermissionId, item.CutoffLocal, item.RevisionId, OpenTemporaryFile),
+                id => _db.ExamPracticeArtifacts.AsNoTracking().Where(a => a.Id == id)
+                    .Select(a => a.Content).FirstOrDefaultAsync());
+
+        internal static async Task<(string FileName, Stream Content)> ReadSubmissionAsync(Submission submission,
+            Func<Submission, Task<(string FileName, Stream Content)>> readDrive, Func<int, Task<byte[]>> readSaved)
         {
             if (!string.IsNullOrWhiteSpace(submission.FileId))
             {
                 if (!submission.IsDrawing && !submission.VerifiedAndLocked)
                     return (null, null);
-                return await _storage.DownloadExamSubmissionAsync(submission.FileId, submission.IsDrawing,
-                    submission.PermissionId, submission.CutoffLocal, submission.RevisionId, OpenTemporaryFile);
+                try
+                {
+                    return await readDrive(submission);
+                }
+                catch (Exception ex) when (!submission.IsDrawing && submission.HasContent &&
+                    submission.ContentType == "application/pdf" && IsMissingDriveFile(ex))
+                {
+                }
             }
             if (!submission.HasContent || (!submission.IsDrawing && !submission.VerifiedAndLocked))
                 return (null, null);
 
-            var content = await _db.ExamPracticeArtifacts.AsNoTracking().Where(a => a.Id == submission.ArtifactId)
-                .Select(a => a.Content).FirstOrDefaultAsync();
+            var content = await readSaved(submission.ArtifactId);
             if (content == null || (submission.IsDrawing && !ExamPracticeRules.IsPng(content)))
                 return (null, null);
 
             var extension = submission.IsDrawing ? ".png"
                 : (submission.ContentType == "application/pdf" ? ".pdf" : ".bin");
             return ("Bai-lam" + extension, new MemoryStream(content, writable: false));
+        }
+
+        private static bool IsMissingDriveFile(Exception error)
+        {
+            for (var current = error; current != null; current = current.InnerException)
+                if (current is FileNotFoundException || (current is GoogleApiException drive &&
+                    (drive.HttpStatusCode == HttpStatusCode.NotFound || drive.HttpStatusCode == HttpStatusCode.Gone)))
+                    return true;
+            return false;
         }
 
         internal static async Task WriteArchiveAsync(Stream destination, IReadOnlyList<Submission> submissions,
