@@ -557,6 +557,16 @@
         </div>
     </div>
 </main>
+<div id="exam-submission-zip-notice" class="alert alert-info position-fixed bottom-0 end-0 m-3 shadow d-none"
+     style="z-index: 1090; width: 22rem; max-width: calc(100% - 2rem);">
+    <div class="d-flex align-items-start justify-content-between gap-3">
+        <div class="text-break" role="status" aria-atomic="true">
+            <div class="fw-bold mb-1">Tải ZIP bài làm của lớp</div>
+            <div id="exam-submission-zip-message"></div>
+        </div>
+        <button type="button" id="dismiss-exam-submission-zip-notice" class="btn-close d-none" aria-label="Đóng thông báo"></button>
+    </div>
+</div>
 @section scripts {
     <script src="@Url.Content("~/Scripts/activation-codes.js")"></script>
     <script src="@Url.Content("~/Scripts/teacher-class-rail.js")?v=20261216-1"></script>
@@ -786,7 +796,17 @@
             return name.replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '') || 'Bai-lam.zip';
         }
 
-        function watchExamSubmissionZipProgress(progressToken, $button) {
+        function showExamSubmissionZipNotice(message, state = 'info') {
+            $('#exam-submission-zip-notice').removeClass('d-none alert-info alert-success alert-danger').addClass('alert-' + state);
+            $('#exam-submission-zip-message').text(message);
+            $('#dismiss-exam-submission-zip-notice').toggleClass('d-none', state === 'info');
+        }
+
+        $('#dismiss-exam-submission-zip-notice').on('click', function () {
+            if (!downloadingExamSubmissions) $('#exam-submission-zip-notice').addClass('d-none');
+        });
+
+        function watchExamSubmissionZipProgress(progressToken, updateProgress) {
             let stopped = false;
             let timer = setTimeout(poll, 700);
 
@@ -797,9 +817,9 @@
                     if (response.ok && !response.redirected && response.status !== 204) {
                         const progress = await response.json();
                         if (!stopped && progress.Stage === 'fetching') {
-                            $button.text('Đang lấy tệp ' + progress.Completed + '/' + progress.Total + '…');
+                            updateProgress('Đang lấy tệp ' + progress.Completed + '/' + progress.Total + '…');
                         } else if (!stopped && progress.Stage === 'compressing') {
-                            $button.text('Đang nén…');
+                            updateProgress('Đang nén…');
                         }
                     }
                 } catch {
@@ -815,9 +835,8 @@
             };
         }
 
-        async function readExamSubmissionZip(response, $button) {
-            const label = 'Đang tải về…';
-            $button.text(label);
+        async function readExamSubmissionZip(response, updateProgress) {
+            updateProgress('Đang tải về…');
             const length = Number(response.headers.get('Content-Length'));
             const encoding = response.headers.get('Content-Encoding');
             if (!Number.isFinite(length) || length <= 0 || !response.body || !response.body.getReader ||
@@ -849,7 +868,7 @@
                     const percent = Math.min(100, Math.floor(received / length * 100));
                     if (percent !== lastPercent) {
                         lastPercent = percent;
-                        $button.text('Đang tải về… ' + percent + '%');
+                        updateProgress('Đang tải về… ' + percent + '%');
                     }
                 }
             } finally {
@@ -865,8 +884,13 @@
 
             const $button = $(this);
             const label = $button.text();
+            const updateProgress = message => {
+                $button.text(message);
+                showExamSubmissionZipNotice(message);
+            };
             downloadingExamSubmissions = true;
-            $button.prop('disabled', true).text('Đang tải ZIP...');
+            $button.prop('disabled', true);
+            updateProgress('Đang tải ZIP...');
             let stopProgress = function () {};
             try {
                 let url = downloadExamSubmissionsUrl + '?examId=' + encodeURIComponent(examId) +
@@ -875,27 +899,27 @@
                     const random = window.crypto.getRandomValues(new Uint8Array(16));
                     const token = Array.from(random, byte => byte.toString(16).padStart(2, '0')).join('');
                     url += '&progressToken=' + token;
-                    stopProgress = watchExamSubmissionZipProgress(token, $button);
+                    stopProgress = watchExamSubmissionZipProgress(token, updateProgress);
                 }
                 const response = await fetch(url, { credentials: 'same-origin' });
                 stopProgress();
                 if (response.redirected || response.status === 401) {
-                    Swal.fire({ icon: 'error', text: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để tải ZIP bài làm.' });
+                    showExamSubmissionZipNotice('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để tải ZIP bài làm.', 'danger');
                     return;
                 }
                 if (!response.ok) {
                     const message = (await response.text()).trim();
-                    Swal.fire({ icon: 'error', text: message || 'Không thể tải ZIP bài làm.' });
+                    showExamSubmissionZipNotice(message || 'Không thể tải ZIP bài làm.', 'danger');
                     return;
                 }
                 const contentType = (response.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
                 if (contentType !== 'application/zip') {
-                    Swal.fire({ icon: 'error', text: 'Máy chủ không trả về tệp ZIP bài làm. Vui lòng thử lại.' });
+                    showExamSubmissionZipNotice('Máy chủ không trả về tệp ZIP bài làm. Vui lòng thử lại.', 'danger');
                     return;
                 }
 
                 const fileName = examSubmissionZipFileName(response.headers.get('Content-Disposition'));
-                const objectUrl = URL.createObjectURL(await readExamSubmissionZip(response, $button));
+                const objectUrl = URL.createObjectURL(await readExamSubmissionZip(response, updateProgress));
                 const link = document.createElement('a');
                 link.href = objectUrl;
                 link.download = fileName;
@@ -903,8 +927,9 @@
                 link.click();
                 link.remove();
                 setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 0);
+                showExamSubmissionZipNotice('Đã chuyển tệp ZIP cho trình duyệt lưu: ' + fileName, 'success');
             } catch {
-                Swal.fire({ icon: 'error', text: 'Không thể tải ZIP bài làm. Vui lòng thử lại.' });
+                showExamSubmissionZipNotice('Không thể tải ZIP bài làm. Vui lòng thử lại.', 'danger');
             } finally {
                 stopProgress();
                 downloadingExamSubmissions = false;
