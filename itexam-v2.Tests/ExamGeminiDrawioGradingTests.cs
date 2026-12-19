@@ -342,6 +342,37 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task SheetsPreserveIsoTimestampTextInChangedAndRawCells()
+        {
+            const string original = "2026-01-02T03:04:05.0000000+07:00";
+            const string updated = "2026-02-03T04:05:06.1000000-04:00";
+            var drawings = Sheets(1);
+            drawings[0].Evidence = JsonConvert.SerializeObject(new[]
+            {
+                new
+                {
+                    sheet = "DuLieu",
+                    raw = new[] { new[] { "A1", original, "Text", null } },
+                    cells = new[] { new { address = "B1", after = new { Value = updated, DataType = "Text" } } }
+                }
+            });
+            using (var http = new HttpClient(new FakeHttp(async request =>
+            {
+                var payload = JObject.Parse(await request.Content.ReadAsStringAsync());
+                var text = (string)payload["contents"][0]["parts"][1]["text"];
+                var evidence = JsonConvert.DeserializeObject<JObject>(text,
+                    new JsonSerializerSettings { DateParseHandling = DateParseHandling.None })["changes"][0];
+                Assert.That((string)evidence["raw"][0][1], Is.EqualTo(original));
+                Assert.That((string)evidence["cells"][0]["after"]["Value"], Is.EqualTo(updated));
+                return Response(HttpStatusCode.OK, "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"{\\\"results\\\":[]}\"}]}}]}");
+            })))
+            {
+                var result = await new GeminiHttpClient(http, "test-key", null, null).GradeAsync(drawings);
+                Assert.That(result.Status, Is.EqualTo(GeminiBatchStatus.Success));
+            }
+        }
+
+        [Test]
         public async Task SheetsPreviewDoesNotGradeAndConfirmUsesTheEditedValuesOnlyForCurrentRows()
         {
             var answer = new ExamAttemptAnswer

@@ -110,7 +110,8 @@ namespace itexam_v2.Services.Exams
                         id = drawing.Row.FileName,
                         maxScore = drawing.Row.MaxScore,
                         criteria = drawing.Criteria,
-                        changes = JArray.Parse(drawing.Evidence)
+                        changes = JsonConvert.DeserializeObject<JArray>(drawing.Evidence,
+                            new JsonSerializerSettings { DateParseHandling = DateParseHandling.None })
                     }) });
                     continue;
                 }
