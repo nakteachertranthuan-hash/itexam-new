@@ -34,6 +34,8 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<TeacherPreviewGradeResultViewModel>> GradeExamPreviewAsync(TeacherPreviewGradeInputModel input, UserSessionModel currentUser);
         Task<model_Result<ExamSubmissionReceipt>> SubmitAndGradeExamAsync(SubmitExamInputModel input);
         Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser);
+        Task<model_Result<PracticalGradingQueueViewModel>> GetPracticalGradingQueueAsync(UserSessionModel currentUser,
+            int? gradeLevel, int? examId, int? classId);
         Task<model_Result<ExamPracticeArtifactFile>> GetPracticeArtifactAsync(int attemptId, int questionId, UserSessionModel currentUser);
         Task<model_Result<decimal>> GradePracticeAnswerAsync(PracticeGradeInputModel input, UserSessionModel currentUser);
         Task<model_Result<bool>> RecheckPracticeAsync(int attemptId, int questionId, UserSessionModel currentUser);
@@ -722,6 +724,109 @@ ELSE
             return model_Result<ExamAttemptResultViewModel>.Success(result);
         }
 
+        public async Task<model_Result<PracticalGradingQueueViewModel>> GetPracticalGradingQueueAsync(
+            UserSessionModel currentUser, int? gradeLevel, int? examId, int? classId)
+        {
+            if (currentUser == null || !currentUser.IsTeacher || !currentUser.SchoolId.HasValue)
+                return model_Result<PracticalGradingQueueViewModel>.Fail("Bạn không có quyền chấm bài thực hành.");
+
+            int schoolId = currentUser.SchoolId.Value;
+            var assignments = AccessScopeService.TeachingAssignments(_db.TeacherClassAssignments.AsNoTracking(),
+                currentUser, _accessScope.GetEffectiveTeacherSubjectId(currentUser), includeArchivedClasses: true);
+            var queue = new PracticalGradingQueueViewModel
+            {
+                Grades = await assignments.Select(a => (int)a.SchoolClass.Grade).Distinct().OrderBy(g => g).ToListAsync()
+            };
+            if (!gradeLevel.HasValue || !queue.Grades.Contains(gradeLevel.Value))
+                return model_Result<PracticalGradingQueueViewModel>.Success(queue);
+
+            queue.GradeLevel = gradeLevel;
+            var grade = (GradeLevel)gradeLevel.Value;
+            var gradeAssignments = assignments.Where(a => a.SchoolClass.Grade == grade);
+            var scopedExams = _db.Exams.AsNoTracking().Where(e => e.SchoolId == schoolId && e.Grade == grade &&
+                gradeAssignments.Any(a => a.SubjectId == e.SubjectId));
+            var scopedAttempts = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking()
+                .Where(a => scopedExams.Any(e => e.Id == a.ExamId)), currentUser);
+            var practiceAnswers = ExamPracticeRules.PracticeAnswers(_db.ExamAttemptAnswers);
+            var pendingAnswers = practiceAnswers.Where(a => a.RequiresManualGrading && !a.ManualGradedAt.HasValue);
+            var reviewable = PracticalGradingReviewableAttempts(scopedAttempts);
+            var pendingAttempts = PendingPracticalGradingAttempts(reviewable, practiceAnswers);
+
+            queue.Exams = await ExamsWithPractice(scopedExams, reviewable, practiceAnswers)
+                .OrderBy(e => e.Title).ThenBy(e => e.Id)
+                .Select(e => new PracticalGradingExamViewModel
+                {
+                    ExamId = e.Id,
+                    Title = e.Title,
+                    PendingAttemptCount = pendingAttempts.Count(a => a.ExamId == e.Id)
+                }).ToListAsync();
+            if (!examId.HasValue || !queue.Exams.Any(e => e.ExamId == examId.Value))
+                return model_Result<PracticalGradingQueueViewModel>.Success(queue);
+
+            queue.ExamId = examId;
+            queue.Classes = await assignments.Where(a => scopedExams.Any(e => e.Id == examId.Value &&
+                e.SubjectId == a.SubjectId && (a.SchoolClass.Grade == grade ||
+                    reviewable.Any(r => r.ExamId == e.Id && (r.ClassId ?? r.Student.ClassId) == a.ClassId))))
+                .Select(a => new PracticalGradingClassViewModel { ClassId = a.ClassId, ClassName = a.SchoolClass.ClassName })
+                .Distinct().OrderBy(c => c.ClassName).ThenBy(c => c.ClassId).ToListAsync();
+            if (classId.HasValue && queue.Classes.Any(c => c.ClassId == classId.Value))
+            {
+                queue.ClassId = classId;
+                pendingAttempts = pendingAttempts.Where(a => (a.ClassId ?? a.Student.ClassId) == classId.Value);
+            }
+
+            var rows = await pendingAttempts.Where(a => a.ExamId == examId.Value)
+                .OrderBy(a => a.Student.FullName).ThenBy(a => a.Student.Username).ThenBy(a => a.Id)
+                .Select(a => new
+                {
+                    Attempt = new PracticalGradingAttemptViewModel
+                    {
+                        AttemptId = a.Id,
+                        AttemptNumber = a.AttemptNumber,
+                        StudentName = a.Student.FullName,
+                        ClassId = a.ClassId ?? a.Student.ClassId,
+                        ClassName = a.ClassId.HasValue ? a.SchoolClass.ClassName : a.Student.SchoolClass.ClassName,
+                        SubmitTime = a.SubmitTime,
+                        PendingPracticeCount = pendingAnswers.Count(ans => ans.AttemptId == a.Id),
+                        TotalPracticeCount = practiceAnswers.Count(ans => ans.AttemptId == a.Id),
+                        CurrentScore = a.TotalScore
+                    },
+                    MaxScore = a.Answers.Any(ans => !ans.MaxScoreAtStart.HasValue)
+                        ? null : a.Answers.Sum(ans => ans.MaxScoreAtStart),
+                    PendingMaxScore = pendingAnswers.Where(ans => ans.AttemptId == a.Id).Sum(ans => ans.MaxScoreAtStart)
+                }).ToListAsync();
+            foreach (var row in rows)
+            {
+                row.Attempt.ProvisionalMaxScore = Math.Max(0m, (row.MaxScore ?? 0m) - (row.PendingMaxScore ?? 0m));
+                queue.Attempts.Add(row.Attempt);
+            }
+            return model_Result<PracticalGradingQueueViewModel>.Success(queue);
+        }
+
+        internal static IQueryable<ExamAttempt> PracticalGradingReviewableAttempts(IQueryable<ExamAttempt> attempts)
+        {
+            return FinalizedResultAttempts(attempts).Where(a => !a.VoidedAtUtc.HasValue);
+        }
+
+        internal static IQueryable<Exam> ExamsWithPractice(IQueryable<Exam> exams, IQueryable<ExamAttempt> reviewable,
+            IQueryable<ExamAttemptAnswer> practiceAnswers)
+        {
+            return exams.Where(e => e.ExamQuestions.Any(q => q.Question.QuestionType == QuestionType.CloudPractice) ||
+                reviewable.Any(a => a.ExamId == e.Id && practiceAnswers.Any(ans => ans.AttemptId == a.Id)));
+        }
+
+        internal static IQueryable<ExamAttempt> PendingPracticalGradingAttempts(IQueryable<ExamAttempt> reviewable,
+            IQueryable<ExamAttemptAnswer> practiceAnswers)
+        {
+            var practical = reviewable.Where(a => practiceAnswers.Any(ans => ans.AttemptId == a.Id));
+            return practical.Where(a => practiceAnswers.Any(ans => ans.AttemptId == a.Id &&
+                ans.RequiresManualGrading && !ans.ManualGradedAt.HasValue) &&
+                !practical.Any(other => other.ExamId == a.ExamId && other.StudentId == a.StudentId &&
+                    (other.SubmitTime > a.SubmitTime || (other.SubmitTime.HasValue && !a.SubmitTime.HasValue) ||
+                        ((other.SubmitTime == a.SubmitTime || (!other.SubmitTime.HasValue && !a.SubmitTime.HasValue)) &&
+                            other.Id > a.Id))));
+        }
+
         internal sealed class PracticeNavigationCandidate
         {
             public int AttemptId { get; set; }
@@ -735,8 +840,7 @@ ELSE
         private async Task<ExamPracticeNavigationViewModel> LoadPracticeNavigationAsync(
             int currentAttemptId, int examId, int? classId, UserSessionModel currentUser)
         {
-            var baseQuery = _db.ExamAttempts.AsNoTracking()
-                .Where(a => a.ExamId == examId && !a.VoidedAtUtc.HasValue && CanReviewStatuses.Contains(a.Status));
+            var baseQuery = PracticalGradingReviewableAttempts(_db.ExamAttempts.AsNoTracking().Where(a => a.ExamId == examId));
             if (classId.HasValue)
             {
                 int targetClassId = classId.Value;

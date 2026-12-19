@@ -62,6 +62,7 @@
     <Compile Include="ExamMatrixTests.cs" />
     <Compile Include="ExamOptionDisplayTests.cs" />
     <Compile Include="ExamPracticeNavigationAndExcelImportTests.cs" />
+    <Compile Include="PracticalGradingQueueTests.cs" />
     <Compile Include="ExamGeminiDrawioGradingTests.cs" />
     <Compile Include="ExamPracticeTests.cs" />
     <Compile Include="ExamVersionPinningTests.cs" />

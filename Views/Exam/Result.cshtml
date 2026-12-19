@@ -2,8 +2,11 @@
 @using itexam_v2.Common.Enums
 @using itexam_v2.Helpers
 @using itexam_v2.Helpers.Session
+@using itexam_v2.Models.Exams
 @{
     ViewBag.Title = "Kết quả kiểm tra: " + Model.ExamTitle;
+    bool practiceOnly = ViewBag.PracticeOnly is bool && (bool)ViewBag.PracticeOnly;
+    var questionReviews = Model.QuestionsForReview(practiceOnly).ToList();
 
     TimeSpan durationTaken = (Model.SubmittedAt ?? Model.StartTime) - Model.StartTime;
     if (durationTaken.TotalSeconds < 0)
@@ -24,10 +27,10 @@
     var practiceNav = canGradePractice ? Model.PracticeNavigation : null;
     string rawReturnUrl = Request.QueryString["returnUrl"];
     string nextPracticeUrl = (practiceNav != null && practiceNav.NextAttemptId.HasValue)
-        ? Url.Action("Result", "Exam", new { id = practiceNav.NextAttemptId.Value, returnUrl = rawReturnUrl })
+        ? Url.Action("Result", "Exam", ExamPracticeNavigationViewModel.ResultRouteValues(practiceNav.NextAttemptId.Value, rawReturnUrl, practiceOnly))
         : null;
     string prevPracticeUrl = (practiceNav != null && practiceNav.PrevAttemptId.HasValue)
-        ? Url.Action("Result", "Exam", new { id = practiceNav.PrevAttemptId.Value, returnUrl = rawReturnUrl })
+        ? Url.Action("Result", "Exam", ExamPracticeNavigationViewModel.ResultRouteValues(practiceNav.PrevAttemptId.Value, rawReturnUrl, practiceOnly))
         : null;
 
     string backUrl = ViewBag.BackUrl as string
@@ -121,6 +124,8 @@
                                     <div class="small text-secondary fw-semibold">Phần thực hành (@Model.PendingManualMaxScore.ToString("0.###") điểm) chờ giáo viên chấm. Tổng điểm trên @(Model.MaxPossibleScore?.ToString("0.###") ?? "—") có sau khi chấm xong.</div>
                                 }
                             </div>
+                            @if (!practiceOnly)
+                            {
                             <div class="vr"></div>
                             <div class="text-start small">
                                 <div class="text-success fw-semibold mb-1">
@@ -136,6 +141,7 @@
                                     Sai / Chưa làm: @wrongCount câu
                                 </div>
                             </div>
+                            }
                         </div>
                     </div>
                 </div>
@@ -232,7 +238,11 @@
         <div class="row g-4">
             <!-- Cột trái: Chi tiết từng câu hỏi và lời giải -->
             <div class="col-lg-9">
-                @foreach (var item in Model.QuestionReviews)
+                @if (practiceOnly && questionReviews.Count == 0)
+                {
+                    <p class="text-muted">Bài làm này không có câu thực hành.</p>
+                }
+                @foreach (var item in questionReviews)
                 {
                     string statusFilter = item.IsPendingManualGrade ? "pending" : item.IsCorrect ? "correct" : (item.EarnedScore > 0 ? "partial" : "wrong");
                     string badgeColor = item.IsPendingManualGrade ? "bg-secondary" : item.IsCorrect ? "bg-success" : (item.EarnedScore > 0 ? "bg-warning text-dark" : "bg-danger");
@@ -274,7 +284,7 @@
                             <!-- Vùng hiển thị đối chiếu Đáp án của Học sinh và Đáp án đúng -->
                             <div class="review-interactive-area" id="review-area-@item.QuestionId"></div>
 
-                            @if (item.QuestionType == QuestionType.CloudPractice)
+                            @if (item.QuestionType == QuestionType.CloudPractice || (practiceOnly && item.RequiresManualGrading))
                             {
                                 var artifact = item.Artifact;
                                 string artifactUrl = Url.Action("PracticeArtifact", "Exam", new { attemptId = Model.AttemptId, questionId = item.QuestionId });
@@ -488,6 +498,8 @@
             <div class="col-lg-3">
                 <div class="card border-0 shadow-sm result-sticky-sidebar">
                     <div class="card-body">
+                        @if (!practiceOnly)
+                        {
                         <h6 class="fw-bold mb-3">Lọc theo kết quả</h6>
                         <div class="d-grid gap-2 mb-3">
                             <button type="button" class="btn btn-sm btn-outline-secondary active filter-btn" data-filter="all">
@@ -511,9 +523,10 @@
                         </div>
 
                         <hr />
-                        <h6 class="fw-bold mb-2">Mục lục câu hỏi</h6>
+                        }
+                        <h6 class="fw-bold mb-2">@(practiceOnly ? "Câu thực hành" : "Mục lục câu hỏi")</h6>
                         <div class="d-flex flex-wrap gap-2 mb-4">
-                            @foreach (var item in Model.QuestionReviews)
+                            @foreach (var item in questionReviews)
                             {
                                 string btnClass = item.IsPendingManualGrade ? "btn-secondary" : item.IsCorrect
                                     ? "btn-success"
@@ -553,9 +566,18 @@
                                         Bài thực hành tiếp theo &rarr;
                                     </a>
                                 }
-                                <a href="javascript:void(0);" onclick="closeOrGoBack('@backUrl');" class="btn btn-secondary">
-                                    Đóng / Quay lại
-                                </a>
+                                if (practiceOnly)
+                                {
+                                    <a href="@Url.Action("Result", "Exam", ExamPracticeNavigationViewModel.ResultRouteValues(Model.AttemptId, rawReturnUrl, false))"
+                                       class="btn btn-outline-secondary">Xem đầy đủ bài làm (Result)</a>
+                                    <a href="@backUrl" class="btn btn-secondary">@backText</a>
+                                }
+                                else
+                                {
+                                    <a href="javascript:void(0);" onclick="closeOrGoBack('@backUrl');" class="btn btn-secondary">
+                                        Đóng / Quay lại
+                                    </a>
+                                }
                             }
                             else
                             {
