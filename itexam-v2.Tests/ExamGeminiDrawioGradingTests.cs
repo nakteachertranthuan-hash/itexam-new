@@ -26,6 +26,134 @@ namespace itexam_v2.Tests
     {
         [TestCase(false)]
         [TestCase(true)]
+        public async Task ConnectionCheckUsesTheConfiguredEndpointAndOnlySendsSyntheticData(bool openRouter)
+        {
+            int sends = 0;
+            using (var http = new HttpClient(new FakeHttp(async request =>
+            {
+                sends++;
+                Assert.That(request.RequestUri.AbsoluteUri, Is.EqualTo(openRouter
+                    ? "https://router.example/v1/chat/completions"
+                    : "https://google.example/v1beta/models/test-model:generateContent"));
+                Assert.That(request.Method, Is.EqualTo(HttpMethod.Post));
+                Assert.That(openRouter ? request.Headers.Authorization.ToString() : request.Headers.GetValues("x-goog-api-key").Single(),
+                    Is.EqualTo(openRouter ? "Bearer fake-api-key" : "fake-api-key"));
+                var body = JObject.Parse(await request.Content.ReadAsStringAsync());
+                var parts = (JArray)body.SelectToken(openRouter ? "messages[0].content" : "contents[0].parts");
+                Assert.That(parts.Count, Is.EqualTo(1));
+                Assert.That((string)parts[0]["text"], Is.EqualTo(AiConnectionProbe.Prompt));
+                Assert.That(body.SelectToken(openRouter ? "response_format.json_schema.schema" : "generationConfig.responseSchema"), Is.Not.Null);
+                if (openRouter)
+                    return OpenRouterResponse("stop", "{\"results\":[]}");
+                return Response(HttpStatusCode.OK, JsonConvert.SerializeObject(new
+                {
+                    candidates = new[] { new { finishReason = "STOP", content = new { parts = new[]
+                    {
+                        new { text = "Thinking", thought = true }, new { text = "{\"results\":[]}", thought = false }
+                    } } } }
+                }));
+            })))
+            {
+                var result = openRouter
+                    ? await new OpenRouterHttpClient(http, "fake-api-key", "vendor/test-model", "https://router.example/v1").CheckConnectionAsync(null)
+                    : await new GeminiHttpClient(http, "fake-api-key", "test-model", "https://google.example/v1beta").CheckConnectionAsync(null);
+                Assert.That(result.Configured && result.Ok, Is.True);
+                Assert.That(result.Model, Is.EqualTo(openRouter ? "vendor/test-model" : "test-model"));
+                Assert.That(result.HttpStatus, Is.EqualTo(200));
+                Assert.That(result.ElapsedMs, Is.GreaterThanOrEqualTo(0));
+                Assert.That(result.Error, Is.Null);
+                Assert.That(sends, Is.EqualTo(1));
+            }
+        }
+
+        [TestCase(false, 403, "không có quyền")]
+        [TestCase(true, 429, "hạn mức")]
+        [TestCase(true, 402, "số dư")]
+        public async Task ConnectionCheckShowsHttpErrorsButRedactsBothKeys(bool openRouter, int status, string hint)
+        {
+            const string key = "fake-api-key";
+            const string otherKey = "other-fake+key";
+            int sends = 0;
+            using (var http = new HttpClient(new FakeHttp(_ =>
+            {
+                sends++;
+                return Task.FromResult(Response((HttpStatusCode)status, JsonConvert.SerializeObject(new
+                {
+                    error = new { message = "Provider error: " + key + " " + Uri.EscapeDataString(otherKey) + new string('x', 500) }
+                })));
+            })))
+            {
+                var result = openRouter
+                    ? await new OpenRouterHttpClient(http, key, null, null, shareQuota: true).CheckConnectionAsync(otherKey)
+                    : await new GeminiHttpClient(http, key, null, null, shareQuota: true).CheckConnectionAsync(otherKey);
+                Assert.That(result.Ok, Is.False);
+                Assert.That(result.HttpStatus, Is.EqualTo(status));
+                Assert.That(result.Hint, Does.Contain(hint));
+                Assert.That(result.Error, Does.StartWith("Provider error: [đã ẩn] [đã ẩn]"));
+                Assert.That(JsonConvert.SerializeObject(result), Does.Not.Contain(key).And.Not.Contain(Uri.EscapeDataString(otherKey)));
+                Assert.That(result.Error.Length, Is.LessThanOrEqualTo(400));
+                Assert.That(sends, Is.EqualTo(1));
+            }
+        }
+
+        [Test]
+        public async Task ConnectionCheckTimesOutIndependentlyOfAnotherProvider()
+        {
+            using (var slow = new HttpClient(new FakeHttp(async (_, token) =>
+            {
+                await Task.Delay(Timeout.Infinite, token);
+                throw new AssertionException("The request must be cancelled.");
+            })))
+            using (var fast = new HttpClient(new FakeHttp(_ => Task.FromResult(OpenRouterResponse("stop", "{\"results\":[]}")))))
+            {
+                var results = await Task.WhenAll(
+                    new GeminiHttpClient(slow, "fake-api-key", null, null).CheckConnectionAsync(null, TimeSpan.FromMilliseconds(100)),
+                    new OpenRouterHttpClient(fast, "other-fake-api-key", null, null).CheckConnectionAsync(null));
+                Assert.That(results[0].Ok, Is.False);
+                Assert.That(results[0].HttpStatus, Is.Null);
+                Assert.That(results[0].Hint, Does.Contain("Hết thời gian"));
+                Assert.That(results[1].Ok, Is.True);
+            }
+        }
+
+        [Test]
+        public async Task ConnectionCheckSkipsMissingKeysAndRedactsModelWhenConfigurationIsInvalid()
+        {
+            using (var http = new HttpClient(new FakeHttp(_ => throw new AssertionException("Unconfigured client sent a request."))))
+            {
+                var missing = await new GeminiHttpClient(http, null, null, null).CheckConnectionAsync(null);
+                Assert.That(missing.Configured || missing.Ok, Is.False);
+                Assert.That(missing.Hint, Does.Contain("Gemini:ApiKey"));
+                Assert.That(missing.HttpStatus, Is.Null);
+
+                const string key = "secret-looking-key";
+                var invalid = await new OpenRouterHttpClient(http, key, key, null).CheckConnectionAsync(null);
+                Assert.That(invalid.Configured || invalid.Ok, Is.False);
+                Assert.That(invalid.Model, Is.EqualTo("[đã ẩn]"));
+            }
+        }
+
+        [Test]
+        public async Task ConnectionCheckReportsInvalidContentAndTransportErrorsWithoutRawBodiesOrExceptions()
+        {
+            using (var invalid = new HttpClient(new FakeHttp(_ => Task.FromResult(OpenRouterResponse("stop", "provider output")))))
+            using (var unavailable = new HttpClient(new FakeHttp(_ => throw new HttpRequestException("private network details"))))
+            {
+                var protocol = await new OpenRouterHttpClient(invalid, "fake-api-key", null, null).CheckConnectionAsync(null);
+                Assert.That(protocol.Ok, Is.False);
+                Assert.That(protocol.HttpStatus, Is.EqualTo(200));
+                Assert.That(protocol.Hint, Does.Contain("JSON"));
+                Assert.That(protocol.Error, Is.Null);
+                var network = await new GeminiHttpClient(unavailable, "fake-api-key", null, null).CheckConnectionAsync(null);
+                Assert.That(network.Ok, Is.False);
+                Assert.That(network.HttpStatus, Is.Null);
+                Assert.That(network.Hint, Does.Contain("DNS"));
+                Assert.That(network.Error, Is.Null);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public async Task OpenRouterSendsStructuredDrawioAndSheetsRequestsAndReadsSuggestions(bool sheets)
         {
             var drawings = sheets ? Sheets(2) : Drawings(2);

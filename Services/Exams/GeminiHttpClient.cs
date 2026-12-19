@@ -77,6 +77,42 @@ namespace itexam_v2.Services.Exams
         public bool Configured => _endpoint != null && !string.IsNullOrWhiteSpace(_apiKey) && !Model.Contains(_apiKey);
         public string Model { get; }
 
+        internal Task<AiConnectionResult> CheckConnectionAsync(string otherApiKey, TimeSpan? timeout = null) =>
+            AiConnectionProbe.RunAsync("Gemini", Configured, Model,
+                () => CreateRequest(BuildPayload(new List<object> { new { text = AiConnectionProbe.Prompt } },
+                    sheets: false, maxOutputTokens: 512, disableThinking: true)),
+                _http, envelope =>
+                {
+                    var candidate = envelope.SelectToken("candidates[0]");
+                    if ((string)candidate?["finishReason"] == "MAX_TOKENS")
+                        return null;
+                    var parts = candidate?.SelectToken("content.parts") as JArray;
+                    return parts == null ? null : string.Concat(parts.OfType<JObject>()
+                        .Where(part => (bool?)part["thought"] != true).Select(part => (string)part["text"]));
+                }, _apiKey, otherApiKey, timeout);
+
+        private HttpRequestMessage CreateRequest(string payload)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, _endpoint);
+            request.Headers.Add("x-goog-api-key", _apiKey);
+            request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+            return request;
+        }
+
+        private string BuildPayload(List<object> parts, bool sheets, int? maxOutputTokens, bool disableThinking)
+        {
+            var config = new JObject
+            {
+                ["responseMimeType"] = "application/json",
+                ["responseSchema"] = BuildResponseSchema(sheets)
+            };
+            if (maxOutputTokens.HasValue)
+                config["maxOutputTokens"] = maxOutputTokens.Value;
+            if (disableThinking && string.Equals(Model, DefaultModel, StringComparison.OrdinalIgnoreCase))
+                config["thinkingConfig"] = new JObject { ["thinkingBudget"] = 0 };
+            return JsonConvert.SerializeObject(new { contents = new[] { new { role = "user", parts } }, generationConfig = config });
+        }
+
         internal static bool ImagesExceedLimit(IReadOnlyList<GeminiDrawing> drawings) =>
             drawings.Sum(d => ((long)(d.Image?.Length ?? 0) + 2) / 3 * 4) >= MaxInlineBytes;
 
@@ -179,19 +215,7 @@ namespace itexam_v2.Services.Exams
             bool sheets = drawings.Any(d => d.Evidence != null);
             var parts = BuildParts(drawings, sheets, text => new { text },
                 data => new { inlineData = new { mimeType = "image/png", data } });
-            var config = new JObject
-            {
-                ["responseMimeType"] = "application/json",
-                ["responseSchema"] = BuildResponseSchema(sheets)
-            };
-            if (sheets)
-            {
-                config["maxOutputTokens"] = 8192;
-                if (string.Equals(Model, DefaultModel, StringComparison.OrdinalIgnoreCase))
-                    config["thinkingConfig"] = new JObject { ["thinkingBudget"] = 0 };
-            }
-            var body = new { contents = new[] { new { role = "user", parts } }, generationConfig = config };
-            var payload = JsonConvert.SerializeObject(body);
+            var payload = BuildPayload(parts, sheets, sheets ? 8192 : (int?)null, disableThinking: sheets);
             if (Encoding.UTF8.GetByteCount(payload) >= MaxInlineBytes)
                 return new GeminiBatchResult { Status = GeminiBatchStatus.PayloadTooLarge };
 
@@ -208,10 +232,8 @@ namespace itexam_v2.Services.Exams
                         await Task.Delay(_nextRequestUtc - now, token).ConfigureAwait(false);
                     _nextRequestUtc = DateTimeOffset.UtcNow.AddSeconds(2);
                 }
-                using (var request = new HttpRequestMessage(HttpMethod.Post, _endpoint))
+                using (var request = CreateRequest(payload))
                 {
-                    request.Headers.Add("x-goog-api-key", _apiKey);
-                    request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
                     using (var response = await _http.SendAsync(request, token).ConfigureAwait(false))
                     {
                         int status = (int)response.StatusCode;

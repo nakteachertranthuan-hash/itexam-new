@@ -572,6 +572,10 @@
                 <div class="modal-body">
                     <p id="gemini-grading-scope" class="fw-semibold mb-2"></p>
                     <p id="gemini-config-status" class="small mb-2" aria-live="polite"></p>
+                    <button type="button" id="btn-check-ai-grading-connections" class="btn btn-sm btn-outline-secondary mb-2">
+                        Kiểm tra kết nối
+                    </button>
+                    <div id="ai-grading-connection-result" class="small text-break mb-2" aria-live="polite"></div>
                     <p class="small text-muted"><span id="gemini-privacy-note">Ảnh bài làm, tên tệp có họ tên học sinh và tiêu chí sẽ được gửi tới Gemini của Google.</span>
                         Chỉ bắt đầu nếu nhà trường cho phép sử dụng dịch vụ bên ngoài với dữ liệu này. Điểm chỉ được lưu sau khi giáo viên duyệt.</p>
                     <div class="form-check mb-2">
@@ -993,6 +997,7 @@
             const modal = document.getElementById('geminiGradingModal');
             const urls = {
                 status: '@Url.Action("GeminiGradingStatus", "TeacherDashboard")',
+                checkConnections: '@Url.Action("CheckAiGradingConnections", "TeacherDashboard")',
                 start: '@Url.Action("GradeDrawioWithGemini", "TeacherDashboard")',
                 startSheets: '@Url.Action("GradeSheetsWithGemini", "TeacherDashboard")',
                 continueRegrade: '@Url.Action("ContinueGeminiRegrade", "TeacherDashboard")',
@@ -1001,6 +1006,8 @@
                 applySheets: '@Url.Action("ApplyGeminiSheetsGrades", "TeacherDashboard")'
             };
             const $start = $('#btn-start-gemini-grading');
+            const $check = $('#btn-check-ai-grading-connections');
+            const $connectionResult = $('#ai-grading-connection-result');
             const $continue = $('#btn-continue-gemini-regrade');
             const $apply = $('#btn-apply-gemini-grades');
             const $status = $('#gemini-grading-status');
@@ -1011,6 +1018,7 @@
             const zipTemplate = document.getElementById('gemini-web-zip-template');
             const zipLink = zipTemplate.content.firstElementChild.cloneNode(true);
             let scope, jobId, busy = false, configured = false, entries = [];
+            let checkingConnections = false;
             let regradeRemaining = 0;
 
             async function request(url, body) {
@@ -1129,6 +1137,7 @@
                 }
                 if (!scope || scope.examId !== examId || scope.classId !== classId || scope.sheets !== sheets) {
                     scope = { examId, classId, sheets };
+                    $connectionResult.empty();
                     jobId = null;
                     regradeRemaining = 0;
                     entries = [];
@@ -1197,6 +1206,33 @@
                     if (checkedScope === scope) $config.text(error.message);
                 } finally {
                     refreshControls();
+                }
+            });
+
+            $check.on('click', async function () {
+                if (!scope || checkingConnections) return;
+                const checkedScope = scope;
+                checkingConnections = true;
+                $check.prop('disabled', true);
+                $connectionResult.text('Đang kiểm tra Gemini và OpenRouter…');
+                try {
+                    const result = await request(urls.checkConnections, form({ sheets: scope.sheets }));
+                    if (checkedScope !== scope) return;
+                    $connectionResult.text('Nhà cung cấp được chọn để chấm: ' + result.activeProvider);
+                    const $providers = $('<ul class="mb-0">').appendTo($connectionResult);
+                    result.providers.forEach(provider => {
+                        const detail = provider.Provider + (provider.Model ? ' (' + provider.Model + ')' : '') + ': ' +
+                            (!provider.Configured ? 'Chưa sẵn sàng' : provider.Ok ? 'Thành công' : 'Thất bại') +
+                            (provider.HttpStatus != null ? ' · HTTP ' + provider.HttpStatus : '') +
+                            (provider.Configured ? ' · ' + provider.ElapsedMs + ' ms' : '') +
+                            '. ' + provider.Hint + (provider.Error ? ' Chi tiết: ' + provider.Error : '');
+                        $('<li>').text(detail).appendTo($providers);
+                    });
+                } catch (error) {
+                    if (checkedScope === scope) $connectionResult.text(error.message);
+                } finally {
+                    checkingConnections = false;
+                    $check.prop('disabled', false);
                 }
             });
 

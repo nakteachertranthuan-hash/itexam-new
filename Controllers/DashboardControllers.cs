@@ -240,6 +240,18 @@ namespace itexam_v2.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
+        public async Task<JsonResult> CheckAiGradingConnections(int examId, int classId, bool sheets)
+        {
+            Response.Cache.SetNoStore();
+            var teacher = _sessionHelper.GetCurrentSession();
+            if (await _geminiGrading.GetSelectionAsync(examId, classId, teacher, sheets) == null)
+                return Json(model_Result<object>.Fail("Bạn không được phân công phụ trách lớp và môn của đề kiểm tra này."));
+            var providers = await GradingClient.CheckConnectionsAsync();
+            return Json(new { activeProvider = _geminiClient is OpenRouterHttpClient ? "OpenRouter" : "Gemini", providers });
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<JsonResult> ContinueGeminiRegrade(Guid jobId)
         {
             if (!_geminiClient.Configured)
