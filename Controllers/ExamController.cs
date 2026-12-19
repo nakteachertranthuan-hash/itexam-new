@@ -399,7 +399,7 @@ namespace itexam_v2.Controllers
         /// </summary>
         [HttpGet]
         [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
-        public async Task<ActionResult> Result(int id, string returnUrl = null)
+        public async Task<ActionResult> Result(int id, string returnUrl = null, bool practiceOnly = false)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
             string safeBackUrl = ResolveSafeBackUrl(currentUser, returnUrl);
@@ -412,6 +412,7 @@ namespace itexam_v2.Controllers
             }
 
             ViewBag.BackUrl = safeBackUrl;
+            ViewBag.PracticeOnly = practiceOnly && currentUser != null && currentUser.IsTeacher;
             ViewBag.BackButtonText = !string.IsNullOrWhiteSpace(returnUrl) && Url.IsLocalUrl(returnUrl)
                 ? "Quay lại"
                 : (currentUser != null && (currentUser.IsTeacher || currentUser.IsAdmin))

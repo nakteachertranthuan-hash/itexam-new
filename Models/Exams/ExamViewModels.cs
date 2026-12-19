@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Linq;
 using System.Web.Mvc;
+using System.Web.Routing;
 using itexam_v2.Common.Enums;
 
 namespace itexam_v2.Models.Exams
@@ -372,6 +374,52 @@ namespace itexam_v2.Models.Exams
 
         public List<ExamQuestionReviewViewModel> QuestionReviews { get; set; } = new List<ExamQuestionReviewViewModel>();
         public ExamPracticeNavigationViewModel PracticeNavigation { get; set; }
+
+        public IEnumerable<ExamQuestionReviewViewModel> QuestionsForReview(bool practiceOnly)
+        {
+            return practiceOnly
+                ? QuestionReviews.Where(q => q.QuestionType == QuestionType.CloudPractice || q.RequiresManualGrading)
+                : QuestionReviews;
+        }
+    }
+
+    public class PracticalGradingQueueViewModel
+    {
+        public List<int> Grades { get; set; } = new List<int>();
+        public List<PracticalGradingExamViewModel> Exams { get; set; } = new List<PracticalGradingExamViewModel>();
+        public List<PracticalGradingClassViewModel> Classes { get; set; } = new List<PracticalGradingClassViewModel>();
+        public List<PracticalGradingAttemptViewModel> Attempts { get; set; } = new List<PracticalGradingAttemptViewModel>();
+        public int? GradeLevel { get; set; }
+        public int? ExamId { get; set; }
+        public int? ClassId { get; set; }
+    }
+
+    public class PracticalGradingExamViewModel
+    {
+        public int ExamId { get; set; }
+        public string Title { get; set; }
+        public int PendingAttemptCount { get; set; }
+    }
+
+    public class PracticalGradingClassViewModel
+    {
+        public int ClassId { get; set; }
+        public string ClassName { get; set; }
+    }
+
+    public class PracticalGradingAttemptViewModel
+    {
+        public int AttemptId { get; set; }
+        public int AttemptNumber { get; set; }
+        public string StudentName { get; set; }
+        public int? ClassId { get; set; }
+        public string ClassName { get; set; }
+        public DateTime? SubmitTime { get; set; }
+        public string SubmitTimeLabel => SubmitTime?.ToString("HH:mm dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture);
+        public int PendingPracticeCount { get; set; }
+        public int TotalPracticeCount { get; set; }
+        public decimal CurrentScore { get; set; }
+        public decimal ProvisionalMaxScore { get; set; }
     }
 
     public class ExamPracticeNavigationViewModel
@@ -386,6 +434,13 @@ namespace itexam_v2.Models.Exams
         public int TotalPracticeAttempts { get; set; }
         public int GradedPracticeAttempts { get; set; }
         public int PendingPracticeAttempts { get; set; }
+
+        public static RouteValueDictionary ResultRouteValues(int attemptId, string returnUrl, bool practiceOnly)
+        {
+            var values = new RouteValueDictionary(new { id = attemptId, returnUrl });
+            if (practiceOnly) values["practiceOnly"] = true;
+            return values;
+        }
     }
 
     public class SubmitQuestionIssueReportInputModel
