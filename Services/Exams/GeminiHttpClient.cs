@@ -21,7 +21,7 @@ namespace itexam_v2.Services.Exams
         Task<GeminiBatchResult> GradeAsync(IReadOnlyList<GeminiDrawing> drawings, CancellationToken token = default);
     }
 
-    internal enum GeminiBatchStatus { Failed, Success, RateLimited, Unavailable, PayloadTooLarge, OutputTruncated, InvalidRequest }
+    internal enum GeminiBatchStatus { Failed, Success, RateLimited, Unavailable, PayloadTooLarge, OutputTruncated, InvalidRequest, RequestTimedOut }
 
     internal sealed class GeminiBatchResult
     {
@@ -247,11 +247,15 @@ namespace itexam_v2.Services.Exams
                     }
                 }
             }
+            catch (OperationCanceledException) when (sheets && !token.IsCancellationRequested)
+            {
+                return SheetsFailure("request_timeout", GeminiBatchStatus.RequestTimedOut);
+            }
             catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !token.IsCancellationRequested) ||
                 ex is JsonException || ex is InvalidOperationException || ex is ArgumentException ||
                 ex is FormatException || ex is OverflowException)
             {
-                return sheets ? (ex is OperationCanceledException || ex is HttpRequestException
+                return sheets ? (ex is HttpRequestException
                     ? SheetsFailure("transport", GeminiBatchStatus.Unavailable)
                     : SheetsFailure("malformed_response")) : new GeminiBatchResult();
             }

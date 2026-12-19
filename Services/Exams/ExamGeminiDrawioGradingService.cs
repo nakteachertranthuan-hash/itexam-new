@@ -250,6 +250,12 @@ namespace itexam_v2.Services.Exams
                         var result = await CallWithBackoffAsync(batch, deadline.Token, TimeSpan.FromSeconds(8));
                         batches.RemoveFirst();
                         var missing = MatchSuggestions(batch, result);
+                        if (result.Status == GeminiBatchStatus.RequestTimedOut)
+                        {
+                            foreach (var drawing in missing)
+                                drawing.Row.Message = "Gemini quá thời gian phản hồi cho nhóm này; bài vẫn chờ chấm.";
+                            continue;
+                        }
                         if (result.Status == GeminiBatchStatus.InvalidRequest)
                         {
                             foreach (var drawing in missing.Concat(batches.SelectMany(next => next)))

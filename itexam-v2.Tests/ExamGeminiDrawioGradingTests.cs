@@ -415,6 +415,36 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task SheetsRequestTimeoutLeavesOnlyThatBatchPending()
+        {
+            var drawings = Sheets(10);
+            int sends = 0;
+            string result = JsonConvert.SerializeObject(new { results = drawings.Skip(5).Select(drawing => new
+            {
+                id = drawing.Row.FileName, score = 2, feedback = "Đúng",
+                items = new[] { new { criterion = "Tổng", score = 2 } }
+            }) });
+            string envelope = JsonConvert.SerializeObject(new
+            {
+                candidates = new[] { new { content = new { parts = new[] { new { text = result } } } } }
+            });
+            using (var http = new HttpClient(new FakeHttp(async (_, token) =>
+            {
+                if (++sends == 1)
+                    await Task.Delay(Timeout.Infinite, token);
+                return Response(HttpStatusCode.OK, envelope);
+            })) { Timeout = TimeSpan.FromMilliseconds(100) })
+            {
+                var preview = await Service(new GeminiHttpClient(http, "test-key", null, null))
+                    .GradeDrawingsAsync(drawings, sheets: true);
+                Assert.That(sends, Is.EqualTo(2));
+                Assert.That(preview.ServiceUnavailable, Is.False);
+                Assert.That(preview.Rows.Take(5).All(r => r.Score == null && r.Message.Contains("quá thời gian phản hồi")), Is.True);
+                Assert.That(preview.Rows.Skip(5).All(r => r.Score == 2), Is.True);
+            }
+        }
+
+        [Test]
         public async Task SheetsDeadlineReturnsCompletedSuggestionsAndDoesNotRetryTheInFlightBatch()
         {
             var drawings = Sheets(15);
