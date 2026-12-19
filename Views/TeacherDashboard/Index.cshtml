@@ -1056,8 +1056,9 @@
                     const entry = { row, $badge, name };
                     if (row.Score !== null && row.Score !== undefined) {
                         graded++;
+                        const needsEvidenceReview = scope.sheets && !!row.Message;
                         entry.$select = $('<input type="checkbox" class="form-check-input">')
-                            .attr('aria-label', 'Duyệt điểm cho ' + name).prop('checked', !row.IsOverwrite)
+                            .attr('aria-label', 'Duyệt điểm cho ' + name).prop('checked', !row.IsOverwrite && !needsEvidenceReview)
                             .on('change', refreshControls).appendTo($approval);
                         entry.$score = $('<input type="text" inputmode="decimal" class="form-control form-control-sm" size="6">')
                             .attr('aria-label', 'Điểm cho ' + name).val(row.Score).appendTo($score);
@@ -1066,7 +1067,7 @@
                             .attr('aria-label', 'Nhận xét cho ' + name).val(row.Feedback || '').appendTo($feedback);
                         $badge.addClass(row.IsOverwrite ? 'badge text-bg-warning' : 'badge text-bg-primary')
                             .text(row.IsOverwrite ? 'Ghi đè điểm ' + row.CurrentScore : 'Chờ duyệt');
-                        if (scope.sheets && row.Message) {
+                        if (needsEvidenceReview) {
                             $('<small class="d-block text-warning-emphasis">').text(row.Message).appendTo($badge.parent());
                         }
                         if (scope.sheets) {
