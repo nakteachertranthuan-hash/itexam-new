@@ -1,6 +1,10 @@
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using ClosedXML.Excel;
+using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
 using itexam_v2.Services.Exams;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -70,6 +74,34 @@ namespace itexam_v2.Tests
                 Assert.Throws<InvalidDataException>(() => SheetsGradingWorkbook.ReadSubmission(tooLarge));
                 Assert.Throws<InvalidDataException>(() => SheetsGradingWorkbook.ReadGradingFile(corrupt));
                 Assert.Throws<InvalidDataException>(() => SheetsGradingWorkbook.ReadGradingFile(tooLarge));
+            }
+        }
+
+        [Test]
+        public void SheetsJobsReuseTheSameFileAndQuestionOnly()
+        {
+            using (var original = MakeWorkbook("Tính tổng"))
+            using (var copy = new MemoryStream(original.ToArray()))
+            using (var changed = MakeWorkbook("Tính trung bình"))
+            {
+                var first = SheetsGradingWorkbook.ReadGradingFile(original);
+                var identical = SheetsGradingWorkbook.ReadGradingFile(copy);
+                var different = SheetsGradingWorkbook.ReadGradingFile(changed);
+                var owner = new UserSessionModel { UserId = int.MinValue, SchoolId = 1, Role = UserRole.Teacher };
+                int queued = 0;
+                void Enqueue(System.Func<CancellationToken, Task> _) => queued++;
+                var start = ExamGeminiGradingJobs.Start(4, 5, true, null, owner, "session", first, 2, Enqueue);
+                var retry = ExamGeminiGradingJobs.Start(4, 5, true, null, owner, "session", identical, 2, Enqueue);
+                var newFile = ExamGeminiGradingJobs.Start(4, 5, true, null, owner, "session", different, 2, Enqueue);
+                var newQuestion = ExamGeminiGradingJobs.Start(4, 5, true, null, owner, "session", different, 3, Enqueue);
+
+                Assert.That(start.IsSuccess && retry.IsSuccess && newFile.IsSuccess && newQuestion.IsSuccess, Is.True);
+                Assert.That(retry.Data, Is.EqualTo(start.Data));
+                Assert.That(newFile.Data, Is.Not.EqualTo(start.Data));
+                Assert.That(newQuestion.Data, Is.Not.EqualTo(newFile.Data));
+                Assert.That(ExamGeminiGradingJobs.Find(start.Data, owner, "session"), Is.Null);
+                Assert.That(ExamGeminiGradingJobs.Find(newQuestion.Data, owner, "session"), Is.Not.Null);
+                Assert.That(queued, Is.EqualTo(3));
             }
         }
 

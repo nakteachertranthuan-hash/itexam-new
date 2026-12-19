@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Security.Cryptography;
 using ClosedXML.Excel;
 using DocumentFormat.OpenXml.Packaging;
 using Newtonsoft.Json;
@@ -24,6 +25,7 @@ namespace itexam_v2.Services.Exams
         private readonly Dictionary<string, Sheet> _sheets = new Dictionary<string, Sheet>(StringComparer.OrdinalIgnoreCase);
         private string _firstSheet;
         internal string Requirements { get; private set; }
+        internal string FileHash { get; private set; }
 
         internal static SheetsGradingWorkbook ReadGradingFile(Stream input) => Read(input, gradingFile: true);
 
@@ -111,6 +113,12 @@ namespace itexam_v2.Services.Exams
                 if (gradingFile && !result._sheets[result._firstSheet].Cells.Values.Any(cell =>
                     !string.IsNullOrWhiteSpace(cell.Value) || cell.Formula != null))
                     throw new InvalidDataException("Sheet bảng dữ liệu trong tệp chấm điểm không được để trống.");
+                if (gradingFile)
+                {
+                    input.Position = 0;
+                    using (var hash = SHA256.Create())
+                        result.FileHash = Convert.ToBase64String(hash.ComputeHash(input));
+                }
                 return result;
             }
             catch (Exception ex) when (!(ex is InvalidDataException) && !(ex is OperationCanceledException) &&
