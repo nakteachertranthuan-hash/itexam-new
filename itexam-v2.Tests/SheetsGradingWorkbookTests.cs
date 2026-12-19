@@ -40,10 +40,37 @@ namespace itexam_v2.Tests
 
                 var workbookData = SheetsGradingWorkbook.ReadSubmission(submitted);
                 var evidence = workbookData.DifferenceFrom(SheetsGradingWorkbook.ReadGradingFile(template), out bool truncated);
-                var cell = JArray.Parse(evidence).Single()["cells"].Single();
+                var tab = JArray.Parse(evidence).Single();
+                var cell = tab["cells"].First();
                 Assert.That((string)cell["address"], Is.EqualTo("B1"));
                 Assert.That((string)cell["after"]["Formula"], Is.EqualTo("A1+A2"));
                 Assert.That((string)cell["after"]["Format"], Does.Contain("#,##0.00"));
+                Assert.That(tab["cells"].Count(), Is.InRange(2, 129));
+                Assert.That((bool)tab["blankFormatsTruncated"], Is.True);
+                Assert.That(truncated, Is.True);
+            }
+        }
+
+        [Test]
+        public void ReportsFormattingChangesOnEmptyCells()
+        {
+            using (var template = MakeWorkbook("In đậm ô C2"))
+            using (var submitted = new MemoryStream())
+            {
+                using (var workbook = new XLWorkbook())
+                {
+                    var sheet = workbook.Worksheets.Add("DuLieu");
+                    sheet.Cell("A1").Value = 1;
+                    sheet.Cell("A2").Value = 2;
+                    sheet.Cell("C2").Style.Font.Bold = true;
+                    workbook.SaveAs(submitted);
+                }
+                var evidence = SheetsGradingWorkbook.ReadSubmission(submitted)
+                    .DifferenceFrom(SheetsGradingWorkbook.ReadGradingFile(template), out bool truncated);
+                var cell = JArray.Parse(evidence).Single()["cells"].Single();
+                Assert.That((string)cell["address"], Is.EqualTo("C2"));
+                Assert.That((string)cell["after"]["Value"], Is.Empty);
+                Assert.That((bool)JObject.Parse((string)cell["after"]["Format"])["bold"], Is.True);
                 Assert.That(truncated, Is.False);
             }
         }
