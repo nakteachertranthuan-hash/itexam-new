@@ -73,7 +73,7 @@ namespace itexam_v2.Controllers
         private readonly IDashboardService _dashboardService;
         private readonly IExamWorkflowService _examService;
         private readonly ExamPracticeGradeImportService _practiceGradeImportService;
-        private readonly GeminiHttpClient _geminiClient;
+        private readonly IGeminiGradingClient _geminiClient;
         private readonly ExamGeminiDrawioGradingService _geminiGrading;
         private readonly IActivationReissueService _reissueService;
 
@@ -88,7 +88,7 @@ namespace itexam_v2.Controllers
             var examService = new ExamWorkflowService(_db, authVerify, new QuestionStrategyFactory(), practiceService: practiceService);
             _examService = examService;
             _practiceGradeImportService = new ExamPracticeGradeImportService(_db, examService);
-            _geminiClient = new GeminiHttpClient();
+            _geminiClient = GradingClient.Create();
             _geminiGrading = new ExamGeminiDrawioGradingService(_db, practiceService, _geminiClient,
                 examService.FinalizeExpiredAttemptsForExamAsync);
             _reissueService = new ActivationReissueService(_db);

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -23,6 +24,158 @@ namespace itexam_v2.Tests
     [TestFixture]
     public class ExamGeminiDrawioGradingTests
     {
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task OpenRouterSendsStructuredDrawioAndSheetsRequestsAndReadsSuggestions(bool sheets)
+        {
+            var drawings = sheets ? Sheets(2) : Drawings(2);
+            string idKey = sheets ? "id" : "fileName";
+            if (sheets)
+                drawings[0].Evidence = "[{\"cell\":\"2026-05-01T00:00:00Z\"}]";
+            using (var http = new HttpClient(new FakeHttp(async request =>
+            {
+                Assert.That(request.Method, Is.EqualTo(HttpMethod.Post));
+                Assert.That(request.RequestUri.AbsoluteUri, Is.EqualTo("https://openrouter.ai/api/v1/chat/completions"));
+                Assert.That(request.Headers.Authorization.ToString(), Is.EqualTo("Bearer router-key"));
+                Assert.That(request.Headers.Contains("x-goog-api-key"), Is.False);
+                var payload = JObject.Parse(await request.Content.ReadAsStringAsync());
+                Assert.That((string)payload["model"], Is.EqualTo("google/gemini-3.5-flash"));
+                Assert.That((int)payload["max_tokens"], Is.EqualTo(8192));
+                Assert.That((string)payload["reasoning"]["effort"], Is.EqualTo("minimal"));
+                Assert.That((bool)payload["provider"]["require_parameters"], Is.True);
+                Assert.That((string)payload["response_format"]["type"], Is.EqualTo("json_schema"));
+                var format = payload["response_format"]["json_schema"];
+                Assert.That((bool)format["strict"], Is.True);
+                var schema = (JObject)format["schema"];
+                var objects = schema.DescendantsAndSelf().OfType<JObject>().Where(node => (string)node["type"] == "object").ToList();
+                Assert.That(objects.Count, Is.EqualTo(sheets ? 3 : 2));
+                Assert.That(objects.All(node => (bool?)node["additionalProperties"] == false), Is.True);
+                Assert.That(schema.SelectToken("properties.results.items.properties." + idKey), Is.Not.Null);
+                var parts = (JArray)payload.SelectToken("messages[0].content");
+                Assert.That(parts.Count, Is.EqualTo(sheets ? 3 : 5));
+                Assert.That((string)parts[0]["type"], Is.EqualTo("text"));
+                Assert.That((string)JObject.Parse((string)parts[1]["text"])[idKey], Is.EqualTo(drawings[0].Row.FileName));
+                if (sheets)
+                {
+                    Assert.That(parts.All(part => (string)part["type"] == "text"), Is.True);
+                    Assert.That((string)parts[1]["text"], Does.Contain("2026-05-01T00:00:00Z"));
+                }
+                else
+                {
+                    Assert.That((string)parts[2]["type"], Is.EqualTo("image_url"));
+                    Assert.That((string)parts[2]["image_url"]["url"], Is.EqualTo("data:image/png;base64,AQ=="));
+                }
+                var row = new JObject { [idKey] = drawings[0].Row.FileName, ["score"] = 2.25m, ["feedback"] = "Đúng" };
+                if (sheets)
+                    row["items"] = JArray.Parse("[{\"criterion\":\"Công thức\",\"score\":2.25}]");
+                return OpenRouterResponse("stop", new JObject { ["results"] = new JArray(row) }.ToString(Formatting.None));
+            })))
+            {
+                var result = await new OpenRouterHttpClient(http, "router-key", null, null).GradeAsync(drawings);
+                Assert.That(result.Status, Is.EqualTo(GeminiBatchStatus.Success));
+                var grade = result.Results.Single();
+                Assert.That(grade.FileName, Is.EqualTo(drawings[0].Row.FileName));
+                Assert.That(grade.Score, Is.EqualTo(2.25m));
+                Assert.That(grade.Feedback, Is.EqualTo(sheets ? "Đúng\nCông thức: 2.25" : "Đúng"));
+            }
+        }
+
+        [TestCase("length", "{", nameof(GeminiBatchStatus.OutputTruncated))]
+        [TestCase("stop", "{", nameof(GeminiBatchStatus.Failed))]
+        [TestCase("stop", "{\"results\":[]} trailing", nameof(GeminiBatchStatus.Failed))]
+        public async Task OpenRouterDistinguishesTruncationFromMalformedJson(string reason, string content, string expected)
+        {
+            using (var http = new HttpClient(new FakeHttp(_ => Task.FromResult(OpenRouterResponse(reason, content)))))
+                Assert.That((await new OpenRouterHttpClient(http, "router-key", null, null).GradeAsync(Sheets(1))).Status.ToString(),
+                    Is.EqualTo(expected));
+        }
+
+        [TestCase(429, nameof(GeminiBatchStatus.RateLimited))]
+        [TestCase(413, nameof(GeminiBatchStatus.PayloadTooLarge))]
+        public async Task OpenRouterMapsHttpErrorsAndPreservesRetryAfter(int status, string expected)
+        {
+            using (var http = new HttpClient(new FakeHttp(request =>
+            {
+                Assert.That(request.RequestUri.AbsoluteUri, Is.EqualTo("https://router.example/custom/v1/chat/completions"));
+                var response = Response((HttpStatusCode)status, "{}");
+                if (status == 429)
+                    response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(18));
+                return Task.FromResult(response);
+            })))
+            {
+                var result = await new OpenRouterHttpClient(http, "router-key", "vendor/model", "https://router.example/custom/v1/")
+                    .GradeAsync(Drawings(1));
+                Assert.That(result.Status.ToString(), Is.EqualTo(expected));
+                Assert.That(result.RetryAfter, Is.EqualTo(status == 429 ? TimeSpan.FromSeconds(18) : (TimeSpan?)null));
+            }
+        }
+
+        [Test]
+        public async Task OpenRouterSharesRateLimitAcrossClientInstances()
+        {
+            int sends = 0;
+            using (var http = new HttpClient(new FakeHttp(_ =>
+            {
+                sends++;
+                var response = Response((HttpStatusCode)429, "{}");
+                response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(1));
+                return Task.FromResult(response);
+            })))
+            {
+                var first = new OpenRouterHttpClient(http, "router-key", null, null, shareQuota: true);
+                var second = new OpenRouterHttpClient(http, "router-key", null, null, shareQuota: true);
+                Assert.That((await first.GradeAsync(Sheets(1))).Status, Is.EqualTo(GeminiBatchStatus.RateLimited));
+                var blocked = await second.GradeAsync(Sheets(1));
+                Assert.That(blocked.Status, Is.EqualTo(GeminiBatchStatus.RateLimited));
+                Assert.That(blocked.RetryAfter, Is.GreaterThan(TimeSpan.Zero));
+                Assert.That(sends, Is.EqualTo(1));
+            }
+        }
+
+        [Test]
+        public async Task OpenRouterPropagatesCallerCancellation()
+        {
+            var started = new TaskCompletionSource<bool>();
+            using (var http = new HttpClient(new FakeHttp(async (_, token) =>
+            {
+                started.TrySetResult(true);
+                await Task.Delay(Timeout.Infinite, token);
+                return OpenRouterResponse("stop", "{}");
+            })))
+            using (var cancel = new CancellationTokenSource())
+            {
+                var grading = new OpenRouterHttpClient(http, "router-key", null, null).GradeAsync(Sheets(1), cancel.Token);
+                await started.Task;
+                cancel.Cancel();
+                Assert.CatchAsync<OperationCanceledException>(async () => await grading);
+            }
+        }
+
+        [TestCase("router-key", "vendor/model", true, "vendor/model")]
+        [TestCase("router-key", null, true, "google/gemini-3.5-flash")]
+        [TestCase(" ", "vendor/model", false, "gemini-custom")]
+        [TestCase(null, null, false, "gemini-custom")]
+        public void OpenRouterTakesPrecedenceOnlyWithAConfiguredKey(string routerKey, string routerModel, bool openRouter, string expectedModel)
+        {
+            var settings = new NameValueCollection
+            {
+                ["Gemini:ApiKey"] = "google-key",
+                ["Gemini:Model"] = "gemini-custom",
+                ["OpenRouter:ApiKey"] = routerKey,
+                ["OpenRouter:Model"] = routerModel
+            };
+            var client = GradingClient.Create(settings);
+            Assert.That(client, Is.TypeOf(openRouter ? typeof(OpenRouterHttpClient) : typeof(GeminiHttpClient)));
+            Assert.That(client.Configured, Is.True);
+            Assert.That(client.Model, Is.EqualTo(expectedModel));
+        }
+
+        private static HttpResponseMessage OpenRouterResponse(string reason, string content) =>
+            Response(HttpStatusCode.OK, JsonConvert.SerializeObject(new
+            {
+                choices = new[] { new { finish_reason = reason, message = new { content, reasoning = "Not the JSON result" } } }
+            }));
+
         [Test]
         public async Task AwaitsScopedExamFinalizationBeforeSelectingLatestSubmissions()
         {

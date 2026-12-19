@@ -1145,8 +1145,8 @@
                     $('#geminiGradingLabel').text(sheets ? 'Chấm tự động (Gemini) – Excel/Sheets' : 'Chấm draw.io bằng Gemini');
                     $('#gemini-submission-label').text(sheets ? 'Học sinh / Câu hỏi' : 'Học sinh / Tên tệp');
                     $('#gemini-privacy-note').text(sheets
-                        ? 'Yêu cầu chấm, dữ liệu đối chiếu từ tệp chấm điểm và phần thay đổi của bài làm sẽ được gửi tới Gemini của Google bằng mã ẩn danh. Không nhập dữ liệu cá nhân trong bảng tính.'
-                        : 'Ảnh bài làm, tên tệp có họ tên học sinh và tiêu chí sẽ được gửi tới Gemini của Google.');
+                        ? 'Yêu cầu chấm, dữ liệu đối chiếu từ tệp chấm điểm và phần thay đổi của bài làm sẽ được gửi tới dịch vụ AI đang cấu hình bằng mã ẩn danh. Không nhập dữ liệu cá nhân trong bảng tính.'
+                        : 'Ảnh bài làm, tên tệp có họ tên học sinh và tiêu chí sẽ được gửi tới dịch vụ AI đang cấu hình.');
                     $apply.text(sheets ? 'Xác nhận các điểm đã chọn' : 'Lưu điểm đã duyệt');
                     $('#gemini-grading-scope').text($('#exam-filter-class option:selected').text().trim() + ' · ' +
                         $('#exam-filter-exam option:selected').text().trim());
@@ -1182,7 +1182,7 @@
                     }
                     if (!configured || !sheets || result.questionIds.length)
                         $config.text(configured ? 'Mô hình đang dùng: ' + result.model
-                            : 'Gemini chưa được cấu hình. Quản trị máy chủ cần thêm Gemini:ApiKey vào AppSettings.config.' +
+                            : 'Chưa cấu hình dịch vụ chấm AI. Quản trị máy chủ cần kiểm tra OpenRouter:ApiKey hoặc Gemini:ApiKey trong AppSettings.config.' +
                                 (sheets ? '' : ' Có thể dùng ZIP cho Gemini Web.'));
                     if (result.regradeJobId && !busy) {
                         const id = result.regradeJobId;
