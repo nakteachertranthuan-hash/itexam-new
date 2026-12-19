@@ -6,6 +6,9 @@
     <ExcludeFromPackageFiles Include="App_Data\SA.json;App_Data\keys_sa.json">
       <FromTarget>itexam-v2.wpp.targets</FromTarget>
     </ExcludeFromPackageFiles>
+    <ExcludeFromPackageFolders Include="Cheats">
+      <FromTarget>itexam-v2.wpp.targets</FromTarget>
+    </ExcludeFromPackageFolders>
     <MsDeploySkipRules Include="KeepServerOnlyEmailKey">
       <ObjectName>filePath</ObjectName>
       <AbsolutePath>App_Data\\keys_sa\.json$</AbsolutePath>
