@@ -56,7 +56,6 @@ console.log('PASS teacher desk: deep links, Back/Forward state, unknown-hash fal
 async function checkSubmissionZipDownload() {
     const selection = { classId: '8 A', examId: '0' };
     const downloads = [];
-    const alerts = [];
     const revoked = [];
     const blobParts = [];
     const timers = new Map();
@@ -81,14 +80,36 @@ async function checkSubmissionZipDownload() {
         on(event, callback) { assert.equal(event, 'click'); handler = callback; }
     };
     const originalLabel = button.label;
+    const notice = element('alert-info d-none');
+    const close = element('d-none');
+    const message = { text(value) { this.value = value; } };
+    function element(classes) {
+        const names = new Set(classes.split(' '));
+        return {
+            names,
+            addClass(name) { names.add(name); return this; },
+            removeClass(values) { for (const name of values.split(' ')) names.delete(name); return this; },
+            toggleClass(name, enabled) { if (enabled) names.add(name); else names.delete(name); return this; },
+            on(event, callback) { assert.equal(event, 'click'); this.click = callback; }
+        };
+    }
+    function expectNotice(value, state) {
+        assert.equal(notice.names.has('d-none'), false);
+        assert.deepEqual([...notice.names], ['alert-' + state]);
+        assert.equal(close.names.has('d-none'), state === 'info');
+        if (typeof value === 'string') assert.equal(message.value, value);
+        else assert.match(message.value, value);
+    }
     const downloadContext = {
         $(selector) {
             if (selector === button || selector === '#btn-download-exam-submissions') return button;
             if (selector === '#exam-filter-class') return { val: () => selection.classId };
             if (selector === '#exam-filter-exam') return { val: () => selection.examId };
+            if (selector === '#exam-submission-zip-notice') return notice;
+            if (selector === '#dismiss-exam-submission-zip-notice') return close;
+            if (selector === '#exam-submission-zip-message') return message;
             return { prop() {} };
         },
-        Swal: { fire({ icon, text }) { assert.equal(icon, 'error'); alerts.push(text); } },
         window: { crypto: { getRandomValues: bytes => bytes.fill(1) } },
         Blob: class extends Blob {
             constructor(parts, options) {
@@ -131,6 +152,7 @@ async function checkSubmissionZipDownload() {
     assert.ok(refreshStart >= 0 && refreshEnd > refreshStart && zipStart >= 0 && zipEnd > zipStart);
     vm.createContext(downloadContext);
     assert.ok(source.includes('@Url.Action("DownloadSubmissions", "ExamDrawingZip")'));
+    assert.match(source, /<\/main>\s*<div id="exam-submission-zip-notice" class="[^"]*position-fixed/);
     const controller = fs.readFileSync(path.join(__dirname, '../Controllers/DashboardControllers.cs'), 'utf8');
     assert.match(controller, /Task<ActionResult> Download\([^\n]+\)\s*=>\s*DownloadArchive\(examId, classId, progressToken, drawingsOnly: true\)/,
         'The standalone draw.io ZIP export still delegates to the archive route');
@@ -142,14 +164,19 @@ async function checkSubmissionZipDownload() {
         const pending = handler.call(button);
         assert.equal(button.disabled, true);
         assert.equal(button.label, 'Đang tải ZIP...');
+        expectNotice(button.label, 'info');
+        close.click();
+        expectNotice(button.label, 'info');
         downloadContext.refreshExamActions();
         assert.equal(button.disabled, true, 'Changing filters may not re-enable an in-flight request');
         await handler.call(button);
         respond({ ok: false, status, text: async () => text });
         await pending;
-        assert.equal(alerts.at(-1), text);
+        expectNotice(text, 'danger');
         assert.equal(button.label, originalLabel);
         assert.equal(button.disabled, false);
+        close.click();
+        assert.equal(notice.names.has('d-none'), true);
     }
     assert.equal(requests, 2);
     assert.deepEqual(downloads, []);
@@ -168,7 +195,7 @@ async function checkSubmissionZipDownload() {
         const rejected = handler.call(button);
         respond(response);
         await rejected;
-        assert.match(alerts.at(-1), expectedMessage);
+        expectNotice(expectedMessage, 'danger');
         assert.equal(button.disabled, false);
         assert.equal(button.label, originalLabel);
     }
@@ -180,6 +207,7 @@ async function checkSubmissionZipDownload() {
         timers.delete(id);
         await poll();
         assert.equal(button.label, label);
+        expectNotice(label, 'info');
     }
     selection.classId = '';
     const chunks = [
@@ -200,6 +228,7 @@ async function checkSubmissionZipDownload() {
             async read() {
                 const chunk = chunks.shift();
                 assert.equal(button.label, chunk.label);
+                expectNotice(chunk.label, 'info');
                 return chunk;
             },
             releaseLock() {}
@@ -211,11 +240,15 @@ async function checkSubmissionZipDownload() {
     assert.equal(button.disabled, true, 'Do not re-enable if the teacher cleared the class while downloading');
     assert.equal(button.label, originalLabel);
     assert.equal(timers.size, 0);
+    expectNotice(/Ảnh lớp\.zip$/, 'success');
+    close.click();
+    assert.equal(notice.names.has('d-none'), true);
 
+    const updateProgress = label => button.text(label);
     const withoutLength = await downloadContext.readExamSubmissionZip({
         headers: { get: () => null },
         blob: async () => 'zip bytes'
-    }, button);
+    }, updateProgress);
     assert.equal(withoutLength, 'zip bytes');
     assert.equal(button.label, 'Đang tải về…');
 
@@ -232,7 +265,7 @@ async function checkSubmissionZipDownload() {
             },
             releaseLock() {}
         }) }
-    }, button);
+    }, updateProgress);
     assert.equal(largeZip.type, 'application/zip');
     assert.equal(largeZip.size, 2 * batchSize + 1);
     assert.equal(blobParts.length, 4);
@@ -245,7 +278,7 @@ async function checkSubmissionZipDownload() {
     assert.equal(name('attachment; filename="Đề; lớp.zip"; filename*=UTF-8\'\'%GG'), 'Đề; lớp.zip');
     assert.equal(name("attachment; filename*=UTF-8''..%2F8A.zip"), '_8A.zip');
     assert.equal(name(null), 'Bai-lam.zip');
-    console.log('PASS teacher desk: ZIP errors and expired sessions stay in place; ZIP stages, download percentage, and UTF-8 filenames');
+    console.log('PASS teacher desk: ZIP notice shows stages, download percentage, success, and errors and can be dismissed when done; UTF-8 filenames preserved');
 }
 
 checkSubmissionZipDownload().catch(error => {
