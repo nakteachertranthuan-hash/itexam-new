@@ -86,6 +86,33 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void FormulaFillNearChangeLimitRetainsTypeMetadataAndBoundedRawContext()
+        {
+            const int formulaCount = 45;
+            const int changeLimit = 24000;
+            string rawInput = new string('r', 7900);
+            using (var template = MakeWorkbook("Điền công thức (1 điểm)", rawText: rawInput))
+            using (var formulasOnly = MakeWorkbook(null, rawText: rawInput, formulaCount: formulaCount))
+            {
+                var baseline = SheetsGradingWorkbook.Read(template, true);
+                var sample = JArray.Parse(SheetsGradingWorkbook.Read(formulasOnly, false).DifferenceFrom(baseline))
+                    .Single(tab => (string)tab["sheet"] == "DuLieu")["cells"];
+                foreach (var change in sample)
+                    ((JObject)change["after"]).Remove("DataType");
+                int padding = changeLimit - sample.ToString(Newtonsoft.Json.Formatting.None).Length - 300;
+                using (var completed = MakeWorkbook(null, rawText: rawInput, formulaCount: formulaCount, addedText: new string('x', padding)))
+                {
+                    string evidence = SheetsGradingWorkbook.Read(completed, false).DifferenceFrom(baseline);
+                    var data = JArray.Parse(evidence).Single(tab => (string)tab["sheet"] == "DuLieu");
+                    Assert.That(data["cells"].Count(), Is.EqualTo(formulaCount + 1));
+                    Assert.That(data["cells"].ToString(Newtonsoft.Json.Formatting.None).Length, Is.GreaterThan(changeLimit));
+                    Assert.That((string)data["cells"].First["after"]["DataType"], Is.Not.Empty);
+                    Assert.That((string)data["raw"].Single(input => (string)input[0] == "A3")[1], Is.EqualTo(rawInput));
+                }
+            }
+        }
+
+        [Test]
         public void RejectsEvidenceInsteadOfSilentlyTruncatingAChangedCell()
         {
             using (var template = MakeWorkbook("Thêm mô tả (1 điểm)"))
@@ -96,7 +123,8 @@ namespace itexam_v2.Tests
             }
         }
 
-        private static MemoryStream MakeWorkbook(string requirements, string result = null, string rawText = null, bool numericText = false)
+        private static MemoryStream MakeWorkbook(string requirements, string result = null, string rawText = null,
+            bool numericText = false, int formulaCount = 0, string addedText = null)
         {
             var buffer = new MemoryStream();
             using (var workbook = new XLWorkbook())
@@ -114,6 +142,10 @@ namespace itexam_v2.Tests
                     raw.Cell("B1").FormulaA1 = result;
                 else if (result != null)
                     raw.Cell("B1").Value = result;
+                for (int row = 1; row <= formulaCount; row++)
+                    raw.Cell(row, 2).FormulaA1 = "A1+A2";
+                if (addedText != null)
+                    raw.Cell("C1").Value = addedText;
                 workbook.Worksheets.Add("ThongKe").Cell("A1").Value = "Không đổi";
                 workbook.SaveAs(buffer, new SaveOptions { EvaluateFormulasBeforeSaving = true });
             }

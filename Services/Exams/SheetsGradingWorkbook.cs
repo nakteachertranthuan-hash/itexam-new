@@ -18,7 +18,7 @@ namespace itexam_v2.Services.Exams
         internal const int MaxBytes = 20 * 1024 * 1024;
         private const int MaxCells = 25000;
         private const int MaxTabs = 30;
-        private const int MaxEvidenceChars = 24000;
+        private const int MaxChangeChars = 24000;
         private const int MaxRawContextChars = 8000;
         private const int MaxRubricChars = 8000;
         private readonly Dictionary<string, Sheet> _sheets = new Dictionary<string, Sheet>(StringComparer.Ordinal);
@@ -115,7 +115,7 @@ namespace itexam_v2.Services.Exams
         {
             var evidence = new JArray();
             var rawContext = new List<(JObject Tab, List<KeyValuePair<string, Cell>> Cells)>();
-            int chars = 2;
+            int changeChars = 0;
             foreach (string name in template._sheets.Keys.Union(_sheets.Keys).Where(name => name != RequirementsTab))
             {
                 template._sheets.TryGetValue(name, out var before);
@@ -135,21 +135,22 @@ namespace itexam_v2.Services.Exams
                             unchangedInputs.Add(new KeyValuePair<string, Cell>(address, old));
                         continue;
                     }
-                    var change = new { address, before = old, after = current };
-                    chars += JsonConvert.SerializeObject(change).Length + 1;
-                    if (chars > MaxEvidenceChars)
+                    changeChars += JsonConvert.SerializeObject(new
+                    {
+                        address,
+                        before = old?.ChangeContent(),
+                        after = current?.ChangeContent()
+                    }).Length + 1;
+                    if (changeChars > MaxChangeChars)
                         throw TooLarge();
-                    cells.Add(change);
+                    cells.Add(new { address, before = old, after = current });
                 }
                 var tab = JObject.FromObject(new { sheet = name, beforeCharts = before?.Charts, afterCharts = after?.Charts,
                     cells, raw = Array.Empty<object>(), rawTruncated = false });
                 evidence.Add(tab);
                 rawContext.Add((tab, unchangedInputs));
             }
-            int remaining = MaxEvidenceChars - evidence.ToString(Formatting.None).Length;
-            if (remaining < 0)
-                throw TooLarge();
-            remaining = Math.Min(remaining, MaxRawContextChars);
+            int remaining = MaxRawContextChars;
             foreach (var (tab, inputs) in rawContext)
             {
                 var raw = (JArray)tab["raw"];
@@ -184,6 +185,8 @@ namespace itexam_v2.Services.Exams
             public string DataType { get; set; }
             public string Formula { get; set; }
             public string Format { get; set; }
+
+            internal object ChangeContent() => new { Value, Formula, Format };
         }
     }
 }
