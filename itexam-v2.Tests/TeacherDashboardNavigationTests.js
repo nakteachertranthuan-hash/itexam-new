@@ -5,6 +5,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../Views/TeacherDashboard/Index.cshtml'), 'utf8');
+assert.doesNotMatch(source, /Gemini|OpenRouter|CheckAiGradingConnections/i, 'AI grading is not available in the teacher dashboard');
+assert.match(source, /id="btn-open-import-exam-grades"/, 'Manual grade import remains available');
 const start = source.indexOf('function openDashboardTabFromHash()');
 const end = source.indexOf("$(window).on('hashchange'", start);
 assert.ok(start >= 0 && end > start, 'Production dashboard navigation must be found');
@@ -129,7 +131,9 @@ async function checkSubmissionZipDownload() {
     assert.ok(refreshStart >= 0 && refreshEnd > refreshStart && zipStart >= 0 && zipEnd > zipStart);
     vm.createContext(downloadContext);
     assert.ok(source.includes('@Url.Action("DownloadSubmissions", "ExamDrawingZip")'));
-    assert.ok(source.includes('zipLink.href = downloadExamDrawingsUrl'));
+    const controller = fs.readFileSync(path.join(__dirname, '../Controllers/DashboardControllers.cs'), 'utf8');
+    assert.match(controller, /Task<ActionResult> Download\([^\n]+\)\s*=>\s*DownloadArchive\(examId, classId, progressToken, drawingsOnly: true\)/,
+        'The standalone draw.io ZIP export still delegates to the archive route');
     vm.runInContext("let downloadingExamSubmissions = false; const downloadExamSubmissionsUrl = '/ExamDrawingZip/DownloadSubmissions';" +
         "const examDrawingZipProgressUrl = '/ExamDrawingZip/Progress';" +
         source.slice(refreshStart, refreshEnd) + source.slice(zipStart, zipEnd), downloadContext);
