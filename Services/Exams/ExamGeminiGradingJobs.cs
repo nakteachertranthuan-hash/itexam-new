@@ -28,8 +28,9 @@ namespace itexam_v2.Services.Exams
         internal model_Result<GeminiGradingPreview> Result => Volatile.Read(ref _result);
 
         internal static model_Result<Guid> Start(int examId, int classId, bool onlyUngraded, string criteria,
-            UserSessionModel owner, string sessionId, bool sheets = false)
+            UserSessionModel owner, string sessionId, SheetsGradingWorkbook gradingFile = null)
         {
+            bool sheets = gradingFile != null;
             var scope = new UserSessionModel
             {
                 UserId = owner.UserId, SchoolId = owner.SchoolId, Role = owner.Role, SubjectId = owner.SubjectId
@@ -50,7 +51,7 @@ namespace itexam_v2.Services.Exams
                 try
                 {
                     HostingEnvironment.QueueBackgroundWorkItem(stopping =>
-                        RunAsync(job, key, onlyUngraded, criteria, scope, stopping));
+                        RunAsync(job, key, onlyUngraded, criteria, gradingFile, scope, stopping));
                 }
                 catch (InvalidOperationException)
                 {
@@ -69,7 +70,7 @@ namespace itexam_v2.Services.Exams
             owner.IsTeacher && owner.SchoolId == SchoolId && string.Equals(SessionId, sessionId, StringComparison.Ordinal);
 
         private static async Task RunAsync(ExamGeminiGradingJobs job, string key, bool onlyUngraded, string criteria,
-            UserSessionModel scope, CancellationToken stopping)
+            SheetsGradingWorkbook gradingFile, UserSessionModel scope, CancellationToken stopping)
         {
             model_Result<GeminiGradingPreview> result;
             try
@@ -83,7 +84,7 @@ namespace itexam_v2.Services.Exams
                     var workflow = new ExamWorkflowService(db, auth, new QuestionStrategyFactory(), practiceService: practice);
                     var service = new ExamGeminiDrawioGradingService(db, practice, new GeminiHttpClient(),
                         workflow.FinalizeExpiredAttemptsForExamAsync, wait => Task.Delay(wait, stopping), drive);
-                    result = await service.GradeAsync(job.ExamId, job.ClassId, onlyUngraded, criteria, scope, job.Sheets);
+                    result = await service.GradeAsync(job.ExamId, job.ClassId, onlyUngraded, criteria, scope, gradingFile);
                 }
             }
             catch (Exception)

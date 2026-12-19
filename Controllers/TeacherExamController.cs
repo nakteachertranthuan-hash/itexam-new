@@ -122,22 +122,6 @@ namespace itexam_v2.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public JsonResult PreviewSheetsRequirements(HttpPostedFileBase templateFile)
-        {
-            try
-            {
-                var upload = PracticeTemplateFiles.Read(WorkspaceAppType.GoogleSheets, templateFile?.FileName, templateFile?.InputStream);
-                using (var stream = new System.IO.MemoryStream(upload.Bytes, writable: false))
-                    return Json(model_Result<string>.Success(SheetsGradingWorkbook.Read(stream, template: true).Requirements));
-            }
-            catch (System.IO.InvalidDataException ex)
-            {
-                return Json(model_Result<string>.Fail(ex.Message));
-            }
-        }
-
-        [HttpPost]
-        [ValidateAntiForgeryToken]
         public async Task<JsonResult> SaveQuestion(QuestionUpsertViewModel model, HttpPostedFileBase templateFile)
         {
             if (!ModelState.IsValid)

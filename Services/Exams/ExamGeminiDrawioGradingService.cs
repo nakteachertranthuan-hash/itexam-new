@@ -48,8 +48,9 @@ namespace itexam_v2.Services.Exams
         }
 
         internal async Task<model_Result<GeminiGradingPreview>> GradeAsync(int examId, int classId, bool onlyUngraded,
-            string customCriteria, UserSessionModel teacher, bool sheets = false)
+            string customCriteria, UserSessionModel teacher, SheetsGradingWorkbook gradingFile = null)
         {
+            bool sheets = gradingFile != null;
             if (!_gemini.Configured)
                 return model_Result<GeminiGradingPreview>.Fail("Gemini chưa được cấu hình trên máy chủ.");
             customCriteria = customCriteria?.Trim();
@@ -71,7 +72,6 @@ namespace itexam_v2.Services.Exams
                     a.CloudFileId, a.PermissionId, a.DriveLockedAt, a.DriveVerificationCutoff, a.DriveVerifiedAtUtc, a.DriveVerifiedRevisionId })
                 .ToListAsync();
             var images = artifacts.ToDictionary(a => (a.AttemptId, a.QuestionId));
-            var templates = new Dictionary<string, (SheetsGradingWorkbook Workbook, string Error)>(StringComparer.Ordinal);
             var drawings = new List<GeminiDrawing>();
             foreach (var attempt in attempts.OrderBy(a => a.Student.FullName).ThenBy(a => a.Id))
             {
@@ -88,7 +88,7 @@ namespace itexam_v2.Services.Exams
                         CurrentScore = answer.ManualGradedAt.HasValue ? (decimal?)answer.EarnedScore : null,
                         GradeVersion = GradeVersion(answer)
                     };
-                    var drawing = new GeminiDrawing { Row = row, Criteria = Criteria(answer, customCriteria) };
+                    var drawing = new GeminiDrawing { Row = row, Criteria = sheets ? null : Criteria(answer, customCriteria) };
                     drawings.Add(drawing);
                     if (!row.MaxScore.HasValue || (!sheets && string.IsNullOrWhiteSpace(drawing.Criteria)))
                     {
@@ -104,31 +104,13 @@ namespace itexam_v2.Services.Exams
                         if (!HasLockedSheet(image.CloudFileId, image.PermissionId, image.DriveLockedAt,
                             image.DriveVerificationCutoff, image.DriveVerifiedAtUtc, image.DriveVerifiedRevisionId, image.CaptureError))
                             continue;
-                        string templateId = PracticeOptions(answer).TemplateFileId?.Trim();
-                        if (string.IsNullOrWhiteSpace(templateId))
-                        {
-                            row.Message = "Câu hỏi chưa có tệp mẫu chứa sheet YEU_CAU.";
-                            continue;
-                        }
-                        if (!templates.TryGetValue(templateId, out var template))
-                        {
-                            template = await ReadTemplateAsync(templateId);
-                            templates.Add(templateId, template);
-                        }
-                        if (template.Error != null)
-                        {
-                            row.Message = template.Error;
-                            continue;
-                        }
                         try
                         {
                             using (var stream = await _drive.ExportLockedPracticeAsync(image.CloudFileId, image.PermissionId,
                                 SheetsGradingWorkbook.MimeType, image.DriveVerificationCutoff.Value, image.DriveVerifiedRevisionId))
                             {
-                                drawing.Evidence = SheetsGradingWorkbook.Read(stream, template: false).DifferenceFrom(template.Workbook);
+                                PrepareSheetsEvidence(drawing, stream, gradingFile);
                             }
-                            drawing.Criteria = string.Join("\n", new[] { template.Workbook.Requirements, drawing.Criteria }
-                                .Where(s => !string.IsNullOrWhiteSpace(s)));
                             row.GradeVersion = SheetGradeVersion(answer, image.DriveVerifiedRevisionId, image.DriveVerifiedAtUtc.Value);
                         }
                         catch (InvalidDataException ex) { row.Message = ex.Message; }
@@ -156,18 +138,10 @@ namespace itexam_v2.Services.Exams
             return model_Result<GeminiGradingPreview>.Success(await GradeDrawingsAsync(drawings, sheets));
         }
 
-        private async Task<(SheetsGradingWorkbook Workbook, string Error)> ReadTemplateAsync(string templateId)
+        internal static void PrepareSheetsEvidence(GeminiDrawing drawing, Stream submission, SheetsGradingWorkbook gradingFile)
         {
-            try
-            {
-                using (var stream = await _drive.ExportSheetsGradingTemplateAsync(templateId))
-                    return (SheetsGradingWorkbook.Read(stream, template: true), null);
-            }
-            catch (InvalidDataException ex) { return (null, ex.Message); }
-            catch (Exception ex) when (!(ex is OperationCanceledException))
-            {
-                return (null, "Không đọc được tệp đề Sheets riêng từ Google Drive.");
-            }
+            drawing.Evidence = SheetsGradingWorkbook.ReadSubmission(submission).DifferenceFrom(gradingFile);
+            drawing.Criteria = gradingFile.Requirements;
         }
 
         internal async Task<List<ExamAttempt>> LoadAfterExpirySweepAsync(int examId, UserSessionModel teacher,

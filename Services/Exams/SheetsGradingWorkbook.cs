@@ -21,9 +21,15 @@ namespace itexam_v2.Services.Exams
         private const int MaxChangeChars = 24000;
         private const int MaxRawContextChars = 8000;
         private const int MaxRubricChars = 8000;
-        private readonly Dictionary<string, Sheet> _sheets = new Dictionary<string, Sheet>(StringComparer.Ordinal);
+        private readonly Dictionary<string, Sheet> _sheets = new Dictionary<string, Sheet>(StringComparer.OrdinalIgnoreCase);
+        private string _firstSheet;
+        internal string Requirements { get; private set; }
 
-        internal static SheetsGradingWorkbook Read(Stream input, bool template)
+        internal static SheetsGradingWorkbook ReadGradingFile(Stream input) => Read(input, gradingFile: true);
+
+        internal static SheetsGradingWorkbook ReadSubmission(Stream input) => Read(input, gradingFile: false);
+
+        private static SheetsGradingWorkbook Read(Stream input, bool gradingFile)
         {
             if (input == null || !input.CanSeek || input.Length == 0 || input.Length > MaxBytes)
                 throw new InvalidDataException("Tệp Excel trống hoặc vượt quá 20 MB.");
@@ -41,6 +47,8 @@ namespace itexam_v2.Services.Exams
                 Dictionary<string, int> charts;
                 using (var document = SpreadsheetDocument.Open(input, false))
                 {
+                    if (gradingFile && document.DocumentType != DocumentFormat.OpenXml.SpreadsheetDocumentType.Workbook)
+                        throw new InvalidDataException("Tệp chấm điểm phải là tệp Excel .xlsx.");
                     var book = document.WorkbookPart;
                     charts = book.Workbook.Sheets.Elements<DocumentFormat.OpenXml.Spreadsheet.Sheet>()
                         .ToDictionary(s => s.Name.Value,
@@ -52,21 +60,33 @@ namespace itexam_v2.Services.Exams
                 int cellCount = 0;
                 using (var workbook = new XLWorkbook(input))
                 {
+                    if (workbook.Worksheets.Count > MaxTabs)
+                        throw TooLarge();
+                    IXLWorksheet rubric = null;
+                    if (gradingFile)
+                    {
+                        if (workbook.Worksheets.Count != 2)
+                            throw new InvalidDataException("Tệp chấm điểm phải có đúng hai sheet: bảng dữ liệu và yêu cầu chấm theo từng phần.");
+                        rubric = workbook.Worksheets.FirstOrDefault(sheet =>
+                            string.Equals(sheet.Name, RequirementsTab, StringComparison.OrdinalIgnoreCase))
+                            ?? workbook.Worksheet(2);
+                        result.Requirements = ReadRequirements(rubric);
+                    }
                     foreach (var sheet in workbook.Worksheets)
                     {
-                        if (result._sheets.Count >= MaxTabs)
-                            throw TooLarge();
-                        if (!template && sheet.Name == RequirementsTab)
+                        if (gradingFile ? sheet.Name == rubric.Name :
+                            string.Equals(sheet.Name, RequirementsTab, StringComparison.OrdinalIgnoreCase))
                             continue;
 
                         var captured = new Sheet { Charts = charts[sheet.Name] };
                         result._sheets.Add(sheet.Name, captured);
+                        if (result._firstSheet == null)
+                            result._firstSheet = sheet.Name;
                         foreach (var cell in sheet.CellsUsed(XLCellsUsedOptions.AllFormats | XLCellsUsedOptions.Contents))
                         {
                             if (++cellCount > MaxCells)
                                 throw TooLarge();
-                            string value = Convert.ToString(cell.HasFormula ? cell.CachedValue : cell.Value,
-                                CultureInfo.InvariantCulture) ?? string.Empty;
+                            string value = CellValue(cell);
                             string formula = cell.HasFormula ? cell.FormulaA1 : null;
                             var style = cell.Style;
                             captured.Cells.Add(cell.Address.ToString(), new Cell
@@ -74,7 +94,7 @@ namespace itexam_v2.Services.Exams
                                 Value = value,
                                 DataType = cell.DataType.ToString(),
                                 Formula = formula,
-                                Format = template && sheet.Name == RequirementsTab ? null : JsonConvert.SerializeObject(new
+                                Format = JsonConvert.SerializeObject(new
                                 {
                                     number = style.NumberFormat.Format,
                                     numberId = style.NumberFormat.NumberFormatId,
@@ -88,15 +108,9 @@ namespace itexam_v2.Services.Exams
                         }
                     }
                 }
-                if (template)
-                {
-                    if (result.Requirements.Length == 0)
-                        throw new InvalidDataException("Tệp đề phải có sheet YEU_CAU ghi yêu cầu và số điểm từng ý.");
-                    if (result._sheets.Count <= 1)
-                        throw new InvalidDataException("Tệp đề phải có ít nhất một sheet dữ liệu thô ngoài YEU_CAU.");
-                    if (result.Requirements.Length > MaxRubricChars)
-                        throw new InvalidDataException("Nội dung sheet YEU_CAU quá dài để chấm tự động.");
-                }
+                if (gradingFile && !result._sheets[result._firstSheet].Cells.Values.Any(cell =>
+                    !string.IsNullOrWhiteSpace(cell.Value) || cell.Formula != null))
+                    throw new InvalidDataException("Sheet bảng dữ liệu trong tệp chấm điểm không được để trống.");
                 return result;
             }
             catch (Exception ex) when (!(ex is InvalidDataException) && !(ex is OperationCanceledException) &&
@@ -106,19 +120,54 @@ namespace itexam_v2.Services.Exams
             }
         }
 
-        internal string Requirements => _sheets.TryGetValue(RequirementsTab, out var sheet)
-            ? string.Join("\n", sheet.Cells.Where(pair => !string.IsNullOrWhiteSpace(pair.Value.Value))
-                .Select(pair => pair.Key + ": " + pair.Value.Value))
-            : string.Empty;
+        private static string ReadRequirements(IXLWorksheet rubric)
+        {
+            var parts = new List<string>();
+            decimal total = 0;
+            int chars = 0;
+            var rows = rubric.Columns(1, 2).CellsUsed()
+                .Select(cell => cell.Address.RowNumber).Distinct().OrderBy(number => number);
+            bool first = true;
+            foreach (int row in rows)
+            {
+                var requirement = rubric.Cell(row, 1);
+                var points = rubric.Cell(row, 2);
+                string text = CellValue(requirement).Trim();
+                string score = CellValue(points).Trim();
+                if (text.Length == 0 && score.Length == 0)
+                    continue;
+                bool header = first && (string.Equals(score, "Điểm", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(score, "Số điểm", StringComparison.OrdinalIgnoreCase));
+                first = false;
+                if (header)
+                    continue;
+                if (text.Length == 0 || !decimal.TryParse(score.Replace(',', '.'), NumberStyles.AllowDecimalPoint,
+                    CultureInfo.InvariantCulture, out decimal value) || value <= 0 || value > decimal.MaxValue - total)
+                    throw new InvalidDataException($"Sheet yêu cầu, dòng {row}: cột A phải ghi yêu cầu, cột B phải là số điểm lớn hơn 0.");
+                total += value;
+                string part = text + " (" + value.ToString(CultureInfo.InvariantCulture) + " điểm)";
+                chars += part.Length + 1;
+                if (chars > MaxRubricChars)
+                    throw new InvalidDataException("Nội dung sheet yêu cầu quá dài để chấm tự động.");
+                parts.Add(part);
+            }
+            if (parts.Count == 0)
+                throw new InvalidDataException("Sheet yêu cầu phải có ít nhất một mục chấm với số điểm lớn hơn 0.");
+            return string.Join("\n", parts) + "\nTổng điểm theo tệp: " + total.ToString(CultureInfo.InvariantCulture);
+        }
 
-        internal string DifferenceFrom(SheetsGradingWorkbook template)
+        private static string CellValue(IXLCell cell) =>
+            Convert.ToString(cell.HasFormula ? cell.CachedValue : cell.Value, CultureInfo.InvariantCulture) ?? string.Empty;
+
+        internal string DifferenceFrom(SheetsGradingWorkbook baseline)
         {
             var evidence = new JArray();
             var rawContext = new List<(JObject Tab, List<KeyValuePair<string, Cell>> Cells)>();
             int changeChars = 0;
-            foreach (string name in template._sheets.Keys.Union(_sheets.Keys).Where(name => name != RequirementsTab))
+            string dataSheet = _sheets.ContainsKey(baseline._firstSheet) ? baseline._firstSheet : _firstSheet ?? baseline._firstSheet;
+            foreach (string name in _sheets.Keys.Union(new[] { dataSheet }, StringComparer.OrdinalIgnoreCase))
             {
-                template._sheets.TryGetValue(name, out var before);
+                var before = StringComparer.OrdinalIgnoreCase.Equals(name, dataSheet) ? baseline._sheets[baseline._firstSheet] : null;
                 _sheets.TryGetValue(name, out var after);
                 var cells = new List<object>();
                 var unchangedInputs = new List<KeyValuePair<string, Cell>>();

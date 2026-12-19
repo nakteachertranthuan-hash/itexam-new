@@ -344,18 +344,6 @@ namespace itexam_v2.Services.CloudStorage
             }
         }
 
-        internal async Task<Stream> ExportSheetsGradingTemplateAsync(string cloudFileId)
-        {
-            var drive = _getPracticeDrive();
-            var get = drive.Files.Get(cloudFileId);
-            get.Fields = PracticeFileFields;
-            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
-            if (file.MimeType != "application/vnd.google-apps.spreadsheet" || !IsPrivatePracticeFile(file) ||
-                !IsOwnerOnly(await ListDirectPracticePermissionsAsync(drive, file.Id)))
-                throw new InvalidOperationException("Tệp đề phải là Google Sheets riêng do hệ thống sở hữu.");
-            return await ExportFileAsync(drive, cloudFileId, SheetsGradingWorkbook.MimeType, CancellationToken.None);
-        }
-
         internal async Task<bool> HasLockedPracticeLinkReaderAsync(string cloudFileId, string studentPermissionId,
             DateTime? cutoffLocal = null)
         {
