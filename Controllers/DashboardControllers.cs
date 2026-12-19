@@ -110,6 +110,28 @@ namespace itexam_v2.Controllers
             return View(result.Data);
         }
 
+        [HttpGet]
+        public async Task<ActionResult> PracticalGrading(int? gradeLevel = null, int? examId = null, int? classId = null)
+        {
+            Response.Cache.SetNoStore();
+            var result = await _examService.GetPracticalGradingQueueAsync(_sessionHelper.GetCurrentSession(),
+                gradeLevel, examId, classId);
+            if (!result.IsSuccess) return new HttpStatusCodeResult(403);
+            return View(result.Data);
+        }
+
+        [HttpGet]
+        public async Task<ActionResult> PracticalGradingData(int? gradeLevel = null, int? examId = null, int? classId = null)
+        {
+            Response.Cache.SetNoStore();
+            var result = await _examService.GetPracticalGradingQueueAsync(_sessionHelper.GetCurrentSession(),
+                gradeLevel, examId, classId);
+            if (!result.IsSuccess) return new HttpStatusCodeResult(403);
+            var json = Json(result.Data, JsonRequestBehavior.AllowGet);
+            json.MaxJsonLength = int.MaxValue;
+            return json;
+        }
+
         /// <summary>
         /// Thu hồi quyền chỉnh sửa và khóa các tệp thực hành đang mở của một Lớp học và Chủ đề cụ thể.
         /// </summary>

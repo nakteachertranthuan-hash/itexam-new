@@ -48,6 +48,8 @@
                     <span class="workspace-submenu-title" aria-hidden="true">Bàn làm việc</span>
                     <a href="@Url.Action("Index", "TeacherDashboard")#exams" data-dashboard-tab="exams">Bài kiểm tra</a>
                     <a href="@Url.Action("Index", "TeacherDashboard")#practices" data-dashboard-tab="practices">Bài thực hành</a>
+                    <a href="@Url.Action("PracticalGrading", "TeacherDashboard")" class="@(controller == "teacherdashboard" && action == "practicalgrading" ? "is-active" : "")"
+                       aria-current="@(controller == "teacherdashboard" && action == "practicalgrading" ? "page" : null)">Chấm bài thực hành</a>
                     <a href="@Url.Action("Index", "TeacherDashboard")#student-accounts" data-dashboard-tab="student-accounts">Tài khoản học sinh</a>
                 </div>
             </div>

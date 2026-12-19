@@ -1,0 +1,176 @@
+@model itexam_v2.Models.Exams.PracticalGradingQueueViewModel
+@using Newtonsoft.Json
+@{
+    ViewBag.Title = "Chấm bài thực hành";
+}
+
+<main id="practical-grading" class="container-fluid py-4 px-lg-4"
+      data-page-url="@Url.Action("PracticalGrading", "TeacherDashboard")"
+      data-data-url="@Url.Action("PracticalGradingData", "TeacherDashboard")"
+      data-result-url="@Url.Action("Result", "Exam")">
+    <div class="mb-4">
+        <h1 class="h3 fw-bold">Chấm bài thực hành</h1>
+        <p class="text-muted mb-0">Chọn khối và kỳ kiểm tra để xem các bài thực hành chưa chấm.</p>
+    </div>
+
+    <div class="card mb-4">
+        <div class="card-body">
+            <div class="row g-3">
+                <div class="col-md-3">
+                    <label for="grading-grade" class="form-label fw-semibold">1. Chọn khối</label>
+                    <select id="grading-grade" class="form-select" disabled></select>
+                </div>
+                <div class="col-md-6">
+                    <label for="grading-exam" class="form-label fw-semibold">2. Chọn kỳ kiểm tra</label>
+                    <select id="grading-exam" class="form-select" disabled></select>
+                </div>
+                <div class="col-md-3">
+                    <label for="grading-class" class="form-label fw-semibold">Lọc theo lớp</label>
+                    <select id="grading-class" class="form-select" disabled></select>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-body">
+            <h2 class="h5 fw-bold">Bài thực hành chưa chấm</h2>
+            <p id="grading-status" class="text-muted mb-0" role="status"></p>
+            <p id="grading-error" class="text-danger mb-0" role="alert" hidden></p>
+            <noscript><p class="mb-0">Cần bật JavaScript để sử dụng trang chấm bài thực hành.</p></noscript>
+            <div id="grading-results" class="table-responsive" hidden>
+                <table class="table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th scope="col">Học sinh</th>
+                            <th scope="col">Lớp</th>
+                            <th scope="col">Thời gian nộp</th>
+                            <th scope="col">Câu chờ chấm</th>
+                            <th scope="col">Điểm tạm tính</th>
+                            <th scope="col">Thao tác</th>
+                        </tr>
+                    </thead>
+                    <tbody id="grading-attempts"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</main>
+
+@section scripts {
+<script>
+    (function () {
+        const page = document.getElementById('practical-grading');
+        const grade = document.getElementById('grading-grade');
+        const exam = document.getElementById('grading-exam');
+        const schoolClass = document.getElementById('grading-class');
+        const status = document.getElementById('grading-status');
+        const error = document.getElementById('grading-error');
+        const results = document.getElementById('grading-results');
+        const attempts = document.getElementById('grading-attempts');
+        const scoreFormat = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 3 });
+        let current = @Html.Raw(JsonConvert.SerializeObject(Model, new JsonSerializerSettings { StringEscapeHandling = StringEscapeHandling.EscapeHtml }));
+        let requestNumber = 0;
+
+        function selection(gradeId, examId, classId) {
+            const params = new URLSearchParams();
+            if (gradeId != null && gradeId !== '') params.set('gradeLevel', gradeId);
+            if (examId != null && examId !== '') params.set('examId', examId);
+            if (classId != null && classId !== '') params.set('classId', classId);
+            return params.toString();
+        }
+
+        function setOptions(select, placeholder, options, value) {
+            select.options.length = 0;
+            select.add(new Option(placeholder, ''));
+            options.forEach(option => select.add(new Option(option.text, option.value)));
+            select.value = value == null ? '' : value;
+            select.disabled = options.length === 0;
+        }
+
+        function resultLink(row, label, cssClass, practiceOnly, returnUrl) {
+            const url = new URL(page.dataset.resultUrl, window.location.href);
+            url.searchParams.set('id', row.AttemptId);
+            url.searchParams.set('returnUrl', returnUrl);
+            if (practiceOnly) url.searchParams.set('practiceOnly', 'true');
+            const link = document.createElement('a');
+            link.href = url.href;
+            link.className = cssClass;
+            link.textContent = label;
+            return link;
+        }
+
+        function render(data, pushHistory) {
+            const query = selection(data.GradeLevel, data.ExamId, data.ClassId);
+            const returnUrl = page.dataset.pageUrl + (query ? '?' + query : '');
+            if (window.location.pathname + window.location.search !== returnUrl) {
+                if (pushHistory) history.pushState(null, '', returnUrl);
+                else history.replaceState(history.state, '', returnUrl);
+            }
+            current = data;
+            setOptions(grade, 'Chọn khối', data.Grades.map(g => ({ text: 'Khối ' + g, value: g })), data.GradeLevel);
+            setOptions(exam, 'Chọn kỳ kiểm tra', data.Exams.map(e => ({
+                text: e.Title + ' (' + e.PendingAttemptCount + ' bài chưa chấm)', value: e.ExamId
+            })), data.ExamId);
+            setOptions(schoolClass, 'Tất cả lớp', data.Classes.map(c => ({
+                text: c.ClassName, value: c.ClassId
+            })), data.ClassId);
+            attempts.textContent = '';
+            data.Attempts.forEach(row => {
+                const tr = attempts.insertRow();
+                [
+                    row.StudentName || '—', row.ClassName || '—', row.SubmitTimeLabel || '—',
+                    row.PendingPracticeCount + ' / ' + row.TotalPracticeCount,
+                    scoreFormat.format(row.CurrentScore) + ' / ' + scoreFormat.format(row.ProvisionalMaxScore)
+                ].forEach(value => { tr.insertCell().textContent = value; });
+                const actions = document.createElement('div');
+                actions.className = 'd-flex flex-wrap gap-2';
+                actions.appendChild(resultLink(row, 'Chấm thực hành', 'btn btn-sm btn-primary', true, returnUrl));
+                actions.appendChild(resultLink(row, 'Xem đầy đủ', 'btn btn-sm btn-outline-secondary', false, returnUrl));
+                tr.insertCell().appendChild(actions);
+            });
+            results.hidden = data.Attempts.length === 0;
+            status.textContent = !data.Grades.length ? 'Bạn chưa được phân công lớp nào.'
+                : data.GradeLevel == null ? 'Vui lòng chọn khối.'
+                : !data.Exams.length ? 'Khối này không có kỳ kiểm tra có câu thực hành.'
+                : data.ExamId == null ? 'Vui lòng chọn kỳ kiểm tra.'
+                : !data.Attempts.length ? 'Không còn bài thực hành chưa chấm trong lựa chọn này.'
+                : data.Attempts.length + ' bài đang chờ chấm.';
+        }
+
+        async function load(query, pushHistory) {
+            const request = ++requestNumber;
+            error.hidden = true;
+            status.textContent = 'Đang tải…';
+            results.hidden = true;
+            try {
+                const response = await fetch(page.dataset.dataUrl + '?' + query, { cache: 'no-store' });
+                if (!response.ok || response.redirected) throw new Error();
+                const data = await response.json();
+                if (request === requestNumber) render(data, pushHistory);
+            } catch {
+                if (request !== requestNumber) return;
+                render(current, false);
+                error.textContent = 'Không tải được dữ liệu chấm bài. Vui lòng thử lại.';
+                error.hidden = false;
+            }
+        }
+
+        grade.addEventListener('change', () => {
+            setOptions(exam, 'Chọn kỳ kiểm tra', [], null);
+            setOptions(schoolClass, 'Tất cả lớp', [], null);
+            load(selection(grade.value), true);
+        });
+        exam.addEventListener('change', () => {
+            setOptions(schoolClass, 'Tất cả lớp', [], null);
+            load(selection(grade.value, exam.value), true);
+        });
+        schoolClass.addEventListener('change', () => load(selection(grade.value, exam.value, schoolClass.value), true));
+        window.addEventListener('popstate', () => load(window.location.search.slice(1), false));
+        window.addEventListener('pageshow', event => {
+            if (event.persisted) load(window.location.search.slice(1), false);
+        });
+        render(current, false);
+    }());
+</script>
+}

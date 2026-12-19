@@ -777,6 +777,7 @@
     <Content Include="Views\StudentPortal\Index.cshtml" />
     <Content Include="Views\StudentPortal\ExamHistory.cshtml" />
     <Content Include="Views\TeacherDashboard\Index.cshtml" />
+    <Content Include="Views\TeacherDashboard\PracticalGrading.cshtml" />
     <Content Include="Views\AdminDashboard\Index.cshtml" />
     <Content Include="Scripts\tinymce\langs\README.md" />
     <Content Include="Scripts\tinymce\license.md" />
