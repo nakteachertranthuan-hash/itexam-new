@@ -31,8 +31,13 @@ namespace itexam_v2.Services.CloudStorage
         internal static Task<T> RunUploadAsync<T>(string operation, Func<Task<T>> action) =>
             RunAsync(action, operation, false, () => null);
 
-        internal static async Task<MemoryStream> DownloadAsync(string operation, IMediaDownloader downloader,
-            Func<Stream, CancellationToken, Task<IDownloadProgress>> download, string error, CancellationToken cancellationToken)
+        internal static Task<MemoryStream> DownloadAsync(string operation, IMediaDownloader downloader,
+            Func<Stream, CancellationToken, Task<IDownloadProgress>> download, string error, CancellationToken cancellationToken) =>
+            DownloadAsync(operation, downloader, download, error, cancellationToken, () => new MemoryStream());
+
+        internal static async Task<T> DownloadAsync<T>(string operation, IMediaDownloader downloader,
+            Func<Stream, CancellationToken, Task<IDownloadProgress>> download, string error, CancellationToken cancellationToken,
+            Func<T> openBuffer) where T : Stream
         {
             TimeSpan? retryAfter = null;
             var media = downloader as MediaDownloader;
@@ -44,7 +49,7 @@ namespace itexam_v2.Services.CloudStorage
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     retryAfter = null;
-                    var buffer = new MemoryStream();
+                    var buffer = openBuffer();
                     try
                     {
                         var progress = await download(buffer, cancellationToken);

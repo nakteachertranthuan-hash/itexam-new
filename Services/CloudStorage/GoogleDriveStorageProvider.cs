@@ -318,6 +318,67 @@ namespace itexam_v2.Services.CloudStorage
             return ExportFileAsync(_driveService.Value, cloudFileId, exportMimeType, cancellationToken);
         }
 
+        internal async Task<(string FileName, Stream Content)> DownloadExamSubmissionAsync(string fileId, bool drawing,
+            string permissionId, DateTime? cutoffLocal, string revisionId, Func<Stream> openBuffer)
+        {
+            var drive = _getPracticeDrive();
+            var get = drive.Files.Get(fileId);
+            get.Fields = "name,mimeType,ownedByMe,driveId,trashed";
+            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
+            if (file.Trashed == true || file.OwnedByMe != true || !string.IsNullOrEmpty(file.DriveId) ||
+                (drawing && file.MimeType != "image/png"))
+                throw new InvalidOperationException("Không thể xác minh tệp bài làm.");
+
+            if (!drawing)
+                await VerifyLockedPracticeAsync(drive, fileId, permissionId, cutoffLocal, revisionId);
+
+            const string error = "Không tải được tệp bài làm từ Google Drive.";
+            var (exportType, extension) = ExamSubmissionExportFormat(file.MimeType);
+            Stream content;
+            if (exportType != null)
+            {
+                var export = drive.Files.Export(fileId, exportType);
+                content = await DriveRetry.DownloadAsync("files.export", export.MediaDownloader, export.DownloadAsync,
+                    error, CancellationToken.None, openBuffer);
+            }
+            else
+            {
+                var download = drive.Files.Get(fileId);
+                content = await DriveRetry.DownloadAsync("files.download", download.MediaDownloader, download.DownloadAsync,
+                    error, CancellationToken.None, openBuffer);
+            }
+
+            try
+            {
+                if (!drawing && revisionId != null)
+                    await VerifyLockedPracticeAsync(drive, fileId, permissionId, cutoffLocal, revisionId);
+                var name = file.Name;
+                if (extension != null && !(name?.EndsWith(extension, StringComparison.OrdinalIgnoreCase) ?? false))
+                    name = (string.IsNullOrWhiteSpace(name) ? "Bai-lam" : name) + extension;
+                return (name, content);
+            }
+            catch
+            {
+                content.Dispose();
+                throw;
+            }
+        }
+
+        internal static (string MimeType, string Extension) ExamSubmissionExportFormat(string mimeType)
+        {
+            switch (mimeType)
+            {
+                case "application/vnd.google-apps.document":
+                    return ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx");
+                case "application/vnd.google-apps.spreadsheet":
+                    return ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx");
+                case "application/vnd.google-apps.presentation":
+                    return ("application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pptx");
+                default:
+                    return (null, null);
+            }
+        }
+
         public Task<Stream> ExportPracticePdfAsync(string cloudFileId, bool usesPrivateStorage)
         {
             var drive = usesPrivateStorage ? _getPracticeDrive() : _driveService.Value;

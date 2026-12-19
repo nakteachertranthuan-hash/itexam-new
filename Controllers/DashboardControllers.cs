@@ -414,7 +414,14 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        public async Task<ActionResult> Download(int? examId, int? classId, Guid? progressToken = null)
+        public Task<ActionResult> Download(int? examId, int? classId, Guid? progressToken = null) =>
+            DownloadArchive(examId, classId, progressToken, drawingsOnly: true);
+
+        [HttpGet]
+        public Task<ActionResult> DownloadSubmissions(int? examId, int? classId, Guid? progressToken = null) =>
+            DownloadArchive(examId, classId, progressToken, drawingsOnly: false);
+
+        private async Task<ActionResult> DownloadArchive(int? examId, int? classId, Guid? progressToken, bool drawingsOnly)
         {
             Response.Cache.SetCacheability(HttpCacheability.NoCache);
             Response.Cache.SetNoStore();
@@ -426,13 +433,18 @@ namespace itexam_v2.Controllers
             var teacher = _sessionHelper.GetCurrentSession();
             using (var db = new ItExamDbContext())
             {
-                var auth = new AuthVerificationService(db, _sessionHelper);
-                var service = new ExamDrawingZipService(db, new ExamPracticeService(db, auth, new GoogleDriveStorageProvider()));
-                var result = await service.BuildAsync(examId.Value, classId.Value, teacher, progressToken);
+                var storage = new GoogleDriveStorageProvider();
+                var result = drawingsOnly
+                    ? await new ExamDrawingZipService(db, new ExamPracticeService(db, new AuthVerificationService(db, _sessionHelper), storage))
+                        .BuildAsync(examId.Value, classId.Value, teacher, progressToken)
+                    : await new ExamSubmissionZipService(db, storage)
+                        .BuildAsync(examId.Value, classId.Value, teacher, progressToken);
                 if (!result.IsSuccess)
                     return DownloadError(403, result.Message);
                 if (result.Data == null)
-                    return DownloadError(404, "Lớp đã chọn chưa có bài làm draw.io đã nộp cho đề kiểm tra này.");
+                    return DownloadError(404, drawingsOnly
+                        ? "Lớp đã chọn chưa có bài làm draw.io đã nộp cho đề kiểm tra này."
+                        : "Lớp đã chọn chưa có tệp bài làm đã nộp cho đề kiểm tra này.");
 
                 Response.AddHeader("Content-Length", result.Data.Content.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 Response.BufferOutput = false;

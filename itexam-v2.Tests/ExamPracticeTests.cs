@@ -19,6 +19,7 @@ using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
 using itexam_v2.Models.Teacher;
 using itexam_v2.Services.Auth;
+using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Dashboard;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Questions;
@@ -115,6 +116,65 @@ namespace ItExam.Tests
             var drawings = ExamDrawingZipService.Drawings(scoped, artifacts.AsQueryable(), 10).ToList();
             Assert.That(drawings.Select(a => a.AttemptId), Is.EqualTo(new[] { 1, 2, 3 }));
             Assert.That(drawings.Select(a => a.QuestionId), Is.All.EqualTo(1));
+
+            var submissions = ExamSubmissionZipService.Submissions(scoped, artifacts.AsQueryable(), 10);
+            Assert.That(submissions, Is.Empty, "Artifacts without files are not downloadable");
+            foreach (var artifact in artifacts)
+            {
+                if (artifact.AppType == WorkspaceAppType.DrawIO)
+                    artifact.DrawingFileId = "drawing";
+                else
+                    artifact.CloudFileId = "office";
+            }
+            Assert.That(submissions.Select(s => s.AttemptId), Is.EquivalentTo(new[] { 1, 2, 3, 1 }));
+            Assert.That(submissions.Single(s => s.QuestionId == 2).FileId, Is.EqualTo("office"));
+        }
+
+        [TestCase("document", ".docx")]
+        [TestCase("spreadsheet", ".xlsx")]
+        [TestCase("presentation", ".pptx")]
+        public void SubmissionZipExportsGoogleOfficeInEditableFormats(string kind, string extension)
+        {
+            var format = GoogleDriveStorageProvider.ExamSubmissionExportFormat("application/vnd.google-apps." + kind);
+            Assert.That(format.Extension, Is.EqualTo(extension));
+            Assert.That(format.MimeType, Does.StartWith("application/vnd.openxmlformats-officedocument."));
+            Assert.That(GoogleDriveStorageProvider.ExamSubmissionExportFormat("application/octet-stream").MimeType, Is.Null);
+        }
+
+        [Test]
+        public async Task SubmissionZipKeepsDifferentFormatsAndBytesAndListsUnreadableFiles()
+        {
+            var submissions = new[] { "Bảng / tính.xlsx", "BẢNG _ TÍNH.XLSX", "Tài liệu.docx",
+                "Sơ đồ.png", "Bài nộp.custom", null }.Select((name, index) => new ExamSubmissionZipService.Submission
+                {
+                    ArtifactId = index, AttemptId = 0, QuestionId = 0, StudentName = "../An\\Bình", FileId = name
+                }).ToArray();
+            using (var buffer = new MemoryStream())
+            {
+                await ExamSubmissionZipService.WriteArchiveAsync(buffer, submissions, item => item.FileId == null
+                    ? Task.FromException<(string, Stream)>(new IOException())
+                    : Task.FromResult((item.FileId, (Stream)new MemoryStream(new byte[] { (byte)item.ArtifactId }))));
+
+                buffer.Position = 0;
+                using (var archive = new ZipArchive(buffer, ZipArchiveMode.Read))
+                {
+                    var entries = archive.Entries.ToArray();
+                    Assert.That(entries.Select(e => e.FullName), Is.EqualTo(new[]
+                    {
+                        "_An_Bình_Luot-0_Cau-0_Bảng _ tính.xlsx",
+                        "_An_Bình_Luot-0_Cau-0_BẢNG _ TÍNH (2).XLSX",
+                        "_An_Bình_Luot-0_Cau-0_Tài liệu.docx",
+                        "_An_Bình_Luot-0_Cau-0_Sơ đồ.png",
+                        "_An_Bình_Luot-0_Cau-0_Bài nộp.custom",
+                        "THIEU_TEP.txt"
+                    }));
+                    for (int i = 0; i < entries.Length - 1; i++)
+                        using (var entry = entries[i].Open())
+                            Assert.That(entry.ReadByte(), Is.EqualTo(i));
+                    using (var reader = new StreamReader(entries.Last().Open()))
+                        Assert.That(reader.ReadToEnd(), Does.Contain("_An_Bình_Luot-0_Cau-0_Bai-lam"));
+                }
+            }
         }
 
         [Test]

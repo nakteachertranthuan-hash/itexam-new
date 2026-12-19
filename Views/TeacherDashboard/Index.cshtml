@@ -196,9 +196,9 @@
                                             title="Nhập điểm và nhận xét phần thực hành từ tệp Excel">
                                         Nhập điểm Excel
                                     </button>
-                                    <button type="button" id="btn-download-exam-drawings" class="btn btn-sm btn-outline-primary text-start" disabled
-                                            title="Tải ảnh draw.io của lớp đang chọn, gồm tất cả lượt đã nộp hợp lệ">
-                                        Tải ZIP ảnh draw.io (tất cả lượt đã nộp)
+                                    <button type="button" id="btn-download-exam-submissions" class="btn btn-sm btn-outline-primary text-start" disabled
+                                            title="Tải tệp bài làm của lớp đang chọn, gồm tất cả lượt đã nộp hợp lệ">
+                                        Tải ZIP bài làm của lớp
                                     </button>
                                     <button type="button" id="btn-open-gemini-grading" class="btn btn-sm btn-outline-primary text-start" disabled>
                                         Chấm draw.io bằng Gemini
@@ -786,17 +786,18 @@
 
         const exportExamResultsUrl = '@Url.Action("ExportExamResults", "TeacherDashboard")';
         const downloadExamDrawingsUrl = '@Url.Action("Download", "ExamDrawingZip")';
+        const downloadExamSubmissionsUrl = '@Url.Action("DownloadSubmissions", "ExamDrawingZip")';
         const examDrawingZipProgressUrl = '@Url.Action("Progress", "ExamDrawingZip")';
         const downloadPracticeGradeTemplateUrl = '@Url.Action("DownloadPracticeGradeTemplate", "TeacherDashboard")';
         const previewPracticeGradeImportUrl = '@Url.Action("PreviewPracticeGradeImport", "TeacherDashboard")';
         const commitPracticeGradeImportUrl = '@Url.Action("CommitPracticeGradeImport", "TeacherDashboard")';
-        let downloadingExamDrawings = false;
+        let downloadingExamSubmissions = false;
 
         function refreshExamActions() {
             const hasExam = !!$('#exam-filter-exam').val();
             $('#btn-export-exam-results').prop('disabled', !hasExam);
             $('#btn-open-import-exam-grades').prop('disabled', !hasExam);
-            $('#btn-download-exam-drawings').prop('disabled', downloadingExamDrawings || !hasExam || !$('#exam-filter-class').val());
+            $('#btn-download-exam-submissions').prop('disabled', downloadingExamSubmissions || !hasExam || !$('#exam-filter-class').val());
             $('#btn-open-gemini-grading, #btn-open-gemini-sheets').prop('disabled', !hasExam || !$('#exam-filter-class').val());
         }
         $('#exam-filter-class, #exam-filter-exam').on('change', refreshExamActions);
@@ -833,7 +834,7 @@
             }
         });
 
-        function examDrawingZipFileName(disposition) {
+        function examSubmissionZipFileName(disposition) {
             const header = disposition || '';
             const extended = /(?:^|;)\s*filename\*\s*=\s*UTF-8'[^']*'([^;]*)/i.exec(header);
             let name = '';
@@ -848,10 +849,10 @@
                 const plain = /(?:^|;)\s*filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]*))/i.exec(header);
                 if (plain) name = plain[1] === undefined ? plain[2] : plain[1].replace(/\\(.)/g, '$1');
             }
-            return name.replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '') || 'Anh-drawio.zip';
+            return name.replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '') || 'Bai-lam.zip';
         }
 
-        function watchExamDrawingZipProgress(progressToken, $button) {
+        function watchExamSubmissionZipProgress(progressToken, $button) {
             let stopped = false;
             let timer = setTimeout(poll, 700);
 
@@ -862,7 +863,7 @@
                     if (response.ok && !response.redirected && response.status !== 204) {
                         const progress = await response.json();
                         if (!stopped && progress.Stage === 'fetching') {
-                            $button.text('Đang lấy ảnh ' + progress.Completed + '/' + progress.Total + '…');
+                            $button.text('Đang lấy tệp ' + progress.Completed + '/' + progress.Total + '…');
                         } else if (!stopped && progress.Stage === 'compressing') {
                             $button.text('Đang nén…');
                         }
@@ -880,7 +881,7 @@
             };
         }
 
-        async function readExamDrawingZip(response, $button) {
+        async function readExamSubmissionZip(response, $button) {
             const label = 'Đang tải về…';
             $button.text(label);
             const length = Number(response.headers.get('Content-Length'));
@@ -923,44 +924,44 @@
             return new Blob(parts.concat(pending), { type });
         }
 
-        $('#btn-download-exam-drawings').on('click', async function () {
+        $('#btn-download-exam-submissions').on('click', async function () {
             const examId = $('#exam-filter-exam').val();
             const classId = $('#exam-filter-class').val();
-            if (downloadingExamDrawings || !examId || !classId) return;
+            if (downloadingExamSubmissions || !examId || !classId) return;
 
             const $button = $(this);
             const label = $button.text();
-            downloadingExamDrawings = true;
+            downloadingExamSubmissions = true;
             $button.prop('disabled', true).text('Đang tải ZIP...');
             let stopProgress = function () {};
             try {
-                let url = downloadExamDrawingsUrl + '?examId=' + encodeURIComponent(examId) +
+                let url = downloadExamSubmissionsUrl + '?examId=' + encodeURIComponent(examId) +
                     '&classId=' + encodeURIComponent(classId);
                 if (window.crypto && window.crypto.getRandomValues) {
                     const random = window.crypto.getRandomValues(new Uint8Array(16));
                     const token = Array.from(random, byte => byte.toString(16).padStart(2, '0')).join('');
                     url += '&progressToken=' + token;
-                    stopProgress = watchExamDrawingZipProgress(token, $button);
+                    stopProgress = watchExamSubmissionZipProgress(token, $button);
                 }
                 const response = await fetch(url, { credentials: 'same-origin' });
                 stopProgress();
                 if (response.redirected || response.status === 401) {
-                    Swal.fire({ icon: 'error', text: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để tải ZIP ảnh draw.io.' });
+                    Swal.fire({ icon: 'error', text: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại để tải ZIP bài làm.' });
                     return;
                 }
                 if (!response.ok) {
                     const message = (await response.text()).trim();
-                    Swal.fire({ icon: 'error', text: message || 'Không thể tải ZIP ảnh draw.io.' });
+                    Swal.fire({ icon: 'error', text: message || 'Không thể tải ZIP bài làm.' });
                     return;
                 }
                 const contentType = (response.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
                 if (contentType !== 'application/zip') {
-                    Swal.fire({ icon: 'error', text: 'Máy chủ không trả về tệp ZIP ảnh draw.io. Vui lòng thử lại.' });
+                    Swal.fire({ icon: 'error', text: 'Máy chủ không trả về tệp ZIP bài làm. Vui lòng thử lại.' });
                     return;
                 }
 
-                const fileName = examDrawingZipFileName(response.headers.get('Content-Disposition'));
-                const objectUrl = URL.createObjectURL(await readExamDrawingZip(response, $button));
+                const fileName = examSubmissionZipFileName(response.headers.get('Content-Disposition'));
+                const objectUrl = URL.createObjectURL(await readExamSubmissionZip(response, $button));
                 const link = document.createElement('a');
                 link.href = objectUrl;
                 link.download = fileName;
@@ -969,10 +970,10 @@
                 link.remove();
                 setTimeout(function () { URL.revokeObjectURL(objectUrl); }, 0);
             } catch {
-                Swal.fire({ icon: 'error', text: 'Không thể tải ZIP ảnh draw.io. Vui lòng thử lại.' });
+                Swal.fire({ icon: 'error', text: 'Không thể tải ZIP bài làm. Vui lòng thử lại.' });
             } finally {
                 stopProgress();
-                downloadingExamDrawings = false;
+                downloadingExamSubmissions = false;
                 $button.text(label);
                 refreshExamActions();
             }
