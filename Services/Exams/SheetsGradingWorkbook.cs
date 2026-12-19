@@ -18,6 +18,7 @@ namespace itexam_v2.Services.Exams
         internal const string RequirementsTab = "YEU_CAU";
         internal const int MaxBytes = 20 * 1024 * 1024;
         private const int MaxCells = 25000;
+        private const int MaxBlankFormatsPerSheet = 128;
         private const int MaxTabs = 30;
         private const int MaxChangeChars = 24000;
         private const int MaxRawContextChars = 8000;
@@ -84,29 +85,24 @@ namespace itexam_v2.Services.Exams
                         result._sheets.Add(sheet.Name, captured);
                         if (result._firstSheet == null)
                             result._firstSheet = sheet.Name;
-                        foreach (var cell in sheet.CellsUsed(XLCellsUsedOptions.AllFormats | XLCellsUsedOptions.Contents))
+                        foreach (var cell in sheet.CellsUsed(XLCellsUsedOptions.Contents))
                         {
                             if (++cellCount > MaxCells)
                                 throw TooLarge();
-                            string value = CellValue(cell);
-                            string formula = cell.HasFormula ? cell.FormulaA1 : null;
-                            var style = cell.Style;
-                            captured.Cells.Add(cell.Address.ToString(), new Cell
+                            captured.Cells.Add(cell.Address.ToString(), CaptureCell(cell));
+                        }
+                        int blankFormats = 0;
+                        foreach (var cell in sheet.CellsUsed(XLCellsUsedOptions.NormalFormats))
+                        {
+                            string address = cell.Address.ToString();
+                            if (captured.Cells.ContainsKey(address))
+                                continue;
+                            if (blankFormats++ == MaxBlankFormatsPerSheet)
                             {
-                                Value = value,
-                                DataType = cell.DataType.ToString(),
-                                Formula = formula,
-                                Format = JsonConvert.SerializeObject(new
-                                {
-                                    number = style.NumberFormat.Format,
-                                    numberId = style.NumberFormat.NumberFormatId,
-                                    bold = style.Font.Bold,
-                                    italic = style.Font.Italic,
-                                    font = style.Font.FontColor.ToString(),
-                                    fill = style.Fill.BackgroundColor.ToString(),
-                                    alignment = style.Alignment.Horizontal.ToString()
-                                })
-                            });
+                                captured.BlankFormatsTruncated = true;
+                                break;
+                            }
+                            captured.Cells.Add(address, CaptureCell(cell));
                         }
                     }
                 }
@@ -167,6 +163,27 @@ namespace itexam_v2.Services.Exams
         private static string CellValue(IXLCell cell) =>
             Convert.ToString(cell.HasFormula ? cell.CachedValue : cell.Value, CultureInfo.InvariantCulture) ?? string.Empty;
 
+        private static Cell CaptureCell(IXLCell cell)
+        {
+            var style = cell.Style;
+            return new Cell
+            {
+                Value = CellValue(cell),
+                DataType = cell.DataType.ToString(),
+                Formula = cell.HasFormula ? cell.FormulaA1 : null,
+                Format = JsonConvert.SerializeObject(new
+                {
+                    number = style.NumberFormat.Format,
+                    numberId = style.NumberFormat.NumberFormatId,
+                    bold = style.Font.Bold,
+                    italic = style.Font.Italic,
+                    font = style.Font.FontColor.ToString(),
+                    fill = style.Fill.BackgroundColor.ToString(),
+                    alignment = style.Alignment.Horizontal.ToString()
+                })
+            };
+        }
+
         internal string DifferenceFrom(SheetsGradingWorkbook baseline) => DifferenceFrom(baseline, out _);
 
         internal string DifferenceFrom(SheetsGradingWorkbook baseline, out bool changesTruncated)
@@ -181,8 +198,11 @@ namespace itexam_v2.Services.Exams
             {
                 var before = StringComparer.OrdinalIgnoreCase.Equals(name, dataSheet) ? baseline._sheets[baseline._firstSheet] : null;
                 _sheets.TryGetValue(name, out var after);
+                bool blankFormatsTruncated = before?.BlankFormatsTruncated == true || after?.BlankFormatsTruncated == true;
+                changesTruncated |= blankFormatsTruncated;
                 var tab = JObject.FromObject(new { sheet = name, beforeCharts = before?.Charts, afterCharts = after?.Charts,
-                    cells = Array.Empty<object>(), raw = Array.Empty<object>(), rawTruncated = false, omittedChanges = 0 });
+                    cells = Array.Empty<object>(), raw = Array.Empty<object>(), rawTruncated = false, omittedChanges = 0,
+                    blankFormatsTruncated });
                 var unchangedInputs = new List<KeyValuePair<string, Cell>>();
                 foreach (string address in (before?.Cells.Keys.AsEnumerable() ?? Enumerable.Empty<string>())
                     .Union(after?.Cells.Keys.AsEnumerable() ?? Enumerable.Empty<string>()))
@@ -192,14 +212,18 @@ namespace itexam_v2.Services.Exams
                     after?.Cells.TryGetValue(address, out current);
                     bool sameContent = old?.Value == current?.Value && old?.DataType == current?.DataType &&
                         old?.Formula == current?.Formula;
+                    bool blankOnly = string.IsNullOrEmpty(old?.Value) && old?.Formula == null &&
+                        string.IsNullOrEmpty(current?.Value) && current?.Formula == null;
+                    if (blankOnly && ((old == null && before?.BlankFormatsTruncated == true) ||
+                        (current == null && after?.BlankFormatsTruncated == true)))
+                        continue;
                     if (sameContent && old?.Format == current?.Format)
                     {
                         if (old != null && (!string.IsNullOrEmpty(old.Value) || old.Formula != null))
                             unchangedInputs.Add(new KeyValuePair<string, Cell>(address, old));
                         continue;
                     }
-                    bool formatOnly = sameContent || (string.IsNullOrEmpty(old?.Value) && old?.Formula == null &&
-                        string.IsNullOrEmpty(current?.Value) && current?.Formula == null);
+                    bool formatOnly = sameContent || blankOnly;
                     changes.Add((tab, address, old, current, formatOnly));
                 }
                 evidence.Add(tab);
@@ -255,6 +279,7 @@ namespace itexam_v2.Services.Exams
         {
             public readonly Dictionary<string, Cell> Cells = new Dictionary<string, Cell>(StringComparer.Ordinal);
             public int Charts { get; set; }
+            public bool BlankFormatsTruncated { get; set; }
         }
 
         private sealed class Cell
