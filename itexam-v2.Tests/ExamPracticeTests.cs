@@ -189,6 +189,40 @@ namespace ItExam.Tests
         }
 
         [Test]
+        public async Task SubmissionZipListsRequiredDrawingWithoutAnUploadUsingPinnedOptions()
+        {
+            var attempt = new ExamAttempt
+            {
+                Id = 0, Student = new AppUser { FullName = "An" },
+                Answers = new List<ExamAttemptAnswer>
+                {
+                    new ExamAttemptAnswer { QuestionId = 1, QuestionTypeAtStart = QuestionType.CloudPractice,
+                        OptionsJsonAtStart = "{\"appType\":4}", Question = new Question { OptionsJson = "{\"appType\":2}" } },
+                    new ExamAttemptAnswer { QuestionId = 2, QuestionTypeAtStart = QuestionType.CloudPractice,
+                        OptionsJsonAtStart = "{\"appType\":4}", Question = new Question() },
+                    new ExamAttemptAnswer { QuestionId = 3, QuestionTypeAtStart = QuestionType.CloudPractice,
+                        OptionsJsonAtStart = "{\"appType\":2}", Question = new Question() }
+                }
+            };
+            var submissions = new List<ExamSubmissionZipService.Submission>
+            {
+                new ExamSubmissionZipService.Submission { AttemptId = 0, QuestionId = 2, IsDrawing = true, FileId = "uploaded" }
+            };
+            ExamSubmissionZipService.AddMissingDrawings(submissions, ExamDrawingZipService.ExpectedPracticals(new[] { attempt }.AsQueryable()));
+            Assert.That(submissions.Select(s => s.QuestionId), Is.EqualTo(new[] { 2, 1 }));
+            using (var buffer = new MemoryStream())
+            {
+                await ExamSubmissionZipService.WriteArchiveAsync(buffer, submissions,
+                    item => Task.FromResult(item.FileId == null ? (null, (Stream)null)
+                        : ("drawing.png", (Stream)new MemoryStream(new byte[] { 42 }))));
+                buffer.Position = 0;
+                using (var archive = new ZipArchive(buffer, ZipArchiveMode.Read))
+                using (var reader = new StreamReader(archive.GetEntry("THIEU_TEP.txt").Open()))
+                    Assert.That(reader.ReadToEnd(), Does.Contain("[Thi #0]_An_Cau1"));
+            }
+        }
+
+        [Test]
         public async Task SubmissionZipKeepsDifferentFormatsAndBytesAndListsUnreadableFiles()
         {
             var submissions = new[] { "Bảng / tính.xlsx", "BẢNG _ TÍNH.XLSX", "Tài liệu.docx",

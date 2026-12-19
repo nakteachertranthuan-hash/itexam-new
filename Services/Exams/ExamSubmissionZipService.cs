@@ -15,6 +15,7 @@ using itexam_v2.Data;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Practices;
+using itexam_v2.Services.Questions.Strategies;
 
 namespace itexam_v2.Services.Exams
 {
@@ -39,8 +40,9 @@ namespace itexam_v2.Services.Exams
 
             var attempts = ExamDrawingZipService.SelectedAttempts(_db.ExamAttempts.AsNoTracking(), selection.SchoolId, examId, classId);
             var artifacts = _db.ExamPracticeArtifacts.AsNoTracking();
-            var submissions = await Submissions(attempts, artifacts, selection.SchoolId)
-                .OrderBy(s => s.AttemptId).ThenBy(s => s.QuestionId).ToListAsync();
+            var submissions = await Submissions(attempts, artifacts, selection.SchoolId).ToListAsync();
+            var expected = await ExamDrawingZipService.ExpectedPracticals(attempts).ToListAsync();
+            AddMissingDrawings(submissions, expected);
             if (submissions.Count == 0)
                 return model_Result<ExamDrawingZipService.Download>.Success(null);
 
@@ -49,7 +51,8 @@ namespace itexam_v2.Services.Exams
             var stream = OpenTemporaryFile();
             try
             {
-                await WriteArchiveAsync(stream, submissions, ReadSubmissionAsync, canDownloadOriginals,
+                await WriteArchiveAsync(stream, submissions.OrderBy(s => s.AttemptId).ThenBy(s => s.QuestionId).ToList(),
+                    ReadSubmissionAsync, canDownloadOriginals,
                     progress => ExamDrawingZipService.ReportProgress(teacher, progressToken, progress));
                 stream.Position = 0;
                 return model_Result<ExamDrawingZipService.Download>.Success(new ExamDrawingZipService.Download
@@ -89,6 +92,17 @@ namespace itexam_v2.Services.Exams
                        VerifiedAndLocked = artifact.DriveLockedAt.HasValue && artifact.DriveVerifiedAtUtc.HasValue &&
                            artifact.CaptureError == null
                    };
+        }
+
+        internal static void AddMissingDrawings(List<Submission> submissions,
+            IEnumerable<ExamDrawingZipService.ExpectedPractical> expected)
+        {
+            var existing = new HashSet<(int, int)>(submissions.Select(s => (s.AttemptId, s.QuestionId)));
+            foreach (var answer in expected)
+                if (CloudPracticeQuestionHelper.TryReadOptions(answer.Options, out var options) &&
+                    options.AppType == WorkspaceAppType.DrawIO && existing.Add((answer.AttemptId, answer.QuestionId)))
+                    submissions.Add(new Submission { AttemptId = answer.AttemptId, QuestionId = answer.QuestionId,
+                        StudentName = answer.StudentName, IsDrawing = true });
         }
 
         private Task<(string FileName, Stream Content)> ReadSubmissionAsync(Submission submission) =>
