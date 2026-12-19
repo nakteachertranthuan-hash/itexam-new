@@ -331,6 +331,35 @@
                                                         </button>
                                                     </div>
                                                 </div>
+                                                if (canGradePractice && (artifact == null || !artifact.BlocksGrading))
+                                                {
+                                                    <form class="practice-grade-form row g-2 align-items-end mb-2" data-question-id="@item.QuestionId">
+                                                        <div class="col-sm-2">
+                                                            <label class="form-label small fw-bold" for="grade-score-@item.QuestionId">Điểm (tối đa @(item.MaxScore?.ToString("0.###")))</label>
+                                                            <input type="number" class="form-control form-control-sm" id="grade-score-@item.QuestionId" name="Score"
+                                                                   min="0" max="@(item.MaxScore?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))" step="0.001" required
+                                                                   value="@(item.IsManuallyGraded ? item.EarnedScore.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) : "")" />
+                                                        </div>
+                                                        <div class="col-sm-8">
+                                                            <label class="form-label small fw-bold" for="grade-feedback-@item.QuestionId">Nhận xét</label>
+                                                            <textarea class="form-control form-control-sm" id="grade-feedback-@item.QuestionId" name="TeacherFeedback"
+                                                                      rows="1" maxlength="2000">@item.TeacherFeedback</textarea>
+                                                        </div>
+                                                        <div class="col-sm-2 d-flex gap-1">
+                                                            <button type="submit" class="btn btn-sm btn-primary" title="Lưu/Cập nhật">
+                                                                <span class="iconify"
+                                                                      data-icon="@(item.IsManuallyGraded ? "material-symbols:cloud-sync-outline-rounded" : "carbon:save")"
+                                                                      data-width="18"></span>
+                                                            </button>
+                                                            @if (!string.IsNullOrEmpty(nextPracticeUrl))
+                                                            {
+                                                                <button type="button" class="btn btn-sm btn-success btn-practice-save-next" title="Lưu và tiếp tục">
+                                                                    <span data-icon="carbon:save" class="iconify" data-width="18"></span> &rarr;
+                                                                </button>
+                                                            }
+                                                        </div>
+                                                    </form>
+                                                }
                                                 <div id="@previewId" class="border rounded p-2 mb-3"
                                                      data-preview-url="@inlineUrl" data-pdf-url="@pdfUrl"
                                                      data-google-options-url="@googleOptionsUrl"
@@ -439,31 +468,7 @@
                                             Xác minh lại bài làm
                                         </button>
                                     }
-                                    @if (canGradePractice && (artifact == null || !artifact.BlocksGrading))
-                                    {
-                                        <form class="practice-grade-form row g-2 align-items-end mt-2" data-question-id="@item.QuestionId">
-                                            <div class="col-sm-3">
-                                                <label class="form-label small fw-bold" for="grade-score-@item.QuestionId">Điểm (tối đa @(item.MaxScore?.ToString("0.###")))</label>
-                                                <input type="number" class="form-control form-control-sm" id="grade-score-@item.QuestionId" name="Score"
-                                                       min="0" max="@(item.MaxScore?.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture))" step="0.001" required
-                                                       value="@(item.IsManuallyGraded ? item.EarnedScore.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) : "")" />
-                                            </div>
-                                            <div class="col-sm-6">
-                                                <label class="form-label small fw-bold" for="grade-feedback-@item.QuestionId">Nhận xét</label>
-                                                <textarea class="form-control form-control-sm" id="grade-feedback-@item.QuestionId" name="TeacherFeedback"
-                                                          rows="2" maxlength="2000">@item.TeacherFeedback</textarea>
-                                            </div>
-                                            <div class="col-sm-3 d-grid gap-1">
-                                                <button type="submit" class="btn btn-sm btn-primary">@(item.IsManuallyGraded ? "Cập nhật điểm" : "Lưu điểm")</button>
-                                                @if (!string.IsNullOrEmpty(nextPracticeUrl))
-                                                {
-                                                    <button type="button" class="btn btn-sm btn-success btn-practice-save-next">
-                                                        Lưu &amp; bài tiếp theo &rarr;
-                                                    </button>
-                                                }
-                                            </div>
-                                        </form>
-                                    }
+
                                 </div>
                             }
 
