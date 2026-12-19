@@ -12,6 +12,7 @@ using itexam_v2.Common.Models;
 using itexam_v2.Data;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.CloudStorage;
+using itexam_v2.Services.Practices;
 
 namespace itexam_v2.Services.Exams
 {
@@ -41,10 +42,12 @@ namespace itexam_v2.Services.Exams
             if (submissions.Count == 0)
                 return model_Result<ExamDrawingZipService.Download>.Success(null);
 
+            bool canDownloadOriginals = !submissions.Any(s => s.RequiresGoogleLink) ||
+                await PracticeGradingGrantService.FindTeacherGoogleLinkAsync(_db.UserLogins.AsNoTracking(), teacher) != null;
             var stream = OpenTemporaryFile();
             try
             {
-                await WriteArchiveAsync(stream, submissions, ReadSubmissionAsync,
+                await WriteArchiveAsync(stream, submissions, ReadSubmissionAsync, canDownloadOriginals,
                     progress => ExamDrawingZipService.ReportProgress(teacher, progressToken, progress));
                 stream.Position = 0;
                 return model_Result<ExamDrawingZipService.Download>.Success(new ExamDrawingZipService.Download
@@ -109,7 +112,8 @@ namespace itexam_v2.Services.Exams
         }
 
         internal static async Task WriteArchiveAsync(Stream destination, IReadOnlyList<Submission> submissions,
-            Func<Submission, Task<(string FileName, Stream Content)>> read, Action<ExamDrawingZipService.ZipProgress> report = null)
+            Func<Submission, Task<(string FileName, Stream Content)>> read, bool canDownloadOriginals = true,
+            Action<ExamDrawingZipService.ZipProgress> report = null)
         {
             var missing = new List<string>();
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -119,10 +123,12 @@ namespace itexam_v2.Services.Exams
             {
                 foreach (var submission in submissions)
                 {
+                    var linkRequired = submission.RequiresGoogleLink && !canDownloadOriginals;
                     (string FileName, Stream Content) file = default;
                     try
                     {
-                        file = await read(submission);
+                        if (!linkRequired)
+                            file = await read(submission);
                     }
                     catch (Exception ex) when (!(ex is OperationCanceledException))
                     {
@@ -133,7 +139,9 @@ namespace itexam_v2.Services.Exams
                     using (var content = file.Content)
                     {
                         if (content == null)
-                            missing.Add(EntryName(submission, null) + " — Không có tệp bài nộp đọc được hoặc tệp chưa được xác minh.");
+                            missing.Add(EntryName(submission, null) + " — " + (linkRequired
+                                ? PracticeGradingGrantService.GoogleLinkRequiredMessage
+                                : "Không có tệp bài nộp đọc được hoặc tệp chưa được xác minh."));
                         else
                         {
                             var name = EntryName(submission, file.FileName);
@@ -205,6 +213,7 @@ namespace itexam_v2.Services.Exams
             public DateTime? CutoffLocal { get; set; }
             public string RevisionId { get; set; }
             public bool VerifiedAndLocked { get; set; }
+            public bool RequiresGoogleLink => !IsDrawing && !string.IsNullOrWhiteSpace(FileId);
         }
     }
 }

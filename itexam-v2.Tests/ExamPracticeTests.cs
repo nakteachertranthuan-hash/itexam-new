@@ -22,6 +22,7 @@ using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Dashboard;
 using itexam_v2.Services.Exams;
+using itexam_v2.Services.Practices;
 using itexam_v2.Services.Questions;
 using itexam_v2.Services.Questions.Strategies;
 using NUnit.Framework;
@@ -139,6 +140,29 @@ namespace ItExam.Tests
             Assert.That(format.Extension, Is.EqualTo(extension));
             Assert.That(format.MimeType, Does.StartWith("application/vnd.openxmlformats-officedocument."));
             Assert.That(GoogleDriveStorageProvider.ExamSubmissionExportFormat("application/octet-stream").MimeType, Is.Null);
+        }
+
+        [Test]
+        public async Task SubmissionZipWithoutLinkedGoogleAccountSkipsDriveOriginalsButNotDrawings()
+        {
+            var drawing = new ExamSubmissionZipService.Submission { IsDrawing = true, FileId = "png", QuestionId = 1 };
+            var sheet = new ExamSubmissionZipService.Submission { FileId = "sheet", QuestionId = 2 };
+            using (var buffer = new MemoryStream())
+            {
+                await ExamSubmissionZipService.WriteArchiveAsync(buffer, new[] { sheet, drawing }, submission =>
+                {
+                    Assert.That(submission, Is.SameAs(drawing));
+                    return Task.FromResult(("Drawing.png", (Stream)new MemoryStream(new byte[] { 42 })));
+                }, canDownloadOriginals: false);
+                buffer.Position = 0;
+                using (var archive = new ZipArchive(buffer, ZipArchiveMode.Read))
+                {
+                    Assert.That(archive.Entries.Count, Is.EqualTo(2));
+                    Assert.That(archive.Entries.First().Name, Does.EndWith(".png"));
+                    using (var reader = new StreamReader(archive.GetEntry("THIEU_TEP.txt").Open()))
+                        Assert.That(reader.ReadToEnd(), Does.Contain(PracticeGradingGrantService.GoogleLinkRequiredMessage));
+                }
+            }
         }
 
         [Test]
