@@ -72,6 +72,12 @@ namespace itexam_v2.Services.Exams
 
             var match = SubmissionFileNameRegex.Match(trimmed);
             if (!match.Success)
+            {
+                int dot = trimmed.LastIndexOf('.');
+                if (dot > 0)
+                    match = SubmissionFileNameRegex.Match(trimmed.Substring(0, dot));
+            }
+            if (!match.Success)
                 return false;
 
             if (!int.TryParse(match.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out attemptId) || attemptId < 0)

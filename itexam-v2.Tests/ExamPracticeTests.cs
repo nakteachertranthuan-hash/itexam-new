@@ -19,8 +19,10 @@ using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
 using itexam_v2.Models.Teacher;
 using itexam_v2.Services.Auth;
+using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Dashboard;
 using itexam_v2.Services.Exams;
+using itexam_v2.Services.Practices;
 using itexam_v2.Services.Questions;
 using itexam_v2.Services.Questions.Strategies;
 using NUnit.Framework;
@@ -115,6 +117,151 @@ namespace ItExam.Tests
             var drawings = ExamDrawingZipService.Drawings(scoped, artifacts.AsQueryable(), 10).ToList();
             Assert.That(drawings.Select(a => a.AttemptId), Is.EqualTo(new[] { 1, 2, 3 }));
             Assert.That(drawings.Select(a => a.QuestionId), Is.All.EqualTo(1));
+
+            var submissions = ExamSubmissionZipService.Submissions(scoped, artifacts.AsQueryable(), 10);
+            Assert.That(submissions, Is.Empty, "Artifacts without files are not downloadable");
+            foreach (var artifact in artifacts)
+            {
+                if (artifact.AppType == WorkspaceAppType.DrawIO)
+                    artifact.DrawingFileId = "drawing";
+                else
+                    artifact.CloudFileId = "office";
+            }
+            Assert.That(submissions.Select(s => s.AttemptId), Is.EquivalentTo(new[] { 1, 2, 3, 1 }));
+            Assert.That(submissions.Single(s => s.QuestionId == 2).FileId, Is.EqualTo("office"));
+        }
+
+        [TestCase("document", ".docx")]
+        [TestCase("spreadsheet", ".xlsx")]
+        [TestCase("presentation", ".pptx")]
+        public void SubmissionZipExportsGoogleOfficeInEditableFormats(string kind, string extension)
+        {
+            var format = GoogleDriveStorageProvider.ExamSubmissionExportFormat("application/vnd.google-apps." + kind);
+            Assert.That(format.Extension, Is.EqualTo(extension));
+            Assert.That(format.MimeType, Does.StartWith("application/vnd.openxmlformats-officedocument."));
+            Assert.That(GoogleDriveStorageProvider.ExamSubmissionExportFormat("application/octet-stream").MimeType, Is.Null);
+        }
+
+        [Test]
+        public async Task SubmissionZipWithoutLinkedGoogleAccountSkipsDriveOriginalsButNotDrawings()
+        {
+            var drawing = new ExamSubmissionZipService.Submission { IsDrawing = true, FileId = "png", QuestionId = 1 };
+            var sheet = new ExamSubmissionZipService.Submission { FileId = "sheet", QuestionId = 2 };
+            using (var buffer = new MemoryStream())
+            {
+                await ExamSubmissionZipService.WriteArchiveAsync(buffer, new[] { sheet, drawing }, submission =>
+                {
+                    Assert.That(submission, Is.SameAs(drawing));
+                    return Task.FromResult(("Drawing.png", (Stream)new MemoryStream(new byte[] { 42 })));
+                }, canDownloadOriginals: false);
+                buffer.Position = 0;
+                using (var archive = new ZipArchive(buffer, ZipArchiveMode.Read))
+                {
+                    Assert.That(archive.Entries.Count, Is.EqualTo(2));
+                    Assert.That(archive.Entries.First().Name, Does.EndWith(".png"));
+                    using (var reader = new StreamReader(archive.GetEntry("THIEU_TEP.txt").Open()))
+                        Assert.That(reader.ReadToEnd(), Does.Contain(PracticeGradingGrantService.GoogleLinkRequiredMessage));
+                }
+            }
+        }
+
+        [Test]
+        public async Task SubmissionZipUsesSavedPdfWhenVerifiedDriveOriginalWasDeleted()
+        {
+            var submission = new ExamSubmissionZipService.Submission
+            {
+                ArtifactId = 42, FileId = "deleted", HasContent = true, ContentType = "application/pdf", VerifiedAndLocked = true
+            };
+            var notFound = new Google.GoogleApiException("drive", "File not found") { HttpStatusCode = System.Net.HttpStatusCode.NotFound };
+            var (name, content) = await ExamSubmissionZipService.ReadSubmissionAsync(submission,
+                _ => Task.FromException<(string, Stream)>(new IOException("Download failed", notFound)), id =>
+                {
+                    Assert.That(id, Is.EqualTo(42));
+                    return Task.FromResult(Encoding.ASCII.GetBytes("%PDF-1.4"));
+                });
+            Assert.That(name, Is.EqualTo("Bai-lam.pdf"));
+            using (var reader = new StreamReader(content))
+                Assert.That(reader.ReadToEnd(), Is.EqualTo("%PDF-1.4"));
+
+            Assert.ThrowsAsync<InvalidOperationException>(() => ExamSubmissionZipService.ReadSubmissionAsync(submission,
+                _ => Task.FromException<(string, Stream)>(new InvalidOperationException("Revision changed")),
+                _ => throw new AssertionException("Must not mask failed revision verification")));
+        }
+
+        [Test]
+        public async Task SubmissionZipListsRequiredDrawingWithoutAnUploadUsingPinnedOptions()
+        {
+            var attempt = new ExamAttempt
+            {
+                Id = 0, Student = new AppUser { FullName = "An" },
+                Answers = new List<ExamAttemptAnswer>
+                {
+                    new ExamAttemptAnswer { QuestionId = 1, QuestionTypeAtStart = QuestionType.CloudPractice,
+                        OptionsJsonAtStart = "{\"appType\":4}", Question = new Question { OptionsJson = "{\"appType\":2}" } },
+                    new ExamAttemptAnswer { QuestionId = 2, QuestionTypeAtStart = QuestionType.CloudPractice,
+                        OptionsJsonAtStart = "{\"appType\":4}", Question = new Question() },
+                    new ExamAttemptAnswer { QuestionId = 3, QuestionTypeAtStart = QuestionType.CloudPractice,
+                        OptionsJsonAtStart = "{\"appType\":2}", Question = new Question() }
+                }
+            };
+            var submissions = new List<ExamSubmissionZipService.Submission>
+            {
+                new ExamSubmissionZipService.Submission { AttemptId = 0, QuestionId = 2, IsDrawing = true, FileId = "uploaded" }
+            };
+            ExamSubmissionZipService.AddMissingDrawings(submissions, ExamDrawingZipService.ExpectedPracticals(new[] { attempt }.AsQueryable()));
+            Assert.That(submissions.Select(s => s.QuestionId), Is.EqualTo(new[] { 2, 1 }));
+            using (var buffer = new MemoryStream())
+            {
+                await ExamSubmissionZipService.WriteArchiveAsync(buffer, submissions,
+                    item => Task.FromResult(item.FileId == null ? (null, (Stream)null)
+                        : ("drawing.png", (Stream)new MemoryStream(new byte[] { 42 }))));
+                buffer.Position = 0;
+                using (var archive = new ZipArchive(buffer, ZipArchiveMode.Read))
+                using (var reader = new StreamReader(archive.GetEntry("THIEU_TEP.txt").Open()))
+                    Assert.That(reader.ReadToEnd(), Does.Contain("[Thi #0]_An_Cau1"));
+            }
+        }
+
+        [Test]
+        public async Task SubmissionZipKeepsDifferentFormatsAndBytesAndListsUnreadableFiles()
+        {
+            var submissions = new[] { "Bảng / tính.xlsx", "BẢNG _ TÍNH.XLSX", "Tài liệu.docx",
+                "Sơ đồ.png", "Bài nộp.custom", null }.Select((name, index) => new ExamSubmissionZipService.Submission
+                {
+                    ArtifactId = index, AttemptId = 0, QuestionId = 1, StudentName = "../An\\Bình", FileId = name,
+                    IsDrawing = index == 3
+                }).ToArray();
+            using (var buffer = new MemoryStream())
+            {
+                await ExamSubmissionZipService.WriteArchiveAsync(buffer, submissions, item => item.FileId == null
+                    ? Task.FromException<(string, Stream)>(new IOException())
+                    : Task.FromResult((item.FileId, (Stream)new MemoryStream(new byte[] { (byte)item.ArtifactId }))));
+
+                buffer.Position = 0;
+                using (var archive = new ZipArchive(buffer, ZipArchiveMode.Read))
+                {
+                    var entries = archive.Entries.ToArray();
+                    Assert.That(entries.Select(e => e.FullName), Is.EqualTo(new[]
+                    {
+                        "[Thi #0]__An_Bình_Bảng _ tính_Cau1.xlsx",
+                        "[Thi #0]__An_Bình_BẢNG _ TÍNH (2)_Cau1.XLSX",
+                        "[Thi #0]__An_Bình_Tài liệu_Cau1.docx",
+                        "[Thi #0]__An_Bình_Cau1.png",
+                        "[Thi #0]__An_Bình_Bài nộp_Cau1.custom",
+                        "THIEU_TEP.txt"
+                    }));
+                    for (int i = 0; i < entries.Length - 1; i++)
+                    {
+                        Assert.That(ExamPracticeGradeWorkbook.TryParseSubmissionFileName(entries[i].FullName,
+                            out int attemptId, out _, out int questionId), Is.True);
+                        Assert.That((attemptId, questionId), Is.EqualTo((0, 1)));
+                        using (var entry = entries[i].Open())
+                            Assert.That(entry.ReadByte(), Is.EqualTo(i));
+                    }
+                    using (var reader = new StreamReader(entries.Last().Open()))
+                        Assert.That(reader.ReadToEnd(), Does.Contain("[Thi #0]__An_Bình_Cau1"));
+                }
+            }
         }
 
         [Test]

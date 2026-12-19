@@ -1090,6 +1090,48 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task ExamZipDownloadsBinaryWithoutConversionAndExportsVerifiedNativeSheets()
+        {
+            var http = new FakeDriveHandler();
+            DateTime cutoff = DateTime.Now.AddMinutes(-10);
+            http.Expect("GET", "/files/binary",
+                @"{""name"":""Upload.odt"",""mimeType"":""application/vnd.oasis.opendocument.text"",""ownedByMe"":true}");
+            http.Expect("GET", "/files/binary", PrivateModifiedFile("binary", cutoff.AddMinutes(-1)));
+            http.Expect("GET", "/files/binary/revisions", Revisions());
+            http.Expect("GET", "/files/binary/permissions", Permissions(Owner));
+            http.Expect("GET", "/files/binary", "original-bytes", query: "alt=media");
+
+            http.Expect("GET", "/files/workspace",
+                @"{""name"":""Bảng tính"",""mimeType"":""application/vnd.google-apps.spreadsheet"",""ownedByMe"":true}");
+            for (int i = 0; i < 2; i++)
+            {
+                http.Expect("GET", "/files/workspace", PrivateModifiedFile("workspace", cutoff.AddMinutes(-1)));
+                http.Expect("GET", "/files/workspace/revisions", Revisions(Revision("locked", cutoff.AddMinutes(-1))));
+                http.Expect("GET", "/files/workspace/permissions", Permissions(Owner));
+                if (i == 0)
+                    http.Expect("GET", "/files/workspace/export", "xlsx-bytes",
+                        query: "mimeType=application%2Fvnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            }
+
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                var binary = await provider.DownloadExamSubmissionAsync("binary", false, "u:link:", cutoff, null,
+                    () => new MemoryStream());
+                Assert.That(binary.FileName, Is.EqualTo("Upload.odt"));
+                using (var reader = new StreamReader(binary.Content))
+                    Assert.That(reader.ReadToEnd(), Is.EqualTo("original-bytes"));
+
+                var sheet = await provider.DownloadExamSubmissionAsync("workspace", false, "u:link:", cutoff, "locked",
+                    () => new MemoryStream());
+                Assert.That(sheet.FileName, Is.EqualTo("Bảng tính.xlsx"));
+                using (var reader = new StreamReader(sheet.Content))
+                    Assert.That(reader.ReadToEnd(), Is.EqualTo("xlsx-bytes"));
+            }
+            http.AssertDone();
+        }
+
+        [Test]
         public async Task PracticeClassScopeDoesNotUseClassHistoryWhenStudentScopeDeniesUnrecordedClass()
         {
             var teacher = new UserSessionModel { Role = UserRole.Teacher, SchoolId = 1 };

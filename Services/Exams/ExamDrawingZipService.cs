@@ -36,16 +36,7 @@ namespace itexam_v2.Services.Exams
 
             var attempts = SelectedAttempts(_db.ExamAttempts.AsNoTracking(), selection.SchoolId, examId, classId);
             var artifacts = await Drawings(attempts, _db.ExamPracticeArtifacts.AsNoTracking(), selection.SchoolId).ToListAsync();
-            var expected = await (from attempt in attempts
-                                  from answer in attempt.Answers
-                                  where (answer.QuestionTypeAtStart ?? answer.Question.QuestionType) == QuestionType.CloudPractice
-                                  select new
-                                  {
-                                      AttemptId = attempt.Id,
-                                      StudentName = attempt.Student.FullName,
-                                      answer.QuestionId,
-                                      Options = answer.QuestionTypeAtStart.HasValue ? answer.OptionsJsonAtStart : answer.Question.OptionsJson
-                                  }).ToListAsync();
+            var expected = await ExpectedPracticals(attempts).ToListAsync();
             var existing = new HashSet<(int, int)>(artifacts.Select(a => (a.AttemptId, a.QuestionId)));
             foreach (var answer in expected)
             {
@@ -119,6 +110,28 @@ namespace itexam_v2.Services.Exams
                        StudentName = attempt.Student.FullName,
                        QuestionId = artifact.QuestionId
                    };
+        }
+
+        internal static IQueryable<ExpectedPractical> ExpectedPracticals(IQueryable<ExamAttempt> attempts)
+        {
+            return from attempt in attempts
+                   from answer in attempt.Answers
+                   where (answer.QuestionTypeAtStart ?? answer.Question.QuestionType) == QuestionType.CloudPractice
+                   select new ExpectedPractical
+                   {
+                       AttemptId = attempt.Id,
+                       StudentName = attempt.Student.FullName,
+                       QuestionId = answer.QuestionId,
+                       Options = answer.QuestionTypeAtStart.HasValue ? answer.OptionsJsonAtStart : answer.Question.OptionsJson
+                   };
+        }
+
+        internal sealed class ExpectedPractical
+        {
+            public int AttemptId { get; set; }
+            public string StudentName { get; set; }
+            public int QuestionId { get; set; }
+            public string Options { get; set; }
         }
 
         internal static async Task WriteArchiveAsync(Stream destination, IEnumerable<Drawing> drawings,
