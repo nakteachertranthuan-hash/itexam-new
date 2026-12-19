@@ -28,7 +28,7 @@ namespace itexam_v2.Services.Exams
         internal const string Prompt = "Return only this JSON object: {\"results\":[]}.";
 
         internal static async Task<AiConnectionResult> RunAsync(string provider, bool configured, string model,
-            Func<HttpRequestMessage> createRequest, HttpClient http, Func<JObject, string> extractContent,
+            Func<CancellationToken, Task<HttpResponseMessage>> send, Func<JObject, string> extractContent,
             string apiKey, string otherApiKey, TimeSpan? timeout = null)
         {
             var result = new AiConnectionResult
@@ -46,8 +46,7 @@ namespace itexam_v2.Services.Exams
             using (var deadline = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(15)))
             try
             {
-                using (var request = createRequest())
-                using (var response = await http.SendAsync(request, deadline.Token).ConfigureAwait(false))
+                using (var response = await send(deadline.Token).ConfigureAwait(false))
                 {
                     int status = (int)response.StatusCode;
                     result.HttpStatus = status;

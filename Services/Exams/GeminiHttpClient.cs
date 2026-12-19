@@ -79,9 +79,12 @@ namespace itexam_v2.Services.Exams
 
         internal Task<AiConnectionResult> CheckConnectionAsync(string otherApiKey, TimeSpan? timeout = null) =>
             AiConnectionProbe.RunAsync("Gemini", Configured, Model,
-                () => CreateRequest(BuildPayload(new List<object> { new { text = AiConnectionProbe.Prompt } },
-                    sheets: false, maxOutputTokens: 512, disableThinking: true)),
-                _http, envelope =>
+                async token =>
+                {
+                    using (var request = CreateRequest(BuildPayload(new List<object> { new { text = AiConnectionProbe.Prompt } },
+                        sheets: false, maxOutputTokens: 512, disableThinking: true)))
+                        return await _http.SendAsync(request, token).ConfigureAwait(false);
+                }, envelope =>
                 {
                     var candidate = envelope.SelectToken("candidates[0]");
                     if ((string)candidate?["finishReason"] == "MAX_TOKENS")

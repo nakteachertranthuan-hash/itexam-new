@@ -169,7 +169,7 @@ namespace itexam_v2.Tests
                 var payload = JObject.Parse(await request.Content.ReadAsStringAsync());
                 Assert.That((string)payload["model"], Is.EqualTo("google/gemini-3.5-flash"));
                 Assert.That((int)payload["max_tokens"], Is.EqualTo(8192));
-                Assert.That((string)payload["reasoning"]["effort"], Is.EqualTo("minimal"));
+                Assert.That((bool)payload.SelectToken("reasoning.enabled"), Is.False);
                 Assert.That((bool)payload["provider"]["require_parameters"], Is.True);
                 Assert.That((string)payload["response_format"]["type"], Is.EqualTo("json_schema"));
                 var format = payload["response_format"]["json_schema"];
@@ -253,6 +253,68 @@ namespace itexam_v2.Tests
             {
                 var client = new OpenRouterHttpClient(http, "router-key", "openrouter/free", "https://router.example/custom/v1" + suffix);
                 Assert.That((await client.GradeAsync(Sheets(1))).Status, Is.EqualTo(GeminiBatchStatus.Success));
+            }
+        }
+
+        [TestCase(null)]
+        [TestCase("true")]
+        public async Task OpenRouterDisablesReasoningByDefaultUnlessConfiguredOtherwise(string reasoning)
+        {
+            var settings = new NameValueCollection
+            {
+                ["OpenRouter:ApiKey"] = "router-key",
+                ["OpenRouter:Model"] = "vendor/another-model",
+                ["OpenRouter:Reasoning"] = reasoning
+            };
+            using (var http = new HttpClient(new FakeHttp(async request =>
+            {
+                var body = JObject.Parse(await request.Content.ReadAsStringAsync());
+                if (reasoning == "true")
+                    Assert.That(body["reasoning"], Is.Null);
+                else
+                    Assert.That((bool)body.SelectToken("reasoning.enabled"), Is.False);
+                return OpenRouterResponse("stop", "{\"results\":[]}");
+            })))
+            {
+                var result = await new OpenRouterHttpClient(http, settings).GradeAsync(Sheets(1));
+                Assert.That(result.Status, Is.EqualTo(GeminiBatchStatus.Success));
+            }
+        }
+
+        [TestCase(false, true, true)]
+        [TestCase(true, true, true)]
+        [TestCase(false, true, false)]
+        [TestCase(false, false, false)]
+        public async Task OpenRouterRetriesOnlyOnceWithoutReasoningOnARelevantBadRequest(bool probe, bool mentionsReasoning, bool succeeds)
+        {
+            JObject firstBody = null;
+            int sends = 0;
+            using (var http = new HttpClient(new FakeHttp(async request =>
+            {
+                var body = JObject.Parse(await request.Content.ReadAsStringAsync());
+                sends++;
+                if (sends == 1)
+                {
+                    Assert.That((bool)body.SelectToken("reasoning.enabled"), Is.False);
+                    firstBody = body;
+                    firstBody.Remove("reasoning");
+                }
+                else
+                    Assert.That(JToken.DeepEquals(body, firstBody), Is.True);
+
+                return sends == 2 && succeeds ? OpenRouterResponse("stop", "{\"results\":[]}") :
+                    Response(HttpStatusCode.BadRequest, mentionsReasoning
+                        ? "{\"error\":{\"message\":\"Unsupported parameter: Reasoning\"}}"
+                        : "{\"error\":{\"message\":\"Unsupported schema\"}}");
+            })))
+            {
+                var client = new OpenRouterHttpClient(http, "router-key", "vendor/another-model", null);
+                if (probe)
+                    Assert.That((await client.CheckConnectionAsync(null)).Ok, Is.EqualTo(succeeds));
+                else
+                    Assert.That((await client.GradeAsync(Sheets(1))).Status,
+                        Is.EqualTo(succeeds ? GeminiBatchStatus.Success : GeminiBatchStatus.InvalidRequest));
+                Assert.That(sends, Is.EqualTo(mentionsReasoning ? 2 : 1));
             }
         }
 
