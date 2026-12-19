@@ -23,6 +23,14 @@ namespace itexam_v2.Services.Exams
             string.IsNullOrWhiteSpace(settings["OpenRouter:ApiKey"])
                 ? (IGeminiGradingClient)new GeminiHttpClient(settings)
                 : new OpenRouterHttpClient(settings);
+
+        internal static Task<AiConnectionResult[]> CheckConnectionsAsync()
+        {
+            var settings = ConfigurationManager.AppSettings;
+            return Task.WhenAll(
+                new GeminiHttpClient(settings).CheckConnectionAsync(settings["OpenRouter:ApiKey"]),
+                new OpenRouterHttpClient(settings).CheckConnectionAsync(settings["Gemini:ApiKey"]));
+        }
     }
 
     internal sealed class OpenRouterHttpClient : IGeminiGradingClient
@@ -64,6 +72,44 @@ namespace itexam_v2.Services.Exams
         public bool Configured => _endpoint != null && !string.IsNullOrEmpty(_apiKey) &&
             Regex.IsMatch(_apiKey, @"\A[!-~]+\z") && !Model.Contains(_apiKey);
 
+        internal Task<AiConnectionResult> CheckConnectionAsync(string otherApiKey, TimeSpan? timeout = null) =>
+            AiConnectionProbe.RunAsync("OpenRouter", Configured, Model,
+                () => CreateRequest(BuildPayload(new List<object> { new { type = "text", text = AiConnectionProbe.Prompt } },
+                    sheets: false, maxTokens: 512)),
+                _http, envelope =>
+                {
+                    var choice = envelope.SelectToken("choices[0]");
+                    var content = choice?.SelectToken("message.content");
+                    return (string)choice?["finish_reason"] == "stop" && content?.Type == JTokenType.String ? (string)content : null;
+                }, _apiKey, otherApiKey, timeout);
+
+        private HttpRequestMessage CreateRequest(string payload)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, _endpoint);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
+            request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
+            return request;
+        }
+
+        private string BuildPayload(List<object> parts, bool sheets, int maxTokens)
+        {
+            var body = JObject.FromObject(new
+            {
+                model = Model,
+                messages = new[] { new { role = "user", content = parts } },
+                max_tokens = maxTokens,
+                provider = new { require_parameters = true },
+                response_format = new
+                {
+                    type = "json_schema",
+                    json_schema = new { name = "grading_results", strict = true, schema = GeminiHttpClient.BuildResponseSchema(sheets, strict: true) }
+                }
+            });
+            if (string.Equals(Model, DefaultModel, StringComparison.OrdinalIgnoreCase))
+                body["reasoning"] = new JObject { ["effort"] = "minimal" };
+            return body.ToString(Formatting.None);
+        }
+
         public async Task<GeminiBatchResult> GradeAsync(IReadOnlyList<GeminiDrawing> drawings, CancellationToken token = default)
         {
             token.ThrowIfCancellationRequested();
@@ -75,21 +121,7 @@ namespace itexam_v2.Services.Exams
             bool sheets = drawings.Any(drawing => drawing.Evidence != null);
             var parts = GeminiHttpClient.BuildParts(drawings, sheets, text => new { type = "text", text },
                 data => new { type = "image_url", image_url = new { url = "data:image/png;base64," + data } });
-            var body = JObject.FromObject(new
-            {
-                model = Model,
-                messages = new[] { new { role = "user", content = parts } },
-                max_tokens = 8192,
-                provider = new { require_parameters = true },
-                response_format = new
-                {
-                    type = "json_schema",
-                    json_schema = new { name = "grading_results", strict = true, schema = GeminiHttpClient.BuildResponseSchema(sheets, strict: true) }
-                }
-            });
-            if (string.Equals(Model, DefaultModel, StringComparison.OrdinalIgnoreCase))
-                body["reasoning"] = new JObject { ["effort"] = "minimal" };
-            var payload = body.ToString(Formatting.None);
+            var payload = BuildPayload(parts, sheets, maxTokens: 8192);
             if (Encoding.UTF8.GetByteCount(payload) >= GeminiHttpClient.MaxInlineBytes)
                 return new GeminiBatchResult { Status = GeminiBatchStatus.PayloadTooLarge };
 
@@ -106,10 +138,8 @@ namespace itexam_v2.Services.Exams
                         await Task.Delay(_nextRequestUtc - now, token).ConfigureAwait(false);
                     _nextRequestUtc = DateTimeOffset.UtcNow.AddSeconds(2);
                 }
-                using (var request = new HttpRequestMessage(HttpMethod.Post, _endpoint))
+                using (var request = CreateRequest(payload))
                 {
-                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _apiKey);
-                    request.Content = new StringContent(payload, Encoding.UTF8, "application/json");
                     using (var response = await _http.SendAsync(request, token).ConfigureAwait(false))
                     {
                         if (!response.IsSuccessStatusCode)
