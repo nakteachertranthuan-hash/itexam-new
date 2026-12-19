@@ -372,9 +372,12 @@ namespace itexam_v2.Services.Exams
             return ExamDrawingZipService.AuthorizedSelections(writableExams, assignments, teacher, examId, classId);
         }
 
-        private IQueryable<ExamAttempt> LatestAttempts(int examId, int classId, int schoolId)
+        private IQueryable<ExamAttempt> LatestAttempts(int examId, int classId, int schoolId) =>
+            LatestAttempts(_db.ExamAttempts, examId, classId, schoolId);
+
+        private static IQueryable<ExamAttempt> LatestAttempts(IQueryable<ExamAttempt> attempts, int examId, int classId, int schoolId)
         {
-            var selected = ExamDrawingZipService.SelectedAttempts(_db.ExamAttempts, schoolId, examId, classId);
+            var selected = ExamDrawingZipService.SelectedAttempts(attempts, schoolId, examId, classId);
             return selected.Where(a => !selected.Any(b => b.StudentId == a.StudentId &&
                 (b.SubmitTime > a.SubmitTime || (b.SubmitTime.HasValue && !a.SubmitTime.HasValue) ||
                  ((b.SubmitTime == a.SubmitTime || (!b.SubmitTime.HasValue && !a.SubmitTime.HasValue)) && b.Id > a.Id))));
@@ -382,15 +385,23 @@ namespace itexam_v2.Services.Exams
 
         internal async Task<int[]> GetSheetsQuestionIdsAsync(int examId, int classId, int schoolId)
         {
-            var attempts = LatestAttempts(examId, classId, schoolId).Concat(
-                ExamDrawingZipService.SelectedAttempts(_db.ExamAttempts, schoolId, examId, classId, inProgress: true));
-            var options = await attempts.AsNoTracking().SelectMany(a => a.Answers)
-                .Where(a => a.RequiresManualGrading && (a.QuestionTypeAtStart ?? a.Question.QuestionType) == QuestionType.CloudPractice)
+            var options = await SheetsQuestionCandidates(_db.ExamAttempts.AsNoTracking(), examId, classId, schoolId, DateTime.Now)
                 .Select(a => new { a.QuestionId, Options = a.QuestionTypeAtStart.HasValue ? a.OptionsJsonAtStart : a.Question.OptionsJson })
                 .Distinct().ToListAsync();
             return options.Where(a => CloudPracticeQuestionHelper.TryReadOptions(a.Options, out var practice) &&
                     practice.AppType == WorkspaceAppType.GoogleSheets)
                 .Select(a => a.QuestionId).Distinct().OrderBy(id => id).ToArray();
+        }
+
+        internal static IQueryable<ExamAttemptAnswer> SheetsQuestionCandidates(IQueryable<ExamAttempt> attempts,
+            int examId, int classId, int schoolId, DateTime now)
+        {
+            var finalized = LatestAttempts(attempts, examId, classId, schoolId)
+                .SelectMany(a => a.Answers).Where(a => a.RequiresManualGrading);
+            var expired = ExamDrawingZipService.SelectedAttempts(attempts, schoolId, examId, classId,
+                expiryCutoff: ExamWorkflowService.ExpirySweepCutoff(now)).SelectMany(a => a.Answers);
+            return finalized.Concat(expired)
+                .Where(a => (a.QuestionTypeAtStart ?? a.Question.QuestionType) == QuestionType.CloudPractice);
         }
 
         internal static int? SelectSheetsQuestion(int[] questionIds, int? requested) =>

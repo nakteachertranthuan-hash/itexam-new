@@ -47,6 +47,41 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void PickerIncludesAnExpiredPinnedSheetsQuestionBeforeManualGradingIsSet()
+        {
+            var now = new DateTime(2026, 12, 19, 12, 0, 0);
+            var exam = new Exam { Id = 4, SchoolId = 10 };
+            var student = new AppUser { Id = 7, SchoolId = 10, ClassId = 20, Role = UserRole.Student };
+            ExamAttempt Attempt(int id, int classId, DateTime expiresAt)
+            {
+                var question = new ExamQuestion { QuestionId = id, Score = 3, Question = new Question
+                {
+                    Id = id, QuestionType = QuestionType.CloudPractice, OptionsJson = "{\"appType\":2}"
+                } };
+                return new ExamAttempt
+                {
+                    Id = id, Exam = exam, ExamId = exam.Id, Student = student, StudentId = student.Id, ClassId = classId,
+                    Status = ExamAttemptStatus.Doing, ExpiresAt = expiresAt,
+                    Answers = new[] { ExamWorkflowService.NewPinnedAnswer(id, question, expiresAt) }
+                };
+            }
+            var expired = Attempt(1, 20, now.AddSeconds(-31));
+            var inGrace = Attempt(2, 20, now.AddSeconds(-30));
+            var otherClass = Attempt(3, 21, now.AddMinutes(-1));
+            var attempts = new[] { expired, inGrace, otherClass }.AsQueryable();
+            var answer = expired.Answers.Single();
+            Assert.That(answer.RequiresManualGrading, Is.False);
+            Assert.That(ExamWorkflowService.CanSweepExpired(expired, now), Is.True);
+            Assert.That(ExamWorkflowService.CanSweepExpired(inGrace, now), Is.False);
+            Assert.That(ExamGeminiDrawioGradingService.SheetsQuestionCandidates(attempts, 4, 20, 10, now),
+                Is.EqualTo(new[] { answer }));
+            expired.Status = ExamAttemptStatus.TimeoutSubmitted;
+            answer.RequiresManualGrading = true;
+            Assert.That(ExamGeminiDrawioGradingService.SheetsQuestionCandidates(attempts, 4, 20, 10, now),
+                Is.EqualTo(new[] { answer }));
+        }
+
+        [Test]
         public void SavingGradesRequiresWritableSubjectScopeNotJustHistoricalReadAccess()
         {
             var teacher = new UserSessionModel { Role = UserRole.Teacher, UserId = 1, SchoolId = 10, SubjectId = 1 };

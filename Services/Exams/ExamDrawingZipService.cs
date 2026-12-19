@@ -95,10 +95,13 @@ namespace itexam_v2.Services.Exams
         }
 
         internal static IQueryable<ExamAttempt> SelectedAttempts(IQueryable<ExamAttempt> attempts, int schoolId, int examId, int classId,
-            bool inProgress = false)
+            DateTime? expiryCutoff = null)
         {
             var scoped = AccessScopeService.ExamAttemptsInSchool(attempts, schoolId);
-            return (inProgress ? scoped.Where(a => a.Status == ExamAttemptStatus.Doing) : ExamWorkflowService.FinalizedResultAttempts(scoped))
+            var selected = expiryCutoff.HasValue
+                ? scoped.Where(a => a.Status == ExamAttemptStatus.Doing && a.ExpiresAt < expiryCutoff)
+                : ExamWorkflowService.FinalizedResultAttempts(scoped);
+            return selected
                 .Where(a => a.ExamId == examId && !a.VoidedAtUtc.HasValue && a.Student.Role == UserRole.Student &&
                     (a.ClassId == classId || (!a.ClassId.HasValue && a.Student.ClassId == classId)));
         }

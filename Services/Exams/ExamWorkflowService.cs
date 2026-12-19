@@ -1250,7 +1250,7 @@ ELSE
         {
             if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
                 return 0;
-            DateTime graceEnded = DateTime.Now.AddSeconds(-NetworkGracePeriodSeconds);
+            DateTime graceEnded = ExpirySweepCutoff(DateTime.Now);
             var scoped = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking()
                 .Where(a => a.Status == ExamAttemptStatus.Doing && a.ExpiresAt < graceEnded &&
                     (!examId.HasValue || a.ExamId == examId.Value)), currentUser);
@@ -1492,6 +1492,8 @@ ELSE
         {
             return attempt.Status == ExamAttemptStatus.Doing && !AcceptsAnswers(attempt, now);
         }
+
+        internal static DateTime ExpirySweepCutoff(DateTime now) => now.AddSeconds(-NetworkGracePeriodSeconds);
 
         internal static bool AcceptsAnswers(ExamAttempt attempt, DateTime now)
         {
