@@ -595,7 +595,7 @@
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <a id="gemini-web-zip" class="btn btn-outline-primary" target="_blank" rel="noopener">Tải ZIP cho Gemini Web</a>
+                    <a id="gemini-web-zip" class="btn btn-outline-primary" target="_blank" rel="noopener" hidden>Tải ZIP cho Gemini Web</a>
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Đóng</button>
                     <button type="button" id="btn-apply-gemini-grades" class="btn btn-success" disabled>Lưu điểm đã duyệt</button>
                 </div>
@@ -1054,8 +1054,8 @@
                     ? 'Gemini đề xuất điểm cho ' + graded + '/' + data.Rows.length + ' bài. Kiểm tra trước khi lưu.'
                     : (scope.sheets ? 'Không có bài Sheets nào phù hợp với lựa chọn này.' : 'Không có bài draw.io nào phù hợp với lựa chọn này.');
                 if (data.QuotaExhausted) summary += ' Đã hết hạn mức. Hãy lưu các điểm đã duyệt, rồi chấm tiếp khi hạn mức được làm mới' +
-                    (scope.sheets ? ' hoặc chấm thủ công.' : ' hoặc dùng ZIP.');
-                if (data.ServiceUnavailable) summary += scope.sheets ? ' Gemini không khả dụng. Có thể chấm thủ công.'
+                    (scope.sheets ? '.' : ' hoặc dùng ZIP.');
+                if (data.ServiceUnavailable) summary += scope.sheets ? ' Gemini không khả dụng.'
                     : ' Gemini không khả dụng với cấu hình hiện tại. Có thể tải ZIP thay thế.';
                 $status.text(summary);
             }
@@ -1086,7 +1086,9 @@
                     $apply.text(sheets ? 'Xác nhận các điểm đã chọn' : 'Lưu điểm đã duyệt');
                     $('#gemini-grading-scope').text($('#exam-filter-class option:selected').text().trim() + ' · ' +
                         $('#exam-filter-exam option:selected').text().trim());
-                    $('#gemini-web-zip').toggleClass('d-none', sheets).attr('href', downloadExamDrawingsUrl + '?examId=' + encodeURIComponent(examId) +
+                    const $zip = $('#gemini-web-zip').prop('hidden', sheets);
+                    if (sheets) $zip.removeAttr('href');
+                    else $zip.attr('href', downloadExamDrawingsUrl + '?examId=' + encodeURIComponent(examId) +
                         '&classId=' + encodeURIComponent(classId));
                 }
                 bootstrap.Modal.getOrCreateInstance(modal).show();
@@ -1101,7 +1103,7 @@
                     configured = result.configured;
                     $config.text(configured ? 'Mô hình đang dùng: ' + result.model
                         : 'Gemini chưa được cấu hình. Quản trị máy chủ cần thêm Gemini:ApiKey vào AppSettings.config.' +
-                            (sheets ? ' Có thể chấm thủ công.' : ' Có thể dùng ZIP cho Gemini Web.'));
+                            (sheets ? '' : ' Có thể dùng ZIP cho Gemini Web.'));
                 } catch (error) {
                     if (checkedScope === scope) $config.text(error.message);
                 } finally {
