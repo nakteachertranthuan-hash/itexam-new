@@ -72,6 +72,7 @@ namespace itexam_v2.Services.Exams
                             captured.Cells.Add(cell.Address.ToString(), new Cell
                             {
                                 Value = value,
+                                DataType = cell.DataType.ToString(),
                                 Formula = formula,
                                 Format = template && sheet.Name == RequirementsTab ? null : JsonConvert.SerializeObject(new
                                 {
@@ -127,7 +128,8 @@ namespace itexam_v2.Services.Exams
                     Cell old = null, current = null;
                     before?.Cells.TryGetValue(address, out old);
                     after?.Cells.TryGetValue(address, out current);
-                    if (old?.Value == current?.Value && old?.Formula == current?.Formula && old?.Format == current?.Format)
+                    if (old?.Value == current?.Value && old?.DataType == current?.DataType &&
+                        old?.Formula == current?.Formula && old?.Format == current?.Format)
                     {
                         if (old != null && (!string.IsNullOrEmpty(old.Value) || old.Formula != null))
                             unchangedInputs.Add(new KeyValuePair<string, Cell>(address, old));
@@ -153,7 +155,7 @@ namespace itexam_v2.Services.Exams
                 var raw = (JArray)tab["raw"];
                 foreach (var input in inputs)
                 {
-                    var entry = new JArray(input.Key, input.Value.Value, input.Value.Formula);
+                    var entry = new JArray(input.Key, input.Value.Value, input.Value.DataType, input.Value.Formula);
                     int size = entry.ToString(Formatting.None).Length + (raw.Count > 0 ? 1 : 0);
                     if (size > remaining)
                     {
@@ -179,6 +181,7 @@ namespace itexam_v2.Services.Exams
         private sealed class Cell
         {
             public string Value { get; set; }
+            public string DataType { get; set; }
             public string Formula { get; set; }
             public string Format { get; set; }
         }

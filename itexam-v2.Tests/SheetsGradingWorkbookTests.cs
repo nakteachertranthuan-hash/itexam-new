@@ -25,6 +25,7 @@ namespace itexam_v2.Tests
                 var data = tabs.Single(x => (string)x["sheet"] == "DuLieu");
                 Assert.That(data["raw"].Select(input => (string)input[0]), Is.EquivalentTo(new[] { "A1", "A2" }));
                 Assert.That(data["raw"].Select(input => (string)input[1]), Is.EquivalentTo(new[] { "1", "2" }));
+                Assert.That(data["raw"].Select(input => (string)input[2]), Is.All.EqualTo("Number"));
                 Assert.That((bool)data["rawTruncated"], Is.False);
                 var cell = data["cells"].Single();
                 Assert.That((string)cell["address"], Is.EqualTo("B1"));
@@ -35,6 +36,22 @@ namespace itexam_v2.Tests
                     .First["cells"].Single()["after"];
                 Assert.That(literalCell["Formula"].Type, Is.EqualTo(JTokenType.Null));
                 Assert.That((string)literalCell["Value"], Is.EqualTo("3"));
+            }
+        }
+
+        [Test]
+        public void ReportsNumericTextAsAChangeEvenWhenItsStringValueMatches()
+        {
+            using (var template = MakeWorkbook("Giữ nguyên kiểu số (1 điểm)"))
+            using (var submitted = MakeWorkbook(null, numericText: true))
+            {
+                var evidence = SheetsGradingWorkbook.Read(submitted, false).DifferenceFrom(SheetsGradingWorkbook.Read(template, true));
+                var change = JArray.Parse(evidence).Single(tab => (string)tab["sheet"] == "DuLieu")["cells"].Single();
+                Assert.That((string)change["address"], Is.EqualTo("A1"));
+                Assert.That((string)change["before"]["Value"], Is.EqualTo("1"));
+                Assert.That((string)change["after"]["Value"], Is.EqualTo("1"));
+                Assert.That((string)change["before"]["DataType"], Is.EqualTo("Number"));
+                Assert.That((string)change["after"]["DataType"], Is.EqualTo("Text"));
             }
         }
 
@@ -79,7 +96,7 @@ namespace itexam_v2.Tests
             }
         }
 
-        private static MemoryStream MakeWorkbook(string requirements, string result = null, string rawText = null)
+        private static MemoryStream MakeWorkbook(string requirements, string result = null, string rawText = null, bool numericText = false)
         {
             var buffer = new MemoryStream();
             using (var workbook = new XLWorkbook())
@@ -88,6 +105,8 @@ namespace itexam_v2.Tests
                     workbook.Worksheets.Add("YEU_CAU").Cell("A1").Value = requirements;
                 var raw = workbook.Worksheets.Add("DuLieu");
                 raw.Cell("A1").Value = 1;
+                if (numericText)
+                    raw.Cell("A1").DataType = XLDataType.Text;
                 raw.Cell("A2").Value = 2;
                 if (rawText != null)
                     raw.Cell("A3").Value = rawText;
