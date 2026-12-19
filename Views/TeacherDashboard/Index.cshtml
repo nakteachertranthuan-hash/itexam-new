@@ -1066,7 +1066,7 @@
                     const $score = $('<td>').appendTo($tr);
                     const $feedback = $('<td>').appendTo($tr);
                     const $badge = $('<span>').appendTo($('<td>').appendTo($tr));
-                    const entry = { row, $badge, name };
+                    const entry = { row, $badge, name, saved: !!row.Saved };
                     if (row.Score !== null && row.Score !== undefined) {
                         graded++;
                         const needsEvidenceReview = scope.sheets && !!row.Message;
@@ -1089,15 +1089,16 @@
                                 .on('click', () => saveSelected([entry]));
                         }
                         const prior = previous.get(rowKey(row));
-                        if (prior && prior.$select && prior.row.GradeVersion === row.GradeVersion) {
+                        if (!entry.saved && prior && prior.$select && prior.row.GradeVersion === row.GradeVersion) {
                             entry.$select.prop('checked', prior.$select.prop('checked'));
                             entry.$score.val(prior.$score.val());
                             entry.$feedback.val(prior.$feedback.val());
                             entry.saved = prior.saved;
-                            if (entry.saved) {
-                                entry.$select.add(entry.$score).add(entry.$feedback).prop('disabled', true);
-                                $badge.removeClass('badge text-bg-warning text-bg-primary').text('Đã lưu');
-                            }
+                        }
+                        if (entry.saved) {
+                            entry.$select.prop('checked', false);
+                            entry.$select.add(entry.$score).add(entry.$feedback).prop('disabled', true);
+                            $badge.removeClass('badge text-bg-warning text-bg-primary').text('Đã lưu');
                         }
                     } else {
                         $badge.text(row.Message || 'Chưa chấm');

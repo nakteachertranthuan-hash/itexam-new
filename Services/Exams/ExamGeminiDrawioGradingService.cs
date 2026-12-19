@@ -378,7 +378,7 @@ namespace itexam_v2.Services.Exams
 
         internal static bool WerePreviewed(GeminiGradingPreview preview, GeminiApprovedGrade[] grades)
         {
-            var previewed = preview.Rows.Where(row => row.Score.HasValue)
+            var previewed = preview.Rows.Where(row => row.Score.HasValue && !row.Saved)
                 .ToDictionary(row => (row.AttemptId, row.QuestionId), row => row.GradeVersion);
             return grades != null && grades.All(g => g != null && previewed.TryGetValue((g.AttemptId, g.QuestionId), out var version) &&
                 string.Equals(version, g.GradeVersion, StringComparison.Ordinal));
@@ -624,6 +624,22 @@ namespace itexam_v2.Services.Exams
         public bool ServiceUnavailable { get; set; }
         public int RegradeRemaining { get; set; }
         public string ContinuationError { get; set; }
+
+        internal void RecordAppliedGrades(GeminiApprovedGrade[] grades, GeminiApplyResult result)
+        {
+            var applied = new HashSet<(int AttemptId, int QuestionId)>(result.Rows
+                .Where(row => row.Message == null).Select(row => (row.AttemptId, row.QuestionId)));
+            var byKey = grades.Where(grade => applied.Contains((grade.AttemptId, grade.QuestionId)))
+                .ToDictionary(grade => (grade.AttemptId, grade.QuestionId));
+            foreach (var row in Rows)
+            {
+                if (!byKey.TryGetValue((row.AttemptId, row.QuestionId), out var grade))
+                    continue;
+                row.Score = grade.Score;
+                row.Feedback = string.IsNullOrWhiteSpace(grade.Feedback) ? null : grade.Feedback.Trim();
+                row.Saved = true;
+            }
+        }
     }
 
     internal sealed class GeminiGradingRow
@@ -638,6 +654,7 @@ namespace itexam_v2.Services.Exams
         public bool IsOverwrite => CurrentScore.HasValue;
         public string GradeVersion { get; set; }
         public decimal? Score { get; set; }
+        public bool Saved { get; internal set; }
         public string Feedback { get; set; }
         public string Message { get; set; }
     }

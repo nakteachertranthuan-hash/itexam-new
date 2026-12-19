@@ -339,11 +339,15 @@ namespace itexam_v2.Controllers
             }
             var teacher = _sessionHelper.GetCurrentSession();
             var job = jobId.HasValue ? ExamGeminiGradingJobs.Find(jobId.Value, teacher, Session.SessionID) : null;
-            if (job?.Result?.IsSuccess != true || job.ExamId != examId || job.ClassId != classId || job.Sheets != sheets)
+            var preview = job?.Result?.Data;
+            if (preview == null || job.ExamId != examId || job.ClassId != classId || job.Sheets != sheets)
                 return Json(model_Result<object>.Fail("Không còn tìm thấy bảng xem trước này. Hãy chạy lại lượt chấm Gemini."));
-            if (!ExamGeminiDrawioGradingService.WerePreviewed(job.Result.Data, grades))
+            if (!ExamGeminiDrawioGradingService.WerePreviewed(preview, grades))
                 return Json(model_Result<object>.Fail("Chỉ có thể lưu các điểm có trong bảng xem trước."));
-            return Json(await _geminiGrading.ApplyAsync(examId.Value, classId.Value, grades, teacher, sheets));
+            var result = await _geminiGrading.ApplyAsync(examId.Value, classId.Value, grades, teacher, sheets);
+            if (result.IsSuccess)
+                preview.RecordAppliedGrades(grades, result.Data);
+            return Json(result);
         }
 
         [HttpGet]

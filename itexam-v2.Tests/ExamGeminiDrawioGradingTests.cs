@@ -674,6 +674,29 @@ namespace itexam_v2.Tests
             Assert.That(attempt.TotalScore, Is.EqualTo(1.25m));
         }
 
+        [Test]
+        public void ReopenedPreviewKeepsTheSavedValuesAndRejectsResubmission()
+        {
+            var saved = new GeminiGradingRow { AttemptId = 1, QuestionId = 2, Score = 2, GradeVersion = "first" };
+            var failed = new GeminiGradingRow { AttemptId = 1, QuestionId = 3, Score = 3, GradeVersion = "second" };
+            var preview = new GeminiGradingPreview { Rows = new List<GeminiGradingRow> { saved, failed } };
+            var approved = new GeminiApprovedGrade { AttemptId = 1, QuestionId = 2, Score = 1.25m, Feedback = " Đã chỉnh ", GradeVersion = "first" };
+            var rejected = new GeminiApprovedGrade { AttemptId = 1, QuestionId = 3, Score = 1, GradeVersion = "second" };
+            var result = new GeminiApplyResult { AppliedCount = 1 };
+            result.Rows.Add(new GeminiApplyRow { AttemptId = 1, QuestionId = 2 });
+            result.Rows.Add(new GeminiApplyRow { AttemptId = 1, QuestionId = 3, Message = "Điểm đã thay đổi" });
+
+            preview.RecordAppliedGrades(new[] { approved, rejected }, result);
+
+            Assert.That(saved.Saved, Is.True);
+            Assert.That(saved.Score, Is.EqualTo(1.25m));
+            Assert.That(saved.Feedback, Is.EqualTo("Đã chỉnh"));
+            Assert.That(ExamGeminiDrawioGradingService.WerePreviewed(preview, new[] { approved }), Is.False);
+            Assert.That(failed.Saved, Is.False);
+            Assert.That(failed.Score, Is.EqualTo(3m));
+            Assert.That(ExamGeminiDrawioGradingService.WerePreviewed(preview, new[] { rejected }), Is.True);
+        }
+
         private static List<GeminiDrawing> Sheets(int count) => Enumerable.Range(0, count).Select(i => new GeminiDrawing
         {
             Row = new GeminiGradingRow { AttemptId = i, FileName = Guid.NewGuid().ToString("N"), StudentName = "Nguyễn Hà", MaxScore = 10 },
