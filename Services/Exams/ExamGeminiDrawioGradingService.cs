@@ -255,6 +255,7 @@ namespace itexam_v2.Services.Exams
             bool sheets, TimeSpan budget, CancellationToken token, bool regrade, int batchSize)
         {
             var batches = new LinkedList<List<GeminiDrawing>>();
+            var retriedDrawings = !sheets && !regrade ? new HashSet<GeminiDrawing>() : null;
             for (int offset = 0; offset < drawings.Count; offset += batchSize)
                 batches.AddLast(drawings.Skip(offset).Take(batchSize).ToList());
             using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token))
@@ -299,6 +300,17 @@ namespace itexam_v2.Services.Exams
                                 drawing.Row.Message = "Gemini quá thời gian phản hồi cho nhóm này; bài vẫn chờ chấm.";
                             }
                             continue;
+                        }
+                        if (retriedDrawings != null && result.Status == GeminiBatchStatus.Success &&
+                            missing.Count > 0 && missing.Count < batch.Count)
+                        {
+                            var retry = missing.Where(retriedDrawings.Add).ToList();
+                            if (retry.Count > 0)
+                            {
+                                batches.AddLast(retry);
+                                MarkPending(missing.Except(retry), preview);
+                                continue;
+                            }
                         }
                         if (sheets && missing.Count > 0)
                             System.Diagnostics.Trace.TraceWarning("Gemini Sheets: {0} of {1} rows have no valid suggestion ({2}).",

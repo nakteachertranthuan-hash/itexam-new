@@ -557,6 +557,33 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task OpenRouterRetriesOnlyTheOmittedDrawingGradesOnce()
+        {
+            var drawings = Drawings(5);
+            var calls = new List<string[]>();
+            using (var http = new HttpClient(new FakeHttp(async request =>
+            {
+                var body = JObject.Parse(await request.Content.ReadAsStringAsync());
+                var ids = ((JArray)body.SelectToken("messages[0].content")).Skip(1)
+                    .Where(part => (string)part["type"] == "text")
+                    .Select(part => (string)JObject.Parse((string)part["text"])["fileName"]).ToArray();
+                calls.Add(ids);
+                var results = ids.Take(calls.Count == 1 ? 3 : 1)
+                    .Select(id => new { fileName = id, score = 2, feedback = "Đúng" });
+                return OpenRouterResponse("stop", JsonConvert.SerializeObject(new { results }));
+            })))
+            {
+                var client = new OpenRouterHttpClient(http, "router-key", null, null);
+                var preview = await Service(client).GradeDrawingsAsync(drawings);
+                Assert.That(calls.Count, Is.EqualTo(2));
+                Assert.That(calls[0], Is.EqualTo(drawings.Select(drawing => drawing.Row.FileName)));
+                Assert.That(calls[1], Is.EqualTo(drawings.Skip(3).Select(drawing => drawing.Row.FileName)));
+                Assert.That(preview.Rows.Take(4).All(row => row.Score == 2), Is.True);
+                Assert.That(preview.Rows.Last().Score, Is.Null);
+            }
+        }
+
+        [Test]
         public async Task SplitsTruncatedDrawioFallbackBatches()
         {
             var drawings = Drawings(6);
