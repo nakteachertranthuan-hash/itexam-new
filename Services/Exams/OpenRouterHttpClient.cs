@@ -24,12 +24,12 @@ namespace itexam_v2.Services.Exams
                 ? (IGeminiGradingClient)new GeminiHttpClient(settings)
                 : new OpenRouterHttpClient(settings);
 
-        internal static Task<AiConnectionResult[]> CheckConnectionsAsync()
+        internal static Task<AiConnectionResult[]> CheckConnectionsAsync(bool sheets)
         {
             var settings = ConfigurationManager.AppSettings;
             return Task.WhenAll(
                 new GeminiHttpClient(settings).CheckConnectionAsync(settings["OpenRouter:ApiKey"]),
-                new OpenRouterHttpClient(settings).CheckConnectionAsync(settings["Gemini:ApiKey"]));
+                new OpenRouterHttpClient(settings).CheckConnectionAsync(settings["Gemini:ApiKey"], sheets: sheets));
         }
     }
 
@@ -37,6 +37,9 @@ namespace itexam_v2.Services.Exams
     {
         private const string DefaultModel = "google/gemini-3.5-flash";
         private const string DefaultBaseUrl = "https://openrouter.ai/api/v1";
+        private const string ChatPath = "/chat/completions";
+        private const string ResponsesPath = "/responses";
+        private const string ProbeImage = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKUlEQVR4nO3NMQEAAAjDMMC/52ECvlRA00nqs3m9AwAAAAAAAAAAgMMWx/EDPS4YA2MAAAAASUVORK5CYII=";
         private static readonly SemaphoreSlim QuotaGate = new SemaphoreSlim(1);
         private static DateTimeOffset _nextRequestUtc;
         private static DateTimeOffset _quotaUntilUtc;
@@ -64,7 +67,14 @@ namespace itexam_v2.Services.Exams
             if (Regex.IsMatch(Model, @"\A[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}\z") &&
                 Uri.TryCreate(baseAddress, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
                 string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment) && string.IsNullOrEmpty(uri.UserInfo))
-                _endpoint = new Uri(uri.AbsoluteUri.TrimEnd('/') + "/chat/completions");
+            {
+                string path = uri.AbsolutePath.TrimEnd('/');
+                if (path.EndsWith(ChatPath, StringComparison.OrdinalIgnoreCase))
+                    path = path.Substring(0, path.Length - ChatPath.Length);
+                else if (path.EndsWith(ResponsesPath, StringComparison.OrdinalIgnoreCase))
+                    path = path.Substring(0, path.Length - ResponsesPath.Length);
+                _endpoint = new Uri(uri.GetLeftPart(UriPartial.Authority) + path + ChatPath);
+            }
         }
 
         public string Model { get; }
@@ -72,16 +82,30 @@ namespace itexam_v2.Services.Exams
         public bool Configured => _endpoint != null && !string.IsNullOrEmpty(_apiKey) &&
             Regex.IsMatch(_apiKey, @"\A[!-~]+\z") && !Model.Contains(_apiKey);
 
-        internal Task<AiConnectionResult> CheckConnectionAsync(string otherApiKey, TimeSpan? timeout = null) =>
-            AiConnectionProbe.RunAsync("OpenRouter", Configured, Model,
-                () => CreateRequest(BuildPayload(new List<object> { new { type = "text", text = AiConnectionProbe.Prompt } },
-                    sheets: false, maxTokens: 512)),
+        internal async Task<AiConnectionResult> CheckConnectionAsync(string otherApiKey, bool sheets = true, TimeSpan? timeout = null)
+        {
+            var parts = new List<object> { new { type = "text", text = AiConnectionProbe.Prompt } };
+            if (!sheets)
+                parts.Add(ImagePart(ProbeImage));
+            var result = await AiConnectionProbe.RunAsync("OpenRouter", Configured, Model,
+                () => CreateRequest(BuildPayload(parts, sheets, maxTokens: 1024)),
                 _http, envelope =>
                 {
                     var choice = envelope.SelectToken("choices[0]");
                     var content = choice?.SelectToken("message.content");
                     return (string)choice?["finish_reason"] == "stop" && content?.Type == JTokenType.String ? (string)content : null;
-                }, _apiKey, otherApiKey, timeout);
+                }, _apiKey, otherApiKey, timeout).ConfigureAwait(false);
+            if (!sheets)
+            {
+                if (result.Ok)
+                    result.Hint = "Kết nối thành công với ảnh thử nghiệm.";
+                else if (result.HttpStatus == 400 || result.HttpStatus == 404 || result.HttpStatus == 422)
+                    result.Hint += " Chấm draw.io cần mô hình hỗ trợ ảnh và JSON theo schema.";
+            }
+            return result;
+        }
+
+        private static object ImagePart(string data) => new { type = "image_url", image_url = new { url = "data:image/png;base64," + data } };
 
         private HttpRequestMessage CreateRequest(string payload)
         {
@@ -107,6 +131,9 @@ namespace itexam_v2.Services.Exams
             });
             if (string.Equals(Model, DefaultModel, StringComparison.OrdinalIgnoreCase))
                 body["reasoning"] = new JObject { ["effort"] = "minimal" };
+            else if (string.Equals(Model, "openrouter/free", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(Model, "nvidia/nemotron-3.5-super-vl:free", StringComparison.OrdinalIgnoreCase))
+                body["reasoning"] = new JObject { ["enabled"] = false };
             return body.ToString(Formatting.None);
         }
 
@@ -120,7 +147,7 @@ namespace itexam_v2.Services.Exams
 
             bool sheets = drawings.Any(drawing => drawing.Evidence != null);
             var parts = GeminiHttpClient.BuildParts(drawings, sheets, text => new { type = "text", text },
-                data => new { type = "image_url", image_url = new { url = "data:image/png;base64," + data } });
+                ImagePart);
             var payload = BuildPayload(parts, sheets, maxTokens: 8192);
             if (Encoding.UTF8.GetByteCount(payload) >= GeminiHttpClient.MaxInlineBytes)
                 return new GeminiBatchResult { Status = GeminiBatchStatus.PayloadTooLarge };
@@ -151,11 +178,12 @@ namespace itexam_v2.Services.Exams
                             return error["code"]?.Type == JTokenType.Integer
                                 ? MapError((int)error["code"], response.Headers.RetryAfter) : Fail("provider_error");
                         var finishReason = (string)choice?["finish_reason"];
+                        var content = choice?.SelectToken("message.content");
                         if (finishReason == "length")
-                            return Fail("output_truncated", GeminiBatchStatus.OutputTruncated);
+                            return Fail(content?.Type != JTokenType.String || string.IsNullOrWhiteSpace((string)content)
+                                ? "output_truncated_without_content" : "output_truncated", GeminiBatchStatus.OutputTruncated);
                         if (finishReason == "error" || finishReason == "content_filter")
                             return Fail("provider_error");
-                        var content = choice?.SelectToken("message.content");
                         if (content?.Type != JTokenType.String || string.IsNullOrWhiteSpace((string)content))
                             return Fail("missing_content");
                         var rows = GeminiHttpClient.ReadResultRows((string)content, requireEnd: true);
