@@ -611,7 +611,9 @@
                     </div>
                 </div>
                 <div class="modal-footer">
-                    <a id="gemini-web-zip" class="btn btn-outline-primary" target="_blank" rel="noopener" hidden>Tải ZIP cho Gemini Web</a>
+                    <template id="gemini-web-zip-template">
+                        <a id="gemini-web-zip" class="btn btn-outline-primary" target="_blank" rel="noopener">Tải ZIP cho Gemini Web</a>
+                    </template>
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Đóng</button>
                     <button type="button" id="btn-apply-gemini-grades" class="btn btn-success" disabled>Lưu điểm đã duyệt</button>
                 </div>
@@ -1000,6 +1002,8 @@
             const $file = $('#gemini-sheets-file');
             const $question = $('#gemini-sheets-question');
             const $questionField = $('#gemini-sheets-question-field');
+            const zipTemplate = document.getElementById('gemini-web-zip-template');
+            const zipLink = zipTemplate.content.firstElementChild.cloneNode(true);
             let scope, jobId, busy = false, configured = false, entries = [];
 
             async function request(url, body) {
@@ -1113,10 +1117,12 @@
                     $apply.text(sheets ? 'Xác nhận các điểm đã chọn' : 'Lưu điểm đã duyệt');
                     $('#gemini-grading-scope').text($('#exam-filter-class option:selected').text().trim() + ' · ' +
                         $('#exam-filter-exam option:selected').text().trim());
-                    const $zip = $('#gemini-web-zip').prop('hidden', sheets);
-                    if (sheets) $zip.removeAttr('href');
-                    else $zip.attr('href', downloadExamDrawingsUrl + '?examId=' + encodeURIComponent(examId) +
-                        '&classId=' + encodeURIComponent(classId));
+                    if (sheets) zipLink.remove();
+                    else {
+                        zipLink.href = downloadExamDrawingsUrl + '?examId=' + encodeURIComponent(examId) +
+                            '&classId=' + encodeURIComponent(classId);
+                        zipTemplate.before(zipLink);
+                    }
                 }
                 bootstrap.Modal.getOrCreateInstance(modal).show();
                 if (busy) return;
