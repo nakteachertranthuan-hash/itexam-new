@@ -355,6 +355,22 @@ namespace itexam_v2.Tests
             Assert.That(preview.Rows.Take(5).All(r => r.Score == 2), Is.True);
             Assert.That(preview.Rows.Skip(5).All(r => !r.Score.HasValue && r.Message.Contains("hạn mức")), Is.True);
             Assert.That(preview.QuotaExhausted, Is.True);
+            Assert.That(preview.Rows.Any(r => r.RegradeDeferred), Is.False);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RegradeQuotaDefersTheRateLimitedAndRemainingBatches(bool sheets)
+        {
+            var drawings = sheets ? Sheets(15) : Drawings(15);
+            var client = new FakeClient(batch => batch[0].Row.AttemptId == 0 ? Success(batch) :
+                new GeminiBatchResult { Status = GeminiBatchStatus.RateLimited, RetryAfter = TimeSpan.FromMinutes(2) });
+            var preview = await Service(client).GradeDrawingsAsync(drawings, sheets: sheets, regrade: true);
+
+            Assert.That(client.Calls.Select(x => x.Length), Is.EqualTo(new[] { 5, 5 }));
+            Assert.That(preview.QuotaExhausted, Is.True);
+            Assert.That(preview.Rows.Take(5).All(r => r.Score == 2 && !r.RegradeDeferred), Is.True);
+            Assert.That(preview.Rows.Skip(5).All(r => !r.Score.HasValue && r.RegradeDeferred && r.Message.Contains("hạn mức")), Is.True);
         }
 
         [Test]
@@ -471,8 +487,8 @@ namespace itexam_v2.Tests
                 var preview = await Service(new GeminiHttpClient(http, "test-key", null, null))
                     .GradeDrawingsAsync(drawings, sheets: sheets, sheetsBudget: TimeSpan.FromSeconds(1), regrade: true);
                 Assert.That(sends, Is.EqualTo(2));
-                Assert.That(preview.Rows.Take(5).All(r => r.Score == 2 && !r.DeadlineDeferred), Is.True);
-                Assert.That(preview.Rows.Skip(5).All(r => r.Score == null && r.DeadlineDeferred && r.Message.Contains("hết thời gian")), Is.True);
+                Assert.That(preview.Rows.Take(5).All(r => r.Score == 2 && !r.RegradeDeferred), Is.True);
+                Assert.That(preview.Rows.Skip(5).All(r => r.Score == null && r.RegradeDeferred && r.Message.Contains("hết thời gian")), Is.True);
             }
         }
 

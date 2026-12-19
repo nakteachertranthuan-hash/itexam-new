@@ -106,7 +106,7 @@ namespace itexam_v2.Services.Exams
                     return model_Result<Guid>.Fail("Không còn lượt chấm lại chưa hoàn tất để tiếp tục.");
 
                 var targets = new HashSet<(int AttemptId, int QuestionId)>(previous.Data.Rows
-                    .Where(row => row.DeadlineDeferred).Select(row => (row.AttemptId, row.QuestionId)));
+                    .Where(row => row.RegradeDeferred).Select(row => (row.AttemptId, row.QuestionId)));
                 string key = Key(owner.UserId);
                 job._cancellation = new CancellationTokenSource(Lifetime);
                 Volatile.Write(ref job._result, null);
@@ -176,7 +176,7 @@ namespace itexam_v2.Services.Exams
                     if (result.IsSuccess && result.Data?.Rows != null)
                     {
                         var updates = result.Data.Rows.ToDictionary(row => (row.AttemptId, row.QuestionId));
-                        result.Data.Rows = previous.Rows.Select(row => !row.DeadlineDeferred ? row :
+                        result.Data.Rows = previous.Rows.Select(row => !row.RegradeDeferred ? row :
                             updates.TryGetValue((row.AttemptId, row.QuestionId), out var updated) ? updated : null)
                             .Where(row => row != null).ToList();
                     }
@@ -187,7 +187,7 @@ namespace itexam_v2.Services.Exams
                         });
                 }
                 if (result.IsSuccess && result.Data?.Rows != null && !job.OnlyUngraded)
-                    result.Data.RegradeRemaining = result.Data.Rows.Count(row => row.DeadlineDeferred);
+                    result.Data.RegradeRemaining = result.Data.Rows.Count(row => row.RegradeDeferred);
                 if (!(result.Data?.RegradeRemaining > 0))
                     job.Workbook = null;
                 Volatile.Write(ref job._result, result);

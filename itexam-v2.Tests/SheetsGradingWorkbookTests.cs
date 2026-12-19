@@ -149,9 +149,9 @@ namespace itexam_v2.Tests
                 Task worker = null;
                 void Enqueue(Func<CancellationToken, Task> run) => worker = run(CancellationToken.None);
                 var graded = new GeminiGradingRow { AttemptId = 7, QuestionId = 2, Score = 8 };
-                var deferred = new GeminiGradingRow { AttemptId = 8, QuestionId = 2, CurrentScore = 4, DeadlineDeferred = true };
+                var deferred = new GeminiGradingRow { AttemptId = 8, QuestionId = 2, CurrentScore = 4, RegradeDeferred = true };
                 var invalid = new GeminiGradingRow { AttemptId = 9, QuestionId = 2, Message = "Không chấm được" };
-                var expired = new GeminiGradingRow { AttemptId = 10, QuestionId = 2, DeadlineDeferred = true };
+                var expired = new GeminiGradingRow { AttemptId = 10, QuestionId = 2, RegradeDeferred = true };
                 var start = ExamGeminiGradingJobs.Start(4, 5, false, null, owner, "session", workbook,
                     sheets ? 2 : (int?)null, Enqueue, _ => Task.FromResult(model_Result<GeminiGradingPreview>.Success(
                         new GeminiGradingPreview { Rows = new[] { graded, deferred, invalid, expired }.ToList() })));
@@ -199,7 +199,7 @@ namespace itexam_v2.Tests
                 enqueue: run => worker = run(CancellationToken.None), grade: _ =>
                     Task.FromResult(model_Result<GeminiGradingPreview>.Success(new GeminiGradingPreview
                     {
-                        Rows = new[] { new GeminiGradingRow { DeadlineDeferred = true } }.ToList()
+                        Rows = new[] { new GeminiGradingRow { RegradeDeferred = true } }.ToList()
                     })));
             await worker;
             Assert.That(ExamGeminiGradingJobs.FindRegrade(4, 5, false, owner, "session"), Is.Null);

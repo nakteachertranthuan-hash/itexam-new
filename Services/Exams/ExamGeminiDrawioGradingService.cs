@@ -207,7 +207,7 @@ namespace itexam_v2.Services.Exams
                 return preview;
             if (sheets || regrade)
             {
-                await GradeBoundedBatchesAsync(remaining, preview, sheets, sheetsBudget ?? GeminiBudget, token);
+                await GradeBoundedBatchesAsync(remaining, preview, sheets, sheetsBudget ?? GeminiBudget, token, regrade);
                 return preview;
             }
 
@@ -248,7 +248,7 @@ namespace itexam_v2.Services.Exams
         }
 
         private async Task GradeBoundedBatchesAsync(List<GeminiDrawing> drawings, GeminiGradingPreview preview,
-            bool sheets, TimeSpan budget, CancellationToken token)
+            bool sheets, TimeSpan budget, CancellationToken token, bool regrade)
         {
             var batches = new LinkedList<List<GeminiDrawing>>();
             for (int offset = 0; offset < drawings.Count; offset += FallbackBatchSize)
@@ -278,7 +278,11 @@ namespace itexam_v2.Services.Exams
                         }
                         if (Stop(result, preview))
                         {
-                            MarkPending(missing.Concat(batches.SelectMany(next => next)), preview, sheets);
+                            var pending = missing.Concat(batches.SelectMany(next => next));
+                            if (regrade && preview.QuotaExhausted)
+                                foreach (var drawing in pending)
+                                    drawing.Row.RegradeDeferred = true;
+                            MarkPending(pending, preview, sheets);
                             return;
                         }
                         if (missing.Count > 1 && (result.Status == GeminiBatchStatus.OutputTruncated ||
@@ -305,7 +309,7 @@ namespace itexam_v2.Services.Exams
 
         private static void MarkDeadlineDeferred(GeminiGradingRow row)
         {
-            row.DeadlineDeferred = true;
+            row.RegradeDeferred = true;
             row.Message = TimeLimitMessage;
         }
 
@@ -624,7 +628,7 @@ namespace itexam_v2.Services.Exams
 
     internal sealed class GeminiGradingRow
     {
-        internal bool DeadlineDeferred { get; set; }
+        internal bool RegradeDeferred { get; set; }
         public int AttemptId { get; set; }
         public int QuestionId { get; set; }
         public string StudentName { get; set; }
