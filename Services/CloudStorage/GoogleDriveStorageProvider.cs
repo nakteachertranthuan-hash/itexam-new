@@ -874,18 +874,20 @@ namespace itexam_v2.Services.CloudStorage
             return created.Id;
         }
 
-        public async Task<byte[]> DownloadPrivateImageAsync(string fileId)
+        public Task<byte[]> DownloadPrivateImageAsync(string fileId) => DownloadPrivateImageAsync(fileId, CancellationToken.None);
+
+        internal async Task<byte[]> DownloadPrivateImageAsync(string fileId, CancellationToken token)
         {
             var drive = _getPracticeDrive();
             var get = drive.Files.Get(fileId);
             get.Fields = "ownedByMe,driveId,mimeType";
-            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
+            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true, cancellationToken: token);
             if (file.OwnedByMe != true || !string.IsNullOrEmpty(file.DriveId) || file.MimeType != "image/png")
                 throw new InvalidOperationException("Không thể xác minh tệp ảnh sơ đồ.");
 
             var req = drive.Files.Get(fileId);
             using (var buffer = await DriveRetry.DownloadAsync("files.downloadImage", req.MediaDownloader, req.DownloadAsync,
-                "Không tải được ảnh sơ đồ từ Google Drive.", CancellationToken.None))
+                "Không tải được ảnh sơ đồ từ Google Drive.", token))
                 return buffer.ToArray();
         }
 

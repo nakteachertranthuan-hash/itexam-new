@@ -355,6 +355,22 @@ namespace itexam_v2.Tests
             Assert.That(preview.Rows.Take(5).All(r => r.Score == 2), Is.True);
             Assert.That(preview.Rows.Skip(5).All(r => !r.Score.HasValue && r.Message.Contains("hạn mức")), Is.True);
             Assert.That(preview.QuotaExhausted, Is.True);
+            Assert.That(preview.Rows.Any(r => r.RegradeDeferred), Is.False);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RegradeQuotaDefersTheRateLimitedAndRemainingBatches(bool sheets)
+        {
+            var drawings = sheets ? Sheets(15) : Drawings(15);
+            var client = new FakeClient(batch => batch[0].Row.AttemptId == 0 ? Success(batch) :
+                new GeminiBatchResult { Status = GeminiBatchStatus.RateLimited, RetryAfter = TimeSpan.FromMinutes(2) });
+            var preview = await Service(client).GradeDrawingsAsync(drawings, sheets: sheets, regrade: true);
+
+            Assert.That(client.Calls.Select(x => x.Length), Is.EqualTo(new[] { 5, 5 }));
+            Assert.That(preview.QuotaExhausted, Is.True);
+            Assert.That(preview.Rows.Take(5).All(r => r.Score == 2 && !r.RegradeDeferred), Is.True);
+            Assert.That(preview.Rows.Skip(5).All(r => !r.Score.HasValue && r.RegradeDeferred && r.Message.Contains("hạn mức")), Is.True);
         }
 
         [Test]
@@ -415,21 +431,53 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public async Task SheetsDeadlineReturnsCompletedSuggestionsAndDoesNotRetryTheInFlightBatch()
+        public async Task SheetsRequestTimeoutLeavesOnlyThatBatchPending()
         {
-            var drawings = Sheets(15);
+            var drawings = Sheets(10);
+            int sends = 0;
+            string result = JsonConvert.SerializeObject(new { results = drawings.Skip(5).Select(drawing => new
+            {
+                id = drawing.Row.FileName, score = 2, feedback = "Đúng",
+                items = new[] { new { criterion = "Tổng", score = 2 } }
+            }) });
+            string envelope = JsonConvert.SerializeObject(new
+            {
+                candidates = new[] { new { content = new { parts = new[] { new { text = result } } } } }
+            });
+            using (var http = new HttpClient(new FakeHttp(async (_, token) =>
+            {
+                if (++sends == 1)
+                    await Task.Delay(Timeout.Infinite, token);
+                return Response(HttpStatusCode.OK, envelope);
+            })) { Timeout = TimeSpan.FromMilliseconds(100) })
+            {
+                var preview = await Service(new GeminiHttpClient(http, "test-key", null, null))
+                    .GradeDrawingsAsync(drawings, sheets: true);
+                Assert.That(sends, Is.EqualTo(2));
+                Assert.That(preview.ServiceUnavailable, Is.False);
+                Assert.That(preview.Rows.Take(5).All(r => r.Score == null && r.Message.Contains("quá thời gian phản hồi")), Is.True);
+                Assert.That(preview.Rows.Skip(5).All(r => r.Score == 2), Is.True);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RegradeDeadlineKeepsSuggestionsAndMarksTheInFlightAndRemainingBatches(bool sheets)
+        {
+            var drawings = sheets ? Sheets(15) : Drawings(15);
             int sends = 0;
             using (var http = new HttpClient(new FakeHttp(async (request, token) =>
             {
                 if (++sends > 1)
                     await Task.Delay(Timeout.Infinite, token);
                 var requestBody = JObject.Parse(await request.Content.ReadAsStringAsync());
-                var results = requestBody["contents"][0]["parts"].Skip(1).Select(part => new
+                var results = requestBody["contents"][0]["parts"].Skip(1).Where(part => part["text"] != null).Select(part => new
                 {
-                    id = (string)JObject.Parse((string)part["text"])["id"], score = 2, feedback = "Đúng",
+                    id = (string)JObject.Parse((string)part["text"])[sheets ? "id" : "fileName"], score = 2, feedback = "Đúng",
                     items = new[] { new { criterion = "Tổng", score = 2 } }
                 });
-                string result = JsonConvert.SerializeObject(new { results });
+                string result = sheets ? JsonConvert.SerializeObject(new { results }) :
+                    JsonConvert.SerializeObject(new { results = results.Select(item => new { fileName = item.id, item.score, item.feedback }) });
                 return Response(HttpStatusCode.OK, JsonConvert.SerializeObject(new
                 {
                     candidates = new[] { new { content = new { parts = new[] { new { text = result } } } } }
@@ -437,10 +485,10 @@ namespace itexam_v2.Tests
             })))
             {
                 var preview = await Service(new GeminiHttpClient(http, "test-key", null, null))
-                    .GradeDrawingsAsync(drawings, sheets: true, sheetsBudget: TimeSpan.FromSeconds(1));
+                    .GradeDrawingsAsync(drawings, sheets: sheets, sheetsBudget: TimeSpan.FromSeconds(1), regrade: true);
                 Assert.That(sends, Is.EqualTo(2));
-                Assert.That(preview.Rows.Take(5).All(r => r.Score == 2), Is.True);
-                Assert.That(preview.Rows.Skip(5).All(r => r.Score == null && r.Message.Contains("hết thời gian")), Is.True);
+                Assert.That(preview.Rows.Take(5).All(r => r.Score == 2 && !r.RegradeDeferred), Is.True);
+                Assert.That(preview.Rows.Skip(5).All(r => r.Score == null && r.RegradeDeferred && r.Message.Contains("hết thời gian")), Is.True);
             }
         }
 
@@ -624,6 +672,29 @@ namespace itexam_v2.Tests
             Assert.That(answer.EarnedScore, Is.EqualTo(1.25m));
             Assert.That(answer.TeacherFeedback, Is.EqualTo("Đã chỉnh"));
             Assert.That(attempt.TotalScore, Is.EqualTo(1.25m));
+        }
+
+        [Test]
+        public void ReopenedPreviewKeepsTheSavedValuesAndRejectsResubmission()
+        {
+            var saved = new GeminiGradingRow { AttemptId = 1, QuestionId = 2, Score = 2, GradeVersion = "first" };
+            var failed = new GeminiGradingRow { AttemptId = 1, QuestionId = 3, Score = 3, GradeVersion = "second" };
+            var preview = new GeminiGradingPreview { Rows = new List<GeminiGradingRow> { saved, failed } };
+            var approved = new GeminiApprovedGrade { AttemptId = 1, QuestionId = 2, Score = 1.25m, Feedback = " Đã chỉnh ", GradeVersion = "first" };
+            var rejected = new GeminiApprovedGrade { AttemptId = 1, QuestionId = 3, Score = 1, GradeVersion = "second" };
+            var result = new GeminiApplyResult { AppliedCount = 1 };
+            result.Rows.Add(new GeminiApplyRow { AttemptId = 1, QuestionId = 2 });
+            result.Rows.Add(new GeminiApplyRow { AttemptId = 1, QuestionId = 3, Message = "Điểm đã thay đổi" });
+
+            preview.RecordAppliedGrades(new[] { approved, rejected }, result);
+
+            Assert.That(saved.Saved, Is.True);
+            Assert.That(saved.Score, Is.EqualTo(1.25m));
+            Assert.That(saved.Feedback, Is.EqualTo("Đã chỉnh"));
+            Assert.That(ExamGeminiDrawioGradingService.WerePreviewed(preview, new[] { approved }), Is.False);
+            Assert.That(failed.Saved, Is.False);
+            Assert.That(failed.Score, Is.EqualTo(3m));
+            Assert.That(ExamGeminiDrawioGradingService.WerePreviewed(preview, new[] { rejected }), Is.True);
         }
 
         private static List<GeminiDrawing> Sheets(int count) => Enumerable.Range(0, count).Select(i => new GeminiDrawing

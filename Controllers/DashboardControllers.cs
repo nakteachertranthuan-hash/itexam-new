@@ -217,21 +217,38 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        public async Task<JsonResult> GeminiGradingStatus(int? examId = null, int? classId = null)
+        public async Task<JsonResult> GeminiGradingStatus(int? examId = null, int? classId = null, bool sheets = true)
         {
             Response.Cache.SetNoStore();
             int[] questionIds = null;
+            Guid? regradeJobId = null;
             if (examId.HasValue && classId.HasValue)
             {
                 var teacher = _sessionHelper.GetCurrentSession();
-                var selection = await _geminiGrading.GetSelectionAsync(examId.Value, classId.Value, teacher, sheets: true);
+                var selection = await _geminiGrading.GetSelectionAsync(examId.Value, classId.Value, teacher, sheets);
                 if (selection == null)
                     return Json(model_Result<object>.Fail("Bạn không được phân công phụ trách lớp và môn của đề kiểm tra này."),
                         JsonRequestBehavior.AllowGet);
-                questionIds = await _geminiGrading.GetSheetsQuestionIdsAsync(examId.Value, classId.Value, selection.SchoolId);
+                if (sheets)
+                    questionIds = await _geminiGrading.GetSheetsQuestionIdsAsync(examId.Value, classId.Value, selection.SchoolId);
+                regradeJobId = ExamGeminiGradingJobs.FindRegrade(examId.Value, classId.Value, sheets, teacher, Session.SessionID);
             }
-            return Json(new { configured = _geminiClient.Configured, model = _geminiClient.Configured ? _geminiClient.Model : null, questionIds },
+            return Json(new { configured = _geminiClient.Configured, model = _geminiClient.Configured ? _geminiClient.Model : null,
+                questionIds, regradeJobId },
                 JsonRequestBehavior.AllowGet);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> ContinueGeminiRegrade(Guid jobId)
+        {
+            if (!_geminiClient.Configured)
+                return Json(model_Result<Guid>.Fail("Gemini chưa được cấu hình trên máy chủ."));
+            var teacher = _sessionHelper.GetCurrentSession();
+            var job = ExamGeminiGradingJobs.Find(jobId, teacher, Session.SessionID);
+            if (job == null || await _geminiGrading.GetSelectionAsync(job.ExamId, job.ClassId, teacher, job.Sheets) == null)
+                return Json(model_Result<Guid>.Fail("Không còn lượt chấm lại chưa hoàn tất để tiếp tục."));
+            return Json(ExamGeminiGradingJobs.ContinueRegrade(jobId, teacher, Session.SessionID));
         }
 
         [HttpPost]
@@ -322,11 +339,15 @@ namespace itexam_v2.Controllers
             }
             var teacher = _sessionHelper.GetCurrentSession();
             var job = jobId.HasValue ? ExamGeminiGradingJobs.Find(jobId.Value, teacher, Session.SessionID) : null;
-            if (job?.Result?.IsSuccess != true || job.ExamId != examId || job.ClassId != classId || job.Sheets != sheets)
+            var preview = job?.Result?.Data;
+            if (preview == null || job.ExamId != examId || job.ClassId != classId || job.Sheets != sheets)
                 return Json(model_Result<object>.Fail("Không còn tìm thấy bảng xem trước này. Hãy chạy lại lượt chấm Gemini."));
-            if (!ExamGeminiDrawioGradingService.WerePreviewed(job.Result.Data, grades))
+            if (!ExamGeminiDrawioGradingService.WerePreviewed(preview, grades))
                 return Json(model_Result<object>.Fail("Chỉ có thể lưu các điểm có trong bảng xem trước."));
-            return Json(await _geminiGrading.ApplyAsync(examId.Value, classId.Value, grades, teacher, sheets));
+            var result = await _geminiGrading.ApplyAsync(examId.Value, classId.Value, grades, teacher, sheets);
+            if (result.IsSuccess)
+                preview.RecordAppliedGrades(grades, result.Data);
+            return Json(result);
         }
 
         [HttpGet]

@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -135,6 +136,74 @@ namespace itexam_v2.Tests
                 Assert.That(ExamGeminiGradingJobs.Find(start.Data, owner, "session"), Is.Null);
                 Assert.That(ExamGeminiGradingJobs.Find(replacement.Data, owner, "session"), Is.Null);
             }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task RegradeContinuesOnlyDeadlineDeferredRowsAndKeepsEarlierSuggestions(bool sheets)
+        {
+            using (var input = MakeWorkbook("Tính tổng"))
+            {
+                var workbook = sheets ? SheetsGradingWorkbook.ReadGradingFile(input) : null;
+                var owner = new UserSessionModel { UserId = int.MinValue + (sheets ? 2 : 3), SchoolId = 1, Role = UserRole.Teacher };
+                Task worker = null;
+                void Enqueue(Func<CancellationToken, Task> run) => worker = run(CancellationToken.None);
+                var graded = new GeminiGradingRow { AttemptId = 7, QuestionId = 2, Score = 8 };
+                var deferred = new GeminiGradingRow { AttemptId = 8, QuestionId = 2, CurrentScore = 4, RegradeDeferred = true };
+                var invalid = new GeminiGradingRow { AttemptId = 9, QuestionId = 2, Message = "Không chấm được" };
+                var expired = new GeminiGradingRow { AttemptId = 10, QuestionId = 2, RegradeDeferred = true };
+                var start = ExamGeminiGradingJobs.Start(4, 5, false, null, owner, "session", workbook,
+                    sheets ? 2 : (int?)null, Enqueue, _ => Task.FromResult(model_Result<GeminiGradingPreview>.Success(
+                        new GeminiGradingPreview { Rows = new[] { graded, deferred, invalid, expired }.ToList() })));
+                await worker;
+                Assert.That(ExamGeminiGradingJobs.FindRegrade(4, 5, sheets, owner, "session"), Is.EqualTo(start.Data));
+                Assert.That(ExamGeminiGradingJobs.FindRegrade(4, 6, sheets, owner, "session"), Is.Null);
+                Assert.That(ExamGeminiGradingJobs.FindRegrade(4, 5, sheets, owner, "other session"), Is.Null);
+                Assert.That(ExamGeminiGradingJobs.ContinueRegrade(start.Data, owner, "other session", Enqueue).IsSuccess, Is.False);
+                var failed = ExamGeminiGradingJobs.ContinueRegrade(start.Data, owner, "session", Enqueue, (_, __) =>
+                    Task.FromResult(model_Result<GeminiGradingPreview>.Fail("Thử lại")));
+                Assert.That(failed.IsSuccess, Is.True);
+                await worker;
+                var job = ExamGeminiGradingJobs.Find(start.Data, owner, "session");
+                Assert.That(job.Result.Data.ContinuationError, Is.EqualTo("Thử lại"));
+                Assert.That(job.Result.Data.RegradeRemaining, Is.EqualTo(2));
+
+                var revised = new GeminiGradingRow { AttemptId = 8, QuestionId = 2, CurrentScore = 4, Score = 9 };
+                var response = new TaskCompletionSource<model_Result<GeminiGradingPreview>>();
+                var continued = ExamGeminiGradingJobs.ContinueRegrade(start.Data, owner, "session", Enqueue, (targets, _) =>
+                {
+                    Assert.That(targets, Is.EquivalentTo(new[] { (8, 2), (10, 2) }));
+                    return response.Task;
+                });
+                Assert.That(continued.Data, Is.EqualTo(start.Data));
+                Assert.That(ExamGeminiGradingJobs.FindRegrade(4, 5, sheets, owner, "session"), Is.EqualTo(start.Data));
+                Assert.That(job.Result, Is.Null);
+                response.SetResult(model_Result<GeminiGradingPreview>.Success(new GeminiGradingPreview
+                {
+                    Rows = new[] { revised }.ToList()
+                }));
+                await worker;
+                Assert.That(ExamGeminiGradingJobs.FindRegrade(4, 5, sheets, owner, "session"), Is.EqualTo(start.Data));
+                Assert.That(job.Result.Data.Rows, Is.EqualTo(new[] { graded, revised, invalid }));
+                Assert.That(job.Result.Data.RegradeRemaining, Is.Zero);
+                Assert.That(ExamGeminiGradingJobs.ContinueRegrade(start.Data, owner, "session", Enqueue).IsSuccess, Is.False);
+            }
+        }
+
+        [Test]
+        public async Task UngradedJobsAreNotOfferedAsUnfinishedRegrades()
+        {
+            var owner = new UserSessionModel { UserId = int.MinValue + 4, SchoolId = 1, Role = UserRole.Teacher };
+            Task worker = null;
+            var start = ExamGeminiGradingJobs.Start(4, 5, true, null, owner, "session",
+                enqueue: run => worker = run(CancellationToken.None), grade: _ =>
+                    Task.FromResult(model_Result<GeminiGradingPreview>.Success(new GeminiGradingPreview
+                    {
+                        Rows = new[] { new GeminiGradingRow { RegradeDeferred = true } }.ToList()
+                    })));
+            await worker;
+            Assert.That(ExamGeminiGradingJobs.FindRegrade(4, 5, false, owner, "session"), Is.Null);
+            Assert.That(ExamGeminiGradingJobs.ContinueRegrade(start.Data, owner, "session").IsSuccess, Is.False);
         }
 
         [Test]
