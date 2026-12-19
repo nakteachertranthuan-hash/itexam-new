@@ -84,7 +84,7 @@ namespace itexam_v2.Services.Exams
                         result._sheets.Add(sheet.Name, captured);
                         if (result._firstSheet == null)
                             result._firstSheet = sheet.Name;
-                        foreach (var cell in sheet.CellsUsed(XLCellsUsedOptions.AllFormats | XLCellsUsedOptions.Contents))
+                        foreach (var cell in sheet.CellsUsed(XLCellsUsedOptions.Contents))
                         {
                             if (++cellCount > MaxCells)
                                 throw TooLarge();

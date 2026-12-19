@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,6 +16,38 @@ namespace itexam_v2.Tests
     [TestFixture]
     public class SheetsGradingWorkbookTests
     {
+        [Test]
+        public void ReadsSubmissionWithLargeFormattedBlankRange()
+        {
+            using (var template = MakeWorkbook("Tính tổng"))
+            using (var submitted = new MemoryStream())
+            {
+                using (var workbook = new XLWorkbook())
+                {
+                    var sheet = workbook.Worksheets.Add("DuLieu");
+                    sheet.Cell("A1").Value = 1;
+                    sheet.Cell("A2").Value = 2;
+                    sheet.Range("B1:Z1100").Style.NumberFormat.Format = "#,##0.00";
+                    sheet.Cell("B1").FormulaA1 = "A1+A2";
+                    workbook.SaveAs(submitted);
+                }
+                submitted.Position = 0;
+                using (var zip = new ZipArchive(submitted, ZipArchiveMode.Read, leaveOpen: true))
+                {
+                    Assert.That(zip.Entries.Count, Is.LessThan(512));
+                    Assert.That(zip.Entries.Sum(entry => entry.Length), Is.LessThan(48L * 1024 * 1024));
+                }
+
+                var workbookData = SheetsGradingWorkbook.ReadSubmission(submitted);
+                var evidence = workbookData.DifferenceFrom(SheetsGradingWorkbook.ReadGradingFile(template), out bool truncated);
+                var cell = JArray.Parse(evidence).Single()["cells"].Single();
+                Assert.That((string)cell["address"], Is.EqualTo("B1"));
+                Assert.That((string)cell["after"]["Formula"], Is.EqualTo("A1+A2"));
+                Assert.That((string)cell["after"]["Format"], Does.Contain("#,##0.00"));
+                Assert.That(truncated, Is.False);
+            }
+        }
+
         [Test]
         public void DescribesFormulasValuesAndMultipleTabsWithUnchangedInputsButWithoutStudentInstructions()
         {

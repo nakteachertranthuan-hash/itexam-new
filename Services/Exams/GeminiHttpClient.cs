@@ -42,12 +42,13 @@ namespace itexam_v2.Services.Exams
         private const string DefaultModel = "gemini-2.5-flash";
         private const string DefaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta";
         internal const long MaxInlineBytes = 20_000_000;
+        internal static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(45);
         private static readonly SemaphoreSlim QuotaGate = new SemaphoreSlim(1);
         private static DateTimeOffset _nextRequestUtc;
         private static DateTimeOffset _quotaUntilUtc;
         private static readonly HttpClient SharedHttp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
-            Timeout = TimeSpan.FromSeconds(45),
+            Timeout = RequestTimeout,
             MaxResponseContentBufferSize = 2 * 1024 * 1024
         };
 

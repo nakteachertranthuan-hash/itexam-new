@@ -849,32 +849,59 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public async Task SheetsRequestTimeoutLeavesOnlyThatBatchPending()
+        public async Task SheetsRequestTimeoutSplitsTheBatchAndStillGradesLaterBatches()
         {
             var drawings = Sheets(10);
-            int sends = 0;
-            string result = JsonConvert.SerializeObject(new { results = drawings.Skip(5).Select(drawing => new
+            var sends = new List<int>();
+            using (var http = new HttpClient(new FakeHttp(async (request, token) =>
             {
-                id = drawing.Row.FileName, score = 2, feedback = "Đúng",
-                items = new[] { new { criterion = "Tổng", score = 2 } }
-            }) });
-            string envelope = JsonConvert.SerializeObject(new
-            {
-                candidates = new[] { new { content = new { parts = new[] { new { text = result } } } } }
-            });
-            using (var http = new HttpClient(new FakeHttp(async (_, token) =>
-            {
-                if (++sends == 1)
+                var body = JObject.Parse(await request.Content.ReadAsStringAsync());
+                var ids = ((JArray)body.SelectToken("contents[0].parts")).Skip(1)
+                    .Select(part => (string)JObject.Parse((string)part["text"])["id"]).ToArray();
+                sends.Add(ids.Length);
+                if (sends.Count == 1)
                     await Task.Delay(Timeout.Infinite, token);
-                return Response(HttpStatusCode.OK, envelope);
+                string result = JsonConvert.SerializeObject(new { results = ids.Select(id => new
+                {
+                    id, score = 2, feedback = "Đúng", items = new[] { new { criterion = "Tổng", score = 2 } }
+                }) });
+                return Response(HttpStatusCode.OK, JsonConvert.SerializeObject(new
+                {
+                    candidates = new[] { new { content = new { parts = new[] { new { text = result } } } } }
+                }));
             })) { Timeout = TimeSpan.FromMilliseconds(100) })
             {
                 var preview = await Service(new GeminiHttpClient(http, "test-key", null, null))
                     .GradeDrawingsAsync(drawings, sheets: true);
-                Assert.That(sends, Is.EqualTo(2));
+                Assert.That(sends, Is.EqualTo(new[] { 5, 2, 3, 5 }));
                 Assert.That(preview.ServiceUnavailable, Is.False);
-                Assert.That(preview.Rows.Take(5).All(r => r.Score == null && r.Message.Contains("quá thời gian phản hồi")), Is.True);
-                Assert.That(preview.Rows.Skip(5).All(r => r.Score == 2), Is.True);
+                Assert.That(preview.Rows.All(r => r.Score == 2), Is.True);
+            }
+        }
+
+        [Test]
+        public async Task OpenRouterUsesConfiguredBatchTimeoutAndKeepsSingletonRegradePending()
+        {
+            var settings = new NameValueCollection
+            {
+                ["OpenRouter:ApiKey"] = "router-key",
+                ["OpenRouter:TimeoutSeconds"] = "1"
+            };
+            using (var http = new HttpClient(new FakeHttp(async (_, token) =>
+            {
+                await Task.Delay(Timeout.Infinite, token);
+                throw new AssertionException("The configured timeout must cancel the HTTP request.");
+            })) { Timeout = TimeSpan.FromSeconds(10) })
+            using (var safetyDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+            {
+                var client = new OpenRouterHttpClient(http, settings);
+                Assert.That(client.RequestTimeout, Is.EqualTo(TimeSpan.FromSeconds(1)));
+                var preview = await Service(client).GradeDrawingsAsync(Sheets(1), sheets: true,
+                    token: safetyDeadline.Token, regrade: true);
+                var row = preview.Rows.Single();
+                Assert.That(row.Score, Is.Null);
+                Assert.That(row.Message, Does.Contain("quá thời gian phản hồi"));
+                Assert.That(row.RegradeDeferred, Is.True);
             }
         }
 

@@ -30,7 +30,6 @@ namespace itexam_v2.Services.Exams
         private static readonly TimeSpan BatchDelay = TimeSpan.FromSeconds(2);
         private static readonly TimeSpan MaxQuotaWait = TimeSpan.FromSeconds(60);
         private static readonly TimeSpan ExportBudget = TimeSpan.FromSeconds(75);
-        private static readonly TimeSpan GeminiBudget = TimeSpan.FromSeconds(90);
         private const string TimeLimitMessage = "Đã hết thời gian chấm của lượt này; bài vẫn chờ chấm.";
         private readonly ItExamDbContext _db;
         private readonly IExamPracticeService _practiceService;
@@ -205,9 +204,12 @@ namespace itexam_v2.Services.Exams
                     : "Không có ảnh PNG hợp lệ; giữ bài ở trạng thái chờ.");
             if (remaining.Count == 0)
                 return preview;
-            if (sheets || regrade)
+            var openRouter = _gemini as OpenRouterHttpClient;
+            if (sheets || regrade || openRouter != null)
             {
-                await GradeBoundedBatchesAsync(remaining, preview, sheets, sheetsBudget ?? GeminiBudget, token, regrade);
+                var requestTimeout = openRouter?.RequestTimeout ?? GeminiHttpClient.RequestTimeout;
+                var budget = sheetsBudget ?? TimeSpan.FromTicks(3 * requestTimeout.Ticks) + TimeSpan.FromSeconds(15);
+                await GradeBoundedBatchesAsync(remaining, preview, sheets, budget, token, regrade);
                 return preview;
             }
 
@@ -264,12 +266,6 @@ namespace itexam_v2.Services.Exams
                         var result = await CallWithBackoffAsync(batch, deadline.Token, sheets ? TimeSpan.FromSeconds(8) : MaxQuotaWait);
                         batches.RemoveFirst();
                         var missing = MatchSuggestions(batch, result);
-                        if (result.Status == GeminiBatchStatus.RequestTimedOut)
-                        {
-                            foreach (var drawing in missing)
-                                drawing.Row.Message = "Gemini quá thời gian phản hồi cho nhóm này; bài vẫn chờ chấm.";
-                            continue;
-                        }
                         if (result.Status == GeminiBatchStatus.InvalidRequest)
                         {
                             foreach (var drawing in missing.Concat(batches.SelectMany(next => next)))
@@ -286,11 +282,20 @@ namespace itexam_v2.Services.Exams
                             return;
                         }
                         if (missing.Count > 1 && (result.Status == GeminiBatchStatus.OutputTruncated ||
-                            result.Status == GeminiBatchStatus.PayloadTooLarge))
+                            result.Status == GeminiBatchStatus.PayloadTooLarge || result.Status == GeminiBatchStatus.RequestTimedOut))
                         {
                             int middle = missing.Count / 2;
                             batches.AddFirst(missing.Skip(middle).ToList());
                             batches.AddFirst(missing.Take(middle).ToList());
+                            continue;
+                        }
+                        if (result.Status == GeminiBatchStatus.RequestTimedOut)
+                        {
+                            foreach (var drawing in missing)
+                            {
+                                drawing.Row.RegradeDeferred = regrade;
+                                drawing.Row.Message = "Gemini quá thời gian phản hồi cho nhóm này; bài vẫn chờ chấm.";
+                            }
                             continue;
                         }
                         if (sheets && missing.Count > 0)

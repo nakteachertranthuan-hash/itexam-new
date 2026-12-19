@@ -40,13 +40,15 @@ namespace itexam_v2.Services.Exams
         private const string DefaultBaseUrl = "https://openrouter.ai/api/v1";
         private const string ChatPath = "/chat/completions";
         private const string ResponsesPath = "/responses";
+        private const int DefaultTimeoutSeconds = 120;
+        private const int MaxTimeoutSeconds = 240;
         private const string ProbeImage = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKUlEQVR4nO3NMQEAAAjDMMC/52ECvlRA00nqs3m9AwAAAAAAAAAAgMMWx/EDPS4YA2MAAAAASUVORK5CYII=";
         private static readonly SemaphoreSlim QuotaGate = new SemaphoreSlim(1);
         private static DateTimeOffset _nextRequestUtc;
         private static DateTimeOffset _quotaUntilUtc;
         private static readonly HttpClient SharedHttp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
         {
-            Timeout = TimeSpan.FromSeconds(45),
+            Timeout = Timeout.InfiniteTimeSpan,
             MaxResponseContentBufferSize = 2 * 1024 * 1024
         };
 
@@ -60,15 +62,18 @@ namespace itexam_v2.Services.Exams
 
         internal OpenRouterHttpClient(HttpClient http, NameValueCollection settings, bool shareQuota = false) :
             this(http, settings["OpenRouter:ApiKey"], settings["OpenRouter:Model"], settings["OpenRouter:ApiBaseUrl"], shareQuota,
-                bool.TryParse(settings["OpenRouter:Reasoning"], out var allowReasoning) && allowReasoning) { }
+                bool.TryParse(settings["OpenRouter:Reasoning"], out var allowReasoning) && allowReasoning,
+                int.TryParse(settings["OpenRouter:TimeoutSeconds"], out var timeoutSeconds) ? timeoutSeconds : DefaultTimeoutSeconds) { }
 
         internal OpenRouterHttpClient(HttpClient http, string apiKey, string model, string baseUrl, bool shareQuota = false,
-            bool allowReasoning = false)
+            bool allowReasoning = false, int timeoutSeconds = DefaultTimeoutSeconds)
         {
             _http = http;
             _apiKey = apiKey?.Trim();
             _shareQuota = shareQuota;
             _allowReasoning = allowReasoning;
+            RequestTimeout = TimeSpan.FromSeconds(timeoutSeconds > 0 && timeoutSeconds <= MaxTimeoutSeconds
+                ? timeoutSeconds : DefaultTimeoutSeconds);
             Model = string.IsNullOrWhiteSpace(model) ? DefaultModel : model.Trim();
             string baseAddress = string.IsNullOrWhiteSpace(baseUrl) ? DefaultBaseUrl : baseUrl.Trim().TrimEnd('/');
             if (Regex.IsMatch(Model, @"\A[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}\z") &&
@@ -85,6 +90,7 @@ namespace itexam_v2.Services.Exams
         }
 
         public string Model { get; }
+        internal TimeSpan RequestTimeout { get; }
 
         public bool Configured => _endpoint != null && !string.IsNullOrEmpty(_apiKey) &&
             Regex.IsMatch(_apiKey, @"\A[!-~]+\z") && !Model.Contains(_apiKey);
@@ -190,6 +196,15 @@ namespace itexam_v2.Services.Exams
                     error?.IndexOf("no endpoints", StringComparison.OrdinalIgnoreCase) >= 0));
         }
 
+        private async Task<HttpResponseMessage> SendGradingAsync(JObject payload, string serialized, CancellationToken token)
+        {
+            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                deadline.CancelAfter(RequestTimeout);
+                return await SendAsync(payload, deadline.Token, _shareQuota, serialized).ConfigureAwait(false);
+            }
+        }
+
         public async Task<GeminiBatchResult> GradeAsync(IReadOnlyList<GeminiDrawing> drawings, CancellationToken token = default)
         {
             token.ThrowIfCancellationRequested();
@@ -216,7 +231,7 @@ namespace itexam_v2.Services.Exams
                     if (_quotaUntilUtc > now)
                         return new GeminiBatchResult { Status = GeminiBatchStatus.RateLimited, RetryAfter = _quotaUntilUtc - now };
                 }
-                using (var response = await SendAsync(payload, token, _shareQuota, serialized).ConfigureAwait(false))
+                using (var response = await SendGradingAsync(payload, serialized, token).ConfigureAwait(false))
                 {
                     if (!response.IsSuccessStatusCode)
                         return MapError((int)response.StatusCode, response.Headers.RetryAfter);
