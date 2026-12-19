@@ -730,6 +730,11 @@ ELSE
             if (currentUser == null || !currentUser.IsTeacher || !currentUser.SchoolId.HasValue)
                 return model_Result<PracticalGradingQueueViewModel>.Fail("Bạn không có quyền chấm bài thực hành.");
 
+            if (examId.HasValue)
+                await FinalizeExpiredAttemptsForExamAsync(examId.Value, currentUser);
+            else
+                await FinalizeExpiredAttemptsAsync(currentUser);
+
             int schoolId = currentUser.SchoolId.Value;
             var assignments = AccessScopeService.TeachingAssignments(_db.TeacherClassAssignments.AsNoTracking(),
                 currentUser, _accessScope.GetEffectiveTeacherSubjectId(currentUser), includeArchivedClasses: true);

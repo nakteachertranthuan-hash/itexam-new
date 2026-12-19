@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
@@ -17,6 +18,20 @@ namespace ItExam.Tests
     public class PracticalGradingQueueTests
     {
         private static readonly DateTime Submitted = new DateTime(2026, 12, 1, 8, 0, 0);
+
+        [Test]
+        public void QueueAwaitsExpirySweepBeforeReadingItsFiltersOrAttempts()
+        {
+            var source = File.ReadAllText(Path.Combine(TestContext.CurrentContext.TestDirectory,
+                "..", "..", "..", "Services", "Exams", "ExamWorkflowService.cs"));
+            const string method = "public async Task<model_Result<PracticalGradingQueueViewModel>> GetPracticalGradingQueueAsync(";
+            int start = source.IndexOf(method, StringComparison.Ordinal);
+            int firstRead = source.IndexOf("ToListAsync()", start, StringComparison.Ordinal);
+            var beforeReads = source.Substring(start, firstRead - start);
+
+            Assert.That(beforeReads, Does.Contain("await FinalizeExpiredAttemptsForExamAsync(examId.Value, currentUser)"));
+            Assert.That(beforeReads, Does.Contain("await FinalizeExpiredAttemptsAsync(currentUser)"));
+        }
 
         [Test]
         public void ExamsWithPractice_IncludesCurrentQuestionsAndPinnedReviewableAnswers()
