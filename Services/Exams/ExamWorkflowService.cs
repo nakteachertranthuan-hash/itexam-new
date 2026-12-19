@@ -738,26 +738,23 @@ ELSE
             int schoolId = currentUser.SchoolId.Value;
             var assignments = AccessScopeService.TeachingAssignments(_db.TeacherClassAssignments.AsNoTracking(),
                 currentUser, _accessScope.GetEffectiveTeacherSubjectId(currentUser), includeArchivedClasses: true);
+            var scopedAttempts = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking(), currentUser);
+            var reviewable = PracticalGradingReviewableAttempts(scopedAttempts);
+            var practiceAnswers = ExamPracticeRules.PracticeAnswers(_db.ExamAttemptAnswers);
+            var schoolExams = _db.Exams.AsNoTracking().Where(e => e.SchoolId == schoolId);
+            var practicalExams = PracticalGradingExamsInScope(schoolExams, assignments, reviewable, practiceAnswers);
             var queue = new PracticalGradingQueueViewModel
             {
-                Grades = await assignments.Select(a => (int)a.SchoolClass.Grade).Distinct().OrderBy(g => g).ToListAsync()
+                Grades = await PracticalGradingGrades(assignments, practicalExams).ToListAsync()
             };
             if (!gradeLevel.HasValue || !queue.Grades.Contains(gradeLevel.Value))
                 return model_Result<PracticalGradingQueueViewModel>.Success(queue);
 
             queue.GradeLevel = gradeLevel;
             var grade = (GradeLevel)gradeLevel.Value;
-            var gradeAssignments = assignments.Where(a => a.SchoolClass.Grade == grade);
-            var scopedExams = _db.Exams.AsNoTracking().Where(e => e.SchoolId == schoolId && e.Grade == grade &&
-                gradeAssignments.Any(a => a.SubjectId == e.SubjectId));
-            var scopedAttempts = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking()
-                .Where(a => scopedExams.Any(e => e.Id == a.ExamId)), currentUser);
-            var practiceAnswers = ExamPracticeRules.PracticeAnswers(_db.ExamAttemptAnswers);
-            var pendingAnswers = practiceAnswers.Where(a => a.RequiresManualGrading && !a.ManualGradedAt.HasValue);
-            var reviewable = PracticalGradingReviewableAttempts(scopedAttempts);
-            var pendingAttempts = PendingPracticalGradingAttempts(reviewable, practiceAnswers);
+            var pendingAttempts = PendingPracticalGradingAttempts(reviewable.Where(a => a.Exam.Grade == grade), practiceAnswers);
 
-            queue.Exams = await ExamsWithPractice(scopedExams, reviewable, practiceAnswers)
+            queue.Exams = await practicalExams.Where(e => e.Grade == grade)
                 .OrderBy(e => e.Title).ThenBy(e => e.Id)
                 .Select(e => new PracticalGradingExamViewModel
                 {
@@ -769,7 +766,7 @@ ELSE
                 return model_Result<PracticalGradingQueueViewModel>.Success(queue);
 
             queue.ExamId = examId;
-            queue.Classes = await assignments.Where(a => scopedExams.Any(e => e.Id == examId.Value &&
+            queue.Classes = await assignments.Where(a => schoolExams.Any(e => e.Id == examId.Value &&
                 e.SubjectId == a.SubjectId && (a.SchoolClass.Grade == grade ||
                     reviewable.Any(r => r.ExamId == e.Id && (r.ClassId ?? r.Student.ClassId) == a.ClassId))))
                 .Select(a => new PracticalGradingClassViewModel { ClassId = a.ClassId, ClassName = a.SchoolClass.ClassName })
@@ -780,6 +777,7 @@ ELSE
                 pendingAttempts = pendingAttempts.Where(a => (a.ClassId ?? a.Student.ClassId) == classId.Value);
             }
 
+            var pendingAnswers = practiceAnswers.Where(a => a.RequiresManualGrading && !a.ManualGradedAt.HasValue);
             var rows = await pendingAttempts.Where(a => a.ExamId == examId.Value)
                 .OrderBy(a => a.Student.FullName).ThenBy(a => a.Student.Username).ThenBy(a => a.Id)
                 .Select(a => new
@@ -813,10 +811,20 @@ ELSE
             return FinalizedResultAttempts(attempts).Where(a => !a.VoidedAtUtc.HasValue);
         }
 
-        internal static IQueryable<Exam> ExamsWithPractice(IQueryable<Exam> exams, IQueryable<ExamAttempt> reviewable,
+        internal static IQueryable<int> PracticalGradingGrades(IQueryable<TeacherClassAssignment> assignments,
+            IQueryable<Exam> practicalExams)
+        {
+            return assignments.Select(a => (int)a.SchoolClass.Grade)
+                .Union(practicalExams.Select(e => (int)e.Grade)).OrderBy(g => g);
+        }
+
+        internal static IQueryable<Exam> PracticalGradingExamsInScope(IQueryable<Exam> schoolExams,
+            IQueryable<TeacherClassAssignment> assignments, IQueryable<ExamAttempt> reviewable,
             IQueryable<ExamAttemptAnswer> practiceAnswers)
         {
-            return exams.Where(e => e.ExamQuestions.Any(q => q.Question.QuestionType == QuestionType.CloudPractice) ||
+            return schoolExams.Where(e =>
+                (assignments.Any(a => a.SubjectId == e.SubjectId && a.SchoolClass.Grade == e.Grade) &&
+                    e.ExamQuestions.Any(q => q.Question.QuestionType == QuestionType.CloudPractice)) ||
                 reviewable.Any(a => a.ExamId == e.Id && practiceAnswers.Any(ans => ans.AttemptId == a.Id)));
         }
 

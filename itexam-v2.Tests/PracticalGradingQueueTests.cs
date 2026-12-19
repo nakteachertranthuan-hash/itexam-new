@@ -34,11 +34,11 @@ namespace ItExam.Tests
         }
 
         [Test]
-        public void ExamsWithPractice_IncludesCurrentQuestionsAndPinnedReviewableAnswers()
+        public void PracticalGradingExams_IncludesCurrentQuestionsAndPinnedReviewableAnswers()
         {
-            var current = new Exam { Id = 1 };
+            var current = new Exam { Id = 1, Grade = GradeLevel.Grade10 };
             current.ExamQuestions.Add(new ExamQuestion { Question = new Question { QuestionType = QuestionType.CloudPractice } });
-            var multipleChoice = new Exam { Id = 2 };
+            var multipleChoice = new Exam { Id = 2, Grade = GradeLevel.Grade10 };
             multipleChoice.ExamQuestions.Add(new ExamQuestion { Question = new Question { QuestionType = QuestionType.SingleChoice } });
             var historical = new Exam { Id = 3 };
             var voidedOnly = new Exam { Id = 4 };
@@ -50,11 +50,59 @@ namespace ItExam.Tests
                 Question = new Question { QuestionType = QuestionType.SingleChoice }
             });
 
-            var exams = ExamWorkflowService.ExamsWithPractice(new[] { current, multipleChoice, historical, voidedOnly }.AsQueryable(),
+            var assignments = new[]
+            {
+                new TeacherClassAssignment { SubjectId = current.SubjectId, SchoolClass = new SchoolClass { Grade = GradeLevel.Grade10 } }
+            }.AsQueryable();
+            var exams = ExamWorkflowService.PracticalGradingExamsInScope(
+                new[] { current, multipleChoice, historical, voidedOnly }.AsQueryable(), assignments,
                 ExamWorkflowService.PracticalGradingReviewableAttempts(attempts.AsQueryable()),
                 ExamPracticeRules.PracticeAnswers(answers.AsQueryable()));
 
             Assert.That(exams.Select(e => e.Id), Is.EqualTo(new[] { 1, 3 }));
+        }
+
+        [Test]
+        public void PracticalGradingScope_KeepsMovedExamAndPendingAttemptFromTheOriginalAssignedClass()
+        {
+            var originalClass = new SchoolClass { Id = 8, Grade = GradeLevel.Grade10, SchoolId = 1 };
+            var assignments = new[]
+            {
+                new TeacherClassAssignment { ClassId = originalClass.Id, SchoolClass = originalClass, SubjectId = 2 }
+            }.AsQueryable();
+            var moved = new Exam { Id = 1, Grade = GradeLevel.Grade11, SchoolId = 1, SubjectId = 2 };
+            var unassigned = new Exam { Id = 2, Grade = GradeLevel.Grade12, SchoolId = 1, SubjectId = 2 };
+            unassigned.ExamQuestions.Add(new ExamQuestion { Question = new Question { QuestionType = QuestionType.CloudPractice } });
+            var unrelatedSubject = new Exam { Id = 3, Grade = GradeLevel.Grade12, SchoolId = 1, SubjectId = 3 };
+            var attempts = new[] { Attempt(10, 1, moved.Id), Attempt(20, 2, unassigned.Id), Attempt(30, 3, unrelatedSubject.Id) };
+            attempts[0].Exam = moved;
+            attempts[0].ClassId = originalClass.Id;
+            attempts[1].Exam = unassigned;
+            attempts[1].ClassId = originalClass.Id + 1;
+            attempts[2].Exam = unrelatedSubject;
+            attempts[2].ClassId = originalClass.Id;
+            foreach (var attempt in attempts)
+                attempt.Student = new AppUser { SchoolId = 1, Role = UserRole.Student };
+
+            var scoped = ExamWorkflowService.TeacherReviewableAttempts(attempts.AsQueryable(),
+                Enumerable.Empty<StudentClassHistory>().AsQueryable(), 1, assignments);
+            var reviewable = ExamWorkflowService.PracticalGradingReviewableAttempts(scoped);
+            var answers = ExamPracticeRules.PracticeAnswers(attempts.Select(a => new ExamAttemptAnswer
+            {
+                AttemptId = a.Id,
+                RequiresManualGrading = true,
+                QuestionTypeAtStart = QuestionType.CloudPractice
+            }).AsQueryable());
+
+            var exams = ExamWorkflowService.PracticalGradingExamsInScope(new[] { moved, unassigned, unrelatedSubject }.AsQueryable(),
+                assignments, reviewable, answers);
+            var grades = ExamWorkflowService.PracticalGradingGrades(assignments, exams);
+            var pending = ExamWorkflowService.PendingPracticalGradingAttempts(
+                reviewable.Where(a => a.Exam.Grade == GradeLevel.Grade11), answers);
+
+            Assert.That(grades, Is.EqualTo(new[] { 10, 11 }));
+            Assert.That(exams.Select(e => e.Id), Is.EqualTo(new[] { moved.Id }));
+            Assert.That(pending.Select(a => a.Id), Is.EqualTo(new[] { attempts[0].Id }));
         }
 
         [Test]
