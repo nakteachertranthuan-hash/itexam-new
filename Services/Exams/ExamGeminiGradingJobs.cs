@@ -139,7 +139,7 @@ namespace itexam_v2.Services.Exams
                 var drive = new GoogleDriveStorageProvider();
                 var practice = new ExamPracticeService(db, auth, drive);
                 var workflow = new ExamWorkflowService(db, auth, new QuestionStrategyFactory(), practiceService: practice);
-                var service = new ExamGeminiDrawioGradingService(db, practice, new GeminiHttpClient(),
+                var service = new ExamGeminiDrawioGradingService(db, practice, GradingClient.Create(),
                     workflow.FinalizeExpiredAttemptsForExamAsync, drive: drive);
                 return await service.GradeAsync(job.ExamId, job.ClassId, job.OnlyUngraded, job.Criteria, scope,
                     job.Workbook, job.QuestionId, token, targets);
