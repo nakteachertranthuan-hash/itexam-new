@@ -246,7 +246,7 @@ namespace itexam_v2.Controllers
             var teacher = _sessionHelper.GetCurrentSession();
             if (await _geminiGrading.GetSelectionAsync(examId, classId, teacher, sheets) == null)
                 return Json(model_Result<object>.Fail("Bạn không được phân công phụ trách lớp và môn của đề kiểm tra này."));
-            var providers = await GradingClient.CheckConnectionsAsync();
+            var providers = await GradingClient.CheckConnectionsAsync(sheets);
             return Json(new { activeProvider = _geminiClient is OpenRouterHttpClient ? "OpenRouter" : "Gemini", providers });
         }
 

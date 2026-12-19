@@ -169,7 +169,7 @@ namespace itexam_v2.Tests
                 var payload = JObject.Parse(await request.Content.ReadAsStringAsync());
                 Assert.That((string)payload["model"], Is.EqualTo("google/gemini-3.5-flash"));
                 Assert.That((int)payload["max_tokens"], Is.EqualTo(8192));
-                Assert.That((string)payload["reasoning"]["effort"], Is.EqualTo("minimal"));
+                Assert.That((bool)payload.SelectToken("reasoning.enabled"), Is.False);
                 Assert.That((bool)payload["provider"]["require_parameters"], Is.True);
                 Assert.That((string)payload["response_format"]["type"], Is.EqualTo("json_schema"));
                 var format = payload["response_format"]["json_schema"];
@@ -209,6 +209,7 @@ namespace itexam_v2.Tests
         }
 
         [TestCase("length", "{", nameof(GeminiBatchStatus.OutputTruncated))]
+        [TestCase("length", null, nameof(GeminiBatchStatus.OutputTruncated))]
         [TestCase("stop", "{", nameof(GeminiBatchStatus.Failed))]
         [TestCase("stop", "{\"results\":[]} trailing", nameof(GeminiBatchStatus.Failed))]
         public async Task OpenRouterDistinguishesTruncationFromMalformedJson(string reason, string content, string expected)
@@ -235,6 +236,130 @@ namespace itexam_v2.Tests
                     .GradeAsync(Drawings(1));
                 Assert.That(result.Status.ToString(), Is.EqualTo(expected));
                 Assert.That(result.RetryAfter, Is.EqualTo(status == 429 ? TimeSpan.FromSeconds(18) : (TimeSpan?)null));
+            }
+        }
+
+        [TestCase("/responses/")]
+        [TestCase("/chat/completions")]
+        public async Task OpenRouterNormalizesFullEndpointUrlsForGrading(string suffix)
+        {
+            using (var http = new HttpClient(new FakeHttp(async request =>
+            {
+                Assert.That(request.RequestUri.AbsoluteUri, Is.EqualTo("https://router.example/custom/v1/chat/completions"));
+                var body = JObject.Parse(await request.Content.ReadAsStringAsync());
+                Assert.That((bool)body.SelectToken("reasoning.enabled"), Is.False);
+                return OpenRouterResponse("stop", "{\"results\":[]}");
+            })))
+            {
+                var client = new OpenRouterHttpClient(http, "router-key", "openrouter/free", "https://router.example/custom/v1" + suffix);
+                Assert.That((await client.GradeAsync(Sheets(1))).Status, Is.EqualTo(GeminiBatchStatus.Success));
+            }
+        }
+
+        [TestCase(null)]
+        [TestCase("true")]
+        public async Task OpenRouterDisablesReasoningByDefaultUnlessConfiguredOtherwise(string reasoning)
+        {
+            var settings = new NameValueCollection
+            {
+                ["OpenRouter:ApiKey"] = "router-key",
+                ["OpenRouter:Model"] = "vendor/another-model",
+                ["OpenRouter:Reasoning"] = reasoning
+            };
+            using (var http = new HttpClient(new FakeHttp(async request =>
+            {
+                var body = JObject.Parse(await request.Content.ReadAsStringAsync());
+                if (reasoning == "true")
+                    Assert.That(body["reasoning"], Is.Null);
+                else
+                    Assert.That((bool)body.SelectToken("reasoning.enabled"), Is.False);
+                return OpenRouterResponse("stop", "{\"results\":[]}");
+            })))
+            {
+                var result = await new OpenRouterHttpClient(http, settings).GradeAsync(Sheets(1));
+                Assert.That(result.Status, Is.EqualTo(GeminiBatchStatus.Success));
+            }
+        }
+
+        [TestCase(false, true, true)]
+        [TestCase(true, true, true)]
+        [TestCase(false, true, false)]
+        [TestCase(false, false, false)]
+        public async Task OpenRouterRetriesOnlyOnceWithoutReasoningOnARelevantBadRequest(bool probe, bool mentionsReasoning, bool succeeds)
+        {
+            JObject firstBody = null;
+            int sends = 0;
+            using (var http = new HttpClient(new FakeHttp(async request =>
+            {
+                var body = JObject.Parse(await request.Content.ReadAsStringAsync());
+                sends++;
+                if (sends == 1)
+                {
+                    Assert.That((bool)body.SelectToken("reasoning.enabled"), Is.False);
+                    firstBody = body;
+                    firstBody.Remove("reasoning");
+                }
+                else
+                    Assert.That(JToken.DeepEquals(body, firstBody), Is.True);
+
+                return sends == 2 && succeeds ? OpenRouterResponse("stop", "{\"results\":[]}") :
+                    Response(HttpStatusCode.BadRequest, mentionsReasoning
+                        ? "{\"error\":{\"message\":\"Unsupported parameter: Reasoning\"}}"
+                        : "{\"error\":{\"message\":\"Unsupported schema\"}}");
+            })))
+            {
+                var client = new OpenRouterHttpClient(http, "router-key", "vendor/another-model", null);
+                if (probe)
+                    Assert.That((await client.CheckConnectionAsync(null)).Ok, Is.EqualTo(succeeds));
+                else
+                    Assert.That((await client.GradeAsync(Sheets(1))).Status,
+                        Is.EqualTo(succeeds ? GeminiBatchStatus.Success : GeminiBatchStatus.InvalidRequest));
+                Assert.That(sends, Is.EqualTo(mentionsReasoning ? 2 : 1));
+            }
+        }
+
+        [TestCase("No endpoints found that support the requested parameters", true)]
+        [TestCase("Model not found", false)]
+        public async Task OpenRouterRetriesRoutingRejectionsButNotMissingModels(string message, bool retries)
+        {
+            int sends = 0;
+            using (var http = new HttpClient(new FakeHttp(async request =>
+            {
+                var body = JObject.Parse(await request.Content.ReadAsStringAsync());
+                if (++sends == 1)
+                {
+                    Assert.That((bool)body.SelectToken("reasoning.enabled"), Is.False);
+                    return Response(HttpStatusCode.NotFound, JsonConvert.SerializeObject(new { error = new { message } }));
+                }
+                Assert.That(body["reasoning"], Is.Null);
+                return OpenRouterResponse("stop", "{\"results\":[]}");
+            })))
+            {
+                var result = await new OpenRouterHttpClient(http, "router-key", "vendor/model", null).GradeAsync(Sheets(1));
+                Assert.That(result.Status, Is.EqualTo(retries ? GeminiBatchStatus.Success : GeminiBatchStatus.Unavailable));
+                Assert.That(sends, Is.EqualTo(retries ? 2 : 1));
+            }
+        }
+
+        [TestCase(200, true, "ảnh thử nghiệm")]
+        [TestCase(404, false, "hỗ trợ ảnh")]
+        [TestCase(402, false, "số dư")]
+        public async Task OpenRouterDrawioConnectionChecksImageSupportAndReportsCredits(int status, bool ok, string hint)
+        {
+            using (var http = new HttpClient(new FakeHttp(async request =>
+            {
+                var body = JObject.Parse(await request.Content.ReadAsStringAsync());
+                Assert.That((string)body.SelectToken("messages[0].content[1].type"), Is.EqualTo("image_url"));
+                Assert.That((string)body.SelectToken("messages[0].content[1].image_url.url"), Does.StartWith("data:image/png;base64,"));
+                Assert.That((bool)body.SelectToken("reasoning.enabled"), Is.False);
+                return ok ? OpenRouterResponse("stop", "{\"results\":[]}") : Response((HttpStatusCode)status, "{}");
+            })))
+            {
+                var client = new OpenRouterHttpClient(http, "router-key", "nvidia/nemotron-3.5-super-vl:free", null);
+                var result = await client.CheckConnectionAsync(null, sheets: false);
+                Assert.That(result.Ok, Is.EqualTo(ok));
+                Assert.That(result.HttpStatus, Is.EqualTo(status));
+                Assert.That(result.Hint, Does.Contain(hint));
             }
         }
 
@@ -428,6 +553,18 @@ namespace itexam_v2.Tests
             Assert.That(client.Calls[1].Length, Is.EqualTo(5));
             Assert.That(client.Calls.Where(c => c.Length == 1).Select(c => c[0]),
                 Is.EqualTo(drawings.Select(d => d.Row.FileName)));
+            Assert.That(preview.Rows.All(r => r.Score == 2), Is.True);
+        }
+
+        [Test]
+        public async Task SplitsTruncatedDrawioFallbackBatches()
+        {
+            var drawings = Drawings(6);
+            var client = new FakeClient(batch => batch.Count > 2
+                ? new GeminiBatchResult { Status = GeminiBatchStatus.OutputTruncated }
+                : Success(batch));
+            var preview = await Service(client).GradeDrawingsAsync(drawings);
+            Assert.That(client.Calls.Select(call => call.Length), Is.EqualTo(new[] { 6, 3, 1, 2, 3, 1, 2 }));
             Assert.That(preview.Rows.All(r => r.Score == 2), Is.True);
         }
 

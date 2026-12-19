@@ -235,7 +235,7 @@ namespace itexam_v2.Services.Exams
                     MarkPending(missing.Concat(fallback.SelectMany(next => next)), preview);
                     break;
                 }
-                if (result.Status == GeminiBatchStatus.PayloadTooLarge && missing.Count > 1)
+                if ((result.Status == GeminiBatchStatus.PayloadTooLarge || result.Status == GeminiBatchStatus.OutputTruncated) && missing.Count > 1)
                 {
                     int middle = missing.Count / 2;
                     fallback.AddFirst(missing.Skip(middle).ToList());
