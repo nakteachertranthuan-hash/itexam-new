@@ -158,8 +158,7 @@ namespace itexam_v2.Services.Exams
                     var response = await _http.SendAsync(request, token).ConfigureAwait(false);
                     try
                     {
-                        if (response.StatusCode != HttpStatusCode.BadRequest || payload["reasoning"] == null ||
-                            !await MentionsReasoningAsync(response).ConfigureAwait(false))
+                        if (payload["reasoning"] == null || !await ShouldRetryWithoutReasoningAsync(response).ConfigureAwait(false))
                             return response;
                     }
                     catch
@@ -174,9 +173,10 @@ namespace itexam_v2.Services.Exams
             }
         }
 
-        private static async Task<bool> MentionsReasoningAsync(HttpResponseMessage response)
+        private static async Task<bool> ShouldRetryWithoutReasoningAsync(HttpResponseMessage response)
         {
-            if (response.Content == null)
+            bool notFound = response.StatusCode == HttpStatusCode.NotFound;
+            if ((!notFound && response.StatusCode != HttpStatusCode.BadRequest) || response.Content == null)
                 return false;
             var error = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             try
@@ -185,7 +185,9 @@ namespace itexam_v2.Services.Exams
                 error = (envelope["error"] ?? envelope["message"])?.ToString();
             }
             catch (JsonException) { }
-            return error?.IndexOf("reasoning", StringComparison.OrdinalIgnoreCase) >= 0;
+            return error?.IndexOf("reasoning", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                (notFound && (error?.IndexOf("requested parameters", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    error?.IndexOf("no endpoints", StringComparison.OrdinalIgnoreCase) >= 0));
         }
 
         public async Task<GeminiBatchResult> GradeAsync(IReadOnlyList<GeminiDrawing> drawings, CancellationToken token = default)

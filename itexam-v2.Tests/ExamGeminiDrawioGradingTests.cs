@@ -318,6 +318,29 @@ namespace itexam_v2.Tests
             }
         }
 
+        [TestCase("No endpoints found that support the requested parameters", true)]
+        [TestCase("Model not found", false)]
+        public async Task OpenRouterRetriesRoutingRejectionsButNotMissingModels(string message, bool retries)
+        {
+            int sends = 0;
+            using (var http = new HttpClient(new FakeHttp(async request =>
+            {
+                var body = JObject.Parse(await request.Content.ReadAsStringAsync());
+                if (++sends == 1)
+                {
+                    Assert.That((bool)body.SelectToken("reasoning.enabled"), Is.False);
+                    return Response(HttpStatusCode.NotFound, JsonConvert.SerializeObject(new { error = new { message } }));
+                }
+                Assert.That(body["reasoning"], Is.Null);
+                return OpenRouterResponse("stop", "{\"results\":[]}");
+            })))
+            {
+                var result = await new OpenRouterHttpClient(http, "router-key", "vendor/model", null).GradeAsync(Sheets(1));
+                Assert.That(result.Status, Is.EqualTo(retries ? GeminiBatchStatus.Success : GeminiBatchStatus.Unavailable));
+                Assert.That(sends, Is.EqualTo(retries ? 2 : 1));
+            }
+        }
+
         [TestCase(200, true, "ảnh thử nghiệm")]
         [TestCase(404, false, "hỗ trợ ảnh")]
         [TestCase(402, false, "số dư")]
