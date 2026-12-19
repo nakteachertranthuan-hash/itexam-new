@@ -139,13 +139,13 @@ namespace itexam_v2.Services.Exams
                     using (var content = file.Content)
                     {
                         if (content == null)
-                            missing.Add(EntryName(submission, null) + " — " + (linkRequired
+                            missing.Add(EntryName(submission, null, null) + " — " + (linkRequired
                                 ? PracticeGradingGrantService.GoogleLinkRequiredMessage
                                 : "Không có tệp bài nộp đọc được hoặc tệp chưa được xác minh."));
                         else
                         {
-                            var name = EntryName(submission, file.FileName);
-                            using (var entry = archive.CreateEntry(UniqueName(name, names), CompressionLevel.Fastest).Open())
+                            var name = EntryName(submission, file.FileName, names);
+                            using (var entry = archive.CreateEntry(name, CompressionLevel.Fastest).Open())
                                 await content.CopyToAsync(entry);
                         }
                     }
@@ -158,15 +158,22 @@ namespace itexam_v2.Services.Exams
             }
         }
 
-        private static string EntryName(Submission submission, string fileName)
+        private static string EntryName(Submission submission, string fileName, HashSet<string> used)
         {
             var student = EntryComponent(submission.StudentName, "Hoc-sinh");
             var dot = fileName?.LastIndexOf('.') ?? -1;
             var extension = dot > 0 && fileName.Length - dot <= 16
                 ? ExamDrawingZipService.SafeName(fileName.Substring(dot + 1), "") : "";
             var stem = EntryComponent(extension.Length == 0 ? fileName : fileName.Substring(0, dot), "Bai-lam");
-            return student + "_Luot-" + submission.AttemptId + "_Cau-" + submission.QuestionId + "_" +
-                stem + (extension.Length == 0 ? "" : "." + extension);
+            var label = !submission.IsDrawing && fileName != null ? student + "_" + stem : student;
+            var suffix = extension.Length == 0 ? "" : "." + extension;
+            for (int i = 1; ; i++)
+            {
+                var name = ExamPracticeGradeWorkbook.BuildSubmissionFileName(submission.AttemptId,
+                    i == 1 ? label : label + " (" + i + ")", submission.QuestionId) + suffix;
+                if (used == null || used.Add(name))
+                    return name;
+            }
         }
 
         private static string EntryComponent(string value, string fallback)
@@ -178,20 +185,6 @@ namespace itexam_v2.Services.Exams
             if (length > 0 && char.IsHighSurrogate(name[length - 1]))
                 length--;
             return name.Substring(0, length).TrimEnd(' ', '.');
-        }
-
-        private static string UniqueName(string name, HashSet<string> used)
-        {
-            if (used.Add(name))
-                return name;
-            string extension = Path.GetExtension(name);
-            string stem = name.Substring(0, name.Length - extension.Length);
-            for (int i = 2; ; i++)
-            {
-                string next = stem + " (" + i + ")" + extension;
-                if (used.Add(next))
-                    return next;
-            }
         }
 
         private static FileStream OpenTemporaryFile() =>

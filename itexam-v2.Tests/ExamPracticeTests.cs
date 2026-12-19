@@ -171,7 +171,8 @@ namespace ItExam.Tests
             var submissions = new[] { "Bảng / tính.xlsx", "BẢNG _ TÍNH.XLSX", "Tài liệu.docx",
                 "Sơ đồ.png", "Bài nộp.custom", null }.Select((name, index) => new ExamSubmissionZipService.Submission
                 {
-                    ArtifactId = index, AttemptId = 0, QuestionId = 0, StudentName = "../An\\Bình", FileId = name
+                    ArtifactId = index, AttemptId = 0, QuestionId = 1, StudentName = "../An\\Bình", FileId = name,
+                    IsDrawing = index == 3
                 }).ToArray();
             using (var buffer = new MemoryStream())
             {
@@ -185,18 +186,23 @@ namespace ItExam.Tests
                     var entries = archive.Entries.ToArray();
                     Assert.That(entries.Select(e => e.FullName), Is.EqualTo(new[]
                     {
-                        "_An_Bình_Luot-0_Cau-0_Bảng _ tính.xlsx",
-                        "_An_Bình_Luot-0_Cau-0_BẢNG _ TÍNH (2).XLSX",
-                        "_An_Bình_Luot-0_Cau-0_Tài liệu.docx",
-                        "_An_Bình_Luot-0_Cau-0_Sơ đồ.png",
-                        "_An_Bình_Luot-0_Cau-0_Bài nộp.custom",
+                        "[Thi #0]__An_Bình_Bảng _ tính_Cau1.xlsx",
+                        "[Thi #0]__An_Bình_BẢNG _ TÍNH (2)_Cau1.XLSX",
+                        "[Thi #0]__An_Bình_Tài liệu_Cau1.docx",
+                        "[Thi #0]__An_Bình_Cau1.png",
+                        "[Thi #0]__An_Bình_Bài nộp_Cau1.custom",
                         "THIEU_TEP.txt"
                     }));
                     for (int i = 0; i < entries.Length - 1; i++)
+                    {
+                        Assert.That(ExamPracticeGradeWorkbook.TryParseSubmissionFileName(entries[i].FullName,
+                            out int attemptId, out _, out int questionId), Is.True);
+                        Assert.That((attemptId, questionId), Is.EqualTo((0, 1)));
                         using (var entry = entries[i].Open())
                             Assert.That(entry.ReadByte(), Is.EqualTo(i));
+                    }
                     using (var reader = new StreamReader(entries.Last().Open()))
-                        Assert.That(reader.ReadToEnd(), Does.Contain("_An_Bình_Luot-0_Cau-0_Bai-lam"));
+                        Assert.That(reader.ReadToEnd(), Does.Contain("[Thi #0]__An_Bình_Cau1"));
                 }
             }
         }
