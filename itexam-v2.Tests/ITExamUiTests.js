@@ -5,7 +5,9 @@ const { JSDOM } = require('jsdom');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const source = read('Scripts/itexam-ui.js');
 const layout = read('Views/Shared/_Layout.cshtml');
-assert.match(layout, /if \(!isHomeIndex\)\s*\{\s*<link[^>]+itexam-ui\.css[^>]+>\s*<script[^>]+itexam-ui\.js/);
+assert.match(layout, /if \(!isHomeIndex && !isLoginPage\)\s*\{\s*<link[^>]+itexam-ui\.css[^>]+>\s*<script[^>]+itexam-ui\.js/);
+assert.match(layout, /if \(useWorkspaceContentTheme && !isLoginPage\)\s*\{\s*<link[^>]+workspace-studio\.css/);
+assert.match(read('Views/Account/Login.cshtml'), /Không gian nhỏ\.<br \/>Tri thức lớn\./);
 assert.doesNotMatch(read('Content/itexam-ui.css'), /itexam-brand-|itexam-wordmark|workspace-brand/);
 const dom = new JSDOM(`
     <nav class="workspace-menu"><a href="/Lesson">Học lý thuyết</a>

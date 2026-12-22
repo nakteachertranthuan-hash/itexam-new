@@ -84,7 +84,7 @@
             <link href="@Url.Content("~/Content/themes/" + workspaceStyle + ".css")?v=20261216-1" rel="stylesheet" />
             <link href="@Url.Content("~/Content/workspace-midnight.css")?v=20261217-3" rel="stylesheet" />
         }
-        if (useWorkspaceContentTheme)
+        if (useWorkspaceContentTheme && !isLoginPage)
         {
             <link href="@Url.Content("~/Content/workspace-studio.css")?v=20261222-1" rel="stylesheet" />
         }
@@ -92,14 +92,14 @@
         {
             <link href="@Url.Content("~/Content/login.css")?v=20261214-2" rel="stylesheet" />
         }
-        if (!isHomeIndex)
+        if (!isHomeIndex && !isLoginPage)
         {
             <link href="@Url.Content("~/Content/itexam-ui.css")?v=20261222-2" rel="stylesheet" />
             <script defer src="@Url.Content("~/Scripts/itexam-ui.js")?v=20261222-2"></script>
         }
     }
 </head>
-<body data-screen="@(isHomeIndex ? null : currentController + "-" + currentAction)" class="@(currentUser != null ? "workspace-shell" : "") @(useWorkspaceContentTheme ? "workspace-refined" : "") @(useMidnightStyle ? "workspace-midnight" : "")" data-expired-form-user="@(currentUser?.UserId)">
+<body data-screen="@(isHomeIndex || isLoginPage ? null : currentController + "-" + currentAction)" class="@(currentUser != null ? "workspace-shell" : "") @(useWorkspaceContentTheme ? "workspace-refined" : "") @(useMidnightStyle ? "workspace-midnight" : "")" data-expired-form-user="@(currentUser?.UserId)">
     @if (currentUser != null)
     {
         @Html.Partial("_WorkspaceShell", currentUser)
