@@ -14,6 +14,7 @@ const dom = new JSDOM(`
         <a href="/Exam">Kiểm tra</a><a href="https://example.com/">External</a></nav>
     <div class="workspace-topbar-actions"></div>
     <div id="workspace-main">
+        <div class="studio-overview"></div>
         <div class="itx-search" hidden><input><span role="status"></span><button hidden></button></div>
         <div data-itx-title="Tính điểm trung bình"></div><div data-itx-title="Mạng máy tính"></div>
         <div class="itx-zoom" hidden><button></button><button></button><button></button></div>
@@ -43,6 +44,13 @@ find('.itx-search button').click();
 assert.equal(doc.querySelectorAll('[data-itx-title][hidden]').length, 0);
 find('.itx-open').click();
 assert.equal(doc.querySelectorAll('dialog a').length, 2);
+assert.ok(find('.itx-mobile-find'));
+find('#itx-find-input').dispatchEvent(new window.KeyboardEvent('keydown', {key:'ArrowDown'}));
+assert.equal(doc.activeElement.pathname, '/Lesson');
+doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));
+assert.equal(doc.activeElement.pathname, '/Exam');
+type('#itx-find-input', 'thuyet hoc');
+assert.equal(find('dialog a').pathname, '/Lesson');
 type('#itx-find-input', 'kiem tra');
 assert.equal(find('dialog a').pathname, '/Exam');
 for (let i = 0; i < 9; i++) find('.itx-zoom button:last-child').click();

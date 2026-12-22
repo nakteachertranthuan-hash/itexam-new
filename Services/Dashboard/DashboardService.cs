@@ -107,17 +107,12 @@ namespace itexam_v2.Services.Dashboard
                                   visibleLessons.Any(l => l.Id == sl.LessonId));
 
             // Thống kê Thực hành Cloud theo Khối & Trường
-            var visiblePracticeTopics = AccessScopeService.PracticeTopicsInSchool(_db.PracticeTopics.AsNoTracking(), studentSchoolId)
-                .Where(t => t.Grade == grade && t.IsPublished);
-            vm.TotalPracticeTopicsInGrade = await visiblePracticeTopics.CountAsync();
+            vm.TotalPracticeTopicsInGrade = await AccessScopeService.PracticeTopicsInSchool(_db.PracticeTopics.AsNoTracking(), studentSchoolId)
+                .CountAsync(t => t.Grade == grade && t.IsPublished);
 
             vm.SubmittedPracticesCount = await _db.StudentPractices
                 .AsNoTracking()
-                .Where(p => p.StudentId == studentId && p.Status != PracticeStatus.InProgress &&
-                            visiblePracticeTopics.Any(t => t.Id == p.TopicId))
-                .Select(p => p.TopicId)
-                .Distinct()
-                .CountAsync();
+                .CountAsync(p => p.StudentId == studentId && p.Status != PracticeStatus.InProgress);
 
             // Thống kê Kiểm tra theo Khối & Trường
             var visibleExams = ExamWorkflowService.VisibleStudentExams(_db.Exams.AsNoTracking(), currentUser);

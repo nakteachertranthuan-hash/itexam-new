@@ -73,9 +73,9 @@
             <section class="studio-summary" aria-labelledby="studio-bank">
                 <h2 id="studio-bank">Kho học liệu</h2>
                 <dl>
-                    <dt>Bài giảng</dt><dd>@Model.TotalLessons</dd>
-                    <dt>Chủ đề thực hành</dt><dd>@Model.TotalPracticeTopics</dd>
-                    <dt>Đề đã xuất bản</dt><dd>@Model.TotalPublishedExams</dd>
+                    <dt><a href="@Url.Action("Manage", "Lesson")">Bài giảng</a></dt><dd>@Model.TotalLessons</dd>
+                    <dt><a href="@Url.Action("Manage", "Practice")">Chủ đề thực hành</a></dt><dd>@Model.TotalPracticeTopics</dd>
+                    <dt><a href="@Url.Action("Index", "TeacherExam")">Đề đã xuất bản</a></dt><dd>@Model.TotalPublishedExams</dd>
                 </dl>
             </section>
         </div>

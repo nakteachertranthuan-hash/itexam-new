@@ -280,3 +280,39 @@ body[data-screen] .workspace-topbar .itx-open:focus-visible { outline-offset: 1p
     #workspace-main .exam-mobile-tools summary { min-height: 44px; }
     #workspace-main .studio-compact .studio-actions a { flex: 1 1 120px; }
 }
+
+/* Keep dashboard shortcuts reachable without crowding the phone header. */
+body[data-screen] .itx-mobile-find { display: none; }
+body[data-screen] .itx-finder nav a:focus-visible {
+    background: var(--ix-mint);
+    color: var(--ix-green);
+}
+#workspace-main .studio-summary dl { gap: 2px 12px; align-items: center; }
+#workspace-main .studio-summary dt a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    gap: 8px;
+    color: var(--studio-accent);
+    text-decoration: none;
+}
+#workspace-main .studio-summary dt a::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border: solid currentColor;
+    border-width: 2px 2px 0 0;
+    transform: rotate(45deg);
+}
+#workspace-main .studio-summary dt a:hover { text-decoration: underline; }
+@media screen and (max-width: 575px) {
+    body[data-screen] .itx-open.itx-mobile-find {
+        display: flex;
+        width: 100%;
+        margin-bottom: 14px;
+        color: var(--ix-muted);
+    }
+    .itx-mobile-find span { display: inline; }
+    body[data-screen] .itx-finder { padding: 16px; max-height: 85dvh; }
+    .itx-finder nav { max-height: 45dvh; overflow-y: auto; padding: 6px; }
+}

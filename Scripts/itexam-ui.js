@@ -94,7 +94,7 @@
 
     const menu = document.querySelector('.workspace-menu');
     const actions = document.querySelector('.workspace-topbar-actions');
-    if (!menu || !actions || !window.HTMLDialogElement ||
+    if (!menu || !actions || !window.HTMLDialogElement || !HTMLDialogElement.prototype.showModal ||
         page.querySelector('#questions-container, .workspace-wrapper, .lesson-reader-container')) return;
 
     // Only render links already supplied by the server for this role.
@@ -118,10 +118,11 @@
     const status = dialog.querySelector('p');
     function render() {
         list.textContent = '';
-        const query = fold(search.value);
+        const words = fold(search.value).split(' ');
         shortcuts.forEach(source => {
             const label = source.textContent.trim().replace(/\s+/g, ' ');
-            if (!fold(label).includes(query)) return;
+            const title = fold(label);
+            if (!words.every(word => title.includes(word))) return;
             const link = document.createElement('a');
             link.href = source.href;
             link.textContent = label;
@@ -130,20 +131,41 @@
         });
         status.textContent = list.children.length ? '' : 'Không tìm thấy chức năng. Hãy thử từ khóa khác.';
     }
-    trigger.addEventListener('click', () => {
+    let opener = trigger;
+    function openFinder(event) {
+        opener = event.currentTarget;
         search.value = '';
         render();
         dialog.showModal();
         search.focus();
-    });
+    }
+    trigger.addEventListener('click', openFinder);
+    const overview = page.querySelector('.studio-overview');
+    if (overview) {
+        const mobile = trigger.cloneNode(true);
+        mobile.classList.add('itx-mobile-find');
+        mobile.querySelector('span').textContent = 'Tìm chức năng';
+        mobile.addEventListener('click', openFinder);
+        overview.before(mobile);
+    }
     dialog.querySelector('button').addEventListener('click', () => dialog.close());
-    dialog.addEventListener('close', () => trigger.focus());
+    dialog.addEventListener('close', () => opener.focus());
     search.addEventListener('input', render);
     search.addEventListener('keydown', e => {
-        if (e.key === 'ArrowDown' && list.firstChild) {
+        if (e.isComposing || !list.firstChild) return;
+        if (e.key === 'Enter' && list.children.length === 1) {
+            e.preventDefault();
+            list.firstChild.click();
+        } else if (e.key === 'ArrowDown') {
             e.preventDefault();
             list.firstChild.focus();
         }
+    });
+    list.addEventListener('keydown', e => {
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        e.preventDefault();
+        const next = e.key === 'ArrowDown' ? e.target.nextElementSibling : e.target.previousElementSibling;
+        (next || search).focus();
     });
     document.body.appendChild(dialog);
     actions.prepend(trigger);

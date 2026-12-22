@@ -92,9 +92,9 @@
                 <div class="studio-progress">
                     <div class="studio-ring" style="--done: @(percent)%" aria-hidden="true"><strong>@(percent)%</strong></div>
                     <dl>
-                        <dt>Lý thuyết</dt><dd>@lessons / @Model.TotalLessonsInGrade</dd>
-                        <dt>Thực hành</dt><dd>@practices / @Model.TotalPracticeTopicsInGrade</dd>
-                        <dt>Kiểm tra</dt><dd>@exams / @Model.TotalExamsInGrade</dd>
+                        <dt><a href="@Url.Action("Index", "Lesson")">Lý thuyết</a></dt><dd>@lessons / @Model.TotalLessonsInGrade</dd>
+                        <dt><a href="@Url.Action("Index", "Practice")">Thực hành</a></dt><dd>@practices / @Model.TotalPracticeTopicsInGrade</dd>
+                        <dt><a href="@Url.Action("Index", "Exam")">Kiểm tra</a></dt><dd>@exams / @Model.TotalExamsInGrade</dd>
                     </dl>
                 </div>
             </section>
