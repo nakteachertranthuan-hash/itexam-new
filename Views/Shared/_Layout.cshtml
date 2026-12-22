@@ -84,6 +84,10 @@
             <link href="@Url.Content("~/Content/themes/" + workspaceStyle + ".css")?v=20261216-1" rel="stylesheet" />
             <link href="@Url.Content("~/Content/workspace-midnight.css")?v=20261217-3" rel="stylesheet" />
         }
+        if (useWorkspaceContentTheme)
+        {
+            <link href="@Url.Content("~/Content/workspace-studio.css")?v=20261222-1" rel="stylesheet" />
+        }
         if (isLoginPage)
         {
             <link href="@Url.Content("~/Content/login.css")?v=20261214-2" rel="stylesheet" />

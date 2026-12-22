@@ -57,6 +57,28 @@
             </div>
         }
 
+        <div class="studio-overview studio-compact">
+            <section class="studio-hero" aria-labelledby="studio-teaching">
+                <div>
+                    <span class="studio-kicker">Chuẩn bị tiết học</span>
+                    <h2 id="studio-teaching">Học liệu và kiểm tra</h2>
+                    <div class="studio-actions">
+                        <a class="studio-action" href="@Url.Action("Manage", "Lesson")">Soạn bài giảng</a>
+                        <a class="studio-secondary" href="@Url.Action("Manage", "Practice")">Thực hành</a>
+                        <a class="studio-secondary" href="@Url.Action("Index", "TeacherExam")">Tạo đề</a>
+                    </div>
+                </div>
+            </section>
+            <section class="studio-summary" aria-labelledby="studio-bank">
+                <h2 id="studio-bank">Kho học liệu</h2>
+                <dl>
+                    <dt>Bài giảng</dt><dd>@Model.TotalLessons</dd>
+                    <dt>Chủ đề thực hành</dt><dd>@Model.TotalPracticeTopics</dd>
+                    <dt>Đề đã xuất bản</dt><dd>@Model.TotalPublishedExams</dd>
+                </dl>
+            </section>
+        </div>
+
         <div class="teacher-desk-layout">
         <aside id="teacher-class-rail" class="teacher-class-rail" aria-labelledby="teacher-class-rail-title" hidden>
             <div class="teacher-rail-heading">

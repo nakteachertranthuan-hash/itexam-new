@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 260" fill="none">
+  <defs>
+    <pattern id="dots" width="19" height="19" patternUnits="userSpaceOnUse">
+      <circle cx="5" cy="5" r="1.2" fill="#68cbbc" opacity=".34"/>
+    </pattern>
+  </defs>
+  <rect width="420" height="260" fill="url(#dots)"/>
+  <circle cx="216" cy="130" r="125" stroke="#317069"/>
+  <circle cx="216" cy="130" r="109" fill="#18605a"/>
+  <rect x="85" y="43" width="261" height="167" rx="16" fill="#142f41" stroke="#77d9c6" stroke-width="4"/>
+  <rect x="96" y="54" width="239" height="142" rx="9" fill="#f5fffc"/>
+  <circle cx="110" cy="65" r="3" fill="#ef8071"/>
+  <circle cx="121" cy="65" r="3" fill="#ffcb6a"/>
+  <circle cx="132" cy="65" r="3" fill="#45b89c"/>
+  <path d="M96 76H335" stroke="#cedeeb"/>
+  <path d="M154 111v49h112v-49H154" stroke="#44968e" stroke-width="3"/>
+  <rect x="119" y="96" width="70" height="30" rx="15" fill="#9de8cc"/>
+  <path d="M266 84l43 27-43 27-43-27z" fill="#ffd06a"/>
+  <rect x="119" y="145" width="99" height="31" rx="7" fill="#173955"/>
+  <path d="M135 160h65" stroke="#a5eed7" stroke-width="5" stroke-linecap="round"/>
+  <path d="M65 208h301q0 15-16 15H81q-16 0-16-15" fill="#ccf1e7"/>
+  <rect x="38" y="117" width="66" height="56" rx="14" fill="#ffcb6a"/>
+  <path d="M60 138l-8 7 8 7m15-18-8 22m15-18 8 7-8 7" stroke="#15374b" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="338" cy="71" r="29" fill="#67e6bd"/>
+  <path d="M325 71l9 9 17-19" stroke="#103e43" stroke-width="5" stroke-linecap="round"/>
+  <path d="M65 55l3 10 10 3-10 3-3 10-3-10-10-3 10-3zm308 82 3 10 10 3-10 3-3 10-3-10-10-3 10-3z" fill="#ffda80"/>
+</svg>

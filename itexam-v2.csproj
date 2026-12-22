@@ -541,6 +541,8 @@
     <Content Include="Content\themes\classic.css" />
     <Content Include="Content\themes\midnight.css" />
     <Content Include="Content\workspace-midnight.css" />
+    <Content Include="Content\workspace-studio.css" />
+    <Content Include="Content\studio-learning.svg" />
     <Content Include="App_Data\config.xml" />
     <Content Include="Content\login.css" />
     <Content Include="Content\requiredCSS\tom-select.bootstrap5.min.css" />

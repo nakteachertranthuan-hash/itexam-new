@@ -3,9 +3,19 @@
 @using itexam_v2.Common.Enums
 @{
     ViewBag.Title = "Cổng Học tập Học sinh - ITExam";
+    // Keep individual counts bounded if an activity has multiple attempts.
+    int lessons = Math.Min(Model.CompletedLessonsCount, Model.TotalLessonsInGrade);
+    int practices = Math.Min(Model.SubmittedPracticesCount, Model.TotalPracticeTopicsInGrade);
+    int exams = Math.Min(Model.CompletedExamsCount, Model.TotalExamsInGrade);
+    int completed = lessons + practices + exams;
+    int total = Model.TotalLessonsInGrade + Model.TotalPracticeTopicsInGrade + Model.TotalExamsInGrade;
+    int percent = total > 0 ? (int)Math.Round(100.0 * completed / total) : 0;
+    string nextArea = lessons < Model.TotalLessonsInGrade ? "Lesson"
+        : practices < Model.TotalPracticeTopicsInGrade ? "Practice"
+        : exams < Model.TotalExamsInGrade ? "Exam" : "";
     string googleClientId = ConfigurationManager.AppSettings["GoogleAuth:ClientId"];
 }
-<main>
+<main class="studio-student">
     <div class="container-fluid py-4">
         @using (Html.BeginForm(null, null, FormMethod.Post, new { id = "student-portal-token-form", style = "display:none;" }))
         {
@@ -50,9 +60,49 @@
             </div>
         </header>
 
+        <div class="studio-overview">
+            <section class="studio-hero" aria-labelledby="studio-next">
+                <div>
+                    <span class="studio-kicker">Lộ trình khối @((int)Model.Grade)</span>
+                    @if (Model.ActiveExamId.HasValue || Model.HasUnresolvedOpenExam)
+                    {
+                        <h2 id="studio-next">Bài kiểm tra chưa nộp</h2>
+                        <p>Xem thông báo ở đầu trang để xử lý lượt thi này.</p>
+                    }
+                    else if (nextArea != "")
+                    {
+                        <h2 id="studio-next">@(nextArea == "Lesson" ? "Tiếp tục học lý thuyết" : nextArea == "Practice" ? "Đến phần thực hành" : "Kiểm tra kiến thức")</h2>
+                        <p>Em đã hoàn thành @completed trong @total hoạt động.</p>
+                        <a class="studio-action" href="@Url.Action("Index", nextArea)">@(nextArea == "Lesson" ? "Mở bài học" : nextArea == "Practice" ? "Mở bài thực hành" : "Xem đề kiểm tra") <span aria-hidden="true">→</span></a>
+                    }
+                    else if (total > 0)
+                    {
+                        <h2 id="studio-next">Em đã hoàn thành lộ trình!</h2>
+                        <a class="studio-action" href="@Url.Action("Index", "Lesson")">Ôn lại bài học</a>
+                    }
+                    else
+                    {
+                        <h2 id="studio-next">Chào mừng em đến lớp</h2>
+                        <p>Bài học và bài tập sẽ xuất hiện khi giáo viên mở nội dung.</p>
+                    }
+                </div>
+            </section>
+            <section class="studio-summary" aria-labelledby="studio-progress">
+                <h2 id="studio-progress">Tiến độ học tập</h2>
+                <div class="studio-progress">
+                    <div class="studio-ring" style="--done: @(percent)%" aria-hidden="true"><strong>@percent%</strong></div>
+                    <dl>
+                        <dt>Lý thuyết</dt><dd>@lessons / @Model.TotalLessonsInGrade</dd>
+                        <dt>Thực hành</dt><dd>@practices / @Model.TotalPracticeTopicsInGrade</dd>
+                        <dt>Kiểm tra</dt><dd>@exams / @Model.TotalExamsInGrade</dd>
+                    </dl>
+                </div>
+            </section>
+        </div>
+
         <div class="student-learning-layout">
         <section class="student-learning-path" aria-labelledby="student-path-title">
-        <h2 id="student-path-title" class="desk-section-title">Bắt đầu học tập</h2>
+        <h2 id="student-path-title" class="desk-section-title">Hoạt động học tập</h2>
         <!-- Học tập - Thực hành - Kiểm tra -->
         <div class="work-entry-cards row g-4 mb-4">
             <div class="col-md-4">
