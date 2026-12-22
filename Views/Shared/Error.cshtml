@@ -1,13 +1,9 @@
-﻿<!DOCTYPE html>
-<html>
-<head>
-    <meta name="viewport" content="width=device-width" />
-    <title>Error</title>
-</head>
-<body>
-    <hgroup>
-        <h1>Error.</h1>
-        <h2>An error occurred while processing your request.</h2>
-    </hgroup>
-</body>
-</html>
+﻿@{
+    ViewBag.Title = "Không thể hiển thị trang";
+}
+<main class="itx-info">
+    <div class="itx-eyebrow">ITExam</div>
+    <h1>Không thể hiển thị trang</h1>
+    <p>Yêu cầu chưa được xử lý xong. Nếu vừa nộp bài, em hãy kiểm tra lịch sử làm bài trước khi thử lại.</p>
+    <a class="btn btn-primary" href="@Url.Action("Index", "Home")">Về trang chủ</a>
+</main>

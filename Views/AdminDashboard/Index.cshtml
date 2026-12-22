@@ -37,6 +37,12 @@
             </section>
         </div>
 
+        <nav class="itx-jump" aria-label="Truy cập nhanh quản trị">
+            <a href="@Url.Action("Index", "AdminManage")#classes"><span class="iconify" data-icon="mdi:school-outline" aria-hidden="true"></span>Lớp học</a>
+            <a href="@Url.Action("Index", "AdminManage")#users"><span class="iconify" data-icon="mdi:account-group-outline" aria-hidden="true"></span>Tài khoản</a>
+            <a href="@Url.Action("Index", "AdminManage")#assign"><span class="iconify" data-icon="mdi:clipboard-account-outline" aria-hidden="true"></span>Phân công</a>
+            <a href="@Url.Action("Index", "AdminManage")#subjects"><span class="iconify" data-icon="mdi:book-open-outline" aria-hidden="true"></span>Môn học</a>
+        </nav>
         <h2 class="desk-section-title">Thống kê hoạt động</h2>
         <div class="row g-3">
             @if (!isSchoolAdmin)

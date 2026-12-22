@@ -225,7 +225,7 @@
                                             <span class="iconify me-1" data-icon="mdi:alert-circle-outline"></span>Báo lỗi
                                         </button>
                                     }
-                                    <span class="badge bg-light text-dark border">@(q.MaxScore.HasValue ? q.MaxScore + " điểm" : "Điểm tối đa: —")</span>
+                                    <span class="badge bg-light text-dark border">@(q.MaxScore.HasValue ? q.MaxScore.Value.ToString("0.###") + " điểm" : "Điểm tối đa: —")</span>
                                 </div>
                             </div>
                             <div class="card-body">
@@ -267,6 +267,7 @@
                                 <span>Danh sách câu hỏi</span>
                                 <span id="answered-counter">0/@Model.Questions.Count đã làm</span>
                             </div>
+                            <progress id="itx-answer-progress" hidden aria-label="Tỉ lệ câu đã trả lời"></progress>
                             <div class="d-flex justify-content-between align-items-center mb-2">
                                 <span class="small text-warning fw-semibold"><span class="iconify me-1" data-icon="bi:flag-fill" aria-hidden="true"></span><span id="flagged-counter">0 câu cần xem lại</span></span>
                                 <button type="button" id="btn-filter-flagged" class="btn btn-outline-warning btn-sm py-0 px-2" style="font-size: 0.78rem;">
@@ -1564,7 +1565,7 @@
                     title: 'Xác nhận nộp bài',
                     text: confirmText,
                     showCancelButton: true,
-                    confirmButtonText: 'Vẫn nộp bài',
+                    confirmButtonText: warnings.length > 0 ? 'Vẫn nộp bài' : 'Nộp bài',
                     cancelButtonText: flaggedList.length > 0 ? 'Quay lại xem câu gắn cờ' : 'Hủy'
                 }).then(function (result) {
                     if (isSubmitting || $('#btn-submit-exam').prop('disabled')) return;

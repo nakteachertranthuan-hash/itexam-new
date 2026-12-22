@@ -1,9 +1,14 @@
 ﻿@{
-    ViewBag.Title = "About";
+    ViewBag.Title = "Giới thiệu ITExam";
 }
-<main aria-labelledby="title">
-    <h2 id="title">@ViewBag.Title.</h2>
-    <h3>@ViewBag.Message</h3>
-
-    <p>Use this area to provide additional information.</p>
+<main class="itx-info" aria-labelledby="title">
+    <div class="itx-eyebrow">ITExam · Học tập trực tuyến</div>
+    <h1 id="title">@ViewBag.Title</h1>
+    <p>ITExam giúp học sinh THCS học lý thuyết, thực hành và tự kiểm tra kiến thức theo từng chủ đề.</p>
+    <h2>Dành cho học sinh</h2>
+    <p>Mở bài giảng theo khối lớp, ghi chú khi học và xem lại kết quả từng câu sau khi nộp bài.</p>
+    <h2>Dành cho giáo viên</h2>
+    <p>Soạn học liệu, xây dựng ngân hàng câu hỏi và theo dõi tiến độ từng lớp.</p>
+    <a class="btn btn-primary" href="@Url.Action("Contact", "Home")">Liên hệ hỗ trợ</a>
+    <a class="btn btn-outline-secondary" href="@Url.Action("Index", "Home")">Trang chủ</a>
 </main>

@@ -9,7 +9,7 @@
     int exams = Math.Min(Model.CompletedExamsCount, Model.TotalExamsInGrade);
     int completed = lessons + practices + exams;
     int total = Model.TotalLessonsInGrade + Model.TotalPracticeTopicsInGrade + Model.TotalExamsInGrade;
-    int percent = total > 0 ? (int)Math.Round(100.0 * completed / total) : 0;
+    int percent = total > 0 ? (int)(100.0 * completed / total) : 0;
     string nextArea = lessons < Model.TotalLessonsInGrade ? "Lesson"
         : practices < Model.TotalPracticeTopicsInGrade ? "Practice"
         : exams < Model.TotalExamsInGrade ? "Exam" : "";
@@ -36,7 +36,7 @@
                 <div class="d-flex align-items-center gap-2">
                     <span class="iconify text-danger" data-icon="mdi:alarm-light-outline" data-width="26"></span>
                     <div>
-                        <strong>Bạn đang có bài kiểm tra chưa nộp:</strong> @Model.ActiveExamTitle
+                        <strong>Em còn bài kiểm tra chưa nộp:</strong> @Model.ActiveExamTitle
                         <span class="text-muted small ms-1">(Hạn thu bài: @(Model.ActiveExamExpiresAt?.ToString("HH:mm:ss")))</span>
                     </div>
                 </div>
@@ -90,7 +90,7 @@
             <section class="studio-summary" aria-labelledby="studio-progress">
                 <h2 id="studio-progress">Tiến độ học tập</h2>
                 <div class="studio-progress">
-                    <div class="studio-ring" style="--done: @(percent)%" aria-hidden="true"><strong>@percent%</strong></div>
+                    <div class="studio-ring" style="--done: @(percent)%" aria-hidden="true"><strong>@(percent)%</strong></div>
                     <dl>
                         <dt>Lý thuyết</dt><dd>@lessons / @Model.TotalLessonsInGrade</dd>
                         <dt>Thực hành</dt><dd>@practices / @Model.TotalPracticeTopicsInGrade</dd>

@@ -542,6 +542,8 @@
     <Content Include="Content\themes\midnight.css" />
     <Content Include="Content\workspace-midnight.css" />
     <Content Include="Content\workspace-studio.css" />
+    <Content Include="Content\itexam-ui.css" />
+    <Content Include="Scripts\itexam-ui.js" />
     <Content Include="Content\studio-learning.svg" />
     <Content Include="App_Data\config.xml" />
     <Content Include="Content\login.css" />

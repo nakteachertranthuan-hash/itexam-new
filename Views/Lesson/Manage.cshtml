@@ -19,6 +19,7 @@
             <h1 class="work-page-title">Biên soạn bài giảng</h1>
             <p class="text-muted mb-0">Chuẩn bị nội dung, kết nối bài thực hành và xây dựng lộ trình học tập cho từng khối lớp.</p>
         </div>
+        <nav class="itx-jump" aria-label="Soạn bài giảng"><a href="#editor-form-title"><span>01</span> Nội dung</a><a href="#lesson-quiz-pass-score"><span>02</span> Kiểm tra cuối bài</a><a href="#btn-save-lesson"><span>03</span> Lưu bài</a><a href="#itx-library"><span>04</span> Danh sách</a></nav>
         <details class="card p-3 mb-4">
             <summary class="fw-semibold">Tạo bài học HTML tương tác bằng AI</summary>
             <p class="mt-2 mb-2"><a href="@Url.Content("~/Content/interactive-lesson-sample.html")" download>Tải bài mẫu HTML</a>. Sao chép lời nhắc dưới đây vào công cụ AI:</p>
@@ -218,7 +219,7 @@ Mỗi câu hỏi viết trên một dòng, tối đa 500 ký tự; có 2–4 l�
             </div>
 
             <!-- Cột phải: Danh sách bài giảng hiện có theo Khối -->
-            <div class="col-xl-7">
+            <div class="col-xl-7" id="itx-library">
                 <div class="card border-0 shadow-sm">
                     <div class="card-header bg-white py-3">
                         <h5 class="fw-bold mb-0">Danh sách Bài giảng (<span id="managed-lesson-count">@lessons.Count</span> bài)</h5>
