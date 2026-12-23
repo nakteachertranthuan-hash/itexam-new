@@ -576,6 +576,8 @@
     <Content Include="docs\practice-drive-inventory.py" />
     <Content Include="docs\practice-drive-queue-deploy.md" />
     <Content Include="docs\practice-drive-rollout.md" />
+    <Content Include="App_Data\ITExamConfig\connectionStrings.config" />
+    <Content Include="App_Data\ITExamConfig\machineKey.config" />
     <None Include="Scripts\requiredJS\jquery.validate-vsdoc.js" />
     <None Include="Scripts\requiredJS\jquery-3.7.1.intellisense.js" />
     <Content Include="Scripts\requiredJS\jquery-3.7.1.js" />
