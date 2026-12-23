@@ -7,6 +7,8 @@
 <main id="practical-grading" class="container-fluid py-4 px-lg-4"
       data-page-url="@Url.Action("PracticalGrading", "TeacherDashboard")"
       data-data-url="@Url.Action("PracticalGradingData", "TeacherDashboard")"
+      data-zip-url="@Url.Action("DownloadPendingSubmissions", "ExamDrawingZip")"
+      data-zip-progress-url="@Url.Action("Progress", "ExamDrawingZip")"
       data-result-url="@Url.Action("Result", "Exam")">
     <div class="mb-4">
         <h1 class="h3 fw-bold">Chấm bài thực hành</h1>
@@ -34,9 +36,42 @@
 
     <div class="card">
         <div class="card-body">
-            <h2 class="h5 fw-bold">Bài thực hành chưa chấm</h2>
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                <div class="d-flex align-items-center gap-2">
+                    <h2 class="h5 fw-bold mb-0">Bài thực hành chưa chấm</h2>
+                    <span id="grading-count" class="badge bg-secondary" hidden></span>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button" id="grading-download" class="btn btn-primary" disabled>
+                        <span class="iconify" data-icon="mdi:download-outline" aria-hidden="true"></span> Tải bài thực hành (ZIP)
+                    </button>
+                    <button type="button" id="grading-import" class="btn btn-outline-primary" aria-controls="grading-import-panel" aria-expanded="false" disabled>Nhập điểm Excel</button>
+                </div>
+            </div>
             <p id="grading-status" class="text-muted mb-0" role="status"></p>
             <p id="grading-error" class="text-danger mb-0" role="alert" hidden></p>
+            <section id="grading-zip-panel" class="border rounded bg-light p-3 my-3" aria-labelledby="grading-zip-heading" hidden>
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <div>
+                        <h3 id="grading-zip-heading" class="h6 fw-bold mb-1">Tiến trình tải ZIP</h3>
+                        <p id="grading-zip-scope" class="small text-muted mb-0"></p>
+                    </div>
+                    <button type="button" id="grading-zip-cancel" class="btn btn-sm btn-outline-secondary" hidden>Hủy</button>
+                </div>
+                <div class="d-flex justify-content-between gap-2 mt-3 mb-2">
+                    <span id="grading-zip-stage" role="status"></span>
+                    <span id="grading-zip-percent" class="small fw-bold text-primary" aria-hidden="true"></span>
+                </div>
+                <progress id="grading-zip-bar" class="w-100" max="100" aria-labelledby="grading-zip-heading"></progress>
+                <div id="grading-zip-error" class="alert alert-danger mt-3 mb-0" hidden>
+                    <span id="grading-zip-message" role="alert"></span>
+                    <button type="button" id="grading-zip-retry" class="btn btn-sm btn-outline-danger ms-2">Thử lại</button>
+                </div>
+            </section>
+            <section id="grading-import-panel" class="border rounded bg-light p-3 my-3" aria-labelledby="grading-import-title" hidden>
+                <h3 id="grading-import-title" class="h6 fw-bold">Nhập điểm thực hành từ Excel</h3>
+                @Html.Partial("_PracticeGradeImportContent")
+            </section>
             <noscript><p class="mb-0">Cần bật JavaScript để sử dụng trang chấm bài thực hành.</p></noscript>
             <div id="grading-results" class="table-responsive" hidden>
                 <table class="table align-middle mb-0">
@@ -55,9 +90,31 @@
             </div>
         </div>
     </div>
+    <div class="card mt-4" id="grading-output">
+        <div class="card-body">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                <h2 class="h5 fw-bold mb-0" id="grading-output-title">Yêu cầu đầu ra phù hợp với dữ liệu vào Nhập điểm Excel</h2>
+                <button type="button" id="grading-copy" class="btn btn-sm btn-outline-secondary">Sao chép yêu cầu</button>
+            </div>
+            <p id="grading-output-format" class="small text-muted">Tệp Excel .xlsx, sheet NhapDiem, tối đa 2 MB và 1.000 dòng có điểm. Giữ tiêu đề ở dòng 1; đọc cột A–D từ dòng 2, mỗi dòng cho một câu thực hành.</p>
+            <div class="table-responsive">
+                <table id="grading-output-table" class="table table-sm align-middle mb-0">
+                    <thead><tr><th scope="col">Cột</th><th scope="col">Tên cột</th><th scope="col">Quy tắc</th></tr></thead>
+                    <tbody>
+                        <tr><th scope="row">A</th><td>ID</td><td>Mã kỳ kiểm tra: số nguyên dương, khớp kỳ đang chọn (ví dụ: 104).</td></tr>
+                        <tr><th scope="row">B</th><td>Tên tệp bài làm</td><td><code>[Thi #MaLuot]_HoTen_Cau{MaCau}</code>. Giữ nguyên tên tệp trong ZIP, ví dụ: <code>[Thi #4821]_Nguyễn Minh Anh_Cau319.docx</code>.</td></tr>
+                        <tr><th scope="row">C</th><td>Nhận xét chi tiết</td><td>Không bắt buộc, tối đa 2.000 ký tự. Nếu có nhận xét, phải có điểm.</td></tr>
+                        <tr><th scope="row">D</th><td>Điểm</td><td>Từ 0 đến điểm tối đa của từng câu, tối đa 3 chữ số thập phân; chấp nhận 2,5 hoặc 2.5. Bỏ qua dòng nếu cả C và D đều trống.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <p id="grading-copy-status" class="small mb-0" role="status"></p>
+        </div>
+    </div>
 </main>
 
 @section scripts {
+<script src="@Url.Content("~/Scripts/practice-grade-import.js")"></script>
 <script>
     (function () {
         const page = document.getElementById('practical-grading');
@@ -71,6 +128,204 @@
         const scoreFormat = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 3 });
         let current = @Html.Raw(JsonConvert.SerializeObject(Model, new JsonSerializerSettings { StringEscapeHandling = StringEscapeHandling.EscapeHtml }));
         let requestNumber = 0;
+        const byId = id => document.getElementById(id);
+        const download = byId('grading-download');
+        const importButton = byId('grading-import');
+        const importPanel = byId('grading-import-panel');
+        const zipPanel = byId('grading-zip-panel');
+        const zipCancel = byId('grading-zip-cancel');
+        const zipError = byId('grading-zip-error');
+        let zipRequest = null;
+        let loading = false;
+        const practiceGradeImport = createPracticeGradeImport(byId('practice-grade-import-content'), (response, context) => {
+            if (!loading && current.ExamId === context.examId) load(selection(current.GradeLevel, current.ExamId, current.ClassId), false, true);
+        });
+
+        function updateActions() {
+            download.disabled = loading || !!zipRequest || current.Attempts.length === 0;
+            importButton.disabled = loading || current.ExamId == null;
+        }
+
+        function closeImport() {
+            if (importPanel.hidden) return;
+            importPanel.hidden = true;
+            importButton.setAttribute('aria-expanded', 'false');
+            practiceGradeImport.setContext(null);
+        }
+
+        importButton.addEventListener('click', () => {
+            if (!importPanel.hidden) return closeImport();
+            const selected = current.Exams.find(item => item.ExamId === current.ExamId);
+            if (!selected) return;
+            practiceGradeImport.setContext({
+                examId: selected.ExamId, examTitle: selected.Title, classId: current.ClassId,
+                classLabel: schoolClass.options[schoolClass.selectedIndex]?.text
+            });
+            importPanel.hidden = false;
+            importButton.setAttribute('aria-expanded', 'true');
+        });
+
+        byId('grading-copy').addEventListener('click', async () => {
+            const message = byId('grading-copy-status');
+            const rows = Array.from(byId('grading-output-table').tBodies[0].rows, row =>
+                Array.from(row.cells, cell => cell.textContent.trim()).join(' | '));
+            const spec = [
+                byId('grading-output-title').textContent.trim(), byId('grading-output-format').textContent.trim(), ...rows
+            ].join('\n');
+            let copied = false;
+            try {
+                await navigator.clipboard.writeText(spec);
+                copied = true;
+            } catch {
+                const input = document.createElement('textarea');
+                input.value = spec;
+                input.readOnly = true;
+                input.className = 'visually-hidden';
+                document.body.appendChild(input);
+                input.select();
+                try { copied = document.execCommand('copy'); }
+                catch { /* The browser does not allow automatic copying. */ }
+                finally {
+                    input.remove();
+                    byId('grading-copy').focus();
+                }
+            }
+            message.textContent = copied ? 'Đã sao chép.' : 'Không thể sao chép tự động. Hãy chọn và sao chép nội dung trong bảng.';
+        });
+
+        function showZipProgress(text, percent) {
+            byId('grading-zip-stage').textContent = text;
+            const bar = byId('grading-zip-bar');
+            if (percent == null) bar.removeAttribute('value');
+            else bar.value = percent;
+            byId('grading-zip-percent').textContent = percent == null ? '' : percent + '%';
+        }
+
+        function progressToken() {
+            if (!window.crypto?.getRandomValues) return null;
+            return Array.from(window.crypto.getRandomValues(new Uint8Array(16)),
+                byte => byte.toString(16).padStart(2, '0')).join('');
+        }
+
+        async function startZip() {
+            if (download.disabled) return;
+            const request = new AbortController();
+            const signal = request.signal;
+            zipRequest = request;
+            updateActions();
+            zipError.hidden = true;
+            zipPanel.hidden = zipCancel.hidden = false;
+            const className = current.Classes.find(item => item.ClassId === current.ClassId)?.ClassName || 'Tất cả lớp';
+            byId('grading-zip-scope').textContent = className + ' · Chỉ bài chưa chấm trong bảng · ' + current.Attempts.length + ' bài';
+            showZipProgress('Đang chuẩn bị danh sách bài làm…', 0);
+            const params = new URLSearchParams({ examId: current.ExamId });
+            if (current.ClassId != null) params.set('classId', current.ClassId);
+            const token = progressToken();
+            if (token) params.set('progressToken', token);
+            let polling = !!token;
+            let timer;
+            function stopPolling() {
+                polling = false;
+                clearTimeout(timer);
+            }
+            async function poll() {
+                try {
+                    const response = await fetch(page.dataset.zipProgressUrl + '?progressToken=' + token, { cache: 'no-store', signal });
+                    if (response.ok && response.status !== 204 && !response.redirected) {
+                        const progress = await response.json();
+                        if (!polling || signal.aborted) return;
+                        if (progress.Stage === 'fetching') {
+                            const percent = progress.Total > 0 ? 15 + Math.floor(55 * progress.Completed / progress.Total) : null;
+                            showZipProgress('Đang lấy tệp (' + progress.Completed + '/' + progress.Total + ' tệp)…', percent);
+                        } else if (progress.Stage === 'compressing') {
+                            showZipProgress('Đang nén tệp ZIP…', 70);
+                        }
+                    }
+                } catch {
+                    // The download response reports the result even if polling fails.
+                } finally {
+                    if (polling && !signal.aborted) timer = setTimeout(poll, 700);
+                }
+            }
+            if (polling) timer = setTimeout(poll, 700);
+            try {
+                const response = await fetch(page.dataset.zipUrl + '?' + params, { cache: 'no-store', signal });
+                stopPolling();
+                if (response.redirected || response.status === 401) throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+                if (!response.ok) {
+                    const isText = (response.headers.get('Content-Type') || '').startsWith('text/plain');
+                    throw new Error(isText ? (await response.text()).trim() : '');
+                }
+                if (!(response.headers.get('Content-Type') || '').startsWith('application/zip')) throw new Error();
+                const length = Number(response.headers.get('Content-Length'));
+                const encoding = response.headers.get('Content-Encoding');
+                showZipProgress('Đang tải về…', length > 0 && (!encoding || encoding.toLowerCase() === 'identity') ? 95 : null);
+                let blob;
+                if (length > 0 && (!encoding || encoding.toLowerCase() === 'identity') && response.body?.getReader) {
+                    const reader = response.body.getReader();
+                    const chunks = [];
+                    let received = 0;
+                    try {
+                        while (true) {
+                            const chunk = await reader.read();
+                            if (signal.aborted) return;
+                            if (chunk.done) break;
+                            chunks.push(chunk.value);
+                            received += chunk.value.byteLength;
+                            showZipProgress('Đang tải về…', 95 + Math.min(4, Math.floor(received / length * 5)));
+                        }
+                    } finally {
+                        reader.releaseLock();
+                    }
+                    blob = new Blob(chunks, { type: 'application/zip' });
+                } else {
+                    blob = await response.blob();
+                }
+                if (signal.aborted) return;
+                const disposition = response.headers.get('Content-Disposition') || '';
+                const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+                const plain = /filename\s*=\s*(?:"([^"]+)"|([^;]+))/i.exec(disposition);
+                let name = plain?.[1] || plain?.[2]?.trim() || 'Bai-thuc-hanh_ChuaCham.zip';
+                if (utf8) {
+                    try { name = decodeURIComponent(utf8[1]); } catch { /* Keep the fallback name. */ }
+                }
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = name;
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                showZipProgress('Đã chuyển tệp ZIP cho trình duyệt lưu: ' + name, 100);
+            } catch (failure) {
+                if (signal.aborted) return;
+                showZipProgress('Không thể tải ZIP', null);
+                byId('grading-zip-message').textContent = failure.message && !(failure instanceof TypeError)
+                    ? failure.message : 'Không thể tải bài thực hành. Vui lòng thử lại.';
+                zipError.hidden = false;
+            } finally {
+                stopPolling();
+                if (zipRequest === request) {
+                    zipRequest = null;
+                    zipCancel.hidden = true;
+                    updateActions();
+                }
+            }
+        }
+
+        function cancelZip() {
+            if (!zipRequest) return;
+            zipRequest.abort();
+            zipRequest = null;
+            zipCancel.hidden = true;
+            showZipProgress('Đã hủy tải xuống.', 0);
+            updateActions();
+        }
+
+        download.addEventListener('click', startZip);
+        zipCancel.addEventListener('click', cancelZip);
+        byId('grading-zip-retry').addEventListener('click', startZip);
 
         function selection(gradeId, examId, classId) {
             const params = new URLSearchParams();
@@ -108,6 +363,11 @@
                 else history.replaceState(history.state, '', returnUrl);
             }
             current = data;
+            loading = false;
+            updateActions();
+            const count = byId('grading-count');
+            count.hidden = data.ExamId == null;
+            count.textContent = data.Attempts.length + ' bài';
             setOptions(grade, 'Chọn khối', data.Grades.map(g => ({ text: 'Khối ' + g, value: g })), data.GradeLevel);
             setOptions(exam, 'Chọn kỳ kiểm tra', data.Exams.map(e => ({
                 text: e.Title + ' (' + e.PendingAttemptCount + ' bài chưa chấm)', value: e.ExamId
@@ -138,8 +398,13 @@
                 : data.Attempts.length + ' bài đang chờ chấm.';
         }
 
-        async function load(query, pushHistory) {
+        async function load(query, pushHistory, keepImport) {
             const request = ++requestNumber;
+            cancelZip();
+            zipPanel.hidden = true;
+            if (!keepImport) closeImport();
+            loading = true;
+            updateActions();
             error.hidden = true;
             status.textContent = 'Đang tải…';
             results.hidden = true;
@@ -147,7 +412,10 @@
                 const response = await fetch(page.dataset.dataUrl + '?' + query, { cache: 'no-store' });
                 if (!response.ok || response.redirected) throw new Error();
                 const data = await response.json();
-                if (request === requestNumber) render(data, pushHistory);
+                if (request === requestNumber) {
+                    if (data.ExamId !== current.ExamId || data.ClassId !== current.ClassId) closeImport();
+                    render(data, pushHistory);
+                }
             } catch {
                 if (request !== requestNumber) return;
                 render(current, false);
