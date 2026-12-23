@@ -3,12 +3,22 @@
      keys_sa.json được đặt thủ công trên máy chủ; MsDeploySkipRules nhằm để Web Deploy không xóa tệp đó ở đích (chưa kiểm chứng, xem docs/email-key-deployment.md). -->
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
-    <ExcludeFromPackageFiles Include="App_Data\SA.json;App_Data\keys_sa.json">
+    <ExcludeFromPackageFiles Include="App_Data\SA.json;App_Data\keys_sa.json;App_Data\ITExamConfig\connectionStrings.config;App_Data\ITExamConfig\machineKey.config">
       <FromTarget>itexam-v2.wpp.targets</FromTarget>
     </ExcludeFromPackageFiles>
-    <ExcludeFromPackageFolders Include="Cheats">
+    <ExcludeFromPackageFolders Include="Cheats;App_Data\ITExamConfig">
       <FromTarget>itexam-v2.wpp.targets</FromTarget>
     </ExcludeFromPackageFolders>
+    <!-- Leave server-specific configuration in place. Directory and file rules
+         cover Web Deploy sync with remove-extra-files; verify on Plesk first. -->
+    <MsDeploySkipRules Include="KeepServerOnlyRuntimeConfigDirectory">
+      <ObjectName>dirPath</ObjectName>
+      <AbsolutePath>App_Data\\ITExamConfig$</AbsolutePath>
+    </MsDeploySkipRules>
+    <MsDeploySkipRules Include="KeepServerOnlyRuntimeConfigFiles">
+      <ObjectName>filePath</ObjectName>
+      <AbsolutePath>App_Data\\ITExamConfig\\(connectionStrings|machineKey)\.config$</AbsolutePath>
+    </MsDeploySkipRules>
     <MsDeploySkipRules Include="KeepServerOnlyEmailKey">
       <ObjectName>filePath</ObjectName>
       <AbsolutePath>App_Data\\keys_sa\.json$</AbsolutePath>

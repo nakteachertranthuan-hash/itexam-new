@@ -434,3 +434,7 @@ App_Data/itexam-load-metrics*.jsonl
 /ma_kich_hoat_2026-12-11.xlsx
 /Cheats/
 /Cheats
+
+# Private, environment-specific database and machine key configuration
+/App_Data/ITExamConfig/connectionStrings.config
+/App_Data/ITExamConfig/machineKey.config
