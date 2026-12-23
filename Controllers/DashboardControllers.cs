@@ -302,11 +302,33 @@ namespace itexam_v2.Controllers
         public Task<ActionResult> DownloadSubmissions(int? examId, int? classId, Guid? progressToken = null) =>
             DownloadArchive(examId, classId, progressToken, drawingsOnly: false);
 
+        [HttpGet]
+        public async Task<ActionResult> DownloadPendingSubmissions(int? examId, int? classId = null, Guid? progressToken = null)
+        {
+            SetArchiveHeaders();
+            if (!ModelState.IsValid || !examId.HasValue)
+                return DownloadError(400, "Vui lòng chọn kỳ kiểm tra và lớp hợp lệ.");
+
+            var teacher = _sessionHelper.GetCurrentSession();
+            using (var db = new ItExamDbContext())
+            {
+                var storage = new GoogleDriveStorageProvider();
+                var auth = new AuthVerificationService(db, _sessionHelper);
+                var practice = new ExamPracticeService(db, auth, storage);
+                var workflow = new ExamWorkflowService(db, auth, new QuestionStrategyFactory(), practiceService: practice);
+                var result = await new ExamSubmissionZipService(db, storage)
+                    .BuildPendingAsync(workflow, examId.Value, classId, teacher, progressToken);
+                if (!result.IsSuccess)
+                    return DownloadError(403, result.Message);
+                if (result.Data == null)
+                    return DownloadError(404, "Không còn bài thực hành chưa chấm trong lựa chọn này.");
+                return ArchiveFile(result.Data);
+            }
+        }
+
         private async Task<ActionResult> DownloadArchive(int? examId, int? classId, Guid? progressToken, bool drawingsOnly)
         {
-            Response.Cache.SetCacheability(HttpCacheability.NoCache);
-            Response.Cache.SetNoStore();
-            Response.AppendHeader("X-Content-Type-Options", "nosniff");
+            SetArchiveHeaders();
 
             if (!examId.HasValue || !classId.HasValue)
                 return DownloadError(400, "Vui lòng chọn đầy đủ lớp học và đề kiểm tra.");
@@ -327,10 +349,22 @@ namespace itexam_v2.Controllers
                         ? "Lớp đã chọn chưa có bài làm draw.io đã nộp cho đề kiểm tra này."
                         : "Lớp đã chọn chưa có tệp bài làm đã nộp cho đề kiểm tra này.");
 
-                Response.AddHeader("Content-Length", result.Data.Content.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                Response.BufferOutput = false;
-                return File(result.Data.Content, "application/zip", result.Data.FileName);
+                return ArchiveFile(result.Data);
             }
+        }
+
+        private void SetArchiveHeaders()
+        {
+            Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            Response.Cache.SetNoStore();
+            Response.AppendHeader("X-Content-Type-Options", "nosniff");
+        }
+
+        private ActionResult ArchiveFile(ExamDrawingZipService.Download archive)
+        {
+            Response.AddHeader("Content-Length", archive.Content.Length.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Response.BufferOutput = false;
+            return File(archive.Content, "application/zip", archive.FileName);
         }
 
         [HttpGet]

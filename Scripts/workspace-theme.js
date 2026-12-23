@@ -16,7 +16,7 @@
         const button = document.getElementById('workspace-theme-toggle');
         if (!button) return;
         button.setAttribute('aria-checked', String(theme === 'dark'));
-        button.querySelector('[data-theme-label]').textContent = theme === 'dark' ? 'Tối' : 'Sáng';
+        button.title = theme === 'dark' ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối';
     }
     function systemTheme() { return media && media.matches ? 'dark' : 'light'; }
     // This script is intentionally in <head>, before styles, to avoid a light flash.

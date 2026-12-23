@@ -148,7 +148,7 @@ async function checkSubmissionZipDownload() {
     const refreshStart = source.indexOf('function refreshExamActions()');
     const refreshEnd = source.indexOf("$('#exam-filter-class, #exam-filter-exam').on", refreshStart);
     const zipStart = source.indexOf('function examSubmissionZipFileName(');
-    const zipEnd = source.indexOf('function resetPracticeGradeImportUi()', zipStart);
+    const zipEnd = source.indexOf('const importModal =', zipStart);
     assert.ok(refreshStart >= 0 && refreshEnd > refreshStart && zipStart >= 0 && zipEnd > zipStart);
     vm.createContext(downloadContext);
     assert.ok(source.includes('@Url.Action("DownloadSubmissions", "ExamDrawingZip")'));
@@ -281,7 +281,63 @@ async function checkSubmissionZipDownload() {
     console.log('PASS teacher desk: ZIP notice shows stages, download percentage, success, and errors and can be dismissed when done; UTF-8 filenames preserved');
 }
 
-checkSubmissionZipDownload().catch(error => {
+async function checkPendingZipDownload() {
+    const { JSDOM } = require('jsdom');
+    const pageSource = fs.readFileSync(path.join(__dirname, '../Views/TeacherDashboard/PracticalGrading.cshtml'), 'utf8');
+    const markup = pageSource.match(/<main[\s\S]*?<\/main>/)[0].replace(/@Url\.Action\("[^"]+", "[^"]+"\)/g, '/unused');
+    const script = pageSource.match(/<script>\s*([\s\S]*?)<\/script>/)[1];
+    const dom = new JSDOM(markup, { runScripts: 'outside-only', url: 'https://example.test/unused' });
+    const { window: w } = dom;
+    const el = id => w.document.getElementById(id);
+    const page = el('practical-grading');
+    page.dataset.zipUrl = '/zip';
+    page.dataset.zipProgressUrl = '/progress';
+    w.createPracticeGradeImport = () => ({ setContext() {} });
+    const headers = new Map([['Content-Type', 'application/zip'], ['Content-Disposition', 'attachment; filename="Pending.zip"']]);
+    let request;
+    let response;
+    w.fetch = (url, options) => {
+        request = { url, options };
+        return Promise.resolve(response);
+    };
+    w.URL.createObjectURL = () => 'blob:pending';
+    w.URL.revokeObjectURL = () => {};
+    let saved;
+    w.HTMLAnchorElement.prototype.click = function () { saved = this.download; };
+    const model = {
+        GradeLevel: 10, ExamId: 5, ClassId: null, Grades: [10], Classes: [{ ClassId: 3, ClassName: '10A1' }],
+        Exams: [{ ExamId: 5, Title: 'Excel', PendingAttemptCount: 1 }],
+        Attempts: [{ AttemptId: 1, StudentName: 'An', CurrentScore: 0, ProvisionalMaxScore: 1 }]
+    };
+    w.eval(script.replace(/@Html\.Raw\([^\n]+/, JSON.stringify(model) + ';'));
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    response = { ok: false, headers: new Map([['Content-Type', 'text/plain']]), text: async () => 'Không thể tải.' };
+    el('grading-download').click();
+    await flush();
+    assert.equal(new URL(request.url, w.location.href).searchParams.has('classId'), false);
+    assert.equal(el('grading-zip-error').hidden, false);
+    assert.equal(el('grading-zip-message').textContent, 'Không thể tải.');
+    response = { ok: true, headers, blob: async () => new w.Blob(['zip']) };
+    el('grading-zip-retry').click();
+    await flush();
+    assert.equal(saved, 'Pending.zip');
+    assert.equal(el('grading-zip-bar').value, 100);
+    response = { ok: true, headers, blob: () => new Promise(() => {}) };
+    el('grading-download').click();
+    el('grading-zip-cancel').click();
+    assert.equal(request.options.signal.aborted, true);
+    assert.equal(el('grading-download').disabled, false);
+    response = { ok: true, json: async () => ({ ...model, ClassId: 3, Attempts: [] }) };
+    el('grading-class').value = '3';
+    el('grading-class').dispatchEvent(new w.Event('change'));
+    await flush();
+    assert.equal(el('grading-download').disabled, true);
+    assert.equal(el('grading-zip-panel').hidden, true);
+    dom.window.close();
+    console.log('PASS practical grading: all-class ZIP, server error, retry, cancellation, and empty selection');
+}
+
+checkSubmissionZipDownload().then(checkPendingZipDownload).catch(error => {
     console.error(error);
     process.exitCode = 1;
 });

@@ -558,6 +558,7 @@
     <Content Include="Scripts\lesson-video-viewer.js" />
     <Content Include="Scripts\workspace-navigation.js" />
     <Content Include="Scripts\workspace-theme.js" />
+    <Content Include="Scripts\practice-grade-import.js" />
     <Content Include="Scripts\teacher-class-rail.js" />
     <Content Include="Scripts\requiredJS\tom-select.complete.min.js" />
     <Content Include="Scripts\requiredJS\tom-select-LICENSE.txt" />
@@ -776,6 +777,7 @@
     <Content Include="Views\StudentPortal\ExamHistory.cshtml" />
     <Content Include="Views\TeacherDashboard\Index.cshtml" />
     <Content Include="Views\TeacherDashboard\PracticalGrading.cshtml" />
+    <Content Include="Views\TeacherDashboard\_PracticeGradeImportContent.cshtml" />
     <Content Include="Views\AdminDashboard\Index.cshtml" />
     <Content Include="Scripts\tinymce\langs\README.md" />
     <Content Include="Scripts\tinymce\license.md" />

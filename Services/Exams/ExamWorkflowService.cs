@@ -777,7 +777,7 @@ ELSE
                 pendingAttempts = pendingAttempts.Where(a => (a.ClassId ?? a.Student.ClassId) == classId.Value);
             }
 
-            var pendingAnswers = practiceAnswers.Where(a => a.RequiresManualGrading && !a.ManualGradedAt.HasValue);
+            var pendingAnswers = PendingPracticalGradingAnswers(practiceAnswers);
             var rows = await pendingAttempts.Where(a => a.ExamId == examId.Value)
                 .OrderBy(a => a.Student.FullName).ThenBy(a => a.Student.Username).ThenBy(a => a.Id)
                 .Select(a => new
@@ -806,6 +806,29 @@ ELSE
             return model_Result<PracticalGradingQueueViewModel>.Success(queue);
         }
 
+        internal async Task<model_Result<PracticalGradingQueueViewModel>> GetPendingSubmissionQueueAsync(
+            UserSessionModel teacher, int examId, int? classId)
+        {
+            const string denied = "Bạn không có quyền tải bài chưa chấm của lớp và kỳ kiểm tra này.";
+            if (!CanGradePractice(teacher))
+                return model_Result<PracticalGradingQueueViewModel>.Fail(denied);
+
+            var grade = await AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), teacher)
+                .Where(e => e.Id == examId).Select(e => (int?)e.Grade).FirstOrDefaultAsync();
+            if (!grade.HasValue)
+                return model_Result<PracticalGradingQueueViewModel>.Fail(denied);
+
+            var queue = await GetPracticalGradingQueueAsync(teacher, grade, examId, classId);
+            return queue.IsSuccess && queue.Data.ExamId == examId && queue.Data.ClassId == classId
+                ? queue
+                : model_Result<PracticalGradingQueueViewModel>.Fail(denied);
+        }
+
+        internal static IQueryable<ExamAttemptAnswer> PendingPracticalGradingAnswers(IQueryable<ExamAttemptAnswer> practiceAnswers)
+        {
+            return practiceAnswers.Where(a => a.RequiresManualGrading && !a.ManualGradedAt.HasValue);
+        }
+
         internal static IQueryable<ExamAttempt> PracticalGradingReviewableAttempts(IQueryable<ExamAttempt> attempts)
         {
             return FinalizedResultAttempts(attempts).Where(a => !a.VoidedAtUtc.HasValue);
@@ -832,8 +855,8 @@ ELSE
             IQueryable<ExamAttemptAnswer> practiceAnswers)
         {
             var practical = reviewable.Where(a => practiceAnswers.Any(ans => ans.AttemptId == a.Id));
-            return practical.Where(a => practiceAnswers.Any(ans => ans.AttemptId == a.Id &&
-                ans.RequiresManualGrading && !ans.ManualGradedAt.HasValue) &&
+            var pending = PendingPracticalGradingAnswers(practiceAnswers);
+            return practical.Where(a => pending.Any(ans => ans.AttemptId == a.Id) &&
                 !practical.Any(other => other.ExamId == a.ExamId && other.StudentId == a.StudentId &&
                     (other.SubmitTime > a.SubmitTime || (other.SubmitTime.HasValue && !a.SubmitTime.HasValue) ||
                         ((other.SubmitTime == a.SubmitTime || (!other.SubmitTime.HasValue && !a.SubmitTime.HasValue)) &&
