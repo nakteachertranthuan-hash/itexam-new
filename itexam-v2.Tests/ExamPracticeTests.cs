@@ -33,6 +33,44 @@ namespace ItExam.Tests
     public class ExamPracticeTests
     {
         [Test]
+        public void PendingZipMatchesFilesByAttemptAndQuestionAndReportsOnlyPendingMissingFiles()
+        {
+            var pending = new[]
+            {
+                new ExamDrawingZipService.ExpectedPractical { AttemptId = 10, QuestionId = 20 },
+                new ExamDrawingZipService.ExpectedPractical { AttemptId = 11, QuestionId = 21, StudentName = "Missing" }
+            };
+            var kept = new ExamSubmissionZipService.Submission { AttemptId = 10, QuestionId = 20, FileId = "kept" };
+            var files = new[]
+            {
+                kept,
+                new ExamSubmissionZipService.Submission { AttemptId = 10, QuestionId = 21, FileId = "graded" },
+                new ExamSubmissionZipService.Submission { AttemptId = 11, QuestionId = 20, FileId = "graded" }
+            };
+            var actual = ExamSubmissionZipService.PendingSubmissions(files, pending).ToArray();
+            Assert.That(actual.Length, Is.EqualTo(2));
+            Assert.That(actual[0], Is.SameAs(kept));
+            Assert.That(actual[1].AttemptId, Is.EqualTo(11));
+            Assert.That(actual[1].QuestionId, Is.EqualTo(21));
+            Assert.That(actual[1].FileId, Is.Null);
+            Assert.That(ExamSubmissionZipService.PendingSubmissions(files,
+                Array.Empty<ExamDrawingZipService.ExpectedPractical>()), Is.Empty);
+        }
+
+        [Test]
+        public async Task PendingZipRejectsAnInvalidBoundClassBeforeSelectingAnArchive()
+        {
+            using (var controller = new ExamDrawingZipController(new ZipProgressSession()))
+            {
+                controller.ControllerContext = new ControllerContext { HttpContext = new ZipProgressContext() };
+                controller.ModelState.AddModelError("classId", "Invalid class");
+                var result = (ContentResult)await controller.DownloadPendingSubmissions(104);
+                Assert.That(controller.Response.StatusCode, Is.EqualTo(400));
+                Assert.That(result.Content, Does.Contain("hợp lệ"));
+            }
+        }
+
+        [Test]
         public void DrawingZipRequiresAnAssignmentForTheSameSchoolClassAndExamSubject()
         {
             var teacher = new UserSessionModel { Role = UserRole.Teacher, UserId = 1, SchoolId = 10, SubjectId = 1 };
@@ -357,6 +395,9 @@ namespace ItExam.Tests
         private sealed class ZipProgressResponse : HttpResponseBase
         {
             public override HttpCachePolicyBase Cache { get; } = new ZipProgressCache();
+            public override int StatusCode { get; set; }
+            public override bool TrySkipIisCustomErrors { get; set; }
+            public override void AppendHeader(string name, string value) { }
         }
 
         private sealed class ZipProgressCache : HttpCachePolicyBase

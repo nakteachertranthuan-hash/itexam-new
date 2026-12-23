@@ -4,10 +4,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
 const script = fs.readFileSync(path.join(__dirname, '../Scripts/workspace-theme.js'), 'utf8');
+const shell = fs.readFileSync(path.join(__dirname, '../Views/Shared/_WorkspaceShell.cshtml'), 'utf8');
+const toggle = shell.match(/<button[^>]*id="workspace-theme-toggle"[\s\S]*?<\/button>/)[0];
 
 function fixture({ stored = null, dark = false, blocked = false, style = 'midnight' } = {}) {
     const dom = new JSDOM(`<html data-workspace-style="${style}"><body>
-        <button id="workspace-theme-toggle" role="switch" aria-checked="false"><span data-theme-label>Sáng</span></button>
+        ${toggle}
         </body></html>`, { url: 'https://example.test/', runScripts: 'outside-only' });
     const w = dom.window;
     const media = { matches: dark, addEventListener(event, fn) { this.changed = fn; } };
@@ -23,10 +25,13 @@ for (const dark of [true, false]) {
     const f = fixture({ dark });
     assert.equal(f.root.dataset.theme, dark ? 'dark' : 'light');
     assert.equal(f.button.getAttribute('aria-checked'), String(dark));
+    assert.equal(f.button.title, dark ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối');
     f.button.click();
     assert.equal(f.root.dataset.theme, dark ? 'light' : 'dark');
     assert.equal(f.w.localStorage.getItem('itexam.workspace.theme'), f.root.dataset.theme);
-    assert.equal(f.button.textContent.trim(), dark ? 'Sáng' : 'Tối');
+    assert.equal(f.button.title, dark ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng');
+    assert.equal(f.button.getAttribute('aria-label'), 'Giao diện tối');
+    assert.equal(f.button.querySelectorAll('svg[aria-hidden="true"]').length, 2);
     f.dom.window.close();
 }
 {

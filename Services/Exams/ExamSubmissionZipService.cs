@@ -43,6 +43,67 @@ namespace itexam_v2.Services.Exams
             var submissions = await Submissions(attempts, artifacts, selection.SchoolId).ToListAsync();
             var expected = await ExamDrawingZipService.ExpectedPracticals(attempts).ToListAsync();
             AddMissingDrawings(submissions, expected);
+            var fileName = "Bai-lam_" + ExamDrawingZipService.SafeName(selection.ExamTitle, "De-kiem-tra") +
+                "_" + ExamDrawingZipService.SafeName(selection.ClassName, "Lop") + ".zip";
+            return await BuildArchiveAsync(submissions, fileName, teacher, progressToken);
+        }
+
+        internal async Task<model_Result<ExamDrawingZipService.Download>> BuildPendingAsync(
+            ExamWorkflowService workflow, int examId, int? classId, UserSessionModel teacher, Guid? progressToken)
+        {
+            var result = await workflow.GetPendingSubmissionQueueAsync(teacher, examId, classId);
+            if (!result.IsSuccess)
+                return model_Result<ExamDrawingZipService.Download>.Fail(result.Message);
+
+            var queue = result.Data;
+            var ids = queue.Attempts.Select(a => a.AttemptId).ToArray();
+            var submissions = new List<Submission>();
+            for (int offset = 0; offset < ids.Length; offset += 500)
+            {
+                var batch = ids.Skip(offset).Take(500).ToArray();
+                var attempts = _db.ExamAttempts.AsNoTracking().Where(a => batch.Contains(a.Id));
+                var answers = ExamWorkflowService.PendingPracticalGradingAnswers(
+                    ExamPracticeRules.PracticeAnswers(_db.ExamAttemptAnswers.AsNoTracking()));
+                var expected = await (from attempt in attempts
+                                      join answer in answers on attempt.Id equals answer.AttemptId
+                                      select new ExamDrawingZipService.ExpectedPractical
+                                      {
+                                          AttemptId = attempt.Id,
+                                          QuestionId = answer.QuestionId,
+                                          StudentName = attempt.Student.FullName
+                                      }).ToListAsync();
+                var files = await (from file in Submissions(attempts, _db.ExamPracticeArtifacts.AsNoTracking(), teacher.SchoolId.Value)
+                                   join answer in answers on new { file.AttemptId, file.QuestionId }
+                                       equals new { answer.AttemptId, answer.QuestionId }
+                                   select file).ToListAsync();
+                submissions.AddRange(PendingSubmissions(files, expected));
+            }
+
+            var exam = queue.Exams.Single(e => e.ExamId == examId);
+            var scope = classId.HasValue ? queue.Classes.Single(c => c.ClassId == classId.Value).ClassName : "TatCaLop";
+            var fileName = ExamDrawingZipService.SafeName(scope, "Lop") + "_" +
+                ExamDrawingZipService.SafeName(exam.Title, "De-kiem-tra") + "_ChuaCham.zip";
+            return await BuildArchiveAsync(submissions, fileName, teacher, progressToken);
+        }
+
+        internal static IEnumerable<Submission> PendingSubmissions(IEnumerable<Submission> files,
+            IEnumerable<ExamDrawingZipService.ExpectedPractical> expected)
+        {
+            var byAnswer = files.ToLookup(file => (file.AttemptId, file.QuestionId));
+            foreach (var answer in expected)
+            {
+                var matches = byAnswer[(answer.AttemptId, answer.QuestionId)];
+                foreach (var match in matches)
+                    yield return match;
+                if (!matches.Any())
+                    yield return new Submission { AttemptId = answer.AttemptId, QuestionId = answer.QuestionId,
+                        StudentName = answer.StudentName };
+            }
+        }
+
+        private async Task<model_Result<ExamDrawingZipService.Download>> BuildArchiveAsync(
+            List<Submission> submissions, string fileName, UserSessionModel teacher, Guid? progressToken)
+        {
             if (submissions.Count == 0)
                 return model_Result<ExamDrawingZipService.Download>.Success(null);
 
@@ -58,8 +119,7 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamDrawingZipService.Download>.Success(new ExamDrawingZipService.Download
                 {
                     Content = stream,
-                    FileName = "Bai-lam_" + ExamDrawingZipService.SafeName(selection.ExamTitle, "De-kiem-tra") +
-                        "_" + ExamDrawingZipService.SafeName(selection.ClassName, "Lop") + ".zip"
+                    FileName = fileName
                 });
             }
             catch

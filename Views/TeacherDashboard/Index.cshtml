@@ -511,47 +511,10 @@
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Đóng"></button>
                 </div>
                 <div class="modal-body p-4">
-                    <div class="p-3 bg-light rounded border mb-3 small">
-                        <div>Đề kiểm tra đang chọn: <strong id="import-grade-exam-title" class="text-dark"></strong></div>
-                        <div class="text-muted mt-1">
-                            Tệp Excel (.xlsx) gồm 4 cột: <strong>ID</strong> (mã đề), <strong>Tên tệp bài làm</strong> (<code>[Thi #MaLuot]_HoTen_Cau{MaCau}</code>), <strong>Nhận xét chi tiết</strong>, <strong>Điểm</strong>.
-                        </div>
-                    </div>
-
-                    <div class="border rounded p-3 mb-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
-                        <div class="d-flex flex-wrap align-items-center gap-2 small">
-                            <span class="fw-bold text-secondary">1. Tải tệp mẫu điền sẵn:</span>
-                            <select id="import-grade-template-scope" class="form-select form-select-sm" style="width:auto;">
-                                <option value="class">Lớp đang chọn</option>
-                                <option value="all">Tất cả lớp của đề</option>
-                            </select>
-                        </div>
-                        <button type="button" id="btn-download-practice-grade-template" class="btn btn-sm btn-outline-success fw-semibold">
-                            Tải tệp mẫu (.xlsx)
-                        </button>
-                    </div>
-
-                    <div class="border rounded p-3 mb-3">
-                        <label for="practice-grade-import-file" class="form-label small fw-bold text-secondary mb-2">
-                            2. Chọn tệp Excel đã điền điểm &amp; kiểm tra trước khi lưu:
-                        </label>
-                        <div class="d-flex flex-wrap gap-2">
-                            <input type="file" id="practice-grade-import-file" class="form-control form-control-sm" accept=".xlsx" style="flex:1 1 260px;" />
-                            <button type="button" id="btn-preview-practice-grade-import" class="btn btn-sm btn-primary fw-semibold px-3">
-                                Kiểm tra tệp (Xem trước)
-                            </button>
-                        </div>
-                    </div>
-
-                    <div id="practice-grade-import-alert" class="alert d-none small" role="status"></div>
-                    <div id="practice-grade-import-summary" class="d-none mb-2 d-flex flex-wrap gap-2 small"></div>
-                    <div id="practice-grade-import-preview" class="d-none table-responsive" style="max-height: 360px;"></div>
+                    @Html.Partial("_PracticeGradeImportContent")
                 </div>
                 <div class="modal-footer bg-light">
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Đóng</button>
-                    <button type="button" id="btn-commit-practice-grade-import" class="btn btn-success fw-bold px-4" disabled>
-                        Xác nhận nhập điểm
-                    </button>
                 </div>
             </div>
         </div>
@@ -568,6 +531,7 @@
     </div>
 </div>
 @section scripts {
+    <script src="@Url.Content("~/Scripts/practice-grade-import.js")"></script>
     <script src="@Url.Content("~/Scripts/activation-codes.js")"></script>
     <script src="@Url.Content("~/Scripts/teacher-class-rail.js")?v=20261216-1"></script>
     <script>
@@ -733,9 +697,6 @@
         const exportExamResultsUrl = '@Url.Action("ExportExamResults", "TeacherDashboard")';
         const downloadExamSubmissionsUrl = '@Url.Action("DownloadSubmissions", "ExamDrawingZip")';
         const examDrawingZipProgressUrl = '@Url.Action("Progress", "ExamDrawingZip")';
-        const downloadPracticeGradeTemplateUrl = '@Url.Action("DownloadPracticeGradeTemplate", "TeacherDashboard")';
-        const previewPracticeGradeImportUrl = '@Url.Action("PreviewPracticeGradeImport", "TeacherDashboard")';
-        const commitPracticeGradeImportUrl = '@Url.Action("CommitPracticeGradeImport", "TeacherDashboard")';
         let downloadingExamSubmissions = false;
 
         function refreshExamActions() {
@@ -938,198 +899,30 @@
             }
         });
 
-        function resetPracticeGradeImportUi() {
-            $('#practice-grade-import-alert').addClass('d-none').removeClass('alert-danger alert-warning alert-success alert-info').text('');
-            $('#practice-grade-import-summary').addClass('d-none').empty();
-            $('#practice-grade-import-preview').addClass('d-none').empty();
-            $('#btn-commit-practice-grade-import').prop('disabled', true).text('Xác nhận nhập điểm');
-        }
-
-        function showPracticeGradeImportAlert(type, message) {
-            $('#practice-grade-import-alert')
-                .removeClass('d-none alert-danger alert-warning alert-success alert-info')
-                .addClass('alert-' + type)
-                .text(message);
-        }
-
-        function renderPracticeGradeImportPreview(data) {
-            const $summary = $('#practice-grade-import-summary').empty().removeClass('d-none');
-            $summary.append(
-                $('<span class="badge bg-success"></span>').text('Hợp lệ: ' + data.ValidCount),
-                $('<span class="badge bg-warning text-dark"></span>').text('Ghi đè: ' + data.OverwriteCount),
-                $('<span class="badge bg-secondary"></span>').text('Bỏ qua (trống điểm): ' + data.SkippedCount),
-                $('<span class="badge bg-danger"></span>').text('Lỗi: ' + data.ErrorCount)
-            );
-
-            const rows = Array.isArray(data.Rows) ? data.Rows : [];
-            const $container = $('#practice-grade-import-preview').empty().removeClass('d-none');
-            if (!rows.length) {
-                $container.append($('<div class="text-muted small py-2"></div>').text('Không có dòng dữ liệu nào trong tệp Excel.'));
-                $('#btn-commit-practice-grade-import').prop('disabled', true);
-                return;
-            }
-
-            const $table = $('<table class="table table-sm table-bordered align-middle small mb-0"></table>');
-            $table.append(
-                $('<thead class="table-light"><tr><th>Dòng</th><th>Học sinh</th><th>Lớp</th><th>Câu</th><th>Điểm</th><th>Nhận xét</th><th>Trạng thái</th></tr></thead>')
-            );
-            const $tbody = $('<tbody></tbody>');
-            rows.forEach(function (row) {
-                const statusBadge = row.Status === 'Valid'
-                    ? $('<span class="badge bg-success">Hợp lệ</span>')
-                    : row.Status === 'Overwrite'
-                        ? $('<span class="badge bg-warning text-dark">Ghi đè</span>')
-                        : row.Status === 'Skipped'
-                            ? $('<span class="badge bg-secondary">Bỏ qua</span>')
-                            : $('<span class="badge bg-danger">Lỗi</span>');
-
-                const $tr = $('<tr></tr>');
-                if (row.Status === 'Error') $tr.addClass('table-danger');
-                else if (row.Status === 'Overwrite') $tr.addClass('table-warning');
-
-                const scoreText = row.NewScore != null
-                    ? (row.MaxScore != null ? (row.NewScore + ' / ' + row.MaxScore) : String(row.NewScore))
-                    : '—';
-                const $statusCell = $('<td></td>').append(statusBadge);
-                if (row.Message) {
-                    $statusCell.append($('<div class="text-muted mt-1" style="font-size:0.78rem;"></div>').text(row.Message));
-                }
-
-                $tr.append(
-                    $('<td></td>').text(row.RowNumber),
-                    $('<td></td>').text(row.StudentName || row.FileName || '—'),
-                    $('<td></td>').text(row.ClassName || '—'),
-                    $('<td></td>').text(row.DisplayOrder ? ('Câu ' + row.DisplayOrder) : (row.QuestionId ? ('#' + row.QuestionId) : '—')),
-                    $('<td class="fw-semibold"></td>').text(scoreText),
-                    $('<td style="max-width:260px; white-space:pre-wrap;"></td>').text(row.Feedback || ''),
-                    $statusCell
-                );
-                $tbody.append($tr);
+        const importModal = document.getElementById('practiceGradeImportModal');
+        const practiceGradeImport = createPracticeGradeImport(document.getElementById('practice-grade-import-content'), function (res) {
+            bootstrap.Modal.getOrCreateInstance(importModal).hide();
+            const classId = $('#exam-filter-class').val();
+            const examId = $('#exam-filter-exam').val();
+            if (classId && examId) loadClassExamRoster(classId, examId);
+            Swal.fire({
+                icon: 'success',
+                title: 'Nhập điểm Excel hoàn tất',
+                text: res.Message || ('Đã lưu ' + res.Data.AppliedCount + ' bài thực hành.'),
+                confirmButtonText: 'Đóng'
             });
-            $table.append($tbody);
-            $container.append($table);
-
-            const canCommit = data.ValidCount > 0;
-            $('#btn-commit-practice-grade-import')
-                .prop('disabled', !canCommit)
-                .text(canCommit ? ('Xác nhận nhập ' + data.ValidCount + ' dòng hợp lệ') : 'Xác nhận nhập điểm');
-        }
+        });
 
         $('#btn-open-import-exam-grades').on('click', function () {
             const examId = $('#exam-filter-exam').val();
             if (!examId || !window.bootstrap) return;
-            const examTitle = $('#exam-filter-exam option:selected').text().trim();
-            const classId = $('#exam-filter-class').val();
-            const classLabel = classId ? $('#exam-filter-class option:selected').text().trim() : '';
-
-            $('#import-grade-exam-title').text(examTitle + ' (ID: ' + examId + ')');
-            const $scope = $('#import-grade-template-scope');
-            $scope.find('option[value="class"]')
-                .prop('disabled', !classId)
-                .text(classId ? ('Lớp đang chọn (' + classLabel + ')') : 'Lớp đang chọn (chưa chọn lớp)');
-            $scope.val(classId ? 'class' : 'all');
-            $('#practice-grade-import-file').val('');
-            resetPracticeGradeImportUi();
-
-            bootstrap.Modal.getOrCreateInstance(document.getElementById('practiceGradeImportModal')).show();
-        });
-
-        $('#practice-grade-import-file').on('change', function () {
-            resetPracticeGradeImportUi();
-        });
-
-        $('#btn-download-practice-grade-template').on('click', function () {
-            const examId = $('#exam-filter-exam').val();
-            if (!examId) return;
-            const scope = $('#import-grade-template-scope').val();
-            const classId = scope === 'class' ? $('#exam-filter-class').val() : '';
-            let url = downloadPracticeGradeTemplateUrl + '?examId=' + encodeURIComponent(examId);
-            if (classId) url += '&classId=' + encodeURIComponent(classId);
-            window.location.href = url;
-        });
-
-        function buildPracticeGradeImportFormData() {
-            const examId = $('#exam-filter-exam').val();
-            const fileInput = document.getElementById('practice-grade-import-file');
-            const file = fileInput && fileInput.files && fileInput.files[0];
-            if (!examId || !file) return null;
-            const fd = new FormData();
-            fd.append('__RequestVerificationToken', $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val());
-            fd.append('examId', examId);
-            fd.append('file', file);
-            return fd;
-        }
-
-        $('#btn-preview-practice-grade-import').on('click', function () {
-            const fd = buildPracticeGradeImportFormData();
-            if (!fd) {
-                showPracticeGradeImportAlert('warning', 'Vui lòng chọn tệp Excel (.xlsx) trước khi kiểm tra.');
-                return;
-            }
-            const $btn = $(this).prop('disabled', true).text('Đang kiểm tra...');
-            resetPracticeGradeImportUi();
-            $.ajax({
-                url: previewPracticeGradeImportUrl,
-                type: 'POST',
-                data: fd,
-                processData: false,
-                contentType: false
-            }).done(function (res) {
-                if (res && res.IsSuccess && res.Data) {
-                    if (res.Data.ErrorCount > 0 && res.Data.ValidCount > 0) {
-                        showPracticeGradeImportAlert('warning', 'Có ' + res.Data.ErrorCount + ' dòng lỗi sẽ bị bỏ qua. Bạn có thể bấm Xác nhận để nhập ' + res.Data.ValidCount + ' dòng hợp lệ.');
-                    } else if (res.Data.ErrorCount > 0) {
-                        showPracticeGradeImportAlert('danger', 'Tệp chưa có dòng hợp lệ nào để nhập. Vui lòng xem cột Trạng thái bên dưới.');
-                    } else if (res.Data.ValidCount > 0) {
-                        showPracticeGradeImportAlert('success', 'Tất cả ' + res.Data.ValidCount + ' dòng hợp lệ và sẵn sàng nhập điểm.');
-                    } else {
-                        showPracticeGradeImportAlert('info', 'Không có dòng nào có điểm cần cập nhật.');
-                    }
-                    renderPracticeGradeImportPreview(res.Data);
-                } else {
-                    showPracticeGradeImportAlert('danger', (res && res.Message) || 'Không thể đọc tệp Excel.');
-                }
-            }).fail(function () {
-                showPracticeGradeImportAlert('danger', 'Lỗi kết nối máy chủ khi kiểm tra tệp Excel.');
-            }).always(function () {
-                $btn.prop('disabled', false).text('Kiểm tra tệp (Xem trước)');
+            practiceGradeImport.setContext({
+                examId,
+                examTitle: $('#exam-filter-exam option:selected').text().trim(),
+                classId: $('#exam-filter-class').val() || null,
+                classLabel: $('#exam-filter-class option:selected').text().trim()
             });
-        });
-
-        $('#btn-commit-practice-grade-import').on('click', function () {
-            const fd = buildPracticeGradeImportFormData();
-            if (!fd) return;
-            const $btn = $(this).prop('disabled', true).text('Đang nhập điểm...');
-            const $previewBtn = $('#btn-preview-practice-grade-import').prop('disabled', true);
-            $.ajax({
-                url: commitPracticeGradeImportUrl,
-                type: 'POST',
-                data: fd,
-                processData: false,
-                contentType: false
-            }).done(function (res) {
-                if (res && res.IsSuccess && res.Data) {
-                    bootstrap.Modal.getOrCreateInstance(document.getElementById('practiceGradeImportModal')).hide();
-                    const selectedClassId = $('#exam-filter-class').val();
-                    const selectedExamId = $('#exam-filter-exam').val();
-                    if (selectedClassId && selectedExamId) {
-                        loadClassExamRoster(selectedClassId, selectedExamId);
-                    }
-                    Swal.fire({
-                        icon: 'success',
-                        title: 'Nhập điểm Excel hoàn tất',
-                        text: res.Message || ('Đã lưu ' + res.Data.AppliedCount + ' bài thực hành.'),
-                        confirmButtonText: 'Đóng'
-                    });
-                } else {
-                    showPracticeGradeImportAlert('danger', (res && res.Message) || 'Không thể lưu điểm từ tệp Excel.');
-                }
-            }).fail(function () {
-                showPracticeGradeImportAlert('danger', 'Lỗi kết nối máy chủ khi lưu điểm từ tệp Excel.');
-            }).always(function () {
-                $previewBtn.prop('disabled', false);
-                $btn.prop('disabled', false).text('Xác nhận nhập điểm');
-            });
+            bootstrap.Modal.getOrCreateInstance(importModal).show();
         });
 
         const studentAccountsUrl = '@Url.Action("StudentAccounts", "TeacherDashboard")';
