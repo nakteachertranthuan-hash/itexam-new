@@ -366,15 +366,20 @@ SELECT @result;", resource).SingleAsync();
             if (student?.IsStudent != true)
                 return model_Result<int>.Fail("Chỉ học sinh mới có thể gửi dữ liệu giám sát.");
 
-            var events = NormalizeFocusEvents(input, DateTime.UtcNow);
-            if (events == null)
+            if (input == null || input.AttemptId <= 0)
                 return model_Result<int>.Fail("Dữ liệu giám sát không hợp lệ (tối đa 50 sự kiện mỗi lần).");
 
             using (var transaction = _db.Database.BeginTransaction())
             {
                 var attempt = await LockStudentAttemptAsync(input.AttemptId, student);
-                if (attempt == null || !attempt.FocusMonitoringEnabled || !AcceptsAnswers(attempt, DateTime.Now))
+                var now = DateTime.Now;
+                if (attempt == null || !attempt.FocusMonitoringEnabled || !AcceptsAnswers(attempt, now))
                     return model_Result<int>.Fail("Lượt thi không còn hoạt động hoặc không bật giám sát.");
+
+                // Attempt times are stored in the server's local time.
+                var events = NormalizeFocusEvents(input, attempt.StartTime.ToUniversalTime(), now.ToUniversalTime());
+                if (events == null)
+                    return model_Result<int>.Fail("Dữ liệu giám sát không hợp lệ (tối đa 50 sự kiện mỗi lần).");
 
                 var inserted = events.Count == 0 ? 0 : await InsertFocusEventsAsync(attempt.Id, events);
                 transaction.Commit();
@@ -382,7 +387,7 @@ SELECT @result;", resource).SingleAsync();
             }
         }
 
-        internal static List<ExamFocusEvent> NormalizeFocusEvents(LogFocusEventsInputModel input, DateTime nowUtc)
+        internal static List<ExamFocusEvent> NormalizeFocusEvents(LogFocusEventsInputModel input, DateTime attemptStartUtc, DateTime nowUtc)
         {
             if (input == null || input.AttemptId <= 0)
                 return null;
@@ -413,6 +418,7 @@ SELECT @result;", resource).SingleAsync();
             if (events == null)
                 return normalized;
 
+            var maxElapsedSeconds = (int)Math.Max(0, Math.Min(86400, Math.Ceiling((nowUtc - attemptStartUtc).TotalSeconds)));
             var keys = new HashSet<string>(StringComparer.Ordinal);
             foreach (var entry in events)
             {
@@ -424,13 +430,15 @@ SELECT @result;", resource).SingleAsync();
                 if (!keys.Add(key))
                     continue;
 
+                var occurredAtUtc = entry.OccurredAtUtc?.UtcDateTime ?? nowUtc;
                 normalized.Add(new ExamFocusEvent
                 {
                     ClientEventId = key,
                     EventType = entry.EventType,
-                    OccurredAtUtc = entry.OccurredAtUtc?.UtcDateTime ?? nowUtc,
+                    OccurredAtUtc = occurredAtUtc > nowUtc || attemptStartUtc > nowUtc ? nowUtc
+                        : occurredAtUtc < attemptStartUtc ? attemptStartUtc : occurredAtUtc,
                     DurationSeconds = entry.DurationSeconds.HasValue
-                        ? (int?)Math.Max(0, Math.Min(86400, entry.DurationSeconds.Value)) : null,
+                        ? (int?)Math.Max(0, Math.Min(maxElapsedSeconds, entry.DurationSeconds.Value)) : null,
                     Note = ExamPracticeRules.Truncate(entry.Note, 250)
                 });
             }

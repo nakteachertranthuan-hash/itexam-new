@@ -7,6 +7,7 @@ using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Controllers;
 using itexam_v2.Models.Entities;
+using itexam_v2.Models.Exams;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Exams;
 using NUnit.Framework;
@@ -324,6 +325,41 @@ namespace ItExam.Tests
         {
             var attempt = new ExamAttempt { Status = status, ExpiresAt = new DateTime(2025, 1, 1) };
             Assert.That(ExamWorkflowService.AcceptsAnswers(attempt, attempt.ExpiresAt.AddSeconds(secondsPastExpiry)), Is.EqualTo(allowed));
+        }
+
+        [TestCase(-1, 700, 0, 6)]
+        [TestCase(2500, 2, 2500, 2)]
+        [TestCase(8000, -2, 5500, 0)]
+        public void FocusEventsStayWithinAttemptWindow(int occurredMilliseconds, int duration, int expectedMilliseconds, int expectedDuration)
+        {
+            var start = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            var input = new LogFocusEventsInputModel
+            {
+                AttemptId = 1,
+                Events = new List<ExamFocusEventInputModel>
+                {
+                    new ExamFocusEventInputModel
+                    {
+                        ClientEventId = "departure",
+                        EventType = ExamFocusEvent.TabHidden,
+                        OccurredAtUtc = start.AddMilliseconds(occurredMilliseconds),
+                        DurationSeconds = duration
+                    }
+                }
+            };
+
+            var entry = ExamWorkflowService.NormalizeFocusEvents(input, start, start.AddMilliseconds(5500)).Single();
+
+            Assert.That(entry.OccurredAtUtc, Is.EqualTo(start.AddMilliseconds(expectedMilliseconds)));
+            Assert.That(entry.DurationSeconds, Is.EqualTo(expectedDuration));
+        }
+
+        [Test]
+        public void EmptyFocusBatchNormalizesToNoEvents()
+        {
+            var now = DateTime.UtcNow;
+            var input = new LogFocusEventsInputModel { AttemptId = 1, EventsJson = "[]" };
+            Assert.That(ExamWorkflowService.NormalizeFocusEvents(input, now, now), Is.Empty);
         }
 
         [TestCase(-1001, 2)]
