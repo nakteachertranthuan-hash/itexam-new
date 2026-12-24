@@ -1290,7 +1290,6 @@
         // =====================================================================
         function startExamFocusMonitoring() {
             const cover = document.getElementById('exam-focus-cover');
-            const coverTitle = document.getElementById('exam-focus-title');
             const tabWarning = document.getElementById('exam-tab-warning');
             const devToolsWarning = document.getElementById('exam-devtools-warning');
             const resume = document.getElementById('exam-focus-continue');
@@ -1333,8 +1332,6 @@
             function showCover() {
                 tabWarning.hidden = !tabWarningPending;
                 devToolsWarning.hidden = !devToolsWarningPending;
-                const wasDisabled = resume.disabled;
-                resume.disabled = devToolsDetected;
                 if (!cover.hasAttribute('open')) {
                     if (nativeDialog) {
                         cover.showModal();
@@ -1344,9 +1341,7 @@
                         cover.classList.add('exam-focus-cover-fallback');
                         cover.setAttribute('open', '');
                     }
-                    (resume.disabled ? coverTitle : resume).focus();
-                } else if (wasDisabled !== resume.disabled) {
-                    (resume.disabled ? coverTitle : resume).focus();
+                    resume.focus();
                 }
             }
 
@@ -1366,12 +1361,10 @@
             cover.addEventListener('keydown', function (event) {
                 if (!nativeDialog && event.key === 'Tab') {
                     event.preventDefault();
-                    (resume.disabled ? coverTitle : resume).focus();
+                    resume.focus();
                 }
             });
-            resume.addEventListener('click', function () {
-                if (!devToolsDetected) closeExamFocusCover();
-            });
+            resume.addEventListener('click', closeExamFocusCover);
 
             function clearFilePicker() {
                 clearTimeout(filePickerFocusTimer);
@@ -1452,7 +1445,7 @@
                     detected = performance.now() - t0 > 120;
                 }
                 if (detected) {
-                    devToolsWarningPending = true;
+                    if (!devToolsDetected) devToolsWarningPending = true;
                     const now = performance.now();
                     if (now - lastDevToolsReportAt >= 15000) {
                         lastDevToolsReportAt = now;
