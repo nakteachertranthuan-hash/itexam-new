@@ -751,6 +751,21 @@ ELSE
                             }
                         }
 
+                        if (attempt.FocusMonitoringEnabled && input.FocusEventsJson != null && AcceptsAnswers(attempt, now))
+                        {
+                            var departures = NormalizeFocusEvents(new LogFocusEventsInputModel
+                            {
+                                AttemptId = attempt.Id,
+                                EventsJson = input.FocusEventsJson
+                            }, attempt.StartTime.ToUniversalTime(), now.ToUniversalTime());
+                            if (departures != null)
+                            {
+                                departures.RemoveAll(entry => entry.EventType != ExamFocusEvent.TabHidden);
+                                if (departures.Count > 0)
+                                    await InsertFocusEventsAsync(attempt.Id, departures);
+                            }
+                        }
+
                         queuedCapture = await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, hasExpired, now);
                         finalizedNow = true;
                     }

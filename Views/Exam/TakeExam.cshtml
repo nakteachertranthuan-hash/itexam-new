@@ -415,6 +415,8 @@
         let isSubmitting = false;
         let expirySubmission = null;
         let closeExamFocusCover = null;
+        let takeHiddenInterval = null;
+        const submissionDepartures = [];
         let lastSavedAt = null;
         let storageAvailable = true;
         let selectedWordForClickFill = null;
@@ -1388,16 +1390,22 @@
                 }
             });
 
-            function completeHiddenInterval(showWarning) {
-                if (!hiddenInterval) return;
+            takeHiddenInterval = function () {
+                if (!hiddenInterval) return null;
                 const interval = hiddenInterval;
                 hiddenInterval = null;
-                sendFocusEvent({
+                return {
                     clientEventId: interval.id,
                     eventType: 'TabHidden',
                     occurredAtUtc: interval.occurredAtUtc,
                     durationSeconds: Math.round(Math.max(0, performance.now() - interval.startedAt) / 1000)
-                });
+                };
+            };
+
+            function completeHiddenInterval(showWarning) {
+                const entry = takeHiddenInterval();
+                if (!entry) return;
+                sendFocusEvent(entry);
                 departures++;
                 if (showWarning && isActive()) {
                     tabWarningPending = true;
@@ -1412,11 +1420,13 @@
                     if (isActive() && !isFilePickerOpen && !hiddenInterval) {
                         hiddenInterval = { id: newFocusEventId(), startedAt: performance.now(), occurredAtUtc: new Date().toISOString() };
                     }
-                } else {
+                } else if (!expirySubmission) {
                     completeHiddenInterval(true);
                 }
             });
-            window.addEventListener('pagehide', function () { completeHiddenInterval(false); });
+            window.addEventListener('pagehide', function () {
+                if (expirySubmission?.timer == null) completeHiddenInterval(false);
+            });
 
             document.addEventListener('contextmenu', function (event) {
                 if (isActive()) event.preventDefault();
@@ -1607,6 +1617,12 @@
                 IsTimeoutAutoSubmit: isTimeout,
                 FinalAnswers: finalAnswers
             };
+            const departure = takeHiddenInterval?.();
+            if (departure) {
+                if (submissionDepartures.length === 50) submissionDepartures.shift();
+                submissionDepartures.push(departure);
+            }
+            if (submissionDepartures.length) data.FocusEventsJson = JSON.stringify(submissionDepartures);
 
             function submitted(res) {
                 if (res && res.IsSuccess && res.Data && res.Data.redirectUrl) {

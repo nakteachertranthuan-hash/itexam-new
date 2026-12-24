@@ -199,6 +199,9 @@ namespace itexam_v2.Models.Exams
 
         public bool IsTimeoutAutoSubmit { get; set; }
 
+        [AllowHtml]
+        public string FocusEventsJson { get; set; }
+
         /// <summary>
         /// Danh sách toàn bộ câu trả lời trên màn hình gửi kèm lúc nộp bài để đảm bảo không sót câu nào.
         /// </summary>
