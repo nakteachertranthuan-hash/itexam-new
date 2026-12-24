@@ -770,14 +770,20 @@ namespace itexam_v2.Services.Dashboard
                 .Where(a => a.ExamId == examId &&
                             studentIds.Contains(a.StudentId) &&
                             (a.ClassId == classId || !a.ClassId.HasValue));
+            var focusReviewableAttempts = rosterAttempts;
             if (!canManageAttempts && currentUser.IsTeacher)
             {
+                var assignments = HistoricalExamAssignments(currentUser);
+                focusReviewableAttempts = ExamWorkflowService.FinalizedResultAttempts(
+                    ExamWorkflowService.TeacherReviewableAttempts(rosterAttempts, _db.StudentClassHistories,
+                        currentUser.SchoolId.Value, assignments));
                 rosterAttempts = ReadOnlyExamRosterAttempts(rosterAttempts, _db.StudentClassHistories,
-                    currentUser.SchoolId.Value, HistoricalExamAssignments(currentUser));
+                    currentUser.SchoolId.Value, assignments);
             }
 
-            var attempts = await rosterAttempts
-                .Select(a => new ClassExamAttempt
+            var attempts = await (from a in rosterAttempts
+                let focusVisible = a.FocusMonitoringEnabled && !hidePracticeScores && focusReviewableAttempts.Any(f => f.Id == a.Id)
+                select new ClassExamAttempt
                 {
                     Id = a.Id,
                     StudentId = a.StudentId,
@@ -786,6 +792,11 @@ namespace itexam_v2.Services.Dashboard
                     Status = a.Status,
                     SubmitTime = a.SubmitTime,
                     VoidedAtUtc = a.VoidedAtUtc,
+                    FocusMonitoringEnabled = focusVisible,
+                    TabSwitchCount = focusVisible ? a.FocusEvents.Count(e => e.EventType == ExamFocusEvent.TabHidden) : 0,
+                    DevToolsCount = focusVisible ? a.FocusEvents.Count(e => e.EventType == ExamFocusEvent.DevToolsDetected) : 0,
+                    TotalAwaySeconds = focusVisible ? a.FocusEvents.Where(e => e.EventType == ExamFocusEvent.TabHidden)
+                        .Sum(e => (long?)e.DurationSeconds) ?? 0L : 0L,
                     HasPracticeQuestions = practiceAnswers.Any(ans => ans.AttemptId == a.Id),
                     PendingPracticeCount = practiceAnswers.Count(ans => ans.AttemptId == a.Id && ans.RequiresManualGrading && !ans.ManualGradedAt.HasValue)
                 })
@@ -830,6 +841,10 @@ namespace itexam_v2.Services.Dashboard
             public ExamAttemptStatus Status { get; set; }
             public DateTime? SubmitTime { get; set; }
             public DateTime? VoidedAtUtc { get; set; }
+            public bool FocusMonitoringEnabled { get; set; }
+            public int TabSwitchCount { get; set; }
+            public int DevToolsCount { get; set; }
+            public long TotalAwaySeconds { get; set; }
             public bool HasPracticeQuestions { get; set; }
             public int PendingPracticeCount { get; set; }
         }
@@ -839,7 +854,10 @@ namespace itexam_v2.Services.Dashboard
         {
             var latestCompleted = attempts.Where(a => !a.VoidedAtUtc.HasValue && ExamWorkflowService.CanReviewAttempt(a.Status))
                 .OrderByDescending(a => a.SubmitTime).ThenByDescending(a => a.Id).FirstOrDefault();
-            bool hasDoingAttempt = attempts.Any(a => a.Status == ExamAttemptStatus.Doing);
+            var doingAttempt = attempts.Where(a => a.Status == ExamAttemptStatus.Doing)
+                .OrderByDescending(a => a.Id).FirstOrDefault();
+            bool hasDoingAttempt = doingAttempt != null;
+            var displayedAttempt = latestCompleted ?? doingAttempt;
             var row = new ClassExamStudentStatusItem
             {
                 StatusCode = latestCompleted != null ? "Completed" : hasDoingAttempt ? "Doing" : "NotStarted",
@@ -851,6 +869,10 @@ namespace itexam_v2.Services.Dashboard
                 HasPendingPracticeGrade = canManageAttempts && latestCompleted != null && latestCompleted.PendingPracticeCount > 0,
                 CanVoidAttempt = canManageAttempts && latestCompleted != null,
                 IsCurrentlyRetaking = latestCompleted != null && hasDoingAttempt,
+                FocusMonitoringEnabled = displayedAttempt?.FocusMonitoringEnabled == true,
+                TabSwitchCount = displayedAttempt?.TabSwitchCount ?? 0,
+                DevToolsCount = displayedAttempt?.DevToolsCount ?? 0,
+                TotalAwaySeconds = displayedAttempt?.TotalAwaySeconds ?? 0,
                 SubmitTimeText = latestCompleted != null ? latestCompleted.SubmitTime?.ToString("dd/MM/yyyy HH:mm") ?? "-"
                     : hasDoingAttempt ? "Đang trong giờ làm bài" : "-"
             };

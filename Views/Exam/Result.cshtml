@@ -2,6 +2,7 @@
 @using itexam_v2.Common.Enums
 @using itexam_v2.Helpers
 @using itexam_v2.Helpers.Session
+@using itexam_v2.Models.Entities
 @using itexam_v2.Models.Exams
 @{
     ViewBag.Title = "Kết quả kiểm tra: " + Model.ExamTitle;
@@ -147,6 +148,54 @@
                 </div>
             </div>
         </div>
+        if (Model.FocusMonitoringEnabled)
+        {
+            var tabSwitchCount = Model.FocusEvents.Count(e => e.EventType == ExamFocusEvent.TabHidden);
+            var devToolsCount = Model.FocusEvents.Count(e => e.EventType == ExamFocusEvent.DevToolsDetected);
+            var totalAwaySeconds = Model.FocusEvents.Where(e => e.EventType == ExamFocusEvent.TabHidden)
+                .Sum(e => (long)(e.DurationSeconds ?? 0));
+            <section class="card border-0 shadow-sm mb-4" aria-labelledby="exam-focus-heading">
+                <div class="card-body p-4">
+                    <h4 class="h5 fw-bold" id="exam-focus-heading">Nhật ký giám sát làm bài</h4>
+                    <p class="small text-muted">Đây là tín hiệu do trình duyệt báo, không phải kết luận vi phạm.</p>
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                        <span class="badge bg-light text-dark border">Rời trang thi: @tabSwitchCount</span>
+                        <span class="badge bg-light text-dark border">Tín hiệu DevTools: @devToolsCount</span>
+                        <span class="badge bg-light text-dark border">Thời lượng rời trang đã ghi: @totalAwaySeconds giây</span>
+                    </div>
+                    @if (Model.FocusEvents.Count == 0)
+                    {
+                        <p class="text-muted mb-0">Chưa ghi nhận sự kiện giám sát.</p>
+                    }
+                    else
+                    {
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle mb-0">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Thời điểm (UTC)</th>
+                                        <th scope="col">Loại sự kiện</th>
+                                        <th scope="col">Thời lượng</th>
+                                        <th scope="col">Ghi chú</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var entry in Model.FocusEvents)
+                                    {
+                                        <tr>
+                                            <td class="text-nowrap">@entry.OccurredAtUtc.ToString("dd/MM/yyyy HH:mm:ss")</td>
+                                            <td>@(entry.EventType == ExamFocusEvent.TabHidden ? "Rời trang thi" : "Tín hiệu DevTools")</td>
+                                            <td class="text-nowrap">@(entry.DurationSeconds.HasValue ? entry.DurationSeconds.Value + " giây" : "—")</td>
+                                            <td class="text-break">@(string.IsNullOrWhiteSpace(entry.Note) ? "—" : entry.Note)</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </div>
+            </section>
+        }
         if (practiceNav != null && practiceNav.TotalPracticeAttempts > 0)
         {
             <div id="result-practice-nav-bar" class="card border-0 shadow-sm mb-4">

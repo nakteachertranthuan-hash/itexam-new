@@ -1330,6 +1330,7 @@
                 '<th class="text-center" style="cursor:pointer; user-select:none;" id="th-sort-exam-score" title="Bấm để sắp xếp theo điểm số" aria-sort="' + sortDirection + '">' +
                 'Điểm số <span class="iconify small ms-1 ' + sortBadgeClass + '" data-icon="' + sortIcon + '" aria-hidden="true"></span>' +
                 '</th>' +
+                '<th class="text-center">Giám sát</th>' +
                 '<th class="text-end">Xem bài</th>' +
                 '</tr>' +
                 '</thead>'
@@ -1380,6 +1381,21 @@
                     $tdScore.append('<span class="text-muted">--</span>');
                 }
                 $tr.append($tdScore);
+
+                const $tdMonitoring = $('<td class="text-center"></td>');
+                if (!item.FocusMonitoringEnabled) {
+                    $tdMonitoring.append('<span class="text-muted">—</span>');
+                } else if (item.TabSwitchCount > 0 || item.DevToolsCount > 0) {
+                    $tdMonitoring.append($('<span class="badge bg-warning text-dark"></span>')
+                        .text(item.TabSwitchCount + ' rời đề · ' + item.DevToolsCount + ' tín hiệu DevTools'));
+                    if (item.TotalAwaySeconds > 0) {
+                        $tdMonitoring.append($('<div class="small text-muted"></div>')
+                            .text(item.TotalAwaySeconds + ' giây ngoài trang thi'));
+                    }
+                } else {
+                    $tdMonitoring.append('<span class="badge bg-light text-muted border">Không ghi nhận</span>');
+                }
+                $tr.append($tdMonitoring);
 
                 const $tdAction = $('<td class="text-end"></td>');
                 if (item.StatusCode === 'Completed' && item.AttemptId !== null && item.AttemptId !== undefined) {

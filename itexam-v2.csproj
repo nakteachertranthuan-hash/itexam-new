@@ -423,6 +423,10 @@
     <Compile Include="Migrations\202612140500420_AddVideoLessons.Designer.cs">
       <DependentUpon>202612140500420_AddVideoLessons.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202612240243030_AddExamFocusMonitoring.cs" />
+    <Compile Include="Migrations\202612240243030_AddExamFocusMonitoring.Designer.cs">
+      <DependentUpon>202612240243030_AddExamFocusMonitoring.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\202612140456100_AddStudentLessonCheckpoints.Designer.cs">
       <DependentUpon>202612140456100_AddStudentLessonCheckpoints.cs</DependentUpon>
     </Compile>
@@ -936,6 +940,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612140500420_AddVideoLessons.resx">
       <DependentUpon>202612140500420_AddVideoLessons.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612240243030_AddExamFocusMonitoring.resx">
+      <DependentUpon>202612240243030_AddExamFocusMonitoring.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

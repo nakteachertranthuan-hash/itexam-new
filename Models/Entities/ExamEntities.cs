@@ -85,6 +85,7 @@ namespace itexam_v2.Models.Entities
 
         public bool ShuffleQuestions { get; set; } = true;
         public bool ShuffleOptions { get; set; } = true;
+        public bool EnableFocusMonitoring { get; set; }
         public bool IsPublished { get; set; } = false;
 
         public int CreatedByUserId { get; set; }
@@ -142,6 +143,7 @@ namespace itexam_v2.Models.Entities
         public DateTime StartTime { get; set; } = DateTime.Now;
         public DateTime ExpiresAt { get; set; }
         public DateTime? SubmitTime { get; set; }
+        public bool FocusMonitoringEnabled { get; set; }
 
         public decimal TotalScore { get; set; }
         public DateTime? TeacherGradedAt { get; set; }
@@ -157,6 +159,23 @@ namespace itexam_v2.Models.Entities
         public virtual AppUser Student { get; set; }
         public virtual SchoolClass SchoolClass { get; set; }
         public virtual ICollection<ExamAttemptAnswer> Answers { get; set; } = new HashSet<ExamAttemptAnswer>();
+        public virtual ICollection<ExamFocusEvent> FocusEvents { get; set; } = new HashSet<ExamFocusEvent>();
+    }
+
+    public class ExamFocusEvent
+    {
+        public const string TabHidden = "TabHidden";
+        public const string DevToolsDetected = "DevToolsDetected";
+
+        public int Id { get; set; }
+        public int ExamAttemptId { get; set; }
+        public string ClientEventId { get; set; }
+        public string EventType { get; set; }
+        public DateTime OccurredAtUtc { get; set; }
+        public int? DurationSeconds { get; set; }
+        public string Note { get; set; }
+
+        public virtual ExamAttempt ExamAttempt { get; set; }
     }
 
     /// <summary>

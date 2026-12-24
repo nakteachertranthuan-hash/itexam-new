@@ -267,6 +267,10 @@
                                     <input class="form-check-input" type="checkbox" id="exam-shuffle-opt" checked />
                                     <label class="form-check-label small" for="exam-shuffle-opt">Tự động trộn thứ tự đáp án trong từng câu</label>
                                 </div>
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" id="exam-focus-monitoring" />
+                                    <label class="form-check-label small" for="exam-focus-monitoring">Kiểm soát chuyển tab &amp; ngăn debug</label>
+                                </div>
                                 <div class="form-check mb-3">
                                     <input class="form-check-input" type="checkbox" id="exam-published" checked />
                                     <label class="form-check-label small fw-bold text-success" for="exam-published">Xuất bản ngay cho Học sinh vào làm bài</label>
@@ -2202,6 +2206,7 @@
                     MaxAttempts: $('#exam-max-attempts').val(),
                     ShuffleQuestions: $('#exam-shuffle-q').is(':checked'),
                     ShuffleOptions: $('#exam-shuffle-opt').is(':checked'),
+                    EnableFocusMonitoring: $('#exam-focus-monitoring').is(':checked'),
                     IsPublished: $('#exam-published').is(':checked'),
                     SelectedQuestions: selectedList
                 },
@@ -2470,6 +2475,7 @@
                 $('#exam-description').val(d.Description || '');
                 $('#exam-shuffle-q').prop('checked', d.ShuffleQuestions);
                 $('#exam-shuffle-opt').prop('checked', d.ShuffleOptions);
+                $('#exam-focus-monitoring').prop('checked', d.EnableFocusMonitoring);
                 $('#exam-published').prop('checked', d.IsPublished);
 
                 // Nạp lại danh sách câu hỏi đã chọn vào pickedExamQuestions
@@ -2532,7 +2538,7 @@
             $('#exam-access-code').val('');
             $('#exam-description').val('');
             $('#exam-duration, #exam-max-attempts').val(function () { return this.defaultValue; });
-            $('#exam-shuffle-q, #exam-shuffle-opt, #exam-published, #exam-use-matrix').prop('checked', function () { return this.defaultChecked; });
+            $('#exam-shuffle-q, #exam-shuffle-opt, #exam-focus-monitoring, #exam-published, #exam-use-matrix').prop('checked', function () { return this.defaultChecked; });
             Object.keys(pickedExamQuestions).forEach(function (k) { delete pickedExamQuestions[k]; });
             $('#selected-question-type-filter, #selected-question-content-filter').val('');
             renderSelectedExamQuestions();
