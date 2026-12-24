@@ -9,6 +9,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Hosting;
@@ -20,6 +21,7 @@ using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Questions;
+using Newtonsoft.Json;
 
 namespace itexam_v2.Services.Exams
 {
@@ -33,7 +35,8 @@ namespace itexam_v2.Services.Exams
         Task<model_Result<ExamPaperViewModel>> BuildExamPreviewForTeacherAsync(int examId, UserSessionModel currentUser);
         Task<model_Result<TeacherPreviewGradeResultViewModel>> GradeExamPreviewAsync(TeacherPreviewGradeInputModel input, UserSessionModel currentUser);
         Task<model_Result<ExamSubmissionReceipt>> SubmitAndGradeExamAsync(SubmitExamInputModel input);
-        Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser);
+        Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser,
+            bool includeFocusEvents = true);
         Task<model_Result<PracticalGradingQueueViewModel>> GetPracticalGradingQueueAsync(UserSessionModel currentUser,
             int? gradeLevel, int? examId, int? classId);
         Task<model_Result<ExamPracticeArtifactFile>> GetPracticeArtifactAsync(int attemptId, int questionId, UserSessionModel currentUser);
@@ -262,6 +265,7 @@ namespace itexam_v2.Services.Exams
                             AttemptNumber = lastAttemptNumber + 1,
                             StartTime = now,
                             ExpiresAt = now.AddMinutes(exam.DurationMinutes > 0 ? exam.DurationMinutes : 45),
+                            FocusMonitoringEnabled = exam.EnableFocusMonitoring,
                             TotalScore = 0m,
                             Status = ExamAttemptStatus.Doing
                         };
@@ -355,6 +359,117 @@ SELECT @result;", resource).SingleAsync();
                     ? model_Result<int>.Fail("Không tìm thấy lượt làm bài của bạn.")
                 : model_Result<int>.Success(attempt.Status == ExamAttemptStatus.Doing
                     ? RemainingSeconds(attempt.ExpiresAt, DateTime.Now) : 0);
+        }
+
+        internal async Task<model_Result<int>> LogFocusEventsAsync(LogFocusEventsInputModel input, UserSessionModel student)
+        {
+            if (student?.IsStudent != true)
+                return model_Result<int>.Fail("Chỉ học sinh mới có thể gửi dữ liệu giám sát.");
+
+            if (input == null || input.AttemptId <= 0)
+                return model_Result<int>.Fail("Dữ liệu giám sát không hợp lệ (tối đa 50 sự kiện mỗi lần).");
+
+            using (var transaction = _db.Database.BeginTransaction())
+            {
+                var attempt = await LockStudentAttemptAsync(input.AttemptId, student);
+                var now = DateTime.Now;
+                if (attempt == null || !attempt.FocusMonitoringEnabled || !AcceptsAnswers(attempt, now))
+                    return model_Result<int>.Fail("Lượt thi không còn hoạt động hoặc không bật giám sát.");
+
+                // Attempt times are stored in the server's local time.
+                var events = NormalizeFocusEvents(input, attempt.StartTime.ToUniversalTime(), now.ToUniversalTime());
+                if (events == null)
+                    return model_Result<int>.Fail("Dữ liệu giám sát không hợp lệ (tối đa 50 sự kiện mỗi lần).");
+
+                var inserted = events.Count == 0 ? 0 : await InsertFocusEventsAsync(attempt.Id, events);
+                transaction.Commit();
+                return model_Result<int>.Success(inserted);
+            }
+        }
+
+        internal static List<ExamFocusEvent> NormalizeFocusEvents(LogFocusEventsInputModel input, DateTime attemptStartUtc, DateTime nowUtc)
+        {
+            if (input == null || input.AttemptId <= 0)
+                return null;
+
+            var events = input.Events;
+            if (input.EventsJson != null)
+            {
+                if (input.EventsJson.Length > 65536)
+                    return null;
+                try
+                {
+                    events = JsonConvert.DeserializeObject<List<ExamFocusEventInputModel>>(input.EventsJson,
+                        new JsonSerializerSettings { MaxDepth = 8, TypeNameHandling = TypeNameHandling.None });
+                }
+                catch (JsonException)
+                {
+                    return null;
+                }
+
+                if (events == null)
+                    return null;
+            }
+
+            if (events?.Count > 50)
+                return null;
+
+            var normalized = new List<ExamFocusEvent>();
+            if (events == null)
+                return normalized;
+
+            var maxElapsedSeconds = (int)Math.Max(0, Math.Min(86400, Math.Ceiling((nowUtc - attemptStartUtc).TotalSeconds)));
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var entry in events)
+            {
+                var key = entry?.ClientEventId?.Trim();
+                if (string.IsNullOrEmpty(key) || key.Length > 64 ||
+                    (entry.EventType != ExamFocusEvent.TabHidden && entry.EventType != ExamFocusEvent.DevToolsDetected))
+                    return null;
+
+                if (!keys.Add(key))
+                    continue;
+
+                var occurredAtUtc = entry.OccurredAtUtc?.UtcDateTime ?? nowUtc;
+                normalized.Add(new ExamFocusEvent
+                {
+                    ClientEventId = key,
+                    EventType = entry.EventType,
+                    OccurredAtUtc = occurredAtUtc > nowUtc || attemptStartUtc > nowUtc ? nowUtc
+                        : occurredAtUtc < attemptStartUtc ? attemptStartUtc : occurredAtUtc,
+                    DurationSeconds = entry.DurationSeconds.HasValue
+                        ? (int?)Math.Max(0, Math.Min(maxElapsedSeconds, entry.DurationSeconds.Value)) : null,
+                    Note = ExamPracticeRules.Truncate(entry.Note, 250)
+                });
+            }
+            return normalized;
+        }
+
+        private Task<int> InsertFocusEventsAsync(int attemptId, List<ExamFocusEvent> events)
+        {
+            var sql = new StringBuilder("DECLARE @inserted int = 0;\n");
+            var parameters = new List<object> { new SqlParameter("@attemptId", attemptId) };
+            for (var i = 0; i < events.Count; i++)
+            {
+                var entry = events[i];
+                var suffix = i.ToString(CultureInfo.InvariantCulture);
+                sql.AppendFormat(CultureInfo.InvariantCulture, @"
+INSERT INTO dbo.ExamFocusEvents (ExamAttemptId, ClientEventId, EventType, OccurredAtUtc, DurationSeconds, Note)
+SELECT @attemptId, @eventId{0}, @type{0}, @time{0}, @duration{0}, @note{0}
+WHERE NOT EXISTS (
+    SELECT 1 FROM dbo.ExamFocusEvents WHERE ExamAttemptId = @attemptId AND ClientEventId = @eventId{0}
+);
+SET @inserted += @@ROWCOUNT;
+", suffix);
+                parameters.Add(new SqlParameter("@eventId" + suffix, SqlDbType.NVarChar, 64) { Value = entry.ClientEventId });
+                parameters.Add(new SqlParameter("@type" + suffix, SqlDbType.NVarChar, 32) { Value = entry.EventType });
+                parameters.Add(new SqlParameter("@time" + suffix, SqlDbType.DateTime2) { Value = entry.OccurredAtUtc });
+                parameters.Add(new SqlParameter("@duration" + suffix, SqlDbType.Int) { Value = (object)entry.DurationSeconds ?? DBNull.Value });
+                parameters.Add(new SqlParameter("@note" + suffix, SqlDbType.NVarChar, 250) { Value = (object)entry.Note ?? DBNull.Value });
+            }
+
+            sql.Append("SELECT @inserted;");
+            return _db.Database.SqlQuery<int>(sql.ToString(), parameters.ToArray()).SingleAsync();
         }
 
         public Task<model_Result<string>> SaveSingleAnswerAsync(SaveAnswerInputModel input) =>
@@ -636,6 +751,21 @@ ELSE
                             }
                         }
 
+                        if (attempt.FocusMonitoringEnabled && input.FocusEventsJson != null && AcceptsAnswers(attempt, now))
+                        {
+                            var departures = NormalizeFocusEvents(new LogFocusEventsInputModel
+                            {
+                                AttemptId = attempt.Id,
+                                EventsJson = input.FocusEventsJson
+                            }, attempt.StartTime.ToUniversalTime(), now.ToUniversalTime());
+                            if (departures != null)
+                            {
+                                departures.RemoveAll(entry => entry.EventType != ExamFocusEvent.TabHidden);
+                                if (departures.Count > 0)
+                                    await InsertFocusEventsAsync(attempt.Id, departures);
+                            }
+                        }
+
                         queuedCapture = await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, hasExpired, now);
                         finalizedNow = true;
                     }
@@ -670,7 +800,8 @@ ELSE
                 MaxPossibleScore = SumMaxScores(maxScores)
             };
 
-        public async Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser)
+        public async Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser,
+            bool includeFocusEvents = true)
         {
             if (currentUser == null)
             {
@@ -710,6 +841,19 @@ ELSE
                 return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy kết quả đã nộp hoặc bạn không có quyền xem.");
             var artifacts = await ArtifactSummaries(attempt.Result.AttemptId).ToListAsync();
             var result = BuildAttemptResult(attempt, currentUser, artifacts);
+            if (includeFocusEvents && result.FocusMonitoringEnabled)
+            {
+                result.FocusEvents = await _db.ExamFocusEvents.AsNoTracking()
+                    .Where(e => e.ExamAttemptId == result.AttemptId)
+                    .OrderBy(e => e.OccurredAtUtc).ThenBy(e => e.Id)
+                    .Select(e => new ExamFocusEventViewModel
+                    {
+                        EventType = e.EventType,
+                        OccurredAtUtc = e.OccurredAtUtc,
+                        DurationSeconds = e.DurationSeconds,
+                        Note = e.Note
+                    }).ToListAsync();
+            }
             if (currentUser.IsTeacher)
             {
                 var manageable = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking()
@@ -1138,7 +1282,7 @@ ELSE
             if (!attemptId.HasValue)
                 return model_Result<List<ExamPracticeGradeQuestionViewModel>>.Fail("Dữ liệu chấm điểm không hợp lệ.");
 
-            var result = await GetAttemptResultAsync(attemptId.Value, currentUser);
+            var result = await GetAttemptResultAsync(attemptId.Value, currentUser, includeFocusEvents: false);
             if (!result.IsSuccess)
                 return model_Result<List<ExamPracticeGradeQuestionViewModel>>.Fail(result.Message);
             if (result.Data.VoidedAtUtc.HasValue)
@@ -1576,6 +1720,7 @@ ELSE
                     SubmittedAt = attempt.SubmitTime,
                     TotalScore = attempt.TotalScore,
                     Status = attempt.Status,
+                    FocusMonitoringEnabled = attempt.FocusMonitoringEnabled,
                     TeacherFeedback = attempt.TeacherFeedback,
                     TeacherGradedAt = attempt.TeacherGradedAt,
                     VoidedAtUtc = attempt.VoidedAtUtc,
@@ -1847,7 +1992,8 @@ ELSE
                 DurationMinutes = exam.DurationMinutes,
                 StartTime = attempt.StartTime,
                 ExpiresAt = attempt.ExpiresAt,
-                RemainingSeconds = RemainingSeconds(attempt.ExpiresAt, DateTime.Now)
+                RemainingSeconds = RemainingSeconds(attempt.ExpiresAt, DateTime.Now),
+                FocusMonitoringEnabled = attempt.FocusMonitoringEnabled
             };
 
             int displayIndex = 1;

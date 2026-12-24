@@ -132,6 +132,27 @@ namespace itexam_v2.Data.Configurations
         }
     }
 
+    public class ExamFocusEventConfiguration : EntityTypeConfiguration<ExamFocusEvent>
+    {
+        public ExamFocusEventConfiguration()
+        {
+            ToTable("ExamFocusEvents");
+            HasKey(x => x.Id);
+
+            Property(x => x.ClientEventId).IsRequired().HasMaxLength(64);
+            Property(x => x.EventType).IsRequired().HasMaxLength(32);
+            Property(x => x.OccurredAtUtc).HasColumnType("datetime2");
+            Property(x => x.Note).HasMaxLength(250);
+
+            HasIndex(x => new { x.ExamAttemptId, x.ClientEventId }).IsUnique();
+
+            HasRequired(x => x.ExamAttempt)
+                .WithMany(a => a.FocusEvents)
+                .HasForeignKey(x => x.ExamAttemptId)
+                .WillCascadeOnDelete(true);
+        }
+    }
+
     public class ExamAttemptAnswerConfiguration : EntityTypeConfiguration<ExamAttemptAnswer>
     {
         public ExamAttemptAnswerConfiguration()

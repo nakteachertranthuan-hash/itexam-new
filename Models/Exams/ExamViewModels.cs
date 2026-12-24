@@ -76,6 +76,7 @@ namespace itexam_v2.Models.Exams
         public int StudentId { get; set; }
         public bool IsFinalized { get; set; }
         public bool IsPreviewMode { get; set; }
+        public bool FocusMonitoringEnabled { get; set; }
         public bool PreviewIsPublished { get; set; }
         public int ExamId { get; set; }
         public string ExamTitle { get; set; }
@@ -107,6 +108,26 @@ namespace itexam_v2.Models.Exams
         /// Chuỗi JSON biểu diễn câu trả lời của học sinh theo đúng định dạng từng loại câu hỏi.
         /// </summary>
         public string StudentAnswerJson { get; set; }
+    }
+
+    public class LogFocusEventsInputModel
+    {
+        public int AttemptId { get; set; }
+        public List<ExamFocusEventInputModel> Events { get; set; }
+
+        [AllowHtml]
+        public string EventsJson { get; set; }
+    }
+
+    public class ExamFocusEventInputModel
+    {
+        public string ClientEventId { get; set; }
+        public string EventType { get; set; }
+        public DateTimeOffset? OccurredAtUtc { get; set; }
+        public int? DurationSeconds { get; set; }
+
+        [AllowHtml]
+        public string Note { get; set; }
     }
 
     /// <summary>
@@ -177,6 +198,9 @@ namespace itexam_v2.Models.Exams
         public int? AttemptId { get; set; }
 
         public bool IsTimeoutAutoSubmit { get; set; }
+
+        [AllowHtml]
+        public string FocusEventsJson { get; set; }
 
         /// <summary>
         /// Danh sách toàn bộ câu trả lời trên màn hình gửi kèm lúc nộp bài để đảm bảo không sót câu nào.
@@ -341,6 +365,14 @@ namespace itexam_v2.Models.Exams
     /// <summary>
     /// Kết quả tổng hợp của một lượt thi sau khi hệ thống chấm điểm hoàn tất.
     /// </summary>
+    public class ExamFocusEventViewModel
+    {
+        public string EventType { get; set; }
+        public DateTime OccurredAtUtc { get; set; }
+        public int? DurationSeconds { get; set; }
+        public string Note { get; set; }
+    }
+
     public class ExamAttemptResultViewModel
     {
         public bool ReceiptOnly { get; set; }
@@ -363,6 +395,8 @@ namespace itexam_v2.Models.Exams
         public int FullyCorrectCount { get; set; }
         public int TotalQuestions { get; set; }
         public ExamAttemptStatus Status { get; set; }
+        public bool FocusMonitoringEnabled { get; set; }
+        public List<ExamFocusEventViewModel> FocusEvents { get; set; } = new List<ExamFocusEventViewModel>();
 
         /// <summary>
         /// Số câu thực hành chưa được giáo viên chấm; khi lớn hơn 0 thì TotalScore là điểm tạm tính.

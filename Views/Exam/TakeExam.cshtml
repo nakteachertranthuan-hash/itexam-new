@@ -5,6 +5,7 @@
     ViewBag.Title = (Model.IsPreviewMode ? "[Xem thử] " : "Làm bài: ") + Model.ExamTitle;
     var expiryJitterMs = Model.Questions.Any(q => q.QuestionType == itexam_v2.Common.Enums.QuestionType.CloudPractice) ? 0 : 5000;
     var resumeUrl = Model.IsPreviewMode ? null : Url.Action("TakeExam", "Exam", new { id = Model.ExamId, resumeOnly = true });
+    bool focusMonitoringEnabled = Model.FocusMonitoringEnabled && !Model.IsPreviewMode;
 }
 
 <link rel="stylesheet" href="@Url.Content("~/Content/matching-question.css")" />
@@ -126,6 +127,60 @@
             background-color: #e7f1ff;
             color: #0d6efd;
         }
+
+    .practice-frame-shell .practice-frame {
+        height: 600px;
+    }
+
+    .practice-frame-shell.practice-frame-expanded {
+        display: flex;
+        flex-direction: column;
+        background: var(--bs-body-bg, #fff);
+        padding: .5rem;
+    }
+
+    .practice-frame-shell.practice-frame-expanded .practice-frame {
+        flex: 1;
+        min-height: 0;
+        height: auto;
+    }
+
+    .practice-frame-fallback {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        background: var(--bs-body-bg, #fff);
+    }
+
+    #questions-container[data-focus-monitoring-enabled="true"] .question-card {
+        -webkit-user-select: none;
+        user-select: none;
+    }
+
+    #questions-container[data-focus-monitoring-enabled="true"] .question-card :is(input, textarea, iframe) {
+        -webkit-user-select: text;
+        user-select: text;
+    }
+
+    .exam-focus-cover {
+        max-width: min(32rem, calc(100% - 2rem));
+    }
+
+    .exam-focus-cover::backdrop {
+        background: var(--bs-body-bg, #fff);
+    }
+
+    .exam-focus-cover.exam-focus-cover-fallback[open] {
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+        width: 100%;
+        height: 100%;
+        max-width: none;
+        max-height: none;
+        display: grid;
+        place-items: center;
+    }
 </style>
 
 <main>
@@ -192,6 +247,7 @@
                 </div>
 
                 <fieldset id="questions-container" data-expiry-jitter-ms="@expiryJitterMs"
+                          data-focus-monitoring-enabled="@(focusMonitoringEnabled ? "true" : "false")"
                           data-session-exam-attempt="@(Model.IsPreviewMode ? null : (int?)Model.AttemptId)"
                           data-session-resume="@resumeUrl">
                     @foreach (var q in Model.Questions)
@@ -333,6 +389,19 @@
     </div>
 </main>
 
+@if (focusMonitoringEnabled)
+{
+    <dialog id="exam-focus-cover" class="exam-focus-cover border-0 rounded p-4 shadow bg-body text-body"
+            aria-modal="true" aria-labelledby="exam-focus-title" aria-describedby="exam-tab-warning exam-devtools-warning">
+        <div>
+            <h2 id="exam-focus-title" class="h5 fw-bold" tabindex="-1">Cảnh báo giám sát</h2>
+            <p id="exam-tab-warning" role="alert" hidden></p>
+            <p id="exam-devtools-warning" role="alert" hidden>Cảnh báo: Phát hiện công cụ kiểm tra trình duyệt (DevTools). Vui lòng đóng DevTools để tiếp tục làm bài.</p>
+            <button type="button" id="exam-focus-continue" class="btn btn-primary">Tiếp tục làm bài</button>
+        </div>
+    </dialog>
+}
+
 @section scripts {
     <script src="@Url.Content("~/Scripts/matching-question.js")"></script>
     <script>
@@ -340,10 +409,14 @@
         const attemptId = @Model.AttemptId;
         const examId = @Model.ExamId;
         const isPreviewMode = @(Model.IsPreviewMode ? "true" : "false");
+        const focusMonitoringEnabled = @(focusMonitoringEnabled ? "true" : "false");
         const draftKey = 'itexam:exam-draft:@Model.StudentId:@Model.AttemptId';
         const flagStorageKey = 'itexam:exam-flags:@Model.StudentId:@Model.AttemptId';
         let isSubmitting = false;
         let expirySubmission = null;
+        let closeExamFocusCover = null;
+        let takeHiddenInterval = null;
+        const submissionDepartures = [];
         let lastSavedAt = null;
         let storageAvailable = true;
         let selectedWordForClickFill = null;
@@ -360,7 +433,17 @@
             CloudPractice: 7,
             Ordering: 8
         };
-        const PracticeAppLabels = { 1: 'Google Docs', 2: 'Google Sheets', 3: 'Google Slides', 4: 'draw.io' };
+        const practiceProviders = {
+            1: { label: 'Google Docs' },
+            2: { label: 'Google Sheets' },
+            3: { label: 'Google Slides' },
+            4: {
+                label: 'draw.io',
+                pngExportOrigin: 'https://embed.diagrams.net',
+                standaloneUrl: 'https://app.diagrams.net/?splash=0&lang=vi'
+            }
+        };
+        let practiceCountdownText = '00:00';
 
         // Lưu trữ chuỗi JSON câu trả lời hiện tại của từng câu hỏi
         const studentAnswersMap = {};
@@ -740,19 +823,58 @@
         // 2. LƯU NHÁP TỰ ĐỘNG (AUTO-SAVE) & CẬP NHẬT BẢNG ĐIỀU HƯỚNG
         // =====================================================================
         // Loại 7: Thực hành (Google Docs/Sheets/Slides trong tệp riêng, draw.io nộp ảnh PNG)
+        function syncPracticeFullscreen() {
+            $('.practice-frame-shell').each(function () {
+                const expanded = document.fullscreenElement === this || this.classList.contains('practice-frame-fallback');
+                const $shell = $(this);
+                $shell.toggleClass('practice-frame-expanded', expanded);
+                $shell.find('.practice-frame-toggle').text(expanded ? 'Thu nhỏ' : 'Xem toàn màn hình')
+                    .attr('aria-pressed', String(expanded));
+                $shell.find('.practice-frame-countdown').prop('hidden', !expanded);
+            });
+        }
+
+        async function togglePracticeFullscreen(shell) {
+            if (document.fullscreenElement === shell) {
+                await document.exitFullscreen().catch(() => {});
+            } else if (shell.classList.contains('practice-frame-fallback')) {
+                shell.classList.remove('practice-frame-fallback');
+            } else {
+                try {
+                    await shell.requestFullscreen();
+                } catch (e) {
+                    shell.classList.add('practice-frame-fallback');
+                }
+            }
+            syncPracticeFullscreen();
+        }
+
+        function collapsePracticeFallback() {
+            $('.practice-frame-fallback').removeClass('practice-frame-fallback');
+            syncPracticeFullscreen();
+        }
+
+        function closePracticeFullscreen() {
+            collapsePracticeFallback();
+            if (document.fullscreenElement?.classList.contains('practice-frame-shell')) {
+                document.exitFullscreen().catch(() => {});
+            }
+        }
+
         function renderCloudPractice(qId, optionsData, savedAns, $container) {
-            const appType = parseInt(optionsData.appType, 10);
-            const isDrawIo = appType === 4;
+            const provider = practiceProviders[optionsData.appType] || {};
+            const providerLabel = provider.label || 'Thực hành';
+            const isDrawIo = !!provider.pngExportOrigin;
             if (isPreviewMode) {
                 $container.append($('<div class="alert alert-warning small mb-0"></div>').text(
-                    'Câu thực hành (' + (PracticeAppLabels[appType] || 'Cloud') +
+                    'Câu thực hành (' + providerLabel +
                     '): ở chế độ xem thử giáo viên, hệ thống không tạo tệp Google Drive / bản chụp thật. Học sinh sẽ mở vùng làm bài và nộp sản phẩm trực tiếp tại đây.'));
                 return;
             }
             const $status = $('<div class="small mt-2" role="status"></div>');
             const $frameBox = $('<div class="mt-3"></div>');
             const $open = $('<button type="button" class="btn btn-outline-primary btn-sm"></button>')
-                .text(isDrawIo ? 'Mở draw.io để vẽ' : 'Mở bài làm ' + (PracticeAppLabels[appType] || ''));
+                .text(isDrawIo ? 'Mở draw.io để vẽ' : 'Mở bài làm ' + providerLabel);
             $container.append($('<div class="alert alert-info small mb-2"></div>').text(isDrawIo
                 ? 'Vẽ sơ đồ trong draw.io, bấm "Tải ảnh PNG về máy", rồi chọn ảnh đó và bấm "Nộp ảnh PNG". Chỉ ảnh đã nộp mới được chấm.'
                 : 'Bài làm được lưu tự động trên tệp Google riêng của em. Khi nộp bài hoặc hết giờ, hệ thống khóa và thu bài để giáo viên chấm.'));
@@ -776,31 +898,46 @@
                 markState('opened', 'Đã mở tệp bài làm.');
             }
 
-            const drawIoOrigin = 'https://embed.diagrams.net';
             let $drawFrame = null;
             function showFrame(url) {
-                const $frame = $('<iframe class="w-100 border rounded" style="height:600px" allow="clipboard-read; clipboard-write"></iframe>')
+                const $frame = $('<iframe class="practice-frame w-100 border rounded" allow="clipboard-read; clipboard-write"></iframe>')
                     .attr({ src: url, title: 'Vùng làm bài thực hành câu ' + qId });
-                // Tab mới dùng bản draw.io đầy đủ (File > Export as > PNG), vì bản nhúng cần trang thi điều khiển.
-                const newTabUrl = isDrawIo ? 'https://app.diagrams.net/?splash=0&lang=vi' : url;
-                $frameBox.empty().append($frame,
-                    $('<a target="_blank" rel="noopener" class="small d-inline-block mt-1">Mở trong tab mới</a>').attr('href', newTabUrl));
+                const $shell = $('<div class="practice-frame-shell"></div>');
+                const $toolbar = $('<div class="d-flex flex-wrap align-items-center gap-2 mb-2"></div>');
+                const $toggle = $('<button type="button" class="practice-frame-toggle btn btn-outline-secondary btn-sm" aria-pressed="false">Xem toàn màn hình</button>');
+                $toolbar.append(
+                    $('<strong class="small me-auto"></strong>').text(providerLabel),
+                    $('<span class="practice-frame-countdown badge bg-danger" hidden></span>').text(practiceCountdownText)
+                );
                 if (isDrawIo) {
                     $drawFrame = $frame.addClass('drawio-frame');
-                    $exportPng.removeClass('d-none');
+                    $toolbar.append($exportPng.detach());
+                }
+                $toolbar.append($toggle);
+                $toggle.on('click', async function () {
+                    this.disabled = true;
+                    try {
+                        await togglePracticeFullscreen($shell[0]);
+                    } finally {
+                        this.disabled = false;
+                    }
+                });
+                $frameBox.empty().append($shell.append($toolbar, $frame));
+                if (!focusMonitoringEnabled) {
+                    $frameBox.append($('<a target="_blank" rel="noopener" class="small d-inline-block mt-1">Mở trong tab mới</a>')
+                        .attr('href', provider.standaloneUrl || url));
                 }
             }
 
             function postToDrawIo(message) {
                 if ($drawFrame && $drawFrame[0].contentWindow)
-                    $drawFrame[0].contentWindow.postMessage(JSON.stringify(message), drawIoOrigin);
+                    $drawFrame[0].contentWindow.postMessage(JSON.stringify(message), provider.pngExportOrigin);
             }
-            const $exportPng = $('<button type="button" class="btn btn-outline-success btn-sm ms-2 d-none">Tải ảnh PNG về máy</button>')
+            const $exportPng = $('<button type="button" class="btn btn-outline-success btn-sm">Tải ảnh PNG về máy</button>')
                 .on('click', function () { postToDrawIo({ action: 'export', format: 'png', currentPage: true, spinKey: 'export' }); });
             if (isDrawIo) {
-                $open.after($exportPng);
                 window.addEventListener('message', function (evt) {
-                    if (evt.origin !== drawIoOrigin || !$drawFrame || evt.source !== $drawFrame[0].contentWindow) return;
+                    if (evt.origin !== provider.pngExportOrigin || !$drawFrame || evt.source !== $drawFrame[0].contentWindow) return;
                     let msg;
                     try { msg = JSON.parse(evt.data); } catch (e) { return; }
                     if (msg.event === 'init') {
@@ -845,7 +982,7 @@
             $open.on('click', function () { openPractice(0); });
 
             if (isDrawIo) {
-                const $file = $('<input type="file" accept=".png,image/png" class="form-control form-control-sm" />')
+                const $file = $('<input type="file" accept=".png,image/png" class="form-control form-control-sm" data-practice-png-picker />')
                     .attr('aria-label', 'Chọn ảnh PNG câu ' + qId);
                 const $upload = $('<button type="button" class="btn btn-success btn-sm">Nộp ảnh PNG</button>');
                 $container.append($('<div class="d-flex gap-2 mt-3 align-items-center"></div>').append($file, $upload));
@@ -1153,6 +1290,187 @@
         // =====================================================================
         // 3. ĐỒNG HỒ ĐẾM NGƯỢC & NỘP BÀI CHẤM ĐIỂM TỰ ĐỘNG
         // =====================================================================
+        function startExamFocusMonitoring() {
+            const cover = document.getElementById('exam-focus-cover');
+            const tabWarning = document.getElementById('exam-tab-warning');
+            const devToolsWarning = document.getElementById('exam-devtools-warning');
+            const resume = document.getElementById('exam-focus-continue');
+            const examMain = cover.previousElementSibling;
+            const nativeDialog = typeof cover.showModal === 'function';
+            let hiddenInterval = null;
+            let departures = 0;
+            let isFilePickerOpen = false;
+            let filePickerFocusTimer;
+            let tabWarningPending = false;
+            let devToolsWarningPending = false;
+            let devToolsDetected = false;
+            let lastDevToolsReportAt = -Infinity;
+
+            function isActive() {
+                return !isSubmitting && !expirySubmission;
+            }
+
+            function newFocusEventId() {
+                const random = window.crypto.getRandomValues(new Uint32Array(4));
+                return Array.from(random, value => value.toString(16).padStart(8, '0')).join('');
+            }
+
+            function sendFocusEvent(entry) {
+                const url = '@Url.Action("LogFocusEvents", "Exam")';
+                const data = new FormData();
+                data.append('__RequestVerificationToken', getAntiForgeryToken());
+                data.append('attemptId', attemptId);
+                data.append('eventsJson', JSON.stringify([entry]));
+                if (typeof navigator.sendBeacon === 'function') {
+                    try {
+                        if (navigator.sendBeacon(url, data)) return;
+                    } catch (e) {
+                        // Fall back to the standard form POST.
+                    }
+                }
+                $.ajax({ url: url, type: 'POST', data: data, processData: false, contentType: false });
+            }
+
+            function showCover() {
+                tabWarning.hidden = !tabWarningPending;
+                devToolsWarning.hidden = !devToolsWarningPending;
+                if (!cover.hasAttribute('open')) {
+                    if (nativeDialog) {
+                        cover.showModal();
+                    } else {
+                        collapsePracticeFallback();
+                        examMain.setAttribute('inert', '');
+                        cover.classList.add('exam-focus-cover-fallback');
+                        cover.setAttribute('open', '');
+                    }
+                    resume.focus();
+                }
+            }
+
+            closeExamFocusCover = function () {
+                tabWarningPending = false;
+                devToolsWarningPending = false;
+                if (!cover.hasAttribute('open')) return;
+                if (nativeDialog) {
+                    cover.close();
+                } else {
+                    cover.removeAttribute('open');
+                    examMain.removeAttribute('inert');
+                }
+            };
+
+            cover.addEventListener('cancel', event => event.preventDefault());
+            cover.addEventListener('keydown', function (event) {
+                if (!nativeDialog && event.key === 'Tab') {
+                    event.preventDefault();
+                    resume.focus();
+                }
+            });
+            resume.addEventListener('click', closeExamFocusCover);
+
+            function clearFilePicker() {
+                clearTimeout(filePickerFocusTimer);
+                isFilePickerOpen = false;
+            }
+
+            $('#questions-container')
+                .on('click', '[data-practice-png-picker]', function () {
+                    clearTimeout(filePickerFocusTimer);
+                    isFilePickerOpen = true;
+                })
+                .on('change cancel', '[data-practice-png-picker]', clearFilePicker);
+            window.addEventListener('blur', function () {
+                if (document.activeElement?.tagName === 'IFRAME') return;
+                clearTimeout(filePickerFocusTimer);
+            });
+            window.addEventListener('focus', function () {
+                if (isFilePickerOpen) {
+                    clearTimeout(filePickerFocusTimer);
+                    filePickerFocusTimer = setTimeout(clearFilePicker, 350);
+                }
+            });
+
+            takeHiddenInterval = function () {
+                if (!hiddenInterval) return null;
+                const interval = hiddenInterval;
+                hiddenInterval = null;
+                return {
+                    clientEventId: interval.id,
+                    eventType: 'TabHidden',
+                    occurredAtUtc: interval.occurredAtUtc,
+                    durationSeconds: Math.round(Math.max(0, performance.now() - interval.startedAt) / 1000)
+                };
+            };
+
+            function completeHiddenInterval(showWarning) {
+                const entry = takeHiddenInterval();
+                if (!entry) return;
+                sendFocusEvent(entry);
+                departures++;
+                if (showWarning && isActive()) {
+                    tabWarningPending = true;
+                    tabWarning.textContent = 'Cảnh báo: Hệ thống ghi nhận em vừa rời khỏi trang làm bài (lần thứ ' +
+                        departures + '). Vui lòng không chuyển sang tab khác.';
+                    showCover();
+                }
+            }
+
+            document.addEventListener('visibilitychange', function () {
+                if (document.hidden) {
+                    if (isActive() && !isFilePickerOpen && !hiddenInterval) {
+                        hiddenInterval = { id: newFocusEventId(), startedAt: performance.now(), occurredAtUtc: new Date().toISOString() };
+                    }
+                } else if (!expirySubmission) {
+                    completeHiddenInterval(true);
+                }
+            });
+            window.addEventListener('pagehide', function () {
+                if (expirySubmission?.timer == null) completeHiddenInterval(false);
+            });
+
+            document.addEventListener('contextmenu', function (event) {
+                if (isActive()) event.preventDefault();
+            });
+            document.addEventListener('keydown', function (event) {
+                if (!isActive()) return;
+                const key = event.key.toLowerCase();
+                if (key === 'f12' ||
+                    ((event.ctrlKey && event.shiftKey || event.metaKey && event.altKey) && ['i', 'j', 'c'].includes(key)) ||
+                    (event.ctrlKey && !event.shiftKey && ['u', 's'].includes(key))) {
+                    event.preventDefault();
+                }
+            });
+            ['copy', 'cut'].forEach(function (name) {
+                document.addEventListener(name, function (event) {
+                    if (isActive() && !['INPUT', 'TEXTAREA'].includes(event.target.tagName)) event.preventDefault();
+                });
+            });
+
+            setInterval(function () {
+                if (!isActive() || document.hidden || isFilePickerOpen) return;
+                let detected = window.outerWidth - window.innerWidth > 200 || window.outerHeight - window.innerHeight > 200;
+                if (!detected) {
+                    const t0 = performance.now();
+                    debugger;
+                    detected = performance.now() - t0 > 120;
+                }
+                if (detected) {
+                    if (!devToolsDetected) devToolsWarningPending = true;
+                    const now = performance.now();
+                    if (now - lastDevToolsReportAt >= 15000) {
+                        lastDevToolsReportAt = now;
+                        sendFocusEvent({
+                            clientEventId: newFocusEventId(),
+                            eventType: 'DevToolsDetected',
+                            occurredAtUtc: new Date().toISOString()
+                        });
+                    }
+                }
+                devToolsDetected = detected;
+                if (tabWarningPending || devToolsWarningPending) showCover();
+            }, 1500);
+        }
+
         function startCountdown() {
             const $timers = $('#countdown-timer, #mobile-countdown-timer');
             if (isPreviewMode) {
@@ -1202,6 +1520,8 @@
                 const secs = remainingSeconds % 60;
                 const display = (mins < 10 ? '0' + mins : mins) + ':' + (secs < 10 ? '0' + secs : secs);
                 $timers.text(display);
+                practiceCountdownText = display;
+                $('.practice-frame-countdown').text(display);
                 if (!remainingSeconds && !expirySubmission) {
                     const $questions = $('#questions-container');
                     const maxDelay = Number($questions.attr('data-expiry-jitter-ms'));
@@ -1218,6 +1538,8 @@
                     retryTimers.forEach(clearTimeout);
                     retryTimers.clear();
                     $('#retry-unsaved').prop('hidden', true);
+                    if (closeExamFocusCover) closeExamFocusCover();
+                    closePracticeFullscreen();
                     if (!isSubmitting) scheduleExpirySubmission();
                 }
             }
@@ -1272,6 +1594,8 @@
         function submitExamNow(isTimeout, keepalive) {
             if (isSubmitting) return;
             isSubmitting = true;
+            if (closeExamFocusCover) closeExamFocusCover();
+            closePracticeFullscreen();
 
             $('#btn-submit-exam').prop('disabled', true).text('Đang chấm điểm...');
             $('#questions-container').prop('disabled', true).attr('inert', '');
@@ -1293,6 +1617,12 @@
                 IsTimeoutAutoSubmit: isTimeout,
                 FinalAnswers: finalAnswers
             };
+            const departure = takeHiddenInterval?.();
+            if (departure) {
+                if (submissionDepartures.length === 50) submissionDepartures.shift();
+                submissionDepartures.push(departure);
+            }
+            if (submissionDepartures.length) data.FocusEventsJson = JSON.stringify(submissionDepartures);
 
             function submitted(res) {
                 if (res && res.IsSuccess && res.Data && res.Data.redirectUrl) {
@@ -1444,10 +1774,17 @@
         // Hàm khởi tạo khi DOM đã sẵn sàng
         // =====================================================================
         $(function () {
+            document.addEventListener('fullscreenchange', syncPracticeFullscreen);
+            document.addEventListener('keydown', function (event) {
+                if (event.key === 'Escape' && document.querySelector('.practice-frame-fallback')) {
+                    collapsePracticeFallback();
+                }
+            });
             placeExamSidebar();
             observeMediaChange(compactExam, placeExamSidebar);
             initAllQuestions();
             initFlags();
+            if (focusMonitoringEnabled) startExamFocusMonitoring();
             startCountdown();
             if (!isPreviewMode) {
                 retryPendingAnswers();

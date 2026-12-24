@@ -168,6 +168,7 @@ namespace itexam_v2.Models.Teacher
 
         public bool ShuffleQuestions { get; set; } = true;
         public bool ShuffleOptions { get; set; } = true;
+        public bool EnableFocusMonitoring { get; set; }
         public bool IsPublished { get; set; } = true;
 
         [Required(ErrorMessage = "Đề kiểm tra phải có ít nhất một câu hỏi.")]
@@ -240,6 +241,7 @@ namespace itexam_v2.Models.Teacher
         public int MaxAttempts { get; set; }
         public bool ShuffleQuestions { get; set; }
         public bool ShuffleOptions { get; set; }
+        public bool EnableFocusMonitoring { get; set; }
         public bool IsPublished { get; set; }
 
         public List<ExamQuestionDetailPickItem> Questions { get; set; } = new List<ExamQuestionDetailPickItem>();

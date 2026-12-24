@@ -185,6 +185,10 @@ namespace itexam_v2.Models.Dashboard
         public bool CanVoidAttempt { get; set; }
         public List<int> VoidedAttemptIds { get; set; } = new List<int>();
         public bool IsCurrentlyRetaking { get; set; }
+        public bool FocusMonitoringEnabled { get; set; }
+        public int TabSwitchCount { get; set; }
+        public int DevToolsCount { get; set; }
+        public long TotalAwaySeconds { get; set; }
         public string SubmitTimeText { get; set; }
 
         /// <summary>

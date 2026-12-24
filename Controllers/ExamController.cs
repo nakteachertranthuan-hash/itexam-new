@@ -114,6 +114,17 @@ namespace itexam_v2.Controllers
             return Json(result);
         }
 
+        [HttpPost]
+        [CustomAuth(UserRole.Student)]
+        [ValidateAntiForgeryToken]
+        public async Task<JsonResult> LogFocusEvents(LogFocusEventsInputModel input)
+        {
+            if (!ModelState.IsValid)
+                return Json(model_Result<int>.Fail("Dữ liệu giám sát không hợp lệ."));
+
+            return Json(await _examService.LogFocusEventsAsync(input, CustomAuthAttribute.GetVerifiedStudentSession(HttpContext)));
+        }
+
         /// <summary>
         /// API đánh dấu / bỏ đánh dấu câu cần xem lại trong lúc làm bài kiểm tra (AJAX).
         /// </summary>

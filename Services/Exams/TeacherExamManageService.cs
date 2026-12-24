@@ -834,6 +834,7 @@ namespace itexam_v2.Services.Exams
                         examEntity.MaxAttempts = model.MaxAttempts;
                         examEntity.ShuffleQuestions = model.ShuffleQuestions;
                         examEntity.ShuffleOptions = model.ShuffleOptions;
+                        examEntity.EnableFocusMonitoring = model.EnableFocusMonitoring;
                         examEntity.IsPublished = model.IsPublished;
 
                         var retainedIds = new HashSet<int>(pickedIds);
@@ -852,6 +853,7 @@ namespace itexam_v2.Services.Exams
                             MaxAttempts = model.MaxAttempts,
                             ShuffleQuestions = model.ShuffleQuestions,
                             ShuffleOptions = model.ShuffleOptions,
+                            EnableFocusMonitoring = model.EnableFocusMonitoring,
                             IsPublished = model.IsPublished,
                             SchoolId = targetSchoolId,
                             SubjectId = targetSubjectId,
@@ -1186,6 +1188,7 @@ namespace itexam_v2.Services.Exams
                 MaxAttempts = exam.MaxAttempts,
                 ShuffleQuestions = exam.ShuffleQuestions,
                 ShuffleOptions = exam.ShuffleOptions,
+                EnableFocusMonitoring = exam.EnableFocusMonitoring,
                 IsPublished = exam.IsPublished,
                 Questions = exam.ExamQuestions
                     .Where(eq => eq.Question != null && AccessScopeService.CanSchoolAdminReadMaterial(currentUser, eq.Question.SchoolId))
