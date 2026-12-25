@@ -26,7 +26,7 @@ class ReconciliationTest(unittest.TestCase):
         self.answers = [(NAME, 9, 2, 2, '{"selectedId":"B"}'), (NAME, 9, 3, 0, None)]
 
     def test_pass(self):
-        reconcile_rows(self.last, self.receipts, self.attempts, self.answers, 2)
+        reconcile_rows(self.last, self.receipts, self.attempts, self.answers, {2, 3})
 
     def test_evidence_must_be_complete_and_fixture_scoped(self):
         for evidence in ([ACK2, RECEIPT], [ACK], [RECEIPT],
@@ -39,15 +39,17 @@ class ReconciliationTest(unittest.TestCase):
         for rows in (self.answers[1:], [(NAME, 9, 2, 1, '{"selectedId":"A"}'), self.answers[1]],
                      [(NAME, 9, 2, 2, '{"selectedId":"A"}'), self.answers[1]],
                      [self.answers[0], (NAME, 9, 3, 1, '{"selectedId":"A"}')],
+                     [self.answers[0], (NAME, 9, 3, 0, '{"selectedId":"A"}')],
+                     [self.answers[0], (NAME, 9, 4, 0, None)],
                      [self.answers[0], self.answers[0]]):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
-                reconcile_rows(self.last, self.receipts, self.attempts, rows, 2)
+                reconcile_rows(self.last, self.receipts, self.attempts, rows, {2, 3})
 
     def test_duplicate_or_unsubmitted_attempt_fails(self):
         for attempts in ([], self.attempts + self.attempts, [(NAME, 9, 1, None, None)],
                          [(NAME, 10, 2, "submitted", None)], [(NAME, 9, 2, "submitted", "voided")]):
             with self.subTest(attempts=attempts), self.assertRaises(ValueError):
-                reconcile_rows(self.last, self.receipts, attempts, self.answers, 2)
+                reconcile_rows(self.last, self.receipts, attempts, self.answers, {2, 3})
 
 
 if __name__ == "__main__":

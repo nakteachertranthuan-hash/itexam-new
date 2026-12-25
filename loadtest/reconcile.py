@@ -62,7 +62,7 @@ def parse_evidence(lines, prefix, exam_id, students):
     return last, receipts, ack_count
 
 
-def reconcile_rows(last, receipts, attempt_rows, answer_rows, questions_per_student):
+def reconcile_rows(last, receipts, attempt_rows, answer_rows, expected_questions):
     seen = set()
     for username, attempt_id, status, submit_time, voided_at in attempt_rows:
         require(username in receipts and username not in seen, "Unexpected student or duplicate exam attempt.")
@@ -76,12 +76,12 @@ def reconcile_rows(last, receipts, attempt_rows, answer_rows, questions_per_stud
     observed_ack = set()
     for username, attempt_id, question_id, revision, raw_json in answer_rows:
         key = (username, question_id)
-        require(username in receipts and receipts[username] == attempt_id and key not in answers,
-                "Unexpected or duplicate single-choice answer row.")
+        require(username in receipts and receipts[username] == attempt_id and key not in answers
+                and question_id in expected_questions, "Unexpected or duplicate single-choice answer row.")
         answers.add(key)
         row_counts[username] += 1
         if key not in last:
-            require(revision == 0, "SQL revision without matching ACK evidence.")
+            require(revision == 0 and raw_json is None, "SQL answer/revision without matching ACK evidence.")
             continue
         expected_revision, selected = last[key]
         require(revision == expected_revision, "Acknowledged revision does not match SQL.")
@@ -92,7 +92,7 @@ def reconcile_rows(last, receipts, attempt_rows, answer_rows, questions_per_stud
         require(stored == {"selectedId": selected}, "Acknowledged answer payload differs in SQL.")
         observed_ack.add(key)
     require(observed_ack == set(last), "An acknowledged answer row is missing from SQL.")
-    require(all(count == questions_per_student for count in row_counts.values()), "Unexpected fixture question count.")
+    require(all(count == len(expected_questions) for count in row_counts.values()), "Missing fixture question row.")
 
 
 def main():
@@ -136,6 +136,14 @@ def main():
             "WHERE e.Id=? AND s.SchoolCode=?", args.exam_id, args.prefix,
         ).fetchone()
         require(scope is not None and scope[0] == expected_title, "Exam does not match the requested synthetic fixture.")
+        question_rows = cursor.execute(
+            "SELECT eq.QuestionId FROM dbo.ExamQuestions eq JOIN dbo.Exams e ON e.Id=eq.ExamId "
+            "JOIN dbo.Schools s ON s.Id=e.SchoolId JOIN dbo.Questions q ON q.Id=eq.QuestionId "
+            "WHERE eq.ExamId=? AND s.SchoolCode=? AND q.QuestionType=1", args.exam_id, args.prefix,
+        ).fetchall()
+        expected_questions = {row[0] for row in question_rows}
+        require(len(question_rows) == len(expected_questions) == (29 if args.mode == "exam-drive" else 30),
+                "Exam single-choice question IDs do not match the expected seed size.")
         attempts = cursor.execute(
             "SELECT u.Username, a.Id, a.Status, a.SubmitTime, a.VoidedAtUtc "
             "FROM dbo.Users u JOIN dbo.Schools s ON s.Id=u.SchoolId "
@@ -151,7 +159,7 @@ def main():
             "WHERE t.ExamId=? AND s.SchoolCode=? AND u.Role=3 AND q.QuestionType=1",
             args.exam_id, args.prefix,
         ).fetchall()
-        reconcile_rows(last, receipts, attempts, answers, 29 if args.mode == "exam-drive" else 30)
+        reconcile_rows(last, receipts, attempts, answers, expected_questions)
     finally:
         connection.close()
     print(json.dumps({"result": "PASS", "fixture": args.prefix, "students": args.students,

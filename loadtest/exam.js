@@ -18,6 +18,9 @@ const topicId = integer('TOPIC_ID', 0, mode === 'practice' ? 1 : 0, 2147483647);
 const warmup = integer('LOGIN_WINDOW_SECONDS', 60, 10, 300);
 const period = integer('SAVE_EVERY_SECONDS', 5, 1, 120);
 const duration = integer('WORK_SECONDS', 120, 5, 540);
+if (mode === 'exam-drive' && duration <= Math.min(5, period)) {
+    throw new Error('WORK_SECONDS must exceed the exam-drive autosave reserve.');
+}
 const prefix = __ENV.QA_PREFIX;
 const password = __ENV.LOADTEST_PASSWORD;
 if (!['exam', 'exam-drive', 'practice'].includes(mode) ||

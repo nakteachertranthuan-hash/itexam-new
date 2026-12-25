@@ -22,7 +22,11 @@ export function waitForExamWorkspace({ read, now, delay, deadline, maxChecks = 1
         const state = examWorkspaceState(read(remaining));
         if (now() >= deadline) return 'timeout';
         if (state !== 'pending') return state;
-        if (i + 1 < maxChecks) delay(Math.min(3000, deadline - now()));
+        if (i + 1 < maxChecks) {
+            const remainingAfterRead = deadline - now();
+            if (remainingAfterRead <= 0) return 'timeout';
+            delay(Math.min(3000, remainingAfterRead));
+        }
     }
     return 'timeout';
 }
@@ -43,8 +47,9 @@ export function waitForPracticeWorkspace({ readWorkspace, readStatus, now, delay
         practiceId = page.practiceId;
         let waitMs = 2000;
         for (;;) {
-            if (checks >= maxChecks || now() >= deadline) return 'timeout';
-            delay(Math.min(waitMs, deadline - now()));
+            remaining = deadline - now();
+            if (checks >= maxChecks || remaining <= 0) return 'timeout';
+            delay(Math.min(waitMs, remaining));
             remaining = deadline - now();
             if (remaining <= 0) return 'timeout';
             checks++;
