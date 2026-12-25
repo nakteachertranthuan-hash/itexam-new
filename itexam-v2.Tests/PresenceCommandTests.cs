@@ -140,7 +140,12 @@ namespace itexam_v2.Tests
                 Assert.Ignore("Set ITEXAM_PRESENCE_TEST_SQL for a fresh local SQL Server database.");
 
             var sql = new SqlConnectionStringBuilder(configured);
-            Assert.That(sql.DataSource, Does.Match(@"^127\.0\.0\.1,[0-9]+$"));
+            bool isPrivateLocalDb = string.Equals(sql.DataSource, @"(localdb)\ITExam_CI", StringComparison.OrdinalIgnoreCase)
+                && sql.IntegratedSecurity;
+            bool isLoopback = sql.DataSource.StartsWith("127.0.0.1,", StringComparison.Ordinal)
+                && int.TryParse(sql.DataSource.Substring("127.0.0.1,".Length), out int port)
+                && port > 0 && port <= 65535;
+            Assert.That(isPrivateLocalDb || isLoopback, Is.True, "SQL test database must be local.");
             Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_Presence_"));
             Assert.That(sql.AttachDBFilename, Is.Empty);
             Assert.That(sql.FailoverPartner, Is.Empty);

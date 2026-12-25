@@ -58,6 +58,9 @@ jobs:
           "ITEXAM_ATTEMPT_TEST_SQL=${prefix}ITExam_AttemptRace_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "ITEXAM_DRIVE_QUEUE_TEST_SQL=${prefix}ITExam_DriveQueue_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "ITEXAM_MIGRATION_TEST_SQL=${prefix}ITExam_Migration_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_USER_IMPORT_TEST_SQL=${prefix}ITExam_UserImport_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_CLASS_CAP_TEST_SQL=${prefix}ITExam_ClassCap_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_PRESENCE_TEST_SQL=${prefix}ITExam_Presence_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           if (-not (Test-Path 'itexam-v2.Tests/bin/Release/EntityFramework.SqlServer.dll')) { throw 'EF SQL provider missing from regression output' }
           # NUnitLite executable needs an EF provider and a safe named connection.
           $cfg = @'
@@ -80,7 +83,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [xml]$report = Get-Content TestResult.xml
           if ([int]$report.'test-run'.failed -ne 0) { throw 'NUnit reported failures' }
-          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback')) {
+          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff')) {
             $node = $report.SelectSingleNode("//test-case[@name='$test']")
             if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory SQL test did not pass: $test" }
           }
