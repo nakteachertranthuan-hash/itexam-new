@@ -22,6 +22,11 @@ namespace itexam_v2.Services.CloudStorage
         private static readonly TimeSpan WaitBudget = TimeSpan.FromSeconds(4);
         internal static Func<TimeSpan, Task> Delay = d => Task.Delay(d);
         private static readonly Random Jitter = new Random();
+        // Tests may supply deterministic jitter, as with Delay; production still uses the locked RNG.
+        internal static Func<int> NextJitterMilliseconds = () =>
+        {
+            lock (Jitter) return Jitter.Next(250);
+        };
 
         internal const string ObserveRetryAfterKey = "ItExam.Drive.ObserveRetryAfter";
 
@@ -117,8 +122,7 @@ namespace itexam_v2.Services.CloudStorage
                 catch (GoogleApiException ex) when (QuotaReason(ex) != null || (read && IsServerError(ex)))
                 {
                     string quotaReason = QuotaReason(ex);
-                    int jitter;
-                    lock (Jitter) jitter = Jitter.Next(250);
+                    int jitter = NextJitterMilliseconds();
                     var delay = TimeSpan.FromMilliseconds(500 * (1 << (attempt - 1)) + jitter);
                     var requested = retryAfter();
                     if (requested.HasValue && requested.Value > delay) delay = requested.Value;
