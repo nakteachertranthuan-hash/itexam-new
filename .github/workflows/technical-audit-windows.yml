@@ -22,7 +22,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          Set-Content -Path AppSettings.config -Value '<appSettings />' -Encoding UTF8
+          Copy-Item AppSettings.example.config AppSettings.config
           $cs = 'Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_CI_Unused;Integrated Security=True;Connect Timeout=30'
           Set-Content -Path App_Data/ITExamConfig/connectionStrings.config -Value "<connectionStrings><add name=`"ItExamDbConnection`" connectionString=`"$cs`" providerName=`"System.Data.SqlClient`" /></connectionStrings>" -Encoding UTF8
           $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
@@ -58,6 +58,7 @@ jobs:
           "ITEXAM_ATTEMPT_TEST_SQL=${prefix}ITExam_AttemptRace_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "ITEXAM_DRIVE_QUEUE_TEST_SQL=${prefix}ITExam_DriveQueue_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "ITEXAM_MIGRATION_TEST_SQL=${prefix}ITExam_Migration_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          if (-not (Test-Path 'itexam-v2.Tests/bin/Release/EntityFramework.SqlServer.dll')) { throw 'EF SQL provider missing from regression output' }
           # NUnitLite executable needs an EF provider and a safe named connection.
           $cfg = @'
           <?xml version="1.0" encoding="utf-8"?>

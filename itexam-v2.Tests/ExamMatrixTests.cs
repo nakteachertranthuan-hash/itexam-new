@@ -309,15 +309,16 @@ namespace ItExam.Tests
         }
 
         [Test]
-        public void NewAnswerVersionMatchesSqlDateTimeRoundTrip()
+        public void AnswerVersionIsIndependentOfSqlDateTimePrecision()
         {
             var second = new DateTime(2026, 11, 25, 4, 0, 0);
-            var created = new ExamAttemptAnswer { UpdatedAt = second.AddTicks(40001) };
-            var persisted = new ExamAttemptAnswer { UpdatedAt = second.AddMilliseconds(3) };
-            var edited = new ExamAttemptAnswer { UpdatedAt = second.AddMilliseconds(7) };
+            var created = new ExamAttemptAnswer { AnswerRevision = 0, UpdatedAt = second.AddTicks(40001) };
+            var persisted = new ExamAttemptAnswer { AnswerRevision = 0, UpdatedAt = second.AddMilliseconds(3) };
+            var edited = new ExamAttemptAnswer { AnswerRevision = 1, UpdatedAt = persisted.UpdatedAt };
 
-            Assert.That(ExamWorkflowService.AnswerVersion(created), Is.EqualTo(ExamWorkflowService.AnswerVersion(persisted)));
-            Assert.That(ExamWorkflowService.AnswerVersion(edited), Is.Not.EqualTo(ExamWorkflowService.AnswerVersion(persisted)));
+            Assert.That(ExamWorkflowService.AnswerVersion(created), Is.EqualTo("0"));
+            Assert.That(ExamWorkflowService.AnswerVersion(persisted), Is.EqualTo("0"));
+            Assert.That(ExamWorkflowService.AnswerVersion(edited), Is.EqualTo("1"));
         }
 
         [TestCase(ExamAttemptStatus.Doing, 0, true)]
