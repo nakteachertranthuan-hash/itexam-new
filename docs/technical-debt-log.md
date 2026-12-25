@@ -26,14 +26,14 @@ Phase branch: `refactor/technical-audit-phase-1`. This log tracks work intention
 | SCALE-01 | P1 conditional | DEFERRED | SQL-level uniqueness/locking for practice start across processes. |
 | SCALE-02 | P2 | DEFERRED | Distributed import-job state, assess SignalR backplane. |
 | ARCH-02 | P2 | DEFERRED | Composition root and DI, preserve DbContext transaction ownership. |
-| BUILD-02 | P2 | DEFERRED | Windows CI, Razor compilation, SQL integration and load tests. |
+| BUILD-02 | P2 | PARTIALLY VERIFIED | Branch Windows CI/Razor and SQL integration passed at `092ad09` ([run #4](https://github.com/nakteachertranthuan-hash/itexam-new/actions/runs/51797784395)); general CI/CD and staging load tests still deferred. |
 
 ## Phase 1 follow-up
 
-- WORKER-01: Verify deployed IIS start mode, preload, idle timeout, SQL session, and recycle recovery; code-level durability does not imply uninterrupted execution. Dedicated worker only if operational checks fail.
+- WORKER-01: Verify deployed IIS start mode, preload, idle timeout, SQL session, and recycle recovery; code-level durability does not imply uninterrupted execution. Dedicated worker only if operational checks fail. Live Google Drive/IIS remains NOT RUN; LocalDB queue/fake Drive SQL integration passed in run #4.
 - ARCH-01: Extract focused services incrementally; retain facade, test transaction boundaries before moving grading/submission. Large Drive/teacher/practice services remain future work.
 - ARCH-03: UTC clock abstraction only initially. Inventory and validate existing timestamp semantics and hosting timezone; do not convert stored exam time during an active exam. Complete migration after staging and backup.
-- PERF-03: audit remaining synchronous Drive calls across other workflows; avoid expanding scope before regression testing.
+- PERF-03: audit remaining synchronous Drive calls across other workflows; avoid expanding scope before regression testing. Staging load harness now polls pending Drive jobs instead of treating queued responses as failures; actual staging load and permissions checks remain pending. See `technical-audit-phase-1-deploy.md`.
 
 ## Status discipline
 

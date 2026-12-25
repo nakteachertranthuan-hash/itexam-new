@@ -1,8 +1,9 @@
 import http from 'k6/http';
 import { check, fail, sleep } from 'k6';
-import { Rate } from 'k6/metrics';
+import { Rate, Trend } from 'k6/metrics';
 import exec from 'k6/execution';
 import { stagingOrigin } from './staging.mjs';
+import { isGoogleWorkspace, waitForExamWorkspace, waitForPracticeWorkspace } from './drive-poll.mjs';
 
 const base = stagingOrigin(__ENV.TARGET_URL, __ENV.STAGING_HOSTS);
 const mode = __ENV.MODE || 'exam';
@@ -25,6 +26,7 @@ if (!['exam', 'exam-drive', 'practice'].includes(mode) ||
 }
 
 const failures = new Rate('fixture_failure');
+const driveReady = new Trend('drive_workspace_ready_ms', true);
 export const options = {
     scenarios: { pupils: { executor: 'per-vu-iterations', vus, iterations: 1, maxDuration: (warmup + duration + 120) + 's' } },
     maxRedirects: 0,
@@ -38,15 +40,18 @@ export function setup() {
     return { startAt: Date.now() + warmup * 1000 };
 }
 
-function get(path, name) {
-    return http.get(base + path, { tags: { name }, redirects: 0, timeout: '30s' });
+function readinessTimeout(remaining) {
+    return Math.max(1, Math.min(30000, Math.floor(remaining))) + 'ms';
 }
-function post(path, name, token, fields, ajax = true) {
+function get(path, name, timeout = '30s') {
+    return http.get(base + path, { tags: { name }, redirects: 0, timeout });
+}
+function post(path, name, token, fields, ajax = true, timeout = name === 'save' ? '8s' : '30s') {
     return http.post(base + path, Object.assign({ __RequestVerificationToken: token }, fields), {
         headers: ajax ? { 'X-Requested-With': 'XMLHttpRequest' } : {},
         tags: { name },
         redirects: 0,
-        timeout: name === 'save' ? '8s' : '30s',
+        timeout,
     });
 }
 function ok(condition, step) {
@@ -69,10 +74,25 @@ function sleepUntil(timestamp) {
     if (Date.now() < timestamp) sleep((timestamp - Date.now()) / 1000);
 }
 
+function readPracticeWorkspace(remaining) {
+    const response = get('/Practice/Workspace?topicId=' + topicId, 'practice-open', readinessTimeout(remaining));
+    if (response.status !== 200 || !response.body) return { state: 'error' };
+    const html = response.html();
+    if (isGoogleWorkspace(html.find('#cloud-editor-iframe').attr('src'))) return { state: 'ready' };
+    const practiceId = html.find('#practice-file-preparing').attr('data-practice-id');
+    return { state: 'pending', practiceId };
+}
+function readPracticeStatus(practiceId, remaining) {
+    // Only a numeric fixture ID from our own staging page; never follow external links.
+    return jsonFrom(get('/Practice/FileStatus?practiceId=' + practiceId, 'practice-status', readinessTimeout(remaining)));
+}
+const pollClock = { now: () => Date.now(), delay: ms => sleep(ms / 1000) };
+
 export default function (schedule) {
+    const username = prefix + '_s' + String(exec.vu.idInTest).padStart(3, '0');
     const login = tokenFrom(get('/Account/Login', 'login-form'), '#login');
     const result = post('/Account/Login', 'login', login, {
-        UsernameOrEmail: prefix + '_s' + String(exec.vu.idInTest).padStart(3, '0'),
+        UsernameOrEmail: username,
         Password: password,
         ReturnUrl: '/Exam',
     }, false);
@@ -81,11 +101,14 @@ export default function (schedule) {
     try {
         ok(Date.now() <= schedule.startAt, 'login ready before barrier');
         sleepUntil(schedule.startAt);
+        const finishAt = schedule.startAt + duration * 1000;
         if (mode === 'practice') {
-            const practice = get('/Practice/Workspace?topicId=' + topicId, 'practice-open');
-            ok(practice.status === 200 && /^https:\/\/docs\.google\.com\//.test(
-                practice.html().find('#cloud-editor-iframe').attr('src') || ''),
-                'practice workspace returned');
+            const started = Date.now();
+            const state = waitForPracticeWorkspace({
+                ...pollClock, deadline: finishAt, readWorkspace: readPracticeWorkspace, readStatus: readPracticeStatus,
+            });
+            ok(state === 'ready', 'practice workspace returned (' + state + ')');
+            driveReady.add(Date.now() - started, { mode });
             return;
         }
         const page = get('/Exam/TakeExam/' + examId, 'exam-start');
@@ -99,11 +122,20 @@ export default function (schedule) {
         if (mode === 'exam-drive') {
             const questionId = page.html().find('.question-card[data-question-type="7"]').first().attr('data-question-id');
             ok(!!questionId, 'practice question in exam');
-            const workspace = jsonFrom(post('/Exam/OpenPractice', 'exam-practice-open', token, { attemptId: attempt, questionId }));
-            ok(workspace?.IsSuccess === true && !!workspace.Data?.WorkspaceUrl, 'practice file ready');
+            const started = Date.now();
+            let calls = 0;
+            // Preserve the common submit barrier and reserve time for an acknowledged answer.
+            const state = waitForExamWorkspace({
+                ...pollClock,
+                deadline: finishAt - Math.min(5, period) * 1000,
+                read: remaining => jsonFrom(post('/Exam/OpenPractice',
+                    calls++ === 0 ? 'exam-practice-open' : 'exam-practice-poll',
+                    token, { attemptId: attempt, questionId }, true, readinessTimeout(remaining))),
+            });
+            ok(state === 'ready', 'exam practice file ready (' + state + ')');
+            driveReady.add(Date.now() - started, { mode });
         }
 
-        const finishAt = schedule.startAt + duration * 1000;
         let nextPing = 0;
         let nextSave = Date.now();
         let i = 0;
@@ -116,22 +148,31 @@ export default function (schedule) {
             }
             if (Date.now() >= nextSave && Date.now() < finishAt) {
                 const qid = questions[i % questions.length];
+                const selectedId = Math.floor(i / questions.length) % 2 === 0 ? 'A' : 'B';
                 const save = jsonFrom(post('/Exam/SaveAnswer', 'save', token, {
                     AttemptId: attempt,
                     QuestionId: qid,
                     ExpectedAnswerRevision: revisions[qid],
-                    StudentAnswerJson: JSON.stringify({ selectedId: Math.floor(i / questions.length) % 2 === 0 ? 'A' : 'B' }),
+                    StudentAnswerJson: JSON.stringify({ selectedId }),
                 }));
-                ok(save?.IsSuccess === true && typeof save.Data === 'string' && /^\d+$/.test(save.Data), 'autosave accepted');
+                ok(save?.IsSuccess === true && typeof save.Data === 'string' && /^\d+$/.test(save.Data)
+                    && Number.isSafeInteger(Number(save.Data)) && Number(save.Data) === Number(revisions[qid]) + 1,
+                    'autosave accepted');
                 revisions[qid] = save.Data;
+                // Fixture-only evidence for the read-only post-run SQL reconciliation.
+                console.log('ITEXAM_ACK ' + JSON.stringify({ prefix, username, examId, attemptId: attempt,
+                    questionId: qid, revision: save.Data, selectedId }));
                 i++;
                 nextSave += period * 1000;
                 if (nextSave <= Date.now()) nextSave = Date.now() + period * 1000;
             }
             sleepUntil(Math.min(nextPing, nextSave, finishAt));
         }
+        ok(i > 0, 'at least one autosave acknowledged');
         const submitted = jsonFrom(post('/Exam/SubmitExam', 'submit', token, { AttemptId: attempt, IsTimeoutAutoSubmit: 'false' }));
-        ok(submitted?.IsSuccess === true && !!submitted.Data?.redirectUrl, 'submit receipt');
+        ok(submitted?.IsSuccess === true && !!submitted.Data?.redirectUrl
+            && String(submitted.Data.attemptId) === attempt, 'submit receipt');
+        console.log('ITEXAM_RECEIPT ' + JSON.stringify({ prefix, username, examId, attemptId: attempt }));
     } finally {
         const loggedOut = post('/Account/Logout', 'logout', logout, {}, false);
         ok(loggedOut.status === 302, 'logout redirect');

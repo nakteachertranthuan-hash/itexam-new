@@ -34,6 +34,17 @@ jobs:
           $vk = [BitConverter]::ToString($validation).Replace('-', '')
           $dk = [BitConverter]::ToString($decryption).Replace('-', '')
           Set-Content -Path App_Data/ITExamConfig/machineKey.config -Value "<machineKey validationKey=`"$vk`" decryptionKey=`"$dk`" validation=`"HMACSHA256`" decryption=`"AES`" />" -Encoding UTF8
+      - name: Verify load harness offline
+        shell: powershell
+        run: |
+          node loadtest/test_staging.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node loadtest/test_drive_poll.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content -Raw loadtest/exam.js | node --input-type=module --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B loadtest/test_reconcile.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Restore NuGet packages
         run: nuget restore itexam-v2.sln -NonInteractive
       - name: Build Release with Razor compilation
@@ -82,7 +93,10 @@ jobs:
           & .\itexam-v2.Tests\bin\Release\itexam-v2.Tests.exe --result=TestResult.xml --labels=On
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [xml]$report = Get-Content TestResult.xml
-          if ([int]$report.'test-run'.failed -ne 0) { throw 'NUnit reported failures' }
+          if ([int]$report.'test-run'.failed -ne 0 -or [int]$report.'test-run'.skipped -ne 0 -or [int]$report.'test-run'.inconclusive -ne 0 -or
+              [int]$report.'test-run'.passed -le 0 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
+            throw 'NUnit did not pass every test (including skipped/inconclusive cases)'
+          }
           foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff')) {
             $node = $report.SelectSingleNode("//test-case[@name='$test']")
             if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory SQL test did not pass: $test" }

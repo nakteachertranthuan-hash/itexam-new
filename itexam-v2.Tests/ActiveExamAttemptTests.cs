@@ -57,12 +57,33 @@ namespace itexam_v2.Tests
                 TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
             });
 
+            const string legacyPayload = "{\"selectedId\":\"A\"}";
+            int legacyExamId, legacyAnswerId;
             migrator.Update();
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             using (var db = OpenContext(sql.ConnectionString))
             {
                 Assert.That(db.Database.CompatibleWithModel(true), Is.True, "Latest EF model must match migration history.");
-                Assert.That(db.Exams.Any(), Is.True, "Seeded exams are needed for the upgrade test.");
+                var exam = db.Exams.Where(e => e.ExamQuestions.Any()).OrderBy(e => e.Id).First();
+                legacyExamId = exam.Id;
+                var questionId = db.ExamQuestions.Where(q => q.ExamId == exam.Id).OrderBy(q => q.OrderIndex).Select(q => q.QuestionId).First();
+                var student = db.Users.Single(u => u.Username == "hs_khoi6");
+                var attempt = new ExamAttempt
+                {
+                    ExamId = exam.Id, StudentId = student.Id, ClassId = student.ClassId,
+                    ExpiresAt = DateTime.Now.AddMinutes(15), Status = ExamAttemptStatus.Submitted, SubmitTime = DateTime.Now
+                };
+                db.ExamAttempts.Add(attempt);
+                db.SaveChanges();
+                var answer = new ExamAttemptAnswer
+                {
+                    AttemptId = attempt.Id, QuestionId = questionId, StudentAnswerJson = legacyPayload,
+                    AnswerRevision = 7, IsFlagged = true, EarnedScore = 1m, MaxScoreAtStart = 2m
+                };
+                db.ExamAttemptAnswers.Add(answer);
+                db.SaveChanges();
+                legacyAnswerId = answer.Id;
+                Assert.That(db.ExamAttemptAnswers.Single(a => a.Id == legacyAnswerId).AnswerRevision, Is.EqualTo(7L));
             }
             migrator.Update(previous);
             using (var conn = new SqlConnection(sql.ConnectionString))
@@ -81,8 +102,30 @@ namespace itexam_v2.Tests
                 Assert.That(db.Database.CompatibleWithModel(true), Is.True);
                 Assert.That(db.Exams.Any(), Is.True);
                 Assert.That(db.Exams.All(e => e.AllowStudentViewResult), Is.True, "Pre-existing exams retain disclosure.");
+                var migrated = db.ExamAttemptAnswers.Single(a => a.Id == legacyAnswerId);
+                Assert.That(migrated.AnswerRevision, Is.Zero);
+                Assert.That(migrated.StudentAnswerJson, Is.EqualTo(legacyPayload));
+                Assert.That(migrated.IsFlagged, Is.True);
+                Assert.That(migrated.EarnedScore, Is.EqualTo(1m));
                 Assert.That(db.ExamAttemptAnswers.All(a => a.AnswerRevision == 0), Is.True);
                 Assert.That(new Exam().AllowStudentViewResult, Is.False);
+            }
+            int newExamId;
+            using (var conn = new SqlConnection(sql.ConnectionString))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    // Exercise the actual SQL DEFAULT by omitting AllowStudentViewResult, as loadtest/seed.py does.
+                    command.CommandText = @"INSERT dbo.Exams (Grade,Title,DurationMinutes,MaxAttempts,ShuffleQuestions,ShuffleOptions,IsPublished,CreatedByUserId,CreatedAt,SchoolId,SubjectId)
+OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,MaxAttempts,ShuffleQuestions,ShuffleOptions,0,CreatedByUserId,GETDATE(),SchoolId,SubjectId FROM dbo.Exams WHERE Id = @examId";
+                    command.Parameters.AddWithValue("@examId", legacyExamId);
+                    newExamId = (int)command.ExecuteScalar();
+                }
+            }
+            using (var db = OpenContext(sql.ConnectionString))
+            {
+                Assert.That(db.Exams.Single(e => e.Id == newExamId).AllowStudentViewResult, Is.False);
             }
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
         }
