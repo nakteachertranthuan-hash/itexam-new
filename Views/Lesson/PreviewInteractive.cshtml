@@ -5,7 +5,8 @@
 <main class="container-fluid py-4 px-lg-5">
     <div class="work-page-heading mb-4">
         <a class="btn btn-outline-secondary btn-sm mb-3" href="@Url.Action("Manage", "Lesson")">Quay lại soạn bài</a>
-        <h1 class="work-page-title">@Model.Title</h1>
+        <div class="itx-eyebrow">Xem trước bài học tương tác</div>
+    <h1 class="work-page-title">@Model.Title</h1>
         <p class="text-muted">Xem trước dành cho giáo viên · Bản @Model.Version</p>
     </div>
     @Html.Partial("_InteractiveViewer", Model)

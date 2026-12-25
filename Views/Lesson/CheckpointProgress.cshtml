@@ -1,7 +1,8 @@
 ﻿@model List<itexam_v2.Models.Lessons.CheckpointStudentProgress>
 <main class="container py-4">
     <a class="btn btn-sm btn-outline-secondary mb-3" href="@Url.Action("Manage", "Lesson")">Quay lại soạn bài</a>
-    <h1 class="h3">@ViewBag.Title</h1>
+    <div class="itx-eyebrow">Theo dõi bài học</div>
+        <h1 class="h3">@ViewBag.Title</h1>
     <p class="text-muted">Bản @ViewBag.Version · Hiển thị học sinh thuộc lớp được phân công dạy môn của bài học.</p>
     @if (Model.Count == 0)
     {

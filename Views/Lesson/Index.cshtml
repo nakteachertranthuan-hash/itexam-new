@@ -13,7 +13,7 @@
 <main>
     <div class="container-fluid py-4">
         <!-- Tiêu đề & Thống kê tiến độ lộ trình học -->
-        <div class="card border-0 shadow-sm mb-4">
+        <div class="card border-0 shadow-sm mb-4 itx-intro">
             <div class="card-body p-4">
                 <div class="row align-items-center g-3">
                     <div class="col-md-7">
@@ -71,7 +71,7 @@
                     </div>
                     <div class="d-flex align-items-center gap-2 flex-grow-1 justify-content-end" style="max-width: 520px;">
                         <div class="input-group input-group-sm">
-                            <input type="text" id="global-notes-search-input" class="form-control" placeholder="Nhập từ khóa tiêu đề, nội dung hoặc tên bài học..." />
+                            <input type="text" id="global-notes-search-input" aria-label="Tìm trong ghi chú" class="form-control" placeholder="Nhập từ khóa tiêu đề, nội dung hoặc tên bài học..." />
                             <button type="button" id="btn-global-notes-search" class="btn btn-primary fw-semibold">
                                 <span class="iconify me-1" data-icon="mdi:magnify" data-width="16"></span>Tìm
                             </button>
@@ -126,6 +126,13 @@
         }
 
         <!-- Danh sách các bài học theo thứ tự OrderIndex -->
+        <div class="itx-search" hidden>
+            <label for="itx-filter">Tìm bài học</label>
+            <input id="itx-filter" type="search" placeholder="Nhập tên, có thể gõ không dấu" autocomplete="off" />
+            <span role="status" aria-live="polite"></span>
+            <button class="btn btn-outline-secondary" type="button" hidden>Xóa tìm kiếm</button>
+        </div>
+
         <div class="row g-3">
             @if (totalLessons == 0)
             {
@@ -157,7 +164,7 @@
                         ? "btn-warning"
                         : (item.Status == LearningStatus.Completed && (!item.QuizQuestionCount.Equals(0) ? item.QuizPassed : true) ? "btn-outline-success" : "btn-primary");
 
-                    <div class="col-12">
+                    <div class="col-12" data-itx-title="@item.Title">
                         <div class="card border-0 shadow-sm @(item.NeedsReview ? "border-start border-4 border-warning" : "")">
                             <div class="card-body p-3 p-md-4 d-flex justify-content-between align-items-center flex-wrap gap-3">
                                 <div class="d-flex align-items-start gap-3" style="max-width: 820px;">

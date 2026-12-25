@@ -20,8 +20,12 @@
                     <span>Không gian thực hành</span>
                 </h1>
                 <p class="text-muted mb-0">
-                    Bạn có thể làm bài Google Docs, Sheets, Slides mà không cần liên kết tài khoản Google. Với bài draw.io, hãy vẽ ngay trên trang và lưu ảnh sơ đồ. Hệ thống khóa quyền sửa khi bạn đóng bài.
+                    Chọn bài để bắt đầu. Khi đóng bài, em sẽ không thể sửa tệp.
                 </p>
+                <details class="itx-guide">
+                    <summary>Hướng dẫn sử dụng công cụ</summary>
+                    <p>Em có thể dùng Google Docs, Sheets và Slides mà không cần liên kết tài khoản Google. Với draw.io, vẽ trực tiếp trên trang và lưu ảnh sơ đồ.</p>
+                </details>
             </div>
         </div>
 
@@ -32,6 +36,13 @@
                 <span>@TempData["ErrorMessage"]</span>
             </div>
         }
+
+        <div class="itx-search" hidden>
+            <label for="itx-filter">Tìm bài thực hành</label>
+            <input id="itx-filter" type="search" placeholder="Nhập tên, có thể gõ không dấu" autocomplete="off" />
+            <span role="status" aria-live="polite"></span>
+            <button class="btn btn-outline-secondary" type="button" hidden>Xóa tìm kiếm</button>
+        </div>
 
         <div class="row g-4">
             @if (!Model.Any())
@@ -58,7 +69,7 @@
                     string appName = PracticeAppDisplay.Name(topic.AppType);
                     string loadingText = topic.AppType == WorkspaceAppType.DrawIO ? "Đang mở draw.io..." : "Đang kết nối Google Drive...";
 
-                    <div class="col-md-6 col-lg-4">
+                    <div class="col-md-6 col-lg-4" data-itx-title="@topic.Title">
                         <div class="card h-100 border-0 shadow-sm">
                             <div class="card-body d-flex flex-column">
                                 <div class="d-flex justify-content-between align-items-start mb-2">

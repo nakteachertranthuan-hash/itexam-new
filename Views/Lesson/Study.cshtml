@@ -121,7 +121,13 @@
             }
             else
             {
-                <div class="card-body p-4 p-md-5 lesson-html-body">
+                <div class="itx-zoom" hidden>
+                    <span>Cỡ chữ</span>
+                    <button type="button" aria-label="Giảm cỡ chữ">A−</button>
+                    <button type="button" aria-label="Đặt lại cỡ chữ">100%</button>
+                    <button type="button" aria-label="Tăng cỡ chữ">A+</button>
+                </div>
+                <div class="card-body p-4 p-md-5 lesson-html-body itx-reading">
                     @Html.Raw(Model.ContentHtml)
                 </div>
             }

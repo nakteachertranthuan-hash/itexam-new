@@ -4,7 +4,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const view = fs.readFileSync(path.join(__dirname, '../Views/Lesson/Manage.cshtml'), 'utf8');
-const mainScript = fs.readFileSync(path.join(__dirname, '../Scripts/main_js.js'), 'utf8');
+const mainScript = fs.readFileSync(path.join(__dirname, '../Scripts/editor-helper.js'), 'utf8');
 const actions = view.match(/<ul class="dropdown-menu dropdown-menu-end"[^>]*>([\s\S]*?)<\/ul>/);
 assert.ok(actions, 'lesson actions render in one Bootstrap dropdown');
 assert.match(view, /id="lesson-actions-@item\.Id"[^>]*data-bs-toggle="dropdown"/);
@@ -95,7 +95,7 @@ async function run() {
             };
         }
     };
-    vm.runInNewContext(mainScript.slice(mainScript.indexOf('const EditorHelper ='))
+    vm.runInNewContext(mainScript
         + view.slice(resetStart, resetEnd) + view.slice(start, end), {
         $,
         window: { tinymce },

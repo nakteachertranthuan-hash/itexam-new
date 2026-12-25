@@ -1,0 +1,166 @@
+/* Content only. The workspace shell owns the wordmark, logo and navigation. */
+#workspace-main.workspace-content-ui {
+    --studio-paper: #fff;
+    --studio-edge: #dce7e8;
+    --studio-ink: #162b42;
+    --studio-muted: #50657b;
+    --studio-accent: #006959;
+    --studio-soft: #dcf8ed;
+    --studio-shadow: 0 4px 16px rgb(17 48 63 / 4%);
+    background: #f5f8f9;
+}
+html[data-theme="dark"] #workspace-main.workspace-content-ui {
+    --studio-paper: #182b36;
+    --studio-edge: #39515c;
+    --studio-ink: #f3fbff;
+    --studio-muted: #bdd0dd;
+    --studio-accent: #8aecd4;
+    --studio-soft: #1a4744;
+    background: #101b24;
+}
+#workspace-main.workspace-content-ui :is(.card, .teacher-library, .filter-toolbar, .teacher-class-rail, .teacher-working-area, .studio-summary) {
+    background-color: var(--studio-paper);
+    color: var(--studio-ink);
+    border-radius: 18px;
+    border: 1px solid var(--studio-edge);
+    box-shadow: var(--studio-shadow);
+    min-width: 0;
+}
+#workspace-main.workspace-content-ui :is(.card-header, .card-footer) {
+    background-color: var(--studio-paper);
+    border-color: var(--studio-edge);
+    border-radius: inherit;
+}
+#workspace-main.workspace-content-ui :is(.work-page-title, .desk-section-title, .teacher-selected-class h2) {
+    color: var(--studio-ink);
+    font-weight: 700;
+    letter-spacing: -.025em;
+}
+#workspace-main.workspace-content-ui :is(.form-control, .form-select, .btn, .teacher-class-card, .library-link) {
+    border-radius: 10px;
+}
+#workspace-main.workspace-content-ui :is(.teacher-class-card[aria-pressed="true"], .student-learning-path .card-body > div > span:first-child) {
+    background: var(--studio-soft) !important;
+    color: var(--studio-accent) !important;
+}
+#workspace-main.workspace-content-ui .teacher-class-card[aria-pressed="true"] {
+    border-color: var(--studio-accent);
+    box-shadow: inset 4px 0 var(--studio-accent);
+}
+#workspace-main.workspace-content-ui .teacher-submission-progress progress { accent-color: var(--studio-accent); }
+#workspace-main.workspace-content-ui .teacher-selected-class { border-color: var(--studio-edge); }
+#workspace-main.workspace-content-ui .studio-student .student-welcome {
+    background: none;
+    border: 0;
+    box-shadow: none;
+    color: var(--studio-ink);
+}
+#workspace-main.workspace-content-ui .student-welcome .card-body { padding: 0 !important; }
+#workspace-main.workspace-content-ui .student-welcome h1 {
+    color: var(--studio-ink);
+    font-size: clamp(1.5rem, 2.5vw, 2.1rem);
+    overflow-wrap: anywhere;
+}
+#workspace-main.workspace-content-ui .student-welcome .badge {
+    background: var(--studio-soft) !important;
+    color: var(--studio-accent) !important;
+    padding: .5rem .85rem;
+    border-radius: 2rem;
+}
+#workspace-main.workspace-content-ui .studio-overview {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(330px, 1fr);
+    gap: 22px;
+    margin-bottom: 28px;
+}
+#workspace-main .studio-hero {
+    padding: clamp(22px, 2.3vw, 34px);
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    border-radius: 22px;
+    background: #103e43 url("studio-learning.svg") right center / 44% auto no-repeat;
+    color: white;
+}
+#workspace-main .studio-hero > div { width: 59%; overflow-wrap: anywhere; }
+#workspace-main .studio-kicker {
+    font-size: .78rem;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: #bbffe6;
+}
+#workspace-main .studio-hero h2 {
+    margin: .75rem 0;
+    color: white;
+    font-size: clamp(1.35rem, 2vw, 2rem);
+    font-weight: 700;
+    line-height: 1.27;
+    letter-spacing: -.025em;
+}
+#workspace-main .studio-hero p { color: #ceeee9; margin: 0 0 .75rem; }
+#workspace-main .studio-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#workspace-main .studio-hero :is(.studio-action, .studio-secondary) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-height: 44px;
+    padding: 10px 16px;
+    background: #ffda80;
+    color: #142f41;
+    font-size: .94rem;
+    font-weight: 700;
+    text-decoration: none;
+    border-radius: 11px;
+}
+#workspace-main .studio-hero .studio-secondary { background: #235751; color: white; }
+#workspace-main .studio-hero a:hover { text-decoration: underline; }
+#workspace-main .studio-hero a:focus-visible { outline: 3px solid white !important; outline-offset: 3px; }
+#workspace-main .studio-summary { display: grid; align-content: center; gap: 18px; padding: 24px; }
+#workspace-main .studio-summary h2 { font-size: 1.2rem; margin: 0; color: var(--studio-ink); font-weight: 700; }
+#workspace-main .studio-summary dl {
+    margin: 0;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 12px;
+    flex: 1;
+}
+#workspace-main .studio-summary dt { font-weight: 500; color: var(--studio-muted); }
+#workspace-main .studio-summary dd { margin: 0; font-weight: 700; color: var(--studio-accent); text-align: right; }
+#workspace-main .studio-progress { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+#workspace-main .studio-ring {
+    display: grid;
+    place-items: center;
+    width: 104px;
+    height: 104px;
+    background: conic-gradient(var(--studio-accent) var(--done), var(--studio-edge) 0);
+    border-radius: 50%;
+}
+#workspace-main .studio-ring strong {
+    display: grid;
+    place-items: center;
+    width: 84px;
+    height: 84px;
+    background: var(--studio-paper);
+    color: var(--studio-ink);
+    border-radius: 50%;
+    font-size: 1.35rem;
+}
+#workspace-main .studio-admin .display-6 { color: var(--studio-accent) !important; }
+#workspace-main .studio-admin .card { height: 100%; gap: 10px; }
+#workspace-main .student-activity .table-responsive { overflow-x: auto; }
+#workspace-main .student-activity td { overflow-wrap: anywhere; }
+@media (max-width: 1100px) {
+    #workspace-main.workspace-content-ui .studio-overview { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    #workspace-main .studio-hero { background-size: 43% auto; }
+    #workspace-main .studio-hero > div { width: 54%; }
+}
+@media (max-width: 640px) {
+    #workspace-main .studio-hero { background-image: none; }
+    #workspace-main .studio-hero > div { width: 100%; }
+    #workspace-main .studio-summary { padding: 18px; }
+    #workspace-main .studio-progress dl { min-width: 145px; }
+    #workspace-main .studio-ring { width: 82px; height: 82px; }
+    #workspace-main .studio-ring strong { width: 66px; height: 66px; font-size: 1rem; }
+}

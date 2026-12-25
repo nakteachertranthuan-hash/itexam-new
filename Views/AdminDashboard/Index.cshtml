@@ -3,7 +3,7 @@
     bool isSchoolAdmin = Model.SchoolName != null;
     ViewBag.Title = isSchoolAdmin ? "Quản trị Trường học - ITExam" : "Quản trị Hệ thống - ITExam";
 }
-<main>
+<main class="studio-admin">
     <div class="container-fluid py-4">
         <div class="work-page-heading d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
             <div>
@@ -17,13 +17,33 @@
                     <p class="text-muted mb-0">Số lượng Trường học, Lớp học, Giáo viên, Học sinh và học liệu trên toàn hệ thống.</p>
                 }
             </div>
-            <div class="d-flex gap-2">
-                <a href="@Url.Action("Index", "AdminManage")" class="btn btn-primary">
-                    Quản lý Trường, Lớp &amp; Tài khoản
-                </a>
-            </div>
         </div>
 
+        <div class="studio-overview">
+            <section class="studio-hero" aria-labelledby="studio-admin-title">
+                <div>
+                    <span class="studio-kicker">@(isSchoolAdmin ? "Quản trị nhà trường" : "Quản trị hệ thống")</span>
+                    <h2 id="studio-admin-title">Trường, lớp và tài khoản</h2>
+                    <a href="@Url.Action("Index", "AdminManage")" class="studio-action">Mở trang quản lý <span aria-hidden="true">→</span></a>
+                </div>
+            </section>
+            <section class="studio-summary" aria-labelledby="studio-people">
+                <h2 id="studio-people">Quy mô</h2>
+                <dl>
+                    <dt>Lớp học</dt><dd>@Model.TotalClasses</dd>
+                    <dt>Giáo viên</dt><dd>@Model.TotalTeachers</dd>
+                    <dt>Học sinh</dt><dd>@Model.TotalStudents</dd>
+                </dl>
+            </section>
+        </div>
+
+        <nav class="itx-jump" aria-label="Truy cập nhanh quản trị">
+            <a href="@Url.Action("Index", "AdminManage")#classes"><span class="iconify" data-icon="mdi:school-outline" aria-hidden="true"></span>Lớp học</a>
+            <a href="@Url.Action("Index", "AdminManage")#users"><span class="iconify" data-icon="mdi:account-group-outline" aria-hidden="true"></span>Tài khoản</a>
+            <a href="@Url.Action("Index", "AdminManage")#assign"><span class="iconify" data-icon="mdi:clipboard-account-outline" aria-hidden="true"></span>Phân công</a>
+            <a href="@Url.Action("Index", "AdminManage")#subjects"><span class="iconify" data-icon="mdi:book-open-outline" aria-hidden="true"></span>Môn học</a>
+        </nav>
+        <h2 class="desk-section-title">Thống kê hoạt động</h2>
         <div class="row g-3">
             @if (!isSchoolAdmin)
             {
@@ -34,24 +54,6 @@
                     </div>
                 </div>
             }
-            <div class="col-md-4">
-                <div class="card border-0 shadow-sm p-4">
-                    <div class="text-muted small">TỔNG SỐ LỚP HỌC (KHỐI 6-9)</div>
-                    <div class="display-6 fw-bold text-success">@Model.TotalClasses</div>
-                </div>
-            </div>
-            <div class="col-md-4">
-                <div class="card border-0 shadow-sm p-4">
-                    <div class="text-muted small">TÀI KHOẢN GIÁO VIÊN</div>
-                    <div class="display-6 fw-bold text-info">@Model.TotalTeachers</div>
-                </div>
-            </div>
-            <div class="col-md-4">
-                <div class="card border-0 shadow-sm p-4">
-                    <div class="text-muted small">TÀI KHOẢN HỌC SINH</div>
-                    <div class="display-6 fw-bold text-warning">@Model.TotalStudents</div>
-                </div>
-            </div>
             <div class="col-md-4">
                 <div class="card border-0 shadow-sm p-4">
                     <div class="text-muted small">CÂU HỎI TRONG NGÂN HÀNG</div>

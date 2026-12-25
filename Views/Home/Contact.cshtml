@@ -1,19 +1,14 @@
 ﻿@{
-    ViewBag.Title = "Contact";
+    ViewBag.Title = "Liên hệ hỗ trợ";
 }
-<main aria-labelledby="title">
-    <h2 id="title">@ViewBag.Title.</h2>
-    <h3>@ViewBag.Message</h3>
-
-    <address>
-        One Microsoft Way<br />
-        Redmond, WA 98052-6399<br />
-        <abbr title="Phone">P:</abbr>
-        425.555.0100
-    </address>
-
-    <address>
-        <strong>Support:</strong>   <a href="mailto:Support@example.com">Support@example.com</a><br />
-        <strong>Marketing:</strong> <a href="mailto:Marketing@example.com">Marketing@example.com</a>
-    </address>
+<main class="itx-info" aria-labelledby="title">
+    <div class="itx-eyebrow">ITExam · Học tập trực tuyến</div>
+    <h1 id="title">@ViewBag.Title</h1>
+    <p>Em hãy liên hệ giáo viên phụ trách lớp để được hỗ trợ về bài học, tài khoản hoặc kỳ kiểm tra.</p>
+    <h2>Khi gặp lỗi trong giờ kiểm tra</h2>
+    <p>Giữ nguyên trang làm bài. Ghi lại tên đề, số câu, thời điểm và thông báo trên màn hình để giáo viên kiểm tra.</p>
+    <h2>Khi quên mật khẩu</h2>
+    <p>Dùng email đã liên kết để khôi phục tài khoản. Không gửi mật khẩu hoặc mã xác minh cho người khác.</p>
+    <a class="btn btn-primary" href="@Url.Action("ForgotPassword", "Account")">Khôi phục mật khẩu</a>
+    <a class="btn btn-outline-secondary" href="@Url.Action("Index", "Home")">Trang chủ</a>
 </main>

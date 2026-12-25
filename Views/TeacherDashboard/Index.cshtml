@@ -17,7 +17,7 @@
         <div class="work-page-heading d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
             <div>
                 <h1 class="work-page-title">Bàn làm việc giáo viên</h1>
-                <p class="text-muted mb-0">@Model.TeacherName · Chọn nội dung, chọn lớp và theo dõi kết quả học tập.</p>
+                <p class="text-muted mb-0">@Model.TeacherName · Theo dõi kết quả theo lớp và năm học.</p>
             </div>
 
             @if (Model != null && Model.AvailableSchoolYears != null && Model.AvailableSchoolYears.Count > 0)
@@ -46,7 +46,7 @@
                             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button>
                         </div>
                         <div class="modal-body">
-                            <p class="mb-0">Giáo viên cần liên kết với tài khoản GG để dùng nhiều tính năng cao cấp</p>
+                            <p class="mb-0">Liên kết Google để mở tệp bài làm gốc của học sinh trên Google Drive.</p>
                         </div>
                         <div class="modal-footer">
                             <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Để sau</button>
@@ -56,6 +56,29 @@
                 </div>
             </div>
         }
+
+        <div class="studio-overview studio-compact">
+            <section class="studio-hero" aria-labelledby="studio-teaching">
+                <div>
+                    <span class="studio-kicker">Chuẩn bị tiết học</span>
+                    <h2 id="studio-teaching">Học liệu và kiểm tra</h2>
+                    <div class="studio-actions">
+                        <a class="studio-action" href="@Url.Action("Manage", "Lesson")">Soạn bài giảng</a>
+                        <a class="studio-secondary" href="@Url.Action("Manage", "Practice")">Thực hành</a>
+                        <a class="studio-secondary" href="@Url.Action("Index", "TeacherExam")">Tạo đề</a>
+                        <a class="studio-secondary" href="@Url.Action("PracticalGrading", "TeacherDashboard")">Chấm bài</a>
+                    </div>
+                </div>
+            </section>
+            <section class="studio-summary" aria-labelledby="studio-bank">
+                <h2 id="studio-bank">Kho học liệu</h2>
+                <dl>
+                    <dt><a href="@Url.Action("Manage", "Lesson")">Bài giảng</a></dt><dd>@Model.TotalLessons</dd>
+                    <dt><a href="@Url.Action("Manage", "Practice")">Chủ đề thực hành</a></dt><dd>@Model.TotalPracticeTopics</dd>
+                    <dt><a href="@Url.Action("Index", "TeacherExam")">Đề đã xuất bản</a></dt><dd>@Model.TotalPublishedExams</dd>
+                </dl>
+            </section>
+        </div>
 
         <div class="teacher-desk-layout">
         <aside id="teacher-class-rail" class="teacher-class-rail" aria-labelledby="teacher-class-rail-title" hidden>

@@ -1,0 +1,318 @@
+/* Loaded only outside Home/Index. The original logo and wordmark own their colors. */
+body[data-screen] {
+    --ix-canvas: #f3f7f8;
+    --ix-surface: #fff;
+    --ix-tint: #edf5f4;
+    --ix-edge: #d8e5e6;
+    --ix-ink: #152e40;
+    --ix-muted: #496073;
+    --ix-green: #006653;
+    --ix-mint: #dcf7ec;
+    --ix-shadow: 0 5px 16px rgb(18 57 68 / 5%);
+    --ix-font: "Be Vietnam Pro", system-ui, sans-serif;
+    background: var(--ix-canvas);
+    color: var(--ix-ink);
+    font-family: var(--ix-font);
+}
+html[data-theme="dark"] body[data-screen].workspace-midnight {
+    --ix-canvas: #101b24;
+    --ix-surface: #182b36;
+    --ix-tint: #203b45;
+    --ix-edge: #385260;
+    --ix-ink: #f1f8fa;
+    --ix-muted: #bfd3dc;
+    --ix-green: #95edd4;
+    --ix-mint: #154841;
+}
+body[data-screen] #workspace-main { background-color: var(--ix-canvas); color: var(--ix-ink); }
+body[data-screen] :is(.workspace-menu,.workspace-topbar,#workspace-main,.itx-finder) { font-family: var(--ix-font); }
+body[data-screen] :is(.workspace-topbar,.workspace-sidebar) { background: var(--ix-surface); border-color: var(--ix-edge); }
+body[data-screen] .workspace-menu .workspace-link { border-radius: 12px; min-height: 44px; }
+body[data-screen] .workspace-menu .workspace-link:is(.is-active,:hover) {
+    background: var(--ix-mint); color: var(--ix-green); box-shadow: inset 0 -3px var(--ix-green);
+}
+body[data-screen] .workspace-topbar .workspace-page-title { color: var(--ix-muted); font-weight: 600; }
+body[data-screen] .workspace-submenu a { border-radius: 9px; }
+body[data-screen] .workspace-submenu a:is(:hover,.is-active) { background: var(--ix-mint); color: var(--ix-green); }
+body[data-screen] .workspace-footer footer.footer { background: var(--ix-surface); color: var(--ix-muted); border-top: 1px solid var(--ix-edge); }
+body[data-screen] .workspace-footer footer.footer a { color: var(--ix-green); }
+body[data-screen] :is(button,a,input,select,textarea,summary,[tabindex]):focus-visible {
+    outline: 3px solid #3572d4; outline-offset: 3px;
+}
+body[data-screen] :is(.itx-finder,.itx-open,.itx-search,.itx-jump,.itx-zoom,.itx-total) {
+    background: var(--ix-surface); color: var(--ix-ink); border: 1px solid var(--ix-edge); border-radius: 16px;
+}
+body[data-screen] :is(.itx-search,.itx-zoom,.itx-total,[data-itx-title])[hidden] { display: none !important; }
+.itx-open,.itx-finder > div,.itx-search,.itx-jump,.itx-zoom,.itx-total { display: flex; align-items: center; gap: 10px; }
+body[data-screen] .itx-open { min-height: 44px; padding: 0 13px; font-size: .85rem; border-radius: 12px; }
+body[data-screen] .itx-open:hover,.itx-finder nav a:hover { color: var(--ix-green); background: var(--ix-mint); }
+body[data-screen] .itx-finder { width: min(92vw,540px); max-height: 76vh; padding: 22px; margin: auto; box-shadow: 0 24px 80px #10273538; }
+.itx-finder::backdrop { background: #09243188; backdrop-filter: blur(4px); }
+.itx-finder > div,.itx-total { justify-content: space-between; font-weight: 700; }
+.itx-finder nav { display: grid; margin-top: 12px; }
+.itx-finder nav a { padding: 12px; color: var(--ix-ink); text-decoration: none; border-radius: 9px; }
+.itx-finder p:empty { display: none; }
+.itx-finder button,.itx-zoom button { min-width: 44px; min-height: 44px; background: var(--ix-tint); border: 0; color: var(--ix-green); border-radius: 10px; }
+.itx-finder button { font-size: 1.4rem; }
+.itx-finder input,.itx-search input { padding: 12px 14px; min-width: 0; border: 1px solid var(--ix-edge); border-radius: 10px; color: var(--ix-ink); background: var(--ix-canvas); font-size: 1rem; }
+.itx-finder input { width: 100%; margin-top: 12px; }
+.itx-search { margin-bottom: 20px; padding: 14px 20px; flex-wrap: wrap; }
+.itx-search label { font-weight: 700; }
+.itx-search input { flex: 1 1 230px; }
+.itx-search span { font-variant-numeric: tabular-nums; color: var(--ix-muted); font-size: .88rem; }
+
+/* Account entry and recovery */
+#workspace-main main.auth-index {
+    background: radial-gradient(ellipse at 5% 10%, #d4f4e8, transparent 53%),
+        radial-gradient(ellipse at 90% 90%, #dceafe, transparent 54%), #f6f9fa;
+    font-family: var(--ix-font); color: #152e40;
+}
+#workspace-main .login-page .login-card { box-shadow: 0 22px 75px #153c4321; border: 0; border-radius: 26px; }
+#workspace-main .login-page .login-welcome { background: #103e43; color: white; }
+#workspace-main .login-page .login-welcome::before,.login-page .login-globe { display: none; }
+#workspace-main .login-page .login-brand { background: white; border-radius: 14px; width: fit-content; padding: 5px 13px 5px 8px; }
+#workspace-main .login-welcome-copy .login-welcome-description { color: #d5f6ed; font-size: 1rem; }
+#workspace-main .login-welcome-copy h1 { color: white; letter-spacing: -.035em; }
+#workspace-main .login-page .login-art {
+    flex: 1 1 auto; min-height: 0; background: url("studio-learning.svg") center / contain no-repeat;
+}
+#workspace-main .login-page .login-home { color: white; }
+#workspace-main .login-panel { background: #fff; color: #152e40; }
+#workspace-main .login-heading h2 { font-size: 1.85rem; color: #152e40; }
+#workspace-main .login-heading p { color: #496073; font-size: .94rem; }
+#workspace-main .auth-index .input-field { background-color: #f7fafa; border: 1px solid #c9dadd; border-radius: 12px; color: #152e40; }
+#workspace-main .auth-index .input-field:focus { border-color: #007a63; box-shadow: 0 0 0 3px #007a631c; }
+#workspace-main .auth-index .submit-btn { background: #006653; color: white; border-radius: 12px; min-height: 46px; box-shadow: none; }
+#workspace-main .auth-index .submit-btn:hover { background: #084e45; }
+#workspace-main .auth-index:not(.login-page) > .container,#workspace-main #login-transfer {
+    background: #fff; color: #152e40; border: 1px solid #d8e5e6; border-radius: 24px; box-shadow: 0 20px 64px #14384412;
+    max-width: 560px; width: calc(100% - 32px); padding: clamp(20px,4vw,40px); overflow: visible;
+}
+#workspace-main .auth-index:not(.login-page) .circle { display: none; }
+#workspace-main #login-transfer { margin: 56px auto; }
+.itx-step,.itx-eyebrow { font-size: .78rem; font-weight: 700; letter-spacing: .055em; color: var(--ix-green); margin-bottom: 12px; }
+.itx-step { width: fit-content; margin: 0 auto 18px; padding: 8px 14px; color: #006653; background: #dcf7ec; border-radius: 20px; }
+#workspace-main .itx-info {
+    max-width: 840px; width: calc(100% - 32px); margin: 44px auto; padding: clamp(24px,5vw,60px);
+    border-radius: 24px; background: var(--ix-surface); box-shadow: var(--ix-shadow); line-height: 1.85; overflow-wrap: anywhere;
+}
+#workspace-main .itx-info h1 { color: var(--ix-ink); font-size: clamp(1.6rem,4vw,2.4rem); text-align: left; margin: 0 0 20px; }
+#workspace-main .itx-info h2 { font-size: 1.2rem; margin: 28px 0 10px; color: var(--ix-green); }
+#workspace-main .itx-info .btn { margin-top: 12px; }
+#workspace-main .access-denied-section { background: var(--ix-canvas); }
+#workspace-main .ad-title { color: var(--ix-ink); font-size: clamp(1.5rem,3vw,2.1rem); }
+#workspace-main .ad-btn-primary { background: #006653; color: white; }
+
+/* Page structure, forms and data. Do not skin controls inside uploaded lesson content. */
+body[data-screen] #workspace-main :is(.work-page-title,.desk-section-title,.card-title,.card-header h5,.question-stem) {
+    overflow-wrap: anywhere; line-height: 1.4;
+}
+body[data-screen] #workspace-main .work-page-heading {
+    padding: 20px 24px; border-radius: 18px; border: 1px solid var(--ix-edge);
+    background: linear-gradient(107deg,var(--ix-surface) 44%,var(--ix-tint));
+    box-shadow: inset 4px 0 var(--ix-green);
+}
+body[data-screen] #workspace-main .work-page-heading p { max-width: 78ch; line-height: 1.65; }
+body[data-screen] #workspace-main .work-page-title { font-size: clamp(1.38rem,2.1vw,1.9rem); color: var(--ix-ink); }
+body[data-screen] #workspace-main :is(.card,.modal-content,.dropdown-menu):not(.lesson-html-body *) {
+    border-radius: 17px; box-shadow: var(--ix-shadow);
+}
+body[data-screen] #workspace-main .card.shadow-sm { box-shadow: var(--ix-shadow) !important; }
+body[data-screen] #workspace-main .card-header { border-radius: 16px 16px 0 0; }
+body[data-screen] #workspace-main .card-footer { border-radius: 0 0 16px 16px; }
+body[data-screen] #workspace-main .card-header.bg-primary.text-white { background: #103e43 !important; color: white !important; }
+body[data-screen] #workspace-main .modal-header { padding: 20px 24px; border-radius: 16px 16px 0 0; }
+body[data-screen] #workspace-main .modal-body { padding: clamp(16px,2vw,24px); }
+body[data-screen] #workspace-main .modal-footer { gap: 8px; }
+body[data-screen] #workspace-main .alert { border-radius: 14px; overflow-wrap: anywhere; }
+body[data-screen] #workspace-main .btn:not(.lesson-html-body *, .btn-group *, .input-group *, .palette-btn) {
+    border-radius: 10px; font-weight: 600; min-height: 40px;
+}
+body[data-screen] #workspace-main .btn-primary:not(.lesson-html-body *, .palette-btn, .exam-filter-btn, .question-interactive-area *, .review-interactive-area *) {
+    --bs-btn-bg: #006653; --bs-btn-border-color: #006653; --bs-btn-hover-bg: #084e45; --bs-btn-hover-border-color: #084e45;
+    background: #006653; color: white; border-color: #006653;
+}
+body[data-screen] #workspace-main .btn-primary:not(.lesson-html-body *, .palette-btn, .exam-filter-btn):hover { background: #084e45; }
+body[data-screen] #workspace-main :is(.form-control,.form-select):not(.input-group *, .lesson-html-body *, .ts-hidden-accessible, .ts-control, .ts-wrapper, .tinymce-editor, textarea) {
+    min-height: 42px; border-radius: 10px;
+}
+body[data-screen] #workspace-main :is(.form-control,.form-select):focus { border-color: var(--ix-green); box-shadow: 0 0 0 3px #01977c26; }
+body[data-screen] #workspace-main .form-label { font-weight: 600; }
+body[data-screen] #workspace-main .table-responsive:not(.lesson-html-body *, .question-interactive-area *) { border-radius: 14px; }
+body[data-screen] #workspace-main .table-responsive > table.table { font-variant-numeric: tabular-nums; margin-bottom: 0; }
+body[data-screen] #workspace-main .table-responsive > table.table > thead > tr > th {
+    background: var(--ix-tint); color: var(--ix-ink); font-size: .86rem; padding: 14px; font-weight: 700;
+}
+body[data-screen] #workspace-main .table-responsive > table.table > tbody > tr > td { padding: 13px 14px; vertical-align: middle; }
+body[data-screen] #workspace-main .table-responsive > table.table > tbody > tr:not([class]):hover > td { background-color: var(--ix-tint); }
+body[data-screen] #workspace-main :is(#adminManageTabs,#teacherExamTabs) .nav-link { border-radius: 11px; min-height: 44px; }
+body[data-screen] #workspace-main :is(#adminManageTabs,#teacherExamTabs) .nav-link.active {
+    background: var(--ix-mint); color: var(--ix-green); box-shadow: inset 3px 0 var(--ix-green);
+}
+body[data-screen] #workspace-main :is(#practical-grading, .management-layout, .builder-panel) { min-width: 0; }
+body[data-screen] #workspace-main :is(.teacher-class-card, .library-link, .teacher-selected-class, .filter-toolbar) { border-radius: 12px; }
+.itx-jump { gap: 6px; padding: 6px; margin-bottom: 20px; flex-wrap: wrap; }
+#workspace-main .itx-jump a { display: inline-flex; align-items: center; gap: 10px; padding: 10px 15px; min-height: 44px; border-radius: 10px; color: var(--ix-ink); font-size: .9rem; text-decoration: none; font-weight: 600; }
+#workspace-main .itx-jump a:hover { background: var(--ix-tint); }
+.itx-jump a span { color: var(--ix-green); font-size: .8rem; font-weight: 700; }
+#workspace-main :is(#topic-title,#topic-editor-title,#btn-save-topic,#practice-topics-list,#editor-form-title,#lesson-quiz-pass-score,#btn-save-lesson,#itx-library) { scroll-margin-top: 155px; }
+body[data-screen] .itx-total { padding: 14px; margin: 16px 0 10px; background: var(--ix-tint); font-size: .9rem; flex-wrap: wrap; }
+.itx-total output { color: var(--ix-green); font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+#workspace-main :is(#btn-save-topic,#btn-save-lesson,#btn-save-exam,#btn-submit-exam) { min-height: 48px; }
+#workspace-main :is(.tinymce-editor,.quiz-q-card) { border-radius: 12px; }
+#workspace-main :is(.tinymce-editor,.lesson-html-body,.question-stem) img { max-width: 100%; }
+#workspace-main .topic-scroll-list { scrollbar-gutter: stable; }
+
+/* Learning paths and practice */
+body[data-screen] #workspace-main .itx-intro.card { border: 1px solid var(--ix-edge) !important; background: linear-gradient(105deg,var(--ix-surface) 28%,var(--ix-tint)); }
+#workspace-main .itx-intro .progress { border-radius: 20px; background: var(--ix-edge); }
+#workspace-main .itx-intro .progress-bar { background: #00735e !important; }
+#workspace-main [data-itx-title] h5 { color: var(--ix-ink); font-size: 1.12rem; line-height: 1.45; overflow-wrap: anywhere; }
+#workspace-main [data-itx-title] .rounded-circle.bg-primary { color: var(--ix-green) !important; background: var(--ix-mint) !important; border-radius: 14px !important; }
+#workspace-main [data-itx-title] .badge { white-space: normal; line-height: 1.45; text-align: left; }
+#workspace-main [data-itx-title] .card-body > p { line-height: 1.7; }
+#workspace-main .itx-guide { margin-top: 10px; color: var(--ix-green); font-size: .94rem; }
+#workspace-main .itx-guide summary { font-weight: 600; }
+#workspace-main .itx-guide p { margin: 10px 0 0; color: var(--ix-muted); }
+body[data-screen] #workspace-main .itx-zoom { margin: 16px 20px 0; padding: 6px 10px; width: fit-content; flex-wrap: wrap; font-size: .9rem; }
+.itx-zoom button { font-weight: 700; }
+.itx-zoom button:disabled { opacity: .5; }
+#workspace-main .itx-reading { line-height: 1.85; overflow-wrap: anywhere; max-width: 86ch; margin: auto; }
+#workspace-main .itx-reading :is(p,li) { line-height: 1.85; }
+#workspace-main .itx-reading :is(pre,table) { max-width: 100%; }
+#workspace-main .lesson-reader-container .card { scroll-margin-top: 120px; }
+#workspace-main :is(.lesson-sticky-footer,.workspace-toolbar) { box-shadow: 0 2px 22px #142e4012; }
+#workspace-main .workspace-toolbar { border-bottom: 1px solid #d5e2e6; background: #fff; color: #162e42; }
+#workspace-main .workspace-instructions { background: #f7fafa; color: #172d40; line-height: 1.75; }
+#workspace-main .workspace-iframe-container { background: #e6eff0; }
+#workspace-main .practice-review-preview { border-radius: 14px; }
+#workspace-main :is(#workspace-timer,#countdown-timer,#mobile-countdown-timer,#answered-counter) { font-variant-numeric: tabular-nums; }
+#workspace-main #workspace-timer { border-radius: 8px; padding: 4px 8px; background: #fff1ed; }
+
+/* Keep the application's flag, grade, warning and save-state colors. */
+#workspace-main .exam-card .card-title { font-size: 1.15rem; }
+#workspace-main .exam-meta-box { border-radius: 12px; }
+#workspace-main .exam-status-filters { gap: 8px; flex-wrap: wrap; }
+#workspace-main :is(.question-card,.review-question-card,.lesson-quiz-question) { border-radius: 18px; }
+#workspace-main :is(.question-stem,.question-interactive-area,.review-interactive-area) { line-height: 1.7; }
+#workspace-main .question-stem { font-size: 1.08rem; }
+#workspace-main .question-interactive-area .form-check {
+    border-radius: 12px !important; min-height: 48px; align-items: baseline; gap: 6px;
+}
+#workspace-main .question-interactive-area .form-check:has(input:checked) {
+    border-color: #00735e !important; box-shadow: inset 4px 0 #00735e; background-color: #e6f8f1;
+}
+#workspace-main .question-interactive-area .form-check:focus-within { outline: 2px solid #2765c9; outline-offset: 2px; }
+#workspace-main .question-interactive-area .form-check-input:checked { background-color: #006653; border-color: #006653; }
+#workspace-main .question-interactive-area label { overflow-wrap: anywhere; }
+#workspace-main #itx-answer-progress { width: 100%; height: 8px; accent-color: #00735e; margin: 10px 0; }
+#workspace-main #countdown-timer { letter-spacing: .025em; }
+#workspace-main .palette-btn { border-radius: 10px; }
+#workspace-main :is(.exam-mobile-tools,.result-sticky-sidebar,.exam-sticky-sidebar) { border-radius: 16px; }
+#workspace-main #autosave-indicator { font-size: .88rem; }
+body[data-screen="exam-result"] .display-5 { font-weight: 750; font-variant-numeric: tabular-nums; }
+body[data-screen="studentportal-examhistory"] .table-responsive { background: var(--ix-surface); box-shadow: var(--ix-shadow); }
+body[data-screen="studentportal-examhistory"] tbody tr td:nth-child(4) { font-weight: 700; color: var(--ix-green); }
+
+@media (max-width: 1199px) {
+    .itx-open span { display: none; }
+    body[data-screen] .itx-open { padding: 0 11px; }
+}
+@media (max-width: 767.98px) {
+    #workspace-main .login-page .login-art { display: none; }
+    #workspace-main .login-page .login-card { border-radius: 18px; }
+    #workspace-main .login-heading h2 { font-size: 1.5rem; }
+    body[data-screen] #workspace-main .work-page-heading { padding: 16px; }
+    body[data-screen] #workspace-main .work-page-title { overflow-wrap: anywhere; }
+    #workspace-main .itx-search { padding: 14px; }
+    .itx-search label,.itx-search input { flex-basis: 100%; }
+    #workspace-main .itx-jump { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+    #workspace-main .itx-jump a { font-size: .84rem; padding: 8px; gap: 6px; }
+    #workspace-main .itx-reading { padding: 18px !important; }
+    #workspace-main [data-itx-title] .card-body { min-width: 0; }
+    #workspace-main [data-itx-title] .card-body > div { min-width: 0; }
+    #workspace-main .question-card > .card-body { padding: 16px; }
+    body[data-screen] #workspace-main .table-responsive > table.table > tbody > tr > td { padding: 10px; }
+    body[data-screen] #workspace-main .modal-footer { padding: 12px; }
+    #workspace-main .modal-footer .btn { flex: 1 1 auto; }
+    body[data-screen] #workspace-main :is(input,select,textarea):not([type="checkbox"],[type="radio"]) { font-size: 16px; }
+}
+@media (max-width: 575px) {
+    body[data-screen] .itx-open { display: none; }
+    #workspace-main .itx-zoom { margin-inline: 10px; gap: 6px; }
+    .itx-zoom span { font-size: .8rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+    #workspace-main :is(.exam-card,[data-itx-title] > .card,.library-link) { transition: box-shadow .18s ease, border-color .18s ease; }
+    body[data-screen] #workspace-main :is(.exam-card,[data-itx-title] > .card,.library-link):hover { box-shadow: 0 6px 22px rgb(16 75 74 / 13%) !important; }
+}
+@media print {
+    .itx-open,.itx-search,.itx-zoom,.itx-jump,.itx-finder { display: none !important; }
+}
+
+/* Dedicated views for marking work, reviewing scores and student history. */
+body[data-screen] #workspace-main :is(.itx-admin-heading, #practical-grading > div:first-child) {
+    background: linear-gradient(105deg,var(--ix-surface),var(--ix-tint));
+    padding: 22px 24px; border-radius: 18px; border: 1px solid var(--ix-edge);
+    box-shadow: inset 4px 0 var(--ix-green);
+}
+#workspace-main .studio-admin .itx-jump a { flex: 1 1 145px; justify-content: center; }
+#workspace-main .studio-admin .itx-jump svg { width: 22px; height: 22px; color: var(--ix-green); }
+#workspace-main #grading-results td:nth-child(4) { font-weight: 700; color: var(--ix-green); }
+#workspace-main #grading-results td:last-child { white-space: nowrap; }
+#workspace-main .teacher-selected-class:not([hidden]) { padding: 16px; background: var(--ix-tint); }
+#workspace-main .desk-section-nav a.is-active { color: var(--ix-green); border-color: var(--ix-green); }
+#workspace-main :is(#teacher-class-list, #practice-topics-list, #grading-results, #question-bank-list) { scrollbar-color: #67968e transparent; }
+#workspace-main :is(.practice-grade-form, .review-question-card, .lesson-quiz-question) { scroll-margin-top: 145px; }
+#workspace-main .itx-reading img { height: auto; }
+#workspace-main .itx-reading :is(iframe,video) { max-width: 100%; }
+body[data-screen="lesson-checkpointprogress"] .table-responsive,
+body[data-screen="studentportal-examhistory"] .table-responsive {
+    border: 1px solid var(--ix-edge); background: var(--ix-surface);
+}
+body[data-screen] #workspace-main .studio-overview .studio-hero a { min-height: 44px; }
+body[data-screen] .workspace-topbar .itx-open:focus-visible { outline-offset: 1px; }
+@media (max-width: 767.98px) {
+    #workspace-main .studio-admin .itx-jump { grid-template-columns: 1fr 1fr; }
+    #workspace-main .studio-admin .itx-jump a { justify-content: flex-start; }
+    #workspace-main #practical-grading .form-select { width: 100%; }
+    #workspace-main .workspace-toolbar button { min-width: 42px; }
+    #workspace-main .exam-mobile-tools summary { min-height: 44px; }
+    #workspace-main .studio-compact .studio-actions a { flex: 1 1 120px; }
+}
+
+/* Keep dashboard shortcuts reachable without crowding the phone header. */
+body[data-screen] .itx-mobile-find { display: none; }
+body[data-screen] .itx-finder nav a:focus-visible {
+    background: var(--ix-mint);
+    color: var(--ix-green);
+}
+#workspace-main .studio-summary dl { gap: 2px 12px; align-items: center; }
+#workspace-main .studio-summary dt a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    gap: 8px;
+    color: var(--studio-accent);
+    text-decoration: none;
+}
+#workspace-main .studio-summary dt a::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border: solid currentColor;
+    border-width: 2px 2px 0 0;
+    transform: rotate(45deg);
+}
+#workspace-main .studio-summary dt a:hover { text-decoration: underline; }
+@media screen and (max-width: 575px) {
+    body[data-screen] .itx-open.itx-mobile-find {
+        display: flex;
+        width: 100%;
+        margin-bottom: 14px;
+        color: var(--ix-muted);
+    }
+    .itx-mobile-find span { display: inline; }
+    body[data-screen] .itx-finder { padding: 16px; max-height: 85dvh; }
+    .itx-finder nav { max-height: 45dvh; overflow-y: auto; padding: 6px; }
+}

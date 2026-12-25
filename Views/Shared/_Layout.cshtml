@@ -71,7 +71,7 @@
     else
     {
         <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Nunito:wght@400;500;600;700&display=swap" rel="stylesheet">
-        if (currentUser != null || isLoginPage)
+        if (!isHomeIndex || currentUser != null)
         {
             <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
         }
@@ -84,13 +84,22 @@
             <link href="@Url.Content("~/Content/themes/" + workspaceStyle + ".css")?v=20261216-1" rel="stylesheet" />
             <link href="@Url.Content("~/Content/workspace-midnight.css")?v=20261223-1" rel="stylesheet" />
         }
+        if (useWorkspaceContentTheme && !isLoginPage)
+        {
+            <link href="@Url.Content("~/Content/workspace-studio.css")?v=20261222-1" rel="stylesheet" />
+        }
         if (isLoginPage)
         {
             <link href="@Url.Content("~/Content/login.css")?v=20261214-2" rel="stylesheet" />
         }
+        if (!isHomeIndex && !isLoginPage)
+        {
+            <link href="@Url.Content("~/Content/itexam-ui.css")?v=20261223-1" rel="stylesheet" />
+            <script defer src="@Url.Content("~/Scripts/itexam-ui.js")?v=20261223-1"></script>
+        }
     }
 </head>
-<body class="@(currentUser != null ? "workspace-shell" : "") @(useWorkspaceContentTheme ? "workspace-refined" : "") @(useMidnightStyle ? "workspace-midnight" : "")" data-expired-form-user="@(currentUser?.UserId)">
+<body data-screen="@(isHomeIndex || isLoginPage ? null : currentController + "-" + currentAction)" class="@(currentUser != null ? "workspace-shell" : "") @(useWorkspaceContentTheme ? "workspace-refined" : "") @(useMidnightStyle ? "workspace-midnight" : "")" data-expired-form-user="@(currentUser?.UserId)">
     @if (currentUser != null)
     {
         @Html.Partial("_WorkspaceShell", currentUser)
