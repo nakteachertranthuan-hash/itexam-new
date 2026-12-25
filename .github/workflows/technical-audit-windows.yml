@@ -59,10 +59,44 @@ jobs:
           }
           if (-not $localdb) { throw 'SQL Server LocalDB executable missing on runner' }
           $exe = if ($localdb.Source) { $localdb.Source } else { $localdb.FullName }
-          & $exe create ITExam_CI
-          if ($LASTEXITCODE -ne 0) { throw 'LocalDB creation failed' }
-          & $exe start ITExam_CI
-          if ($LASTEXITCODE -ne 0) { throw 'LocalDB start failed' }
+          # SqlLocalDB can print a startup failure yet return exit code 0.
+          # Verify a real SQL connection/query before letting NUnit run.
+          $ready = $false
+          $probeCs = 'Data Source=(localdb)\ITExam_CI;Initial Catalog=master;Integrated Security=True;Connect Timeout=10;Pooling=False'
+          for ($trial = 1; $trial -le 3 -and -not $ready; $trial++) {
+            Write-Host "Private LocalDB startup attempt $trial of 3"
+            if ($trial -gt 1) {
+              # This fixed-name instance exists only on the disposable hosted Windows runner.
+              & $exe stop ITExam_CI -k
+              & $exe delete ITExam_CI
+              Start-Sleep -Seconds 3
+            }
+            & $exe create ITExam_CI
+            $createExit = $LASTEXITCODE
+            & $exe start ITExam_CI
+            $startExit = $LASTEXITCODE
+            & $exe info ITExam_CI
+            Write-Host "SqlLocalDB create exit=$createExit; start exit=$startExit"
+            $probe = [System.Data.SqlClient.SqlConnection]::new($probeCs)
+            try {
+              $probe.Open()
+              $cmd = $probe.CreateCommand()
+              try {
+                $cmd.CommandTimeout = 10
+                $cmd.CommandText = "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128))"
+                $version = [string]$cmd.ExecuteScalar()
+                if ([string]::IsNullOrWhiteSpace($version)) { throw 'SQL Server returned no version' }
+                Write-Host "SQL health probe passed: LocalDB version $version"
+                $ready = $true
+              } finally { $cmd.Dispose() }
+            } catch {
+              Write-Warning "LocalDB SQL health probe failed: $($_.Exception.Message)"
+              $errorLog = Join-Path $env:LOCALAPPDATA 'Microsoft\Microsoft SQL Server Local DB\Instances\ITExam_CI\error.log'
+              if (Test-Path $errorLog) { Get-Content $errorLog -Tail 20 -ErrorAction Continue }
+              if ($trial -lt 3) { Start-Sleep -Seconds 5 }
+            } finally { $probe.Dispose() }
+          }
+          if (-not $ready) { throw 'Private LocalDB did not become SQL-ready after three attempts; NUnit must not run against an unavailable instance.' }
           & $exe info ITExam_CI
           $suffix = "${{ github.run_id }}_${{ github.run_attempt }}"
           $prefix = 'Data Source=(localdb)\ITExam_CI;Integrated Security=True;Connect Timeout=30;Initial Catalog='

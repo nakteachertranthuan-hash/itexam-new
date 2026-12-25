@@ -26,7 +26,7 @@ Schedule deploy outside exams: prevent new exam starts, confirm no active attemp
 - `nuget restore itexam-v2.sln`
 - `MSBuild itexam-v2.sln /p:Configuration=Release /p:MvcBuildViews=true`
 - `itexam-v2.Tests\bin\Release\itexam-v2.Tests.exe --result=TestResult.xml --labels=On`
-- Windows CI configures private `ITExam_CI` LocalDB and six isolated test DB connection variables; see `.github/workflows/technical-audit-windows.yml`. The migration test explicitly requires that private LocalDB; do not point it at target SQL or hosting. Inspect result XML and require all mandatory SQL tests passed, zero failures, skips and inconclusives. Target SQL validation is a separate rehearsal.
+- Windows CI configures private `ITExam_CI` LocalDB and six isolated test DB connection variables; its bounded startup retries require a real SQL connection/version query before NUnit (CLI exit code alone is not enough); see `.github/workflows/technical-audit-windows.yml`. The migration test explicitly requires that private LocalDB; do not point it at target SQL or hosting. Inspect result XML and require all mandatory SQL tests passed, zero failures, skips and inconclusives. Target SQL validation is a separate rehearsal.
 - Test account roles, same-school and cross-school access, hidden results in HTML/JSON, teacher toggling/copy, wrong question endpoints and direct artifacts.
 - Concurrent saves, duplicate retry/lost ACK, two tabs, stale final submit, manual vs timeout submit, reconnect and local draft conflict.
 - Queue: reopen during submit/expiry, Drive failure/429 and retry, pending lease, permissions revoked and role/scope changed, recycle recovery, no duplicate grants/capture, no exposure of edit link after expiry. See `practice-drive-queue-deploy.md`.
