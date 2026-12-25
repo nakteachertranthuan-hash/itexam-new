@@ -37,6 +37,57 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback()
+        {
+            var configured = Environment.GetEnvironmentVariable("ITEXAM_MIGRATION_TEST_SQL");
+            if (string.IsNullOrWhiteSpace(configured))
+                Assert.Ignore("Set ITEXAM_MIGRATION_TEST_SQL for a fresh private LocalDB database.");
+
+            var sql = new SqlConnectionStringBuilder(configured);
+            Assert.That(sql.DataSource, Is.EqualTo(@"(localdb)\ITExam_CI").IgnoreCase);
+            Assert.That(sql.IntegratedSecurity, Is.True);
+            Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_Migration_"));
+            Assert.That(sql.AttachDBFilename, Is.Empty);
+            Assert.That(sql.FailoverPartner, Is.Empty);
+
+            const string previous = "202612240243030_AddExamFocusMonitoring";
+            const string latest = "202612250000000_AddExamResultPolicyAndAnswerRevision";
+            var migrator = new DbMigrator(new Configuration
+            {
+                TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
+            });
+
+            migrator.Update();
+            Assert.That(migrator.GetPendingMigrations(), Is.Empty);
+            using (var db = OpenContext(sql.ConnectionString))
+            {
+                Assert.That(db.Database.CompatibleWithModel(true), Is.True, "Latest EF model must match migration history.");
+                Assert.That(db.Exams.Any(), Is.True, "Seeded exams are needed for the upgrade test.");
+            }
+            migrator.Update(previous);
+            using (var conn = new SqlConnection(sql.ConnectionString))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    command.CommandText = "SELECT CASE WHEN COL_LENGTH('dbo.Exams','AllowStudentViewResult') IS NULL AND COL_LENGTH('dbo.ExamAttemptAnswers','AnswerRevision') IS NULL THEN 1 ELSE 0 END";
+                    Assert.That(command.ExecuteScalar(), Is.EqualTo(1));
+                }
+            }
+
+            migrator.Update(latest);
+            using (var db = OpenContext(sql.ConnectionString))
+            {
+                Assert.That(db.Database.CompatibleWithModel(true), Is.True);
+                Assert.That(db.Exams.Any(), Is.True);
+                Assert.That(db.Exams.All(e => e.AllowStudentViewResult), Is.True, "Pre-existing exams retain disclosure.");
+                Assert.That(db.ExamAttemptAnswers.All(a => a.AnswerRevision == 0), Is.True);
+                Assert.That(new Exam().AllowStudentViewResult, Is.False);
+            }
+            Assert.That(migrator.GetPendingMigrations(), Is.Empty);
+        }
+
+        [Test]
         public async Task ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections()
         {
             var configured = Environment.GetEnvironmentVariable("ITEXAM_ATTEMPT_TEST_SQL");
@@ -44,11 +95,16 @@ namespace itexam_v2.Tests
                 Assert.Ignore("Set ITEXAM_ATTEMPT_TEST_SQL for a fresh local SQL Server database.");
 
             var sql = new SqlConnectionStringBuilder(configured);
-            Assert.That(sql.DataSource, Does.StartWith("127.0.0.1,"));
-            Assert.That(sql.DataSource.Substring("127.0.0.1,".Length).All(char.IsDigit), Is.True);
+            // Allow only an explicit private LocalDB instance or a numeric loopback TCP port.
+            bool isPrivateLocalDb = string.Equals(sql.DataSource, @"(localdb)\ITExam_CI", StringComparison.OrdinalIgnoreCase)
+                && sql.IntegratedSecurity;
+            bool isLoopback = sql.DataSource.StartsWith("127.0.0.1,", StringComparison.Ordinal)
+                && int.TryParse(sql.DataSource.Substring("127.0.0.1,".Length), out int port)
+                && port > 0 && port <= 65535;
+            Assert.That(isPrivateLocalDb || isLoopback, Is.True, "SQL test database must be local.");
+            Assert.That(sql.FailoverPartner, Is.Empty);
             Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_AttemptRace_"));
             Assert.That(sql.AttachDBFilename, Is.Empty);
-            Assert.That(sql.FailoverPartner, Is.Empty);
             string connectionString = sql.ConnectionString;
 
             var migrations = new Configuration { TargetDatabase = new DbConnectionInfo(connectionString, "System.Data.SqlClient") };

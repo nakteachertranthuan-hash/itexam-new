@@ -195,7 +195,14 @@ namespace itexam_v2.Tests
                 Assert.Ignore("Set ITEXAM_DRIVE_QUEUE_TEST_SQL for a fresh local SQL Server database.");
 
             var sql = new SqlConnectionStringBuilder(configured);
-            Assert.That(sql.DataSource, Does.StartWith("127.0.0.1,"));
+            // Allow only an explicit private LocalDB instance or a numeric loopback TCP port.
+            bool isPrivateLocalDb = string.Equals(sql.DataSource, @"(localdb)\ITExam_CI", StringComparison.OrdinalIgnoreCase)
+                && sql.IntegratedSecurity;
+            bool isLoopback = sql.DataSource.StartsWith("127.0.0.1,", StringComparison.Ordinal)
+                && int.TryParse(sql.DataSource.Substring("127.0.0.1,".Length), out int port)
+                && port > 0 && port <= 65535;
+            Assert.That(isPrivateLocalDb || isLoopback, Is.True, "SQL test database must be local.");
+            Assert.That(sql.FailoverPartner, Is.Empty);
             Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_DriveQueue_"));
             Assert.That(sql.AttachDBFilename, Is.Empty);
             string connectionString = sql.ConnectionString;
@@ -208,7 +215,7 @@ namespace itexam_v2.Tests
                 int practiceId;
                 using (var db = OpenContext(connectionString))
                 {
-                    var student = db.Users.Single(u => u.Username == "hs_khoi6");
+                    var student = db.Users.Include(u => u.SchoolClass).Single(u => u.Username == "hs_khoi6");
                     var grade = student.SchoolClass.Grade;
                     var topic = new PracticeTopic
                     {

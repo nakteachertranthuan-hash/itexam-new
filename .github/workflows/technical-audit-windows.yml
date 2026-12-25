@@ -1,0 +1,93 @@
+name: ITExam Windows audit verification
+on:
+  push:
+    branches:
+      - refactor/technical-audit-phase-1
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: itexam-audit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@v2
+      - name: Prepare disposable configuration
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-Content -Path AppSettings.config -Value '<appSettings />' -Encoding UTF8
+          $cs = 'Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_CI_Unused;Integrated Security=True;Connect Timeout=30'
+          Set-Content -Path App_Data/ITExamConfig/connectionStrings.config -Value "<connectionStrings><add name=`"ItExamDbConnection`" connectionString=`"$cs`" providerName=`"System.Data.SqlClient`" /></connectionStrings>" -Encoding UTF8
+          $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+          $validation = New-Object byte[] 64
+          $decryption = New-Object byte[] 32
+          $rng.GetBytes($validation)
+          $rng.GetBytes($decryption)
+          $rng.Dispose()
+          $vk = [BitConverter]::ToString($validation).Replace('-', '')
+          $dk = [BitConverter]::ToString($decryption).Replace('-', '')
+          Set-Content -Path App_Data/ITExamConfig/machineKey.config -Value "<machineKey validationKey=`"$vk`" decryptionKey=`"$dk`" validation=`"HMACSHA256`" decryption=`"AES`" />" -Encoding UTF8
+      - name: Restore NuGet packages
+        run: nuget restore itexam-v2.sln -NonInteractive
+      - name: Build Release with Razor compilation
+        run: msbuild itexam-v2.sln /m /p:Configuration=Release /p:MvcBuildViews=true /verbosity:minimal
+      - name: Start private SQL Server LocalDB
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $localdb = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
+          if (-not $localdb) {
+            $localdb = Get-ChildItem "$env:ProgramFiles\Microsoft SQL Server" -Filter SqlLocalDB.exe -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          }
+          if (-not $localdb) { throw 'SQL Server LocalDB executable missing on runner' }
+          $exe = if ($localdb.Source) { $localdb.Source } else { $localdb.FullName }
+          & $exe create ITExam_CI
+          if ($LASTEXITCODE -ne 0) { throw 'LocalDB creation failed' }
+          & $exe start ITExam_CI
+          if ($LASTEXITCODE -ne 0) { throw 'LocalDB start failed' }
+          & $exe info ITExam_CI
+          $suffix = "${{ github.run_id }}_${{ github.run_attempt }}"
+          $prefix = 'Data Source=(localdb)\ITExam_CI;Integrated Security=True;Connect Timeout=30;Initial Catalog='
+          "ITEXAM_ATTEMPT_TEST_SQL=${prefix}ITExam_AttemptRace_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_DRIVE_QUEUE_TEST_SQL=${prefix}ITExam_DriveQueue_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_MIGRATION_TEST_SQL=${prefix}ITExam_Migration_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # NUnitLite executable needs an EF provider and a safe named connection.
+          $cfg = @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <configSections>
+              <section name="entityFramework" type="System.Data.Entity.Internal.ConfigFile.EntityFrameworkSection, EntityFramework" requirePermission="false"/>
+            </configSections>
+            <connectionStrings>
+              <add name="ItExamDbConnection" connectionString="Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_CI_Unused;Integrated Security=True" providerName="System.Data.SqlClient"/>
+            </connectionStrings>
+            <entityFramework><providers><provider invariantName="System.Data.SqlClient" type="System.Data.Entity.SqlServer.SqlProviderServices, EntityFramework.SqlServer"/></providers></entityFramework>
+          </configuration>
+          '@
+          Set-Content -Path 'itexam-v2.Tests/bin/Release/itexam-v2.Tests.exe.config' -Value $cfg -Encoding UTF8
+      - name: Run NUnit regression and SQL integration tests
+        shell: powershell
+        run: |
+          & .\itexam-v2.Tests\bin\Release\itexam-v2.Tests.exe --result=TestResult.xml --labels=On
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [xml]$report = Get-Content TestResult.xml
+          if ([int]$report.'test-run'.failed -ne 0) { throw 'NUnit reported failures' }
+          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback')) {
+            $node = $report.SelectSingleNode("//test-case[@name='$test']")
+            if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory SQL test did not pass: $test" }
+          }
+      - name: Publish NUnit results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: itexam-nunit-results
+          path: TestResult.xml
+          if-no-files-found: ignore
+          retention-days: 7
