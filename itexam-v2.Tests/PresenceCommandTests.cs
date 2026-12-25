@@ -78,7 +78,7 @@ namespace itexam_v2.Tests
                         forceDbCheck: true, requireCompletedProfile: true);
                     Assert.That(verified.IsSuccess, Is.True, verified.Message);
                     var result = await Workflow(actionDb, session).SaveSingleAnswerAsync(
-                        new SaveAnswerInputModel { AttemptId = attemptId, QuestionId = questionId, StudentAnswerJson = "{}" },
+                        new SaveAnswerInputModel { AttemptId = attemptId, QuestionId = questionId, StudentAnswerJson = "{}", ExpectedAnswerRevision = 0 },
                         verified.Data);
                     Assert.That(result.IsSuccess, Is.True, result.Message);
                     counter.Check("Exam/SaveAnswer (auth + action)", 4, 2);

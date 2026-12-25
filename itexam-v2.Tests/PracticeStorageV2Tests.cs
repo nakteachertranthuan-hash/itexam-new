@@ -234,10 +234,11 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public void Retry_GivesUpAfterMaxAttempts_AndNeverRetriesPermanentErrors()
+        public void Retry_RespectsAttemptAndWaitBudgets_AndNeverRetriesPermanentErrors()
         {
             var original = DriveRetry.Delay;
-            DriveRetry.Delay = d => Task.CompletedTask;
+            var waits = new List<TimeSpan>();
+            DriveRetry.Delay = d => { waits.Add(d); return Task.CompletedTask; };
             try
             {
                 int quotaCalls = 0;
@@ -246,7 +247,14 @@ namespace itexam_v2.Tests
                     quotaCalls++;
                     throw Api((HttpStatusCode)429);
                 }));
-                Assert.That(quotaCalls, Is.EqualTo(DriveRetry.MaxAttempts));
+                // Backoff jitter may exhaust the four-second wait budget before attempt four.
+                Assert.That(quotaCalls, Is.InRange(3, DriveRetry.MaxAttempts));
+                Assert.That(waits.Count, Is.EqualTo(quotaCalls - 1));
+                Assert.That(waits.Sum(d => d.TotalMilliseconds), Is.LessThanOrEqualTo(4000));
+                if (quotaCalls < DriveRetry.MaxAttempts)
+                    Assert.That(waits.Sum(d => d.TotalMilliseconds), Is.GreaterThan(1750),
+                        "Early exhaustion must be explainable by the next backoff plus jitter."); 
+                waits.Clear();
 
                 int deniedCalls = 0;
                 Assert.ThrowsAsync<GoogleApiException>(() => DriveRetry.RunAsync<string>(() =>
@@ -255,6 +263,7 @@ namespace itexam_v2.Tests
                     throw Api(HttpStatusCode.Forbidden, "insufficientFilePermissions");
                 }));
                 Assert.That(deniedCalls, Is.EqualTo(1));
+                Assert.That(waits, Is.Empty);
             }
             finally
             {
