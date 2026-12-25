@@ -1,0 +1,73 @@
+# Creates a deployment overlay from the clean Windows CI build. Never publishes or connects.
+param([Parameter(Mandatory=$true)][string]$OutputDirectory,
+      [Parameter(Mandatory=$true)][string]$SourceCommit)
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REF -ne 'refs/heads/refactor/technical-audit-phase-1') {
+    throw 'QA artifact may only be built on the isolated audit CI branch.'
+}
+if ($SourceCommit -cne $env:GITHUB_SHA -or $SourceCommit -notmatch '^[0-9a-f]{40}$') { throw 'Source commit mismatch.' }
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$out = [IO.Path]::GetFullPath($OutputDirectory)
+if (Test-Path -LiteralPath $out) { throw 'Package output must be a new directory.' }
+if (-not $out.StartsWith([IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Output must be under RUNNER_TEMP.' }
+$overlay = New-Item -ItemType Directory -Path (Join-Path $out 'site-overlay') -Force
+$review = New-Item -ItemType Directory -Path (Join-Path $out 'review-only') -Force
+function Copy-Overlay([string]$Relative) {
+    if ($Relative -notmatch '^(Views\\|Content\\|Scripts\\|bin\\|Global\.asax$|favicon\.ico$)' -or $Relative -match '(^|\\)\.\.(\\|$)' -or
+        $Relative -match '(?i)(^|\\)(Web\.config|AppSettings[^\\]*\.config|keys_sa\.json|SA\.json|connectionStrings\.config|machineKey\.config)$') {
+        throw "Unexpected overlay entry: $Relative"
+    }
+    $src = Join-Path $repo $Relative
+    $dest = Join-Path $overlay.FullName $Relative
+    if (-not (Test-Path -LiteralPath $src -PathType Leaf)) { throw "Missing build or content file: $Relative" }
+    New-Item -ItemType Directory -Path (Split-Path $dest -Parent) -Force | Out-Null
+    Copy-Item -LiteralPath $src -Destination $dest
+}
+[xml]$project = Get-Content -LiteralPath (Join-Path $repo 'itexam-v2.csproj') -Raw
+$contents = $project.SelectNodes("//*[local-name()='Content'][@Include]")
+foreach ($node in $contents) {
+    $rel = $node.Include
+    if (($rel -match '^(Views|Content|Scripts)\\' -or $rel -in @('Global.asax','favicon.ico')) -and $rel -notmatch '(?i)(^|\\)Web\.config$') {
+        Copy-Overlay $rel
+    }
+}
+$bin = Join-Path $repo 'bin'
+foreach ($file in Get-ChildItem -LiteralPath $bin -Recurse -File) {
+    # Runtime assemblies/compiler payload only; omit PDB, XML docs and arbitrary extras.
+    if ($file.Extension -in @('.dll','.exe','.config','.rsp')) {
+        $rel = $file.FullName.Substring($repo.Length+1)
+        Copy-Overlay $rel
+    }
+}
+foreach ($required in @('bin\itexam-v2.dll','bin\Newtonsoft.Json.dll','bin\EntityFramework.dll','bin\EntityFramework.SqlServer.dll','bin\roslyn\csc.exe','Global.asax','Views\Exam\TakeExam.cshtml','Views\Account\Login.cshtml')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $overlay.FullName $required))) { throw "Missing required runtime file: $required" }
+}
+# Templates are deliberately outside the overlay and use a .txt suffix. Never deploy them automatically.
+[xml]$web = Get-Content -LiteralPath (Join-Path $repo 'Web.config') -Raw
+$web.configuration.'system.web'.compilation.SetAttribute('debug','false')
+$web.configuration.'system.web'.customErrors.SetAttribute('mode','RemoteOnly')
+$web.Save((Join-Path $review.FullName 'Web.config.review-template.txt'))
+Copy-Item -LiteralPath (Join-Path $repo 'Views\Web.config') -Destination (Join-Path $review.FullName 'Views.Web.config.review-template.txt')
+Copy-Item -LiteralPath (Join-Path $repo 'App_Data\config.xml') -Destination (Join-Path $review.FullName 'App_Data.config.xml.review-template.txt')
+$settings = @'
+<appSettings>
+  <add key="GoogleDrive:ServiceAccountKeyPath" value="~/App_Data/QA_DISABLED_DRIVE_KEY_DO_NOT_CREATE.json"/>
+  <add key="GoogleEmail:ServiceAccountKeyPath" value="~/App_Data/QA_DISABLED_EMAIL_KEY_DO_NOT_CREATE.json"/>
+</appSettings>
+'@
+Set-Content -LiteralPath (Join-Path $review.FullName 'AppSettings.config.review-template.txt') -Value $settings -Encoding UTF8
+Copy-Item -LiteralPath (Join-Path $repo 'tools\Test-QAConfig.ps1') -Destination $review.FullName
+Copy-Item -LiteralPath (Join-Path $repo 'docs\qa-overlay-deploy.md') -Destination $review.FullName
+# Verify final inventory has no root/server config, App_Data, credentials or SQL backup.
+$entries = @(Get-ChildItem -LiteralPath $overlay.FullName -Recurse -File)
+foreach ($file in $entries) {
+    $rel = $file.FullName.Substring($overlay.FullName.Length+1)
+    if ($rel -match '(?i)(^|\\)(App_Data|Web\.config|AppSettings[^\\]*\.config|keys_sa\.json|SA\.json|connectionStrings\.config|machineKey\.config)$' -or $file.Extension -in @('.sql','.bak','.mdf','.ldf','.pfx','.pem','.key')) { throw "Private file in overlay: $rel" }
+    if ($file.Extension -eq '.config' -and (Get-Content -LiteralPath $file.FullName -Raw) -match '(?i)BEGIN PRIVATE KEY|connectionString\s*=\s*"[^"]*(password|pwd)\s*=|private_key\s*[:=]') { throw "Potential secret in compiler configuration: $rel" }
+}
+$inventory = @(Get-ChildItem -LiteralPath $out -Recurse -File | Sort-Object FullName | ForEach-Object {
+    [pscustomobject]@{path=$_.FullName.Substring($out.Length+1).Replace('\','/');bytes=$_.Length;sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
+})
+[pscustomobject]@{source_commit=$SourceCommit;source_tree_verified_baseline='bb274a882e71819c8712643b85754b33a724d9bf';run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;overlay_file_count=$entries.Count;files=$inventory} |
+    ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $out 'manifest.json') -Encoding UTF8
+Write-Host "QA overlay ready: $($entries.Count) files; root/server configuration excluded; no deployment performed."
