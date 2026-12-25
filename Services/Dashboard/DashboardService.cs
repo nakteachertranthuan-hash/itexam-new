@@ -130,7 +130,7 @@ namespace itexam_v2.Services.Dashboard
             vm.CompletedExamsCount = await ExamWorkflowService.CompletedVisibleExamIds(ownAttempts, visibleExams, studentId)
                 .CountAsync();
 
-            vm.AverageExamScore = await scopedSubmissions
+            vm.AverageExamScore = await scopedSubmissions.Where(a => a.Exam.AllowStudentViewResult)
                 .AverageAsync(a => (decimal?)a.TotalScore);
 
             var activeAttempt = await scopedAttempts
@@ -204,7 +204,7 @@ namespace itexam_v2.Services.Dashboard
                     AttemptId = a.Id,
                     ExamId = schoolId.HasValue && a.Exam.SchoolId == schoolId ? a.ExamId : 0,
                     ExamTitle = schoolId.HasValue && a.Exam.SchoolId == schoolId ? a.Exam.Title : "Biên nhận nộp bài",
-                    TotalScore = a.TotalScore,
+                    TotalScore = a.Exam.AllowStudentViewResult ? (decimal?)a.TotalScore : null,
                     Status = a.Status,
                     StartTime = a.StartTime,
                     SubmitTime = a.SubmitTime

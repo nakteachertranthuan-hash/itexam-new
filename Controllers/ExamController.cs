@@ -55,6 +55,7 @@ namespace itexam_v2.Controllers
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
         public async Task<ActionResult> Index()
         {
+            Response.Cache.SetNoStore();
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _examService.GetAvailableExamsForStudentAsync(currentUser);
 
@@ -149,6 +150,7 @@ namespace itexam_v2.Controllers
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
         public async Task<ActionResult> WrongQuestions(int? examId = null, bool includeMastered = false)
         {
+            Response.Cache.SetNoStore();
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _wrongQuestionService.GetWrongQuestionsAsync(currentUser, examId, includeMastered);
             if (!result.IsSuccess || result.Data == null)
@@ -168,6 +170,7 @@ namespace itexam_v2.Controllers
         [ValidateAntiForgeryToken]
         public async Task<JsonResult> CheckWrongQuestionPractice(WrongQuestionPracticeCheckInputModel input)
         {
+            Response.Cache.SetNoStore();
             if (!ModelState.IsValid)
             {
                 return Json(model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail("Dữ liệu câu trả lời ôn tập không hợp lệ."));
@@ -188,6 +191,7 @@ namespace itexam_v2.Controllers
         [ValidateAntiForgeryToken]
         public async Task<JsonResult> SubmitExam(SubmitExamInputModel input)
         {
+            Response.Cache.SetNoStore();
             if (!ModelState.IsValid)
             {
                 return Json(model_Result<object>.Fail("Dữ liệu nộp bài không hợp lệ."));
@@ -412,6 +416,7 @@ namespace itexam_v2.Controllers
         [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
         public async Task<ActionResult> Result(int id, string returnUrl = null, bool practiceOnly = false)
         {
+            Response.Cache.SetNoStore();
             var currentUser = _sessionHelper.GetCurrentSession();
             string safeBackUrl = ResolveSafeBackUrl(currentUser, returnUrl);
 

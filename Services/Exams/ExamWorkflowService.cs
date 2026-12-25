@@ -1,10 +1,8 @@
 ﻿using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Entity;
 using System.Data.SqlClient;
-using System.Data.SqlTypes;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
@@ -12,10 +10,10 @@ using System.Linq.Expressions;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Web.Hosting;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
+using itexam_v2.Helpers;
 using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
@@ -51,10 +49,12 @@ namespace itexam_v2.Services.Exams
 
     public class ExamWorkflowService : IExamWorkflowService
     {
-        private const int NetworkGracePeriodSeconds = 30;
+        private const int NetworkGracePeriodSeconds = ExamExpiryPolicy.NetworkGracePeriodSeconds;
         private const string ExamSchoolUnavailable = "Đề kiểm tra chưa được gán trường. Không thể bắt đầu hoặc tiếp tục lượt làm bài.";
 
         private readonly ItExamDbContext _db;
+        private readonly IClock _clock;
+        private readonly ExamAnswerService _answerService;
         private readonly IAuthVerificationService _authVerificationService;
         private readonly IQuestionStrategyFactory _questionStrategyFactory;
         private readonly IAccessScopeService _accessScope;
@@ -69,10 +69,13 @@ namespace itexam_v2.Services.Exams
             IAuthVerificationService authVerificationService,
             IQuestionStrategyFactory questionStrategyFactory,
             IAccessScopeService accessScope = null,
-            IExamPracticeService practiceService = null)
+            IExamPracticeService practiceService = null,
+            IClock clock = null)
         {
             _practiceService = practiceService;
             _db = db ?? throw new ArgumentNullException(nameof(db));
+            _clock = clock ?? SystemClock.Instance;
+            _answerService = new ExamAnswerService(_db, _clock);
             _authVerificationService = authVerificationService ?? throw new ArgumentNullException(nameof(authVerificationService));
             _questionStrategyFactory = questionStrategyFactory ?? throw new ArgumentNullException(nameof(questionStrategyFactory));
             _accessScope = accessScope ?? new AccessScopeService(_db);
@@ -86,7 +89,7 @@ namespace itexam_v2.Services.Exams
             }
 
             int studentId = currentUser.UserId;
-            var now = DateTime.Now;
+            var now = _clock.LegacyLocalNow();
 
             var rawExams = await VisibleStudentExams(_db.Exams.AsNoTracking(), currentUser)
                 .OrderByDescending(e => e.CreatedAt)
@@ -104,8 +107,9 @@ namespace itexam_v2.Services.Exams
                     ActiveTypes = e.ExamQuestions.Where(eq => e.QuestionMatrixJson != null && eq.Question.IsActive)
                         .Select(eq => eq.Question.QuestionType),
                     UsedAttempts = e.ExamAttempts.Count(a => a.StudentId == studentId && !a.VoidedAtUtc.HasValue && a.Status != ExamAttemptStatus.Doing),
+                    e.AllowStudentViewResult,
                     HighestScore = e.ExamAttempts
-                        .Where(a => a.StudentId == studentId && !a.VoidedAtUtc.HasValue && a.Status != ExamAttemptStatus.Doing)
+                        .Where(a => e.AllowStudentViewResult && a.StudentId == studentId && !a.VoidedAtUtc.HasValue && a.Status != ExamAttemptStatus.Doing)
                         .Max(a => (decimal?)a.TotalScore),
                     LatestResultAttemptId = e.ExamAttempts
                         .Where(a => a.StudentId == studentId && !a.VoidedAtUtc.HasValue &&
@@ -129,6 +133,7 @@ namespace itexam_v2.Services.Exams
                 TotalQuestions = ExamQuestionMatrix.GetEffectiveCount(e.QuestionMatrixJson, e.TotalQuestions, e.ActiveTypes),
                 UsedAttempts = e.UsedAttempts,
                 HighestScore = e.HighestScore,
+                AllowStudentViewResult = e.AllowStudentViewResult,
                 LatestResultAttemptId = e.LatestResultAttemptId,
                 HasActiveAttempt = e.HasActiveAttempt,
                 HasExpiredAttempt = e.HasExpiredAttempt
@@ -189,7 +194,7 @@ namespace itexam_v2.Services.Exams
                 return model_Result<ExamPaperViewModel>.Fail("Đề kiểm tra này chưa có câu hỏi nào.");
             }
 
-            DateTime now = DateTime.Now;
+            DateTime now = _clock.LegacyLocalNow();
 
             var activeAttempt = await FindActiveAttemptAsync(examId, student.UserId);
 
@@ -294,7 +299,7 @@ namespace itexam_v2.Services.Exams
                 return await ResumeAttemptAsync(exam, activeAttempt, activeQuestions);
             }
 
-            var paper = BuildExamPaperViewModel(exam, newAttempt, activeQuestions, _questionStrategyFactory);
+            var paper = BuildExamPaperViewModel(exam, newAttempt, activeQuestions, _questionStrategyFactory, _clock.LegacyLocalNow());
             return model_Result<ExamPaperViewModel>.Success(paper, "Bắt đầu làm bài kiểm tra.");
         }
 
@@ -323,9 +328,9 @@ SELECT @result;", resource).SingleAsync();
         private async Task<model_Result<ExamPaperViewModel>> ResumeAttemptAsync(
             Exam exam, ExamAttempt activeAttempt, List<ExamQuestion> activeQuestions)
         {
-            if (AcceptsAnswers(activeAttempt, DateTime.Now))
+            if (AcceptsAnswers(activeAttempt, _clock.LegacyLocalNow()))
             {
-                var resumedPaper = BuildExamPaperViewModel(exam, activeAttempt, activeQuestions, _questionStrategyFactory);
+                var resumedPaper = BuildExamPaperViewModel(exam, activeAttempt, activeQuestions, _questionStrategyFactory, _clock.LegacyLocalNow());
                 return model_Result<ExamPaperViewModel>.Success(resumedPaper, "Đã khôi phục bài làm đang diễn ra của bạn.");
             }
 
@@ -358,7 +363,7 @@ SELECT @result;", resource).SingleAsync();
                 : !AccessScopeService.CanAccessExamSchool(student, attempt.SchoolId)
                     ? model_Result<int>.Fail("Không tìm thấy lượt làm bài của bạn.")
                 : model_Result<int>.Success(attempt.Status == ExamAttemptStatus.Doing
-                    ? RemainingSeconds(attempt.ExpiresAt, DateTime.Now) : 0);
+                    ? RemainingSeconds(attempt.ExpiresAt, _clock.LegacyLocalNow()) : 0);
         }
 
         internal async Task<model_Result<int>> LogFocusEventsAsync(LogFocusEventsInputModel input, UserSessionModel student)
@@ -372,7 +377,7 @@ SELECT @result;", resource).SingleAsync();
             using (var transaction = _db.Database.BeginTransaction())
             {
                 var attempt = await LockStudentAttemptAsync(input.AttemptId, student);
-                var now = DateTime.Now;
+                var now = _clock.LegacyLocalNow();
                 if (attempt == null || !attempt.FocusMonitoringEnabled || !AcceptsAnswers(attempt, now))
                     return model_Result<int>.Fail("Lượt thi không còn hoạt động hoặc không bật giám sát.");
 
@@ -488,11 +493,15 @@ SET @inserted += @@ROWCOUNT;
                 return model_Result<string>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
             }
 
-            var result = await WriteAnswerAsync(input.AttemptId.Value, input.QuestionId.Value, verifySession.Data,
-                input.StudentAnswerJson, isFlagged: null);
+            if (!ValidAnswerRevision(input.ExpectedAnswerRevision))
+                return model_Result<string>.Fail("Phiên bản câu trả lời không hợp lệ. Vui lòng tải lại trang.", "conflict");
+
+            var result = await _answerService.WriteAnswerAsync(input.AttemptId.Value, input.QuestionId.Value, verifySession.Data,
+                input.StudentAnswerJson, isFlagged: null, expectedRevision: input.ExpectedAnswerRevision);
             return result.Outcome == AnswerWriteOutcome.Saved
-                ? model_Result<string>.Success(AnswerVersion(result.UpdatedAt.Value), "Đã lưu câu trả lời.")
-                : model_Result<string>.Fail(AnswerWriteError(result.Outcome, isFlag: false));
+                ? model_Result<string>.Success(result.AnswerRevision.Value.ToString(CultureInfo.InvariantCulture), "Đã lưu câu trả lời.")
+                : model_Result<string>.Fail(AnswerWriteError(result.Outcome, isFlag: false),
+                    result.Outcome == AnswerWriteOutcome.Conflict ? "conflict" : null);
         }
 
         public Task<model_Result<bool>> ToggleFlagQuestionAsync(ToggleFlagQuestionInputModel input) =>
@@ -511,21 +520,12 @@ SET @inserted += @@ROWCOUNT;
                 return model_Result<bool>.SessionFail(verifySession.VerifyStatus, verifySession.Message);
             }
 
-            var result = await WriteAnswerAsync(input.AttemptId.Value, input.QuestionId.Value, verifySession.Data,
+            var result = await _answerService.WriteAnswerAsync(input.AttemptId.Value, input.QuestionId.Value, verifySession.Data,
                 answerJson: null, isFlagged: input.IsFlagged);
             return result.Outcome == AnswerWriteOutcome.Saved
                 ? model_Result<bool>.Success(input.IsFlagged,
                     input.IsFlagged ? "Đã đánh dấu câu cần xem lại." : "Đã bỏ đánh dấu câu hỏi.")
                 : model_Result<bool>.Fail(AnswerWriteError(result.Outcome, isFlag: true));
-        }
-
-        private enum AnswerWriteOutcome { NotFound, Saved, SchoolUnavailable, Submitted, Expired, MissingQuestion }
-
-        private sealed class AnswerWriteResult
-        {
-            public AnswerWriteOutcome Outcome => (AnswerWriteOutcome)OutcomeCode;
-            public int OutcomeCode { get; set; }
-            public DateTime? UpdatedAt { get; set; }
         }
 
         private static string AnswerWriteError(AnswerWriteOutcome outcome, bool isFlag)
@@ -540,67 +540,10 @@ SET @inserted += @@ROWCOUNT;
                     return isFlag ? "Đã hết thời gian làm bài." : "Đã hết thời gian làm bài. Câu trả lời chưa được lưu.";
                 case AnswerWriteOutcome.MissingQuestion:
                     return "Câu hỏi không thuộc đề kiểm tra này.";
+                case AnswerWriteOutcome.Conflict:
+                    return "Đáp án đã thay đổi ở phiên khác. Bản nháp được giữ lại; hãy tải lại trang và kiểm tra đáp án trước khi sửa tiếp.";
                 default:
                     return "Không tìm thấy lượt làm bài của bạn.";
-            }
-        }
-
-        private async Task<AnswerWriteResult> WriteAnswerAsync(
-            int attemptId, int questionId, UserSessionModel student, string answerJson, bool? isFlagged)
-        {
-            if (!student.IsStudent)
-                return new AnswerWriteResult();
-
-            using (LoadMetrics.MeasureTransaction())
-            using (var transaction = _db.Database.BeginTransaction())
-            {
-                // Acquire the same attempt lock as submission before timing or touching the answer row.
-                if (!(await LockStudentAttemptIdAsync(_db, attemptId, student.UserId)).HasValue)
-                    return new AnswerWriteResult();
-
-                var now = DateTime.Now;
-                var assignments = isFlagged.HasValue
-                    ? "IsFlagged = @isFlagged"
-                    : "StudentAnswerJson = @answerJson, UpdatedAt = @now";
-                var writeParameter = isFlagged.HasValue
-                    ? new SqlParameter("@isFlagged", SqlDbType.Bit) { Value = isFlagged.Value }
-                    : new SqlParameter("@answerJson", SqlDbType.NVarChar, -1) { Value = (object)answerJson ?? DBNull.Value };
-                var result = await _db.Database.SqlQuery<AnswerWriteResult>($@"
-DECLARE @written table (UpdatedAt datetime);
-UPDATE answer
-SET {assignments}
-OUTPUT inserted.UpdatedAt INTO @written
-FROM dbo.ExamAttemptAnswers AS answer
-JOIN dbo.ExamAttempts AS attempt ON attempt.Id = answer.AttemptId
-JOIN dbo.Exams AS exam ON exam.Id = attempt.ExamId
-WHERE attempt.Id = @attemptId AND attempt.StudentId = @studentId
-  AND exam.SchoolId = @schoolId AND attempt.Status = @doing
-  AND CONVERT(datetime2(3), attempt.ExpiresAt) >= @cutoff AND answer.QuestionId = @questionId;
-
-IF EXISTS (SELECT 1 FROM @written)
-    SELECT {(int)AnswerWriteOutcome.Saved} AS OutcomeCode, UpdatedAt FROM @written;
-ELSE
-    SELECT CASE
-             WHEN exam.SchoolId IS NULL THEN {(int)AnswerWriteOutcome.SchoolUnavailable}
-             WHEN @schoolId IS NULL OR exam.SchoolId <> @schoolId THEN {(int)AnswerWriteOutcome.NotFound}
-             WHEN attempt.Status <> @doing THEN {(int)AnswerWriteOutcome.Submitted}
-             WHEN CONVERT(datetime2(3), attempt.ExpiresAt) < @cutoff THEN {(int)AnswerWriteOutcome.Expired}
-             ELSE {(int)AnswerWriteOutcome.MissingQuestion}
-           END AS OutcomeCode, CAST(NULL AS datetime) AS UpdatedAt
-    FROM dbo.ExamAttempts AS attempt
-    JOIN dbo.Exams AS exam ON exam.Id = attempt.ExamId
-    WHERE attempt.Id = @attemptId AND attempt.StudentId = @studentId;",
-                    new SqlParameter("@attemptId", attemptId),
-                    new SqlParameter("@studentId", student.UserId),
-                    new SqlParameter("@schoolId", SqlDbType.Int) { Value = (object)student.SchoolId ?? DBNull.Value },
-                    new SqlParameter("@doing", (int)ExamAttemptStatus.Doing),
-                    new SqlParameter("@cutoff", SqlDbType.DateTime2) { Value = now.AddSeconds(-NetworkGracePeriodSeconds) },
-                    new SqlParameter("@questionId", questionId),
-                    new SqlParameter("@now", SqlDbType.DateTime) { Value = now },
-                    writeParameter).SingleOrDefaultAsync();
-
-                transaction.Commit();
-                return result ?? new AnswerWriteResult();
             }
         }
 
@@ -641,7 +584,7 @@ ELSE
             }
 
             var selectedQuestions = BuildAttemptQuestionList(exam, activeQuestions);
-            var paper = BuildPreviewExamPaperViewModel(exam, selectedQuestions, _questionStrategyFactory);
+            var paper = BuildPreviewExamPaperViewModel(exam, selectedQuestions, _questionStrategyFactory, _clock.LegacyLocalNow());
             return model_Result<ExamPaperViewModel>.Success(paper, "Đang mở chế độ xem thử đề kiểm tra.");
         }
 
@@ -721,7 +664,7 @@ ELSE
 
                     if (attempt.Status == ExamAttemptStatus.Doing)
                     {
-                        DateTime now = DateTime.Now;
+                        DateTime now = _clock.LegacyLocalNow();
                         bool hasExpired = HasExpired(attempt, now);
                         if (input.IsTimeoutAutoSubmit && !hasExpired)
                         {
@@ -739,16 +682,28 @@ ELSE
                         if (AcceptsAnswers(attempt, now) && input.FinalAnswers != null)
                         {
                             var answerLookup = attempt.Answers.ToDictionary(a => a.QuestionId, a => a);
+                            var seenQuestions = new HashSet<int>();
+                            bool conflict = false;
                             foreach (var finalAns in input.FinalAnswers)
                             {
                                 if (finalAns?.QuestionId is int questionId &&
+                                    finalAns.AttemptId == attempt.Id &&
+                                    seenQuestions.Add(questionId) &&
                                     answerLookup.TryGetValue(questionId, out ExamAttemptAnswer dbAns) &&
-                                    !string.IsNullOrWhiteSpace(finalAns.StudentAnswerJson))
-                                {
-                                    dbAns.StudentAnswerJson = finalAns.StudentAnswerJson;
-                                    dbAns.UpdatedAt = now;
-                                }
+                                    !string.IsNullOrWhiteSpace(finalAns.StudentAnswerJson) &&
+                                    TryApplyFinalAnswer(dbAns, finalAns, now))
+                                    continue;
+
+                                conflict = true;
                             }
+
+                            // While time remains, do not silently grade stale local answers. The entire
+                            // transaction is discarded; the user can reload and review their draft.
+                            // At timeout preserve the last committed DB answer for conflicting questions.
+                            if (conflict && !hasExpired)
+                                return model_Result<ExamSubmissionReceipt>.Fail(
+                                    "Một hoặc nhiều đáp án đã thay đổi ở phiên khác. Bản nháp chưa bị xóa; hãy tải lại trang, kiểm tra lại đáp án rồi nộp bài.");
+
                         }
 
                         if (attempt.FocusMonitoringEnabled && input.FocusEventsJson != null && AcceptsAnswers(attempt, now))
@@ -777,7 +732,7 @@ ELSE
                         ? attempt.Answers.Select(a => a.MaxScoreAtStart).ToList()
                         : await _db.ExamAttemptAnswers.Where(a => a.AttemptId == attempt.Id)
                             .Select(a => a.MaxScoreAtStart).ToListAsync();
-                    receipt = BuildSubmissionReceipt(attempt, maxScores);
+                    receipt = BuildSubmissionReceipt(attempt, maxScores, attempt.Exam.AllowStudentViewResult);
                     transaction.Commit();
                 }
                 catch (Exception ex)
@@ -792,12 +747,13 @@ ELSE
             return model_Result<ExamSubmissionReceipt>.Success(receipt);
         }
 
-        internal static ExamSubmissionReceipt BuildSubmissionReceipt(ExamAttempt attempt, IReadOnlyCollection<decimal?> maxScores) =>
+        internal static ExamSubmissionReceipt BuildSubmissionReceipt(ExamAttempt attempt, IReadOnlyCollection<decimal?> maxScores,
+            bool allowStudentViewResult) =>
             new ExamSubmissionReceipt
             {
                 AttemptId = attempt.Id,
-                TotalScore = attempt.TotalScore,
-                MaxPossibleScore = SumMaxScores(maxScores)
+                TotalScore = allowStudentViewResult ? (decimal?)attempt.TotalScore : null,
+                MaxPossibleScore = allowStudentViewResult ? SumMaxScores(maxScores) : null
             };
 
         public async Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser,
@@ -812,13 +768,21 @@ ELSE
             if (currentUser.IsStudent)
             {
                 query = StudentFinalizedAttempts(query, currentUser);
-                var receipt = await query.Select(a => new { a.Exam.SchoolId, a.TotalScore, a.SubmitTime, a.Status })
+                var receipt = await query.Select(a => new
+                    {
+                        a.Exam.SchoolId,
+                        a.Exam.AllowStudentViewResult,
+                        TotalScore = a.Exam.AllowStudentViewResult ? a.TotalScore : 0m,
+                        a.SubmitTime,
+                        a.Status
+                    })
                     .FirstOrDefaultAsync();
-                if (receipt != null && !AccessScopeService.CanAccessExamSchool(currentUser, receipt.SchoolId))
+                if (receipt != null && (!receipt.AllowStudentViewResult ||
+                    !AccessScopeService.CanAccessExamSchool(currentUser, receipt.SchoolId)))
                     return model_Result<ExamAttemptResultViewModel>.Success(BuildReceiptOnly(new ExamAttempt
                     {
                         Id = attemptId, TotalScore = receipt.TotalScore, SubmitTime = receipt.SubmitTime, Status = receipt.Status
-                    }));
+                    }, receipt.AllowStudentViewResult));
                 int? schoolId = currentUser.SchoolId;
                 query = query.Where(a => schoolId.HasValue && a.Exam.SchoolId == schoolId);
             }
@@ -839,6 +803,10 @@ ELSE
 
             if (attempt == null)
                 return model_Result<ExamAttemptResultViewModel>.Fail("Không tìm thấy kết quả đã nộp hoặc bạn không có quyền xem.");
+            // Check the policy in the result projection as well: it may have changed
+            // after the preliminary receipt query.
+            if (currentUser.IsStudent && !attempt.AllowStudentViewResult)
+                return model_Result<ExamAttemptResultViewModel>.Success(BuildAttemptResult(attempt, currentUser, null));
             var artifacts = await ArtifactSummaries(attempt.Result.AttemptId).ToListAsync();
             var result = BuildAttemptResult(attempt, currentUser, artifacts);
             if (includeFocusEvents && result.FocusMonitoringEnabled)
@@ -1167,7 +1135,8 @@ ELSE
             {
                 int? schoolId = currentUser.SchoolId;
                 int studentId = currentUser.UserId;
-                query = query.Where(a => a.StudentId == studentId && schoolId.HasValue && a.Exam.SchoolId == schoolId);
+                query = query.Where(a => a.StudentId == studentId && schoolId.HasValue && a.Exam.SchoolId == schoolId &&
+                    (a.Status == ExamAttemptStatus.Doing || a.Exam.AllowStudentViewResult));
             }
             else
             {
@@ -1264,7 +1233,7 @@ ELSE
                 var answer = attempt.Answers.FirstOrDefault(a => a.QuestionId == input.QuestionId);
                 var artifact = await ArtifactSummaries(attempt.Id)
                     .FirstOrDefaultAsync(a => a.QuestionId == input.QuestionId);
-                string gradeError = TryApplyPracticeGrade(attempt, answer, artifact, input, currentUser.UserId, DateTime.Now);
+                string gradeError = TryApplyPracticeGrade(attempt, answer, artifact, input, currentUser.UserId, _clock.LegacyLocalNow());
                 if (gradeError != null)
                     return model_Result<decimal>.Fail(gradeError);
 
@@ -1331,7 +1300,7 @@ ELSE
                 if (attempt == null)
                     return model_Result<int>.Fail("Không tìm thấy lượt thi hoặc bạn không có quyền hủy kết quả.");
 
-                string error = ApplyAttemptVoid(attempt, input.VoidReason, currentUser.UserId, DateTime.UtcNow);
+                string error = ApplyAttemptVoid(attempt, input.VoidReason, currentUser.UserId, _clock.UtcNow);
                 if (error != null)
                     return model_Result<int>.Fail(error);
 
@@ -1380,7 +1349,7 @@ ELSE
                 if (attempt == null)
                     return model_Result<decimal>.Fail(AttemptGradeNotFound);
 
-                string error = ApplyAttemptGrade(attempt, score, input.TeacherFeedback, currentUser.UserId, DateTime.Now);
+                string error = ApplyAttemptGrade(attempt, score, input.TeacherFeedback, currentUser.UserId, _clock.LegacyLocalNow());
                 if (error != null)
                     return model_Result<decimal>.Fail(error);
 
@@ -1420,7 +1389,7 @@ ELSE
         {
             if (currentUser == null || (!currentUser.IsTeacher && !currentUser.IsAdmin))
                 return 0;
-            DateTime graceEnded = ExpirySweepCutoff(DateTime.Now);
+            DateTime graceEnded = ExpirySweepCutoff(_clock.LegacyLocalNow());
             var scoped = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking()
                 .Where(a => a.Status == ExamAttemptStatus.Doing && a.ExpiresAt < graceEnded &&
                     (!examId.HasValue || a.ExamId == examId.Value)), currentUser);
@@ -1452,7 +1421,7 @@ ELSE
                 await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", attemptId)
                     .ToListAsync();
                 var attempt = await _db.ExamAttempts.FirstOrDefaultAsync(a => a.Id == attemptId);
-                if (attempt == null || !CanSweepExpired(attempt, DateTime.Now))
+                if (attempt == null || !CanSweepExpired(attempt, _clock.LegacyLocalNow()))
                     return false;
                 await _db.Entry(attempt).Collection(a => a.Answers).LoadAsync();
                 var examQuestions = await _db.ExamQuestions.Include(eq => eq.Question).AsNoTracking()
@@ -1597,14 +1566,15 @@ ELSE
                 attemptId, studentId).SingleOrDefaultAsync();
         }
 
-        internal static ExamAttemptResultViewModel BuildReceiptOnly(ExamAttempt attempt)
+        internal static ExamAttemptResultViewModel BuildReceiptOnly(ExamAttempt attempt, bool allowStudentViewResult)
         {
             return new ExamAttemptResultViewModel
             {
                 AttemptId = attempt.Id,
                 ExamTitle = "Biên nhận nộp bài",
                 ReceiptOnly = true,
-                TotalScore = attempt.TotalScore,
+                ResultWithheld = !allowStudentViewResult,
+                TotalScore = allowStudentViewResult ? attempt.TotalScore : 0m,
                 SubmittedAt = attempt.SubmitTime,
                 Status = attempt.Status
             };
@@ -1626,10 +1596,35 @@ ELSE
                 (a.Status == ExamAttemptStatus.Submitted || a.Status == ExamAttemptStatus.TimeoutSubmitted));
         }
 
-        internal static string AnswerVersion(ExamAttemptAnswer answer) => AnswerVersion(answer.UpdatedAt);
+        internal static string AnswerVersion(ExamAttemptAnswer answer) =>
+            answer.AnswerRevision.ToString(CultureInfo.InvariantCulture);
 
-        private static string AnswerVersion(DateTime updatedAt) =>
-            new SqlDateTime(updatedAt).Value.Ticks.ToString(CultureInfo.InvariantCulture);
+        private static bool ValidAnswerRevision(long? revision) =>
+            revision.HasValue && revision.Value >= 0 && revision.Value < long.MaxValue;
+
+        // Called only while submission owns the same attempt lock as autosave.
+        // A newer DB answer is never replaced just because a client submits a stale draft.
+        internal static bool TryApplyFinalAnswer(ExamAttemptAnswer answer, SaveAnswerInputModel input, DateTime now)
+        {
+            if (answer == null || input == null || !ValidAnswerRevision(input.ExpectedAnswerRevision))
+                return false;
+
+            long expected = input.ExpectedAnswerRevision.Value;
+            if (answer.AnswerRevision == expected + 1 &&
+                string.Equals(answer.StudentAnswerJson, input.StudentAnswerJson, StringComparison.Ordinal))
+                return true; // exact autosave already committed; lost ACK
+
+            if (answer.AnswerRevision != expected)
+                return false;
+
+            if (answer.AnswerRevision == long.MaxValue)
+                return false;
+
+            answer.StudentAnswerJson = input.StudentAnswerJson;
+            answer.AnswerRevision++;
+            answer.UpdatedAt = now;
+            return true;
+        }
 
         private IQueryable<ExamPracticeArtifactSummary> ArtifactSummaries(int attemptId)
         {
@@ -1658,28 +1653,19 @@ ELSE
         /// <summary>
         /// Chỉ chốt hộ khi đã qua cả thời gian ân hạn mạng, để bài nộp đúng giờ còn đang gửi không bị bỏ đáp án.
         /// </summary>
-        internal static bool CanSweepExpired(ExamAttempt attempt, DateTime now)
-        {
-            return attempt.Status == ExamAttemptStatus.Doing && !AcceptsAnswers(attempt, now);
-        }
+        internal static bool CanSweepExpired(ExamAttempt attempt, DateTime now) =>
+            ExamExpiryPolicy.CanSweepExpired(attempt, now);
 
-        internal static DateTime ExpirySweepCutoff(DateTime now) => now.AddSeconds(-NetworkGracePeriodSeconds);
+        internal static DateTime ExpirySweepCutoff(DateTime now) => ExamExpiryPolicy.ExpirySweepCutoff(now);
 
-        internal static bool AcceptsAnswers(ExamAttempt attempt, DateTime now)
-        {
-            return attempt.Status == ExamAttemptStatus.Doing &&
-                now <= attempt.ExpiresAt.AddSeconds(NetworkGracePeriodSeconds);
-        }
+        internal static bool AcceptsAnswers(ExamAttempt attempt, DateTime now) =>
+            ExamExpiryPolicy.AcceptsAnswers(attempt, now);
 
-        internal static bool HasExpired(ExamAttempt attempt, DateTime now)
-        {
-            return now >= attempt.ExpiresAt;
-        }
+        internal static bool HasExpired(ExamAttempt attempt, DateTime now) =>
+            ExamExpiryPolicy.HasExpired(attempt, now);
 
-        internal static int RemainingSeconds(DateTime expiresAt, DateTime now)
-        {
-            return (int)Math.Max(0, Math.Ceiling((expiresAt - now).TotalSeconds));
-        }
+        internal static int RemainingSeconds(DateTime expiresAt, DateTime now) =>
+            ExamExpiryPolicy.RemainingSeconds(expiresAt, now);
 
         internal static bool CanReviewAttempt(ExamAttemptStatus status)
         {
@@ -1689,6 +1675,7 @@ ELSE
         private sealed class AttemptResultRow
         {
             public ExamAttemptResultViewModel Result { get; set; }
+            public bool AllowStudentViewResult { get; set; }
             public int? ClassSchoolId { get; set; }
             public IEnumerable<ResultAnswerRow> Answers { get; set; }
         }
@@ -1704,6 +1691,7 @@ ELSE
         private static readonly Expression<Func<ExamAttempt, AttemptResultRow>> AttemptResultProjection = attempt =>
             new AttemptResultRow
             {
+                AllowStudentViewResult = attempt.Exam != null && attempt.Exam.AllowStudentViewResult,
                 ClassSchoolId = attempt.Student == null || attempt.Student.SchoolClass == null
                     ? (int?)null : attempt.Student.SchoolClass.SchoolId,
                 Result = new ExamAttemptResultViewModel
@@ -1766,6 +1754,13 @@ ELSE
         private static ExamAttemptResultViewModel BuildAttemptResult(AttemptResultRow attempt, UserSessionModel currentUser,
             IList<ExamPracticeArtifactSummary> artifacts)
         {
+            if (currentUser != null && currentUser.IsStudent && !attempt.AllowStudentViewResult)
+                return BuildReceiptOnly(new ExamAttempt
+                {
+                    Id = attempt.Result.AttemptId,
+                    SubmitTime = attempt.Result.SubmittedAt,
+                    Status = attempt.Result.Status
+                }, false);
             var artifactLookup = (artifacts ?? new List<ExamPracticeArtifactSummary>()).ToDictionary(a => a.QuestionId);
             var answers = attempt.Answers
                 .Where(a => AccessScopeService.CanSchoolAdminReadMaterial(currentUser, a.SchoolId))
@@ -1978,7 +1973,7 @@ ELSE
             Exam exam,
             ExamAttempt attempt,
             IList<ExamQuestion> examQuestions,
-            IQuestionStrategyFactory strategyFactory)
+            IQuestionStrategyFactory strategyFactory, DateTime? currentTime = null)
         {
             var questionLookup = examQuestions.ToDictionary(eq => eq.QuestionId, eq => eq);
 
@@ -1992,7 +1987,7 @@ ELSE
                 DurationMinutes = exam.DurationMinutes,
                 StartTime = attempt.StartTime,
                 ExpiresAt = attempt.ExpiresAt,
-                RemainingSeconds = RemainingSeconds(attempt.ExpiresAt, DateTime.Now),
+                RemainingSeconds = RemainingSeconds(attempt.ExpiresAt, (currentTime ?? SystemClock.Instance.LegacyLocalNow())),
                 FocusMonitoringEnabled = attempt.FocusMonitoringEnabled
             };
 
@@ -2049,9 +2044,9 @@ ELSE
         internal static ExamPaperViewModel BuildPreviewExamPaperViewModel(
             Exam exam,
             IList<ExamQuestion> selectedQuestions,
-            IQuestionStrategyFactory strategyFactory)
+            IQuestionStrategyFactory strategyFactory, DateTime? currentTime = null)
         {
-            DateTime now = DateTime.Now;
+            DateTime now = currentTime ?? SystemClock.Instance.LegacyLocalNow();
             var paper = new ExamPaperViewModel
             {
                 AttemptId = 0,
@@ -2187,83 +2182,4 @@ ELSE
         #endregion
     }
 
-    internal sealed class TeacherDashboardExpirySweep
-    {
-        private static readonly TeacherDashboardExpirySweep Hosted =
-            new TeacherDashboardExpirySweep(HostingEnvironment.QueueBackgroundWorkItem, RunAsync);
-
-        private readonly ConcurrentDictionary<int, byte> _pending = new ConcurrentDictionary<int, byte>();
-        private readonly Action<Func<CancellationToken, Task>> _queue;
-        private readonly Func<int, CancellationToken, Task> _sweep;
-
-        internal TeacherDashboardExpirySweep(Action<Func<CancellationToken, Task>> queue,
-            Func<int, CancellationToken, Task> sweep)
-        {
-            _queue = queue;
-            _sweep = sweep;
-        }
-
-        internal static void Schedule(int teacherId)
-        {
-            if (HostingEnvironment.IsHosted)
-                Hosted.Enqueue(teacherId);
-        }
-
-        internal void Enqueue(int teacherId)
-        {
-            if (!_pending.TryAdd(teacherId, 0))
-                return;
-
-            try
-            {
-                _queue(async stopping =>
-                {
-                    try
-                    {
-                        stopping.ThrowIfCancellationRequested();
-                        await _sweep(teacherId, stopping);
-                    }
-                    catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-                    {
-                    }
-                    catch (Exception ex)
-                    {
-                        Trace.TraceWarning("Teacher dashboard expiry sweep failed: {0}", ex.GetType().Name);
-                    }
-                    finally
-                    {
-                        _pending.TryRemove(teacherId, out _);
-                    }
-                });
-            }
-            catch (InvalidOperationException ex)
-            {
-                _pending.TryRemove(teacherId, out _);
-                Trace.TraceWarning("Teacher dashboard expiry sweep queue unavailable: {0}", ex.GetType().Name);
-            }
-        }
-
-        private static async Task RunAsync(int teacherId, CancellationToken stopping)
-        {
-            using (var db = new ItExamDbContext())
-            {
-                var teacher = await db.Users.AsNoTracking()
-                    .Where(u => u.Id == teacherId && u.IsActive && u.Role == UserRole.Teacher)
-                    .Select(u => new UserSessionModel
-                    {
-                        UserId = u.Id,
-                        Role = u.Role,
-                        SchoolId = u.SchoolId,
-                        SubjectId = u.SubjectId
-                    })
-                    .SingleOrDefaultAsync(stopping);
-                if (teacher == null)
-                    return;
-
-                var service = new ExamWorkflowService(db, new AuthVerificationService(db, new SessionHelper()),
-                    new QuestionStrategyFactory());
-                await service.FinalizeExpiredAttemptsAsync(teacher, stopping);
-            }
-        }
-    }
 }

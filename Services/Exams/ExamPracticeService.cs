@@ -114,17 +114,28 @@ namespace itexam_v2.Services.Exams
                 string studentEmail = await PracticeWorkspaceService.FindOptionalGoogleEmailAsync(_db, student);
                 if (artifact != null)
                 {
-                    artifact.PermissionId = await _storage.OpenPracticeFileAsync(artifact.CloudFileId, artifact.PermissionId, studentEmail);
-                    if (DateTime.Now >= context.ExpiresAt)
-                    {
-                        await LockDriveArtifactAsync(_storage, artifact);
-                    }
-                    await _db.SaveChangesAsync();
-                    transaction.Commit();
-                    if (artifact.EditUrl == null)
+                    if (artifact.DriveLockedAt.HasValue)
                         return model_Result<ExamPracticeWorkspaceViewModel>.Fail(closedMessage);
-                    return model_Result<ExamPracticeWorkspaceViewModel>.Success(
-                        Workspace(questionId, context.Options.AppType, artifact.EditUrl, null));
+                    var job = await PracticeDriveQueue.FindForUpdateAsync(_db, PracticeDriveJobKind.ReopenExamFile, artifact.Id);
+                    if (PracticeDriveQueue.IsReopenCompleted(job))
+                    {
+                        _db.PracticeDriveJobs.Remove(job);
+                        await _db.SaveChangesAsync();
+                        transaction.Commit();
+                        return model_Result<ExamPracticeWorkspaceViewModel>.Success(
+                            Workspace(questionId, context.Options.AppType, artifact.EditUrl, null));
+                    }
+                    bool failed = job?.FailedAtUtc.HasValue == true;
+                    if (job == null || failed)
+                    {
+                        await PracticeDriveQueue.EnqueueAsync(_db, PracticeDriveJobKind.ReopenExamFile, artifact.Id,
+                            studentEmail: studentEmail);
+                        await _db.SaveChangesAsync();
+                    }
+                    transaction.Commit();
+                    PracticeDriveQueueWorker.Wake();
+                    return failed ? model_Result<ExamPracticeWorkspaceViewModel>.Fail(PracticeDriveQueue.FailedMessage)
+                        : Preparing(questionId, context.Options.AppType);
                 }
 
                 DateTime now = DateTime.Now;
@@ -417,8 +428,13 @@ namespace itexam_v2.Services.Exams
 
         private static void MarkAnswer(ExamAttemptAnswer answer, string state, DateTime now)
         {
-            answer.StudentAnswerJson = JsonConvert.SerializeObject(new { practice = state });
-            answer.UpdatedAt = now;
+            var payload = JsonConvert.SerializeObject(new { practice = state });
+            if (!string.Equals(answer.StudentAnswerJson, payload, StringComparison.Ordinal))
+            {
+                answer.StudentAnswerJson = payload;
+                answer.AnswerRevision++;
+                answer.UpdatedAt = now;
+            }
         }
 
         private static ExamPracticeWorkspaceViewModel Workspace(int questionId, WorkspaceAppType appType, string url, DateTime? uploadedAt)

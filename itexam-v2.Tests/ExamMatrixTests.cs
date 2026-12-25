@@ -31,6 +31,7 @@ namespace ItExam.Tests
                 MaxAttempts = 10,
                 AccessCode = "practice",
                 IsPublished = true,
+                AllowStudentViewResult = true,
                 ShuffleQuestions = false,
                 ShuffleOptions = false,
                 QuestionMatrixJson = "{\"1\":1}",
@@ -51,6 +52,8 @@ namespace ItExam.Tests
             Assert.That(copy.SubjectId, Is.EqualTo(source.SubjectId));
             Assert.That(copy.CreatedByUserId, Is.EqualTo(11));
             Assert.That(copy.IsPublished, Is.False);
+            Assert.That(copy.AllowStudentViewResult, Is.True);
+            Assert.That(new Exam().AllowStudentViewResult, Is.False);
             Assert.That(copy.AccessCode, Is.Null);
             Assert.That(copy.MaxAttempts, Is.EqualTo(1));
             Assert.That(copy.ExamAttempts, Is.Empty);
@@ -293,8 +296,9 @@ namespace ItExam.Tests
             Assert.That(visible.Any(a => AccessScopeService.CanAccessExamSchool(student, a.Exam.SchoolId)), Is.EqualTo(detailed));
             if (allowed && !detailed)
             {
-                var receipt = ExamWorkflowService.BuildReceiptOnly(attempt);
+                var receipt = ExamWorkflowService.BuildReceiptOnly(attempt, true);
                 Assert.That(receipt.ReceiptOnly, Is.True);
+                Assert.That(receipt.ResultWithheld, Is.False);
                 Assert.That(receipt.ExamId, Is.Zero);
                 Assert.That(receipt.ExamTitle, Is.Not.EqualTo(attempt.Exam.Title));
                 Assert.That(receipt.QuestionReviews, Is.Empty);

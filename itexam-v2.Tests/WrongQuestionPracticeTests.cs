@@ -55,6 +55,45 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void PublishedWrongAnswers_OnlyAllowsDisclosedOwnedSubmittedResults()
+        {
+            var hidden = new ExamAttemptAnswer
+            {
+                QuestionId = 1, Question = BuildSingleChoiceQuestion(1),
+                Attempt = new ExamAttempt
+                {
+                    StudentId = 7, Status = ExamAttemptStatus.Submitted,
+                    Exam = new Exam { SchoolId = 2, AllowStudentViewResult = false }
+                }
+            };
+            var published = new ExamAttemptAnswer
+            {
+                QuestionId = 2, Question = BuildSingleChoiceQuestion(2),
+                Attempt = new ExamAttempt
+                {
+                    StudentId = 7, Status = ExamAttemptStatus.TimeoutSubmitted,
+                    Exam = new Exam { SchoolId = 2, AllowStudentViewResult = true }
+                }
+            };
+            var foreign = new ExamAttemptAnswer
+            {
+                QuestionId = 3, Question = BuildSingleChoiceQuestion(3),
+                Attempt = new ExamAttempt
+                {
+                    StudentId = 8, Status = ExamAttemptStatus.Submitted,
+                    Exam = new Exam { SchoolId = 2, AllowStudentViewResult = true }
+                }
+            };
+            var answers = new[] { hidden, published, foreign }.AsQueryable();
+            Assert.That(WrongQuestionPracticeService.PublishedWrongAnswers(answers, 7, 2)
+                .Select(a => a.QuestionId), Is.EqualTo(new[] { 2 }));
+
+            hidden.Attempt.Exam.AllowStudentViewResult = true;
+            Assert.That(WrongQuestionPracticeService.PublishedWrongAnswers(answers, 7, 2)
+                .Select(a => a.QuestionId), Is.EqualTo(new[] { 1, 2 }));
+        }
+
+        [Test]
         public void BuildWrongQuestionPage_AggregatesDuplicates_ExcludesCloudAndInactive()
         {
             var q1 = BuildSingleChoiceQuestion(101);

@@ -164,23 +164,35 @@ namespace itexam_v2.Services.Practices
                             return model_Result<StudentPractice>.Fail("Bài thực hành đã hết thời gian chỉnh sửa.");
                         }
 
+                        var reopen = await PracticeDriveQueue.FindForUpdateAsync(_db, PracticeDriveJobKind.ReopenPracticeFile, practice.Id);
+                        if (PracticeDriveQueue.IsReopenCompleted(reopen) &&
+                            PracticeDriveQueue.CanResumePractice(practice, DateTime.Now) &&
+                            practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit)
+                        {
+                            _db.PracticeDriveJobs.Remove(reopen);
+                            await _db.SaveChangesAsync();
+                            transaction.Commit();
+                            _db.Entry(practice).State = EntityState.Detached;
+                            practice.Topic = topic;
+                            return model_Result<StudentPractice>.Success(practice, "Đã mở lại quyền chỉnh sửa bài thực hành.");
+                        }
+
+                        // A claimed expiry lock may still be executing Drive; do not grant while it is active.
+                        var expiryLock = await PracticeDriveQueue.FindForUpdateAsync(_db, PracticeDriveJobKind.LockPracticeFile, practice.Id);
+                        if (expiryLock?.LeaseToken.HasValue == true)
+                            return model_Result<StudentPractice>.Fail("Bài thực hành đang được khóa. Hãy thử lại sau.");
                         await PracticeDriveQueue.CancelPendingAsync(_db, PracticeDriveJobKind.LockPracticeFile, practice.Id);
-                        practice.PermissionId = await _cloudProvider.OpenPracticeFileAsync(practice.CloudFileId,
-                            practice.PermissionId, await FindOptionalGoogleEmailAsync(_db, currentUser));
-
-                        if (practice.AccessMode != WorkspaceAccessMode.AnyoneCanEdit || !practice.EditExpiresAt.HasValue)
-                            practice.EditExpiresAt = DateTime.Now.AddMinutes(durationMins);
-                        practice.AccessMode = WorkspaceAccessMode.AnyoneCanEdit;
-                        practice.Status = PracticeStatus.InProgress;
-
-                        practice.Topic = null;
-                        await _db.SaveChangesAsync();
+                        if (reopen == null || reopen.FailedAtUtc.HasValue || PracticeDriveQueue.IsReopenCompleted(reopen))
+                        {
+                            await PracticeDriveQueue.EnqueueAsync(_db, PracticeDriveJobKind.ReopenPracticeFile, practice.Id,
+                                studentEmail: await FindOptionalGoogleEmailAsync(_db, currentUser));
+                            await _db.SaveChangesAsync();
+                        }
                         transaction.Commit();
-
+                        PracticeDriveQueueWorker.Wake();
                         _db.Entry(practice).State = EntityState.Detached;
                         practice.Topic = topic;
-
-                        return model_Result<StudentPractice>.Success(practice, "Đã mở lại quyền chỉnh sửa bài thực hành.");
+                        return model_Result<StudentPractice>.Success(practice, PracticeDriveQueue.PreparingMessage);
                     }
 
                     string safeClassName = !string.IsNullOrWhiteSpace(currentUser.ClassName) ? currentUser.ClassName : $"K{(int)topic.Grade}";
@@ -271,10 +283,14 @@ namespace itexam_v2.Services.Practices
                 return model_Result<bool>.Fail("Không tìm thấy bài thực hành.");
             }
 
+            var reopen = await _db.PracticeDriveJobs.AsNoTracking().SingleOrDefaultAsync(j =>
+                j.Kind == PracticeDriveJobKind.ReopenPracticeFile && j.TargetId == practiceId);
+            if (reopen?.FailedAtUtc.HasValue == true)
+                return model_Result<bool>.Fail(PracticeDriveQueue.FailedMessage);
+            if (PracticeDriveQueue.IsReopenPending(reopen))
+                return model_Result<bool>.Success(false, PracticeDriveQueue.PreparingMessage);
             if (practice.AppType == WorkspaceAppType.DrawIO || !string.IsNullOrEmpty(practice.CloudFileId))
-            {
                 return model_Result<bool>.Success(true);
-            }
 
             bool failed = await _db.PracticeDriveJobs.AsNoTracking().AnyAsync(j => j.Kind == PracticeDriveJobKind.CreatePracticeFile &&
                 j.TargetId == practiceId && j.FailedAtUtc != null);
@@ -641,6 +657,10 @@ namespace itexam_v2.Services.Practices
                         return model_Result<bool>.Fail("Bạn không có quyền thao tác trên bài thực hành này.");
                     }
 
+                    if (practice.AppType != WorkspaceAppType.DrawIO &&
+                        await PracticeDriveQueue.HasPendingReopenAsync(_db, practice.Id))
+                        return model_Result<bool>.Fail("Tệp đang được mở quyền chỉnh sửa. Hãy thử đóng bài sau ít giây.");
+
                     if (practice.AppType == WorkspaceAppType.DrawIO)
                     {
                         switch (ResolveDrawingClose(practice, currentUser, markAsSubmitted, openedToken))
@@ -672,6 +692,7 @@ namespace itexam_v2.Services.Practices
                             await _cloudProvider.SetPracticeFileEditableAsync(practice.CloudFileId, practice.PermissionId, editable: false);
                     }
 
+                    await PracticeDriveQueue.CancelPendingAsync(_db, PracticeDriveJobKind.ReopenPracticeFile, practice.Id);
                     MarkPracticeClosed(practice, DateTime.Now, markAsSubmitted);
 
                     await _db.SaveChangesAsync();
@@ -818,6 +839,11 @@ namespace itexam_v2.Services.Practices
                     return model_Result<object>.Fail("Bạn không có quyền chấm điểm bài thực hành của học sinh lớp khác.");
                 }
 
+                if (practice.AppType != WorkspaceAppType.DrawIO &&
+                    await PracticeDriveQueue.HasPendingReopenAsync(_db, practice.Id))
+                    return model_Result<object>.Fail("Tệp đang được mở quyền chỉnh sửa. Hãy thử chấm lại sau ít giây.");
+
+                await PracticeDriveQueue.CancelPendingAsync(_db, PracticeDriveJobKind.ReopenPracticeFile, practice.Id);
                 if (!await ApplyGradeAsync(_cloudProvider, practice, currentUser.UserId, parsedScore, cleanFeedback))
                 {
                     return model_Result<object>.Fail("Tệp cũ còn mở quyền sửa. Hãy liên hệ quản trị viên để chuyển tệp sang chế độ riêng tư.");

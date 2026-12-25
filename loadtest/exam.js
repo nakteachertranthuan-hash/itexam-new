@@ -94,7 +94,8 @@ export default function (schedule) {
         ok(typeof attempt === 'string' && /^\d+$/.test(attempt), 'attempt id');
         const cards = page.html().find('.question-card[data-question-type="1"]');
         const questions = Array.from({ length: cards.size() }, (_, i) => cards.eq(i).attr('data-question-id'));
-        ok(questions.length > 0, 'single-choice fixtures');
+        const revisions = Object.fromEntries(questions.map((id, i) => [id, cards.eq(i).attr('data-answer-version')]));
+        ok(questions.length > 0 && questions.every(id => /^\d+$/.test(revisions[id] || '')), 'single-choice fixtures and revisions');
         if (mode === 'exam-drive') {
             const questionId = page.html().find('.question-card[data-question-type="7"]').first().attr('data-question-id');
             ok(!!questionId, 'practice question in exam');
@@ -118,9 +119,11 @@ export default function (schedule) {
                 const save = jsonFrom(post('/Exam/SaveAnswer', 'save', token, {
                     AttemptId: attempt,
                     QuestionId: qid,
+                    ExpectedAnswerRevision: revisions[qid],
                     StudentAnswerJson: JSON.stringify({ selectedId: Math.floor(i / questions.length) % 2 === 0 ? 'A' : 'B' }),
                 }));
-                ok(save?.IsSuccess === true, 'autosave accepted');
+                ok(save?.IsSuccess === true && typeof save.Data === 'string' && /^\d+$/.test(save.Data), 'autosave accepted');
+                revisions[qid] = save.Data;
                 i++;
                 nextSave += period * 1000;
                 if (nextSave <= Date.now()) nextSave = Date.now() + period * 1000;

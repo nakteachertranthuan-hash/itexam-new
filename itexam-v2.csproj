@@ -258,6 +258,7 @@
     </Compile>
     <Compile Include="Helpers\Encryption.cs" />
     <Compile Include="Helpers\ExamOptionDisplay.cs" />
+    <Compile Include="Helpers\Clock.cs" />
     <Compile Include="Helpers\WorkspaceStyle.cs" />
     <Compile Include="Helpers\Security\AccountActivation.cs" />
     <Compile Include="Helpers\Security\PasswordHasherHelper.cs" />
@@ -419,6 +420,10 @@
       <DependentUpon>202612140500420_AddVideoLessons.cs</DependentUpon>
     </Compile>
     <Compile Include="Migrations\202612240243030_AddExamFocusMonitoring.cs" />
+    <Compile Include="Migrations\202612250000000_AddExamResultPolicyAndAnswerRevision.cs" />
+    <Compile Include="Migrations\202612250000000_AddExamResultPolicyAndAnswerRevision.Designer.cs">
+      <DependentUpon>202612250000000_AddExamResultPolicyAndAnswerRevision.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\202612240243030_AddExamFocusMonitoring.Designer.cs">
       <DependentUpon>202612240243030_AddExamFocusMonitoring.cs</DependentUpon>
     </Compile>
@@ -479,6 +484,9 @@
     <Compile Include="Services\Dashboard\DashboardService.cs" />
     <Compile Include="Services\Exams\ExamQuestionMatrix.cs" />
     <Compile Include="Services\Exams\ExamWorkflowService.cs" />
+    <Compile Include="Services\Exams\ExamAnswerService.cs" />
+    <Compile Include="Services\Exams\ExamExpiryPolicy.cs" />
+    <Compile Include="Services\Exams\TeacherDashboardExpirySweep.cs" />
     <Compile Include="Services\Exams\QuestionIssueReportService.cs" />
     <Compile Include="Services\Exams\ExamDrawingZipService.cs" />
     <Compile Include="Services\Exams\ExamSubmissionZipService.cs" />
@@ -938,6 +946,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612240243030_AddExamFocusMonitoring.resx">
       <DependentUpon>202612240243030_AddExamFocusMonitoring.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612250000000_AddExamResultPolicyAndAnswerRevision.resx">
+      <DependentUpon>202612250000000_AddExamResultPolicyAndAnswerRevision.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

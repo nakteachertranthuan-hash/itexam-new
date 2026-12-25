@@ -15,6 +15,7 @@ using itexam_v2.Common.Models;
 using itexam_v2.Data;
 using itexam_v2.Migrations;
 using itexam_v2.Models.Entities;
+using itexam_v2.Models.Exams;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Questions;
@@ -122,6 +123,66 @@ namespace itexam_v2.Tests
                 var sqlError = error.GetBaseException() as SqlException;
                 Assert.That(sqlError?.Number, Is.EqualTo(2601));
                 Assert.That(sqlError.Message, Does.Contain("UX_ExamAttempts_Active_ExamId_StudentId"));
+            }
+
+            int attemptId;
+            int questionId;
+            using (var db = OpenContext(connectionString))
+            {
+                var attempt = db.ExamAttempts.Include(a => a.Answers).Single(a => a.ExamId == examId);
+                attemptId = attempt.Id;
+                questionId = attempt.Answers.Single().QuestionId;
+                Assert.That(attempt.Answers.Single().AnswerRevision, Is.Zero);
+            }
+            const string optionA = "{\"selectedId\":\"A\"}";
+            const string optionB = "{\"selectedId\":\"B\"}";
+            Func<long?, string, SaveAnswerInputModel> answerInput = (revision, payload) => new SaveAnswerInputModel
+            {
+                AttemptId = attemptId, QuestionId = questionId, StudentAnswerJson = payload,
+                ExpectedAnswerRevision = revision
+            };
+            string committed;
+            string stale;
+            using (var first = OpenContext(connectionString))
+            using (var second = OpenContext(connectionString))
+            {
+                var responses = await Task.WhenAll(
+                    Task.Run(() => Service(first, student).SaveSingleAnswerAsync(answerInput(0, optionA))),
+                    Task.Run(() => Service(second, student).SaveSingleAnswerAsync(answerInput(0, optionB))));
+                Assert.That(responses.Count(r => r.IsSuccess), Is.EqualTo(1));
+                Assert.That(responses.Single(r => !r.IsSuccess).Data, Is.EqualTo("conflict"));
+                Assert.That(responses.Single(r => r.IsSuccess).Data, Is.EqualTo("1"));
+                committed = responses[0].IsSuccess ? optionA : optionB;
+                stale = responses[0].IsSuccess ? optionB : optionA;
+            }
+            using (var db = OpenContext(connectionString))
+            {
+                var replay = await Service(db, student).SaveSingleAnswerAsync(answerInput(0, committed));
+                Assert.That(replay.IsSuccess, Is.True, replay.Message);
+                Assert.That(replay.Data, Is.EqualTo("1"));
+
+                var toggle = await Service(db, student).ToggleFlagQuestionAsync(new ToggleFlagQuestionInputModel
+                {
+                    AttemptId = attemptId, QuestionId = questionId, IsFlagged = true
+                });
+                Assert.That(toggle.IsSuccess, Is.True, toggle.Message);
+            }
+            using (var db = OpenContext(connectionString))
+            {
+                var response = await Service(db, student).SubmitAndGradeExamAsync(new SubmitExamInputModel
+                {
+                    AttemptId = attemptId,
+                    FinalAnswers = new System.Collections.Generic.List<SaveAnswerInputModel> { answerInput(0, stale) }
+                });
+                Assert.That(response.IsSuccess, Is.False, "A stale manual submission must not grade or overwrite the current answer.");
+            }
+            using (var db = OpenContext(connectionString))
+            {
+                var latest = db.ExamAttemptAnswers.Single(a => a.AttemptId == attemptId && a.QuestionId == questionId);
+                Assert.That(latest.StudentAnswerJson, Is.EqualTo(committed));
+                Assert.That(latest.AnswerRevision, Is.EqualTo(1));
+                Assert.That(latest.IsFlagged, Is.True);
+                Assert.That(db.ExamAttempts.Single(a => a.Id == attemptId).Status, Is.EqualTo(ExamAttemptStatus.Doing));
             }
 
             using (var db = OpenContext(connectionString))

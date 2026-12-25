@@ -41,6 +41,7 @@ namespace itexam_v2.Controllers
         [HttpGet]
         public async Task<ActionResult> Index()
         {
+            Response.Cache.SetNoStore();
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _dashboardService.GetStudentDashboardAsync(currentUser);
             return View(result.Data);
@@ -49,6 +50,7 @@ namespace itexam_v2.Controllers
         [HttpGet]
         public async Task<ActionResult> ExamHistory(int page = 1)
         {
+            Response.Cache.SetNoStore();
             var result = await _dashboardService.GetStudentExamHistoryAsync(_sessionHelper.GetCurrentSession(), page);
             if (!result.IsSuccess) return new HttpStatusCodeResult(403);
             return View(result.Data);

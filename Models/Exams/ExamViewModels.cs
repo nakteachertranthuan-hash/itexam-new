@@ -30,6 +30,7 @@ namespace itexam_v2.Models.Exams
         /// Điểm cao nhất học sinh đạt được trong các lần làm bài trước (Null nếu chưa thi).
         /// </summary>
         public decimal? HighestScore { get; set; }
+        public bool AllowStudentViewResult { get; set; }
         public int? LatestResultAttemptId { get; set; }
         public bool HasExpiredAttempt { get; set; }
 
@@ -108,6 +109,10 @@ namespace itexam_v2.Models.Exams
         /// Chuỗi JSON biểu diễn câu trả lời của học sinh theo đúng định dạng từng loại câu hỏi.
         /// </summary>
         public string StudentAnswerJson { get; set; }
+
+        // Required for writes; optional on the model so timeout submission can preserve stored answers
+        // when an outdated client omits its revision.
+        public long? ExpectedAnswerRevision { get; set; }
     }
 
     public class LogFocusEventsInputModel
@@ -185,7 +190,7 @@ namespace itexam_v2.Models.Exams
     public class ExamSubmissionReceipt
     {
         public int AttemptId { get; set; }
-        public decimal TotalScore { get; set; }
+        public decimal? TotalScore { get; set; }
         public decimal? MaxPossibleScore { get; set; }
     }
 
@@ -376,6 +381,8 @@ namespace itexam_v2.Models.Exams
     public class ExamAttemptResultViewModel
     {
         public bool ReceiptOnly { get; set; }
+        /// <summary>Điểm và đáp án bị giữ lại theo thiết lập công bố của đề.</summary>
+        public bool ResultWithheld { get; set; }
         public bool HistoricalReadOnly { get; set; }
         public DateTime? VoidedAtUtc { get; set; }
         public string VoidReason { get; set; }

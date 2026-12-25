@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Globalization;
@@ -246,6 +247,38 @@ namespace itexam_v2.Tests
             Assert.That(input.QuestionId, Is.EqualTo(questionId == null ? (int?)null : int.Parse(questionId)));
         }
 
+        [Test]
+        public void AnswerVersionIsIndependentOfUpdatedAt()
+        {
+            var answer = new ExamAttemptAnswer { AnswerRevision = 5, UpdatedAt = DateTime.Now };
+            Assert.That(ExamWorkflowService.AnswerVersion(answer), Is.EqualTo("5"));
+            answer.UpdatedAt = answer.UpdatedAt.AddSeconds(30);
+            Assert.That(ExamWorkflowService.AnswerVersion(answer), Is.EqualTo("5"));
+        }
+
+        [Test]
+        public void FinalAnswerAppliesOnlyMatchingVersionAndRetriesAreIdempotent()
+        {
+            var now = new DateTime(2026, 12, 25, 1, 2, 3);
+            var answer = new ExamAttemptAnswer { AnswerRevision = 2, StudentAnswerJson = "old", UpdatedAt = now.AddMinutes(-1) };
+            var input = new SaveAnswerInputModel { ExpectedAnswerRevision = 2, StudentAnswerJson = "new" };
+            Assert.That(ExamWorkflowService.TryApplyFinalAnswer(answer, input, now), Is.True);
+            Assert.That(answer.AnswerRevision, Is.EqualTo(3));
+            Assert.That(answer.UpdatedAt, Is.EqualTo(now));
+            Assert.That(ExamWorkflowService.TryApplyFinalAnswer(answer, input, now.AddSeconds(1)), Is.True);
+            Assert.That(answer.AnswerRevision, Is.EqualTo(3));
+            Assert.That(answer.UpdatedAt, Is.EqualTo(now));
+
+            input.StudentAnswerJson = "NEW";
+            Assert.That(ExamWorkflowService.TryApplyFinalAnswer(answer, input, now), Is.False);
+            Assert.That(answer.StudentAnswerJson, Is.EqualTo("new"));
+            input.ExpectedAnswerRevision = null;
+            Assert.That(ExamWorkflowService.TryApplyFinalAnswer(answer, input, now), Is.False);
+            input.ExpectedAnswerRevision = 4;
+            Assert.That(ExamWorkflowService.TryApplyFinalAnswer(answer, input, now), Is.False);
+            Assert.That(answer.AnswerRevision, Is.EqualTo(3));
+        }
+
         [TestCase(0, 10, SessionVerifyStatus.SessionExpired)]
         [TestCase(5, 0, SessionVerifyStatus.SessionExpired)]
         [TestCase(null, 10, SessionVerifyStatus.Valid)]
@@ -366,13 +399,25 @@ namespace itexam_v2.Tests
         {
             var attempt = new ExamAttempt { Id = 0, TotalScore = 2.50m };
 
-            var receipt = ExamWorkflowService.BuildSubmissionReceipt(attempt, new decimal?[] { 1.25m, 2.50m });
+            var receipt = ExamWorkflowService.BuildSubmissionReceipt(attempt, new decimal?[] { 1.25m, 2.50m }, true);
 
             Assert.That(receipt.AttemptId, Is.Zero);
             Assert.That(receipt.TotalScore, Is.EqualTo(2.50m));
             Assert.That(receipt.MaxPossibleScore, Is.EqualTo(3.75m));
-            Assert.That(ExamWorkflowService.BuildSubmissionReceipt(attempt, new decimal?[] { 1m, null }).MaxPossibleScore, Is.Null);
-            Assert.That(ExamWorkflowService.BuildSubmissionReceipt(attempt, new decimal?[0]).MaxPossibleScore, Is.Null);
+            Assert.That(ExamWorkflowService.BuildSubmissionReceipt(attempt, new decimal?[] { 1m, null }, true).MaxPossibleScore, Is.Null);
+            Assert.That(ExamWorkflowService.BuildSubmissionReceipt(attempt, new decimal?[0], true).MaxPossibleScore, Is.Null);
+        }
+
+        [Test]
+        public void SubmissionReceipt_HidesBothScoresWhenResultsAreNotPublished()
+        {
+            var attempt = new ExamAttempt { Id = 10, TotalScore = 7.5m };
+            var receipt = ExamWorkflowService.BuildSubmissionReceipt(attempt, new decimal?[] { 10m }, false);
+
+            Assert.That(receipt.AttemptId, Is.EqualTo(10));
+            Assert.That(receipt.TotalScore, Is.Null);
+            Assert.That(receipt.MaxPossibleScore, Is.Null);
+            Assert.That(attempt.TotalScore, Is.EqualTo(7.5m));
         }
 
         [Test]

@@ -72,8 +72,15 @@
         @if (Model.ReceiptOnly)
         {
             <div class="card border-0 shadow-sm p-4">
-                <p>Điểm đã ghi nhận: <strong>@Model.TotalScore.ToString("0.###")</strong></p>
-                <p>Chỉ hiển thị biên nhận. Chi tiết đề và câu trả lời không khả dụng.</p>
+                @if (Model.ResultWithheld)
+                {
+                    <p><strong>Kết quả chưa được công bố.</strong> Em có thể xem điểm và đáp án sau khi giáo viên cho phép.</p>
+                }
+                else
+                {
+                    <p>Điểm đã ghi nhận: <strong>@Model.TotalScore.ToString("0.###")</strong></p>
+                    <p>Chỉ hiển thị biên nhận. Chi tiết đề và câu trả lời không khả dụng.</p>
+                }
                 <a href="@backUrl">@backText</a>
             </div>
         }

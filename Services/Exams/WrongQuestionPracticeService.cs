@@ -51,6 +51,21 @@ namespace itexam_v2.Services.Exams
             public DateTime SubmittedAt { get; set; }
         }
 
+        // Both list and grading endpoints must use the same disclosure policy.
+        internal static IQueryable<ExamAttemptAnswer> PublishedWrongAnswers(
+            IQueryable<ExamAttemptAnswer> answers, int studentId, int schoolId)
+        {
+            return answers.Where(a => a.Attempt.StudentId == studentId
+                && (a.Attempt.Status == ExamAttemptStatus.Submitted || a.Attempt.Status == ExamAttemptStatus.TimeoutSubmitted)
+                && !a.Attempt.VoidedAtUtc.HasValue
+                && a.Attempt.Exam.SchoolId == schoolId
+                && a.Attempt.Exam.AllowStudentViewResult
+                && !a.IsCorrect
+                && a.Question != null
+                && a.Question.IsActive
+                && a.Question.QuestionType != QuestionType.CloudPractice);
+        }
+
         public async Task<model_Result<WrongQuestionPracticePageViewModel>> GetWrongQuestionsAsync(
             UserSessionModel student,
             int? examId = null,
@@ -64,18 +79,7 @@ namespace itexam_v2.Services.Exams
             int studentId = student.UserId;
             int schoolId = student.SchoolId.Value;
 
-            var wrongRows = await _db.ExamAttemptAnswers
-                .AsNoTracking()
-                .Include(a => a.Question)
-                .Include(a => a.Attempt)
-                .Include(a => a.Attempt.Exam)
-                .Where(a => a.Attempt.StudentId == studentId
-                            && (a.Attempt.Status == ExamAttemptStatus.Submitted || a.Attempt.Status == ExamAttemptStatus.TimeoutSubmitted)
-                            && a.Attempt.Exam.SchoolId == schoolId
-                            && !a.IsCorrect
-                            && a.Question != null
-                            && a.Question.IsActive
-                            && a.Question.QuestionType != QuestionType.CloudPractice)
+            var wrongRows = await PublishedWrongAnswers(_db.ExamAttemptAnswers.AsNoTracking(), studentId, schoolId)
                 .Select(a => new WrongAnswerProjection
                 {
                     QuestionId = a.QuestionId,
@@ -113,19 +117,11 @@ namespace itexam_v2.Services.Exams
             int schoolId = student.SchoolId.Value;
 
             // Xác minh câu hỏi thực sự nằm trong tập câu làm sai của chính học sinh (chống dò câu hỏi trái phép)
-            var latestWrong = await _db.ExamAttemptAnswers
-                .AsNoTracking()
+            var latestWrong = await PublishedWrongAnswers(_db.ExamAttemptAnswers.AsNoTracking(), studentId, schoolId)
                 .Include(a => a.Question)
                 .Include(a => a.Attempt)
                 .Include(a => a.Attempt.Exam)
-                .Where(a => a.QuestionId == input.QuestionId
-                            && a.Attempt.StudentId == studentId
-                            && (a.Attempt.Status == ExamAttemptStatus.Submitted || a.Attempt.Status == ExamAttemptStatus.TimeoutSubmitted)
-                            && a.Attempt.Exam.SchoolId == schoolId
-                            && !a.IsCorrect
-                            && a.Question != null
-                            && a.Question.IsActive
-                            && a.Question.QuestionType != QuestionType.CloudPractice)
+                .Where(a => a.QuestionId == input.QuestionId)
                 .OrderByDescending(a => a.Attempt.SubmitTime ?? a.Attempt.StartTime)
                 .FirstOrDefaultAsync();
 

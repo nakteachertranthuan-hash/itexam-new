@@ -249,9 +249,44 @@ namespace ItExam.Tests
             Assert.That(QuestionIssueReportService.MapReportItem(report, null).QuestionSnippet, Does.Contain("bản sửa"));
         }
 
+        [Test]
+        public void HiddenResultReturnsOnlyReceiptForStudentAndPreservesTeacherReview()
+        {
+            var attempt = Attempt(ExamQuestionV1());
+            attempt.Exam.AllowStudentViewResult = false;
+            attempt.Status = ExamAttemptStatus.Submitted;
+            attempt.SubmitTime = Now;
+            attempt.TotalScore = 2m;
+            attempt.TeacherFeedback = "Không công bố";
+            var student = new UserSessionModel { Role = UserRole.Student };
+
+            var hidden = ExamWorkflowService.BuildAttemptResult(attempt, student);
+            Assert.That(hidden.ReceiptOnly, Is.True);
+            Assert.That(hidden.ResultWithheld, Is.True);
+            Assert.That(hidden.AttemptId, Is.EqualTo(attempt.Id));
+            Assert.That(hidden.SubmittedAt, Is.EqualTo(Now));
+            Assert.That(hidden.TotalScore, Is.Zero);
+            Assert.That(hidden.MaxPossibleScore, Is.Null);
+            Assert.That(hidden.TeacherFeedback, Is.Null);
+            Assert.That(hidden.QuestionReviews, Is.Empty);
+            Assert.That(hidden.FocusEvents, Is.Empty);
+
+            var teacherView = ExamWorkflowService.BuildAttemptResult(attempt,
+                new UserSessionModel { Role = UserRole.Teacher });
+            Assert.That(teacherView.ReceiptOnly, Is.False);
+            Assert.That(teacherView.TotalScore, Is.EqualTo(2m));
+            Assert.That(teacherView.QuestionReviews.Single().AnswerKeyJson, Is.EqualTo(KeyA));
+
+            attempt.Exam.AllowStudentViewResult = true;
+            var disclosed = ExamWorkflowService.BuildAttemptResult(attempt, student);
+            Assert.That(disclosed.ReceiptOnly, Is.False);
+            Assert.That(disclosed.TotalScore, Is.EqualTo(2m));
+            Assert.That(disclosed.QuestionReviews.Single().AnswerKeyJson, Is.EqualTo(KeyA));
+        }
+
         private static ExamQuestion ExamQuestionV1()
         {
-            var exam = new Exam { Id = 3, Title = "Kiểm tra 15 phút", ShuffleOptions = false, IsPublished = true };
+            var exam = new Exam { Id = 3, Title = "Kiểm tra 15 phút", ShuffleOptions = false, IsPublished = true, AllowStudentViewResult = true };
             var question = new Question
             {
                 Id = 5,

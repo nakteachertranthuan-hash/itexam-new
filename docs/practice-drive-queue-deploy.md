@@ -31,3 +31,25 @@ Giới hạn đồng thời `GoogleDrive:MaxConcurrentRequests` và thử lại 
   dòng có `FailedAtUtc` là việc tạo tệp đã hết lượt thử (học sinh bấm mở lại để thử tiếp) hoặc việc khóa tệp đang
   thử lại mỗi 5 phút.
 - Không chạy kiểm thử tải trên production.
+
+
+## Mở lại quyền chỉnh sửa (PERF-03)
+
+- Thêm hai loại job số nguyên: `ReopenExamFile = 5`, `ReopenPracticeFile = 6`. Không thêm cột SQL.
+- API mở bài ghi job, commit, trả trạng thái chuẩn bị; worker thực hiện cấp lại quyền Drive ngoài transaction và kiểm tra trạng thái trước/sau khi gọi. Job mở thành công được giữ đến khi trình duyệt nhận lại kết quả; poll không xếp thêm job trong lúc job đang chờ.
+- Worker thu/chốt bài thi và worker khóa bài thực hành chờ job mở đang xử lý xong. Nếu đã nộp/hết giờ trong khi cấp quyền, không trả URL chỉnh sửa; xếp lại job khóa. Thao tác đóng/chấm bài thực hành đang mở quyền yêu cầu thử lại để tránh grant/lock xung đột.
+- Không trộn worker mới/cũ khi deploy: worker cũ không biết loại job 5/6 và có thể xóa chúng. Deploy ngoài giờ thi, dừng app pool/worker cũ rồi cập nhật app và metadata migration nếu cần.
+
+### WORKER-01 — kiểm chứng IIS/Plesk (không phải thay cấu hình production)
+
+MachineKey cố định và SQL Session State duy trì phiên/cookie qua recycle; SQL queue và lease duy trì **công việc**, không giữ tiến trình worker đang chạy. Worker vẫn khởi động từ Startup, dùng QueueBackgroundWorkItem, lease 120 giây, heartbeat, retry. Kiểm tra staging với IIS AlwaysRunning/Preload/Idle Time-out 0 nếu hosting hỗ trợ; thực tế cài đặt hosting chưa được kiểm chứng. Không thay MachineKey hay session config trong đợt này.
+
+Checklist staging:
+
+1. Mở lại bài thường và bài thi, quan sát pending -> ready; thử hai tab và SQL transaction không giữ khóa khi Drive chậm.
+2. Đặt breakpoint/delay trong hàm grant, đồng thời nộp bài thi hoặc để hết hạn bài thường; không có URL chỉnh sửa mới sau khi hết giờ, job khóa phải chạy sau. Kiểm tra quyền trên Drive thật.
+3. Recycle IIS khi Worker đang grant, trước/sau khi hoàn thành SQL; kiểm tra job được nhận lại sau lease, không file trùng, không hiển thị URL nếu đã đóng.
+4. Kiểm tra phiên đăng nhập, antiforgery token, autosave trong lần recycle.
+5. Kiểm tra worker đang chờ retry hoặc queue chưa rỗng khi app ngừng; xác minh job xử lý tiếp sau khi app khởi động.
+
+**Phạm vi còn lại:** các luồng upload PNG draw.io, đóng/chấm bài thường vẫn có lệnh Drive trong giao dịch; chưa refactor ở đây vì cần thay đổi riêng về outbox và xử lý nhất quán. Trường hợp worker mất lease giữa lệnh Drive, hoặc Google đã thay quyền nhưng client mất phản hồi, vẫn cần kiểm thử và biện pháp fencing/phục hồi (WORKER-02); SQL lease một mình không thể hủy lệnh Drive đang chạy. Chưa chạy SQL/Drive/IIS staging trong môi trường phát triển này.

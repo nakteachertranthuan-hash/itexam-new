@@ -1322,7 +1322,7 @@ namespace ItExam.Tests
                     MaxScoreAtStart = 3m, RequiresManualGrading = true
                 }
             };
-            return new ExamAttempt { Exam = new Exam(), Answers = answers, TotalScore = 7m };
+            return new ExamAttempt { Exam = new Exam { AllowStudentViewResult = true }, Answers = answers, TotalScore = 7m };
         }
     }
 
