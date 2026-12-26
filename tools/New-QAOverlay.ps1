@@ -39,7 +39,7 @@ foreach ($file in Get-ChildItem -LiteralPath $bin -Recurse -File) {
         Copy-Overlay $rel
     }
 }
-foreach ($required in @('bin\itexam-v2.dll','bin\Newtonsoft.Json.dll','bin\EntityFramework.dll','bin\EntityFramework.SqlServer.dll','bin\roslyn\csc.exe','Global.asax','Views\Exam\TakeExam.cshtml','Views\Account\Login.cshtml')) {
+foreach ($required in @('bin\itexam-v2.dll','bin\Newtonsoft.Json.dll','bin\EntityFramework.dll','bin\EntityFramework.SqlServer.dll','bin\roslyn\csc.exe','Global.asax','Views\Exam\TakeExam.cshtml','Views\Account\Login.cshtml','Views\Account\QaLoginSmoke.cshtml')) {
     if (-not (Test-Path -LiteralPath (Join-Path $overlay.FullName $required))) { throw "Missing required runtime file: $required" }
 }
 # Templates are deliberately outside the overlay and use a .txt suffix. Never deploy them automatically.
@@ -74,6 +74,42 @@ Set-Content -LiteralPath (Join-Path $review.FullName 'AppSettings.config.qa-smok
 
 Copy-Item -LiteralPath (Join-Path $repo 'tools\Test-QAConfig.ps1') -Destination $review.FullName
 Copy-Item -LiteralPath (Join-Path $repo 'docs\qa-overlay-deploy.md') -Destination $review.FullName
+
+# Validate both review templates using a temporary file-only fixture outside the artifact.
+# No SQL connection is made: placeholder values only; this fixture is removed in finally.
+$fixtureParent = Join-Path $env:RUNNER_TEMP ("qa-config-fixture-" + [Guid]::NewGuid().ToString('N'))
+$fixture = Join-Path $fixtureParent 'QA_itexam'
+try {
+    New-Item -ItemType Directory -Path (Join-Path $fixture 'App_Data\ITExamConfig') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $fixture 'Views') -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $review.FullName 'Views.Web.config.review-template.txt') -Destination (Join-Path $fixture 'Views\Web.config')
+    '<connectionStrings><add name="ItExamDbConnection" providerName="System.Data.SqlClient" connectionString="Data Source=not-a-server.invalid;Initial Catalog=nhtuymh5_test_ai;Integrated Security=True;MultipleActiveResultSets=True;Persist Security Info=False"/></connectionStrings>' |
+        Set-Content -LiteralPath (Join-Path $fixture 'App_Data\ITExamConfig\connectionStrings.config') -Encoding UTF8
+    ('<machineKey validationKey="' + ('A' * 128) + '" decryptionKey="' + ('B' * 64) + '" validation="HMACSHA256" decryption="AES" />') |
+        Set-Content -LiteralPath (Join-Path $fixture 'App_Data\ITExamConfig\machineKey.config') -Encoding UTF8
+    function Set-FixtureConfig([string]$Suffix) {
+        Copy-Item -LiteralPath (Join-Path $review.FullName ("Web.config" + $Suffix + ".review-template.txt")) -Destination (Join-Path $fixture 'Web.config') -Force
+        Copy-Item -LiteralPath (Join-Path $review.FullName ("AppSettings.config" + $Suffix + ".review-template.txt")) -Destination (Join-Path $fixture 'AppSettings.config') -Force
+    }
+    function Assert-ConfigRejects([bool]$Smoke) {
+        $rejected = $false
+        try { & (Join-Path $review.FullName 'Test-QAConfig.ps1') -SiteRoot $fixture -IsolationSmoke:$Smoke }
+        catch { $rejected = $true }
+        if (-not $rejected) { throw 'File-only QA config fixture accepted the wrong isolation/session mode.' }
+    }
+    Set-FixtureConfig ''
+    & (Join-Path $review.FullName 'Test-QAConfig.ps1') -SiteRoot $fixture
+    Assert-ConfigRejects $true
+    Set-FixtureConfig '.qa-smoke'
+    & (Join-Path $review.FullName 'Test-QAConfig.ps1') -SiteRoot $fixture -IsolationSmoke
+    Assert-ConfigRejects $false
+    (Get-Content -LiteralPath (Join-Path $fixture 'AppSettings.config') -Raw).Replace('value="true"', 'value="false"') |
+        Set-Content -LiteralPath (Join-Path $fixture 'AppSettings.config') -Encoding UTF8
+    Assert-ConfigRejects $true
+    Write-Host 'PASS: full and isolation-smoke QA config templates validated with file-only fixtures; mismatched/disabled mode rejected.'
+}
+finally { if (Test-Path -LiteralPath $fixtureParent) { Remove-Item -LiteralPath $fixtureParent -Recurse -Force } }
+
 # Verify final inventory has no root/server config, App_Data, credentials or SQL backup.
 $entries = @(Get-ChildItem -LiteralPath $overlay.FullName -Recurse -File)
 foreach ($file in $entries) {
