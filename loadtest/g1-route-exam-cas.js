@@ -11,9 +11,24 @@ const failures=new Rate('route_exam_cas_failure');
 export const options={scenarios:{route_exam_cas:{executor:'shared-iterations',vus:1,iterations:1,maxDuration:'2m'}},
  hosts:routeHosts,maxRedirects:0,insecureSkipTLSVerify:false,
  systemTags:['method','status','name','expected_response'],thresholds:{route_exam_cas_failure:['rate==0']}};
-function ok(v,label){failures.add(!v);if(!check(v,{[label]:x=>x===true}))fail('route exam CAS failed: '+label);}
-function req(method,path,name,body=null,ajax=false){return http.request(method,routeOrigin+path,body,{redirects:0,timeout:'15s',
- tags:{name},headers:ajax?{'X-Requested-With':'XMLHttpRequest',Accept:'application/json'}:{}});}
+// Fixed allowlisted status/check markers, separate from ACK receipt payload records.
+// Never serialize a path, body, response header, room code, token or credential.
+const safeSteps=new Set(["login-page","login","exam-index","protected-exam-start","exam-read","save","submit-stale","submit-confirm","submit-receipt","logout"]);
+const safeChecks=new Set(["token page","antiforgery token","JSON transport","JSON envelope","scoped exam attempt and questions","same attempt receipt","verified SQL checkpoint IDs","synthetic student login","private synthetic room","protected POST clean redirect","new zero revisions","A server committed with ACK","B server committed A at newer rev","same exam and three question IDs","server revisions before final submit","stale different-byte batch rejected","synthetic student logout"]);
+function ok(v,label){
+ if(!safeChecks.has(label))fail('unapproved CAS check label');
+ const passed=v===true;
+ console.log('ITEXAM_CAS_CHECK '+JSON.stringify({phase,check:label,passed}));
+ failures.add(!passed);if(!check(passed,{[label]:x=>x===true}))fail('route exam CAS failed: '+label);
+}
+function req(method,path,name,body=null,ajax=false){
+ if(!safeSteps.has(name))fail('unapproved CAS transport label');
+ const r=http.request(method,routeOrigin+path,body,{redirects:0,timeout:'15s',
+ tags:{name},headers:ajax?{'X-Requested-With':'XMLHttpRequest',Accept:'application/json'}:{}});
+ if(!Number.isInteger(r.status)||r.status<0||r.status>599)fail('unapproved CAS transport status');
+ console.log('ITEXAM_CAS_STEP '+JSON.stringify({phase,step:name,status:r.status}));
+ return r;
+}
 function token(r,selector){ok(r.status===200&&!!r.body,'token page');
  const t=r.html().find(selector+' input[name="__RequestVerificationToken"]').first().attr('value');ok(!!t,'antiforgery token');return t;}
 function redir(r,path){return r.status===302&&(r.headers.Location===path||r.headers.Location===routeOrigin+path);}

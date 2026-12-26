@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 50
     env:
       LAB_RUNNER_ENV: github-hosted
-      REVIEWED_G1_LOCK_SHA256: ea1d5b845e14c8298e136aaeb8e417731664d23e757db9c9a77c1082c0f61bb6
+      REVIEWED_G1_LOCK_SHA256: 150cf85c20890b7ccef80e804141d2aeec117e2cd11844506aa18c060e03c333
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -29,10 +29,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/refactor/technical-audit-g1-route-lab') { throw 'One exact disposable hosted lab run only.' }
           $head=(& git rev-parse HEAD).Trim();$parent=(& git rev-parse HEAD^).Trim()
-          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $parent -cne '99fa51f3fd9163cdc85bdc3bfd1dbc5f1cb4bd0f') { throw 'Exact reviewed lab tooling parent mismatch.' }
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $parent -cne '69170faa948efa596fa4175e769e895ca1a8d104') { throw 'Exact reviewed lab tooling parent mismatch.' }
           $delta=@(& git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)
-          $expected=@('tools/Invoke-CiRouteSecurityProbe.ps1','.github/workflows/itexam-g1-route-lab-offline.yml')
-          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count -or @($delta | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Expected exact two-path parser correction only.' }
+          $expected=@('tools/Invoke-CiRouteSecurityProbe.ps1','tools/Invoke-G1RouteLab.ps1','tools/Test-G1RouteLabPins.ps1','tools/g1-route-lab-candidate.lock.json','loadtest/g1-route-exam-cas.js','loadtest/g1_route_ci_sql.py','.github/workflows/itexam-g1-route-lab-offline.yml')
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count -or @($delta | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Expected exact seven-path current47 consumer only.' }
           & git diff --quiet HEAD --
           if ($LASTEXITCODE -ne 0) { throw 'Tracked lab source modified.' }
           # Do not normalize or rewrite any checkout bytes. The exact path EOL attribute
@@ -41,13 +41,13 @@ jobs:
           $attribute=(& git check-attr eol -- $lockPath).Trim()
           if($LASTEXITCODE -ne 0 -or $attribute -cne 'tools/g1-route-lab-candidate.lock.json: eol: lf'){throw 'Exact lock eol=lf attribute missing.'}
           $blob=(& git rev-parse ("HEAD:"+$lockPath)).Trim()
-          if($LASTEXITCODE -ne 0 -or $blob -cne '7041f3187ba12c873ff9b76a61a583af613d2298'){throw 'Exact reviewed lock Git blob changed.'}
+          if($LASTEXITCODE -ne 0 -or $blob -cne '35b79b37a29117321e7ade5bc2fd3174c851efcc'){throw 'Exact reviewed lock Git blob changed.'}
           $lockItem=Get-Item -LiteralPath $lockPath
-          if($lockItem.PSIsContainer -or ($lockItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $lockItem.Length -ne 5070 -or (Get-FileHash -LiteralPath $lockPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:REVIEWED_G1_LOCK_SHA256){throw 'Exact raw LF lock byte count or hash mismatch.'}
-          Write-Host 'PASS exact reviewed Git lock blob, eol=lf and original raw 5070-byte SHA256; no file rewrite.'
+          if($lockItem.PSIsContainer -or ($lockItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $lockItem.Length -ne 5240 -or (Get-FileHash -LiteralPath $lockPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:REVIEWED_G1_LOCK_SHA256){throw 'Exact raw LF lock byte count or hash mismatch.'}
+          Write-Host 'PASS exact reviewed Git lock blob, eol=lf and original raw 5240-byte SHA256; no file rewrite.'
           . .\tools\G1RouteLabPins.ps1
           $approved=Read-ITExamG1ApprovedLock $PWD.Path $env:REVIEWED_G1_LOCK_SHA256
-          if ($approved.candidate.source_commit -cne 'e1e0cc9d77e48dbcfc887e11e0e4a9494cafedaa' -or $approved.candidate.source_tree -cne '4e2b0f0439d69124a29923ad99090c218f3703f1' -or $approved.candidate.run_id -ne 51931268355 -or $approved.candidate.run_attempt -ne 1 -or @($approved.schema.migration_ids).Count -ne 44) { throw 'Wrong exact one-user lab candidate.' }
+          if ($approved.candidate.source_commit -cne 'cf0e2cb9c0a6f45e2bc4676a11b8936b38662713' -or $approved.candidate.source_tree -cne '58e42f61e4164851a41d0ea476dbd3cbeab89330' -or $approved.candidate.run_id -ne 51942222446 -or $approved.candidate.run_attempt -ne 1 -or $approved.candidate.test_count -ne 1221 -or $approved.candidate.test_passed -ne 1221 -or @($approved.schema.migration_ids).Count -ne 47) { throw 'Wrong exact one-user lab candidate.' }
           foreach ($path in @('tools/G1RouteLabPins.ps1','tools/Get-G1RouteLabPinnedArtifacts.ps1',
               'tools/New-G1RouteRuntimeOverlay.ps1','tools/New-G1RouteStaticSchema.ps1','tools/Invoke-G1RouteLab.ps1',
               'tools/Invoke-CiRouteSecurityProbe.ps1','tools/Test-G1RouteLabPins.ps1')) {
@@ -181,7 +181,7 @@ jobs:
           if(Test-Path -LiteralPath $out){throw 'Fresh report publication directory required.'}
           $allowed=@('stages.txt','cleanup.json')
           if($state.allPassed -eq $true -and $env:LAB_OUTCOME -ceq 'success'){
-            if(-not ($state.sitePoolWorkerRemoved -and $state.databaseLoginsServiceRemoved -and $state.ownedFixtureDbRemoved -and $state.ownedTwoScopedLoginsRemoved -and $state.cleanupPrincipalDisabled -and -not $state.cleanupPrincipalDropped -and $state.cleanupMsdbUserRetained -and $state.sqlWindowsOnlyRestored -and $state.exactSqlServiceStopped -and $state.firewallRestored -and $state.hostsCertificateRestored -and $state.privateFilesRemoved)){throw 'Inconsistent verified cleanup evidence.'}
+            if(-not ($state.sitePoolWorkerRemoved -and $state.databaseLoginsServiceRemoved -and $state.ownedFixtureDbRemoved -and $state.ownedTwoScopedLoginsRemoved -and $state.cleanupPrincipalDisabled -and -not $state.cleanupPrincipalDropped -and $state.cleanupMsdbUserRetained -and $state.sqlWindowsOnlyRestored -and $state.exactSqlServiceStopped -and $state.firewallRestored -and $state.hostsCertificateRestored -and $state.privateFilesRemoved -and $state.privateSecretLeafExpected -and $state.privateSecretLeafRemoved)){throw 'Inconsistent verified cleanup evidence.'}
             foreach($phase in @('pre-block','post-block','post-boot')){
               foreach($login in @('ITExamLabClient','ITExamLabWeb')){$allowed+=("$phase-$login-proof.json")}
             }

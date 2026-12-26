@@ -126,6 +126,17 @@ def check_ci_sql(connection, *, allow_drawio=False):
     actual = tuple(r[0] for r in cursor.execute("SELECT MigrationId FROM dbo.__MigrationHistory WHERE ContextKey=N'itexam_v2.Migrations.Configuration' ORDER BY MigrationId"))
     require(actual == expected and cursor.execute("SELECT COUNT_BIG(*) FROM dbo.__MigrationHistory").fetchval() == len(expected),
             "Live SQL exact migration manifest mismatch.")
+    require(len(actual) == 47 and actual[-4:] == (
+        "202612261515000_AddSubmittedViewerVerification",
+        "202612261525000_AddPracticeDrawingUploadOutbox",
+        "202612261535000_AddPracticeWriterIntentJournal",
+        "202612261545000_AddWrongPracticeSnapshotIdentity",
+    ), "Reviewed current47 migration tail mismatch.")
+    additions = cursor.execute("""SELECT (SELECT COUNT_BIG(*) FROM dbo.PracticeDrawingUploadIntents),
+        (SELECT COUNT_BIG(*) FROM dbo.PracticeWriterIntents),
+        COL_LENGTH(N'dbo.StudentWrongQuestionProgresses',N'LastPracticedSnapshotAnswerId'),
+        HAS_PERMS_BY_NAME(NULL,NULL,'ALTER ANY LOGIN')""").fetchone()
+    require(tuple(additions) == (0,0,4,0), "Current47 additional scope or privilege mismatch.")
     authmeta = {r[0]:(r[1],r[2],r[3]) for r in cursor.execute("""SELECT COLUMN_NAME,DATA_TYPE,CHARACTER_MAXIMUM_LENGTH,COLLATION_NAME
        FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=N'dbo' AND TABLE_NAME=N'Users'
        AND COLUMN_NAME IN(N'SecurityStamp',N'ActiveSessionStamp',N'Username')""")}

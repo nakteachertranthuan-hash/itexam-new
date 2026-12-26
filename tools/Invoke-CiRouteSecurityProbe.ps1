@@ -28,7 +28,7 @@ Need ($ApprovedHarnessSha -cmatch '^[0-9a-f]{40}$' -and $ApprovedHarnessSha -ceq
 foreach($hash in @($ApprovedManifestSha256,$ApprovedDllSha256,$ApprovedK6Sha256)){
  Need ($hash -cmatch '^[0-9a-f]{64}$') 'Invalid pinned digest.'
 }
-Need ($MigrationCount -ge 43 -and $Prefix -cmatch '^lt_[a-z0-9]{3,12}$' -and $ExamId -gt 0 -and $TopicId -gt 0 -and $LessonId -ge 0) 'Invalid synthetic fixture.'
+Need ($MigrationCount -eq 47 -and $Prefix -cmatch '^lt_[a-z0-9]{3,12}$' -and $ExamId -gt 0 -and $TopicId -gt 0 -and $LessonId -ge 0) 'Invalid synthetic fixture.'
 Need ($env:LOADTEST_PASSWORD.Length -ge 12 -and $env:ITEXAM_ROUTE_CLIENT_SQL_PASSWORD -cmatch '^Qa!9[A-F0-9]{64}$') 'Synthetic fixture/scoped SQL credential unavailable.'
 foreach($var in @('HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','K6_HTTP_DEBUG','K6_CLOUD_TOKEN','K6_CLOUD_STACK_ID','GOOGLE_APPLICATION_CREDENTIALS')){
  Need ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($var,'Process'))) 'Unsafe proxy/debug/cloud environment.'
@@ -147,6 +147,67 @@ $envNames=@('TARGET_URL','STAGING_HOSTS','QA_PREFIX','STUDENTS','EXAM_ID','TOPIC
  'ROUTE_PROBE_MANIFEST_SHA256','ROUTE_PROBE_DLL_SHA256','K6_NO_USAGE_REPORT','K6_INSECURE_SKIP_TLS_VERIFY',
  'ROUTE_PROBE_EXAM_PHASE','ROUTE_PROBE_ATTEMPT_ID','ROUTE_PROBE_QA','ROUTE_PROBE_QB','ROUTE_PROBE_QC')
 function SetProbeEnv([string]$name,[string]$value){[Environment]::SetEnvironmentVariable($name,$value,'Process')}
+# Allowlisted synthetic CAS status/check diagnostics only. Raw stdout/stderr,
+# response bodies and ACK payloads are never displayed.
+function Read-ITExamG1CasDiagnostics([string]$console,[string]$label,[int]$exitCode,[bool]$summaryPresent){
+ $phases=@{'cas-prepare'='prepare';'cas-stale'='stale';'cas-confirm'='confirm';'cas-receipt'='receipt'}
+ Need ($label -cin @($phases.Keys)) 'Unexpected CAS diagnostics phase.'
+ $steps=@('login-page','login','exam-index','protected-exam-start','exam-read','save','submit-stale','submit-confirm','submit-receipt','logout')
+ $checks=@('token page','antiforgery token','JSON transport','JSON envelope','scoped exam attempt and questions','same attempt receipt','verified SQL checkpoint IDs','synthetic student login','private synthetic room','protected POST clean redirect','new zero revisions','A server committed with ACK','B server committed A at newer rev','same exam and three question IDs','server revisions before final submit','stale different-byte batch rejected','synthetic student logout')
+ $phase=$phases[$label];$httpEvents=0;$checkEvents=0;$ackEvents=0;$receiptEvents=0;$statuses=[ordered]@{};$failed=@();$lastCheck='none'
+ if(-not (Test-Path -LiteralPath $console -PathType Leaf)){
+  Write-Host ('CAS phase='+$phase+' exit='+$exitCode+' summaryPresent='+$summaryPresent+' consolePresent=false')
+  return $false
+ }
+ try{
+  $item=Get-Item -LiteralPath $console -ErrorAction Stop
+  Need (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $item.Length -le 65536) 'CAS diagnostic console shape refused.'
+  $lines=[IO.File]::ReadAllLines($item.FullName,[Text.Encoding]::UTF8)
+  Need ($lines.Count -le 128) 'CAS diagnostic line bound exceeded.'
+  foreach($line in $lines){
+   if([string]::IsNullOrWhiteSpace($line)){continue}
+   $isAck=$line.StartsWith('ITEXAM_ACK ',[StringComparison]::Ordinal)
+   $isReceipt=$line.StartsWith('ITEXAM_RECEIPT ',[StringComparison]::Ordinal)
+   if($isAck -or $isReceipt){
+    $evidencePrefix=if($isAck){'ITEXAM_ACK '}else{'ITEXAM_RECEIPT '}
+    $record=$line.Substring($evidencePrefix.Length)|ConvertFrom-Json
+    $evidenceKeys=if($isAck){@('prefix','username','examId','attemptId','questionId','revision','selectedId')}else{@('prefix','username','examId','attemptId')}
+    Need ($null -ne $record -and @($record.PSObject.Properties.Name).Count -eq $evidenceKeys.Count -and
+      @($record.PSObject.Properties.Name|Where-Object{$_ -cnotin $evidenceKeys}).Count -eq 0 -and
+      $record.prefix -cmatch '^lt_[a-z0-9]{3,12}$' -and $record.username -ceq ($record.prefix+'_s001') -and
+      ($record.examId -is [int] -or $record.examId -is [long]) -and $record.examId -gt 0 -and
+      $record.attemptId -is [string] -and $record.attemptId -cmatch '^[1-9][0-9]{0,9}$') 'CAS synthetic evidence shape refused.'
+    if($isAck){
+     Need ($phase -cin @('prepare','confirm') -and $record.questionId -is [string] -and $record.questionId -cmatch '^[1-9][0-9]{0,9}$' -and
+       $record.revision -is [string] -and $record.revision -cmatch '^[1-9][0-9]{0,18}$' -and $record.selectedId -cin @('A','B')) 'CAS synthetic ACK shape refused.'
+     $ackEvents++
+    }else{Need ($phase -ceq 'confirm') 'CAS receipt phase refused.';$receiptEvents++}
+    continue
+   }
+   $isStep=$line.StartsWith('ITEXAM_CAS_STEP ',[StringComparison]::Ordinal)
+   $isCheck=$line.StartsWith('ITEXAM_CAS_CHECK ',[StringComparison]::Ordinal)
+   Need ($isStep -or $isCheck) 'Unrecognized CAS diagnostic marker.'
+   $prefix=if($isStep){'ITEXAM_CAS_STEP '}else{'ITEXAM_CAS_CHECK '}
+   $record=$line.Substring($prefix.Length)|ConvertFrom-Json
+   $keys=if($isStep){@('phase','step','status')}else{@('phase','check','passed')}
+   Need ($null -ne $record -and @($record.PSObject.Properties.Name).Count -eq $keys.Count -and @($record.PSObject.Properties.Name|Where-Object{$_ -cnotin $keys}).Count -eq 0 -and $record.phase -ceq $phase) 'CAS diagnostic record shape refused.'
+   if($isStep){
+    Need ($record.step -cin $steps -and ($record.status -is [int] -or $record.status -is [long]) -and $record.status -ge 0 -and $record.status -le 599) 'CAS diagnostic HTTP status refused.'
+    $httpEvents++;$statuses[[string]$record.step]=[int]$record.status
+   }else{
+    Need ($record.check -cin $checks -and $record.passed -is [bool]) 'CAS diagnostic check refused.'
+    $checkEvents++;$lastCheck=[string]$record.check
+    if(-not $record.passed -and $record.check -cnotin $failed){$failed+=@([string]$record.check)}
+   }
+  }
+  $pairs=@($statuses.Keys|ForEach-Object{$_+'='+$statuses[$_]})
+  Write-Host ('CAS phase='+$phase+' exit='+$exitCode+' summaryPresent='+$summaryPresent+' httpEvents='+$httpEvents+' checkEvents='+$checkEvents+' ackEvents='+$ackEvents+' receiptEvents='+$receiptEvents+' statuses='+($pairs -join ',')+' lastCheck='+$lastCheck+' failedChecks='+($failed -join '|'))
+  return ($httpEvents -gt 0 -and $checkEvents -gt 0 -and $failed.Count -eq 0)
+ }catch{
+  Write-Warning ('CAS diagnostic refused phase='+$phase+' exit='+$exitCode+' summaryPresent='+$summaryPresent+'; no raw content reported.')
+  return $false
+ }
+}
 function RunProbe([string]$script,[string]$label){
  $console=Join-Path $private ($label+'-console.log')
  $summary=Join-Path $private ($label+'-summary.json')
@@ -174,7 +235,12 @@ function RunProbe([string]$script,[string]$label){
   [IO.File]::WriteAllText((Join-Path $private ($label+'-stdout.log')),$stdout.GetAwaiter().GetResult())
   [IO.File]::WriteAllText((Join-Path $private ($label+'-stderr.log')),$stderr.GetAwaiter().GetResult())
   $script:probeProcess.Dispose();$script:probeProcess=$null
-  Need ($exit -eq 0 -and (Test-Path -LiteralPath $summary)) 'k6 route child failed.'
+  $hasSummary=Test-Path -LiteralPath $summary -PathType Leaf
+  if($label -cin @('cas-prepare','cas-stale','cas-confirm','cas-receipt')){
+   $diagnosticOk=Read-ITExamG1CasDiagnostics $console $label $exit $hasSummary
+   Need $diagnosticOk 'CAS child diagnostics or known checks failed.'
+  }
+  Need ($exit -eq 0 -and $hasSummary) 'k6 route child failed.'
  }finally{$psi.EnvironmentVariables.Clear()}
 }
 try{
@@ -191,6 +257,9 @@ AND CONVERT(nvarchar(128),(SELECT value FROM sys.extended_properties WHERE class
 AND CONVERT(nvarchar(128),(SELECT value FROM sys.extended_properties WHERE class=0 AND name=N'ITExam.RuntimeSourceSha'))=@sha
 AND (SELECT COUNT(*) FROM dbo.__MigrationHistory WHERE ContextKey=N'itexam_v2.Migrations.Configuration')=@migrations
 AND EXISTS (SELECT 1 FROM dbo.__MigrationHistory WHERE MigrationId=N'202612260815000_AddLocalLoginThrottle')
+AND EXISTS (SELECT 1 FROM dbo.__MigrationHistory WHERE MigrationId=N'202612261525000_AddPracticeDrawingUploadOutbox')
+AND EXISTS (SELECT 1 FROM dbo.__MigrationHistory WHERE MigrationId=N'202612261535000_AddPracticeWriterIntentJournal')
+AND EXISTS (SELECT 1 FROM dbo.__MigrationHistory WHERE MigrationId=N'202612261545000_AddWrongPracticeSnapshotIdentity')
 AND OBJECT_ID(N'dbo.LocalLoginThrottleBuckets',N'U') IS NOT NULL THEN 1 ELSE 0 END
 '@ @{ '@sha'=$ApprovedRuntimeSha; '@migrations'=$MigrationCount }
  Need ([int]$scope -eq 1) 'Wrong live SQL identity, marker, source or migration history.'
@@ -231,6 +300,9 @@ AND (@lesson=0 OR EXISTS (SELECT 1 FROM dbo.Lessons l WHERE l.Id=@lesson AND l.S
   LessonNotes='SELECT * FROM dbo.StudentLessonNotes WHERE StudentId=@student ORDER BY Id'
   Topic='SELECT * FROM dbo.PracticeTopics WHERE Id=@topic ORDER BY Id'
   RoomThrottle='SELECT * FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@roomKey ORDER BY BucketKey'
+  DrawingIntents='SELECT * FROM dbo.PracticeDrawingUploadIntents WHERE StudentId=@student ORDER BY RequestId'
+  WriterIntents='SELECT * FROM dbo.PracticeWriterIntents WHERE StudentId=@student ORDER BY GenerationId'
+  WrongProgress='SELECT * FROM dbo.StudentWrongQuestionProgresses WHERE StudentId=@student ORDER BY Id'
  }
  # Verify the exact digest query shape and schema-derived column/PK metadata
  # before setting any synthetic room code or running any HTTP phase.
@@ -252,8 +324,11 @@ AND (@lesson=0 OR EXISTS (SELECT 1 FROM dbo.Lessons l WHERE l.Id=@lesson AND l.S
   LessonNotes=@('StudentLessonNotes','Id','StudentId')
   Topic=@('PracticeTopics','Id')
   RoomThrottle=@('LocalLoginThrottleBuckets','BucketKey')
+  DrawingIntents=@('PracticeDrawingUploadIntents','RequestId','StudentId')
+  WriterIntents=@('PracticeWriterIntents','GenerationId','StudentId')
+  WrongProgress=@('StudentWrongQuestionProgresses','Id','StudentId','LastPracticedSnapshotAnswerId')
  }
- Need ($domainQueries.Count -eq $domainColumns.Count -and @($domainQueries.Keys|Where-Object{$_ -cnotin @($domainColumns.Keys)}).Count -eq 0) 'Digest metadata key coverage mismatch.'
+ Need ($domainQueries.Count -eq 19 -and $domainQueries.Count -eq $domainColumns.Count -and @($domainQueries.Keys|Where-Object{$_ -cnotin @($domainColumns.Keys)}).Count -eq 0) 'Digest metadata key coverage mismatch.'
  foreach($name in $domainQueries.Keys){
   $script:probeDigestKey=$name
   $columns=@($domainColumns[$name]);$table=$columns[0];$order=$columns[1]
@@ -387,24 +462,36 @@ FROM (
  $after=DomainDigest
  Need (SameDomainDigest $before $after) 'Denied requests changed domain SQL digest.'
  Write-Host 'PASS denied HTTP methods / authentication / CSRF / query filters: unchanged scoped SQL digest.'
- $stage='protected positive exam / CAS prepare'
+ $stage='protected positive exam / CAS prepare HTTP'
  $examScript=Join-Path $repo 'loadtest\g1-route-exam-cas.js'
  SetProbeEnv 'ROUTE_PROBE_EXAM_PHASE' 'prepare'
  RunProbe $examScript 'cas-prepare'
- Need ([int](Scalar 'SELECT COUNT(*) FROM dbo.ExamAttempts WHERE ExamId=@exam AND StudentId=@student' $params) -eq 1) 'Expected one protected exam attempt.'
+ $stage='CAS prepare SQL attempt count'
+ $attemptCount=[int](Scalar 'SELECT COUNT(*) FROM dbo.ExamAttempts WHERE ExamId=@exam AND StudentId=@student' $params)
+ Write-Host ('CAS prepare SQL scoped attempt count='+$attemptCount)
+ Need ($attemptCount -eq 1) 'Expected one protected exam attempt.'
+ $stage='CAS prepare SQL active status'
+ $attemptStatus=[int](Scalar 'SELECT Status FROM dbo.ExamAttempts WHERE ExamId=@exam AND StudentId=@student' $params)
+ Write-Host ('CAS prepare SQL scoped attempt status='+$attemptStatus)
+ Need ($attemptStatus -eq 1) 'Expected Doing exam attempt.'
  $attemptId=[int](Scalar 'SELECT Id FROM dbo.ExamAttempts WHERE ExamId=@exam AND StudentId=@student AND Status=1 AND SubmitTime IS NULL' $params)
  Need ($attemptId -gt 0) 'Expected active protected attempt.'
+ $stage='CAS prepare SQL question count'
  $questionIds=@()
  $qcmd=Command 'SELECT TOP (3) QuestionId FROM dbo.ExamQuestions WHERE ExamId=@exam ORDER BY QuestionId' $params
  try{$reader=$qcmd.ExecuteReader();try{while($reader.Read()){$questionIds+=$reader.GetInt32(0)}}finally{$reader.Dispose()}}finally{$qcmd.Dispose()}
+ Write-Host ('CAS prepare SQL scoped selected question count='+$questionIds.Count)
  Need ($questionIds.Count -eq 3) 'Expected three exact scoped CAS question IDs.'
+ $stage='CAS prepare SQL initial answer rows'
  $casParams=@{'@attempt'=$attemptId;'@qa'=$questionIds[0];'@qb'=$questionIds[1];'@qc'=$questionIds[2]}
- Need ([int](Scalar @'
+ $initialCount=[int](Scalar @'
 SELECT COUNT(*) FROM dbo.ExamAttemptAnswers
 WHERE AttemptId=@attempt AND
 ((QuestionId IN (@qa,@qb) AND AnswerRevision=1 AND StudentAnswerJson=N'{"selectedId":"A"}')
  OR (QuestionId=@qc AND AnswerRevision=0 AND StudentAnswerJson IS NULL))
-'@ $casParams) -eq 3) 'CAS prepare SQL unexpected: missing two committed A revision 1 / fresh sibling.'
+'@ $casParams)
+ Write-Host ('CAS prepare SQL exact expected answer row count='+$initialCount)
+ Need ($initialCount -eq 3) 'CAS prepare SQL unexpected: missing two committed A revision 1 / fresh sibling.'
  SetProbeEnv 'ROUTE_PROBE_ATTEMPT_ID' ([string]$attemptId)
  SetProbeEnv 'ROUTE_PROBE_QA' ([string]$questionIds[0])
  SetProbeEnv 'ROUTE_PROBE_QB' ([string]$questionIds[1])
@@ -418,12 +505,15 @@ WHERE AttemptId=@attempt AND
  $stage='lost ACK exact replay + valid newer revision + fresh sibling submit'
  SetProbeEnv 'ROUTE_PROBE_EXAM_PHASE' 'confirm'
  RunProbe $examScript 'cas-confirm'
- Need ([int](Scalar @'
+ $stage='CAS confirm SQL final answer rows'
+ $finalCount=[int](Scalar @'
 SELECT COUNT(*) FROM dbo.ExamAttemptAnswers
 WHERE AttemptId=@attempt AND
 ((QuestionId IN (@qa,@qc) AND AnswerRevision=1 AND StudentAnswerJson=N'{"selectedId":"A"}')
  OR (QuestionId=@qb AND AnswerRevision=2 AND StudentAnswerJson=N'{"selectedId":"B"}'))
-'@ $casParams) -eq 3) 'Lost ACK exact replay / buffered newer answer / fresh sibling revision mismatch.'
+'@ $casParams)
+ Write-Host ('CAS confirm SQL exact expected answer row count='+$finalCount)
+ Need ($finalCount -eq 3) 'Lost ACK exact replay / buffered newer answer / fresh sibling revision mismatch.'
  $stage='repeated submit receipt idempotence / SQL digest'
  $receiptBefore=DomainDigest
  SetProbeEnv 'ROUTE_PROBE_EXAM_PHASE' 'receipt'
@@ -432,6 +522,7 @@ WHERE AttemptId=@attempt AND
  Need (SameDomainDigest $receiptBefore $receiptAfter) 'Repeated receipt changed submitted domain SQL digest.'
  @((Get-Content -LiteralPath (Join-Path $private 'cas-prepare-console.log'))+
    (Get-Content -LiteralPath (Join-Path $private 'cas-confirm-console.log'))) |
+  Where-Object{$_.StartsWith('ITEXAM_ACK ',[StringComparison]::Ordinal) -or $_.StartsWith('ITEXAM_RECEIPT ',[StringComparison]::Ordinal)} |
   Set-Content -LiteralPath (Join-Path $private 'positive-console.log') -Encoding UTF8
  $stage='explicit positive draw.io and lesson routes'
  RunProbe (Join-Path $repo 'loadtest\g1-route-positive-extras.js') 'extras'
@@ -496,7 +587,7 @@ catch{
   if($errorCursor -is [System.Data.SqlClient.SqlException]){$sqlNumber=[int]$errorCursor.Number;break}
   $errorCursor=$errorCursor.InnerException
  }
- $safeKey=if($script:probeDigestKey -ceq 'none' -or $script:probeDigestKey -cin @('Exam','ExamAttempts','ExamAnswers','Focus','Practice','PracticeImages','Artifacts','Capture','DriveQueue','Grants','Lessons','Quiz','Checkpoints','LessonNotes','Topic','RoomThrottle','synthetic-json')){$script:probeDigestKey}else{'none'}
+ $safeKey=if($script:probeDigestKey -ceq 'none' -or $script:probeDigestKey -cin @('Exam','ExamAttempts','ExamAnswers','Focus','Practice','PracticeImages','Artifacts','Capture','DriveQueue','Grants','Lessons','Quiz','Checkpoints','LessonNotes','Topic','RoomThrottle','DrawingIntents','WriterIntents','WrongProgress','synthetic-json')){$script:probeDigestKey}else{'none'}
  $safeReason=if($script:probeDigestReason -cin @('none','sql-read','count-shape','canonical-hash')){$script:probeDigestReason}else{'none'}
  $kind=if($script:probeDigestKind -cin @('none','null','empty','empty-array','nonempty-array','invalid')){$script:probeDigestKind}else{'none'}
  Write-Warning ('Route probe failed at bounded stage: '+$stage+' digestKey='+$safeKey+' reason='+$safeReason+' jsonKind='+$kind+' matchedCount='+$script:probeDigestCount+' jsonRows='+$script:probeDigestJsonRows+' sqlNumber='+$sqlNumber)

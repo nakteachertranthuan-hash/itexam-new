@@ -6,6 +6,10 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'G1RouteLabPins.ps1')
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $lock=Read-ITExamG1ApprovedLock $repo $ApprovedLockSha256
+# This instrumentation is for the separately approved latest 47-migration candidate only.
+$reviewed47=@($lock.schema.migration_ids)
+Assert-ITExamG1Condition ($reviewed47.Count -eq 47 -and $reviewed47[44] -ceq '202612261525000_AddPracticeDrawingUploadOutbox' -and
+ $reviewed47[45] -ceq '202612261535000_AddPracticeWriterIntentJournal' -and $reviewed47[46] -ceq '202612261545000_AddWrongPracticeSnapshotIdentity') 'Only an explicitly reviewed exact 47-migration lock may run this instrumented harness.'
 foreach($token in @('CI_G1_ARTIFACT_TOKEN','CI_SCHEMA_TOKEN','CI_RUNTIME_TOKEN','GITHUB_TOKEN')){
  Assert-ITExamG1Condition ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($token,'Process'))) 'Artifact token must be absent before runtime lab.'
 }
@@ -153,7 +157,7 @@ function TrackedOwnedWorkersExited($tracked){
  return $true
 }
 # SQL auth is confined to this disposable instance, no integrated auth after one initial bootstrap.
-$script:clientPassword=$null;$script:webPassword=$null;$script:python=$null;$script:privateConfig=$null
+$script:clientPassword=$null;$script:webPassword=$null;$script:python=$null;$script:privateConfig=$null;$script:privateSecretLeafExpected=$false;$script:privateSecretLeafRemoved=$false
 $script:clientLogin='ITExamLabClient';$script:webLogin='ITExamLabWeb'
 function RandomLabPassword {
  $rng=[Security.Cryptography.RandomNumberGenerator]::Create();$bytes=New-Object byte[] 32
@@ -270,7 +274,8 @@ function PrivateWebConfig {
  Mark 'PASS protected private configuration directory ACL; no credential written yet.'
  $script:detail='canonical web connection string XML'
  # Existing integrated-only file may have explicit ACL; remove it, then create a file inheriting protected parent.
- $script:privateConfig=Join-Path $path 'connectionStrings.config';Remove-Item -LiteralPath $script:privateConfig -Force
+ $script:privateConfig=Join-Path $path 'connectionStrings.config';$script:privateSecretLeafExpected=$true
+ Remove-Item -LiteralPath $script:privateConfig -Force
  $connectionString=BuildLabConnectionString $script:webPassword
  try{
   $doc=New-Object Xml.XmlDocument;$root=$doc.CreateElement('connectionStrings');[void]$doc.AppendChild($root)
@@ -862,6 +867,44 @@ function Remove-ITExamG1PrivateTarget([string]$path,[string]$ownedParent,[string
   }
  }
 }
+# Remove only the previously generated synthetic connection-string leaf, with
+# its existing protected ACL. No permission reset, ownership change or content read.
+function Remove-ITExamG1PrivateSecretLeaf([bool]$iisGone,[bool]$sqlStopped){
+ if(-not $script:privateSecretLeafExpected){
+  Need ([string]::IsNullOrEmpty($script:privateConfig)) 'Unexpected private secret leaf identity.'
+  return
+ }
+ $phase='shutdown'
+ try{
+  Confirm-ITExamG1PrivateRemovalShutdown $iisGone $sqlStopped
+  Need ($script:ownedFixtureDbRemoved -and $script:ownedTwoScopedLoginsRemoved -and
+    ($script:cleanupPrincipalDisabled -or $script:cleanupPrincipalDropped) -and $script:sqlWindowsOnlyRestored) 'Secret leaf deletion requires verified owned SQL teardown.'
+  $phase='exact-path'
+  $appData=Join-Path $site 'App_Data'
+  $configDir=Join-Path $appData 'ITExamConfig'
+  $leaf=Join-Path $configDir 'connectionStrings.config'
+  Need ([IO.Path]::GetFullPath($script:privateConfig) -ieq [IO.Path]::GetFullPath($leaf)) 'Generated private secret leaf identity mismatch.'
+  foreach($dir in @($site,$appData,$configDir)){
+   $di=Get-ITExamG1PrivateItemOrNull $dir
+   Need ($null -ne $di -and $di.PSIsContainer -and -not ($di.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+    $di.FullName -ieq [IO.Path]::GetFullPath($dir)) 'Private secret leaf ancestor boundary/link refused.'
+  }
+  $li=Get-ITExamG1PrivateItemOrNull $leaf
+  if($null -ne $li){
+   Need (-not $li.PSIsContainer -and -not ($li.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+         $li.FullName -ieq [IO.Path]::GetFullPath($leaf)) 'Private secret leaf is not the exact regular file.'
+   $phase='delete-existing-acl'
+   Remove-Item -LiteralPath $leaf -Force -ErrorAction Stop
+  }
+  $phase='verify-absent'
+  Need ($null -eq (Get-ITExamG1PrivateItemOrNull $leaf)) 'Exact private synthetic secret leaf remains.'
+  $script:privateSecretLeafRemoved=$true
+  Mark 'PASS exact owned synthetic secret config leaf absent, existing ACL unchanged.'
+ }catch{
+  Mark ('FAIL private removal category=secret-config-leaf phase='+$phase+' ioCode='+(Get-ITExamG1PrivateIoCode $_))
+  throw 'Exact private synthetic secret leaf cleanup failed closed.'
+ }
+}
 function Remove-ITExamG1PrivateFiles([bool]$iisGone,[bool]$sqlStopped){
  Assert-ITExamG1CleanupRelease $iisGone $sqlStopped
  Confirm-ITExamG1PrivateRemovalShutdown $iisGone $sqlStopped
@@ -894,6 +937,8 @@ function Remove-ITExamG1PrivateFiles([bool]$iisGone,[bool]$sqlStopped){
   $category=Get-ITExamG1PrivateCategory $item.Name
   if($category -ceq 'unexpected'){Mark 'FAIL private removal category=unexpected phase=whitelist ioCode=0';throw 'Unrecognized root child; private removal refused.'}
  }
+ # The synthetic secret leaf must be absent before removing the site tree.
+ Remove-ITExamG1PrivateSecretLeaf $iisGone $sqlStopped
  foreach($item in $children){
   Remove-ITExamG1PrivateTarget $item.FullName $lab (Get-ITExamG1PrivateCategory $item.Name) $iisGone $sqlStopped
  }
@@ -1207,7 +1252,7 @@ try{
   ownedFixtureDbRemoved=$script:ownedFixtureDbRemoved;ownedTwoScopedLoginsRemoved=$script:ownedTwoScopedLoginsRemoved;
   cleanupPrincipalDisabled=$script:cleanupPrincipalDisabled;cleanupPrincipalDropped=$script:cleanupPrincipalDropped;cleanupMsdbUserRetained=$script:cleanupMsdbUserRetained;
   sqlWindowsOnlyRestored=$script:sqlWindowsOnlyRestored;
-  hostsCertificateRestored=$hostGone;privateFilesRemoved=$privateGone;reportSafe=$reportSafe;
+  hostsCertificateRestored=$hostGone;privateFilesRemoved=$privateGone;privateSecretLeafExpected=$script:privateSecretLeafExpected;privateSecretLeafRemoved=$script:privateSecretLeafRemoved;reportSafe=$reportSafe;
   allPassed=($script:cleanupFailures.Count -eq 0);failureLabels=@($script:cleanupFailures)
  }|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $report 'cleanup.json') -Encoding UTF8
  if($script:cleanupFailures.Count -ne 0){throw 'G1 route lab cleanup gate failed; hosted VM disposal is not a verified teardown substitute.'}

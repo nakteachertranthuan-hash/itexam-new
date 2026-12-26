@@ -287,7 +287,7 @@ Write-Host 'PASS offline SQL ownership registry/service image/PID/start and stop
 $probeTokens=$null;$probeErrors=$null
 $probeAst=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Invoke-CiRouteSecurityProbe.ps1'),[ref]$probeTokens,[ref]$probeErrors)
 if($probeErrors.Count -ne 0){throw 'Route probe digest fixture source parse refused.'}
-foreach($name in @('Assert-ITExamG1DigestRow','SameDomainDigest')){
+foreach($name in @('Assert-ITExamG1DigestRow','SameDomainDigest','Read-ITExamG1CasDiagnostics')){
  $matches=@($probeAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
  if($matches.Count -ne 1){throw 'Expected one reviewed pure digest policy function.'}
  . ([scriptblock]::Create($matches[0].Extent.Text))
@@ -307,6 +307,28 @@ if(-not (SameDomainDigest $left $right)){throw 'Equal digest/count fixture rejec
 $right.counts.ExamAttempts=1
 if(SameDomainDigest $left $right){throw 'Different scoped row count accepted.'}
 Write-Host 'PASS offline canonical zero-row digest, nonempty shape/count refusals and exact before/after count comparison.'
+# CAS diagnostic records are fixed enums/numbers only; never echo unknown
+# strings, payloads or private stderr. Fixtures use only synthetic markers.
+$diagFile=Join-Path $PSScriptRoot 'cas-diagnostic-fixture.txt'
+if(Test-Path -LiteralPath $diagFile){throw 'Diagnostic fixture file must be fresh.'}
+try{
+ [IO.File]::WriteAllLines($diagFile,@(
+  'ITEXAM_CAS_STEP {"phase":"prepare","step":"protected-exam-start","status":302}',
+  'ITEXAM_CAS_CHECK {"phase":"prepare","check":"protected POST clean redirect","passed":true}',
+  'ITEXAM_ACK {"prefix":"lt_demo","username":"lt_demo_s001","examId":1,"attemptId":"1","questionId":"1","revision":"1","selectedId":"A"}'
+ ),[Text.Encoding]::UTF8)
+ if(-not (Read-ITExamG1CasDiagnostics $diagFile 'cas-prepare' 0 $true)){throw 'Known CAS diagnostics refused.'}
+ [IO.File]::WriteAllLines($diagFile,@(
+  'ITEXAM_CAS_STEP {"phase":"prepare","step":"save","status":400}',
+  'ITEXAM_CAS_CHECK {"phase":"prepare","check":"JSON transport","passed":false}'
+ ),[Text.Encoding]::UTF8)
+ if(Read-ITExamG1CasDiagnostics $diagFile 'cas-prepare' 1 $true){throw 'Failed CAS check accepted.'}
+ [IO.File]::WriteAllLines($diagFile,@('ITEXAM_CAS_STEP {"phase":"prepare","step":"unapproved-sensitive-fixture-marker","status":200}'),[Text.Encoding]::UTF8)
+ if(Read-ITExamG1CasDiagnostics $diagFile 'cas-prepare' 1 $false){throw 'Unapproved diagnostic label accepted.'}
+ [IO.File]::WriteAllLines($diagFile,@('ITEXAM_CAS_STEP {"phase":"prepare","step":"save","status":200,"body":"synthetic-refused-field"}'),[Text.Encoding]::UTF8)
+ if(Read-ITExamG1CasDiagnostics $diagFile 'cas-prepare' 1 $false){throw 'Unexpected diagnostic payload field accepted.'}
+}finally{[IO.File]::Delete($diagFile)}
+Write-Host 'PASS offline fixed CAS diagnostic labels/statuses, failure and unexpected payload refusal.'
 # Offline private removal policy/mocks only: no actual filesystem deletion,
 # registry/SCM operations or process killing.
 foreach($name in @('Get-ITExamG1PrivateCategory','Test-ITExamG1PrivateTransientCode','Get-ITExamG1PrivateIoCode','Assert-ITExamG1PrivateTree','Remove-ITExamG1PrivateTarget')){
@@ -344,3 +366,42 @@ Reject-G1Fixture 'private removal wrong category/path' {Remove-ITExamG1PrivateTa
 Reject-G1Fixture 'private removal missing shutdown' {Remove-ITExamG1PrivateTarget 'C:\owned-lab\site' 'C:\owned-lab' 'site' $false $true}
 if($script:privateDeleteCalls -ne 0){throw 'Missing shutdown reached private deletion.'}
 Write-Host 'PASS offline private path whitelist/boundary and bounded transient-only retry with mandatory shutdown recheck; no actual deletion.'
+
+# Synthetic secret-leaf deletion mock: no actual ACL or filesystem changes.
+$leafFn=@($labAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Remove-ITExamG1PrivateSecretLeaf'},$true))
+if($leafFn.Count -ne 1 -or $leafFn[0].Extent.Text -match '(?i)Set-Acl|icacls|takeown|Stop-Process|taskkill|\.Kill\(|Get-Content|ReadAllText|ReadAllBytes'){throw 'Secret leaf cleaner may not modify ACLs, kill processes or read secret contents.'}
+. ([scriptblock]::Create($leafFn[0].Extent.Text))
+$site='C:\owned-lab\site'
+$script:privateSecretLeafExpected=$true;$script:privateSecretLeafRemoved=$false
+$script:privateConfig='C:\owned-lab\site\App_Data\ITExamConfig\connectionStrings.config'
+$script:ownedFixtureDbRemoved=$true;$script:ownedTwoScopedLoginsRemoved=$true;$script:cleanupPrincipalDisabled=$true;$script:cleanupPrincipalDropped=$false;$script:sqlWindowsOnlyRestored=$true
+$script:leafExists=$true;$script:leafDenied=$false;$script:leafDeleteCalls=0
+function Get-ITExamG1PrivateItemOrNull([string]$path){
+ $full=[IO.Path]::GetFullPath($path)
+ if($full -iin @($site,(Join-Path $site 'App_Data'),(Join-Path $site 'App_Data\ITExamConfig'))){
+  return [pscustomobject]@{FullName=$full;PSIsContainer=$true;Attributes=[IO.FileAttributes]::Directory}
+ }
+ if($full -ieq 'C:\owned-lab\site\App_Data\ITExamConfig\connectionStrings.config'){
+  if($script:leafExists){return [pscustomobject]@{FullName=$full;PSIsContainer=$false;Attributes=[IO.FileAttributes]::Normal}}
+  return $null
+ }
+ throw 'Unexpected path in synthetic secret-leaf fixture.'
+}
+function Remove-Item([string]$LiteralPath,[switch]$Force,[switch]$Recurse,[string]$ErrorAction){
+ $script:leafDeleteCalls++
+ if($LiteralPath -ine 'C:\owned-lab\site\App_Data\ITExamConfig\connectionStrings.config' -or $Recurse){throw 'Synthetic secret leaf deletion path/scope mismatch.'}
+ if($script:leafDenied){throw [UnauthorizedAccessException]::new('Synthetic leaf access denied.')}
+ $script:leafExists=$false
+}
+Remove-ITExamG1PrivateSecretLeaf $true $true
+if(-not $script:privateSecretLeafRemoved -or $script:leafExists -or $script:leafDeleteCalls -ne 1){throw 'Exact synthetic secret leaf deletion fixture failed.'}
+$script:leafExists=$true;$script:leafDenied=$true;$script:privateSecretLeafRemoved=$false;$script:leafDeleteCalls=0
+Reject-G1Fixture 'secret leaf existing ACL denied' {Remove-ITExamG1PrivateSecretLeaf $true $true}
+if($script:privateSecretLeafRemoved -or -not $script:leafExists -or $script:leafDeleteCalls -ne 1){throw 'Denied secret leaf cleanup was retried or falsely claimed.'}
+$script:privateConfig='C:\unowned\connectionStrings.config';$script:leafDeleteCalls=0
+Reject-G1Fixture 'secret leaf wrong exact path' {Remove-ITExamG1PrivateSecretLeaf $true $true}
+if($script:leafDeleteCalls -ne 0){throw 'Unexpected secret leaf path reached mutation.'}
+$script:privateConfig='C:\owned-lab\site\App_Data\ITExamConfig\connectionStrings.config';$script:ownedTwoScopedLoginsRemoved=$false
+Reject-G1Fixture 'secret leaf teardown proof missing' {Remove-ITExamG1PrivateSecretLeaf $true $true}
+if($script:leafDeleteCalls -ne 0){throw 'Missing SQL teardown proof reached secret leaf mutation.'}
+Write-Host 'PASS offline exact secret-leaf absence, denied ACL no retry, wrong path and missing teardown refusal; no actual deletion.'
