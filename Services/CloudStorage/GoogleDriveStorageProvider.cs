@@ -31,7 +31,7 @@ namespace itexam_v2.Services.CloudStorage
     /// Triển khai lưu trữ và điều khiển tài liệu thực hành trên Google Drive v3 thông qua Service Account.
     /// </summary>
     public class GoogleDriveStorageProvider : ICloudStorageProvider, IPracticeFileStorage, IPracticeInstructionStorage, IPracticeTemplateStorage,
-        IPracticeDrawingStagingStorage
+        IPracticeDrawingStagingStorage, IPracticeWriterRecoveryStorage
     {
         private static readonly Lazy<GoogleCredential> _credential = CachedOnceLoaded(LoadCredentialSync);
         private static readonly Lazy<DriveService> _driveService = CachedOnceLoaded(CreateDriveService);
@@ -687,6 +687,144 @@ namespace itexam_v2.Services.CloudStorage
             // Never automatically delete a potentially edited duplicate. For lost replies, the
             // persisted request key lets the successor recover the one marked owner-controlled item.
             return candidate;
+        }
+
+        private const string WriterRecoveryFields = "id,mimeType,ownedByMe,writersCanShare,driveId,trashed,appProperties,contentRestrictions(readOnly,ownerRestricted)";
+
+        private static string WriterRecoveryMime(WorkspaceAppType type)
+        {
+            switch (type)
+            {
+                case WorkspaceAppType.GoogleDocs: return "application/vnd.google-apps.document";
+                case WorkspaceAppType.GoogleSheets: return "application/vnd.google-apps.spreadsheet";
+                case WorkspaceAppType.GoogleSlides: return "application/vnd.google-apps.presentation";
+                default: throw new InvalidOperationException("Loại tệp khôi phục quyền không hợp lệ.");
+            }
+        }
+
+        private static bool IsWriterRecoveryFile(Google.Apis.Drive.v3.Data.File file, string expectedId,
+            string requestKey, WorkspaceAppType appType) => file != null && IsDriveId(file.Id) &&
+            (expectedId == null || file.Id == expectedId) && file.OwnedByMe == true && string.IsNullOrEmpty(file.DriveId) &&
+            file.Trashed == false && file.MimeType == WriterRecoveryMime(appType) &&
+            (requestKey == null || (file.AppProperties != null &&
+                file.AppProperties.TryGetValue(PracticeRequestKeyProperty, out string marker) && marker == requestKey));
+
+        private static async Task<Google.Apis.Drive.v3.Data.File> ReadWriterRecoveryFileAsync(DriveService drive,
+            string requestKey, string knownFileId, WorkspaceAppType appType, CancellationToken token)
+        {
+            if (requestKey != null && (!IsDriveId(requestKey) || requestKey.Length > 64) ||
+                knownFileId != null && !IsDriveId(knownFileId) || requestKey == null && knownFileId == null)
+                throw new InvalidOperationException("Mã khôi phục quyền không hợp lệ.");
+            Google.Apis.Drive.v3.Data.File file;
+            if (knownFileId == null)
+            {
+                // Exact private application marker only. Multiple matches require adjudication;
+                // never delete, reparent or choose an arbitrary potentially edited duplicate.
+                var list = drive.Files.List();
+                list.Q = "appProperties has { key='" + PracticeRequestKeyProperty + "' and value='" + requestKey + "' } and trashed = false";
+                list.Spaces = "drive";
+                list.Fields = "nextPageToken,files(" + WriterRecoveryFields + ")";
+                list.PageSize = 10;
+                var page = await DriveRetry.ExecuteAsync(list, "files.list", read: true, cancellationToken: token);
+                if (!string.IsNullOrEmpty(page.NextPageToken) || (page.Files?.Count ?? 0) > 1)
+                    throw new InvalidOperationException("Nhiều tệp cùng mã khôi phục; cần đối soát.");
+                file = page.Files?.SingleOrDefault();
+            }
+            else
+            {
+                var get = drive.Files.Get(knownFileId);
+                get.Fields = WriterRecoveryFields;
+                try { file = await DriveRetry.ExecuteAsync(get, "files.get", read: true, cancellationToken: token); }
+                catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == HttpStatusCode.NotFound) { return null; }
+            }
+            if (file == null) return null;
+            if (!IsWriterRecoveryFile(file, knownFileId, requestKey, appType))
+                throw new InvalidOperationException("Không xác minh được tệp khôi phục do hệ thống sở hữu.");
+            return file;
+        }
+
+        public async Task<string> ResolveWriterIntentFileAsync(string requestKey, string knownFileId, WorkspaceAppType appType,
+            CancellationToken token)
+        {
+            var file = await ReadWriterRecoveryFileAsync(_getPracticeDrive(), requestKey, knownFileId, appType, token);
+            return file?.Id;
+        }
+
+        public async Task<bool> ContainWriterIntentAsync(string requestKey, string fileId, WorkspaceAppType appType,
+            string knownPermissionId, string studentEmailHash, bool preserveSubmittedReader, CancellationToken token)
+        {
+            var drive = _getPracticeDrive();
+            // Fresh exact proof after the SQL cross-reference check. A shared drive, wrong MIME,
+            // unrelated object or missing marker can never be mutated by journal recovery.
+            var file = await ReadWriterRecoveryFileAsync(drive, requestKey, fileId, appType, token);
+            if (file == null) throw new InvalidOperationException("Tệp khôi phục chưa được quan sát.");
+            var effective = await ListPracticePermissionsAsync(drive, fileId, token: token);
+            var direct = DirectPracticePermissions(effective);
+            if (!IsOwnerOnly(direct.Where(p => p.Role == "owner").ToList()))
+                throw new InvalidOperationException("Không xác minh được chủ sở hữu tệp khôi phục.");
+
+            string namedId = knownPermissionId != null &&
+                knownPermissionId.StartsWith(StudentPractice.PrivatePermissionPrefix, StringComparison.Ordinal)
+                ? NamedStudentPermissionId(knownPermissionId) : null;
+            var links = direct.Where(p => p.Type == "anyone").ToList();
+            var knownStudents = direct.Where(p => p.Type == "user" && p.Role != "owner" &&
+                ((!string.IsNullOrWhiteSpace(namedId) && p.Id == namedId &&
+                    (studentEmailHash == null || PracticeWriterIntentJournal.IdentityHash(p.EmailAddress) == studentEmailHash)) ||
+                 (studentEmailHash != null && PracticeWriterIntentJournal.IdentityHash(p.EmailAddress) == studentEmailHash))).ToList();
+            bool ambiguousStudent = knownStudents.Count > 1;
+            if (ambiguousStudent) knownStudents.Clear(); // still contain owner/public; don't select a named grant
+            bool changed = false;
+            Exception failed = null;
+            async Task ContainAsync(Func<Task> action)
+            {
+                try { await action(); changed = true; }
+                catch (Exception ex) when (!(ex is OperationCanceledException))
+                {
+                    if (failed == null) failed = ex;
+                }
+            }
+            // Contain only known direct roles and owner content. Even when an unexpected
+            // inherited/unknown writer prevents proof, still try to remove known public writer.
+            if (!HasOwnerReadOnlyRestriction(file) || file.WritersCanShare != false)
+                await ContainAsync(async () =>
+                {
+                    var change = drive.Files.Update(new Google.Apis.Drive.v3.Data.File
+                    {
+                        WritersCanShare = false,
+                        ContentRestrictions = new[] { new ContentRestriction { ReadOnly__ = true, OwnerRestricted = true } }
+                    }, fileId);
+                    change.Fields = "id";
+                    await DriveRetry.ExecuteAsync(change, "files.update", cancellationToken: token);
+                });
+            foreach (var link in links)
+            {
+                if (!preserveSubmittedReader)
+                    await ContainAsync(() => DeletePracticePermissionAsync(drive, fileId, link.Id));
+                else if (!IsDirectLinkReader(link))
+                    await ContainAsync(async () => await DriveRetry.ExecuteAsync(
+                        drive.Permissions.Update(new Permission { Role = "reader", AllowFileDiscovery = false }, fileId, link.Id),
+                        "permissions.update", cancellationToken: token));
+            }
+            foreach (var student in knownStudents)
+            {
+                if (student.Role == "reader") continue; // never remove legitimate read-only access
+                if (links.Count > 0 || knownPermissionId != null && UsesLinkPermission(knownPermissionId))
+                    await ContainAsync(() => DeletePracticePermissionAsync(drive, fileId, student.Id));
+                else
+                    await ContainAsync(async () => await DriveRetry.ExecuteAsync(
+                        drive.Permissions.Update(new Permission { Role = "reader" }, fileId, student.Id),
+                        "permissions.update", cancellationToken: token));
+            }
+            if (failed != null) throw failed;
+            if (ambiguousStudent) throw new InvalidOperationException("Nhiều quyền học sinh; cần đối soát.");
+            var readback = await ReadWriterRecoveryFileAsync(drive, requestKey, fileId, appType, token);
+            if (readback == null || !HasOwnerReadOnlyRestriction(readback) || readback.WritersCanShare != false)
+                throw new InvalidOperationException("Chưa xác minh được khóa nội dung khi khôi phục quyền.");
+            var verified = await ListPracticePermissionsAsync(drive, fileId, token: token);
+            RequireEffectiveReaders(verified, sharedDrive: false, requireLink: false, allowLink: preserveSubmittedReader);
+            // No new public reader is created by orphan recovery; normal authorized submission
+            // publication is re-armed if a bound submitted target still needs one.
+            return changed || preserveSubmittedReader && DirectPracticePermissions(verified).Count(IsDirectLinkReader) != 1;
         }
 
         public Task<string> OpenPracticeFileAsync(string cloudFileId, string permissionId, string studentEmail) =>

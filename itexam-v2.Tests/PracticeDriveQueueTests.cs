@@ -218,6 +218,7 @@ namespace itexam_v2.Tests
             {
                 await AssertConcurrentStudentTopicStartsAsync(connectionString);
                 await AssertDurableDrawingUploadsAsync(connectionString);
+                await AssertCaptureScopeHoldsAsync(connectionString);
 
                 // A QA-like expired practice with a stored Drive reference and no queued work:
                 // the isolated sweep must not create a job, access Drive, or alter the row.
@@ -316,6 +317,14 @@ namespace itexam_v2.Tests
                 {
                     var job = db.PracticeDriveJobs.Single(j => j.TargetId == practiceId);
                     Assert.That(job.DriveRequestKey, Is.Not.Null.And.Length.EqualTo(32));
+                    // Lost writer response must leave a durable pre-effect generation, even
+                    // when the queue job is re-armed or later deleted.
+                    Assert.That(await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeWriterIntents
+WHERE JobId=@p0 AND RequestKey=@p1 AND ObservedAtUtc IS NULL AND CompletedAtUtc IS NULL", job.Id, job.DriveRequestKey)
+                        .SingleAsync(), Is.EqualTo(1));
+                    var rollback46 = new DbMigrator(new Configuration { TargetDatabase = new DbConnectionInfo(connectionString, "System.Data.SqlClient") });
+                    var held = Assert.Catch<Exception>(() => rollback46.Update("202612261525000_AddPracticeDrawingUploadOutbox"));
+                    Assert.That(held.ToString(), Does.Contain("Reconcile unresolved writer intents"));
                     Assert.That(job.LeaseToken, Is.Null);
                     Assert.That(job.LastError, Does.Contain(DriveBusyException.UserMessage));
                     Assert.That(db.StudentPractices.Single(p => p.Id == practiceId).IsPreparingFile, Is.True);
@@ -345,6 +354,12 @@ namespace itexam_v2.Tests
                     Assert.That(practice.PermissionId, Is.EqualTo("u:link:perm-" + fileId));
                     Assert.That(practice.FileUrl, Is.EqualTo("https://docs.google.com/edit/" + fileId));
                     Assert.That(db.PracticeDriveJobs.Any(j => j.TargetId == practiceId), Is.False);
+                    Assert.That(await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeWriterIntents
+WHERE TargetKind=1 AND TargetId=@p0 AND ObservedAtUtc IS NOT NULL AND CompletedAtUtc IS NOT NULL", practiceId)
+                        .SingleAsync(), Is.EqualTo(1), "Known acknowledged retry is separate from the original indeterminate generation.");
+                    Assert.That(await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeWriterIntents
+WHERE TargetKind=1 AND TargetId=@p0 AND ObservedAtUtc IS NULL AND CompletedAtUtc IS NULL", practiceId)
+                        .SingleAsync(), Is.EqualTo(1), "Successful later retry may not erase the original lost effect.");
                     practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
                     practice.EditExpiresAt = null;
                     await db.SaveChangesAsync();
@@ -499,11 +514,159 @@ namespace itexam_v2.Tests
                 Assert.That(drive.OpenCalls, Is.EqualTo(beforeStaleOpen + 1));
                 using (var db = OpenContext(connectionString))
                     Assert.That(db.PracticeDriveJobs.Any(j => j.TargetId == practiceId), Is.False);
+
+                // A fresh process has no in-memory old callback and no original queue job.
+                // Only the journal persists the unknown remote effect.
+                Guid dirty;
+                using (var db = OpenContext(connectionString))
+                {
+                    dirty = await db.Database.SqlQuery<Guid>(@"SELECT GenerationId FROM dbo.PracticeWriterIntents
+WHERE TargetKind=1 AND TargetId=@p0 AND ObservedAtUtc IS NULL AND CompletedAtUtc IS NULL", practiceId).SingleAsync();
+                    // Select the exact synthetic generation for this late-effect scenario;
+                    // preserve all other evidence and its future recovery.
+                    await db.Database.ExecuteSqlCommandAsync(@"UPDATE dbo.PracticeWriterIntents
+SET AvailableAtUtc=DATEADD(minute,30,SYSUTCDATETIME()) WHERE GenerationId<>@p0 AND CompletedAtUtc IS NULL", dirty);
+                    await db.Database.ExecuteSqlCommandAsync(@"UPDATE dbo.PracticeWriterIntents
+SET AvailableAtUtc=SYSUTCDATETIME() WHERE GenerationId=@p0", dirty);
+                }
+                Assert.That(await PracticeWriterIntentJournal.ProcessRecoveryAsync(drive, stopping), Is.True);
+                using (var db = OpenContext(connectionString))
+                    Assert.That(await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeWriterIntents
+WHERE GenerationId=@p0 AND VerifiedAtUtc IS NOT NULL AND CompletedAtUtc IS NULL", dirty).SingleAsync(), Is.EqualTo(1),
+                        "A clean readback today is not proof an indeterminate old writer cannot arrive later.");
+
+                // Model server-side late writer effect after successor closure/readback already
+                // completed. No stale process callback or original job is available.
+                drive.WriterFiles.Add(fileId);
+                using (var db = OpenContext(connectionString))
+                    await db.Database.ExecuteSqlCommandAsync(@"UPDATE dbo.PracticeWriterIntents
+SET AvailableAtUtc=SYSUTCDATETIME() WHERE GenerationId=@p0", dirty);
+                Assert.That(await PracticeWriterIntentJournal.ProcessRecoveryAsync(drive, stopping), Is.True);
+                Assert.That(drive.WriterFiles.Contains(fileId), Is.False, "Independent repeated recovery contains late writer.");
+                using (var db = OpenContext(connectionString))
+                    Assert.That(db.PracticeDriveJobs.Any(j => j.TargetId == practiceId && j.Kind == PracticeDriveJobKind.LockPracticeFile), Is.True);
+                Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.True);
+                // Synthetic recovery-recycle: previous claimant vanished with a live remote
+                // operation. Reclaiming preserves sticky indeterminacy; no TTL deletion.
+                using (var db = OpenContext(connectionString))
+                    await db.Database.ExecuteSqlCommandAsync(@"UPDATE dbo.PracticeWriterIntents
+SET RecoveryLeaseToken=@p1,RecoveryLeaseUntilUtc=DATEADD(second,-1,SYSUTCDATETIME()),
+ AvailableAtUtc=SYSUTCDATETIME(),CreatedAtUtc=DATEADD(day,-8,SYSUTCDATETIME()) WHERE GenerationId=@p0", dirty, Guid.NewGuid());
+                Assert.That(await PracticeWriterIntentJournal.ProcessRecoveryAsync(drive, stopping), Is.True);
+                await PracticeWriterIntentJournal.CollectAsync(stopping);
+                using (var db = OpenContext(connectionString))
+                {
+                    Assert.That(await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeWriterIntents
+WHERE GenerationId=@p0 AND RecoveryUncertain=1 AND CompletedAtUtc IS NULL", dirty).SingleAsync(), Is.EqualTo(1));
+                    var practice = db.StudentPractices.Find(practiceId);
+                    practice.Status = PracticeStatus.InProgress;
+                    practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
+                    practice.EditExpiresAt = null;
+                    await db.SaveChangesAsync();
+                    using (var tx = db.Database.BeginTransaction())
+                    {
+                        await PracticeDriveQueue.EnqueueAsync(db, PracticeDriveJobKind.ReopenPracticeFile, practiceId);
+                        await db.SaveChangesAsync();
+                        tx.Commit();
+                    }
+                }
+                int beforeBlocked = drive.OpenCalls;
+                Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.True);
+                Assert.That(drive.OpenCalls, Is.EqualTo(beforeBlocked), "A new writer cannot race an indeterminate recovery generation.");
             }
             finally
             {
                 PracticeDriveQueue.OpenDb = previousOpen;
             }
+        }
+
+        private static async Task AssertCaptureScopeHoldsAsync(string cs)
+        {
+            // Called only after the private LocalDB/loopback test catalog guard. Synthetic
+            // school-less and mismatched artifact records model pre-upgrade queued capture.
+            int schoollessId, wrongStudentId, wrongSchoolId, sweepId;
+            var evidence = new byte[] { 10, 20, 30 };
+            using (var db = OpenContext(cs))
+            {
+                Assert.That(db.ExamPracticeCaptureJobs.Any(), Is.False, "Isolated queue fixture.");
+                var student = db.Users.Include(u => u.SchoolClass).Single(u => u.Username == "hs_khoi6");
+                int schoolId = student.SchoolId.Value;
+                var anotherStudent = db.Users.First(u => u.Id != student.Id && u.Role == UserRole.Student);
+                var question = new Question { Grade = student.SchoolClass.Grade, SchoolId = schoolId, CreatedByUserId = student.Id,
+                    QuestionType = QuestionType.CloudPractice, ContentHtml = "<p>Scope fixture</p>",
+                    OptionsJson = "{\"appType\":1}", AnswerKeyJson = "{\"rubric\":\"QA\"}" };
+                db.Questions.Add(question);
+                var knownExam = new Exam { Title = "QA scope known", Grade = student.SchoolClass.Grade, SchoolId = schoolId,
+                    CreatedByUserId = student.Id, IsPublished = true, MaxAttempts = 1 };
+                var unknownExam = new Exam { Title = "QA scope unresolved", Grade = student.SchoolClass.Grade, SchoolId = null,
+                    CreatedByUserId = student.Id, IsPublished = true, MaxAttempts = 1 };
+                db.Exams.Add(knownExam);
+                db.Exams.Add(unknownExam);
+                await db.SaveChangesAsync();
+                async Task<int> AddArtifactAsync(Exam exam, int artifactStudent, int artifactSchool, string file, bool queued)
+                {
+                    var attempt = new ExamAttempt { ExamId = exam.Id, StudentId = student.Id, ClassId = student.ClassId,
+                        Status = ExamAttemptStatus.Submitted, ExpiresAt = DateTime.Now.AddMinutes(-1),
+                        SubmitTime = DateTime.Now.AddMinutes(-2) };
+                    db.ExamAttempts.Add(attempt);
+                    await db.SaveChangesAsync();
+                    var artifact = new ExamPracticeArtifact { AttemptId = attempt.Id, QuestionId = question.Id,
+                        SchoolId = artifactSchool, StudentId = artifactStudent, AppType = WorkspaceAppType.GoogleDocs,
+                        CloudFileId = file, PermissionId = "u:link:", EditUrl = "https://example.invalid/known-file",
+                        CapturedAt = DateTime.Now.AddMinutes(-3), DriveVerifiedAtUtc = DateTime.UtcNow.AddMinutes(-3),
+                        DriveVerifiedRevisionId = "existing-synthetic-revision", Content = evidence, ContentType = "application/pdf",
+                        DriveVerificationCutoff = attempt.ExpiresAt };
+                    db.ExamPracticeArtifacts.Add(artifact);
+                    await db.SaveChangesAsync();
+                    if (queued)
+                    {
+                        db.ExamPracticeCaptureJobs.Add(new ExamPracticeCaptureJob { ArtifactId = artifact.Id,
+                            CaptureRequested = true, AvailableAtUtc = DateTime.UtcNow });
+                        await db.SaveChangesAsync();
+                    }
+                    return artifact.Id;
+                }
+                schoollessId = await AddArtifactAsync(unknownExam, student.Id, schoolId, "scope-known-schoolless", true);
+                wrongStudentId = await AddArtifactAsync(knownExam, anotherStudent.Id, schoolId, "scope-wrong-student", true);
+                wrongSchoolId = await AddArtifactAsync(knownExam, student.Id, schoolId + 100000, "scope-wrong-school", true);
+                sweepId = await AddArtifactAsync(unknownExam, student.Id, schoolId, "scope-sweep-known", false);
+            }
+            var previousOpen = ExamPracticeCaptureWorker.OpenDb;
+            ExamPracticeCaptureWorker.OpenDb = () => OpenContext(cs);
+            try
+            {
+                var drive = new QueueDrive();
+                await ExamPracticeCaptureOutbox.SweepAsync(CancellationToken.None);
+                using (var db = OpenContext(cs))
+                {
+                    var job = db.ExamPracticeCaptureJobs.Find(sweepId);
+                    Assert.That(job, Is.Not.Null);
+                    Assert.That(job.CaptureRequested, Is.False, "Unresolved school still queues known native containment, never publication.");
+                }
+                for (int i = 0; i < 4; i++)
+                    Assert.That(await ExamPracticeCaptureWorker.ProcessNextAsync(drive, CancellationToken.None), Is.True);
+                Assert.That(drive.Locks, Is.EquivalentTo(new[] { "scope-known-schoolless", "scope-sweep-known" }));
+                Assert.That(drive.Published, Is.Empty, "No public reader granted for unresolved or mismatched scope.");
+                using (var db = OpenContext(cs))
+                {
+                    foreach (int id in new[] { schoollessId, wrongStudentId, wrongSchoolId, sweepId })
+                    {
+                        var artifact = db.ExamPracticeArtifacts.Find(id);
+                        Assert.That(artifact.SubmittedViewerError, Is.EqualTo(ExamPracticeCaptureWorker.ScopeHoldMessage));
+                        Assert.That(artifact.Content, Is.EqualTo(evidence), "Existing evidence must not be lost on scope HOLD.");
+                        Assert.That(artifact.DriveVerifiedRevisionId, Is.EqualTo("existing-synthetic-revision"));
+                        Assert.That(artifact.DriveVerifiedAtUtc, Is.Not.Null);
+                        Assert.That(artifact.CapturedAt, Is.Not.Null);
+                        Assert.That(artifact.DriveLockedAt.HasValue, Is.EqualTo(id == schoollessId || id == sweepId));
+                    }
+                    // Test rows remain isolated to this disposable catalog; remove jobs so
+                    // later queue assertions see no unrelated pending state, not evidence data.
+                    var ids = new[] { schoollessId, wrongStudentId, wrongSchoolId, sweepId };
+                    db.ExamPracticeCaptureJobs.RemoveRange(db.ExamPracticeCaptureJobs.Where(j => ids.Contains(j.ArtifactId)));
+                    await db.SaveChangesAsync();
+                }
+            }
+            finally { ExamPracticeCaptureWorker.OpenDb = previousOpen; }
         }
 
         private static async Task AssertConcurrentStudentTopicStartsAsync(string cs)
@@ -668,6 +831,9 @@ namespace itexam_v2.Tests
                 var rollback = new DbMigrator(new Configuration { TargetDatabase = new DbConnectionInfo(cs, "System.Data.SqlClient") });
                 var rejectedRollback = Assert.Catch<Exception>(() => rollback.Update("202612261515000_AddSubmittedViewerVerification"));
                 Assert.That(rejectedRollback.ToString(), Does.Contain("Drain drawing upload intents"), "No destructive rollback with pending bytes.");
+                // EF may already have removed the independent, empty migration46 before
+                // refusing migration45. Restore the full current schema for later queue tests.
+                rollback.Update();
                 Assert.That(await db.Database.SqlQuery<int>("SELECT CONVERT(int,DATALENGTH(Payload)) FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", request).SingleAsync(),
                     Is.EqualTo(png.Length));
                 await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeDrawingUploadIntents SET AvailableAtUtc=SYSUTCDATETIME() WHERE RequestId=@p0", request);
@@ -869,7 +1035,7 @@ FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", id).SingleAsync();
             }
         }
 
-        private sealed class QueueDrive : IPracticeFileStorage, IPracticeDrawingStagingStorage
+        private sealed class QueueDrive : IPracticeFileStorage, IPracticeDrawingStagingStorage, IPracticeWriterRecoveryStorage
         {
             public bool FailAfterCreate { get; set; }
             public int CreateCalls { get; private set; }
@@ -877,6 +1043,20 @@ FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", id).SingleAsync();
             public readonly List<string> Templates = new List<string>();
             public readonly List<string> Locks = new List<string>();
             public readonly List<string> Published = new List<string>();
+            public readonly HashSet<string> WriterFiles = new HashSet<string>();
+            public Task<string> ResolveWriterIntentFileAsync(string requestKey, string knownFileId, WorkspaceAppType appType, CancellationToken token)
+            {
+                if (requestKey != null)
+                {
+                    if (!Files.TryGetValue(requestKey, out var found)) return Task.FromResult<string>(null);
+                    Assert.That(knownFileId == null || knownFileId == found, Is.True);
+                    return Task.FromResult(found);
+                }
+                return Task.FromResult(knownFileId);
+            }
+            public Task<bool> ContainWriterIntentAsync(string requestKey, string fileId, WorkspaceAppType appType,
+                string permissionId, string studentEmailHash, bool preserveSubmittedReader, CancellationToken token) =>
+                Task.FromResult(WriterFiles.Remove(fileId));
             public Func<Task> OnLock { get; set; }
             public Func<Task> OnOpen { get; set; }
             public Func<Task> OnDrawingStore { get; set; }
@@ -929,6 +1109,7 @@ FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", id).SingleAsync();
                     fileId = "file-" + (Files.Count + 1);
                     Files.Add(requestKey, fileId);
                 }
+                WriterFiles.Add(fileId);
                 if (FailAfterCreate)
                 {
                     FailAfterCreate = false;
@@ -947,12 +1128,14 @@ FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", id).SingleAsync();
             {
                 Assert.That(editable, Is.False);
                 Locks.Add(cloudFileId);
+                WriterFiles.Remove(cloudFileId);
                 return OnLock?.Invoke() ?? Task.CompletedTask;
             }
 
             public Task SetSubmittedPracticeViewerAsync(string fileId, string permissionId, WorkspaceAppType appType, bool allowPrivateDrawing = false)
             {
                 Published.Add(fileId);
+                WriterFiles.Remove(fileId);
                 return Task.CompletedTask;
             }
 
@@ -961,6 +1144,7 @@ FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", id).SingleAsync();
             public async Task<string> OpenPracticeFileAsync(string cloudFileId, string permissionId, string studentEmail)
             {
                 OpenCalls++;
+                WriterFiles.Add(cloudFileId);
                 if (OnOpen != null)
                     await OnOpen();
                 return permissionId;

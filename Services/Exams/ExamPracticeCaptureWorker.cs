@@ -1,4 +1,5 @@
 using System;
+using System.Data;
 using System.Data.Entity;
 using System.Diagnostics;
 using System.Linq;
@@ -19,6 +20,8 @@ namespace itexam_v2.Services.Exams
         private const int DriveConcurrency = 6;
         private const int LeaseSeconds = 120;
         private static readonly TimeSpan LockRetryDelay = TimeSpan.FromMinutes(5);
+        internal static Func<ItExamDbContext> OpenDb = () => new ItExamDbContext();
+        internal const string ScopeHoldMessage = "Phạm vi hoặc phiên bản bài thực hành chưa được xác minh. Chưa công bố tệp.";
         private const string CaptureFailure = "Chưa thể khóa hoặc xác minh bài làm trên Google Drive. Vui lòng thử lại.";
         private static readonly SemaphoreSlim DriveSlots = new SemaphoreSlim(DriveConcurrency, DriveConcurrency);
         private static int _running;
@@ -109,7 +112,8 @@ namespace itexam_v2.Services.Exams
             Guid token = Guid.NewGuid();
             Claim claim;
             ExamPracticeArtifact artifact;
-            using (var db = new ItExamDbContext())
+            using (var db = OpenDb())
+            using (var claimTransaction = db.Database.BeginTransaction(IsolationLevel.ReadCommitted))
             {
                 claim = await db.Database.SqlQuery<Claim>(@"
 ;WITH next_job AS (
@@ -124,14 +128,21 @@ UPDATE next_job SET Attempts=CASE WHEN Attempts < @p2 THEN Attempts+1 ELSE @p2 E
     LeaseToken=@p0, LeaseUntilUtc=DATEADD(second, @p1, SYSUTCDATETIME())
 OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested, inserted.PublicationOnly;", token, LeaseSeconds, MaxAttempts + 1)
                     .SingleOrDefaultAsync(stopping);
-                if (claim == null)
-                    return false;
-                artifact = await db.ExamPracticeArtifacts.AsNoTracking().SingleOrDefaultAsync(a => a.Id == claim.ArtifactId, stopping);
+                claimTransaction.Commit();
+            }
+            if (claim == null) return false;
+            using (var db = OpenDb())
+            {
+                artifact = await ExamPracticeCaptureOutbox.IncludeScope(db.ExamPracticeArtifacts.AsNoTracking())
+                    .SingleOrDefaultAsync(a => a.Id == claim.ArtifactId, stopping);
             }
             if (artifact == null)
                 return true;
 
-            string error = CaptureFailure;
+            bool scopeDenied = !ExamPracticeCaptureOutbox.CanContainKnownArtifact(artifact) ||
+                ((claim.CaptureRequested || ExamPracticeCaptureOutbox.IsSubmitted(artifact.Attempt.Status) ||
+                  !artifact.Attempt.Exam.SchoolId.HasValue) && !ExamPracticeCaptureOutbox.CanCaptureScopedArtifact(artifact));
+            string error = scopeDenied ? ScopeHoldMessage : CaptureFailure;
             bool capture = claim.CaptureRequested && claim.Attempts <= MaxAttempts;
             if (claim.Attempts <= MaxAttempts || !artifact.DriveLockedAt.HasValue)
             {
@@ -143,7 +154,7 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested, insert
                     try
                     {
                         await DriveMutationLease.CheckAsync(true, operation.Token);
-                        error = await ProcessDriveAsync(storage, artifact, capture,
+                        error = await ProcessScopedDriveAsync(storage, artifact, capture,
                             PracticeStorageSettings.AutoCapturePracticePdf, operation.Token, submitted: claim.CaptureRequested,
                             publicationOnly: claim.PublicationOnly && claim.CaptureRequested);
                         await DriveMutationLease.CheckAsync(true, operation.Token);
@@ -170,12 +181,46 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested, insert
                 }
             }
 
-            await CompleteAsync(claim, token, artifact, error, stopping);
+            await CompleteAsync(claim, token, artifact, error, scopeDenied || error == ScopeHoldMessage, stopping);
             return true;
         }
 
-        internal static async Task<string> ProcessDriveAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact,
+        internal static async Task<bool> ScopeStillCurrentAsync(ExamPracticeArtifact original, CancellationToken stopping)
+        {
+            using (var db = OpenDb())
+            {
+                var current = await ExamPracticeCaptureOutbox.IncludeScope(db.ExamPracticeArtifacts.AsNoTracking())
+                    .SingleOrDefaultAsync(a => a.Id == original.Id, stopping);
+                return SameArtifactVersion(original, current) && ExamPracticeCaptureOutbox.CanCaptureScopedArtifact(current);
+            }
+        }
+
+        private static bool SameArtifactVersion(ExamPracticeArtifact original, ExamPracticeArtifact current) =>
+            current != null && original.StudentId == current.StudentId && original.SchoolId == current.SchoolId &&
+            original.AttemptId == current.AttemptId && original.AppType == current.AppType &&
+            string.Equals(original.CloudFileId, current.CloudFileId, StringComparison.Ordinal) &&
+            string.Equals(original.DrawingFileId, current.DrawingFileId, StringComparison.Ordinal) &&
+            string.Equals(original.PermissionId, current.PermissionId, StringComparison.Ordinal) &&
+            original.DriveVerificationCutoff == current.DriveVerificationCutoff;
+
+        internal static async Task<string> ProcessScopedDriveAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact,
             bool capture, bool archivePdf, CancellationToken stopping, bool submitted = false, bool publicationOnly = false)
+        {
+            // Mismatched artifact identity is not a known file; do not mutate it at all.
+            if (!ExamPracticeCaptureOutbox.CanContainKnownArtifact(artifact)) return ScopeHoldMessage;
+            if ((capture || submitted) && !ExamPracticeCaptureOutbox.CanCaptureScopedArtifact(artifact))
+            {
+                // School-less/history-unresolved known native file still requires containment.
+                await ProcessDriveAsync(storage, artifact, false, false, stopping);
+                return ScopeHoldMessage;
+            }
+            return await ProcessDriveAsync(storage, artifact, capture, archivePdf, stopping, submitted, publicationOnly,
+                ct => ScopeStillCurrentAsync(artifact, ct));
+        }
+
+        internal static async Task<string> ProcessDriveAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact,
+            bool capture, bool archivePdf, CancellationToken stopping, bool submitted = false, bool publicationOnly = false,
+            Func<CancellationToken, Task<bool>> verifyScope = null)
         {
             await DriveSlots.WaitAsync(stopping);
             try
@@ -183,7 +228,11 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested, insert
                 if (artifact.AppType == WorkspaceAppType.DrawIO)
                 {
                     if (submitted || capture)
+                    {
+                        if (verifyScope != null && !await verifyScope(stopping)) return ScopeHoldMessage;
                         await ExamPracticeService.TryPublishSubmittedArtifactAsync(storage, artifact);
+                        if (verifyScope != null && !await verifyScope(stopping)) return ScopeHoldMessage;
+                    }
                     return null;
                 }
                 bool wasLocked = artifact.DriveLockedAt.HasValue;
@@ -191,6 +240,7 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested, insert
                     await ExamPracticeService.LockDriveArtifactAsync(storage, artifact);
                 if (!capture)
                     return null;
+                if (verifyScope != null && !await verifyScope(stopping)) return ScopeHoldMessage;
 
                 // After capture was committed, retries for reader publication must not discard or
                 // overwrite the capture timestamp/revision. Only first capture (or explicit recheck)
@@ -227,7 +277,9 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested, insert
                         return artifact.CaptureError;
                     artifact.CapturedAt = artifact.CapturedAt ?? DateTime.Now;
                 }
+                if (verifyScope != null && !await verifyScope(stopping)) return ScopeHoldMessage;
                 await ExamPracticeService.TryPublishSubmittedArtifactAsync(storage, artifact);
+                if (verifyScope != null && !await verifyScope(stopping)) return ScopeHoldMessage;
                 if (archivePdf && !(artifact.Content?.Length > 0 &&
                     string.Equals(artifact.ContentType, "application/pdf", StringComparison.OrdinalIgnoreCase)))
                     await ExamPracticeService.CapturePdfArchiveAsync(storage, artifact);
@@ -241,7 +293,7 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested, insert
 
         private static async Task<bool> RenewLeaseOnceAsync(int artifactId, Guid token, CancellationToken stopping)
         {
-            using (var db = new ItExamDbContext())
+            using (var db = OpenDb())
             {
                 return await db.Database.ExecuteSqlCommandAsync(@"
 UPDATE dbo.ExamPracticeCaptureJobs SET LeaseUntilUtc=DATEADD(second, @p2, SYSUTCDATETIME())
@@ -273,10 +325,10 @@ WHERE ArtifactId=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", 
             }
         }
 
-        private static async Task CompleteAsync(Claim claim, Guid token, ExamPracticeArtifact result, string error, CancellationToken stopping)
+        private static async Task CompleteAsync(Claim claim, Guid token, ExamPracticeArtifact result, string error, bool scopeDenied, CancellationToken stopping)
         {
             bool failed = false;
-            using (var db = new ItExamDbContext())
+            using (var db = OpenDb())
             using (var transaction = db.Database.BeginTransaction())
             {
                 await ExamPracticeCaptureOutbox.LockAttemptAsync(db, result.AttemptId, stopping);
@@ -287,7 +339,43 @@ WHERE ArtifactId=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", 
                 if (!owned.HasValue)
                     return;
                 var job = await db.ExamPracticeCaptureJobs.FindAsync(stopping, claim.ArtifactId);
-                var artifact = await db.ExamPracticeArtifacts.FindAsync(stopping, claim.ArtifactId);
+                var artifact = await ExamPracticeCaptureOutbox.IncludeScope(db.ExamPracticeArtifacts)
+                    .SingleOrDefaultAsync(a => a.Id == claim.ArtifactId, stopping);
+                if (artifact == null) return;
+                bool sameVersion = SameArtifactVersion(result, artifact);
+                bool known = ExamPracticeCaptureOutbox.CanContainKnownArtifact(artifact);
+                if (scopeDenied || !known || (claim.CaptureRequested && !ExamPracticeCaptureOutbox.CanCaptureScopedArtifact(artifact)))
+                {
+                    // Preserve every existing capture/answer/grade/revision/receipt. Only a
+                    // matching known containment result can mark the old edit route closed.
+                    if (known && sameVersion && result.DriveLockedAt.HasValue)
+                    {
+                        artifact.DriveLockedAt = result.DriveLockedAt;
+                        artifact.EditUrl = null;
+                    }
+                    artifact.SubmittedViewerError = ScopeHoldMessage;
+                    job.LeaseToken = null;
+                    job.LeaseUntilUtc = null;
+                    job.FailedAtUtc = job.FailedAtUtc ?? DateTime.UtcNow;
+                    job.AvailableAtUtc = known && artifact.AppType != WorkspaceAppType.DrawIO && !artifact.DriveLockedAt.HasValue
+                        ? DateTime.UtcNow.Add(LockRetryDelay) : (DateTime?)null;
+                    await db.SaveChangesAsync(stopping);
+                    transaction.Commit();
+                    return;
+                }
+                if (!sameVersion)
+                {
+                    // A changed file/cutoff is not the result we verified. Leave current evidence
+                    // untouched and let the current target get a new lease/check.
+                    job.LeaseToken = null;
+                    job.LeaseUntilUtc = null;
+                    job.AvailableAtUtc = DateTime.UtcNow;
+                    job.Attempts = 0;
+                    job.PublicationOnly = false;
+                    await db.SaveChangesAsync(stopping);
+                    transaction.Commit();
+                    return;
+                }
                 if (result.DriveLockedAt.HasValue)
                 {
                     artifact.DriveLockedAt = result.DriveLockedAt;
@@ -315,9 +403,9 @@ WHERE ArtifactId=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", 
                 {
                     job.AvailableAtUtc = null;
                     job.FailedAtUtc = null;
-                    artifact.CaptureError = null;
                     if (claim.CaptureRequested)
                     {
+                        artifact.CaptureError = null;
                         artifact.CapturedAt = result.CapturedAt;
                         artifact.DriveVerifiedAtUtc = result.DriveVerifiedAtUtc;
                         artifact.DriveVerifiedModifiedUtc = result.DriveVerifiedModifiedUtc;

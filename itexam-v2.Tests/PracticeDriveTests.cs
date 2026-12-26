@@ -647,6 +647,94 @@ namespace itexam_v2.Tests
             }
         }
 
+        private static string WriterRecoveryMetadata(string marker = "request-a", bool owned = true)
+        {
+            return "{\"id\":\"workspace\",\"mimeType\":\"application/vnd.google-apps.document\"," +
+                "\"ownedByMe\":" + (owned ? "true" : "false") + ",\"writersCanShare\":false,\"trashed\":false," +
+                "\"appProperties\":{\"itexamRequest\":\"" + marker + "\"}}";
+        }
+
+        [Test]
+        public async Task WriterRecoveryResolvesExactMarkerAndContainsOrphanOnlyKnownDirectGrants()
+        {
+            var metadata = WriterRecoveryMetadata();
+            var locked = OwnerLocked(metadata);
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files", "{\"files\":[" + metadata + "]}", query: "itexamRequest");
+            // After SQL ownership/reference proof, provider independently rechecks marker + owner.
+            http.Expect("GET", "/files/workspace", metadata);
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student, LinkWriter));
+            http.Expect("PATCH", "/files/workspace", locked);
+            http.Expect("DELETE", "/files/workspace/permissions/anyoneWithLink", "");
+            http.Expect("DELETE", "/files/workspace/permissions/student", "");
+            http.Expect("GET", "/files/workspace", locked);
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner));
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                Assert.That(await provider.ResolveWriterIntentFileAsync("request-a", null, WorkspaceAppType.GoogleDocs,
+                    CancellationToken.None), Is.EqualTo("workspace"));
+                Assert.That(await provider.ContainWriterIntentAsync("request-a", "workspace", WorkspaceAppType.GoogleDocs,
+                    null, PracticeWriterIntentJournal.IdentityHash(StudentEmail), false, CancellationToken.None), Is.True);
+                http.AssertDone(); // no delete file, parent, or new public link
+            }
+        }
+
+        [TestCase("other", true)]
+        [TestCase("request-a", false)]
+        public void WriterRecoveryRejectsWrongMarkerOrOwnerWithoutMutation(string marker, bool owned)
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", WriterRecoveryMetadata(marker, owned));
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                Assert.ThrowsAsync<InvalidOperationException>(() => provider.ContainWriterIntentAsync("request-a", "workspace",
+                    WorkspaceAppType.GoogleDocs, null, null, false, CancellationToken.None));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public void WriterRecoveryContainsPublicWriterDespiteUnknownInheritedRoleThenFailsClosed()
+        {
+            string metadata = WriterRecoveryMetadata();
+            string locked = OwnerLocked(metadata);
+            const string inheritedWriter = @"{""id"":""parent-group"",""type"":""group"",""role"":""writer"",""permissionDetails"":[{""inherited"":true,""role"":""writer""}]}";
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", metadata);
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, LinkWriter, inheritedWriter));
+            http.Expect("PATCH", "/files/workspace", locked);
+            http.Expect("PATCH", "/files/workspace/permissions/anyoneWithLink", UnlistedReader, verifyBody: AssertLinkReaderBody);
+            http.Expect("GET", "/files/workspace", locked);
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, UnlistedReader, inheritedWriter));
+            using (var drive = NewDrive(http))
+            {
+                Assert.ThrowsAsync<InvalidOperationException>(() => new GoogleDriveStorageProvider(() => drive)
+                    .ContainWriterIntentAsync("request-a", "workspace", WorkspaceAppType.GoogleDocs, null, null, true, CancellationToken.None));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public void WriterRecoveryOwnerLock403StillAttemptsKnownLinkAndNeverClaimsProof()
+        {
+            string metadata = WriterRecoveryMetadata();
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", metadata);
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, LinkWriter, Student));
+            http.Expect("PATCH", "/files/workspace", DriveError(403, "forbidden"), status: HttpStatusCode.Forbidden);
+            http.Expect("DELETE", "/files/workspace/permissions/anyoneWithLink", "");
+            http.Expect("DELETE", "/files/workspace/permissions/student", "");
+            using (var drive = NewDrive(http))
+            {
+                Assert.ThrowsAsync<Google.GoogleApiException>(() => new GoogleDriveStorageProvider(() => drive)
+                    .ContainWriterIntentAsync("request-a", "workspace", WorkspaceAppType.GoogleDocs, null,
+                        PracticeWriterIntentJournal.IdentityHash(StudentEmail), false, CancellationToken.None));
+                http.AssertDone();
+            }
+        }
+
         [Test]
         public void SubmittedDrawingContainsKnownPublicWriterDespiteInheritedCommenter()
         {
