@@ -1,0 +1,30 @@
+name: ITExam route probe offline verification
+on:
+  push:
+    branches:
+      - qa/technical-audit-g1-route-probe
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/qa/technical-audit-g1-route-probe'
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify route scope and syntax only (no IIS or SQL)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node loadtest/test_route_security_scope.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content -Raw loadtest/route-security-probe.js | node --input-type=module --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content -Raw loadtest/exam.js | node --input-type=module --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tokens = $null; $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'tools/Invoke-CiRouteSecurityProbe.ps1'),[ref]$tokens,[ref]$errors)
+          if ($errors.Count -ne 0) { $errors | ForEach-Object { Write-Error $_ }; throw 'PowerShell parse failed.' }
+          Write-Host 'PASS: optional probe scope guard and syntax; no HTTP/SQL run.'

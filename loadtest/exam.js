@@ -3,6 +3,7 @@ import { check, fail, sleep } from 'k6';
 import { Rate, Trend } from 'k6/metrics';
 import exec from 'k6/execution';
 import { stagingOrigin } from './staging.mjs';
+import { requireRouteScope, routeHosts } from './route-security-scope.mjs';
 import { isGoogleWorkspace, waitForExamWorkspace, waitForPracticeWorkspace } from './drive-poll.mjs';
 
 const base = stagingOrigin(__ENV.TARGET_URL, __ENV.STAGING_HOSTS);
@@ -23,6 +24,13 @@ if (mode === 'exam-drive' && duration <= Math.min(5, period)) {
 }
 const prefix = __ENV.QA_PREFIX;
 const password = __ENV.LOADTEST_PASSWORD;
+const roomCode = __ENV.LOADTEST_ROOM_CODE || '';
+// Protected positive route testing is only available inside the guarded one-student
+// loopback lab. General load runs must never accept real room codes.
+if (roomCode) {
+    requireRouteScope(JSON.parse(open(__ENV.ROUTE_PROBE_SCOPE_FILE)), __ENV);
+    if (mode !== 'exam' || vus !== 1) throw new Error('Protected route test requires one ordinary exam student.');
+}
 if (!['exam', 'exam-drive', 'practice'].includes(mode) ||
     !/^lt_[a-z0-9]{3,12}$/.test(prefix || '') || !password || password.length < 12) {
     throw new Error('Set a valid MODE, QA_PREFIX and dedicated staging LOADTEST_PASSWORD.');
@@ -33,6 +41,7 @@ const driveReady = new Trend('drive_workspace_ready_ms', true);
 export const options = {
     scenarios: { pupils: { executor: 'per-vu-iterations', vus, iterations: 1, maxDuration: (warmup + duration + 120) + 's' } },
     maxRedirects: 0,
+    ...(roomCode ? { hosts: routeHosts, insecureSkipTLSVerify: false } : {}),
     systemTags: ['status', 'method', 'name', 'scenario', 'expected_response'],
     thresholds: Object.assign({ fixture_failure: ['rate==0'] }, mode === 'practice' ? {} : {
         'http_req_duration{name:save}': ['p(95)<1000'],
@@ -117,10 +126,19 @@ export default function (schedule) {
             driveReady.add(Date.now() - started, { mode });
             return;
         }
-        const opened = post('/Exam/StartExam', 'exam-start', logout, { id: examId }, false);
+        const startFields = roomCode ? { id: examId, accessCode: roomCode } : { id: examId };
+        const opened = post('/Exam/StartExam', 'exam-start', logout, startFields, false);
+        if (roomCode) {
+            ok(!String(opened.body || '').includes(roomCode) && !JSON.stringify(opened.headers || {}).includes(roomCode) &&
+                String(opened.headers['Referrer-Policy'] || '').toLowerCase().includes('no-referrer'), 'room code absent from start response');
+        }
         ok(opened.status === 302 && (opened.headers.Location === '/Exam/TakeExam/' + examId ||
             opened.headers.Location === base + '/Exam/TakeExam/' + examId), 'exam start redirect');
         const page = get('/Exam/TakeExam/' + examId, 'exam-read');
+        if (roomCode) {
+            ok(!String(page.body || '').includes(roomCode) && !JSON.stringify(page.headers || {}).includes(roomCode) &&
+                String(page.headers['Referrer-Policy'] || '').toLowerCase().includes('no-referrer'), 'room code absent from paper response');
+        }
         const token = tokenFrom(page, '#exam-antiforgery-form');
         const attempt = page.html().find('#questions-container').attr('data-session-exam-attempt');
         ok(typeof attempt === 'string' && /^\d+$/.test(attempt), 'attempt id');
