@@ -349,13 +349,13 @@ namespace itexam_v2.Tests
         public void SuccessfulPatchIsNotProofOfOwnerContentRestriction(bool writersCanShare)
         {
             string initial = PrivateFile("workspace");
-            string unsafe = writersCanShare
+            string unsafeFile = writersCanShare
                 ? OwnerLocked(initial).Replace(@"""writersCanShare"":false", @"""writersCanShare"":true")
                 : initial;
             var http = new FakeDriveHandler();
             ExpectSubmittedReadback(http, "workspace", initial, Owner, UnlistedReader);
             http.Expect("PATCH", "/files/workspace", @"{""id"":""workspace""}");
-            http.Expect("GET", "/files/workspace", unsafe);
+            http.Expect("GET", "/files/workspace", unsafeFile);
             using (var drive = NewDrive(http))
             {
                 Assert.ThrowsAsync<InvalidOperationException>(() => new GoogleDriveStorageProvider(() => drive)
