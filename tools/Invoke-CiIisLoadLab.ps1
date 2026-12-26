@@ -34,7 +34,7 @@ function ExternalInterfaces {
  Need ($loop.Count -eq 1) 'Could not identify a unique OS loopback interface.'
  $interfaces=@(Get-NetIPInterface|Where-Object{$_.InterfaceIndex -ne $loop[0].InterfaceIndex}|Select-Object -ExpandProperty InterfaceAlias -Unique|Sort-Object)
  Need ($interfaces.Count -ge 1 -and @($interfaces|Where-Object{$_ -match '[*?\[\]]'}).Count -eq 0) 'Could not identify exact non-loopback interfaces.'
- return ,$interfaces
+ return $interfaces
 }
 function VerifyNetworkIsolation {
  $now=@(ExternalInterfaces)
@@ -46,14 +46,14 @@ function VerifyNetworkIsolation {
   $iface=@(($rule|Get-NetFirewallInterfaceFilter).InterfaceAlias|Sort-Object)
   $program=($rule|Get-NetFirewallApplicationFilter).Program
   $remote=@(($rule|Get-NetFirewallAddressFilter).RemoteAddress)
-  Need (($iface -join '|') -ceq ($script:guardedInterfaces -join '|') -and [string]$program -ieq $script:guardedPrograms[$name] -and $remote.Count -eq 1 -and $remote[0] -eq 'Any') 'Firewall filters do not match all physical/virtual non-loopback adapters.'
+  Need (($iface -join '|') -ceq ($script:guardedInterfaces -join '|') -and [Environment]::ExpandEnvironmentVariables([string]$program) -ieq $script:guardedPrograms[$name] -and $remote.Count -eq 1 -and $remote[0] -eq 'Any') 'Firewall filters do not match all physical/virtual non-loopback adapters.'
  }
 }
 function BlockExternal($name,$program){
  Need (Test-Path -LiteralPath $program -PathType Leaf) 'Executable missing for network guard.'
  Need (-not (Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue)) 'Unexpected existing firewall rule.'
- if($null -eq $script:guardedInterfaces){$script:guardedInterfaces=@(ExternalInterfaces)}
- New-NetFirewallRule -Name $name -DisplayName $name -Program $program -Direction Outbound -Action Block -RemoteAddress Any -InterfaceAlias $script:guardedInterfaces -Profile Any|Out-Null
+ if($null -eq $script:guardedInterfaces){$script:guardedInterfaces=[string[]]@(ExternalInterfaces)}
+ New-NetFirewallRule -Name $name -DisplayName $name -Program $program -Direction Outbound -Action Block -RemoteAddress Any -InterfaceAlias ([System.Management.Automation.WildcardPattern[]]@($script:guardedInterfaces | ForEach-Object {[System.Management.Automation.WildcardPattern]::new($_)})) -Profile Any|Out-Null
  $script:guardedPrograms[$name]=$program
  VerifyNetworkIsolation
 }
