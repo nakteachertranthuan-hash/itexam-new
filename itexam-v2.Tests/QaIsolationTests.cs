@@ -68,7 +68,7 @@ namespace itexam_v2.Tests
                 QaIsolation.ReadSetting = () => "true";
                 using (var account = new AccountController())
                 {
-                    var result = (ViewResult)await account.Login(null);
+                    var result = (ViewResult)await account.Login((string)null);
                     Assert.That(result.ViewName, Is.EqualTo("QaLoginSmoke"));
                     Assert.That(result.Model, Is.Null);
                 }
