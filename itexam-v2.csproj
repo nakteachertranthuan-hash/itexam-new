@@ -539,6 +539,8 @@
     <Compile Include="Services\Practices\PracticeWriterIntentJournal.cs" />
     <Compile Include="Services\Practices\PracticeClosurePolicy.cs" />
     <Compile Include="Services\Practices\PracticeClosureIntent.cs" />
+    <Compile Include="Services\Practices\PracticeGradePolicy.cs" />
+    <Compile Include="Services\Practices\PracticeGradeIntent.cs" />
     <Compile Include="Services\Exams\TeacherExamManageService.cs" />
     <Compile Include="Services\Exams\WrongQuestionPracticeService.cs" />
     <Compile Include="Services\Lessons\LessonLearningPath.cs" />

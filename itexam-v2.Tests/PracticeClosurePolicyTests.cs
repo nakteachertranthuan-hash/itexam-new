@@ -110,7 +110,7 @@ namespace itexam_v2.Tests
                 ClassId=item.ClassId, AppType=(int)item.AppType, StorageVersion=item.StorageVersion,
                 OpenGeneration=generation, CloudFileId=item.CloudFileId, DrawingFileId=item.DrawingFileId,
                 PermissionId=item.PermissionId, ActorId=actor.UserId, ActorRole=(int)actor.Role, ActorSchoolId=actor.SchoolId,
-                ActorClassId=actor.ClassId, RequestedSubmit=true, State=(byte)PracticeClosureState.Applied, CompletedAtUtc=DateTime.UtcNow
+                ActorClassId=actor.ClassId, RequestedSubmit=true, Operation=(byte)PracticeClosureOperation.Submit, State=(byte)PracticeClosureState.Applied, CompletedAtUtc=DateTime.UtcNow
             };
             bool Same(Guid? token)=>PracticeClosureIntent.SameRequest(receipt,item,actor,true,token);
             Assert.That(Same(generation),Is.True);
@@ -126,6 +126,8 @@ namespace itexam_v2.Tests
             item.WorkspaceOpenId=Guid.NewGuid();
             Assert.That(Same(generation),Is.True,"Historical exact receipt can be returned, not applied to the new open.");
             Assert.That(Same(item.WorkspaceOpenId),Is.False);
+            receipt.Operation=3;
+            Assert.That(Same(generation),Is.False,"Grade receipt is a distinct operation, never a closure ACK.");
         }
 
         [Test]
