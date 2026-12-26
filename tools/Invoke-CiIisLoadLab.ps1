@@ -176,6 +176,13 @@ try{
  $c=Conn $db;try{$c.Open();[void](Scope $c $db);$t=Query $c "SELECT COUNT(*) AS Migrations FROM dbo.__MigrationHistory WHERE ContextKey=N'itexam_v2.Migrations.Configuration'";Need ([int]$t.Rows[0].Migrations -eq 42) 'Schema migration count not 42.';Exec $c "EXEC sys.sp_addextendedproperty @name=N'ITExam.LoadTest',@value=N'isolated-staging'"}finally{$c.Dispose()}
  Mark 'PASS fresh isolated marker database.'
  $stage='install k6 and full IIS'
+ $odbc=Join-Path $downloads 'msodbcsql18.msi'
+ # Microsoft WinGet manifest Microsoft.msodbcsql.18 v18.7.1.1, US x64; explicit official download and SHA.
+ Invoke-WebRequest -UseBasicParsing -Uri 'https://download.microsoft.com/download/d624e1c6-293b-4d6f-91b8-6e515a5d6a77/amd64/1033/msodbcsql.msi' -OutFile $odbc -TimeoutSec 120
+ Need ((Get-FileHash -LiteralPath $odbc -Algorithm SHA256).Hash -ceq '21EF69E4B942F18ACED55FA7C3A8D7263004E113A96690BAC7509645E1B1A310') 'ODBC driver installer checksum mismatch.'
+ Need ((Get-AuthenticodeSignature -LiteralPath $odbc).Status -eq 'Valid') 'ODBC driver signature unverified.'
+ $odbcInstall=Start-Process -FilePath msiexec.exe -ArgumentList @('/i',('"'+$odbc+'"'),'/quiet','/norestart','IACCEPTMSODBCSQLLICENSETERMS=YES') -PassThru
+ Need ($odbcInstall.WaitForExit(180000) -and $odbcInstall.ExitCode -eq 0) 'ODBC driver setup failed or needs restart.'
  Native 'python.exe' @('-m','pip','install','--disable-pip-version-check','--only-binary=:all:','pyodbc==5.2.0')
  Native 'python.exe' @('-c',"import pyodbc; assert 'ODBC Driver 18 for SQL Server' in pyodbc.drivers()")
  $kzip=Join-Path $downloads 'k6.zip'
