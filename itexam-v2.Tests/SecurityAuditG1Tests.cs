@@ -146,10 +146,12 @@ namespace itexam_v2.Tests
                         while (await reader.ReadAsync())
                             rows.Add(new LocalLoginThrottle.Reservation
                             {
-                                BucketKey = reader.GetString(0), ExpiresAtUtc = reader.GetDateTime(1), LockOrder = reader.GetInt32(2)
+                                BucketKey = reader.GetString(0), ExpiresAtUtc = reader.GetDateTime(1), LockOrder = reader.GetInt32(2), AdmittedAtUtc = reader.GetDateTime(3)
                             });
                     }
                 }
+                Assert.That(rows.All(r => r.AdmittedAtUtc != default(DateTime) && r.ExpiresAtUtc > r.AdmittedAtUtc), Is.True);
+                Assert.That(rows.Select(r => r.AdmittedAtUtc).Distinct().Count(), Is.EqualTo(1));
                 Assert.That(rows.Select(r => r.LockOrder), Is.EqualTo(new[] { 0, 1, 2, 3 }));
                 Assert.That(rows.Select(r => r.BucketKey), Is.EqualTo(new[] { keys[2], keys[3], keys[0], keys[1] }));
                 AssertBatchSessionState(connection, new[] { 0, 0, 0, 0, 1777, 0 }, "reserve after reader");

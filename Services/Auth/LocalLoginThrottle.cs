@@ -109,7 +109,7 @@ COMMIT TRANSACTION;
 IF @@TRANCOUNT <> 0 THROW 51020, 'Unexpected throttle transaction state.', 1;
 IF @restoreXactAbort=1 SET XACT_ABORT OFF;
 IF @restoreNoCount=1 SET NOCOUNT OFF;
-SELECT BucketKey,ExpiresAtUtc,LockOrder FROM @reserved ORDER BY LockOrder;
+SELECT BucketKey,ExpiresAtUtc,LockOrder,@now AS AdmittedAtUtc FROM @reserved ORDER BY LockOrder;
 END TRY
 BEGIN CATCH
     IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
@@ -187,7 +187,24 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
         {
             public string BucketKey { get; set; }
             public DateTime ExpiresAtUtc { get; set; }
+            public DateTime AdmittedAtUtc { get; set; }
             public int LockOrder { get; set; }
+        }
+
+        // Derive the budget exclusively from SQL-clock timestamps, then subtract full
+        // monotonic elapsed time from before reservation issuance through proof admission.
+        // The 1ms margin covers datetime2(3) timestamp rounding. This can err early,
+        // never extend a generation on a slow/fast application host clock.
+        internal static TimeSpan RemainingProofBudget(List<Reservation> rows, TimeSpan elapsed)
+        {
+            if (rows == null || rows.Count != 4 || elapsed < TimeSpan.Zero ||
+                rows[0].AdmittedAtUtc == default(DateTime) ||
+                rows.Any(r => r.AdmittedAtUtc != rows[0].AdmittedAtUtc))
+                return TimeSpan.Zero;
+            var ttl = rows.Min(r => r.ExpiresAtUtc) - rows[0].AdmittedAtUtc;
+            if (ttl <= TimeSpan.FromMilliseconds(1) || elapsed >= ttl - TimeSpan.FromMilliseconds(1))
+                return TimeSpan.Zero;
+            return ttl - elapsed - TimeSpan.FromMilliseconds(1);
         }
 
         internal static string CanonicalPeer(string peer)

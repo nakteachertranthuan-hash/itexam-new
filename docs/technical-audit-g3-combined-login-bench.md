@@ -153,3 +153,42 @@ security windows to force success. The 60-second absolute bound is not a
 customer SLA. Native writer remains HOLD until all combined/full IIS,
 target native/trust and proxy topology, denied-proof pressure and release
 review gates are met.
+
+Monotonic-expiry follow-up (separate exact candidate, not evidence from the
+previous wall-clock experiment): server reserve output includes its own
+admission timestamp alongside each exact generation expiry, after autonomous
+commit. The application computes earliest expiry minus admission solely in SQL
+clock domain, subtracts the complete monotonic Stopwatch interval starting
+before reserve request and through cleanup/queue, plus a 1ms datetime2(3)
+rounding margin. Nonpositive/malformed budget denies before proof and refunds
+unused exact generation; no host wall clock comparison, no SQL in gate.
+Cancellation is checked once more immediately after the user-row lock before
+proof release or domain mutation (native work already performed stays charged).
+This guards ordinary cross-host app/SQL time skew; host monotonic clock and
+SQL wall-clock jumps still require target preflight. No quota, timeout, migration,
+authorization, or KDF work-factor change.
+
+Original CPU gate exact head 87330f25520dba0925934fd5113ea804c63b94d2,
+[CI 51930303781](https://github.com/nakteachertranthuan-hash/itexam-new/actions/runs/51930303781):
+1059/1059 PASS, no skips, and all same-NAT 30/100/150 admitted (50% legacy
+upgrade), zero SQL or lock errors, all session/hash/bucket reconciliation.
+Batch total p50/p95/p99 latency ms 3413/6227/6238, 10280/19723/20598,
+15435/29049/30318. KDF queue p95 ms 5579/18844/28046, derivation p95
+469/461/447, throughput 4.81/4.85/4.95 logins/sec; SQL commands
+210/700/1050, reserve p95 173/340/398ms, release p95 9/5/4ms.
+No leaked permits. Mixed 30 legitimate admitted and both 12 wrong/unknown
+groups denied (each eight actual proofs, four quota-blocked); suspicious
+NAT 30 admitted in two waves, hostile burst 20 denied (15 proof, five quota)
+and independent school 30/30 admitted, real recovery after 14.287s
+while long suspicion preserved. SQL identity/stamp/hash upgrades, no extra
+exam attempt/answer/transfer, correct bucket decrements verified.
+This is private SQL/service evidence, not satisfactory end-to-end login
+latency or real hosting capacity; 150 queue p95 28s is near the 30s burst
+expiry. Conservative monotonic proof budget requires exact repeat.
+
+Independent targeted edge test head 686a4941e6ab8c7c14b11c4714bad41d8134e88e,
+CI 51930761399 PASS 16/16, prior-charge and generation rollover tests
+now carried into monotonic follow-up. Real queued SQL expiry denied before
+proof with old counts [2,2,2,2] -> [1,1,1,1], subsequent fresh wrong
+[2,2,2,1]; canceled old-generation waiting request preserved fresh burst
+expiry and charge, counts [2,2,2,1] -> [1,1,1,1]. No session/hash mutation.

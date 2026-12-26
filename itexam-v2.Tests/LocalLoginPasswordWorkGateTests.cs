@@ -1,5 +1,7 @@
 using System;
+using System.Data.Common;
 using System.Data.Entity;
+using System.Data.Entity.Infrastructure.Interception;
 using System.Data.Entity.Infrastructure;
 using System.Data.Entity.Migrations;
 using System.Data.SqlClient;
@@ -21,6 +23,24 @@ namespace itexam_v2.Tests
     [NonParallelizable]
     public sealed class LocalLoginPasswordWorkGateTests
     {
+        [Test]
+        public void ReservationBudgetUsesServerClockAndConservativeMonotonicElapsed()
+        {
+            // An arbitrary server wall clock cannot affect budget; only SQL-clock
+            // time difference + elapsed monotonic time enter this calculation.
+            var now = new DateTime(1999,1,1,0,0,0,DateTimeKind.Unspecified);
+            var rows = Enumerable.Range(0,4).Select(i => new LocalLoginThrottle.Reservation
+                { AdmittedAtUtc=now, ExpiresAtUtc=now.AddSeconds(i==1 ? 30 : 300), LockOrder=i }).ToList();
+            Assert.That(LocalLoginThrottle.RemainingProofBudget(rows,TimeSpan.Zero),Is.EqualTo(TimeSpan.FromMilliseconds(29999)));
+            Assert.That(LocalLoginThrottle.RemainingProofBudget(rows,TimeSpan.FromSeconds(5)),Is.EqualTo(TimeSpan.FromMilliseconds(24999)));
+            Assert.That(LocalLoginThrottle.RemainingProofBudget(rows,TimeSpan.FromMilliseconds(29998)),Is.EqualTo(TimeSpan.FromMilliseconds(1)));
+            Assert.That(LocalLoginThrottle.RemainingProofBudget(rows,TimeSpan.FromMilliseconds(29999)),Is.EqualTo(TimeSpan.Zero));
+            Assert.That(LocalLoginThrottle.RemainingProofBudget(rows,TimeSpan.FromSeconds(60)),Is.EqualTo(TimeSpan.Zero));
+            Assert.That(LocalLoginThrottle.RemainingProofBudget(rows,TimeSpan.FromMilliseconds(-1)),Is.EqualTo(TimeSpan.Zero));
+            rows[2].AdmittedAtUtc=now.AddMilliseconds(1);
+            Assert.That(LocalLoginThrottle.RemainingProofBudget(rows,TimeSpan.Zero),Is.EqualTo(TimeSpan.Zero));
+        }
+
         [Test]
         public async Task PasswordWorkGateBoundsQueueTimeoutCancellationAndLeaseRelease()
         {
@@ -138,6 +158,24 @@ namespace itexam_v2.Tests
             await CheckBuckets(cs,id,name,peer,1);
             await CheckUnchanged(cs,id,legacy,originalStamp);
 
+            // The proof completed before row-lock acquisition. A disconnect at
+            // that boundary must deny and retain the already-consumed proof quota,
+            // without upgrading or starting a session.
+            using (var cancellation = new CancellationTokenSource())
+            {
+                var cancelAtLock = new CancelAtUserRowLock(cancellation);
+                DbInterception.Add(cancelAtLock);
+                try
+                {
+                    await Denied(cs,gate,new LoginDeviceAttempt { IpAddress=peer,
+                        PasswordWorkCancellation=cancellation.Token }, password,PasswordWorkAdmission.Acquired,true);
+                    Assert.That(cancelAtLock.Fired,Is.True);
+                }
+                finally { DbInterception.Remove(cancelAtLock); }
+            }
+            await CheckBuckets(cs,id,name,peer,2);
+            await CheckUnchanged(cs,id,legacy,originalStamp);
+
             using(var db=Open(cs))
             {
                 var session = new TestSession();
@@ -151,12 +189,206 @@ namespace itexam_v2.Tests
                 Assert.That(session.GetCurrentSession()?.UserId,Is.EqualTo(id));
             }
             Assert.That(gate.Outstanding,Is.Zero);
-            await CheckBuckets(cs,id,name,peer,1); // prior real wrong proof remains
+            await CheckBuckets(cs,id,name,peer,2); // prior wrong and post-proof cancellation remain
             using(var db=Open(cs))
             {
                 var user=await db.Users.AsNoTracking().SingleAsync(u=>u.Id==id);
                 Assert.That(user.PasswordHash,Does.StartWith(PasswordHasherHelper.CurrentIterations+"."));
                 Assert.That(user.ActiveSessionStamp,Is.EqualTo(user.SecurityStamp));
+            }
+        }
+
+        [Test]
+        public async Task CancelledQueuedProofRefundsOnlyUnchangedGenerationsAfterNewBurstWrongProof()
+        {
+            string cs = EdgeConnection("_GateMixedGeneration");
+            string password = Guid.NewGuid().ToString("N");
+            const string name = "hs_khoi6", peer = "192.0.2.212";
+            var fixture = await SeedEdgeUser(cs, name, password);
+            var gate = new LocalLoginPasswordWorkGate(1, 2, TimeSpan.FromSeconds(10));
+            var independentGate = new LocalLoginPasswordWorkGate(1, 2, TimeSpan.FromSeconds(10));
+            string burst = LocalLoginThrottle.BucketKeys(fixture.Item1, name, peer)[3];
+
+            using (var held = await gate.TryEnterAsync(CancellationToken.None))
+            using (var cancellation = new CancellationTokenSource())
+            {
+                var delayedAttempt = new LoginDeviceAttempt { IpAddress=peer, PasswordWorkCancellation=cancellation.Token };
+                var pending = Denied(cs, gate, delayedAttempt, password, PasswordWorkAdmission.Cancelled, false);
+                try
+                {
+                    await WaitForQueuedRequest(gate, pending);
+                    Assert.That(await ReadEdgeCounts(cs, fixture.Item1, name, peer), Is.EqualTo(new[] { 1, 1, 1, 1 }));
+                    DateTime oldExpiry = await ReadBurstExpiry(cs, burst);
+                    // Force ONLY the synthetic burst row into a past expiry. Other
+                    // three generations remain current; this simulates a window rollover
+                    // while the earlier request waits for its CPU permit.
+                    await SetBurstExpiry(cs, burst, -1);
+                    var wrong = new LoginDeviceAttempt { IpAddress=peer };
+                    await Denied(cs, independentGate, wrong, Guid.NewGuid().ToString("N"), PasswordWorkAdmission.Acquired, true);
+                    DateTime freshExpiry = await ReadBurstExpiry(cs, burst);
+                    Assert.That(freshExpiry, Is.GreaterThan(DateTime.UtcNow));
+                    Assert.That(freshExpiry, Is.Not.EqualTo(oldExpiry));
+                    Assert.That(await ReadEdgeCounts(cs, fixture.Item1, name, peer), Is.EqualTo(new[] { 2, 2, 2, 1 }));
+                    cancellation.Cancel();
+                    await pending;
+                    // Unused earlier generation refunds original account/pair/network
+                    // once and cannot decrement the fresh burst wrong-proof charge.
+                    Assert.That(await ReadEdgeCounts(cs, fixture.Item1, name, peer), Is.EqualTo(new[] { 1, 1, 1, 1 }));
+                    Assert.That(await ReadBurstExpiry(cs, burst), Is.EqualTo(freshExpiry));
+                    Assert.That(gate.Outstanding, Is.EqualTo(1));
+                    Assert.That(independentGate.Outstanding, Is.Zero);
+                    await CheckUnchanged(cs, fixture.Item1, fixture.Item2, fixture.Item3);
+                    TestContext.WriteLine("Queued cancel mixed generation: pre-refund=2,2,2,1; post-refund=1,1,1,1; fresh-burst expiry unchanged; no proof/session mutation.");
+                }
+                finally
+                {
+                    // No orphan task if a diagnostic assertion fails before cancellation.
+                    cancellation.Cancel();
+                    try { await pending; } catch { }
+                }
+            }
+            Assert.That(gate.Outstanding, Is.Zero);
+        }
+
+        [Test]
+        public async Task ActualSqlBurstExpiryWhileWaitingRejectsProofAndKeepsPriorWrongReservation()
+        {
+            string cs = EdgeConnection("_GateRealExpiry");
+            string password = Guid.NewGuid().ToString("N");
+            const string name = "hs_khoi6", peer = "192.0.2.213";
+            var fixture = await SeedEdgeUser(cs, name, password);
+            var gate = new LocalLoginPasswordWorkGate(1, 2, TimeSpan.FromSeconds(15));
+            var independentGate = new LocalLoginPasswordWorkGate(1, 2, TimeSpan.FromSeconds(15));
+            string burst = LocalLoginThrottle.BucketKeys(fixture.Item1, name, peer)[3];
+            await Denied(cs, independentGate, new LoginDeviceAttempt { IpAddress=peer },
+                Guid.NewGuid().ToString("N"), PasswordWorkAdmission.Acquired, true);
+            Assert.That(await ReadEdgeCounts(cs, fixture.Item1, name, peer), Is.EqualTo(new[] { 1, 1, 1, 1 }));
+
+            // Make the existing real SQL generation short-lived (not an artificial
+            // gate timeout). The queued login is admitted into this generation.
+            await SetBurstExpiry(cs, burst, 6);
+            DateTime expiry = await ReadBurstExpiry(cs, burst);
+            using (var held = await gate.TryEnterAsync(CancellationToken.None))
+            using (var cancellation = new CancellationTokenSource())
+            {
+                var queuedAttempt = new LoginDeviceAttempt { IpAddress=peer, PasswordWorkCancellation=cancellation.Token };
+                var pending = Denied(cs, gate, queuedAttempt, password, PasswordWorkAdmission.ReservationExpired, false);
+                try
+                {
+                    await WaitForQueuedRequest(gate, pending);
+                    Assert.That(await ReadEdgeCounts(cs, fixture.Item1, name, peer), Is.EqualTo(new[] { 2, 2, 2, 2 }));
+                    // Keep active permit held and don't cancel; the real SQL expiry
+                    // (sooner than gate's max wait) must end the waiting request.
+                    await pending;
+                    using (var db = Open(cs))
+                    {
+                        int sqlRemainingMs = await db.Database.SqlQuery<int>(@"SELECT DATEDIFF(millisecond,SYSUTCDATETIME(),ExpiresAtUtc)
+                            FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", burst).SingleAsync();
+                        TestContext.WriteLine("Queued expiry: SQL milliseconds remaining at denied result={0}", sqlRemainingMs);
+                        Assert.That(sqlRemainingMs, Is.LessThanOrEqualTo(250), "same-runner SQL clock tolerance; no stale proof allowed");
+                    }
+                    Assert.That(queuedAttempt.PasswordWorkOutcome, Is.EqualTo(PasswordWorkAdmission.ReservationExpired));
+                    Assert.That(queuedAttempt.PasswordProofStarted, Is.False);
+                    Assert.That(await ReadBurstExpiry(cs, burst), Is.EqualTo(expiry));
+                    Assert.That(await ReadEdgeCounts(cs, fixture.Item1, name, peer), Is.EqualTo(new[] { 1, 1, 1, 1 }));
+                    Assert.That(gate.Outstanding, Is.EqualTo(1));
+                    await CheckUnchanged(cs, fixture.Item1, fixture.Item2, fixture.Item3);
+                }
+                finally
+                {
+                    cancellation.Cancel();
+                    try { await pending; } catch { }
+                }
+            }
+            Assert.That(gate.Outstanding, Is.Zero);
+            // Ensure a subsequent real wrong proof starts a new burst generation.
+            // Allow the SQL clock to catch up only inside the bounded 250ms test tolerance.
+            await Task.Delay(300);
+            using (var db=Open(cs))
+                Assert.That(await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.LocalLoginThrottleBuckets
+                    WHERE BucketKey=@p0 AND ExpiresAtUtc<=SYSUTCDATETIME()",burst).SingleAsync(),Is.EqualTo(1));
+            await Denied(cs, independentGate, new LoginDeviceAttempt { IpAddress=peer },
+                Guid.NewGuid().ToString("N"), PasswordWorkAdmission.Acquired, true);
+            Assert.That(await ReadEdgeCounts(cs, fixture.Item1, name, peer), Is.EqualTo(new[] { 2, 2, 2, 1 }));
+            Assert.That(await ReadBurstExpiry(cs, burst), Is.GreaterThan(expiry));
+            await CheckUnchanged(cs, fixture.Item1, fixture.Item2, fixture.Item3);
+            TestContext.WriteLine("Actual SQL burst expiry: admitted=2,2,2,2; unused-refund=1,1,1,1; next wrong after rollover=2,2,2,1; no proof/session mutation for expired waiter.");
+        }
+
+        private static string EdgeConnection(string suffix)
+        {
+            string configured = Environment.GetEnvironmentVariable("ITEXAM_SECURITY_TEST_SQL");
+            Assert.That(configured, Is.Not.Null.And.Not.Empty);
+            var sql = new SqlConnectionStringBuilder(configured);
+            Assert.That(sql.DataSource, Is.EqualTo(@"(localdb)\ITExam_CI").IgnoreCase);
+            Assert.That(sql.IntegratedSecurity, Is.True);
+            Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_Security_"));
+            Assert.That(sql.AttachDBFilename, Is.Empty);
+            Assert.That(sql.FailoverPartner, Is.Empty);
+            sql.InitialCatalog += suffix;
+            string cs=sql.ConnectionString;
+            new DbMigrator(new Configuration { TargetDatabase=new DbConnectionInfo(cs,"System.Data.SqlClient") }).Update();
+            return cs;
+        }
+
+        private static async Task<Tuple<int,string,string>> SeedEdgeUser(string cs, string name, string password)
+        {
+            string legacy = PasswordHasherHelper.HashSecret(password,10000);
+            using (var db = Open(cs))
+            {
+                var user=await db.Users.SingleAsync(u=>u.Username==name);
+                user.PasswordHash=legacy;
+                user.ActivationCodeHash=null;
+                user.IsActive=true;
+                LoginDeviceGuardService.EndSession(user);
+                await db.SaveChangesAsync();
+                return Tuple.Create(user.Id, legacy, user.SecurityStamp);
+            }
+        }
+
+        private static async Task WaitForQueuedRequest(LocalLoginPasswordWorkGate gate, Task pending)
+        {
+            var timer=System.Diagnostics.Stopwatch.StartNew();
+            while (gate.Outstanding != 2 && !pending.IsCompleted && timer.Elapsed < TimeSpan.FromSeconds(5))
+                await Task.Delay(10);
+            Assert.That(pending.IsCompleted, Is.False, "request must still wait without CPU proof");
+            Assert.That(gate.Outstanding, Is.EqualTo(2), "one held permit plus one waiter");
+        }
+
+        private static async Task<int[]> ReadEdgeCounts(string cs, int id, string name, string peer)
+        {
+            using (var db=Open(cs))
+            {
+                var keys = LocalLoginThrottle.BucketKeys(id,name,peer);
+                var counts = new int[keys.Length];
+                for(int i=0;i<keys.Length;i++)
+                    counts[i]=await db.Database.SqlQuery<int>("SELECT COALESCE((SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0),0)",keys[i]).SingleAsync();
+                return counts;
+            }
+        }
+
+        private static async Task<DateTime> ReadBurstExpiry(string cs, string burst)
+        {
+            using (var db=Open(cs))
+                return await db.Database.SqlQuery<DateTime>("SELECT ExpiresAtUtc FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0",burst).SingleAsync();
+        }
+
+        private static async Task SetBurstExpiry(string cs, string burst, int seconds)
+        {
+            using (var db=Open(cs))
+                Assert.That(await db.Database.ExecuteSqlCommandAsync(@"UPDATE dbo.LocalLoginThrottleBuckets SET ExpiresAtUtc=DATEADD(second,@p0,SYSUTCDATETIME()) WHERE BucketKey=@p1",seconds,burst),Is.EqualTo(1));
+        }
+
+        private sealed class CancelAtUserRowLock : DbCommandInterceptor
+        {
+            private readonly CancellationTokenSource _cancellation;
+            internal bool Fired;
+            internal CancelAtUserRowLock(CancellationTokenSource cancellation) { _cancellation=cancellation; }
+            public override void ReaderExecuting(DbCommand command, DbCommandInterceptionContext<DbDataReader> context)
+            {
+                if (Fired || !command.CommandText.Contains("SELECT Id FROM dbo.Users WITH (UPDLOCK, ROWLOCK)")) return;
+                Fired=true;
+                _cancellation.Cancel();
             }
         }
 

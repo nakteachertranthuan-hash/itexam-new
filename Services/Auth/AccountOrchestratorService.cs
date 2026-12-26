@@ -97,6 +97,7 @@ namespace itexam_v2.Services.Auth
             int userId = credential?.Id ?? 0;
 
             var throttle = new LocalLoginThrottle(_db);
+            var reservationElapsed = Stopwatch.StartNew();
             System.Collections.Generic.List<LocalLoginThrottle.Reservation> reservation;
             try
             {
@@ -118,14 +119,13 @@ namespace itexam_v2.Services.Auth
                 // Bound CPU-only work asynchronously; no SQL or account lock
                 // may execute while the permit is held.
                 var cancellation = attempt?.PasswordWorkCancellation ?? CancellationToken.None;
-                // SQL returns the actual UTC expiry of each reserved generation.
-                // A late waiter must not begin proving under an already-expired
-                // short burst reservation. The finite wait is also capped at 60s.
-                DateTime earliestExpiry = reservation.Min(row => row.ExpiresAtUtc);
+                // SQL returns admission and expiry in the same clock domain. Subtract
+                // full elapsed time, including reserve/cleanup/continuations and wait,
+                // using monotonic Stopwatch (not a cross-host wall clock comparison).
                 var queued = Stopwatch.StartNew();
                 bool validProof;
                 string upgradedHash;
-                using (var permit = await _passwordWorkGate.TryEnterAsync(cancellation, earliestExpiry - DateTime.UtcNow))
+                using (var permit = await _passwordWorkGate.TryEnterAsync(cancellation, LocalLoginThrottle.RemainingProofBudget(reservation, reservationElapsed.Elapsed)))
                 {
                     queued.Stop();
                     if (attempt != null)
@@ -133,7 +133,7 @@ namespace itexam_v2.Services.Auth
                         attempt.PasswordWorkQueueMilliseconds = queued.Elapsed.TotalMilliseconds;
                         attempt.PasswordWorkOutcome = permit.Outcome;
                     }
-                    bool expired = DateTime.UtcNow >= earliestExpiry;
+                    bool expired = LocalLoginThrottle.RemainingProofBudget(reservation, reservationElapsed.Elapsed) <= TimeSpan.Zero;
                     if (!permit.Acquired || cancellation.IsCancellationRequested || expired)
                     {
                         if (attempt != null)
@@ -169,7 +169,7 @@ namespace itexam_v2.Services.Auth
                     // Password reset, concurrent upgrade, or alias reassignment
                     // invalidates the projected proof. Only the exact locked
                     // credential and aliases can release this reservation.
-                    if (user == null ||
+                    if (cancellation.IsCancellationRequested || user == null ||
                         !string.Equals(user.PasswordHash, credential.PasswordHash, StringComparison.Ordinal) ||
                         !string.Equals(user.Username, credential.Username, StringComparison.Ordinal) ||
                         !string.Equals(user.Email, credential.Email, StringComparison.Ordinal))
