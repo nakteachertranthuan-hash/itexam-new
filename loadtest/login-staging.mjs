@@ -1,5 +1,10 @@
 import { stagingOrigin } from './staging.mjs';
 
+export const LOGIN_HOST='itexam-load.staging.example';
+export const LOGIN_IP='127.0.0.1';
+export const LOGIN_PORT=18443;
+export const GENERIC_LOGIN_DENIAL='Đăng nhập chưa thành công. Hãy kiểm tra thông tin hoặc thử lại sau vài phút.';
+
 const EXPECTED = Object.freeze({
     GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', LAB_RUNNER_ENV: 'github-hosted',
     RUNNER_OS: 'Windows', GITHUB_REPOSITORY: 'nakteachertranthuan-hash/itexam-new',
@@ -7,6 +12,23 @@ const EXPECTED = Object.freeze({
 });
 
 export function loginFixtureConfig(env) {
+    // Exact minimal options only. Prevent external proxies, debug/body logging,
+    // cloud/metrics output, config or other K6_* environment overrides (any case).
+    // The separately reviewed runner must also enforce exact CLI arguments and
+    // positively prove the loopback/FW/local cert before passing these markers.
+    const allowedK6={K6_NO_USAGE_REPORT:'true',K6_INSECURE_SKIP_TLS_VERIFY:'false'};
+    for(const [key,value] of Object.entries(env)) {
+        const folded=key.toUpperCase();
+        if(['HTTP_PROXY','HTTPS_PROXY','ALL_PROXY'].includes(folded) && String(value).trim()!=='')
+            throw new Error('Proxy environment refused for the private login lab.');
+        if(folded.startsWith('K6_') && String(value).trim()!=='' &&
+            (!Object.prototype.hasOwnProperty.call(allowedK6,key) || value!==allowedK6[key]))
+            throw new Error('Unapproved k6 environment option refused.');
+    }
+    if(!Object.entries(allowedK6).every(([key,value])=>env[key]===value) ||
+        env.ITEXAM_G3_HOST_PROOF!==LOGIN_IP || env.ITEXAM_G3_NETWORK_PROOF!=='loopback-only' ||
+        !/^[0-9a-f]{64}$/.test(env.ITEXAM_G3_CERT_SHA256 || ''))
+        throw new Error('Verified loopback, firewall and local certificate markers required.');
     if (!Object.entries(EXPECTED).every(([key,value]) => env[key] === value) ||
         !/^[0-9a-f]{40}$/.test(env.ITEXAM_G3_RUNTIME_SHA || '') ||
         !/^[0-9a-f]{64}$/.test(env.ITEXAM_G3_IDS_SHA256 || '')) {
@@ -31,5 +53,24 @@ export function loginFixtureConfig(env) {
         throw new Error('Invalid dedicated synthetic login lab configuration.');
     }
     return Object.freeze({base, prefix, mode, cohort, students, barrier, password,
+        host:LOGIN_HOST,remoteIp:LOGIN_IP,remotePort:LOGIN_PORT,
         vus: students + (mode === 'mixed' ? 24 : 0)});
+}
+
+
+// Pure strict validation-summary matching (no substring or extra messages).
+function normalized(value) { return typeof value==='string'?value.replace(/\s+/g,' ').trim():''; }
+export function exactGenericLoginDenial(summaryCount,itemTexts,totalText) {
+    return summaryCount===1 && Array.isArray(itemTexts) && itemTexts.length===1 &&
+        normalized(itemTexts[0])===GENERIC_LOGIN_DENIAL && normalized(totalText)===GENERIC_LOGIN_DENIAL;
+}
+
+export function provedLoopbackResponse(response) {
+    return !!response && response.remote_ip===LOGIN_IP && response.remote_port===LOGIN_PORT;
+}
+
+
+export function exactSyntheticBrowserIdentity(count,text,username) {
+    return count===1 && /^lt_lg_[a-z0-9]{3,12}_s[0-9]{3}$/.test(username || '') &&
+        normalized(text)==='QA login '+username;
 }

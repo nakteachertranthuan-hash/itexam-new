@@ -5,10 +5,9 @@ import http from 'k6/http';
 import { check, fail, sleep } from 'k6';
 import { Counter, Rate, Trend } from 'k6/metrics';
 import exec from 'k6/execution';
-import { loginFixtureConfig } from './login-staging.mjs';
+import { loginFixtureConfig, exactGenericLoginDenial, provedLoopbackResponse, exactSyntheticBrowserIdentity } from './login-staging.mjs';
 
 const cfg = loginFixtureConfig(__ENV);
-const genericDenial = 'Đăng nhập chưa thành công. Hãy kiểm tra thông tin hoặc thử lại sau vài phút.';
 const failure = new Rate('login_fixture_failure');
 const validSuccess = new Rate('valid_login_success');
 const deniedSuccess = new Rate('denied_login_success');
@@ -16,6 +15,7 @@ const ready = new Counter('login_ready_count');
 const validStarted = new Counter('valid_login_started');
 const validPost = new Counter('valid_login_post_ok');
 const validProtected = new Counter('valid_login_protected_ok');
+const validIdentity = new Counter('valid_login_identity_ok');
 const deniedStarted = new Counter('denied_login_started');
 const deniedPost = new Counter('denied_login_post_ok');
 const deniedProtected = new Counter('denied_login_protected_ok');
@@ -29,6 +29,8 @@ export const options = {
     scenarios: { logins: { executor: 'per-vu-iterations', vus: cfg.vus, iterations: 1,
         maxDuration: (cfg.barrier + 150) + 's' } },
     maxRedirects: 0,
+    insecureSkipTLSVerify: false,
+    hosts: { [cfg.host]: cfg.remoteIp },
     systemTags: ['status', 'method', 'name', 'scenario', 'expected_response'],
     thresholds: Object.assign({ login_fixture_failure: ['rate==0'], valid_login_success: ['rate==1'] },
         cfg.mode === 'mixed' ? { denied_login_success: ['rate==1'] } : {}),
@@ -40,7 +42,9 @@ function ok(value, stage) {
     if (!check(value, { [stage]: x => x === true })) fail('Synthetic login lab failed: ' + stage);
 }
 function get(path, name) {
-    return http.get(cfg.base + path, { redirects: 0, tags: { name }, timeout: '60s' });
+    const response=http.get(cfg.base + path, { redirects: 0, tags: { name }, timeout: '60s' });
+    ok(provedLoopbackResponse(response),'exact loopback TLS peer');
+    return response;
 }
 function tokenFrom(response, selector) {
     if (response.status !== 200 || !response.body) return null;
@@ -59,8 +63,10 @@ function localLoginRedirect(result) {
 function renderedGenericDenial(response) {
     // Decode HTML text rather than logging username/form or response body.
     if (response.status !== 200 || !response.body || !tokenFrom(response, '#login')) return false;
-    const summary = response.html().find('.validation-summary-errors').text();
-    return summary.includes(genericDenial);
+    const summary=response.html().find('.validation-summary-errors');
+    const items=summary.find('li');
+    const messages=Array.from({length:items.size()},(_,i)=>items.eq(i).text());
+    return exactGenericLoginDenial(summary.size(),messages,summary.text());
 }
 
 export default function(schedule) {
@@ -81,6 +87,7 @@ export default function(schedule) {
     const result = http.post(cfg.base + '/Account/Login', {
         __RequestVerificationToken: token, UsernameOrEmail: username, Password: password, ReturnUrl: '/Exam',
     }, { redirects: 0, timeout: '90s', tags: { name: valid ? 'valid-login-post' : 'denied-login-post' } });
+    ok(provedLoopbackResponse(result),'exact loopback TLS POST peer');
     if (valid) {
         validPostMs.add(result.timings.duration);
         const posted = localExamRedirect(result);
@@ -93,6 +100,14 @@ export default function(schedule) {
         validProtected.add(accepted ? 1 : 0);
         validSuccess.add(accepted);
         ok(accepted, 'same Forms/SQL session accesses protected Exam page');
+        // Existing protected layout displays current authenticated student's
+        // FullName; seed a unique fake display marker per synthetic account.
+        // Check the exact VU's marker without logging text/cookies/identity.
+        const identity=proof.html().find('#nav-student-profile .workspace-user-name');
+        const matched=exactSyntheticBrowserIdentity(identity.size(),identity.text(),username);
+        validIdentity.add(matched?1:0);
+        validSuccess.add(matched);
+        ok(matched,'protected browser session matches expected synthetic student');
         validFlowMs.add(Date.now() - started);
     } else {
         deniedPostMs.add(result.timings.duration);

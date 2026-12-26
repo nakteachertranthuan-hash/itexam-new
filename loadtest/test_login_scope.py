@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from login_ci_sql import EXPECTED, MIGRATION_PREFIX, connection_string, reviewed_ids
 
-from login_scope import validate, bucket_keys, legacy_indices, aggregate_hash_digest
+from login_scope import validate, bucket_keys, legacy_indices, aggregate_hash_digest, synthetic_display_name
 from seed_login import password_hash
 from reconcile_login import check_summary
 
@@ -67,6 +67,8 @@ class LoginLabTest(unittest.TestCase):
                 reviewed_ids({**write(MIGRATION_PREFIX),"ITEXAM_G3_IDS_FILE":str(Path(temp)/"wrong.txt")})
 
     def test_cohort_hash_aggregate_contains_no_individual_credentials(self):
+        self.assertEqual(synthetic_display_name("lt_lg_test30_s001"),"QA login lt_lg_test30_s001")
+        with self.assertRaises(ValueError): synthetic_display_name("real_user")
         self.assertEqual(legacy_indices(30,"current"),())
         self.assertEqual(len(legacy_indices(30,"legacy")),30)
         self.assertEqual(legacy_indices(5,"alternating"),(0,2,4))
@@ -89,7 +91,7 @@ class LoginLabTest(unittest.TestCase):
     def summary(self, mode="valid", legacy=True):
         denied = 24 if mode == "mixed" else 0
         counts = dict(login_ready_count=30+denied,valid_login_started=30,valid_login_post_ok=30,
-                      valid_login_protected_ok=30,iterations=30+denied)
+                      valid_login_protected_ok=30,valid_login_identity_ok=30,iterations=30+denied)
         if denied:
             counts.update(denied_login_started=24,denied_login_post_ok=24,denied_login_protected_ok=24)
         result = {name: {"count": count} for name,count in counts.items()}
@@ -109,6 +111,9 @@ class LoginLabTest(unittest.TestCase):
         invalid["metrics"]["denied_login_protected_ok"]["count"] = 23
         with self.assertRaises(ValueError):
             check_summary(invalid,30,"mixed")
+        invalid = self.summary()
+        invalid["metrics"]["valid_login_identity_ok"]["count"]=29
+        with self.assertRaises(ValueError): check_summary(invalid,30,"valid")
         invalid = self.summary()
         invalid["metrics"]["valid_login_success"]["value"] = 0.9
         with self.assertRaises(ValueError):

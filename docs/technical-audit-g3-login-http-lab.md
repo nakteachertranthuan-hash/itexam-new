@@ -129,3 +129,44 @@ and zero exam/answer/transfer changes. Report aggregate upgrade and
 unchanged count plus p50/p95/p99 POST/protected-flow latency, distinct from
 exam submit SLA. Offline Python guard/vector/summary tests six PASS, Node
 guard plus k6 module syntax PASS. No runtime lock/config/hosting activation.
+
+Preactivation isolation hardening (tool-only, no run): guard rejects any
+nonempty HTTP_PROXY/HTTPS_PROXY/ALL_PROXY case-insensitively, and all
+nonempty K6_* options except exact K6_NO_USAGE_REPORT=true and
+K6_INSECURE_SKIP_TLS_VERIFY=false; no debug/body logs, cloud/output or
+alternate config environment overrides. Script options pin hostname to
+127.0.0.1, TLS verification on, no redirects. Every GET and POST checks
+actual response remote_ip=127.0.0.1 and remote_port=18443; failure stops
+before accepting authenticated or denial evidence. Before any k6 process
+the reviewed hosted harness must prove exact mounted cert/CA chain (local
+trusted certificate fingerprint), alias loopback DNS and port/binding,
+active non-loopback firewall block, exact k6 executable and fixed CLI
+allowlist (no debug/export/config/host override; only exact aggregate
+summary file under owned report path and no usage report). Child env
+markers ITEXAM_G3_HOST_PROOF=127.0.0.1, ITEXAM_G3_NETWORK_PROOF=loopback-only,
+ITEXAM_G3_CERT_SHA256=<actual pinned local fingerprint> are assertions
+required from that harness, not proof by themselves. CLI/env precedence
+means no script alone can authorize activation. Official k6 options:
+https://grafana.com/docs/k6/latest/using-k6/k6-options/reference/
+and response fields: https://grafana.com/docs/k6/latest/javascript-api/k6-http/response/.
+
+Exact denial requires one normalized validation-summary-errors and exactly
+one li containing the complete generic message; reject additional text,
+multiple summaries or account-specific suffix. Synthetic seed sets a
+unique fake FullName `QA login <synthetic username>` per account, and
+protected Exam GET verifies exactly one existing student nav profile
+workspace-user-name matching that VU's expected marker alongside logout
+CSRF/session access. No app runtime change, no marker/username/cookie/body
+emitted in artifacts. Aggregate valid_login_identity_ok must equal all
+expected students, scoped SQL checks exact synthetic display marker and
+hash/session/identity set. This detects cookie/identity mixups, not just
+aggregate session count. Offline six Python tests, Node exact guard/
+denial/identity check and k6 syntax PASS; actual approved harness still
+pending, do not activate.
+
+**Decision: high-cost SEC08 path deferred by project owner.** The explicit
+600,000-iteration upgrade cohorts in this historical tool-only branch are
+not approved for runtime or deployment. Isolation/identity/denial guards
+above may be reused for a separate existing-password-only HTTP candidate
+after its exact measured service gate, with no rehash. Do not activate
+these high-cost fixture modes or infer the owner accepted their latency.

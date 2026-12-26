@@ -3,7 +3,7 @@ import json
 import math
 import re
 from pathlib import Path
-from login_scope import arguments, validate, connect, baseline, bucket_keys, legacy_indices, aggregate_hash_digest
+from login_scope import arguments, validate, connect, baseline, bucket_keys, legacy_indices, aggregate_hash_digest, synthetic_display_name
 
 
 def metric(summary, name, key):
@@ -24,7 +24,7 @@ def metric(summary, name, key):
 def check_summary(summary, students, mode):
     expected_denied = 24 if mode == "mixed" else 0
     expected = dict(login_ready_count=students + expected_denied, valid_login_started=students,
-                    valid_login_post_ok=students, valid_login_protected_ok=students,
+                    valid_login_post_ok=students, valid_login_protected_ok=students, valid_login_identity_ok=students,
                     iterations=students + expected_denied)
     if expected_denied:
         expected.update(denied_login_started=24, denied_login_post_ok=24, denied_login_protected_ok=24)
@@ -69,13 +69,13 @@ def reconcile(args):
             SELECT u.Id,u.Username,CASE WHEN u.Role=3 AND u.IsActive=1 AND
                 u.SchoolId=s.Id AND u.ClassId IS NOT NULL AND u.ActiveSessionStamp=u.SecurityStamp
                 AND u.ActiveSessionLastActivityAt IS NOT NULL AND LEFT(u.PasswordHash,7)='600000.'
-                THEN 1 ELSE 0 END,u.PasswordHash
+                THEN 1 ELSE 0 END,u.PasswordHash,u.FullName
             FROM dbo.Users u JOIN dbo.Schools s ON s.Id=u.SchoolId
             WHERE s.SchoolCode=? AND LEFT(u.Username,LEN(?))=?
             """, prefix, prefix + "_s", prefix + "_s").fetchall()
         names = {row[1] for row in rows}
         expected = {f"{prefix}_s{i+1:03}" for i in range(args.students)}
-        if names != expected or len(rows) != args.students or any(row[2] != 1 for row in rows):
+        if names != expected or len(rows) != args.students or any(row[2] != 1 or row[4] != synthetic_display_name(row[1]) for row in rows):
             raise RuntimeError("Admitted user/session/upgrade reconciliation failed.")
         ordered = sorted(rows,key=lambda row:row[1])
         latest = [row[3] for row in ordered]
@@ -95,7 +95,7 @@ def reconcile(args):
             return int(cursor.execute(
                 "SELECT COALESCE((SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=?),0)", key
             ).fetchone()[0])
-        for user_id, name, _, _ in rows:
+        for user_id, name, _, _, _ in rows:
             if any(bucket_count(key) != 0 for key in bucket_keys(user_id, name)[:2]):
                 raise RuntimeError("Successful local proof left an account/pair reservation.")
         expected_network = 0
@@ -120,7 +120,7 @@ def reconcile(args):
         # count and account/pair buckets remain exact, so report short count
         # separately rather than infer false success or failure from expiry.
         print(json.dumps(dict(result="PASS", students=args.students, mode=args.mode,
-                              cohort=args.cohort, protectedSessions=args.students, uniqueStamps=distinct,
+                              cohort=args.cohort, protectedSessions=args.students, protectedBrowserIdentityMatches=args.students, uniqueStamps=distinct,
                               legacyUpgrades=len(legacy), currentHashesUnchanged=args.students-len(legacy),
                               deniedProofCount=expected_network, shortBurstCount=after["burst"],
                               sqlSessionDelta=after["sqlSessions"]-before["sqlSessions"],

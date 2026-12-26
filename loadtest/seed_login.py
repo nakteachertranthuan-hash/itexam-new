@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 import secrets
-from login_scope import arguments, validate, connect, baseline, legacy_indices, aggregate_hash_digest
+from login_scope import arguments, validate, connect, baseline, legacy_indices, aggregate_hash_digest, synthetic_display_name
 
 
 def password_hash(password, iterations):
@@ -45,8 +45,8 @@ def seed(args):
             cursor.execute("""
                 INSERT dbo.Users(Username,PasswordHash,FullName,Email,Role,SchoolId,ClassId,
                     SecurityStamp,IsActive,GoogleLinkPromptHandled,CreatedAt)
-                VALUES(?,?,N'Synthetic login pupil',?,3,?,?,?,1,1,GETDATE())
-                """, name, hash_value, name + "@loadtest.invalid", school, class_id, secrets.token_hex(16))
+                VALUES(?,?,?,?,3,?,?,?,1,1,GETDATE())
+                """, name, hash_value, synthetic_display_name(name), name + "@loadtest.invalid", school, class_id, secrets.token_hex(16))
         for i, hash_value in enumerate(hashes):
             make_user(f"{prefix}_s{i+1:03}", hash_value, classes[i // 30])
         if bad_hash is not None:

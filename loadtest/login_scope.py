@@ -40,6 +40,12 @@ def legacy_indices(students, cohort):
     raise ValueError("Invalid login cohort.")
 
 
+def synthetic_display_name(username):
+    if not re.fullmatch(r"lt_lg_[a-z0-9]{3,12}_(?:s[0-9]{3}|bad)",username):
+        raise ValueError("Invalid synthetic login display identity.")
+    return "QA login " + username
+
+
 def aggregate_hash_digest(hashes):
     # Ordered aggregate of independently salted *synthetic* fixture hashes,
     # never a raw password, identifier, hash, salt or individual fingerprint.
