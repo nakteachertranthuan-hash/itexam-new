@@ -185,7 +185,7 @@
                         </div>
                         <div class="d-flex gap-2">
                             <button type="button" id="btn-open-import-users" class="btn btn-sm btn-outline-success fw-semibold"
-                                    data-import-storage-key="itexam.adminImportJob">
+                                    data-import-storage-key="itexam.adminImportJob" data-import-ui-version="3">
                                 Nhập từ Excel
                             </button>
                             @if (!Model.IsSuperAdmin)
@@ -1166,7 +1166,7 @@
         }
         var $btn = $importModalButton;
         modalLoader.get('@Url.Action("ImportUsersModal", "AdminManage")', {
-            srcScript: '@Url.Content("~/Scripts/admin-import-users.js?v=2")',
+            srcScript: '@Url.Content("~/Scripts/admin-import-users.js?v=3")',
             beforeSend: function () {
                 $btn.prop('disabled', true);
             },

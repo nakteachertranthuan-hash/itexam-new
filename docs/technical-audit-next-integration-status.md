@@ -50,3 +50,23 @@ This branch integrates independently reviewed G1 security/auth and routes (`2333
 - **PERF-04 initial teacher dashboard:** exact reviewed source `3c9321f8bf413ff4f4af635b4bc35864b34f8e4e` and isolated `8c55913d...` 1248/1248, private SQL new 70-assert fixture actual 12 SELECTs (1 sync,11 async) both linked/unlinked, no unrendered attempt/practice history/provider calls; static prior count16. Removes only four unused initial queries, no auth, VM schema, view, endpoint, index or migration change. Actual teacher HTTP latency not measured on this runtime; integrated proof pending.
 
 - **PERF-03 Workspace manual Grade / dormant schema50, transport and UI-worker (combined review HOLD):** exact independently verified raw migration50 `b36e411ffc6be498b2b6c4090ec71c08ecfa7483` (1257/1257), primitive `0f3f35bf1806ea79f8a60b2de473694cd1fa0fee` (1277/1277), protected default-off transport `826f18e38b9205b0a966b30427bfa49af049b346` (1294/1294) and UI/worker `0fb16ee00027fe1b4014d369e53d5b9a5833ab95` (1294/1294, synthetic Node13/13, native composite653 assertions, migration933 and unchanged login benchmark670). Separate source-only commits; all three schema50 dormant barriers remain trusted, raw Target exactly49/48/47, no activation version marker or new migration. Actual short SQL durable Grade intent, immutable nonce/score/feedback/revision, owner reauthorization, remote outside SQL, lease and exact atomic apply, no premature Grade ACK or unknown-writer reader publication. Current manual Review/Dashboard typed client only after authorized current snapshot, exact protected UTC token, immutable retries, exact decimal successor, versioned same script, status/recovery and no token storage; verified legacy default-off still uses original manual path. Active+off future mode is pause/drain only, never fallback after activation. Existing IIS worker bounded one exact Grade per wake and 30-day determinate owned retention; indeterminate/HOLD/mismatched scope/file/generation retained. Old Pause/Submit and separate Exam manual Grade/ZIP/Excel flow unchanged. Mandatory integrated native42→50 compat130, Grade policy19 + transport17 + composite proof/restoration, Node13, unchanged benchmark and chained manual Exam case; independent source tests are not combined acceptance. Common private standard hosted Windows2025 (official installed LocalDB, prior alternate verified), same actual SQL startup/health and synthetic per-run key, no runtime host/registry/storage fallback. Prior producer marker/approval and one-shot producer guard unchanged. Full authenticated MVC HTTP, actual IIS recycle/late remote effect/real scoped Drive, stable private MachineKey, stop old nodes, separately reviewed activation DDL/rollback and deployment remain HOLD. No actual activation, production/hosting or master/PR163 merge. Bulk lock/collection and template transaction paths remain distinct residual.
+
+
+### SCALE-02 source-only integration candidate (pending combined verification)
+
+- Exact reviewed isolated source chain through 227d03e7 (UI/worker/server):
+  Windows run 51974741568, 1260/1260 no warning/skip, both Node import
+  suites passed; actual private SQL 999 pupils / 29 classes and mixed 1000,
+  exact OS process handoff, natural lease recovery, wrong key, gate/receipt
+  reproof. No actual browser/HTTP/IIS rollout or live activation.
+- Candidate replays only reviewed source/test/docs, preserving shared 49/50
+  migrations, Grade intent default-off, existing schema/grade test proofs,
+  dashboard and manual grading, exact original 10k/cap5, and producer marker
+  untouched. Both feature settings default false; no DB latch created.
+- Exact base 03f7ac7 CI 51967066337 HOLD (1295/1296; existing same-NAT 150
+  benchmark failed). Full expected union: 1296 existing fullnames + 13 new
+  import fullnames = 1309. Preserve mandatory benchmark and all Grade gates;
+  no filtered tests, timeout/quota/hash workaround, or relaxed release gate.
+- Separate isolated verification must pass full suite before any shared ref
+  update, no producer activation. Actual protected IIS/HTTP import lifecycle,
+  marker permissions/all-node rollout, real hosting and release still HOLD.

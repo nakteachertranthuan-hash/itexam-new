@@ -30,6 +30,34 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Unexpected integration source commit.' }
           if ((& git status --porcelain --untracked-files=no)) { throw 'Tracked checkout must be clean.' }
           $pins = @{
+            'Services/Admin/AdminStudentImportBatchModels.cs' = '71e4ce52c097bc8d247de82eb46ea551abd5a2d8'
+            'Services/Admin/AdminStudentImportBatchStore.cs' = '82dd557981a27b5129d27a76f198b861b4d33336'
+            'Services/Admin/AdminStudentImportCanonicalBinding.cs' = '5e0b03b5fafcf084efbe66d700a07b4cdd52c94d'
+            'Services/Admin/AdminStudentImportEnvelopeProtector.cs' = '131e0dd21570f11e4d0ca423542a56225635085e'
+            'Services/Admin/AdminStudentImportLedgerStore.cs' = 'b59e1159aceb2285bd334928c8617a84b05b527f'
+            'Services/Admin/AdminStudentImportLifecycle.cs' = '4ede7041b1ca8cf9fde638e1499ed5645523980f'
+            'Services/Admin/AdminStudentImportWake.cs' = '18fff270ffc2a6f7bf3b3f872eeda86a349c7455'
+            'Services/Admin/AdminStudentImportWorkbookPreparation.cs' = 'da05d90ff9543d1a99729553587550499d2ea40d'
+            'Services/Admin/AdminUserImport.cs' = '46fe661da2e513835cef466fb11f8e05db91b4a5'
+            'Services/Admin/AdminUserImportService.cs' = 'fe39d989012b6e0cb3acd221b58e6424a6b8c60e'
+            'itexam-v2.Tests/AdminStudentImportBatchLifecycleTests.cs' = '59ea1740562c617099270121ac150122c3f15d13'
+            'itexam-v2.Tests/AdminStudentImportLedgerTests.cs' = '5b17f747ed0c7dd7299aedb488b461d1c86846d9'
+            'itexam-v2.Tests/AdminStudentImportProcessHandoffTests.cs' = '67970bd2ce3162c7468ddb9931341ae09aecfc4c'
+            'itexam-v2.Tests/AdminStudentImportWakeTests.cs' = '49652768a9cb82e6cc1a9b372ed74656ed4933db'
+            'itexam-v2.Tests/AdminStudentImportWorkbookPreparationTests.cs' = '9d773a944e90345b33c6ba3cef8d7b2633dda451'
+            'itexam-v2.Tests/Program.cs' = '3c5f808135cc5969a3e013300bef31c2c2ed01e3'
+            'Services/Admin/AdminImportGate.cs' = 'c0823ef61fd886d039bac85113fb7535e2bd7228'
+            'Services/Admin/AdminImportDurableService.cs' = '46a183500cfba07818b905a3d0f964acc577973a'
+            'Services/Admin/AdminStudentImportHostedWorker.cs' = 'f189c7e3812cac648218bf924808d3bb2b2095e4'
+            'Services/Admin/AdminUserImportJobs.cs' = 'fb1da0ae5bbcbd01f416f3198bdbf5efc930a522'
+            'Controllers/AdminManageController.cs' = '3b5eb1a34d1116b0f34494d7bf70845919385d4a'
+            'Global.asax.cs' = '4401a9f29f5db14e1e5b6c7f3d529d1dc833dbc0'
+            'itexam-v2.Tests/AdminStudentImportServerContractTests.cs' = 'ab86a5c2eb46f817b42947c8b089f931edc37181'
+            'Scripts/admin-import-users.js' = '47f99d1febf5b34227a4852c572cdbd6a8583b02'
+            'Views/AdminManage/_ImportUsersModal.cshtml' = 'a4a47550837f90e80aa20e6faa1457259b0fa527'
+            'Views/AdminManage/Index.cshtml' = 'a78cee4dfd6a2d4005cce7581c104a5bc35e7d9f'
+            'itexam-v2.Tests/AccountTableRefreshTests.js' = '0dd4a7815fc946cc7f53d932c0d4c2cb0c41c19e'
+            'itexam-v2.Tests/AdminImportDurableClientTests.js' = '4ddf8d1dd993e5f7c886000280c08f7d0ae394ce'
             'Migrations/202612260815000_AddLocalLoginThrottle.cs' = '9087464bac2a723dd1d16340941ba12b48e150b7'
             'Migrations/202612260815000_AddLocalLoginThrottle.Designer.cs' = '42a86d37631c07139be09c303431d58595db6b20'
             'Migrations/202612260815000_AddLocalLoginThrottle.resx' = '266d20e6c59105a688734d5a085b691f40a24363'
@@ -65,7 +93,7 @@ jobs:
           }
           foreach ($path in $pins.Keys) {
             $blob = (& git rev-parse ("HEAD:" + $path)).Trim()
-            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43–50 or dormant Grade source/test pin changed.' }
+            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43–50 or Grade/student-import source/test pin changed.' }
           }
       - uses: microsoft/setup-msbuild@v2
       - name: Verify tracked private-file and secret-shape guard
@@ -109,6 +137,12 @@ jobs:
           node itexam-v2.Tests/ExamDrawingUploadRetryTests.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node itexam-v2.Tests/PracticeClosureRetryTests.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --check Scripts/admin-import-users.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node itexam-v2.Tests/AccountTableRefreshTests.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node itexam-v2.Tests/AdminImportDurableClientTests.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $gradeClient = @(& node --test itexam-v2.Tests/WorkspaceGradeIntentClientTests.js)
           $gradeClientExit = $LASTEXITCODE
@@ -186,7 +220,7 @@ jobs:
             <configSections>
               <section name="entityFramework" type="System.Data.Entity.Internal.ConfigFile.EntityFrameworkSection, EntityFramework" requirePermission="false"/>
             </configSections>
-            <appSettings><add key="PracticeGrade:EnableIntents" value="false" /></appSettings>
+            <appSettings><add key="PracticeGrade:EnableIntents" value="false" /><add key="AdminImport:DurableEnabled" value="false" /></appSettings>
             <system.web>__SYNTHETIC_MACHINE_KEY__</system.web>
             <connectionStrings>
               <add name="ItExamDbConnection" connectionString="Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_CI_Unused;Integrated Security=True" providerName="System.Data.SqlClient"/>
@@ -227,12 +261,32 @@ jobs:
           $policy = $report.SelectNodes("//test-case[contains(@fullname,'itexam_v2.Tests.PracticeGradePolicyTests.')]")
           if ($policy.Count -ne 19 -or @($policy | Where-Object { $_.result -ne 'Passed' }).Count -ne 0) { throw 'Exact 19 Grade policy cases must pass.' }
           if ([int]$report.'test-run'.failed -ne 0 -or [int]$report.'test-run'.warnings -ne 0 -or [int]$report.'test-run'.skipped -ne 0 -or [int]$report.'test-run'.inconclusive -ne 0 -or
-              [int]$report.'test-run'.passed -lt 1296 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
+              [int]$report.'test-run'.passed -lt 1309 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
             throw 'NUnit did not pass every test (including skipped/inconclusive cases)'
           }
           foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','OrderingEditSweepUsesSameExpirySchoolAndVoidHoldWithinCallerTransaction','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','InitialDashboardReadsOnlyRenderedStatsAndScopedOptions','PendingZipExcelImportAndManualGradeRefreshTheSelectedClassQueue','SyncAuthorizationAndAsyncServiceHaveEquivalentSqlAndRevocationRules','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded','LocalLoginThrottleMigrationAndDistributedAdmissionAreAtomic','LocalPasswordEntryPointThrottlesAliasesReleasesCorrectProofAndFailsClosedWithoutTable','SqlAuthorizationMatrixAppliesSchoolClassSubjectOwnerAndHistoricalScope','StateChangingNavigationActionsRequirePostRoleAndCsrf','RoomCodeFailuresAreScopedToStudentAndExamAndExpire','LessonReadDoesNotRecordVisitButExplicitStudyDoes','HostileAutosaveAndFinalBatchPreserveSqlAckAndTimeoutReconciles','InvalidHistoricalPinnedKeyBlocksSqlGradeBeforeAnyFinalAnswerMutation','ExpiredCorruptPinnedKeyDoesNotPreventHealthySqlSweep','ReadOnlyInventoryUsesExactValidatorAndDoesNotRepairMalformedQuestion','RichTextPreservesVietnameseMathTablesFormattingAndRasterImages','MissingLinkCurrentPracticeKeepsExistingManualGradingFallback','UnicodeSurrogatePairsArePreservedButMalformedUnicodeRejected','ExportSyntheticBrowserCorpus','HistoricalAckCompatibilityPreservesSqlBytesAndAmbiguousAckHolds','ExportScopeMatrixUsesAuthorizedClassSubjectAndArtifactOwnership','ArtifactScopeAndSubmittedViewerPublicationAreIndependentGates','InvalidDisplayShapeFailsClosedAndOrderingNeverReturnsRawFallback','LegacyOptionMetadataNeverLeaksThroughActiveAndResultPolicySql','ExamRequestGraphUsesOneCallerContextAndSeparateRequestDependencies','ReceiptPolicyKeepsScoresAndReviewDataWithheldWithoutReadingMaximums','ReceiptPolicyKeepsKnownUnknownAndEmptyMaximumsDistinct','LegacyGraceStopsAtFirstTickAfterInclusiveBoundary','VerifiedUtcInstantKeepsUtcAndDisplaysVietnamWithoutUsingHostLocalZone','ReleasedHistoricalReviewNeverRevealsReusedHiddenQuestionRevision','ResultProjectionWithholdsUnpinnedContentOnlyForStudentAndRedactsPracticeKeysForBoth','LessonQuizMalformedAuthoringAndStudentSubmissionNeverMutateStoredQuizOrAttempts','LessonQuizVersionBindsExactRevisionAndConcurrentTeacherEditBeforeSqlGrade','MalformedStoredMatrixHoldsNewStartAndTeacherPreviewButKeepsPinnedAttempt','CompletePinnedPracticeRequiresActualPinnedOptionsAndRubricNotJustManualType','KnownUtcNoteDatetime2AndMvcWirePreserveInstantWithoutHostLocalShift','ExamUtcDisplayPrivateSqlRespectsHiddenReceiptAndArtifactScope','ThrottleSqlBatchCommitsBeforeResultAndDoesNotOwnCallerTransaction','ExactlyFiveFailedCanonicalProofsAcrossAliasesAndPeersBlockUntilExistingWindowExpires','ExistingPasswordSameNatBurstPreservesHashAndRateLimits')) {
             $node = $report.SelectSingleNode("//test-case[@name='$test']")
             if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory SQL test did not pass: $test" }
+          }
+          $importCases = @(
+            'itexam_v2.Tests.AdminStudentImportBatchLifecycleTests.DurableBatchCommitsActualSynthetic999Across29AndMixed1000WithoutDuplicate',
+            'itexam_v2.Tests.AdminStudentImportBatchLifecycleTests.DurableImportLatchRequiresMetadataAndBlocksLegacyWritesAtTransactionBoundary',
+            'itexam_v2.Tests.AdminStudentImportBatchLifecycleTests.DurableImportRoutesRequireAdminAndExplicitPostCsrfForSensitiveOperations',
+            'itexam_v2.Tests.AdminStudentImportBatchLifecycleTests.DurableImportServerReplayAndReceiptReproveCurrentAccountScopeAndKey',
+            'itexam_v2.Tests.AdminStudentImportBatchLifecycleTests.DurableImportSurvivesActualProcessExitAndKeyMismatchWithoutDuplicate',
+            'itexam_v2.Tests.AdminStudentImportBatchLifecycleTests.DurableMixedBatchRollbackFallbackLeaseCancelAndRetentionAreExact',
+            'itexam_v2.Tests.AdminStudentImportBatchLifecycleTests.DurableWakeClaimsOneBatchAcrossIndependentWorkersAndReleasesExactContinuation',
+            'itexam_v2.Tests.AdminStudentImportBatchLifecycleTests.DurableWakeStopsOnlyProvenScopeAndPreservesUncertainCipherAndFairness',
+            'itexam_v2.Tests.AdminStudentImportBatchLifecycleTests.DurableWakeUnknownCommitObservesLedgerAndResumesOnlyAfterRealLeaseExpiry',
+            'itexam_v2.Tests.AdminStudentImportLedgerTests.DurableImportLedgerAtomicallyCommitsReceiptAndEnforcesAdmissionBudget',
+            'itexam_v2.Tests.AdminStudentImportLedgerTests.DurableImportPreviewTicketBindsExactCanonicalRowsAndExpires',
+            'itexam_v2.Tests.AdminStudentImportLedgerTests.DurableImportProtectorRequiresExplicitKeyAndBindsExactScope',
+            'itexam_v2.Tests.AdminStudentImportWorkbookPreparationTests.DurableWorkbookParserBindsRealSynthetic999Across29And1000MixedRows',
+            'itexam_v2.Tests.AdminUserImportTests.ExecuteImportWithoutSessionReturnsAnExpirationMessage'
+          )
+          foreach ($fullName in $importCases) {
+            $nodes = $report.SelectNodes("//test-case[@fullname='$fullName']")
+            if ($nodes.Count -ne 1 -or $nodes[0].result -ne 'Passed' -or [int]$nodes[0].asserts -lt 1) { throw "Mandatory exact durable import case missing/failed: $fullName" }
           }
           $pinnedSubmitCases = @(
             'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("pinned-removed",False,False)',
