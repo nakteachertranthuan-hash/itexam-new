@@ -546,6 +546,7 @@ Attempts=CASE WHEN Attempts<10000 THEN Attempts+1 ELSE Attempts END OUTPUT inser
 SET LeaseUntilUtc=DATEADD(second,@seconds,SYSUTCDATETIME())
 WHERE RequestId=@id AND Operation=3 AND State=0 AND CompletedAtUtc IS NULL AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();",
                     stopping,Arg("@seconds",PracticeClosureIntent.LeaseSeconds),GuidArg("@id",nonce),GuidArg("@token",token))==1;
+            }
         }
 
         private static async Task HeartbeatAsync(Func<ItExamDbContext> open,Guid nonce,Guid token,CancellationToken timer,CancellationTokenSource operation,bool requireRuntimeGate)
