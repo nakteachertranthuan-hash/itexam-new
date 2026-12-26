@@ -4,7 +4,7 @@ const vm = require('node:vm');
 
 // Run the actual Razor view's draw.io picker handler, with fake DOM and AJAX only.
 // No HTTP, file data, account or hosting access.
-const source = fs.readFileSync('Views/Exam/TakeExam.cshtml', 'utf8');
+const source = fs.readFileSync('Views/Exam/TakeExam.cshtml', 'utf8').replace(/\r\n/g, '\n');
 const start = source.indexOf("            if (isDrawIo) {\n                const $file =");
 const stop = source.indexOf('\n            $container.append($status, $preview);', start);
 assert.ok(start >= 0 && stop > start);
