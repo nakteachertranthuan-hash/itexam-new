@@ -19,8 +19,8 @@ namespace itexam_v2.Helpers
         public static string FormatJson(QuestionType questionType, string optionsJson)
         {
             bool isTrueFalse = questionType == QuestionType.TrueFalseCluster;
-            if (!QuestionJson.TryReadObject(optionsJson, QuestionJson.MaxOptionsLength, out var payload))
-                return "{}";
+            // Defense in depth at the script/HTML boundary, including historical review records.
+            var payload = QuestionJson.ProjectDisplayOptions(questionType, optionsJson);
             if (!isTrueFalse && questionType != QuestionType.SingleChoice && questionType != QuestionType.MultipleChoice)
                 return JsonConvert.SerializeObject(payload, ScriptJsonSettings);
 
@@ -33,8 +33,7 @@ namespace itexam_v2.Helpers
                     if (!(items[i] is JObject item))
                         continue;
 
-                    string text = TextValue(item[textProperty])
-                        ?? (isTrueFalse ? TextValue(item["text"]) : null) ?? string.Empty;
+                    string text = TextValue(item[textProperty]) ?? string.Empty;
                     var match = EmbeddedLabel.Match(text);
                     if (match.Success && string.Equals(match.Groups[1].Value, TextValue(item["id"]), StringComparison.OrdinalIgnoreCase))
                         text = text.Substring(match.Length);

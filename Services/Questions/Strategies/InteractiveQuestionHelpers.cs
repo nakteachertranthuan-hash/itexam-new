@@ -4,7 +4,6 @@ using System.Linq;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Models.QuestionPayloads;
-using Newtonsoft.Json;
 
 namespace itexam_v2.Services.Questions.Strategies
 {
@@ -41,14 +40,8 @@ namespace itexam_v2.Services.Questions.Strategies
             return model_Result<bool>.Success(true);
         }
 
-        public string BuildClientOptionsJson(string optionsJson, bool shuffleOptions)
-        {
-            if (!shuffleOptions || !TryDeserialize(optionsJson, out TrueFalseOptionsPayload payload) || payload.Statements == null)
-                return optionsJson;
-
-            ShuffleList(payload.Statements);
-            return JsonConvert.SerializeObject(payload);
-        }
+        public string BuildClientOptionsJson(string optionsJson, bool shuffleOptions) =>
+            BuildClientDisplayOptionsJson(SupportedType, optionsJson, shuffleOptions);
 
         public model_Result<QuestionGradeResult> Grade(
             string answerKeyJson,
@@ -117,15 +110,8 @@ namespace itexam_v2.Services.Questions.Strategies
             return model_Result<bool>.Success(true);
         }
 
-        public string BuildClientOptionsJson(string optionsJson, bool shuffleOptions)
-        {
-            if (!shuffleOptions || !TryDeserialize(optionsJson, out FillInBlankOptionsPayload payload) || payload.WordBank == null)
-                return optionsJson;
-
-            // Luôn trộn thứ tự các từ trong ngân hàng từ kéo thả để học sinh không đoán theo thứ tự
-            ShuffleList(payload.WordBank);
-            return JsonConvert.SerializeObject(payload);
-        }
+        public string BuildClientOptionsJson(string optionsJson, bool shuffleOptions) =>
+            BuildClientDisplayOptionsJson(SupportedType, optionsJson, shuffleOptions);
 
         public model_Result<QuestionGradeResult> Grade(
             string answerKeyJson,
@@ -196,20 +182,8 @@ namespace itexam_v2.Services.Questions.Strategies
             return model_Result<bool>.Success(true);
         }
 
-        public string BuildClientOptionsJson(string optionsJson, bool shuffleOptions)
-        {
-            if (!TryDeserialize(optionsJson, out MatchingOptionsPayload payload) || payload.RightColumn == null)
-                return optionsJson;
-
-            // Với câu ghép nối, luôn đảo vị trí cột bên phải (và đảo cột trái nếu bật trộn) để 2 cột không nằm ngang hàng sẵn
-            ShuffleList(payload.RightColumn);
-            if (shuffleOptions && payload.LeftColumn != null)
-            {
-                ShuffleList(payload.LeftColumn);
-            }
-
-            return JsonConvert.SerializeObject(payload);
-        }
+        public string BuildClientOptionsJson(string optionsJson, bool shuffleOptions) =>
+            BuildClientDisplayOptionsJson(SupportedType, optionsJson, shuffleOptions);
 
         public model_Result<QuestionGradeResult> Grade(
             string answerKeyJson,
@@ -288,17 +262,8 @@ namespace itexam_v2.Services.Questions.Strategies
             return model_Result<bool>.Success(true);
         }
 
-        public string BuildClientOptionsJson(string optionsJson, bool shuffleOptions)
-        {
-            if (!TryDeserialize(optionsJson, out OrderingOptionsPayload payload) || payload.Items == null)
-                return optionsJson;
-
-            // Thứ tự gốc chính là đáp án nên luôn trộn (kể cả khi tắt trộn phương án).
-            // Trộn đều, không loại trừ thứ tự đúng: loại trừ sẽ để lộ đáp án khi học sinh tải lại trang nhiều lần.
-            ShuffleList(payload.Items);
-
-            return JsonConvert.SerializeObject(payload);
-        }
+        public string BuildClientOptionsJson(string optionsJson, bool shuffleOptions) =>
+            BuildClientDisplayOptionsJson(SupportedType, optionsJson, shuffleOptions);
 
         public model_Result<QuestionGradeResult> Grade(
             string answerKeyJson,

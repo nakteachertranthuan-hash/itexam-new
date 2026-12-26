@@ -1,0 +1,10 @@
+# G1 follow-up — closed display-option projection (EXAM-03 confidentiality)
+
+Historical OptionsJson could contain fields such as isCorrect, answerKey, teacher notes or a Drive template ID even when the dedicated AnswerKeyJson was correctly hidden. Old no-shuffle/raw fallback paths forwarded the entire JObject. This patch is separate from green G1 input checkpoint 67d88ad1.
+
+- One closed per-type projection reconstructs only display fields: choice `options[{id,text}]`, T/F `statements[{id,content}]` (historical `text` alias kept), fill `blankKeys[]/wordBank[]`, matching `leftColumn[]/rightColumn[{id,content}]`, ordering `items[{id,content}]`, and cloud practice `appType` only. No unknown nested metadata or raw parse-failure fallback. Literal text, original IDs and grading snapshot remain untouched.
+- Project before existing shuffle behavior, at active/preview/wrong-question DTO construction, and again at the HTML script boundary; authorized released result DTOs project display options too. Original ordering sequence is always shuffled for active exams; matching right column remains shuffled. Result key release still uses the explicit disclosure policy; hidden result produces receipt only. Teacher detail/editor remains separately authorized.
+- Bounds/strict parser from G1 retained. Invalid display shape returns safe empty object, not arbitrary stored fields. This addresses hidden metadata outside intended answer text, not a teacher deliberately writing answer hints in legitimate display text.
+- No migration, no rewrite or regrade of historical content/answers; validate on separate branch with full Windows NUnit/SQL and actual native HTML5 browser synthetic corpus. SQL test covers active learner DTO, receipt-only policy, authorized reviewer/released learner, preserved raw pinned options/key/ACK and score. This is not actual hosting HTTP/load; run integrated browser HTTP/role/regression before release.
+
+No master merge, deployment, prod data inventory, or hosting changes authorized by this branch.

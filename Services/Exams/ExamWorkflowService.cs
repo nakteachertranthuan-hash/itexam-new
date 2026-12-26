@@ -1900,6 +1900,10 @@ SET @inserted += @@ROWCOUNT;
             foreach (var answer in answers.Where(a => a.HasQuestion))
             {
                 var review = answer.Review;
+                // Only released/authorized review rows reach here. The answer key has its own
+                // explicit policy; stray teacher metadata must never travel in display options.
+                if (review.OptionsJson != null)
+                    review.OptionsJson = QuestionJson.ProjectDisplayOptionsJson(review.QuestionType, review.OptionsJson);
                 review.DisplayOrder = order++;
                 review.Artifact = artifactLookup.TryGetValue(review.QuestionId, out var artifact) ? artifact : null;
                 result.QuestionReviews.Add(review);

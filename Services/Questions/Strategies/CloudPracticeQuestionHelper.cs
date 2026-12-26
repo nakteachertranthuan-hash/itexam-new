@@ -44,12 +44,8 @@ namespace itexam_v2.Services.Questions.Strategies
             return model_Result<bool>.Success(true);
         }
 
-        public string BuildClientOptionsJson(string optionsJson, bool shuffleOptions)
-        {
-            if (!TryDeserialize(optionsJson, out CloudPracticeOptionsPayload options))
-                return "{}";
-            return JsonConvert.SerializeObject(new { appType = (int)options.AppType });
-        }
+        public string BuildClientOptionsJson(string optionsJson, bool shuffleOptions) =>
+            BuildClientDisplayOptionsJson(SupportedType, optionsJson, shuffleOptions);
 
         public model_Result<QuestionGradeResult> Grade(
             string answerKeyJson,

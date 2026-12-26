@@ -29,6 +29,11 @@ const helper = fs.readFileSync(path.join(__dirname, '../Scripts/fill-blank-text.
 assert.doesNotMatch(helper, /<\/script/i);
 const literal = JSON.stringify(corpus.literal).replace(/</g, '\\u003c');
 const fragments = corpus.fragments.map((fragment, idx) => '<div id="fixture-' + idx + '">' + fragment + '</div>').join('');
+assert.ok(Array.isArray(corpus.displayOptions) && corpus.displayOptions.length === 7);
+const optionTags = corpus.displayOptions.map((item, idx) =>
+    '<script type="application/json" id="display-options-' + idx + '">' + item.json + '</script>').join('');
+const displayMarker = JSON.stringify(corpus.projectionMarker).replace(/</g, '\\u003c');
+
 
 // Network is blocked by CSP and resolver; script inline deliberately allowed so the deliberate
 // hostile inline script/event corpus could execute if sanitizer/DOM reconstruction were wrong.
@@ -37,7 +42,7 @@ const html = '<!doctype html><html><head><meta charset="utf-8">' +
     '<script>window.__xss=0;window.alert=()=>{window.__xss++};</script>' +
     '<div id="stem"><p title="{{1}} onerror=window.__xss=1">Tiếng Việt &lt;img src=x onerror=window.__xss=1&gt; {{1}} <strong>{{từ-2}}</strong> {{không}}</p><img alt="{{1}} onerror=window.__xss=1"></div>' +
     '<div id="corpus">' + fragments + '</div>' +
-    '<script type="application/json" id="data">' + corpus.json + '</script>' +
+    '<script type="application/json" id="data">' + corpus.json + '</script>' + optionTags +
     '<script>' + helper + '</script>' +
     '<script>' +
     `function verify(condition){if(!condition)throw Error('DOM check failed');}
@@ -67,7 +72,15 @@ const html = '<!doctype html><html><head><meta charset="utf-8">' +
         verify([...document.querySelectorAll('#stem *,#corpus *')].flatMap(n=>[...n.attributes])
             .filter(a=>/^on/i.test(a.name)||/^(?:srcdoc|srcset)$/i.test(a.name)||
               /^(?:javascript:|data:image\\/svg)/i.test(a.value.trim())).length===0);
-        verify(document.querySelectorAll('script').length===4);
+        verify(document.querySelectorAll('script').length===4+${corpus.displayOptions.length});
+        for(let i=0;i<${corpus.displayOptions.length};i++){
+            const data=document.getElementById('display-options-'+i).textContent;
+            verify(!data.includes(${displayMarker})&&!data.includes('"isCorrect"')&&!data.includes('"answerKey"')&&!data.includes('"templateFileId"')&&!data.includes('"teacherNote"'));
+            const projected=JSON.parse(data);
+            verify(Object.keys(projected).length>0);
+            if('appType' in projected)verify(Object.keys(projected).length===1&&projected.appType===1);
+            else verify(JSON.stringify(projected).includes(${literal}));
+        }
         verify(JSON.parse(document.getElementById('data').textContent).text===${literal});
         setTimeout(()=>{
             document.documentElement.setAttribute('data-g1-dom-gate',window.__xss===0?'PASS':'FAIL');
@@ -92,7 +105,7 @@ try {
     const root = (run.stdout || '').match(/<html\b[^>]*>/i)?.[0] || '';
     assert.match(root, /data-g1-dom-gate="PASS"/i, 'Actual HTML5 DOM corpus did not pass');
     console.log('PASS native HTML5 browser: ' + corpus.fragments.length +
-        ' sanitized C# fragments, script JSON literal, encoded text, Unicode markers, safe attributes, and DOM reset.');
+        ' sanitized C# fragments, 7 projected option JSON payloads without metadata, script literal, Unicode markers, attributes, DOM reset.');
 } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
