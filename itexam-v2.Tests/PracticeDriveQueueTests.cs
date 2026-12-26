@@ -561,6 +561,53 @@ SET AvailableAtUtc=SYSUTCDATETIME() WHERE GenerationId=@p0", dirty);
                 using (var db = OpenContext(connectionString))
                     Assert.That(db.PracticeDriveJobs.Any(j => j.TargetId == practiceId && j.Kind == PracticeDriveJobKind.LockPracticeFile), Is.True);
                 Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.True);
+
+                // A second SQL target referencing the file is not proof we own its current
+                // grant. Do not mutate the ambiguous object; leave durable scope HOLD.
+                drive.WriterFiles.Add(fileId);
+                int conflictingPractice;
+                using (var db = OpenContext(connectionString))
+                {
+                    var original = db.StudentPractices.Find(practiceId);
+                    var duplicate = new StudentPractice { StudentId = original.StudentId, TopicId = original.TopicId,
+                        PracticeTitle = "synthetic conflicting pointer", AppType = original.AppType, CloudFileId = fileId,
+                        FileUrl = "https://example.invalid/conflict", EmbedUrl = "https://example.invalid/conflict-preview",
+                        PermissionId = original.PermissionId, Status = PracticeStatus.Submitted, AccessMode = WorkspaceAccessMode.AnyoneViewOnly };
+                    db.StudentPractices.Add(duplicate);
+                    await db.SaveChangesAsync();
+                    conflictingPractice = duplicate.Id;
+                    await db.Database.ExecuteSqlCommandAsync(@"UPDATE dbo.PracticeWriterIntents SET AvailableAtUtc=SYSUTCDATETIME()
+WHERE GenerationId=@p0", dirty);
+                }
+                int recoveryCallsBefore = drive.RecoveryCalls.Count;
+                Assert.That(await PracticeWriterIntentJournal.ProcessRecoveryAsync(drive, stopping), Is.True);
+                Assert.That(drive.RecoveryCalls.Count, Is.EqualTo(recoveryCallsBefore));
+                Assert.That(drive.WriterFiles.Contains(fileId), Is.True, "Ambiguous cross-target reference must not be altered.");
+                using (var db = OpenContext(connectionString))
+                {
+                    Assert.That(await db.Database.SqlQuery<string>("SELECT ErrorCode FROM dbo.PracticeWriterIntents WHERE GenerationId=@p0", dirty)
+                        .SingleAsync(), Is.EqualTo("scope-hold"));
+                    // Remove only the synthetic conflicting fixture reference. Then model the
+                    // original target being replaced; old exact journal marker is an orphan.
+                    db.StudentPractices.Remove(db.StudentPractices.Find(conflictingPractice));
+                    var original = db.StudentPractices.Find(practiceId);
+                    original.CloudFileId = "synthetic-new-bound-file";
+                    await db.SaveChangesAsync();
+                    await db.Database.ExecuteSqlCommandAsync(@"UPDATE dbo.PracticeWriterIntents SET AvailableAtUtc=SYSUTCDATETIME()
+WHERE GenerationId=@p0", dirty);
+                }
+                Assert.That(await PracticeWriterIntentJournal.ProcessRecoveryAsync(drive, stopping), Is.True);
+                Assert.That(drive.WriterFiles.Contains(fileId), Is.False);
+                Assert.That(drive.RecoveryCalls.Last().File, Is.EqualTo(fileId));
+                Assert.That(drive.RecoveryCalls.Last().PreserveReader, Is.False, "Orphan never becomes public reader.");
+                using (var db = OpenContext(connectionString))
+                {
+                    var original = db.StudentPractices.Find(practiceId);
+                    Assert.That(original.CloudFileId, Is.EqualTo("synthetic-new-bound-file"));
+                    Assert.That(db.PracticeDriveJobs.Any(j => j.TargetId == practiceId), Is.False);
+                    original.CloudFileId = fileId; // restore only this synthetic fixture for recycle test
+                    await db.SaveChangesAsync();
+                }
                 // Synthetic recovery-recycle: previous claimant vanished with a live remote
                 // operation. Reclaiming preserves sticky indeterminacy; no TTL deletion.
                 using (var db = OpenContext(connectionString))
@@ -599,14 +646,26 @@ WHERE GenerationId=@p0 AND RecoveryUncertain=1 AND CompletedAtUtc IS NULL", dirt
         {
             // Called only after the private LocalDB/loopback test catalog guard. Synthetic
             // school-less and mismatched artifact records model pre-upgrade queued capture.
-            int schoollessId, wrongStudentId, wrongSchoolId, sweepId;
+            int schoollessId, wrongStudentId, wrongSchoolId, sweepId, secondStudentId, secondSchoolId,
+                knownExamId, unknownExamId, scopeQuestionId;
             var evidence = new byte[] { 10, 20, 30 };
             using (var db = OpenContext(cs))
             {
                 Assert.That(db.ExamPracticeCaptureJobs.Any(), Is.False, "Isolated queue fixture.");
                 var student = db.Users.Include(u => u.SchoolClass).Single(u => u.Username == "hs_khoi6");
                 int schoolId = student.SchoolId.Value;
-                var anotherStudent = db.Users.First(u => u.Id != student.Id && u.Role == UserRole.Student);
+                // The disposable migration seed contains only one student. Create distinct
+                // synthetic ownership identities rather than weakening mismatch coverage.
+                var suffix = Guid.NewGuid().ToString("N");
+                var anotherStudent = new AppUser { Username = "qa_writer_scope_" + suffix,
+                    FullName = "QA synthetic second student", Email = "qa-" + suffix + "@example.invalid",
+                    Role = UserRole.Student, SchoolId = schoolId, ClassId = student.ClassId, IsActive = true };
+                var anotherSchool = new School { SchoolCode = "QA" + suffix.Substring(0, 10), SchoolName = "QA synthetic other school" };
+                db.Users.Add(anotherStudent);
+                db.Schools.Add(anotherSchool);
+                await db.SaveChangesAsync();
+                secondStudentId = anotherStudent.Id;
+                secondSchoolId = anotherSchool.Id;
                 var question = new Question { Grade = student.SchoolClass.Grade, SchoolId = schoolId, CreatedByUserId = student.Id,
                     QuestionType = QuestionType.CloudPractice, ContentHtml = "<p>Scope fixture</p>",
                     OptionsJson = "{\"appType\":1}", AnswerKeyJson = "{\"rubric\":\"QA\"}" };
@@ -618,6 +677,9 @@ WHERE GenerationId=@p0 AND RecoveryUncertain=1 AND CompletedAtUtc IS NULL", dirt
                 db.Exams.Add(knownExam);
                 db.Exams.Add(unknownExam);
                 await db.SaveChangesAsync();
+                knownExamId = knownExam.Id;
+                unknownExamId = unknownExam.Id;
+                scopeQuestionId = question.Id;
                 async Task<int> AddArtifactAsync(Exam exam, int artifactStudent, int artifactSchool, string file, bool queued)
                 {
                     var attempt = new ExamAttempt { ExamId = exam.Id, StudentId = student.Id, ClassId = student.ClassId,
@@ -643,7 +705,7 @@ WHERE GenerationId=@p0 AND RecoveryUncertain=1 AND CompletedAtUtc IS NULL", dirt
                 }
                 schoollessId = await AddArtifactAsync(unknownExam, student.Id, schoolId, "scope-known-schoolless", true);
                 wrongStudentId = await AddArtifactAsync(knownExam, anotherStudent.Id, schoolId, "scope-wrong-student", true);
-                wrongSchoolId = await AddArtifactAsync(knownExam, student.Id, schoolId + 100000, "scope-wrong-school", true);
+                wrongSchoolId = await AddArtifactAsync(knownExam, student.Id, secondSchoolId, "scope-wrong-school", true);
                 sweepId = await AddArtifactAsync(unknownExam, student.Id, schoolId, "scope-sweep-known", false);
             }
             var previousOpen = ExamPracticeCaptureWorker.OpenDb;
@@ -674,10 +736,20 @@ WHERE GenerationId=@p0 AND RecoveryUncertain=1 AND CompletedAtUtc IS NULL", dirt
                         Assert.That(artifact.CapturedAt, Is.Not.Null);
                         Assert.That(artifact.DriveLockedAt.HasValue, Is.EqualTo(id == schoollessId || id == sweepId));
                     }
-                    // Test rows remain isolated to this disposable catalog; remove jobs so
-                    // later queue assertions see no unrelated pending state, not evidence data.
+                    // Dispose only this synthetic fixture's exact keys after evidence assertions.
                     var ids = new[] { schoollessId, wrongStudentId, wrongSchoolId, sweepId };
+                    var attemptIds = db.ExamPracticeArtifacts.Where(a => ids.Contains(a.Id)).Select(a => a.AttemptId).ToList();
                     db.ExamPracticeCaptureJobs.RemoveRange(db.ExamPracticeCaptureJobs.Where(j => ids.Contains(j.ArtifactId)));
+                    db.ExamPracticeArtifacts.RemoveRange(db.ExamPracticeArtifacts.Where(a => ids.Contains(a.Id)));
+                    await db.SaveChangesAsync();
+                    db.ExamAttempts.RemoveRange(db.ExamAttempts.Where(a => attemptIds.Contains(a.Id)));
+                    await db.SaveChangesAsync();
+                    db.Exams.Remove(db.Exams.Find(knownExamId));
+                    db.Exams.Remove(db.Exams.Find(unknownExamId));
+                    db.Questions.Remove(db.Questions.Find(scopeQuestionId));
+                    await db.SaveChangesAsync();
+                    db.Users.Remove(db.Users.Find(secondStudentId));
+                    db.Schools.Remove(db.Schools.Find(secondSchoolId));
                     await db.SaveChangesAsync();
                 }
             }
@@ -1059,6 +1131,7 @@ FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", id).SingleAsync();
             public readonly List<string> Locks = new List<string>();
             public readonly List<string> Published = new List<string>();
             public readonly HashSet<string> WriterFiles = new HashSet<string>();
+            public readonly List<(string File, bool PreserveReader)> RecoveryCalls = new List<(string,bool)>();
             public Task<string> ResolveWriterIntentFileAsync(string requestKey, string knownFileId, WorkspaceAppType appType, CancellationToken token)
             {
                 if (requestKey != null)
@@ -1070,8 +1143,11 @@ FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", id).SingleAsync();
                 return Task.FromResult(knownFileId);
             }
             public Task<bool> ContainWriterIntentAsync(string requestKey, string fileId, WorkspaceAppType appType,
-                string permissionId, string studentEmailHash, bool preserveSubmittedReader, CancellationToken token) =>
-                Task.FromResult(WriterFiles.Remove(fileId));
+                string permissionId, string studentEmailHash, bool preserveSubmittedReader, CancellationToken token)
+            {
+                RecoveryCalls.Add((fileId, preserveSubmittedReader));
+                return Task.FromResult(WriterFiles.Remove(fileId));
+            }
             public Func<Task> OnLock { get; set; }
             public Func<Task> OnOpen { get; set; }
             public Func<Task> OnDrawingStore { get; set; }

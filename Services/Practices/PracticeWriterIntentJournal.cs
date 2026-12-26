@@ -98,9 +98,11 @@ namespace itexam_v2.Services.Practices
                         .Select(a => (int?)a.AttemptId).SingleOrDefaultAsync(stopping);
                     if (!aid.HasValue) return false;
                     await ExamPracticeCaptureOutbox.LockAttemptAsync(db, aid.Value, stopping);
-                    var current = await db.ExamPracticeArtifacts.Include(a => a.Attempt.Exam).SingleOrDefaultAsync(a => a.Id == claim.TargetId, stopping);
+                    var current = await ExamPracticeCaptureOutbox.IncludeScope(db.ExamPracticeArtifacts)
+                        .SingleOrDefaultAsync(a => a.Id == claim.TargetId, stopping);
                     if (current == null || current.StudentId != studentId || current.SchoolId != schoolId ||
                         current.Attempt.StudentId != studentId || current.Attempt.Exam.SchoolId != schoolId || current.AppType != appType ||
+                        !ExamWorkflowService.HasResolvedExpirySchool(current.Attempt) ||
                         !await PracticeDriveQueue.ExamStudentStillAuthorizedAsync(db, current, stopping) ||
                         (create ? !string.IsNullOrEmpty(current.CloudFileId) || !ExamWorkflowService.AcceptsAnswers(current.Attempt, DateTime.Now) :
                             !PracticeDriveQueue.CanReopenExam(current, DateTime.Now) ||
@@ -154,6 +156,9 @@ WHERE EXISTS (SELECT 1 FROM dbo.PracticeDriveJobs WITH (UPDLOCK) WHERE Id=@job A
                 if (inserted != 1) throw new DriveMutationLeaseLostException();
                 tx.Commit();
                 claim.WriterGeneration = generation;
+                claim.WriterScopeStudentId = studentId;
+                claim.WriterScopeSchoolId = schoolId;
+                claim.WriterExpectedFileId = expectedFileId;
                 return true;
             }
         }
@@ -186,19 +191,26 @@ FROM dbo.PracticeWriterIntents j
 WHERE j.GenerationId=@generation AND j.ObservedAtUtc IS NOT NULL AND j.AppliedAtUtc IS NULL AND j.CompletedAtUtc IS NULL
 AND j.RecoveryLeaseToken IS NULL AND j.RecoveryUncertain=0 AND (
  (j.TargetKind=1 AND EXISTS (SELECT 1 FROM dbo.StudentPractices p JOIN dbo.PracticeTopics t ON t.Id=p.TopicId
+ JOIN dbo.Users u ON u.Id=p.StudentId JOIN dbo.Classes c ON c.Id=u.ClassId
  WHERE p.Id=j.TargetId AND p.StudentId=j.StudentId AND t.SchoolId=j.SchoolId AND p.AppType=j.AppType
+ AND u.SchoolId=j.SchoolId AND u.IsActive=1 AND u.Role=@studentRole AND t.IsPublished=1 AND c.Grade=t.Grade
+ AND (p.ClassId IS NULL OR p.ClassId=u.ClassId)
  AND p.CloudFileId COLLATE Latin1_General_100_BIN2=j.ObservedFileId COLLATE Latin1_General_100_BIN2
  AND p.PermissionId COLLATE Latin1_General_100_BIN2=j.ObservedPermissionId COLLATE Latin1_General_100_BIN2 AND p.Status=@inProgress
  AND p.AccessMode=@edit AND p.EditExpiresAt>@localNow))
  OR
  (j.TargetKind=2 AND EXISTS (SELECT 1 FROM dbo.ExamPracticeArtifacts a JOIN dbo.ExamAttempts e ON e.Id=a.AttemptId
+ JOIN dbo.Exams ex ON ex.Id=e.ExamId JOIN dbo.Users u ON u.Id=e.StudentId
+ LEFT JOIN dbo.Classes c ON c.Id=e.ClassId
  WHERE a.Id=j.TargetId AND a.StudentId=j.StudentId AND a.SchoolId=j.SchoolId AND e.StudentId=j.StudentId
+ AND ex.SchoolId=j.SchoolId AND u.SchoolId=j.SchoolId AND u.IsActive=1 AND u.Role=@studentRole
+ AND (e.ClassId IS NULL OR c.SchoolId=j.SchoolId)
  AND a.AppType=j.AppType AND a.CloudFileId COLLATE Latin1_General_100_BIN2=j.ObservedFileId COLLATE Latin1_General_100_BIN2
  AND a.PermissionId COLLATE Latin1_General_100_BIN2=j.ObservedPermissionId COLLATE Latin1_General_100_BIN2
  AND a.EditUrl IS NOT NULL AND a.DriveLockedAt IS NULL AND e.Status=@doing AND e.VoidedAtUtc IS NULL AND e.ExpiresAt>@localNow))
 );", stopping, Arg("@generation", generation.Value), Arg("@inProgress", (int)PracticeStatus.InProgress),
                 Arg("@edit", (int)WorkspaceAccessMode.AnyoneCanEdit), Arg("@doing", (int)ExamAttemptStatus.Doing),
-                Arg("@localNow", DateTime.Now), Arg("@delay", RescanSeconds));
+                Arg("@localNow", DateTime.Now), Arg("@delay", RescanSeconds), Arg("@studentRole", (int)UserRole.Student));
         }
 
         private static async Task<Intent> ClaimRecoveryAsync(Guid token, CancellationToken stopping)
@@ -255,11 +267,10 @@ AND NOT EXISTS(SELECT 1 FROM dbo.PracticeDriveJobs w WITH (READCOMMITTEDLOCK) WH
                 if (row.TargetKind == PracticeKind)
                 {
                     var p = await db.StudentPractices.AsNoTracking().Include(x => x.Topic).SingleOrDefaultAsync(x => x.Id == row.TargetId, stopping);
-                    if (p == null) return TargetState.Orphan;
+                    if (p == null || !string.Equals(p.CloudFileId, fileId, StringComparison.Ordinal)) return TargetState.Orphan;
                     if (p.StudentId != row.StudentId || (int)p.AppType != row.AppType ||
                         (p.Topic?.SchoolId.HasValue == true && p.Topic.SchoolId.Value != row.SchoolId))
                         return TargetState.ScopeMismatch;
-                    if (!string.Equals(p.CloudFileId, fileId, StringComparison.Ordinal)) return TargetState.Orphan;
                     // Missing current school metadata cannot authorize open/reader publication,
                     // but the original journal still proves this exact known owner file.
                     if (p.Topic?.SchoolId.HasValue != true) return TargetState.Closed;
@@ -269,17 +280,16 @@ AND NOT EXISTS(SELECT 1 FROM dbo.PracticeDriveJobs w WITH (READCOMMITTEDLOCK) WH
                     return p.Status == PracticeStatus.Submitted || p.Status == PracticeStatus.Reviewed || p.Status == PracticeStatus.Graded
                         ? TargetState.Submitted : TargetState.Closed;
                 }
-                var a = await db.ExamPracticeArtifacts.AsNoTracking().Include(x => x.Attempt.Exam).SingleOrDefaultAsync(x => x.Id == row.TargetId, stopping);
-                if (a == null) return TargetState.Orphan;
+                var a = await ExamPracticeCaptureOutbox.IncludeScope(db.ExamPracticeArtifacts.AsNoTracking())
+                    .SingleOrDefaultAsync(x => x.Id == row.TargetId, stopping);
+                if (a == null || !string.Equals(a.CloudFileId, fileId, StringComparison.Ordinal)) return TargetState.Orphan;
                 if (a.StudentId != row.StudentId || a.SchoolId != row.SchoolId || a.Attempt.StudentId != row.StudentId ||
                     (a.Attempt.Exam.SchoolId.HasValue && a.Attempt.Exam.SchoolId.Value != row.SchoolId) ||
                     (int)a.AppType != row.AppType) return TargetState.ScopeMismatch;
-                if (!string.Equals(a.CloudFileId, fileId, StringComparison.Ordinal)) return TargetState.Orphan;
-                if (!a.Attempt.Exam.SchoolId.HasValue) return TargetState.Closed;
+                if (!ExamWorkflowService.HasResolvedExpirySchool(a.Attempt)) return TargetState.Closed;
                 if (PracticeDriveQueue.CanReopenExam(a, DateTime.Now) &&
                     await PracticeDriveQueue.ExamStudentStillAuthorizedAsync(db, a, stopping)) return TargetState.Open;
-                return ExamPracticeCaptureOutbox.IsSubmitted(a.Attempt.Status) && !a.Attempt.VoidedAtUtc.HasValue
-                    ? TargetState.Submitted : TargetState.Closed;
+                return ExamPracticeCaptureOutbox.CanCaptureScopedArtifact(a) ? TargetState.Submitted : TargetState.Closed;
             }
         }
 

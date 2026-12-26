@@ -220,6 +220,9 @@ namespace itexam_v2.Services.Practices
             public PracticeDriveJobKind JobKind => (PracticeDriveJobKind)Kind;
             internal bool KeepCompleted { get; set; }
             internal Guid? WriterGeneration { get; set; }
+            internal int WriterScopeStudentId { get; set; }
+            internal int WriterScopeSchoolId { get; set; }
+            internal string WriterExpectedFileId { get; set; }
         }
 
         private sealed class LeaseLostException : Exception { }
@@ -308,7 +311,8 @@ OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserte
         // older lock completion. This is compensation, not a claim of atomicity across SQL/Drive.
         private static async Task ReconcileStaleReopenAsync(Claim claim, CancellationToken stopping)
         {
-            if (claim.JobKind != PracticeDriveJobKind.ReopenExamFile && claim.JobKind != PracticeDriveJobKind.ReopenPracticeFile)
+            if (!claim.WriterGeneration.HasValue ||
+                (claim.JobKind != PracticeDriveJobKind.ReopenExamFile && claim.JobKind != PracticeDriveJobKind.ReopenPracticeFile))
                 return;
             try
             {
@@ -323,8 +327,11 @@ OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserte
                         await ExamPracticeCaptureOutbox.LockAttemptAsync(db, attemptId.Value, stopping);
                         var artifact = await db.ExamPracticeArtifacts.Include(a => a.Attempt.Exam)
                             .SingleOrDefaultAsync(a => a.Id == claim.TargetId, stopping);
-                        if (artifact == null || (CanReopenExam(artifact, DateTime.Now) &&
-                            await ExamStudentStillAuthorizedAsync(db, artifact, stopping))) return;
+                        if (artifact == null || artifact.StudentId != claim.WriterScopeStudentId ||
+                            artifact.SchoolId != claim.WriterScopeSchoolId || artifact.Attempt.StudentId != claim.WriterScopeStudentId ||
+                            (artifact.Attempt.Exam.SchoolId.HasValue && artifact.Attempt.Exam.SchoolId.Value != claim.WriterScopeSchoolId) ||
+                            !string.Equals(artifact.CloudFileId, claim.WriterExpectedFileId, StringComparison.Ordinal) ||
+                            (CanReopenExam(artifact, DateTime.Now) && await ExamStudentStillAuthorizedAsync(db, artifact, stopping))) return;
 
                         artifact.EditUrl = null;
                         artifact.DriveLockedAt = null;
@@ -340,7 +347,9 @@ OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserte
 
                     await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, claim.TargetId);
                     var practice = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == claim.TargetId, stopping);
-                    if (practice == null || practice.Topic == null) return;
+                    if (practice == null || practice.Topic == null || practice.StudentId != claim.WriterScopeStudentId ||
+                        practice.Topic.SchoolId != claim.WriterScopeSchoolId ||
+                        !string.Equals(practice.CloudFileId, claim.WriterExpectedFileId, StringComparison.Ordinal)) return;
                     if (CanResumePractice(practice, DateTime.Now) && practice.Topic.IsPublished &&
                         await PracticeStudentStillAuthorizedAsync(db, practice, stopping)) return;
                     if (practice.Status == PracticeStatus.InProgress && !(practice.EditExpiresAt <= DateTime.Now))
@@ -493,10 +502,15 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
             return async (db, ct) =>
             {
                 await ExamPracticeCaptureOutbox.LockAttemptAsync(db, artifact.AttemptId, ct);
-                var tracked = await db.ExamPracticeArtifacts.Include(a => a.Attempt.Exam).SingleOrDefaultAsync(a => a.Id == artifact.Id, ct);
-                if (tracked == null || tracked.CloudFileId != null)
-                    return false;
+                var tracked = await ExamPracticeCaptureOutbox.IncludeScope(db.ExamPracticeArtifacts)
+                    .SingleOrDefaultAsync(a => a.Id == artifact.Id, ct);
+                if (tracked == null || tracked.CloudFileId != null || tracked.StudentId != artifact.StudentId ||
+                    tracked.SchoolId != artifact.SchoolId || tracked.AttemptId != artifact.AttemptId || tracked.AppType != artifact.AppType ||
+                    tracked.Attempt.StudentId != artifact.StudentId ||
+                    (tracked.Attempt.Exam.SchoolId.HasValue && tracked.Attempt.Exam.SchoolId.Value != artifact.SchoolId))
+                    return false; // observed detached object remains journaled as an orphan
                 return await StoreExamFileAsync(db, tracked, file, permissionId, DateTime.Now,
+                    ExamWorkflowService.HasResolvedExpirySchool(tracked.Attempt) &&
                     await ExamStudentStillAuthorizedAsync(db, tracked, ct));
             };
         }
@@ -573,8 +587,10 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
             {
                 await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, practice.Id);
                 var tracked = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == practice.Id, ct);
-                if (tracked == null || !tracked.IsPreparingFile)
-                    return false;
+                if (tracked == null || !tracked.IsPreparingFile || tracked.StudentId != practice.StudentId ||
+                    tracked.TopicId != practice.TopicId || tracked.AppType != practice.AppType ||
+                    tracked.Topic?.SchoolId != practice.Topic.SchoolId)
+                    return false; // never attach an old grant to a different scope
                 if (tracked.Topic?.IsPublished != true || !await PracticeStudentStillAuthorizedAsync(db, tracked, ct))
                     PracticeWorkspaceService.MarkPracticeClosed(tracked, DateTime.Now, submitted: false);
                 if (StorePracticeFile(tracked, file, permissionId, durationMins, DateTime.Now))
@@ -654,13 +670,18 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
             return async (db, ct) =>
             {
                 await ExamPracticeCaptureOutbox.LockAttemptAsync(db, artifact.AttemptId, ct);
-                var current = await db.ExamPracticeArtifacts.Include(a => a.Attempt.Exam)
+                var current = await ExamPracticeCaptureOutbox.IncludeScope(db.ExamPracticeArtifacts)
                     .SingleOrDefaultAsync(a => a.Id == artifact.Id, ct);
-                if (current == null)
-                    return false;
+                if (current == null || current.StudentId != artifact.StudentId || current.SchoolId != artifact.SchoolId ||
+                    current.AttemptId != artifact.AttemptId || current.AppType != artifact.AppType ||
+                    current.Attempt.StudentId != artifact.StudentId ||
+                    (current.Attempt.Exam.SchoolId.HasValue && current.Attempt.Exam.SchoolId.Value != artifact.SchoolId) ||
+                    !string.Equals(current.CloudFileId, artifact.CloudFileId, StringComparison.Ordinal))
+                    return false; // journal owns reconciliation of the earlier file
                 if (permissionId != null)
                     current.PermissionId = permissionId;
                 if (permissionId != null && CanReopenExam(current, DateTime.Now) &&
+                    ExamWorkflowService.HasResolvedExpirySchool(current.Attempt) &&
                     await ExamStudentStillAuthorizedAsync(db, current, ct))
                 {
                     current.UpdatedAt = DateTime.Now;
@@ -706,8 +727,10 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
             {
                 await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, practice.Id);
                 var current = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == practice.Id, ct);
-                if (current == null)
-                    return false;
+                if (current == null || current.StudentId != practice.StudentId || current.TopicId != practice.TopicId ||
+                    current.AppType != practice.AppType || current.Topic?.SchoolId != practice.Topic.SchoolId ||
+                    !string.Equals(current.CloudFileId, practice.CloudFileId, StringComparison.Ordinal))
+                    return false; // old remote writer must not change a newly scoped target
                 if (permissionId != null)
                     current.PermissionId = permissionId;
                 var now = DateTime.Now;
