@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.Data;
 using System.Data.Entity;
 using System.Data.SqlClient;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using itexam_v2.Data;
 
@@ -120,7 +122,7 @@ END CATCH;";
 
         // Generation-safe release after a correct password. A late completion must never
         // decrement a freshly reset bucket, and a success never clears other failures.
-        internal const string ReleaseSql = @"
+        private const string ReleasePrefix = @"
 IF @@TRANCOUNT <> 0 OR (@@OPTIONS & 2) = 2
 BEGIN
     RAISERROR('Local login throttle requires an autonomous SQL batch.',16,1);
@@ -150,24 +152,48 @@ IF @lockResult < 0 THROW 51020, 'Local login throttle unavailable.', 1;
 SET @resource = N'ITExam.LocalLogin.' + @key4;
 EXEC @lockResult = sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=3000;
 IF @lockResult < 0 THROW 51020, 'Local login throttle unavailable.', 1;
-UPDATE dbo.LocalLoginThrottleBuckets
+";
+        private const string ReleaseUpdate=@"UPDATE dbo.LocalLoginThrottleBuckets
 SET AttemptCount=AttemptCount-1
 WHERE AttemptCount>0 AND
 ((BucketKey=@key1 AND ExpiresAtUtc=@expiry1) OR
  (BucketKey=@key2 AND ExpiresAtUtc=@expiry2) OR
  (BucketKey=@key3 AND ExpiresAtUtc=@expiry3) OR
  (BucketKey=@key4 AND ExpiresAtUtc=@expiry4));
-COMMIT TRANSACTION;
+";
+        private const string ReleaseCommit=@"COMMIT TRANSACTION;
 IF @@TRANCOUNT <> 0 THROW 51020, 'Unexpected throttle transaction state.', 1;
 IF @restoreXactAbort=1 SET XACT_ABORT OFF;
 IF @restoreNoCount=1 SET NOCOUNT OFF;
-END TRY
+";
+        private const string ReleaseCatch=@"END TRY
 BEGIN CATCH
     IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
     IF @restoreXactAbort=1 SET XACT_ABORT OFF;
     IF @restoreNoCount=1 SET NOCOUNT OFF;
     THROW;
 END CATCH;";
+
+        internal const string ReleaseSql=ReleasePrefix+ReleaseUpdate+ReleaseCommit+ReleaseCatch;
+
+        // Only the optional fresh-reservation path requires a positive accounting
+        // acknowledgement for all four old generations. An old already-replaced
+        // generation is a valid no-op ONLY after its own SQL expiry. A current
+        // generation with no charge, or disappearance before expiry, is uncertain:
+        // roll back the entire release and deny without retrying the decrement.
+        internal const string ConfirmedUnusedRefundSql=ReleasePrefix+@"
+DECLARE @refundNow datetime2(3)=SYSUTCDATETIME();
+DECLARE @old TABLE(BucketKey char(64) NOT NULL PRIMARY KEY,ExpiresAtUtc datetime2(3) NOT NULL);
+INSERT @old VALUES(@key1,@expiry1),(@key2,@expiry2),(@key3,@expiry3),(@key4,@expiry4);
+IF EXISTS(SELECT 1 FROM @old o LEFT JOIN dbo.LocalLoginThrottleBuckets b ON b.BucketKey=o.BucketKey
+    WHERE (b.ExpiresAtUtc=o.ExpiresAtUtc AND b.AttemptCount<=0) OR
+          (o.ExpiresAtUtc>@refundNow AND (b.BucketKey IS NULL OR b.ExpiresAtUtc<>o.ExpiresAtUtc)))
+    THROW 51020, 'Local login unused reservation unverifiable.', 1;
+DECLARE @expectedRefund int=(SELECT COUNT(*) FROM @old o JOIN dbo.LocalLoginThrottleBuckets b
+    ON b.BucketKey=o.BucketKey AND b.ExpiresAtUtc=o.ExpiresAtUtc AND b.AttemptCount>0);
+"+ReleaseUpdate+@"IF @@ROWCOUNT<>@expectedRefund THROW 51020,'Local login unused reservation unverifiable.',1;
+"+ReleaseCommit+@"SELECT CAST(1 AS bit);
+"+ReleaseCatch;
 
         // Indexed expiry and a bounded amount of work outside the admission transaction.
         // READPAST skips locks on rows used by other login requests; do not touch active windows.
@@ -181,6 +207,7 @@ DELETE TOP(32) FROM dbo.LocalLoginThrottleBuckets WITH (READPAST,READCOMMITTEDLO
 WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
 
         private readonly ItExamDbContext _db;
+        internal bool LastReservationCleanupSucceeded { get; private set; }
         internal LocalLoginThrottle(ItExamDbContext db) { _db = db; }
 
         internal sealed class Reservation
@@ -287,6 +314,7 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
 
         internal async Task<List<Reservation>> TryReserveAsync(int userId, string identifier, string peer)
         {
+            LastReservationCleanupSucceeded=false;
             EnsureOwnConnection();
             List<Reservation> rows;
             int? priorTimeout = _db.Database.CommandTimeout;
@@ -311,6 +339,7 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
             {
                 _db.Database.CommandTimeout = 2;
                 await _db.Database.ExecuteSqlCommandAsync(TransactionalBehavior.DoNotEnsureTransaction, CleanupSql);
+                LastReservationCleanupSucceeded=true;
             }
             catch (Exception ex)
             {
@@ -320,7 +349,7 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
             {
                 _db.Database.CommandTimeout = priorTimeout;
                 try { EndOwnedConnection(); }
-                catch (Exception ex) { SafeErrors.Report(ex, "LocalLoginThrottle.CleanupConnection"); }
+                catch (Exception ex) { LastReservationCleanupSucceeded=false; SafeErrors.Report(ex, "LocalLoginThrottle.CleanupConnection"); }
             }
             return rows.Count == 4 ? rows : null;
         }
@@ -331,14 +360,14 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
         // A resource-denied request that never started ANY password proof returns
         // only its own reservation, not another request's failure count. The
         // caller chooses one mutually exclusive release path in finally.
-        internal Task ReleaseUnusedReservationAsync(List<Reservation> rows) =>
+        internal Task<bool> ReleaseUnusedReservationAsync(List<Reservation> rows) =>
             ReleaseReservationAsync(rows, "LocalLoginThrottle.ReleaseUnused");
 
-        private async Task ReleaseReservationAsync(List<Reservation> rows, string stage)
+        private async Task<bool> ReleaseReservationAsync(List<Reservation> rows, string stage)
         {
-            if (rows == null || rows.Count != 4 || !rows.Select(r => r.LockOrder).SequenceEqual(new[] { 0, 1, 2, 3 })) return;
+            if (rows == null || rows.Count != 4 || !rows.Select(r => r.LockOrder).SequenceEqual(new[] { 0, 1, 2, 3 })) return false;
             int? priorTimeout = _db.Database.CommandTimeout;
-            bool ownsConnection = false;
+            bool ownsConnection = false, completed=false;
             try
             {
                 EnsureOwnConnection();
@@ -350,6 +379,7 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
                 // a conservative charge or one successful release, not a double decrement.
                 await _db.Database.ExecuteSqlCommandAsync(TransactionalBehavior.DoNotEnsureTransaction,
                     ReleaseSql, ReleaseParameters(rows));
+                completed=true;
             }
             catch (Exception ex)
             {
@@ -362,9 +392,95 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
                 if (ownsConnection)
                 {
                     try { EndOwnedConnection(); }
-                    catch (Exception ex) { SafeErrors.Report(ex, stage + "Connection"); }
+                    catch (Exception ex) { completed=false; SafeErrors.Report(ex, stage + "Connection"); }
                 }
             }
+            // Only an acknowledged autonomous commit and owned connection cleanup
+            // are sufficient to authorize a fresh unused-generation reservation.
+            return completed;
+        }
+
+        internal async Task<bool> ConfirmUnusedRefundForRolloverAsync(List<Reservation> rows)
+        {
+            if(rows==null || rows.Count!=4 || !rows.Select(r=>r.LockOrder).SequenceEqual(new[]{0,1,2,3})) return false;
+            bool owns=false,completed=false;
+            int? priorTimeout=_db.Database.CommandTimeout;
+            try
+            {
+                EnsureOwnConnection();
+                owns=true;
+                _db.Database.CommandTimeout=15;
+                completed=await _db.Database.SqlQuery<bool>(ConfirmedUnusedRefundSql,ReleaseParameters(rows)).SingleAsync();
+            }
+            catch(Exception ex) { SafeErrors.Report(ex,"LocalLoginThrottle.ConfirmUnusedRefund"); }
+            finally
+            {
+                _db.Database.CommandTimeout=priorTimeout;
+                if(owns)
+                {
+                    try { EndOwnedConnection(); }
+                    catch(Exception ex) { completed=false;SafeErrors.Report(ex,"LocalLoginThrottle.ConfirmUnusedRefundConnection"); }
+                }
+            }
+            return completed;
+        }
+
+        // Read the SQL clock, not the app host clock. The caller has already
+        // received an acknowledged exact-generation unused refund. Wait once if
+        // conservative monotonic arithmetic expired a few ms early; then recheck
+        // actual expiry. No SQL/CPU permit or transaction spans the delay.
+        internal const string GenerationRemainingSql=@"
+IF @@TRANCOUNT <> 0 OR (@@OPTIONS & 2) = 2
+BEGIN
+    RAISERROR('Local login expiry proof requires an autonomous SQL query.',16,1);
+    RETURN;
+END;
+DECLARE @now datetime2(3)=SYSUTCDATETIME();
+SELECT CASE WHEN @now>=@expiry THEN 0 ELSE DATEDIFF(millisecond,@now,@expiry)+1 END;";
+
+        internal async Task<bool> ConfirmExpiredGenerationAsync(List<Reservation> rows,
+            Stopwatch overall,TimeSpan outerDeadline,CancellationToken cancellation)
+        {
+            if(rows==null || rows.Count!=4 || overall==null ||
+                rows[0].AdmittedAtUtc==default(DateTime) ||
+                rows.Any(r=>r.AdmittedAtUtc!=rows[0].AdmittedAtUtc || r.ExpiresAtUtc<=r.AdmittedAtUtc))
+                return false;
+            DateTime expiry=rows.Min(r=>r.ExpiresAtUtc);
+            for(int read=0;read<2;read++)
+            {
+                if(cancellation.IsCancellationRequested || overall.Elapsed>=outerDeadline) return false;
+                int remaining;
+                bool owns=false,completed=false;
+                int? priorTimeout=_db.Database.CommandTimeout;
+                try
+                {
+                    EnsureOwnConnection();
+                    owns=true;
+                    _db.Database.CommandTimeout=2;
+                    remaining=await _db.Database.SqlQuery<int>(GenerationRemainingSql,ExpiryParameter("@expiry",expiry)).SingleAsync();
+                    completed=true;
+                }
+                catch(Exception ex)
+                {
+                    SafeErrors.Report(ex,"LocalLoginThrottle.ConfirmExpired");
+                    return false;
+                }
+                finally
+                {
+                    _db.Database.CommandTimeout=priorTimeout;
+                    if(owns)
+                    {
+                        try { EndOwnedConnection(); }
+                        catch(Exception ex) { completed=false;SafeErrors.Report(ex,"LocalLoginThrottle.ConfirmExpiredConnection"); }
+                    }
+                }
+                if(!completed || cancellation.IsCancellationRequested || overall.Elapsed>=outerDeadline) return false;
+                if(remaining==0) return true;
+                if(read!=0 || remaining<0 || TimeSpan.FromMilliseconds(remaining)>=outerDeadline-overall.Elapsed) return false;
+                try { await Task.Delay(remaining,cancellation); }
+                catch(OperationCanceledException) { return false; }
+            }
+            return false;
         }
     }
 }

@@ -32,6 +32,7 @@ namespace itexam_v2.Services.Auth
         internal double PasswordWorkQueueMilliseconds { get; set; }
         internal double PasswordWorkDerivationMilliseconds { get; set; }
         internal bool PasswordProofStarted { get; set; }
+        internal int FreshReservationRetryCount { get; set; }
     }
 
     public class LoginTransferNotice

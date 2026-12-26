@@ -24,6 +24,7 @@ namespace itexam_v2.Services.Auth
         private readonly TimeSpan _maximumWait;
         private int _outstanding;
         internal int ActiveLimit { get; }
+        internal TimeSpan WaitLimit => _maximumWait;
         internal int Outstanding => Volatile.Read(ref _outstanding);
 
         internal LocalLoginAdmissionGate(int active,int maximumOutstanding,TimeSpan maximumWait)

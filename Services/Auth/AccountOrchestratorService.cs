@@ -82,6 +82,7 @@ namespace itexam_v2.Services.Auth
             // No database operation or proof occurs until bounded ingress. An
             // unused outer queue denial has not reserved any SQL quota.
             var cancellation=attempt?.PasswordWorkCancellation ?? CancellationToken.None;
+            var overall=Stopwatch.StartNew();
             var queued=Stopwatch.StartNew();
             using (var ingress=await _loginAdmissionGate.TryEnterAsync(cancellation))
             {
@@ -97,11 +98,11 @@ namespace itexam_v2.Services.Auth
                         attempt.LoginAdmissionOutcome=LoginAdmissionOutcome.Cancelled;
                     return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.RejectedMessage);
                 }
-                return await SignInAdmittedLocalAsync(model,attempt);
+                return await SignInAdmittedLocalAsync(model,attempt,overall);
             }
         }
 
-        private async Task<model_Result<UserSessionModel>> SignInAdmittedLocalAsync(LoginViewModel model,LoginDeviceAttempt attempt)
+        private async Task<model_Result<UserSessionModel>> SignInAdmittedLocalAsync(LoginViewModel model,LoginDeviceAttempt attempt,Stopwatch overall)
         {
             var provider = _authProviderFactory.GetProvider(AuthProviderType.Local);
             var verifyInput = await provider.VerifyTokenOrInputAsync(new AuthCredentialRequest
@@ -116,132 +117,185 @@ namespace itexam_v2.Services.Auth
             }
 
             string identifier = verifyInput.Data.ProviderKey.ToLowerInvariant();
-            // Read proof material before admission, but do not perform any KDF
-            // work until the distributed throttle has reserved all four buckets.
-            var credential = await _db.Users.AsNoTracking()
-                .Where(u => u.Username.ToLower() == identifier || u.Email.ToLower() == identifier)
-                .Select(u => new { u.Id, u.PasswordHash, u.Username, u.Email }).FirstOrDefaultAsync();
-            int userId = credential?.Id ?? 0;
-
-            var throttle = new LocalLoginThrottle(_db);
-            var reservationElapsed = Stopwatch.StartNew();
-            System.Collections.Generic.List<LocalLoginThrottle.Reservation> reservation;
-            try
+            var cancellation=attempt?.PasswordWorkCancellation ?? CancellationToken.None;
+            var credentialQuery=_db.Users.AsNoTracking()
+                .Where(u=>u.Username.ToLower()==identifier || u.Email.ToLower()==identifier)
+                .Select(u=>new{u.Id,u.PasswordHash,u.Username,u.Email,u.SecurityStamp});
+            var credential=await credentialQuery.FirstOrDefaultAsync();
+            int userId=credential?.Id ?? 0;
+            // The only retry is a fresh NORMAL distributed reservation after
+            // an expired, provably unused first lease. Never repeat any proof.
+            for(int cycle=0;cycle<2;cycle++)
             {
-                reservation = await throttle.TryReserveAsync(userId, identifier, attempt?.IpAddress);
-            }
-            catch (Exception ex)
-            {
-                // A missing migration, unavailable DB or timeout is not an authorization bypass.
-                return model_Result<UserSessionModel>.Fail(SafeErrors.PublicMessage(ex, "LocalLoginThrottle.Reserve", LocalLoginThrottle.RejectedMessage));
-            }
-            if (reservation == null)
-                return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.RejectedMessage);
-
-            bool passwordVerified = false;
-            bool proofStarted = false;
-            try
-            {
-                // Reserve is already committed and its owned connection closed.
-                // Bound CPU-only work asynchronously; no SQL or account lock
-                // may execute while the permit is held.
-                var cancellation = attempt?.PasswordWorkCancellation ?? CancellationToken.None;
-                // SQL returns admission and expiry in the same clock domain. Subtract
-                // full elapsed time, including reserve/cleanup/continuations and wait,
-                // using monotonic Stopwatch (not a cross-host wall clock comparison).
-                var queued = Stopwatch.StartNew();
-                bool validProof;
-                string upgradedHash;
-                using (var permit = await _passwordWorkGate.TryEnterAsync(cancellation, LocalLoginThrottle.RemainingProofBudget(reservation, reservationElapsed.Elapsed)))
+                if(cancellation.IsCancellationRequested ||
+                    (cycle==1 && overall.Elapsed>=_loginAdmissionGate.WaitLimit))
+                    return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.RejectedMessage);
+                if(cycle==1)
                 {
-                    queued.Stop();
-                    if (attempt != null)
-                    {
-                        attempt.PasswordWorkQueueMilliseconds = queued.Elapsed.TotalMilliseconds;
-                        attempt.PasswordWorkOutcome = permit.Outcome;
-                    }
-                    bool expired = LocalLoginThrottle.RemainingProofBudget(reservation, reservationElapsed.Elapsed) <= TimeSpan.Zero;
-                    if (!permit.Acquired || cancellation.IsCancellationRequested || expired)
-                    {
-                        if (attempt != null)
-                        {
-                            if (cancellation.IsCancellationRequested) attempt.PasswordWorkOutcome = PasswordWorkAdmission.Cancelled;
-                            else if (expired) attempt.PasswordWorkOutcome = PasswordWorkAdmission.ReservationExpired;
-                        }
+                    // Re-resolve the same requested alias under the normal SQL
+                    // collation, without switching identities or stale proof
+                    // material. Known/unknown follow the same pre-proof path.
+                    var refreshed=credential;
+                    try { refreshed=await credentialQuery.FirstOrDefaultAsync(); }
+                    catch(Exception ex)
+                    { return model_Result<UserSessionModel>.Fail(SafeErrors.PublicMessage(ex,"LocalLoginThrottle.RefreshIdentity",LocalLoginThrottle.RejectedMessage)); }
+                    if((credential==null)!=(refreshed==null) ||
+                        (credential!=null && (refreshed.Id!=credential.Id ||
+                            !string.Equals(refreshed.PasswordHash,credential.PasswordHash,StringComparison.Ordinal) ||
+                            !string.Equals(refreshed.Username,credential.Username,StringComparison.Ordinal) ||
+                            !string.Equals(refreshed.Email,credential.Email,StringComparison.Ordinal) ||
+                            !string.Equals(refreshed.SecurityStamp,credential.SecurityStamp,StringComparison.Ordinal))))
                         return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.RejectedMessage);
-                    }
-
-                    proofStarted = true;
-                    if (attempt != null) attempt.PasswordProofStarted = true;
-                    var derivation = Stopwatch.StartNew();
-                    try
-                    {
-                        validProof = PasswordHasherHelper.VerifyForSignIn(verifyInput.Data.RawPassword,
-                            credential?.PasswordHash, out upgradedHash);
-                    }
-                    finally
-                    {
-                        derivation.Stop();
-                        if (attempt != null) attempt.PasswordWorkDerivationMilliseconds = derivation.Elapsed.TotalMilliseconds;
-                    }
+                    credential=refreshed;
+                    if(cancellation.IsCancellationRequested || overall.Elapsed>=_loginAdmissionGate.WaitLimit)
+                        return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.RejectedMessage);
+                    if(attempt!=null) attempt.FreshReservationRetryCount++;
                 }
-                // Native/managed KDF is synchronous; cancellation after work
-                // starts is not an unused reservation and cannot refund it.
-                if (!validProof || cancellation.IsCancellationRequested)
-                    return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.InvalidCredentials);
 
-                using (var transaction = _db.Database.BeginTransaction())
+                var throttle=new LocalLoginThrottle(_db);
+                var reservationElapsed=Stopwatch.StartNew();
+                System.Collections.Generic.List<LocalLoginThrottle.Reservation> reservation;
+                try
                 {
-                    var user = await _deviceGuard.LockUserAsync(userId);
-                    // Password reset, concurrent upgrade, or alias reassignment
-                    // invalidates the projected proof. Only the exact locked
-                    // credential and aliases can release this reservation.
-                    if (cancellation.IsCancellationRequested || user == null ||
-                        !string.Equals(user.PasswordHash, credential.PasswordHash, StringComparison.Ordinal) ||
-                        !string.Equals(user.Username, credential.Username, StringComparison.Ordinal) ||
-                        !string.Equals(user.Email, credential.Email, StringComparison.Ordinal))
+                    reservation=await throttle.TryReserveAsync(userId,identifier,attempt?.IpAddress);
+                }
+                catch(Exception ex)
+                {
+                    return model_Result<UserSessionModel>.Fail(SafeErrors.PublicMessage(ex,"LocalLoginThrottle.Reserve",LocalLoginThrottle.RejectedMessage));
+                }
+                if(reservation==null) return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.RejectedMessage);
+
+                bool passwordVerified=false,proofStarted=false,refundAttempted=false;
+                try
+                {
+                    bool freshRetry=false,validProof=false;
+                    string upgradedHash=null;
+                    var queued=Stopwatch.StartNew();
+                    var budget=LocalLoginThrottle.RemainingProofBudget(reservation,reservationElapsed.Elapsed);
+                    if(cycle==1)
+                    {
+                        var outerRemaining=_loginAdmissionGate.WaitLimit-overall.Elapsed;
+                        if(outerRemaining<=TimeSpan.Zero)
+                            return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.RejectedMessage);
+                        if(outerRemaining<budget) budget=outerRemaining;
+                    }
+                    using(var permit=await _passwordWorkGate.TryEnterAsync(cancellation,budget))
+                    {
+                        queued.Stop();
+                        if(attempt!=null)
+                        {
+                            attempt.PasswordWorkQueueMilliseconds+=queued.Elapsed.TotalMilliseconds;
+                            attempt.PasswordWorkOutcome=permit.Outcome;
+                        }
+                        bool expired=LocalLoginThrottle.RemainingProofBudget(reservation,reservationElapsed.Elapsed)<=TimeSpan.Zero;
+                        bool deadline=cycle==1 && overall.Elapsed>=_loginAdmissionGate.WaitLimit;
+                        if(!permit.Acquired || cancellation.IsCancellationRequested || expired || deadline)
+                        {
+                            if(attempt!=null)
+                            {
+                                if(cancellation.IsCancellationRequested) attempt.PasswordWorkOutcome=PasswordWorkAdmission.Cancelled;
+                                else if(expired) attempt.PasswordWorkOutcome=PasswordWorkAdmission.ReservationExpired;
+                                else if(deadline || (cycle==1 && permit.Outcome==PasswordWorkAdmission.ReservationExpired))
+                                    attempt.PasswordWorkOutcome=PasswordWorkAdmission.TimedOut;
+                            }
+                            // Only genuine expiry of unused first reservation, not
+                            // overload, timeout, cancellation or SQL uncertainty.
+                            freshRetry=cycle==0 && !cancellation.IsCancellationRequested &&
+                                (permit.Outcome==PasswordWorkAdmission.ReservationExpired ||
+                                 (permit.Acquired && expired)) &&
+                                throttle.LastReservationCleanupSucceeded &&
+                                overall.Elapsed<_loginAdmissionGate.WaitLimit;
+                            if(!freshRetry)
+                                return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.RejectedMessage);
+                        }
+                        else
+                        {
+                            proofStarted=true;
+                            if(attempt!=null) attempt.PasswordProofStarted=true;
+                            var derivation=Stopwatch.StartNew();
+                            try
+                            {
+                                validProof=PasswordHasherHelper.VerifyForSignIn(verifyInput.Data.RawPassword,
+                                    credential?.PasswordHash,out upgradedHash);
+                            }
+                            finally
+                            {
+                                derivation.Stop();
+                                if(attempt!=null) attempt.PasswordWorkDerivationMilliseconds=derivation.Elapsed.TotalMilliseconds;
+                            }
+                        }
+                    }
+                    if(freshRetry)
+                    {
+                        // CPU permit disposed, no account transaction started.
+                        // Mark attempt before awaiting: neither failure, uncertainty
+                        // nor any later return may repeat the original decrement.
+                        refundAttempted=true;
+                        if(!await throttle.ConfirmUnusedRefundForRolloverAsync(reservation))
+                            return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.RejectedMessage);
+                        if(!await throttle.ConfirmExpiredGenerationAsync(reservation,overall,_loginAdmissionGate.WaitLimit,cancellation))
+                            return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.RejectedMessage);
+                        if(cancellation.IsCancellationRequested || overall.Elapsed>=_loginAdmissionGate.WaitLimit)
+                            return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.RejectedMessage);
+                        continue;
+                    }
+                    // Native/managed KDF is synchronous; cancellation after work
+                    // starts is not an unused reservation and cannot refund it.
+                    if (!validProof || cancellation.IsCancellationRequested ||
+                        (cycle==1 && overall.Elapsed>=_loginAdmissionGate.WaitLimit))
                         return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.InvalidCredentials);
-                    passwordVerified = true;
 
-                    if (!user.IsActive)
-                        return model_Result<UserSessionModel>.Fail("Tài khoản của bạn đã bị khóa. Vui lòng liên hệ Giáo viên hoặc Quản trị viên.");
-
-                    if (AccountActivation.RequiresActivation(user))
-                        return model_Result<UserSessionModel>.Fail(AccountActivation.NotActivatedMessage);
-
-                    bool isTeacherWithoutPriorLogin = ShouldPromptTeacherGoogleLinkOnFirstLogin(user, hasGoogleLink: false);
-                    bool promptTeacherGoogleLink = isTeacherWithoutPriorLogin &&
-                        !await GoogleLinksForUser(_db.UserLogins.AsNoTracking(), user.Id).AnyAsync();
-
-                    var allowed = await _deviceGuard.GuardAsync(user, attempt, AuthProviderType.Local);
-                    if (allowed && upgradedHash != null) user.PasswordHash = upgradedHash;
-                    await _db.SaveChangesAsync();
-                    transaction.Commit();
-
-                    if (!allowed)
+                    using (var transaction = _db.Database.BeginTransaction())
                     {
-                        return model_Result<UserSessionModel>.Fail(LoginDeviceGuardService.BlockedMessage);
-                    }
+                        var user = await _deviceGuard.LockUserAsync(userId);
+                        // Password reset, concurrent upgrade, or alias reassignment
+                        // invalidates the projected proof. Only the exact locked
+                        // credential and aliases can release this reservation.
+                        if (cancellation.IsCancellationRequested || user == null ||
+                            !string.Equals(user.PasswordHash, credential.PasswordHash, StringComparison.Ordinal) ||
+                            !string.Equals(user.Username, credential.Username, StringComparison.Ordinal) ||
+                            !string.Equals(user.Email, credential.Email, StringComparison.Ordinal) ||
+                            (cycle==1 && !string.Equals(user.SecurityStamp,credential.SecurityStamp,StringComparison.Ordinal)))
+                            return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.InvalidCredentials);
+                        passwordVerified = true;
 
-                    var session = BuildAndStoreSession(user, AuthProviderType.Local);
-                    if (promptTeacherGoogleLink)
-                    {
-                        session.ShouldPromptTeacherGoogleLink = true;
-                        _sessionHelper.SetSession(session);
-                    }
+                        if (!user.IsActive)
+                            return model_Result<UserSessionModel>.Fail("Tài khoản của bạn đã bị khóa. Vui lòng liên hệ Giáo viên hoặc Quản trị viên.");
 
-                    return model_Result<UserSessionModel>.Success(session, "Đăng nhập thành công.");
+                        if (AccountActivation.RequiresActivation(user))
+                            return model_Result<UserSessionModel>.Fail(AccountActivation.NotActivatedMessage);
+
+                        bool isTeacherWithoutPriorLogin = ShouldPromptTeacherGoogleLinkOnFirstLogin(user, hasGoogleLink: false);
+                        bool promptTeacherGoogleLink = isTeacherWithoutPriorLogin &&
+                            !await GoogleLinksForUser(_db.UserLogins.AsNoTracking(), user.Id).AnyAsync();
+
+                        var allowed = await _deviceGuard.GuardAsync(user, attempt, AuthProviderType.Local);
+                        if (allowed && upgradedHash != null) user.PasswordHash = upgradedHash;
+                        await _db.SaveChangesAsync();
+                        transaction.Commit();
+
+                        if (!allowed)
+                        {
+                            return model_Result<UserSessionModel>.Fail(LoginDeviceGuardService.BlockedMessage);
+                        }
+
+                        var session = BuildAndStoreSession(user, AuthProviderType.Local);
+                        if (promptTeacherGoogleLink)
+                        {
+                            session.ShouldPromptTeacherGoogleLink = true;
+                            _sessionHelper.SetSession(session);
+                        }
+
+                        return model_Result<UserSessionModel>.Success(session, "Đăng nhập thành công.");
+                    }
+                }
+                finally
+                {
+                    if(passwordVerified) await throttle.ReleaseVerifiedAsync(reservation);
+                    else if(!proofStarted && !refundAttempted) await throttle.ReleaseUnusedReservationAsync(reservation);
                 }
             }
-            finally
-            {
-                // Mutually exclusive release paths. Resource overload/cancel
-                // BEFORE proof only refunds that unused generation; actual
-                // wrong/stale/cancelled proofs stay charged. Never retry an
-                // uncertain release or erase another request's failure.
-                if (passwordVerified) await throttle.ReleaseVerifiedAsync(reservation);
-                else if (!proofStarted) await throttle.ReleaseUnusedReservationAsync(reservation);
-            }
+            return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.RejectedMessage);
         }
 
         // =====================================================================
