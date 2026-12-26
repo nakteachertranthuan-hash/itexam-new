@@ -795,12 +795,7 @@ SET @inserted += @@ROWCOUNT;
 
         internal static ExamSubmissionReceipt BuildSubmissionReceipt(ExamAttempt attempt, IReadOnlyCollection<decimal?> maxScores,
             bool allowStudentViewResult) =>
-            new ExamSubmissionReceipt
-            {
-                AttemptId = attempt.Id,
-                TotalScore = allowStudentViewResult ? (decimal?)attempt.TotalScore : null,
-                MaxPossibleScore = allowStudentViewResult ? SumMaxScores(maxScores) : null
-            };
+            ExamReceiptPolicy.BuildSubmissionReceipt(attempt, maxScores, allowStudentViewResult);
 
         public async Task<model_Result<ExamAttemptResultViewModel>> GetAttemptResultAsync(int attemptId, UserSessionModel currentUser,
             bool includeFocusEvents = true)
@@ -1534,17 +1529,7 @@ SET @inserted += @@ROWCOUNT;
             return SumMaxScores(attempt.Answers.Select(a => a.MaxScoreAtStart));
         }
 
-        private static decimal? SumMaxScores(IEnumerable<decimal?> scores)
-        {
-            decimal? total = null;
-            foreach (decimal? score in scores)
-            {
-                if (!score.HasValue)
-                    return null;
-                total = total.GetValueOrDefault() + score.Value;
-            }
-            return total;
-        }
+        private static decimal? SumMaxScores(IEnumerable<decimal?> scores) => ExamReceiptPolicy.SumKnownMaximum(scores);
 
         internal static string AttemptGradeBlockReason(bool hasPendingGrade, decimal? maxScore)
         {
@@ -1633,19 +1618,8 @@ SET @inserted += @@ROWCOUNT;
                 attemptId, studentId).SingleOrDefaultAsync();
         }
 
-        internal static ExamAttemptResultViewModel BuildReceiptOnly(ExamAttempt attempt, bool allowStudentViewResult)
-        {
-            return new ExamAttemptResultViewModel
-            {
-                AttemptId = attempt.Id,
-                ExamTitle = "Biên nhận nộp bài",
-                ReceiptOnly = true,
-                ResultWithheld = !allowStudentViewResult,
-                TotalScore = allowStudentViewResult ? attempt.TotalScore : 0m,
-                SubmittedAt = attempt.SubmitTime,
-                Status = attempt.Status
-            };
-        }
+        internal static ExamAttemptResultViewModel BuildReceiptOnly(ExamAttempt attempt, bool allowStudentViewResult) =>
+            ExamReceiptPolicy.BuildReceiptOnly(attempt, allowStudentViewResult);
 
         internal static IQueryable<ExamAttempt> StudentFinalizedAttempts(IQueryable<ExamAttempt> attempts, UserSessionModel student)
         {

@@ -234,6 +234,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="App_Start\BundleConfig.cs" />
+    <Compile Include="App_Start\ExamRequestServices.cs" />
     <Compile Include="App_Start\FilterConfig.cs" />
     <Compile Include="App_Start\RouteConfig.cs" />
     <Compile Include="App_Start\WebApiConfig.cs" />
@@ -498,6 +499,7 @@
     <Compile Include="Services\Exams\ExamWorkflowService.cs" />
     <Compile Include="Services\Exams\ExamAnswerService.cs" />
     <Compile Include="Services\Exams\ExamExpiryPolicy.cs" />
+    <Compile Include="Services\Exams\ExamReceiptPolicy.cs" />
     <Compile Include="Services\Exams\TeacherDashboardExpirySweep.cs" />
     <Compile Include="Services\Exams\QuestionIssueReportService.cs" />
     <Compile Include="Services\Exams\ExamDrawingZipService.cs" />

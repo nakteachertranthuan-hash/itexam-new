@@ -34,5 +34,74 @@ namespace ItExam.Tests
             Assert.That(ExamExpiryPolicy.CanSweepExpired(attempt, expires.AddSeconds(31)), Is.True);
             Assert.That(ExamExpiryPolicy.RemainingSeconds(expires, expires.AddSeconds(1)), Is.Zero);
         }
+
+        [TestCase(-1001, false, true, false, 2)]
+        [TestCase(-1, false, true, false, 1)]
+        [TestCase(0, true, true, false, 0)]
+        [TestCase(1, true, true, false, 0)]
+        [TestCase(29999, true, true, false, 0)]
+        [TestCase(30000, true, true, false, 0)]
+        [TestCase(30001, true, false, true, 0)]
+        public void LegacyGraceDisplayAndSweepShareInclusiveBoundary(int offsetMilliseconds,
+            bool expired, bool accepts, bool sweep, int remaining)
+        {
+            // The legacy timestamps deliberately remain in their existing local/unspecified basis.
+            var expires = new DateTime(2026, 12, 25, 9, 0, 0, DateTimeKind.Unspecified);
+            var now = expires.AddMilliseconds(offsetMilliseconds);
+            var attempt = new ExamAttempt { Status = ExamAttemptStatus.Doing, ExpiresAt = expires };
+            Assert.That(ExamExpiryPolicy.NetworkGracePeriodSeconds, Is.EqualTo(30));
+            Assert.That(ExamExpiryPolicy.HasExpired(attempt, now), Is.EqualTo(expired));
+            Assert.That(ExamExpiryPolicy.AcceptsAnswers(attempt, now), Is.EqualTo(accepts));
+            Assert.That(ExamExpiryPolicy.CanSweepExpired(attempt, now), Is.EqualTo(sweep));
+            Assert.That(ExamExpiryPolicy.RemainingSeconds(expires, now), Is.EqualTo(remaining));
+            Assert.That(expires >= ExamExpiryPolicy.ExpirySweepCutoff(now), Is.EqualTo(accepts),
+                "Shared comparison at the in-memory boundary; SQL column/parameter precision is a separate integration contract.");
+        }
+
+        [TestCase(ExamAttemptStatus.Submitted)]
+        [TestCase(ExamAttemptStatus.TimeoutSubmitted)]
+        public void FinalizedAttemptsCannotAcceptOrBeSweptEvenWithinGrace(ExamAttemptStatus status)
+        {
+            var expires = new DateTime(2026, 12, 25, 9, 0, 0);
+            var attempt = new ExamAttempt { Status = status, ExpiresAt = expires };
+            foreach (var now in new[] { expires.AddSeconds(-1), expires, expires.AddSeconds(30), expires.AddSeconds(31) })
+            {
+                Assert.That(ExamExpiryPolicy.AcceptsAnswers(attempt, now), Is.False);
+                Assert.That(ExamExpiryPolicy.CanSweepExpired(attempt, now), Is.False);
+            }
+        }
+
+        [Test]
+        public void LegacyGraceStopsAtFirstTickAfterInclusiveBoundary()
+        {
+            var expires = new DateTime(2026, 12, 25, 9, 0, 0);
+            var attempt = new ExamAttempt { Status = ExamAttemptStatus.Doing, ExpiresAt = expires };
+            Assert.That(ExamExpiryPolicy.AcceptsAnswers(attempt, expires.AddSeconds(30)), Is.True);
+            Assert.That(ExamExpiryPolicy.AcceptsAnswers(attempt, expires.AddSeconds(30).AddTicks(1)), Is.False);
+            Assert.That(ExamExpiryPolicy.CanSweepExpired(attempt, expires.AddSeconds(30).AddTicks(1)), Is.True);
+        }
+
+        [Test]
+        public void VerifiedUtcInstantKeepsUtcAndDisplaysVietnamWithoutUsingHostLocalZone()
+        {
+            var utc = new DateTime(2026, 12, 25, 20, 15, 0, DateTimeKind.Utc);
+            var clock = new FixedClock { UtcNow = utc };
+            Assert.That(SystemClock.Instance.UtcNow.Kind, Is.EqualTo(DateTimeKind.Utc));
+            Assert.That(VerifiedUtcInstant.FromClock(clock), Is.EqualTo(utc));
+            var local = VerifiedUtcInstant.ToVietnamDisplay(utc);
+            Assert.That(local.Offset, Is.EqualTo(TimeSpan.FromHours(7)));
+            Assert.That(local.DateTime, Is.EqualTo(new DateTime(2026, 12, 26, 3, 15, 0)));
+            Assert.That(local.UtcDateTime, Is.EqualTo(utc));
+            Assert.That(utc.Kind, Is.EqualTo(DateTimeKind.Utc));
+        }
+
+        [TestCase(DateTimeKind.Unspecified)]
+        [TestCase(DateTimeKind.Local)]
+        public void VerifiedUtcInstantRejectsHistoricalOrLocalValues(DateTimeKind kind)
+        {
+            var unknown = new DateTime(2026, 12, 25, 9, 0, 0, kind);
+            Assert.Throws<ArgumentException>(() => VerifiedUtcInstant.FromClock(new FixedClock { UtcNow = unknown }));
+            Assert.Throws<ArgumentException>(() => VerifiedUtcInstant.ToVietnamDisplay(unknown));
+        }
     }
 }

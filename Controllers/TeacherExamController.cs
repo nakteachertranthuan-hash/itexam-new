@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Web;
 using System.Web.Mvc;
+using itexam_v2.App_Start;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
@@ -34,15 +35,11 @@ namespace itexam_v2.Controllers
         {
             _db = new ItExamDbContext();
             _sessionHelper = new SessionHelper();
-            var authVerifyService = new AuthVerificationService(_db, _sessionHelper);
-            var strategyFactory = new QuestionStrategyFactory();
-            var drive = new GoogleDriveStorageProvider();
-            var practiceService = new ExamPracticeService(_db, authVerifyService, drive);
-            _teacherExamService = new TeacherExamManageService(_db, authVerifyService, strategyFactory,
-                practiceService: practiceService, practiceStorage: drive);
-            _examWorkflowService = new ExamWorkflowService(_db, authVerifyService, strategyFactory,
-                practiceService: practiceService);
-            _wordImportService = new QuestionWordImportService(_db, authVerifyService, strategyFactory);
+            var services = new ExamRequestServices(_db, _sessionHelper);
+            _teacherExamService = new TeacherExamManageService(_db, services.Auth, services.Questions,
+                practiceService: services.Practice, practiceStorage: services.Storage);
+            _examWorkflowService = services.Workflow;
+            _wordImportService = new QuestionWordImportService(_db, services.Auth, services.Questions);
             _issueReportService = new QuestionIssueReportService(_db);
         }
 
