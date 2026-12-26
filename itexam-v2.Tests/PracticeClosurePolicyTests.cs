@@ -98,6 +98,37 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void ReplayRequiresImmutableSubjectAppAndStorageButOldExactReceiptIsIdempotent()
+        {
+            var item=Ready();
+            var generation=item.WorkspaceOpenId;
+            var actor=Student;
+            var receipt=new PracticeClosureIntent.Intent
+            {
+                RequestId=Guid.NewGuid(), PracticeId=item.Id, StudentId=item.StudentId,
+                SchoolId=item.Topic.SchoolId.Value, TopicId=item.TopicId.Value, SubjectId=item.Topic.SubjectId,
+                ClassId=item.ClassId, AppType=(int)item.AppType, StorageVersion=item.StorageVersion,
+                OpenGeneration=generation, CloudFileId=item.CloudFileId, DrawingFileId=item.DrawingFileId,
+                PermissionId=item.PermissionId, ActorId=actor.UserId, ActorRole=(int)actor.Role, ActorSchoolId=actor.SchoolId,
+                ActorClassId=actor.ClassId, RequestedSubmit=true, State=(byte)PracticeClosureState.Applied, CompletedAtUtc=DateTime.UtcNow
+            };
+            bool Same(Guid? token)=>PracticeClosureIntent.SameRequest(receipt,item,actor,true,token);
+            Assert.That(Same(generation),Is.True);
+            item.Topic.SubjectId++;
+            Assert.That(Same(generation),Is.False);
+            item.Topic.SubjectId=receipt.SubjectId;
+            item.AppType=WorkspaceAppType.GoogleSheets;
+            Assert.That(Same(generation),Is.False);
+            item.AppType=(WorkspaceAppType)receipt.AppType;
+            item.StorageVersion=PracticeStorageVersions.V1;
+            Assert.That(Same(generation),Is.False);
+            item.StorageVersion=receipt.StorageVersion;
+            item.WorkspaceOpenId=Guid.NewGuid();
+            Assert.That(Same(generation),Is.True,"Historical exact receipt can be returned, not applied to the new open.");
+            Assert.That(Same(item.WorkspaceOpenId),Is.False);
+        }
+
+        [Test]
         public void ExactSnapshotRejectsScopeGenerationDeadlineAndFileChanges()
         {
             var p = Ready();

@@ -1073,6 +1073,10 @@ WHERE GenerationId=@p0 AND ObservedAtUtc IS NULL AND VerifiedAtUtc IS NOT NULL A
                     db.Database.CommandTimeout=3;
                     Assert.That(await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.StudentPractices SET PracticeTitle=PracticeTitle WHERE Id=@p0", id), Is.EqualTo(1));
                     Assert.That(await PracticeClosureIntent.HasActiveAsync(db,id), Is.True);
+                    var pending=(await PracticeClosureIntent.PendingForStudentAsync(db,student)).Single(x=>x.PracticeId==id);
+                    Assert.That(pending.RequestId,Is.EqualTo(request));
+                    var staleScope=new UserSessionModel { UserId=student.UserId,Role=UserRole.Student,SchoolId=student.SchoolId,ClassId=student.ClassId+10000,Grade=student.Grade };
+                    Assert.That((await PracticeClosureIntent.PendingForStudentAsync(db,staleScope)).Single(x=>x.PracticeId==id).RequestId,Is.Null);
                     Assert.That((await new PracticeWorkspaceService(db,drive).GetOpenedWorkspaceAsync(topicId,student)).IsSuccess, Is.False);
                     var current=await db.StudentPractices.AsNoTracking().SingleAsync(p=>p.Id==id);
                     Assert.That(current.Status, Is.EqualTo(PracticeStatus.InProgress));
@@ -1108,13 +1112,50 @@ WHERE GenerationId=@p0 AND ObservedAtUtc IS NULL AND VerifiedAtUtc IS NOT NULL A
                 Assert.That(row.TeacherFeedback, Is.EqualTo("prior synthetic feedback"));
                 Assert.That((await service.CloseAndDowngradePracticeAsync(id,student,true,generation,request)).IsSuccess, Is.True);
                 Assert.That(drive.Published.Count, Is.EqualTo(2), "Exact replay does not call Drive again.");
-                // Deliberate test-only disposal of the exact synthetic intent/target.
+            }
+            // Fresh context per replay: never mistake an earlier tracked snapshot for the current scope.
+            async Task<bool> Replay()
+            {
+                using(var db=OpenContext(cs))
+                    return (await new PracticeWorkspaceService(db,drive).CloseAndDowngradePracticeAsync(id,student,true,generation,request)).IsSuccess;
+            }
+            int oldSubject, otherSubject;
+            using(var db=OpenContext(cs))
+            {
+                oldSubject=(await db.PracticeTopics.FindAsync(topicId)).SubjectId;
+                var subject=new Subject { SubjectCode="qa-"+Guid.NewGuid().ToString("N").Substring(0,10), SubjectName="QA replay scope", IsActive=true };
+                db.Subjects.Add(subject); await db.SaveChangesAsync(); otherSubject=subject.Id;
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeTopics SET SubjectId=@p1 WHERE Id=@p0",topicId,otherSubject);
+            }
+            Assert.That(await Replay(),Is.False,"Same nonce must not ACK changed subject scope.");
+            using(var db=OpenContext(cs))
+            {
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeTopics SET SubjectId=@p1 WHERE Id=@p0",topicId,oldSubject);
+                db.Subjects.Remove(await db.Subjects.FindAsync(otherSubject)); await db.SaveChangesAsync();
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.StudentPractices SET AppType=@p1 WHERE Id=@p0",id,(int)WorkspaceAppType.GoogleSheets);
+            }
+            Assert.That(await Replay(),Is.False,"Same nonce must not ACK changed application.");
+            using(var db=OpenContext(cs))
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.StudentPractices SET AppType=@p1,StorageVersion=@p2 WHERE Id=@p0",id,(int)WorkspaceAppType.GoogleDocs,PracticeStorageVersions.V1);
+            Assert.That(await Replay(),Is.False,"Same nonce must not ACK changed storage version.");
+            var laterGeneration=Guid.NewGuid();
+            using(var db=OpenContext(cs))
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.StudentPractices SET StorageVersion=@p1,WorkspaceOpenId=@p2 WHERE Id=@p0",id,PracticeStorageVersions.V2,laterGeneration);
+            Assert.That(await Replay(),Is.True,"Exact historical same-scope receipt remains idempotent.");
+            Assert.That(drive.Published.Count,Is.EqualTo(2),"None of the replay probes invoke Drive.");
+            using(var db=OpenContext(cs))
+            {
+                var row=await db.StudentPractices.AsNoTracking().SingleAsync(p=>p.Id==id);
+                Assert.That(row.WorkspaceOpenId,Is.EqualTo(laterGeneration));
+                Assert.That(row.Status,Is.EqualTo(PracticeStatus.Submitted)); Assert.That(row.Score,Is.EqualTo(3m));
+                Assert.That(row.TeacherFeedback,Is.EqualTo("prior synthetic feedback"));
+                // Deliberate test-only disposal of exact synthetic intent/target.
                 await db.Database.ExecuteSqlCommandAsync("DELETE dbo.PracticeClosureIntents WHERE RequestId=@p0 AND PracticeId=@p1",request,id);
                 db.StudentPractices.Remove(await db.StudentPractices.FindAsync(id));
                 db.PracticeTopics.Remove(await db.PracticeTopics.FindAsync(topicId));
                 await db.SaveChangesAsync();
             }
-            TestContext.WriteLine("Private SQL closure: slow fake Drive permits independent write, pending exact nonce, sticky lost reply, verified monotonic ACK, previous grade preserved.");
+            TestContext.WriteLine("Private SQL closure: slow fake Drive permits independent write, exact owner pending nonce, sticky lost reply, verified monotonic ACK, previous grade preserved, stale scope replay denied.");
         }
 
         private static async Task AssertPracticeClosureFaultsAsync(string cs)

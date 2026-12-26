@@ -175,7 +175,9 @@ WHERE TargetKind=1 AND TargetId=@p0 AND TerminalState=0;", practiceId).SingleAsy
 
         internal static bool SameRequest(Intent row, StudentPractice item, UserSessionModel actor, bool requestedSubmit, Guid? openGeneration) =>
             row != null && item != null && actor != null && row.PracticeId == item.Id && row.StudentId == item.StudentId &&
-            item.TopicId == row.TopicId && item.Topic?.SchoolId == row.SchoolId && item.ClassId == row.ClassId &&
+            item.TopicId == row.TopicId && item.Topic?.SchoolId == row.SchoolId &&
+            item.Topic.SubjectId == row.SubjectId && (int)item.AppType == row.AppType &&
+            item.StorageVersion == row.StorageVersion && item.ClassId == row.ClassId &&
             row.ActorId == actor.UserId && row.ActorRole == (int)actor.Role && row.ActorSchoolId == actor.SchoolId &&
             row.ActorClassId == actor.ClassId && row.RequestedSubmit == requestedSubmit && row.OpenGeneration == openGeneration &&
             string.Equals(row.CloudFileId, item.CloudFileId, StringComparison.Ordinal) &&
