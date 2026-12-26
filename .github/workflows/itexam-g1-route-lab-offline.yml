@@ -1,23 +1,43 @@
-name: ITExam G1+ route lab offline guard verification
+name: ITExam exact isolated G1 route and CAS lab
 on:
   push:
     branches:
       - refactor/technical-audit-g1-route-lab
 permissions:
   contents: read
+  actions: read
+concurrency:
+  group: itexam-g1-isolated-route-lab
+  cancel-in-progress: false
 jobs:
-  offline:
+  isolated:
     if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/refactor/technical-audit-g1-route-lab'
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 50
+    env:
+      LAB_RUNNER_ENV: github-hosted
+      REVIEWED_G1_LOCK_SHA256: ea1d5b845e14c8298e136aaeb8e417731664d23e757db9c9a77c1082c0f61bb6
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Parse PowerShell and run only offline pure guards
+          fetch-depth: 2
+          ref: ${{ github.sha }}
+      - name: Verify exact reviewed lab commit and run offline guards
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/refactor/technical-audit-g1-route-lab') { throw 'One exact disposable hosted lab run only.' }
+          $head=(& git rev-parse HEAD).Trim();$parent=(& git rev-parse HEAD^).Trim()
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $parent -cne '1d1df5e134ae48a587e8329f54abd1ede388ef86') { throw 'Exact reviewed lab tooling parent mismatch.' }
+          $delta=@(& git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)
+          $expected=@('tools/g1-route-lab-candidate.lock.json','.github/workflows/itexam-g1-route-lab-offline.yml')
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count -or @($delta | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Expected exact two-path lock/workflow activation only.' }
+          & git diff --quiet HEAD --
+          if ($LASTEXITCODE -ne 0) { throw 'Tracked lab source modified.' }
+          . .\tools\G1RouteLabPins.ps1
+          $approved=Read-ITExamG1ApprovedLock $PWD.Path $env:REVIEWED_G1_LOCK_SHA256
+          if ($approved.candidate.source_commit -cne 'e1e0cc9d77e48dbcfc887e11e0e4a9494cafedaa' -or $approved.candidate.source_tree -cne '4e2b0f0439d69124a29923ad99090c218f3703f1' -or $approved.candidate.run_id -ne 51931268355 -or $approved.candidate.run_attempt -ne 1 -or @($approved.schema.migration_ids).Count -ne 44) { throw 'Wrong exact one-user lab candidate.' }
           foreach ($path in @('tools/G1RouteLabPins.ps1','tools/Get-G1RouteLabPinnedArtifacts.ps1',
               'tools/New-G1RouteRuntimeOverlay.ps1','tools/New-G1RouteStaticSchema.ps1','tools/Invoke-G1RouteLab.ps1',
               'tools/Invoke-CiRouteSecurityProbe.ps1','tools/Test-G1RouteLabPins.ps1')) {
@@ -28,7 +48,18 @@ jobs:
               throw "Parse refused: $path"
             }
           }
-          & .\tools\Test-G1RouteLabPins.ps1
+          # The original pure guard fixture intentionally rejects any actual lock.
+          # Copy only its four exact unchanged source/example files to a fresh temp
+          # fixture root; never move/hide the actual approved lock in this checkout.
+          $offline=Join-Path $env:RUNNER_TEMP 'itexam-reviewed-offline-pure-guards'
+          if(Test-Path -LiteralPath $offline){throw 'Offline guard fixture root must be fresh.'}
+          New-Item -ItemType Directory -Path $offline|Out-Null
+          try{
+            foreach($name in @('G1RouteLabPins.ps1','Test-G1RouteLabPins.ps1','Invoke-G1RouteLab.ps1','g1-route-lab-candidate.lock.example.json')){
+              Copy-Item -LiteralPath (Join-Path $PWD ('tools\'+$name)) -Destination (Join-Path $offline $name)
+            }
+            & (Join-Path $offline 'Test-G1RouteLabPins.ps1')
+          }finally{Remove-Item -LiteralPath $offline -Recurse -Force}
           node loadtest/test_route_security_scope.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($path in @('loadtest/route-security-probe.js','loadtest/g1-route-exam-cas.js','loadtest/g1-route-positive-extras.js')) {
@@ -43,4 +74,80 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $source = Get-Content -Raw tools/G1RouteSchemaScripts.cs
           if ($source -match '\.(Update|Seed)\s*\(') { throw 'Static schema source invokes a mutator.' }
-          Write-Host 'PASS offline guards and syntax only. No artifact token, live workflow, network request, IIS, SQL, or runtime activation.'
+          Write-Host 'PASS exact lock and unchanged reviewed offline guard fixtures; no artifact access or runtime yet.'
+      - name: Materialize exact same-run pinned candidate artifacts
+        shell: powershell
+        env:
+          CI_G1_ARTIFACT_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          & .\tools\Get-G1RouteLabPinnedArtifacts.ps1 -ApprovedLockSha256 $env:REVIEWED_G1_LOCK_SHA256
+      - name: Execute one synthetic user route role CSRF and CAS proof
+        id: lab
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($name in @('CI_G1_ARTIFACT_TOKEN','CI_SCHEMA_TOKEN','CI_RUNTIME_TOKEN','GITHUB_TOKEN')){
+            if(-not [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($name,'Process'))){throw 'Artifact token must not enter runtime step.'}
+          }
+          & .\tools\Invoke-G1RouteLab.ps1 -ApprovedLockSha256 $env:REVIEWED_G1_LOCK_SHA256
+      - name: Gate safe bounded synthetic evidence for publication
+        id: report
+        if: always() && steps.lab.outcome != 'skipped'
+        shell: powershell
+        env:
+          LAB_OUTCOME: ${{ steps.lab.outcome }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'itexam-iis-load-lab\report'
+          $cleanup=Join-Path $root 'cleanup.json'
+          if(-not (Test-Path -LiteralPath $cleanup -PathType Leaf)){
+            if($env:LAB_OUTCOME -ceq 'success'){throw 'Successful lab missing mandatory cleanup evidence.'}
+            Write-Host 'No complete cleanup gate/evidence; no report published.';exit 0
+          }
+          if((Get-Item -LiteralPath $root).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Report root link refused.'}
+          $item=Get-Item -LiteralPath $cleanup
+          if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 65536){throw 'Cleanup report shape refused.'}
+          $state=Get-Content -LiteralPath $cleanup -Raw|ConvertFrom-Json
+          if($state.reportSafe -isnot [bool] -or -not $state.reportSafe){
+            if($env:LAB_OUTCOME -ceq 'success'){throw 'Successful lab report not verified secret-safe.'}
+            Write-Host 'Report not verified secret-safe; nothing published.';exit 0
+          }
+          if($env:LAB_OUTCOME -ceq 'success' -and ($state.allPassed -isnot [bool] -or -not $state.allPassed)){throw 'Successful lab missing complete verified cleanup.'}
+          $out=Join-Path $env:RUNNER_TEMP 'itexam-g1-reviewed-safe-report'
+          if(Test-Path -LiteralPath $out){throw 'Fresh report publication directory required.'}
+          $allowed=@('stages.txt','cleanup.json')
+          if($state.allPassed -eq $true -and $env:LAB_OUTCOME -ceq 'success'){
+            if(-not ($state.sitePoolWorkerRemoved -and $state.databaseLoginsServiceRemoved -and $state.exactSqlServiceStopped -and $state.firewallRestored -and $state.hostsCertificateRestored -and $state.privateFilesRemoved)){throw 'Inconsistent verified cleanup evidence.'}
+            foreach($phase in @('pre-block','post-block','post-boot')){
+              foreach($login in @('ITExamLabClient','ITExamLabWeb')){$allowed+=("$phase-$login-proof.json")}
+            }
+            $allowed+=@('route-security/negative-summary.json','route-security/cas-prepare-summary.json','route-security/cas-stale-summary.json',
+              'route-security/cas-confirm-summary.json','route-security/cas-receipt-summary.json','route-security/positive-console.log',
+              'route-security/extras-summary.json','route-security/route-probe.json','route-security/sql-reconcile.json')
+          }
+          $total=0L
+          foreach($path in $allowed){
+            $file=Join-Path $root $path
+            if(-not (Test-Path -LiteralPath $file -PathType Leaf)){throw 'Required bounded report file missing.'}
+            $fi=Get-Item -LiteralPath $file
+            if(($fi.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $fi.Length -le 0 -or $fi.Length -gt 16777216){throw 'Report file link/size refused.'}
+            if($path -clike 'route-security/*' -and ((Get-Item -LiteralPath (Join-Path $root 'route-security')).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Report subdirectory link refused.'}
+            $total+=$fi.Length
+          }
+          if($total -gt 20971520){throw 'Report exceeds publication bound.'}
+          New-Item -ItemType Directory -Path $out|Out-Null
+          foreach($path in $allowed){
+            $target=Join-Path $out $path
+            New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force|Out-Null
+            Copy-Item -LiteralPath (Join-Path $root $path) -Destination $target
+          }
+          'publish=true'|Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - name: Publish only verified synthetic bounded lab evidence
+        if: always() && steps.report.outputs.publish == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: itexam-g1-exact-isolated-route-cas-report
+          path: ${{ runner.temp }}/itexam-g1-reviewed-safe-report
+          if-no-files-found: error
+          retention-days: 7
