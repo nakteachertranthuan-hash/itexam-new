@@ -590,9 +590,7 @@ namespace itexam_v2.Services.Auth
 
         private static model_Result<bool> ReportCodeDeliveryFailure(string destination, EmailDeliveryException failure)
         {
-            Trace.TraceError("Device transfer OTP failed: stage={0}; recipient={1}; reason={2}; exception={3}",
-                failure.Stage, MaskEmail(destination), failure.Message,
-                (failure.InnerException ?? failure).GetType().Name);
+            SafeErrors.Report(failure, "DeviceTransfer.Email." + failure.Stage);
 
             switch (failure.Stage)
             {

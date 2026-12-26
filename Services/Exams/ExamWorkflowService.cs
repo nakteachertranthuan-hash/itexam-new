@@ -290,7 +290,7 @@ namespace itexam_v2.Services.Exams
                 catch (Exception ex)
                 {
                     transaction.Rollback();
-                    return model_Result<ExamPaperViewModel>.Fail($"Không thể khởi tạo lượt làm bài: {ex.Message}");
+                    return model_Result<ExamPaperViewModel>.Fail(SafeErrors.PublicMessage(ex, "Exam.Start", "Không thể khởi tạo lượt làm bài. Vui lòng thử lại."));
                 }
             }
 
@@ -743,7 +743,7 @@ SET @inserted += @@ROWCOUNT;
                 catch (Exception ex)
                 {
                     transaction.Rollback();
-                    return model_Result<ExamSubmissionReceipt>.Fail($"Lỗi hệ thống khi chấm điểm bài thi: {ex.Message}");
+                    return model_Result<ExamSubmissionReceipt>.Fail(SafeErrors.PublicMessage(ex, "Exam.Submit", "Chưa thể chấm điểm bài thi. Vui lòng thử lại."));
                 }
             }
 
@@ -1224,7 +1224,7 @@ SET @inserted += @@ROWCOUNT;
             if ((input.TeacherFeedback ?? string.Empty).Length > 2000)
                 return model_Result<decimal>.Fail("Nhận xét không vượt quá 2000 ký tự.");
 
-            var scoped = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking().Where(a => a.Id == input.AttemptId), currentUser);
+            var scoped = await StaffReviewableAttemptsAsync(_db.ExamAttempts.Where(a => a.Id == input.AttemptId), currentUser);
             if (scoped == null || !await scoped.AnyAsync(a => CanReviewStatuses.Contains(a.Status)))
                 return model_Result<decimal>.Fail("Không tìm thấy lượt thi đã nộp hoặc bạn không có quyền chấm.");
 
@@ -1232,7 +1232,10 @@ SET @inserted += @@ROWCOUNT;
             {
                 await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", input.AttemptId)
                     .ToListAsync();
-                var attempt = await _db.ExamAttempts.Include(a => a.Answers).FirstAsync(a => a.Id == input.AttemptId);
+                // Reapply the actual class/school/subject predicate after obtaining the write lock.
+                var attempt = await scoped.Where(a => CanReviewStatuses.Contains(a.Status)).Include(a => a.Answers).FirstOrDefaultAsync();
+                if (attempt == null)
+                    return model_Result<decimal>.Fail("Không tìm thấy lượt thi đã nộp hoặc bạn không có quyền chấm.");
                 if (attempt.VoidedAtUtc.HasValue)
                     return model_Result<decimal>.Fail(AttemptVoided);
                 var answer = attempt.Answers.FirstOrDefault(a => a.QuestionId == input.QuestionId);
@@ -1652,7 +1655,9 @@ SET @inserted += @@ROWCOUNT;
                 CapturedAt = a.CapturedAt,
                 DriveLockedAt = a.DriveLockedAt,
                 DriveVerifiedAtUtc = a.DriveVerifiedAtUtc,
-                CaptureError = a.CaptureError
+                CaptureError = a.CaptureError == null || a.CaptureError == "" ? a.CaptureError :
+                    (a.CaptureError.StartsWith("Tệp bị sửa lúc ") || a.CaptureError.StartsWith("Tệp có chỉnh sửa của "))
+                        ? SafeErrors.LateCaptureNotice : SafeErrors.CaptureFailureNotice
             };
 
         /// <summary>

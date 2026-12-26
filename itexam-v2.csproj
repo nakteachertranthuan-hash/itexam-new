@@ -421,8 +421,12 @@
     </Compile>
     <Compile Include="Migrations\202612240243030_AddExamFocusMonitoring.cs" />
     <Compile Include="Migrations\202612250000000_AddExamResultPolicyAndAnswerRevision.cs" />
+    <Compile Include="Migrations\202612260815000_AddLocalLoginThrottle.cs" />
     <Compile Include="Migrations\202612250000000_AddExamResultPolicyAndAnswerRevision.Designer.cs">
       <DependentUpon>202612250000000_AddExamResultPolicyAndAnswerRevision.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Migrations\202612260815000_AddLocalLoginThrottle.Designer.cs">
+      <DependentUpon>202612260815000_AddLocalLoginThrottle.cs</DependentUpon>
     </Compile>
     <Compile Include="Migrations\202612240243030_AddExamFocusMonitoring.Designer.cs">
       <DependentUpon>202612240243030_AddExamFocusMonitoring.cs</DependentUpon>
@@ -461,6 +465,7 @@
     <Compile Include="Services\Dashboard\ExamResultsExport.cs" />
     <Compile Include="Services\Auth\AccessScopeService.cs" />
     <Compile Include="Services\Auth\AccountOrchestratorService.cs" />
+    <Compile Include="Services\Auth\LocalLoginThrottle.cs" />
     <Compile Include="Services\Auth\LoginDeviceGuardService.cs" />
     <Compile Include="Services\Auth\LoginAlertTransport.cs" />
     <Compile Include="Startup.cs" />
@@ -478,6 +483,7 @@
     <Compile Include="Services\CloudStorage\GoogleDriveStorageProvider.cs" />
     <Compile Include="Services\CloudStorage\DriveRetry.cs" />
     <Compile Include="Services\LoadMetrics.cs" />
+    <Compile Include="Services\SafeErrors.cs" />
     <Compile Include="Services\LoadMetricsInterceptors.cs" />
     <Compile Include="Services\CloudStorage\PracticeDriveFolders.cs" />
     <Compile Include="Services\CloudStorage\ICloudStorageProvider.cs" />
@@ -951,6 +957,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612250000000_AddExamResultPolicyAndAnswerRevision.resx">
       <DependentUpon>202612250000000_AddExamResultPolicyAndAnswerRevision.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612260815000_AddLocalLoginThrottle.resx">
+      <DependentUpon>202612260815000_AddLocalLoginThrottle.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>

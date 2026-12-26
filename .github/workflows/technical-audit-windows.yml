@@ -2,7 +2,7 @@ name: ITExam Windows audit verification
 on:
   push:
     branches:
-      - refactor/technical-audit-phase-1
+      - refactor/technical-audit-g1-security-auth
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,6 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
+    if: github.ref == 'refs/heads/refactor/technical-audit-g1-security-auth'
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -106,6 +107,7 @@ jobs:
           "ITEXAM_USER_IMPORT_TEST_SQL=${prefix}ITExam_UserImport_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "ITEXAM_CLASS_CAP_TEST_SQL=${prefix}ITExam_ClassCap_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "ITEXAM_PRESENCE_TEST_SQL=${prefix}ITExam_Presence_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_SECURITY_TEST_SQL=${prefix}ITExam_Security_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           if (-not (Test-Path 'itexam-v2.Tests/bin/Release/EntityFramework.SqlServer.dll')) { throw 'EF SQL provider missing from regression output' }
           # NUnitLite executable needs an EF provider and a safe named connection.
           $cfg = @'
@@ -131,7 +133,7 @@ jobs:
               [int]$report.'test-run'.passed -le 0 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
             throw 'NUnit did not pass every test (including skipped/inconclusive cases)'
           }
-          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded')) {
+          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded','LocalLoginThrottleMigrationAndDistributedAdmissionAreAtomic','LocalPasswordEntryPointThrottlesAliasesReleasesCorrectProofAndFailsClosedWithoutTable','SqlAuthorizationMatrixAppliesSchoolClassSubjectOwnerAndHistoricalScope')) {
             $node = $report.SelectSingleNode("//test-case[@name='$test']")
             if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory SQL test did not pass: $test" }
           }

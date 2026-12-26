@@ -98,6 +98,7 @@
     <Compile Include="LoadMetricsTests.cs" />
     <Compile Include="ActiveExamAttemptTests.cs" />
     <Compile Include="PresenceCommandTests.cs" />
+    <Compile Include="SecurityAuditG1Tests.cs" />
     <Compile Include="ClassCapacityTests.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="WorkspaceStyleTests.cs" />

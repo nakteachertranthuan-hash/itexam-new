@@ -233,7 +233,7 @@ namespace itexam_v2.Services.Practices
             catch (Exception ex)
             {
                 if (DriveBusyException.IsBusy(ex)) return model_Result<StudentPractice>.Fail(DriveBusyException.UserMessage);
-                return model_Result<StudentPractice>.Fail($"Lỗi khởi tạo bài thực hành trên đám mây: {ex.Message}");
+                return model_Result<StudentPractice>.Fail(SafeErrors.PublicMessage(ex, "Practice.Start", "Chưa thể khởi tạo bài thực hành. Vui lòng thử lại."));
             }
             finally
             {
@@ -703,7 +703,7 @@ namespace itexam_v2.Services.Practices
             catch (Exception ex)
             {
                 if (DriveBusyException.IsBusy(ex)) return model_Result<bool>.Fail(DriveBusyException.UserMessage);
-                return model_Result<bool>.Fail($"Lỗi khi thu hồi quyền chỉnh sửa bài thực hành: {ex.Message}");
+                return model_Result<bool>.Fail(SafeErrors.PublicMessage(ex, "Practice.Close", "Chưa thể thu hồi quyền chỉnh sửa bài thực hành. Vui lòng thử lại."));
             }
         }
 

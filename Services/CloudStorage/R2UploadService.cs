@@ -157,11 +157,11 @@ namespace itexam_v2.Services
                 }
                 catch (AmazonS3Exception s3Ex)
                 {
-                    throw new Exception($"Lỗi S3: {s3Ex.Message} - Code: {s3Ex.ErrorCode}", s3Ex);
+                    throw new Exception(SafeErrors.PublicMessage(s3Ex, "R2.Transfer", "Chưa thể xử lý tệp. Vui lòng thử lại."), s3Ex);
                 }
                 catch (Exception ex)
                 {
-                    throw new Exception($"Lỗi upload file: {ex.Message}", ex);
+                    throw new Exception(SafeErrors.PublicMessage(ex, "R2.Upload", "Chưa thể tải tệp lên. Vui lòng thử lại."), ex);
                 }
             }
         }
@@ -298,11 +298,11 @@ namespace itexam_v2.Services
                 }
                 catch (AmazonS3Exception e)
                 {
-                    Console.WriteLine($"Lỗi từ Server: {e.Message}");
+                    SafeErrors.Report(e, "R2.Delete");
                 }
                 catch (Exception e)
                 {
-                    Console.WriteLine($"Lỗi hệ thống: {e.Message}");
+                    SafeErrors.Report(e, "R2.Delete");
                 }
                 return list;
             }
@@ -394,11 +394,11 @@ namespace itexam_v2.Services
                     {
                         throw new FileNotFoundException($"File '{fileName}' không tồn tại trên R2");
                     }
-                    throw new Exception($"Lỗi S3: {s3Ex.Message} - Code: {s3Ex.ErrorCode}", s3Ex);
+                    throw new Exception(SafeErrors.PublicMessage(s3Ex, "R2.Transfer", "Chưa thể xử lý tệp. Vui lòng thử lại."), s3Ex);
                 }
                 catch (Exception ex)
                 {
-                    throw new Exception($"Lỗi download file: {ex.Message}", ex);
+                    throw new Exception(SafeErrors.PublicMessage(ex, "R2.Download", "Chưa thể tải tệp xuống. Vui lòng thử lại."), ex);
                 }
             }
         }

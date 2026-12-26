@@ -390,13 +390,12 @@ namespace itexam_v2.Services.Admin
         {
             var cause = ex.GetBaseException();
             var sql = FindSqlException(ex);
-            string detail = sql == null ? cause.GetType().Name : "SQL " + sql.Number;
-            Trace.TraceError("Admin Excel import failed ({0}): {1}", stage, detail);
+            string incident = SafeErrors.Report(ex, "Admin.ExcelImport");
             if (cause is OperationCanceledException)
                 return "Máy chủ dừng xử lý trước khi hoàn tất.";
             if (sql != null && HasSqlError(sql, -2))
-                return "Cơ sở dữ liệu quá thời gian chờ khi " + stage + " (" + detail + ").";
-            return "Không thể " + stage + " (" + detail + ").";
+                return "Cơ sở dữ liệu quá thời gian chờ khi " + stage + " (Mã sự cố: " + incident + ").";
+            return "Không thể " + stage + " (Mã sự cố: " + incident + ").";
         }
 
         private class Prepared

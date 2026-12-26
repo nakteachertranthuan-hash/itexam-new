@@ -886,7 +886,7 @@ namespace itexam_v2.Services.Exams
                 catch (Exception ex)
                 {
                     transaction.Rollback();
-                    return model_Result<int>.Fail($"Lỗi hệ thống khi lưu đề kiểm tra: {ex.Message}");
+                    return model_Result<int>.Fail(SafeErrors.PublicMessage(ex, "TeacherExam.Save", "Chưa thể lưu đề kiểm tra. Vui lòng thử lại."));
                 }
             }
         }

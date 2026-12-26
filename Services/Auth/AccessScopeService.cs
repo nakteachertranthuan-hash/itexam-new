@@ -226,6 +226,8 @@ namespace itexam_v2.Services.Auth
         internal static IQueryable<TeacherClassAssignment> ClassAssignmentsForTeacher(
             IQueryable<TeacherClassAssignment> assignments, UserSessionModel teacher, bool includeArchivedClasses)
         {
+            if (teacher == null || !teacher.IsTeacher || !teacher.SchoolId.HasValue)
+                return assignments.Where(a => false);
             return ClassAssignmentsInSchool(assignments, teacher.SchoolId, includeArchivedClasses)
                 .Where(a => a.TeacherId == teacher.UserId);
         }

@@ -65,7 +65,7 @@ namespace itexam_v2.Services.Auth
             string clientId = ConfigurationManager.AppSettings["GoogleAuth:ClientId"];
             if (string.IsNullOrWhiteSpace(clientId))
             {
-                return model_Result<AuthIdentityResult>.Fail("Hệ thống chưa cấu hình 'GoogleAuth:ClientId' trong Web.config.");
+                return model_Result<AuthIdentityResult>.Fail(SafeErrors.PublicMessage(null, "GoogleAuth.Configuration", "Chưa thể đăng nhập bằng Google. Vui lòng thử lại."));
             }
 
             try
@@ -106,7 +106,7 @@ namespace itexam_v2.Services.Auth
             }
             catch (Exception ex)
             {
-                return model_Result<AuthIdentityResult>.Fail($"Lỗi xác thực với Google: {ex.Message}");
+                return model_Result<AuthIdentityResult>.Fail(SafeErrors.PublicMessage(ex, "GoogleAuth.Verify", "Chưa thể đăng nhập bằng Google. Vui lòng thử lại."));
             }
         }
     }

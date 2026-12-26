@@ -127,6 +127,7 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
             {
                 Assert.That(db.Exams.Single(e => e.Id == newExamId).AllowStudentViewResult, Is.False);
             }
+            migrator.Update(); // Restore later additive migrations after testing the exact Phase 1 boundary.
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
         }
 

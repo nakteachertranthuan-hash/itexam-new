@@ -9,7 +9,8 @@ namespace itexam_v2
     {
         public static void Register(HttpConfiguration config)
         {
-            // Web API configuration and services
+            // Never expose provider or framework exception detail to API clients.
+            config.IncludeErrorDetailPolicy = IncludeErrorDetailPolicy.Never;
 
             // Web API routes
             config.MapHttpAttributeRoutes();

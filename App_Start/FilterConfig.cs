@@ -12,7 +12,7 @@ namespace itexam_v2
     {
         public static void RegisterGlobalFilters(GlobalFilterCollection filters)
         {
-            filters.Add(new HandleErrorAttribute());
+            filters.Add(new itexam_v2.Services.SafeErrorFilter());
             filters.Add(new ExpiredFormFilter(), order: 1);
         }
     }

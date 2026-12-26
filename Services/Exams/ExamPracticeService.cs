@@ -315,7 +315,7 @@ namespace itexam_v2.Services.Exams
             }
             catch (Exception ex)
             {
-                artifact.CaptureError = ExamPracticeRules.Truncate("Không thu được bài làm: " + ex.Message, 500);
+                artifact.CaptureError = ExamPracticeRules.Truncate(SafeErrors.PublicMessage(ex, "ExamPractice.Capture", "Không thu được bài làm. Vui lòng thử lại."), 500);
             }
             artifact.UpdatedAt = DateTime.Now;
         }
