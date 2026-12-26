@@ -2,7 +2,7 @@ name: ITExam Windows audit verification
 on:
   push:
     branches:
-      - refactor/technical-audit-g3-perf
+      - refactor/technical-audit-g3-perf-next
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    if: github.ref == 'refs/heads/refactor/technical-audit-g3-perf' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/refactor/technical-audit-g3-perf-next' && github.event_name == 'push'
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -131,7 +131,7 @@ jobs:
               [int]$report.'test-run'.passed -le 0 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
             throw 'NUnit did not pass every test (including skipped/inconclusive cases)'
           }
-          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded','SyncAuthorizationAndAsyncServiceHaveEquivalentSqlAndRevocationRules','AdmittedLocalLoginAtomicallyUpgradesLegacyHashAndRejectsRacingPasswordReset','PasswordPolicyUpgradesLegacyOnlyAfterCorrectProofAndKeepsOldReaderCompatible','PasswordPolicyMeasuresCurrentKdfCostOnThisRunner')) {
+          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded','SyncAuthorizationAndAsyncServiceHaveEquivalentSqlAndRevocationRules','AdmittedLocalLoginAtomicallyUpgradesLegacyHashAndRejectsRacingPasswordReset','PasswordPolicyUpgradesLegacyOnlyAfterCorrectProofAndKeepsOldReaderCompatible','PasswordPolicyMeasuresCurrentKdfCostOnThisRunner','IdentityLookupPlanMeasuresSyntheticReadsBeforeAnyIndexChange','ConcurrentImportOnlyReusesTheSameWorkbookDestinationAndSession','ImportProgressKeepsPartialResultsWithinTheOwnersSessionAndSchool')) {
             $node = $report.SelectSingleNode("//test-case[@name='$test']")
             if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory SQL test did not pass: $test" }
           }
