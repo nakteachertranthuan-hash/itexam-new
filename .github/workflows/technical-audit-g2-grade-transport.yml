@@ -33,8 +33,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot verify tracked checkout.' }
           $parents = ((& git rev-list --parents -n 1 HEAD).Trim() -split '\s+')
           if ($LASTEXITCODE -ne 0 -or $parents.Count -ne 2 -or
-              $parents[0] -cne $actual -or $parents[1] -cne '0f3f35bf1806ea79f8a60b2de473694cd1fa0fee') { throw 'Exact green dormant primitive sole parent required.' }
-          $changed = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^ HEAD)
+              $parents[0] -cne $actual -or $parents[1] -cne '509305503ea80432305103f277d2eb2eba77ab18') { throw 'Exact failed transport sole parent required.' }
+          $grandparents = ((& git rev-list --parents -n 1 HEAD^).Trim() -split '\s+')
+          if ($LASTEXITCODE -ne 0 -or $grandparents.Count -ne 2 -or
+              $grandparents[0] -cne $parents[1] -or $grandparents[1] -cne '0f3f35bf1806ea79f8a60b2de473694cd1fa0fee') { throw 'Exact green primitive grandparent required.' }
+          $correction = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^ HEAD)
+          if ($LASTEXITCODE -ne 0 -or $correction.Count -ne 2 -or
+              -not ($correction -ccontains "M`t.github/workflows/technical-audit-g2-grade-transport.yml") -or
+              -not ($correction -ccontains "M`tControllers/PracticeController.cs")) { throw 'Only exact controller namespace compile correction and guard allowed.' }
+          $changed = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^^ HEAD)
           if ($LASTEXITCODE -ne 0) { throw 'Cannot verify exact transport delta.' }
           $expected = @(
             "A`t.github/workflows/technical-audit-g2-grade-transport.yml"
@@ -56,7 +63,7 @@ jobs:
             'docs/technical-audit-g2-grade-transport.md' = '74822a516a83d773f5b52fa34fb44a413e494af0'
             'Services/Practices/PracticeWorkspaceService.cs' = '3ade5478e994d67b77607de073d6d845ac63f876'
             'Services/Practices/PracticeGradeTransport.cs' = '5d6dcc1ede4a16b23763225754b1b0b8dc4487c4'
-            'Controllers/PracticeController.cs' = 'ae8bc674eb1399e4c43a9bbbf762c19e8a8d7a7e'
+            'Controllers/PracticeController.cs' = 'c2dfdcd8af1f3bab656964cc3811afde580f990d'
             'AppSettings.example.config' = 'f6374c68666ec508966483cdc43375d384893fbb'
             'Migrations/202612260815000_AddLocalLoginThrottle.cs' = '9087464bac2a723dd1d16340941ba12b48e150b7'
             'Migrations/202612260815000_AddLocalLoginThrottle.Designer.cs' = '42a86d37631c07139be09c303431d58595db6b20'
