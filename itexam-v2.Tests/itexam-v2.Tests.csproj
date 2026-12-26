@@ -81,6 +81,7 @@
     <Compile Include="AccountActivationTests.cs" />
     <Compile Include="LoginDeviceGuardTests.cs" />
     <Compile Include="AdminUserImportTests.cs" />
+    <Compile Include="AdminStudentImportLedgerTests.cs" />
     <Compile Include="ActivationReissueTests.cs" />
     <Compile Include="ExamPdfLinksTests.cs" />
     <Compile Include="QuestionWordImportTests.cs" />
