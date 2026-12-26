@@ -9,7 +9,7 @@ $report=Join-Path $lab 'report';$site=Join-Path $lab 'site';$downloads=Join-Path
 New-Item -ItemType Directory -Path $report,$site,$downloads -Force|Out-Null
 $pool='ITExamLoadLab';$db='ITExam_LoadTest_CI';$sqlPort=15433;$addr="tcp:127.0.0.1,$sqlPort"
 $hostName='itexam-load.staging.example';$webPort=18443;$base="https://$($hostName):$webPort"
-$stage='initialization';$script:proc=$null;$script:createdPool=$false;$script:createdSite=$false
+$stage='initialization';$script:detail='initialization';$script:proc=$null;$script:createdPool=$false;$script:createdSite=$false
 function Need($ok,$message){if(-not $ok){throw $message}}
 function Mark($message){Write-Host $message;Add-Content -LiteralPath (Join-Path $report 'stages.txt') -Value ("{0:o} {1}" -f [DateTime]::UtcNow,$message) -Encoding UTF8}
 function Native($exe,$arguments){& $exe @arguments;if($LASTEXITCODE -ne 0){throw "Native command failed: $([IO.Path]::GetFileName($exe)); exit=$LASTEXITCODE"}}
@@ -94,6 +94,7 @@ function CreateSqlLogin($master,[string]$name,[string]$pw){
  try{Exec $master "CREATE LOGIN [$name] WITH PASSWORD=N'$pw', DEFAULT_DATABASE=[$db], CHECK_POLICY=ON, CHECK_EXPIRATION=OFF; DENY VIEW ANY DATABASE TO [$name];"}catch{throw 'Scoped SQL login creation failed; details suppressed.'}
 }
 function PythonProcess([string]$login,[string]$pw,[string[]]$values,[bool]$seed=$false){
+ $script:detail='configure exact child process environment'
  Need ($login -cin @($script:clientLogin,$script:webLogin) -and $pw -cmatch '^Qa!9[A-F0-9]{64}$') 'Unapproved SQL client identity.'
  Need (@($values|Where-Object{$_ -match '["\r\n]'}).Count -eq 0) 'Ambiguous process argument refused.'
  $psi=New-Object System.Diagnostics.ProcessStartInfo
@@ -109,15 +110,20 @@ function PythonProcess([string]$login,[string]$pw,[string[]]$values,[bool]$seed=
  $psi.EnvironmentVariables['PYTHONDONTWRITEBYTECODE']='1';$psi.EnvironmentVariables['ITEXAM_CI_SQL_AUTH']='1'
  $psi.EnvironmentVariables['ITEXAM_CI_SQL_LOGIN']=$login;$psi.EnvironmentVariables['ITEXAM_CI_SQL_PASSWORD']=$pw
  if($seed){Need ($login -ceq $script:clientLogin -and $env:LOADTEST_PASSWORD.Length -ge 12) 'Seed credential unavailable.';$psi.EnvironmentVariables['LOADTEST_PASSWORD']=$env:LOADTEST_PASSWORD}
+ Need (-not $psi.Arguments.Contains($pw.Substring(4)) -and $psi.EnvironmentVariables['ITEXAM_CI_SQL_PASSWORD'] -ceq $pw -and $psi.EnvironmentVariables['ITEXAM_CI_SQL_LOGIN'] -ceq $login -and $psi.EnvironmentVariables['ITEXAM_CI_SQL_AUTH'] -ceq '1') 'Child credential scope mismatch.'
+ foreach($forbidden in @('GITHUB_ENV','GITHUB_TOKEN','ACTIONS_RUNTIME_TOKEN','GOOGLE_APPLICATION_CREDENTIALS','K6_CLOUD_TOKEN','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY')){Need (-not $psi.EnvironmentVariables.ContainsKey($forbidden)) 'Forbidden inherited child variable.'}
+ $script:detail='start scoped child with private environment'
  $child=$null
  try{
   $child=[System.Diagnostics.Process]::Start($psi)
   Need ($null -ne $child) 'Scoped Python process could not start.'
   $stdout=$child.StandardOutput.ReadToEndAsync();$stderr=$child.StandardError.ReadToEndAsync()
   if(-not $child.WaitForExit(120000)){try{$child.Kill()}catch{};throw 'Scoped Python process exceeded 120-second bound.'}
+  $script:detail='scoped child completion/output'
   $out=$stdout.GetAwaiter().GetResult();[void]$stderr.GetAwaiter().GetResult()
   if($child.ExitCode -ne 0){throw "Scoped SQL client process failed (exit=$($child.ExitCode)); sensitive output suppressed."}
   Need (-not $out.Contains($pw.Substring(4))) 'Unexpected credential in client output.'
+  $script:detail='scoped child completed'
   return $out.Trim()
  }finally{if($child){$child.Dispose()};$psi.EnvironmentVariables.Clear()}
 }
@@ -125,13 +131,42 @@ function SqlProof([string]$phase){
  foreach($login in @($script:clientLogin,$script:webLogin)){
   $pw=if($login -ceq $script:clientLogin){$script:clientPassword}else{$script:webPassword}
   $out=PythonProcess $login $pw @('-B',(Join-Path $repo 'loadtest\ci_sql_probe.py'))
+  $script:detail='verify scoped SQL proof JSON'
   $r=$out|ConvertFrom-Json
   Need ($r.result -ceq 'PASS' -and $r.login -ceq $login -and $r.catalog -ceq $db -and $r.host -ceq '127.0.0.1' -and $r.auth -ceq 'SQL' -and $r.marker -ceq 'isolated-staging' -and $r.nonAdmin -eq $true -and $r.zeroExternalRows -eq $true) 'Scoped SQL proof mismatch.'
   $out|Set-Content -LiteralPath (Join-Path $report "$phase-$login-proof.json") -Encoding UTF8
   Mark "PASS $phase $login SQL login, exact catalog, loopback, marker, non-admin, zero Drive rows."
+  $script:detail='scoped SQL proof completed'
  }
 }
+# Legacy System.Data.SqlClient requires canonical indexer keywords in PowerShell.
+function BuildLabConnectionString([string]$pw){
+ Need ($pw -cmatch '^Qa!9[A-F0-9]{64}$' -and $addr -ceq 'tcp:127.0.0.1,15433' -and $db -ceq 'ITExam_LoadTest_CI' -and $script:webLogin -ceq 'ITExamLabWeb') 'Unexpected private builder scope.'
+ $cs=[System.Data.SqlClient.SqlConnectionStringBuilder]::new()
+ try{
+  $cs['Data Source']=$addr
+  $cs['Initial Catalog']=$db
+  $cs['Integrated Security']=$false
+  $cs['User ID']=$script:webLogin
+  $cs['Password']=$pw
+  $cs['Encrypt']=$true
+  $cs['TrustServerCertificate']=$true
+  $cs['MultipleActiveResultSets']=$true
+  $cs['Persist Security Info']=$false
+  $cs['Connect Timeout']=8
+  return $cs.PSBase.ConnectionString
+ }finally{$cs['Password']=''}
+}
+function VerifyDummyBuilder{
+ $dummy='Qa!9'+('A'*64)
+ $verify=[System.Data.SqlClient.SqlConnectionStringBuilder]::new([string](BuildLabConnectionString $dummy))
+ try{
+  Need ($verify['Data Source'] -ceq 'tcp:127.0.0.1,15433' -and $verify['Initial Catalog'] -ceq 'ITExam_LoadTest_CI' -and $verify['Integrated Security'] -eq $false -and $verify['User ID'] -ceq 'ITExamLabWeb' -and $verify['Password'] -ceq $dummy -and $verify['Encrypt'] -eq $true -and $verify['TrustServerCertificate'] -eq $true -and $verify['MultipleActiveResultSets'] -eq $true -and $verify['Persist Security Info'] -eq $false -and $verify['Connect Timeout'] -eq 8) 'Dummy builder roundtrip mismatch.'
+ }finally{$verify['Password']='';$dummy=$null}
+ Mark 'PASS in-memory dummy canonical legacy SQL builder roundtrip before any lab setup.'
+}
 function PrivateWebConfig {
+ $script:detail='ACL directory grant and SID construction'
  $path=Join-Path $site 'App_Data\ITExamConfig'
  Need (Test-Path -LiteralPath $path -PathType Container) 'Missing private config directory.'
  $identity="IIS APPPOOL\$pool"
@@ -149,18 +184,23 @@ function PrivateWebConfig {
  $verifiedAcl=Get-Acl -LiteralPath $path;$allowedIds=@($allowed|ForEach-Object{$_.Value})+@($webSid.Value)
  Need $verifiedAcl.AreAccessRulesProtected 'Private directory inherited permissions not disabled.'
  foreach($rule in $verifiedAcl.Access){Need ($rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -cin $allowedIds) 'Unexpected private directory identity.'}
+ Mark 'PASS protected private configuration directory ACL; no credential written yet.'
+ $script:detail='canonical web connection string XML'
  # Existing integrated-only file may have explicit ACL; remove it, then create a file inheriting protected parent.
  $script:privateConfig=Join-Path $path 'connectionStrings.config';Remove-Item -LiteralPath $script:privateConfig -Force
- $cs=[System.Data.SqlClient.SqlConnectionStringBuilder]::new()
- $cs.DataSource=$addr;$cs.InitialCatalog=$db;$cs.IntegratedSecurity=$false;$cs.UserID=$script:webLogin;$cs.Password=$script:webPassword
- $cs.Encrypt=$true;$cs.TrustServerCertificate=$true;$cs.MultipleActiveResultSets=$true;$cs.PersistSecurityInfo=$false;$cs.ConnectTimeout=8
- $doc=New-Object Xml.XmlDocument;$root=$doc.CreateElement('connectionStrings');[void]$doc.AppendChild($root)
- [void]$root.AppendChild($doc.CreateElement('clear'));$add=$doc.CreateElement('add');$add.SetAttribute('name','ItExamDbConnection');$add.SetAttribute('providerName','System.Data.SqlClient');$add.SetAttribute('connectionString',$cs.ConnectionString);[void]$root.AppendChild($add)
- $doc.Save($script:privateConfig);$cs.Password='';$doc=$null
+ $connectionString=BuildLabConnectionString $script:webPassword
+ try{
+  $doc=New-Object Xml.XmlDocument;$root=$doc.CreateElement('connectionStrings');[void]$doc.AppendChild($root)
+  [void]$root.AppendChild($doc.CreateElement('clear'));$add=$doc.CreateElement('add');$add.SetAttribute('name','ItExamDbConnection');$add.SetAttribute('providerName','System.Data.SqlClient');$add.SetAttribute('connectionString',$connectionString);[void]$root.AppendChild($add)
+  $doc.Save($script:privateConfig)
+ }finally{$connectionString=$null;$doc=$null;$root=$null;$add=$null}
+ $script:detail='verify private credential file ACL'
  foreach($rule in (Get-Acl -LiteralPath $script:privateConfig).Access){
   $sid=$rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
   Need ($sid -cin $allowedIds) 'Unexpected identity on private SQL configuration.'
  }
+ Mark 'PASS private SQL configuration file ACL; credential never reported.'
+ $script:detail='private configuration completed'
  return $webSid.Value
 }
 function Measure($label,$students,[bool]$recycle=$false){
@@ -206,6 +246,7 @@ function Measure($label,$students,[bool]$recycle=$false){
 }
 try{
  Set-Location $repo;Add-Type -AssemblyName System.Data
+ $stage='upfront credential-free canonical builder guard';$script:detail='dummy roundtrip';VerifyDummyBuilder;$script:detail='guard completed'
  Need ((Get-PSDrive -Name C).Free -ge 8GB) 'Insufficient system drive space (8 GiB minimum).'
  foreach($key in @('ITEXAM_GOOGLE_EMAIL_SA_JSON','ITEXAM_GOOGLE_EMAIL_SA_KEY_PATH','GOOGLE_APPLICATION_CREDENTIALS','K6_CLOUD_TOKEN','K6_CLOUD_STACK_ID','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY')){[Environment]::SetEnvironmentVariable($key,$null,'Process')}
  $stage='restore/build';Config $repo
@@ -403,7 +444,8 @@ try{
  foreach($tier in @(30,100,150)){$stage="ordinary exam load $tier";Measure "exam$tier" $tier}
  Mark 'PASS lab tiers + ordinary session recycle. Actual Plesk/Drive/production capacity NOT RUN.'
 }catch{
- Mark "STOP stage=$stage; later tiers NOT RUN. Error type=$($_.Exception.GetType().Name)."
+ $kind=$_.Exception.GetType().Name;$line=$_.InvocationInfo.ScriptLineNumber;$inner=$_.Exception.InnerException;$innerType=if($inner){$inner.GetType().Name}else{'None'}
+ Mark "STOP stage=$stage; detail=$script:detail; later tiers NOT RUN. Line=$line; errorType=$kind; innerType=$innerType."
  throw 'Disposable lab stopped; sensitive exception details suppressed. See stage report.'
 }finally{
  [Environment]::SetEnvironmentVariable('LOADTEST_PASSWORD',$null,'Process')
