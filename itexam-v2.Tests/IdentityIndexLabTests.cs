@@ -280,9 +280,9 @@ namespace itexam_v2.Tests
                 string prefix = "Lab.Write." + Guid.NewGuid().ToString("N") + ".";
                 try
                 {
-                    string options = Convert.ToString(Scalar(cn, @"SELECT CONCAT('ARITHABORT=',SESSIONPROPERTY('ARITHABORT'),
-                        ', ANSI_WARNINGS=',SESSIONPROPERTY('ANSI_WARNINGS'),', QUOTED_IDENTIFIER=',SESSIONPROPERTY('QUOTED_IDENTIFIER'),
-                        ', NUMERIC_ROUNDABORT=',SESSIONPROPERTY('NUMERIC_ROUNDABORT'))"));
+                    string options = Convert.ToString(Scalar(cn, @"SELECT CONCAT('ARITHABORT=',CONVERT(int,SESSIONPROPERTY('ARITHABORT')),
+                        ', ANSI_WARNINGS=',CONVERT(int,SESSIONPROPERTY('ANSI_WARNINGS')),', QUOTED_IDENTIFIER=',CONVERT(int,SESSIONPROPERTY('QUOTED_IDENTIFIER')),
+                        ', NUMERIC_ROUNDABORT=',CONVERT(int,SESSIONPROPERTY('NUMERIC_ROUNDABORT')))"));
                     Execute(cn, "SET STATISTICS IO ON;");
                     var users = Enumerable.Range(0, 40).Select(i => new AppUser
                     {
