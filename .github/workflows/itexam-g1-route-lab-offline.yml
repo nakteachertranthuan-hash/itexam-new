@@ -23,7 +23,10 @@ jobs:
               'tools/Invoke-CiRouteSecurityProbe.ps1','tools/Test-G1RouteLabPins.ps1')) {
             $tokens = $null; $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path),[ref]$tokens,[ref]$errors)
-            if ($errors.Count -ne 0) { $errors | ForEach-Object { Write-Error $_ }; throw "Parse refused: $path" }
+            if ($errors.Count -ne 0) {
+              $errors | ForEach-Object { Write-Host ("Parse {0}:{1}: {2}" -f $path,$_.Extent.StartLineNumber,$_.Message) }
+              throw "Parse refused: $path"
+            }
           }
           & .\tools\Test-G1RouteLabPins.ps1
           node loadtest/test_route_security_scope.mjs
