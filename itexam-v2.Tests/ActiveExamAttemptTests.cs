@@ -588,6 +588,16 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
                 .Any(parameter => string.Equals(parameter.Name, "accessCode", StringComparison.OrdinalIgnoreCase)), Is.False);
             Assert.That(typeof(LessonController).GetMethod(nameof(LessonController.Study))
                 .IsDefined(typeof(HttpGetAttribute), true), Is.True);
+            Assert.That(typeof(TeacherExamController).GetMethod(nameof(TeacherExamController.FilterExams)).GetParameters(), Is.Empty,
+                "Teacher code search must not bind query parameters.");
+            var filterForm = new System.Collections.Specialized.NameValueCollection
+                { { "Grade", "6" }, { "IsPublished", "true" }, { "Keyword", "qa fixture" } };
+            Assert.That(TeacherExamController.TryReadExamFilterForm(filterForm, out var filter), Is.True);
+            Assert.That(filter.Grade, Is.EqualTo(GradeLevel.Grade6));
+            Assert.That(filter.IsPublished, Is.True);
+            Assert.That(filter.Keyword, Is.EqualTo("qa fixture"));
+            filterForm.Add("Keyword", "other");
+            Assert.That(TeacherExamController.TryReadExamFilterForm(filterForm, out _), Is.False);
         }
 
         private sealed class RouteFixtureController : Controller { }

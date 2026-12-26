@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Data.Entity;
 using System.Linq;
 using System.Threading.Tasks;
@@ -169,13 +170,47 @@ namespace itexam_v2.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> FilterExams(ExamFilterInputModel filter)
+        public async Task<JsonResult> FilterExams()
         {
-            // A search term may be a room code: do not send it via URL, history or Referer.
+            // A search term may be a room code. Do not bind from MVC's merged
+            // form/query value providers, echo user input or allow query filters.
             Response.Cache.SetNoStore();
+            if (Request.Unvalidated.QueryString.Count != 0 ||
+                !TryReadExamFilterForm(Request.Unvalidated.Form, out var filter))
+            {
+                Response.StatusCode = 400;
+                Response.TrySkipIisCustomErrors = true;
+                return Json(model_Result<object>.Fail("Bộ lọc không hợp lệ."));
+            }
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _teacherExamService.GetTeacherExamsAsync(filter, currentUser);
             return Json(result);
+        }
+
+        internal static bool TryReadExamFilterForm(NameValueCollection form, out ExamFilterInputModel filter)
+        {
+            filter = null;
+            if (form == null) return false;
+            foreach (string field in new[] { "Grade", "IsPublished", "Keyword" })
+                if ((form.GetValues(field)?.Length ?? 0) > 1) return false;
+            GradeLevel? grade = null;
+            bool? published = null;
+            if (!string.IsNullOrWhiteSpace(form["Grade"]))
+            {
+                if (!Enum.TryParse(form["Grade"], true, out GradeLevel parsed) || !Enum.IsDefined(typeof(GradeLevel), parsed))
+                    return false;
+                grade = parsed;
+            }
+            if (!string.IsNullOrWhiteSpace(form["IsPublished"]))
+            {
+                if (!bool.TryParse(form["IsPublished"], out var parsed))
+                    return false;
+                published = parsed;
+            }
+            string keyword = form["Keyword"];
+            if (keyword != null && keyword.Length > 1024) return false;
+            filter = new ExamFilterInputModel { Grade = grade, IsPublished = published, Keyword = keyword };
+            return true;
         }
 
 
