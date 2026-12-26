@@ -161,16 +161,18 @@ FROM dbo.AdminStudentImportJobs j CROSS APPLY(
         private static ImportLedgerAdmissionResult Decision(ImportLedgerDecision d,Guid id=default(Guid)) =>
             new ImportLedgerAdmissionResult{Decision=d,JobId=id};
 
-        internal ImportLedgerAdmissionResult Admit(PreparedImportAdmission prepared)
+        internal ImportLedgerAdmissionResult Admit(PreparedImportAdmission prepared)=>AdmitCore(prepared,false);
+        internal ImportLedgerAdmissionResult AdmitActivated(PreparedImportAdmission prepared)=>AdmitCore(prepared,true);
+        private ImportLedgerAdmissionResult AdmitCore(PreparedImportAdmission prepared,bool activated)
         {
             if(prepared==null||prepared.IssuedUtc.Kind!=DateTimeKind.Utc||prepared.ExpiresUtc.Kind!=DateTimeKind.Utc||
                 DateTime.UtcNow<prepared.IssuedUtc||DateTime.UtcNow>=prepared.ExpiresUtc)
                 return Decision(ImportLedgerDecision.Denied);
-            return AdmitProtected(prepared.JobId,prepared.Nonce,prepared.Authority,prepared.WorkbookDigest,prepared.Rows,prepared.IssuedUtc,prepared.ExpiresUtc);
+            return AdmitProtected(prepared.JobId,prepared.Nonce,prepared.Authority,prepared.WorkbookDigest,prepared.Rows,prepared.IssuedUtc,prepared.ExpiresUtc,activated);
         }
 
         private ImportLedgerAdmissionResult AdmitProtected(Guid jobId,Guid nonce,ImportLedgerAuthority a,byte[] workbookDigest,
-            IReadOnlyList<ImportLedgerInput> rows,DateTime issuedUtc,DateTime expiresUtc)
+            IReadOnlyList<ImportLedgerInput> rows,DateTime issuedUtc,DateTime expiresUtc,bool activated)
         {
             if(jobId==Guid.Empty||nonce==Guid.Empty||a?.IsValid!=true||workbookDigest?.Length!=32||
                 rows==null||rows.Count<1||rows.Count>1000) return Decision(ImportLedgerDecision.Denied);
@@ -194,6 +196,7 @@ FROM dbo.AdminStudentImportJobs j CROSS APPLY(
             }
             var workbook=(byte[])workbookDigest.Clone();
             return Owned((c,t)=>{
+                if(activated&&AdminImportGate.Inside(c,t)!=AdminImportMode.Enabled)return Decision(ImportLedgerDecision.Denied);
                 int locked=(int)Scalar(c,t,@"DECLARE @rc int; EXEC @rc=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',
 @LockOwner='Transaction',@LockTimeout=3000; SELECT @rc;",P("@resource",BudgetLock));
                 if(locked<0||!OwnerCurrent(c,t,a)||!DestinationCurrent(c,t,a)) return Decision(ImportLedgerDecision.Denied);

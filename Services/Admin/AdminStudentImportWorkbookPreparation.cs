@@ -53,7 +53,7 @@ namespace itexam_v2.Services.Admin
             }
             finally{Array.Clear(bytes,0,bytes.Length);}
         }
-        private static async Task<byte[]> ReadExactBoundedAsync(Stream source,CancellationToken stopping)
+        internal static async Task<byte[]> ReadExactBoundedAsync(Stream source,CancellationToken stopping)
         {
             if(source==null||!source.CanRead)return null;
             if(source.CanSeek)
@@ -66,6 +66,8 @@ namespace itexam_v2.Services.Admin
             {
                 using(var m=new MemoryStream())
                 {
+                    try
+                    {
                     while(true)
                     {
                         stopping.ThrowIfCancellationRequested();
@@ -78,8 +80,9 @@ namespace itexam_v2.Services.Admin
                     }
                     if(m.Length==0)return null;
                     var bytes=m.ToArray();
-                    if(m.TryGetBuffer(out var segment))Array.Clear(segment.Array,segment.Offset,segment.Count);
                     return bytes;
+                    }
+                    finally{if(m.TryGetBuffer(out var segment))Array.Clear(segment.Array,segment.Offset,segment.Count);}
                 }
             }
             finally{Array.Clear(buffer,0,buffer.Length);}

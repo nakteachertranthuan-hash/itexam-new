@@ -88,6 +88,7 @@
     <Compile Include="AdminStudentImportBatchLifecycleTests.cs" />
     <Compile Include="AdminStudentImportProcessHandoffTests.cs" />
     <Compile Include="AdminStudentImportWakeTests.cs" />
+    <Compile Include="AdminStudentImportServerContractTests.cs" />
     <Compile Include="ActivationReissueTests.cs" />
     <Compile Include="ExamPdfLinksTests.cs" />
     <Compile Include="QuestionWordImportTests.cs" />

@@ -497,6 +497,9 @@
     <Compile Include="Services\Admin\AdminStudentImportBatchStore.cs" />
     <Compile Include="Services\Admin\AdminStudentImportLifecycle.cs" />
     <Compile Include="Services\Admin\AdminStudentImportWake.cs" />
+    <Compile Include="Services\Admin\AdminImportGate.cs" />
+    <Compile Include="Services\Admin\AdminImportDurableService.cs" />
+    <Compile Include="Services\Admin\AdminStudentImportHostedWorker.cs" />
     <Compile Include="Services\Admin\ActivationReissueService.cs" />
     <Compile Include="Services\Admin\SchoolYearRollover.cs" />
     <Compile Include="Services\Admin\SchoolYearRolloverService.cs" />
