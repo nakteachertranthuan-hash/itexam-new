@@ -43,6 +43,7 @@ namespace itexam_v2.Services.Practices
         internal static async Task<PracticeDriveJob> EnqueueAsync(ItExamDbContext db, PracticeDriveJobKind kind, int targetId,
             string templateFileId = null, string fileName = null, string studentEmail = null)
         {
+            QaIsolation.ThrowIfEnabled();
             var job = await FindForUpdateAsync(db, kind, targetId);
             if (job == null)
             {
@@ -78,6 +79,7 @@ namespace itexam_v2.Services.Practices
         /// </summary>
         internal static async Task<bool> EnqueueExpiryLockAsync(ItExamDbContext db, int practiceId)
         {
+            QaIsolation.ThrowIfEnabled();
             if (await FindForUpdateAsync(db, PracticeDriveJobKind.LockPracticeFile, practiceId) != null)
                 return false;
             await EnqueueAsync(db, PracticeDriveJobKind.LockPracticeFile, practiceId);
@@ -121,6 +123,7 @@ namespace itexam_v2.Services.Practices
 
         internal static async Task CancelPendingAsync(ItExamDbContext db, PracticeDriveJobKind kind, int targetId)
         {
+            QaIsolation.ThrowIfEnabled();
             var job = await FindForUpdateAsync(db, kind, targetId);
             if (job != null && !(job.LeaseToken.HasValue && job.LeaseUntilUtc > DateTime.UtcNow))
                 db.PracticeDriveJobs.Remove(job);
@@ -131,6 +134,7 @@ namespace itexam_v2.Services.Practices
         /// </summary>
         internal static async Task SweepExpiredPracticesAsync(CancellationToken stopping)
         {
+            if (QaIsolation.Enabled) return;
             List<int> ids;
             using (var db = OpenDb())
             {
@@ -159,6 +163,7 @@ namespace itexam_v2.Services.Practices
 
         internal static async Task<bool> ExpirePracticeAsync(int practiceId)
         {
+            if (QaIsolation.Enabled) return false;
             using (var db = OpenDb())
             using (var transaction = db.Database.BeginTransaction())
             {
@@ -226,6 +231,7 @@ namespace itexam_v2.Services.Practices
         internal static async Task<bool> ProcessNextAsync(IPracticeFileStorage storage, IPracticeFolderStore folderStore,
             CancellationToken stopping)
         {
+            if (QaIsolation.Enabled) return false;
             Guid token = Guid.NewGuid();
             Claim claim;
             using (var db = OpenDb())
@@ -358,6 +364,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
         internal static async Task<bool> StoreExamFileAsync(ItExamDbContext db, ExamPracticeArtifact artifact, CloudFileMetadata file,
             string permissionId, DateTime now)
         {
+            QaIsolation.ThrowIfEnabled();
             var attempt = artifact.Attempt;
             bool open = ExamWorkflowService.AcceptsAnswers(attempt, now);
             artifact.CloudFileId = file.CloudFileId;
@@ -706,6 +713,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", claim.Id
 
         internal static void Start()
         {
+            if (QaIsolation.Enabled) return;
             if (HostingEnvironment.IsHosted && Interlocked.Exchange(ref _started, 1) == 0)
                 _ = new PracticeDriveQueueWorker();
         }
@@ -718,6 +726,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", claim.Id
 
         internal static void Wake()
         {
+            if (QaIsolation.Enabled) return;
             if (!HostingEnvironment.IsHosted || Interlocked.Exchange(ref _running, 1) != 0)
                 return;
             try
@@ -735,6 +744,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", claim.Id
         {
             try
             {
+                if (QaIsolation.Enabled) return;
                 if (DateTime.UtcNow >= _nextSweepUtc)
                 {
                     _nextSweepUtc = DateTime.UtcNow.AddSeconds(15);

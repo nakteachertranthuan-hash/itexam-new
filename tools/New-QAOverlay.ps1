@@ -47,6 +47,19 @@ foreach ($required in @('bin\itexam-v2.dll','bin\Newtonsoft.Json.dll','bin\Entit
 $web.configuration.'system.web'.compilation.SetAttribute('debug','false')
 $web.configuration.'system.web'.customErrors.SetAttribute('mode','RemoteOnly')
 $web.Save((Join-Path $review.FullName 'Web.config.review-template.txt'))
+# Separate initial QA smoke configuration: no SQL session initialization; all managed requests gated.
+# Never use this template for full QA or production.
+[xml]$smokeWeb = $web.OuterXml
+$session = $smokeWeb.configuration.'system.web'.sessionState
+$session.SetAttribute('mode','Off')
+$session.RemoveAttribute('customProvider')
+$providers = $session.SelectSingleNode('providers')
+if ($providers) { [void]$session.RemoveChild($providers) }
+$modules = $smokeWeb.configuration.'system.webServer'.modules
+$modules.SetAttribute('runAllManagedModulesForAllRequests','true')
+$sessionAdd = $modules.SelectSingleNode("add[@name='Session']")
+if ($sessionAdd) { [void]$modules.RemoveChild($sessionAdd) }
+$smokeWeb.Save((Join-Path $review.FullName 'Web.config.qa-smoke.review-template.txt'))
 Copy-Item -LiteralPath (Join-Path $repo 'Views\Web.config') -Destination (Join-Path $review.FullName 'Views.Web.config.review-template.txt')
 Copy-Item -LiteralPath (Join-Path $repo 'App_Data\config.xml') -Destination (Join-Path $review.FullName 'App_Data.config.xml.review-template.txt')
 $settings = @'
@@ -56,6 +69,9 @@ $settings = @'
 </appSettings>
 '@
 Set-Content -LiteralPath (Join-Path $review.FullName 'AppSettings.config.review-template.txt') -Value $settings -Encoding UTF8
+$smokeSettings = $settings.Replace('<appSettings>',"<appSettings>`r`n  <add key=""QA:IsolationMode"" value=""true""/>")
+Set-Content -LiteralPath (Join-Path $review.FullName 'AppSettings.config.qa-smoke.review-template.txt') -Value $smokeSettings -Encoding UTF8
+
 Copy-Item -LiteralPath (Join-Path $repo 'tools\Test-QAConfig.ps1') -Destination $review.FullName
 Copy-Item -LiteralPath (Join-Path $repo 'docs\qa-overlay-deploy.md') -Destination $review.FullName
 # Verify final inventory has no root/server config, App_Data, credentials or SQL backup.
@@ -68,6 +84,6 @@ foreach ($file in $entries) {
 $inventory = @(Get-ChildItem -LiteralPath $out -Recurse -File | Sort-Object FullName | ForEach-Object {
     [pscustomobject]@{path=$_.FullName.Substring($out.Length+1).Replace('\','/');bytes=$_.Length;sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
 })
-[pscustomobject]@{source_commit=$SourceCommit;source_tree_verified_baseline='bb274a882e71819c8712643b85754b33a724d9bf';run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;overlay_file_count=$entries.Count;files=$inventory} |
+[pscustomobject]@{source_commit=$SourceCommit;source_tree_verified_baseline=$SourceCommit;run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;overlay_file_count=$entries.Count;files=$inventory} |
     ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $out 'manifest.json') -Encoding UTF8
 Write-Host "QA overlay ready: $($entries.Count) files; root/server configuration excluded; no deployment performed."

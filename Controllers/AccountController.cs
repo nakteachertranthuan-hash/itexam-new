@@ -12,6 +12,7 @@ using itexam_v2.Filters;
 using itexam_v2.Helpers.Email;
 using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Auth;
+using itexam_v2.Services;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Email;
@@ -38,6 +39,8 @@ namespace itexam_v2.Controllers
 
         public AccountController()
         {
+            // The QA smoke GET never constructs a DbContext or integration services.
+            if (QaIsolation.Enabled) return;
             _db = new ItExamDbContext();
             _sessionHelper = new SessionHelper();
             var providerFactory = new AuthProviderFactory();
@@ -53,6 +56,7 @@ namespace itexam_v2.Controllers
         [AllowAnonymous]
         public async Task<ActionResult> Login(string returnUrl)
         {
+            if (QaIsolation.Enabled) return View("QaLoginSmoke");
             if (_sessionHelper.GetCurrentSession() != null)
             {
                 if ((await new AuthVerificationService(_db, _sessionHelper).VerifyActiveSessionAsync(requireCompletedProfile: false)).IsSuccess)

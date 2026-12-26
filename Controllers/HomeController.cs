@@ -2,6 +2,7 @@
 using itexam_v2.Helpers.Email;
 using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Auth;
+using itexam_v2.Services;
 using System.Net;
 using System.Web.Mvc;
 
@@ -43,6 +44,7 @@ namespace itexam_v2.Controllers
         public ActionResult Privacy()
         {
             ViewBag.Title = "Chính sách quyền riêng tư";
+            if (QaIsolation.Enabled) ViewBag.QaSmoke = true;
             return View();
         }
 

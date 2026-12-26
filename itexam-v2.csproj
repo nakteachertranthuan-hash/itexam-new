@@ -474,6 +474,7 @@
     <Compile Include="Helpers\Email\RazorViewRenderer.cs" />
     <Compile Include="Helpers\Security\PasswordStrengthPolicy.cs" />
     <Compile Include="Services\CloudStorage\AvatarImageProcessor.cs" />
+    <Compile Include="Services\QaIsolation.cs" />
     <Compile Include="Services\CloudStorage\GoogleDriveStorageProvider.cs" />
     <Compile Include="Services\CloudStorage\DriveRetry.cs" />
     <Compile Include="Services\LoadMetrics.cs" />
@@ -752,6 +753,7 @@
     <Content Include="Views\Auth\Login.cshtml" />
     <Content Include="Views\Account\Activate.cshtml" />
     <Content Include="Views\Account\Login.cshtml" />
+    <Content Include="Views\Account\QaLoginSmoke.cshtml" />
     <Content Include="Views\Account\CompleteProfile.cshtml" />
     <Content Include="Views\Account\Profile.cshtml" />
     <Content Include="Views\Account\ForgotPassword.cshtml" />

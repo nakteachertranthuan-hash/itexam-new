@@ -35,6 +35,7 @@ namespace itexam_v2.Services.Exams
 
         internal static void Start()
         {
+            if (QaIsolation.Enabled) return;
             if (HostingEnvironment.IsHosted && Interlocked.Exchange(ref _started, 1) == 0)
                 _ = new ExamPracticeCaptureWorker();
         }
@@ -47,6 +48,7 @@ namespace itexam_v2.Services.Exams
 
         internal static void Wake()
         {
+            if (QaIsolation.Enabled) return;
             if (!HostingEnvironment.IsHosted || Interlocked.Exchange(ref _running, 1) != 0)
                 return;
             try
@@ -64,6 +66,7 @@ namespace itexam_v2.Services.Exams
         {
             try
             {
+                if (QaIsolation.Enabled) return;
                 if (DateTime.UtcNow >= _nextSweepUtc)
                 {
                     await ExamPracticeCaptureOutbox.SweepAsync(stopping);
@@ -101,6 +104,7 @@ namespace itexam_v2.Services.Exams
 
         internal static async Task<bool> ProcessNextAsync(IPracticeFileStorage storage, CancellationToken stopping)
         {
+            if (QaIsolation.Enabled) return false;
             Guid token = Guid.NewGuid();
             Claim claim;
             ExamPracticeArtifact artifact;

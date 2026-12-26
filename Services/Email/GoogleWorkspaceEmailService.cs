@@ -125,6 +125,7 @@ namespace itexam_v2.Services.Email
 
         private static GoogleCredential LoadCredentialSync()
         {
+            QaIsolation.ThrowIfEnabled();
             string senderEmail = ConfigurationManager.AppSettings["GoogleSenderEmail"]?.Trim();
             string inlineJson = Environment.GetEnvironmentVariable(ServiceAccountJsonEnvVar);
             bool useInlineJson = !string.IsNullOrWhiteSpace(inlineJson);
@@ -186,6 +187,7 @@ namespace itexam_v2.Services.Email
             string htmlBody,
             CancellationToken cancellationToken = default(CancellationToken))
         {
+            QaIsolation.ThrowIfEnabled();
             if (string.IsNullOrWhiteSpace(_senderEmail))
                 throw new EmailDeliveryException(EmailDeliveryStage.CredentialKeyLoad,
                     "GoogleSenderEmail is missing from AppSettings.config");

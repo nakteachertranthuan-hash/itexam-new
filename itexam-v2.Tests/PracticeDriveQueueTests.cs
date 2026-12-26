@@ -18,6 +18,7 @@ using itexam_v2.Data;
 using itexam_v2.Migrations;
 using itexam_v2.Models.Cloud;
 using itexam_v2.Models.Entities;
+using itexam_v2.Services;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Practices;
 using NUnit.Framework;
@@ -212,6 +213,54 @@ namespace itexam_v2.Tests
             PracticeDriveQueue.OpenDb = () => OpenContext(connectionString);
             try
             {
+                // A QA-like expired practice with a stored Drive reference and no queued work:
+                // the isolated sweep must not create a job, access Drive, or alter the row.
+                int isolatedPracticeId;
+                using (var db = OpenContext(connectionString))
+                {
+                    var student = db.Users.Single(u => u.Username == "hs_khoi6");
+                    var existing = new StudentPractice
+                    {
+                        StudentId = student.Id,
+                        PracticeTitle = "qa-isolation-existing",
+                        AppType = WorkspaceAppType.GoogleDocs,
+                        CloudFileId = "isolated-fake-existing-id",
+                        FileUrl = "https://example.invalid/qa",
+                        EmbedUrl = "https://example.invalid/embed",
+                        PermissionId = "fake-existing-permission",
+                        AccessMode = WorkspaceAccessMode.AnyoneCanEdit,
+                        StorageVersion = PracticeStorageVersions.V1,
+                        EditExpiresAt = DateTime.Now.AddMinutes(-1),
+                        Status = PracticeStatus.InProgress
+                    };
+                    db.StudentPractices.Add(existing);
+                    await db.SaveChangesAsync();
+                    isolatedPracticeId = existing.Id;
+                    Assert.That(db.PracticeDriveJobs.Any(), Is.False);
+                }
+                var previousMode = QaIsolation.ReadSetting;
+                try
+                {
+                    QaIsolation.ReadSetting = () => "true";
+                    var isolatedDrive = new QueueDrive();
+                    await PracticeDriveQueue.SweepExpiredPracticesAsync(CancellationToken.None);
+                    Assert.That(await PracticeDriveQueue.ProcessNextAsync(isolatedDrive, null, CancellationToken.None), Is.False);
+                    Assert.That(isolatedDrive.CreateCalls, Is.Zero);
+                    using (var db = OpenContext(connectionString))
+                    {
+                        var existing = db.StudentPractices.Single(p => p.Id == isolatedPracticeId);
+                        Assert.That(db.PracticeDriveJobs.Any(), Is.False);
+                        Assert.That(existing.CloudFileId, Is.EqualTo("isolated-fake-existing-id"));
+                        Assert.That(existing.PermissionId, Is.EqualTo("fake-existing-permission"));
+                        Assert.That(existing.Status, Is.EqualTo(PracticeStatus.InProgress));
+                        Assert.That(existing.AccessMode, Is.EqualTo(WorkspaceAccessMode.AnyoneCanEdit));
+                        // Disposable test fixture only; remove the synthetic row after validating preservation.
+                        db.StudentPractices.Remove(existing);
+                        await db.SaveChangesAsync();
+                    }
+                }
+                finally { QaIsolation.ReadSetting = previousMode; }
+
                 int practiceId;
                 using (var db = OpenContext(connectionString))
                 {

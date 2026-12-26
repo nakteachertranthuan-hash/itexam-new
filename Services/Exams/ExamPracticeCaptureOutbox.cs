@@ -38,6 +38,7 @@ namespace itexam_v2.Services.Exams
         internal static async Task<bool> EnqueueAsync(ItExamDbContext db, ExamPracticeArtifact artifact,
             DateTime? submitTime, DateTime expiresAt, bool capture, bool retryFailed = false, bool useLegacyCutoff = false)
         {
+            QaIsolation.ThrowIfEnabled();
             await db.Database.SqlQuery<int>("SELECT ArtifactId FROM dbo.ExamPracticeCaptureJobs WITH (UPDLOCK) WHERE ArtifactId = @p0", artifact.Id)
                 .ToListAsync();
             var job = await db.ExamPracticeCaptureJobs.FindAsync(artifact.Id);
@@ -72,6 +73,7 @@ namespace itexam_v2.Services.Exams
 
         internal static async Task SweepAsync(CancellationToken stopping)
         {
+            if (QaIsolation.Enabled) return;
             using (var db = new ItExamDbContext())
             {
                 DateTime now = DateTime.Now;

@@ -56,6 +56,7 @@ namespace itexam_v2.Services.Auth
 
         public async Task<model_Result<AuthIdentityResult>> VerifyTokenOrInputAsync(AuthCredentialRequest request)
         {
+            if (QaIsolation.Enabled) return model_Result<AuthIdentityResult>.Fail(QaIsolation.BlockedMessage);
             if (request == null || string.IsNullOrWhiteSpace(request.GoogleIdToken))
             {
                 return model_Result<AuthIdentityResult>.Fail("Không nhận được mã xác thực (ID Token) từ Google.");
