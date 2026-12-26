@@ -765,19 +765,145 @@ function Remove-ITExamG1OwnedHostCert([bool]$iisGone,[bool]$sqlStopped){
   }
  }
 }
+# Owned temporary file cleanup: fixed lab categories only, no ACL changes,
+# no unowned process termination, and short retries solely for transient IO.
+function Get-ITExamG1PrivateCategory([string]$name){
+ if($name -ceq 'site'){return 'site'}
+ if($name -ceq 'downloads'){return 'downloads'}
+ if($name -ceq 'lab.cer'){return 'certificate-file'}
+ if($name -cmatch '^route-probe-private-[0-9a-f]{32}$'){return 'probe-private'}
+ return 'unexpected'
+}
+function Test-ITExamG1PrivateTransientCode([int]$code){return ($code -in @(32,33,145))}
+function Get-ITExamG1PrivateIoCode($record){
+ $cursor=$record.Exception
+ for($i=0;$i -lt 5 -and $null -ne $cursor;$i++){
+  if($cursor -is [IO.IOException] -or $cursor -is [UnauthorizedAccessException]){return [int]($cursor.HResult -band 65535)}
+  $cursor=$cursor.InnerException
+ }
+ return 0
+}
+function Get-ITExamG1PrivateItemOrNull([string]$path){
+ try{return Get-Item -LiteralPath $path -Force -ErrorAction Stop}
+ catch [System.Management.Automation.ItemNotFoundException]{return $null}
+}
+function Confirm-ITExamG1PrivateRemovalShutdown([bool]$iisGone,[bool]$sqlStopped){
+ Assert-ITExamG1CleanupRelease $iisGone $sqlStopped
+ Need (-not $script:createdSite -and -not $script:createdPool -and (Test-ITExamG1OwnedSqlStopped)) 'Private removal requires current owned shutdown proof.'
+ if(Get-Module WebAdministration){
+  $manager=[Microsoft.Web.Administration.ServerManager]::new()
+  try{
+   Need ($null -eq $manager.Sites[$pool] -and $null -eq $manager.ApplicationPools[$pool] -and
+         @($manager.WorkerProcesses|Where-Object{$_.AppPoolName -ceq $pool}).Count -eq 0) 'Owned IIS objects changed before private removal.'
+  }finally{$manager.Dispose()}
+ }else{Need ($null -eq $runtimeWorker) 'Owned IIS shutdown identity unavailable before private removal.'}
+ if($runtimeWorker){
+  $tracked=@{};$tracked[(Get-ITExamG1TrackedWorkerKey $runtimeWorker)]=$runtimeWorker
+  Need (TrackedOwnedWorkersExited $tracked) 'Owned IIS worker reappeared before private removal.'
+ }
+}
+function Assert-ITExamG1PrivateTree([string]$path,[string]$ownedParent){
+ $script:privateTreeReason='outside-parent'
+ $prefix=[IO.Path]::GetFullPath($ownedParent).TrimEnd('\')+'\'
+ $full=[IO.Path]::GetFullPath($path)
+ Need ($full.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) 'Private removal path outside owned parent.'
+ $script:privateTreeReason='root-lookup'
+ $item=Get-ITExamG1PrivateItemOrNull $full
+ if($null -eq $item){$script:privateTreeReason='none';return}
+ $script:privateTreeReason='root-link'
+ Need (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Private removal root link refused.'
+ if(-not $item.PSIsContainer){$script:privateTreeReason='none';return}
+ $treePrefix=$full.TrimEnd('\')+'\'
+ $pending=New-Object Collections.Generic.Stack[string]
+ $pending.Push($full);$count=0
+ while($pending.Count -gt 0){
+  $dir=$pending.Pop()
+  $script:privateTreeReason='tree-enumeration'
+  foreach($child in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop)){
+   $count++
+   $script:privateTreeReason='tree-count'
+   Need ($count -le 20000) 'Private removal tree count refused.'
+   $script:privateTreeReason='descendant-boundary'
+   Need ([IO.Path]::GetFullPath($child.FullName).StartsWith($treePrefix,[StringComparison]::OrdinalIgnoreCase)) 'Private removal descendant boundary refused.'
+   $script:privateTreeReason='descendant-link'
+   Need (-not ($child.Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Private removal descendant link refused.'
+   if($child.PSIsContainer){$pending.Push($child.FullName)}
+  }
+ }
+ $script:privateTreeReason='none'
+}
+function Remove-ITExamG1PrivateTarget([string]$path,[string]$ownedParent,[string]$category,[bool]$iisGone,[bool]$sqlStopped){
+ Need ($category -cin @('site','downloads','certificate-file','probe-private','pinned-materialization')) 'Private removal path category refused.'
+ $full=[IO.Path]::GetFullPath($path);$parent=[IO.Path]::GetFullPath($ownedParent).TrimEnd('\')
+ Need ((Split-Path $full -Parent).TrimEnd('\') -ieq $parent) 'Private removal must be a direct owned child.'
+ $name=[IO.Path]::GetFileName($full)
+ Need (($category -ceq 'pinned-materialization' -and $name -ceq 'itexam-g1-route-pinned') -or
+       ($category -cne 'pinned-materialization' -and (Get-ITExamG1PrivateCategory $name) -ceq $category)) 'Private removal path/category mismatch.'
+ $script:privateTreeReason='none'
+ for($attempt=1;$attempt -le 3;$attempt++){
+  $phase='shutdown'
+  try{
+   Confirm-ITExamG1PrivateRemovalShutdown $iisGone $sqlStopped
+   $phase='boundary-and-link'
+   Assert-ITExamG1PrivateTree $path $ownedParent
+   $item=Get-ITExamG1PrivateItemOrNull $path
+   if($null -eq $item){return}
+   $phase='delete'
+   Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop
+   $phase='verify-absent'
+   Need ($null -eq (Get-ITExamG1PrivateItemOrNull $path)) 'Owned private target remains.'
+   return
+  }catch{
+   $code=Get-ITExamG1PrivateIoCode $_
+   $reason=if($script:privateTreeReason -cin @('none','outside-parent','root-lookup','root-link','tree-enumeration','tree-count','descendant-boundary','descendant-link')){$script:privateTreeReason}else{'none'}
+   Mark ('FAIL private removal category='+$category+' phase='+$phase+' reason='+$reason+' attempt='+$attempt+' ioCode='+$code)
+   if($phase -cne 'delete' -or $attempt -ge 3 -or -not (Test-ITExamG1PrivateTransientCode $code)){throw 'Owned private removal failed closed.'}
+   Start-Sleep -Seconds $attempt
+  }
+ }
+}
 function Remove-ITExamG1PrivateFiles([bool]$iisGone,[bool]$sqlStopped){
  Assert-ITExamG1CleanupRelease $iisGone $sqlStopped
- foreach($item in @(Get-ChildItem -LiteralPath $lab -Force|Where-Object{$_.FullName -ine $report})){
-  Need ($item.FullName.StartsWith($lab.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)) 'Owned lab file boundary changed.'
-  Remove-Item -LiteralPath $item.FullName -Recurse -Force
-  Need (-not (Test-Path -LiteralPath $item.FullName)) 'Owned lab private file remains.'
+ Confirm-ITExamG1PrivateRemovalShutdown $iisGone $sqlStopped
+ # The two private roots must be direct children of the exact runner-owned
+ # temp directory. Refuse a relative/redirected/reparse ancestor before any deletion.
+ $rawTemp=[string]$env:RUNNER_TEMP
+ Need ($rawTemp -cmatch '^[A-Za-z]:\\' -and $rawTemp -notmatch '(^|[\\/])\.\.?([\\/]|$)') 'Runner temp lexical path refused.'
+ $lexical=[IO.Path]::GetFullPath($rawTemp).TrimEnd('\')
+ $resolved=Resolve-Path -LiteralPath $rawTemp -ErrorAction Stop
+ Need ($resolved.Provider.Name -ceq 'FileSystem') 'Runner temp filesystem provider refused.'
+ $temp=[IO.Path]::GetFullPath($resolved.ProviderPath).TrimEnd('\')
+ Need ($temp -ieq $lexical -and $rawTemp.TrimEnd('\') -ieq $lexical -and $temp -ine [IO.Path]::GetPathRoot($temp).TrimEnd('\')) 'Runner temp lexical/resolved path mismatch.'
+ $ancestor=Get-Item -LiteralPath $temp -Force -ErrorAction Stop
+ Need ($ancestor.FullName -ieq $temp) 'Runner temp directory identity mismatch.'
+ $depth=0
+ while($null -ne $ancestor){
+  $depth++
+  Need ($depth -le 32 -and $ancestor.PSIsContainer -and -not ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Runner temp ancestor directory/reparse guard refused.'
+  if($null -eq $ancestor.Parent){break}
+  $ancestor=Get-Item -LiteralPath $ancestor.Parent.FullName -Force -ErrorAction Stop
  }
- if(Test-Path -LiteralPath $pinnedRoot){
+ Need ([IO.Path]::GetFullPath($lab) -ieq (Join-Path $temp 'itexam-iis-load-lab')) 'Owned lab root mismatch.'
+ $rootItem=Get-ITExamG1PrivateItemOrNull $lab
+ Need ($null -ne $rootItem -and $rootItem.PSIsContainer -and -not ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Owned lab root missing or linked.'
+ $reportItem=Get-ITExamG1PrivateItemOrNull $report
+ Need ($null -ne $reportItem -and $reportItem.PSIsContainer -and -not ($reportItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Owned report root missing or linked.'
+ # Classify every direct child before deleting any; report is always preserved.
+ $children=@(Get-ChildItem -LiteralPath $lab -Force -ErrorAction Stop|Where-Object{$_.FullName -ine $report})
+ foreach($item in $children){
+  $category=Get-ITExamG1PrivateCategory $item.Name
+  if($category -ceq 'unexpected'){Mark 'FAIL private removal category=unexpected phase=whitelist ioCode=0';throw 'Unrecognized root child; private removal refused.'}
+ }
+ foreach($item in $children){
+  Remove-ITExamG1PrivateTarget $item.FullName $lab (Get-ITExamG1PrivateCategory $item.Name) $iisGone $sqlStopped
+ }
+ if($null -ne (Get-ITExamG1PrivateItemOrNull $pinnedRoot)){
   Need $script:pinnedOwned 'Pinned materialization ownership unverified; refuse removal.'
-  Need ([IO.Path]::GetFullPath($pinnedRoot) -ieq (Join-Path (Resolve-Path $env:RUNNER_TEMP).Path 'itexam-g1-route-pinned')) 'Pinned directory mismatch.'
-  Remove-Item -LiteralPath $pinnedRoot -Recurse -Force
+  Need ([IO.Path]::GetFullPath($pinnedRoot) -ieq (Join-Path $temp 'itexam-g1-route-pinned')) 'Pinned directory mismatch.'
+  Remove-ITExamG1PrivateTarget $pinnedRoot $temp 'pinned-materialization' $iisGone $sqlStopped
  }
- Need (-not (Test-Path -LiteralPath $pinnedRoot)) 'Pinned temporary files remain.'
+ Need ($null -eq (Get-ITExamG1PrivateItemOrNull $pinnedRoot)) 'Pinned temporary files remain.'
+ Need (@(Get-ChildItem -LiteralPath $lab -Force -ErrorAction Stop|Where-Object{$_.FullName -ine $report}).Count -eq 0) 'Owned private lab files remain.'
 }
 function Protect-ITExamG1Report{
  $secrets=@($script:clientPassword,$script:webPassword,$script:fixturePassword,$script:cleanupPassword)|Where-Object{$_}

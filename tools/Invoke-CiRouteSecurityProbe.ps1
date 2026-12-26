@@ -140,7 +140,7 @@ function HashText([string]$value){
  finally{$sha.Dispose()}
 }
 $connection.Open()
-$private=$null;$probeProcess=$null;$updated=$false;$code=$null;$stage='scope-sql-identity';$script:probeDigestKey='none'
+$private=$null;$probeProcess=$null;$updated=$false;$code=$null;$stage='scope-sql-identity';$script:probeDigestKey='none';$script:probeDigestReason='none';$script:probeDigestCount=-1L;$script:probeDigestJsonRows=-1L;$script:probeDigestKind='none'
 $oldEnv=@{}
 $envNames=@('TARGET_URL','STAGING_HOSTS','QA_PREFIX','STUDENTS','EXAM_ID','TOPIC_ID','MODE','LOGIN_WINDOW_SECONDS',
  'WORK_SECONDS','SAVE_EVERY_SECONDS','LOADTEST_ROOM_CODE','ROUTE_PROBE_SCOPE_FILE','ROUTE_PROBE_RUNTIME_SHA',
@@ -272,17 +272,89 @@ SELECT CASE WHEN EXISTS (
  }
  $script:probeDigestKey='none'
  Write-Host ('PASS schema-derived digest column and primary-key metadata for '+$domainColumns.Count+' scoped query keys.')
+ # The SQL scalar of FOR JSON PATH for no rows may be NULL (or an empty
+ # string/array depending on result shape). Only an independently counted
+ # empty result can map to canonical N'[]'. Nonempty invalid or discrepant
+ # JSON is a hard failure, not a coalesce-to-empty shortcut.
+ function Assert-ITExamG1DigestRow([long]$count,[string]$kind,[long]$jsonRows,[string]$digest){
+  Need ($count -ge 0 -and $jsonRows -eq $count -and $digest -cmatch '^[0-9A-Fa-f]{64}$') 'Digest scalar/count mismatch.'
+  if($count -eq 0){
+   Need ($kind -cin @('null','empty','empty-array') -and $digest.ToLowerInvariant() -ceq '5ee9173b1b564e61afd2359a897c180b5ea83875a91a28537df4202aad4b3aa7'}) 'Empty domain JSON is not canonical.'
+  }else{Need ($kind -ceq 'nonempty-array') 'Nonempty domain JSON is not an array.'}
+ }
+ function Read-ITExamG1DomainDigest([string]$orderedQuery,[hashtable]$parameters){
+  $script:probeDigestReason='sql-read';$script:probeDigestCount=-1L;$script:probeDigestJsonRows=-1L;$script:probeDigestKind='none'
+  Need ($orderedQuery -cmatch ' ORDER BY [A-Za-z_][A-Za-z0-9_]*$') 'Digest ordered query shape refused.'
+  $filtered=[regex]::Replace($orderedQuery,' ORDER BY [A-Za-z_][A-Za-z0-9_]*$','')
+  # Same filter twice in one statement on the isolated scoped fixture;
+  # return only counts, fixed JSON kind and SQL-side SHA256, never raw JSON.
+  $q=@"
+SELECT j.MatchCount,j.JsonKind,j.JsonRows,
+CASE WHEN j.MatchCount=j.JsonRows AND
+ ((j.MatchCount=0 AND j.JsonKind IN(N'null',N'empty',N'empty-array')) OR
+  (j.MatchCount>0 AND j.JsonKind=N'nonempty-array'))
+ THEN CONVERT(varchar(64),HASHBYTES('SHA2_256',CONVERT(varbinary(max),
+   CASE WHEN j.MatchCount=0 THEN N'[]' ELSE j.Payload END)),2)
+ ELSE NULL END AS DigestHex
+FROM (
+ SELECT s.MatchCount,s.Payload,s.JsonKind,
+  (SELECT COUNT_BIG(*) FROM OPENJSON(CASE WHEN ISJSON(s.Payload)=1 THEN s.Payload ELSE N'[]' END)) AS JsonRows
+ FROM (
+  SELECT x.MatchCount,x.Payload,
+   CASE WHEN x.Payload IS NULL THEN N'null'
+        WHEN DATALENGTH(x.Payload)=0 THEN N'empty'
+        WHEN DATALENGTH(x.Payload)=4 AND x.Payload=N'[]' THEN N'empty-array'
+        WHEN ISJSON(x.Payload)=1 AND DATALENGTH(x.Payload)>4 AND LEFT(x.Payload,1)=N'[' AND RIGHT(x.Payload,1)=N']' THEN N'nonempty-array'
+        ELSE N'invalid' END AS JsonKind
+  FROM (SELECT (SELECT COUNT_BIG(*) FROM ($filtered) AS CountRows) AS MatchCount,
+               ($orderedQuery FOR JSON PATH, INCLUDE_NULL_VALUES) AS Payload) x
+ ) s
+) j
+"@
+  $cmd=Command $q $parameters
+  try{
+   $reader=$cmd.ExecuteReader()
+   try{
+    Need ($reader.Read() -and $reader.FieldCount -eq 4) 'Digest scalar row missing.'
+    $count=$reader.GetInt64(0);$kind=$reader.GetString(1);$jsonRows=$reader.GetInt64(2)
+    $script:probeDigestCount=$count;$script:probeDigestJsonRows=$jsonRows;$script:probeDigestKind=$kind
+    $script:probeDigestReason='count-shape'
+    Need (-not $reader.IsDBNull(3)) 'Digest SQL returned invalid count/JSON shape.'
+    $digest=$reader.GetString(3)
+    Need (-not $reader.Read() -and -not $reader.NextResult()) 'Unexpected additional digest rows/results.'
+    $script:probeDigestReason='canonical-hash'
+    Assert-ITExamG1DigestRow $count $kind $jsonRows $digest
+    $script:probeDigestReason='none'
+    return [pscustomobject]@{count=$count;kind=$kind;digest=$digest.ToLowerInvariant()}
+   }finally{$reader.Dispose()}
+  }finally{$cmd.Dispose()}
+ }
+ $stage='scope-sql-json-fixture'
+ $script:probeDigestKey='synthetic-json'
+ $jsonBase='SELECT * FROM (VALUES (1),(2)) AS Synthetic(Id) WHERE Id<='
+ $empty=Read-ITExamG1DomainDigest ($jsonBase+'0 ORDER BY Id') @{}
+ $one=Read-ITExamG1DomainDigest ($jsonBase+'1 ORDER BY Id') @{}
+ $two=Read-ITExamG1DomainDigest ($jsonBase+'2 ORDER BY Id') @{}
+ Need ($empty.count -eq 0 -and $one.count -eq 1 -and $two.count -eq 2 -and
+       $empty.digest -cne $one.digest -and $one.digest -cne $two.digest) 'Synthetic SQL JSON cardinality/hash proof failed.'
+ Write-Host ('PASS actual scoped SQL JSON scalar fixture empty-kind='+$empty.kind+'; counts 0,1,2; exact canonical empty hash.')
+ $script:probeDigestKey='none'
  function DomainDigest{
-  $parts=@()
+  $parts=@();$counts=[ordered]@{}
   foreach($name in $domainQueries.Keys){
    $script:probeDigestKey=$name
-   $q='SELECT CONVERT(varchar(64),HASHBYTES(''SHA2_256'',CONVERT(varbinary(max),('+$domainQueries[$name]+' FOR JSON PATH, INCLUDE_NULL_VALUES))),2)'
-   $digest=[string](Scalar $q $params)
-   Need ($digest -match '^[0-9A-Fa-f]{64}$') 'Could not digest domain rows.'
-   $parts+=($name+':'+$digest.ToLowerInvariant())
+   $row=Read-ITExamG1DomainDigest $domainQueries[$name] $params
+   $counts[$name]=$row.count
+   $parts+=($name+':'+$row.count.ToString([Globalization.CultureInfo]::InvariantCulture)+':'+$row.digest)
   }
   $script:probeDigestKey='none'
-  return HashText ($parts -join '|')
+  Need ($counts.Count -eq $domainQueries.Count) 'Digest query count mismatch.'
+  return [pscustomobject]@{digest=(HashText ($parts -join '|'));counts=$counts;queryCount=$counts.Count}
+ }
+ function SameDomainDigest($a,$b){
+  if($a.digest -cne $b.digest -or $a.queryCount -ne $b.queryCount -or $a.counts.Count -ne $b.counts.Count){return $false}
+  foreach($key in $a.counts.Keys){if(-not $b.counts.Contains($key) -or $a.counts[$key] -ne $b.counts[$key]){return $false}}
+  return $true
  }
  $stage='scope-private-fixture'
  $private=Join-Path $lab ('route-probe-private-'+[Guid]::NewGuid().ToString('N'))
@@ -313,7 +385,7 @@ SELECT CASE WHEN EXISTS (
  RunProbe (Join-Path $repo 'loadtest\route-security-probe.js') 'negative'
  $stage='negative-domain-digest'
  $after=DomainDigest
- Need ($before -ceq $after) 'Denied requests changed domain SQL digest.'
+ Need (SameDomainDigest $before $after) 'Denied requests changed domain SQL digest.'
  Write-Host 'PASS denied HTTP methods / authentication / CSRF / query filters: unchanged scoped SQL digest.'
  $stage='protected positive exam / CAS prepare'
  $examScript=Join-Path $repo 'loadtest\g1-route-exam-cas.js'
@@ -342,7 +414,7 @@ WHERE AttemptId=@attempt AND
  SetProbeEnv 'ROUTE_PROBE_EXAM_PHASE' 'stale'
  RunProbe $examScript 'cas-stale'
  $staleAfter=DomainDigest
- Need ($staleBefore -ceq $staleAfter) 'Stale manual final-answer batch changed domain SQL digest.'
+ Need (SameDomainDigest $staleBefore $staleAfter) 'Stale manual final-answer batch changed domain SQL digest.'
  $stage='lost ACK exact replay + valid newer revision + fresh sibling submit'
  SetProbeEnv 'ROUTE_PROBE_EXAM_PHASE' 'confirm'
  RunProbe $examScript 'cas-confirm'
@@ -357,7 +429,7 @@ WHERE AttemptId=@attempt AND
  SetProbeEnv 'ROUTE_PROBE_EXAM_PHASE' 'receipt'
  RunProbe $examScript 'cas-receipt'
  $receiptAfter=DomainDigest
- Need ($receiptBefore -ceq $receiptAfter) 'Repeated receipt changed submitted domain SQL digest.'
+ Need (SameDomainDigest $receiptBefore $receiptAfter) 'Repeated receipt changed submitted domain SQL digest.'
  @((Get-Content -LiteralPath (Join-Path $private 'cas-prepare-console.log'))+
    (Get-Content -LiteralPath (Join-Path $private 'cas-confirm-console.log'))) |
   Set-Content -LiteralPath (Join-Path $private 'positive-console.log') -Encoding UTF8
@@ -412,8 +484,8 @@ WHERE AttemptId=@attempt AND
   Copy-Item -LiteralPath (Join-Path $private $name) -Destination $evidenceDir
  }
  [ordered]@{sourceSha=$ApprovedRuntimeSha;harnessSha=$ApprovedHarnessSha;manifestSha256=$ApprovedManifestSha256;
-  fixturePrefix=$Prefix;negativeExit=0;positiveExit=0;beforeDomainDigest=$before;afterDenialsDomainDigest=$after;
-  domainDigestEqual=$true;staleManualBatchSqlUnchanged=$true;staleManualBefore=$staleBefore;staleManualAfter=$staleAfter;lostAckExactReplayVerified=$true;newerAnswerAndFreshSiblingVerified=$true;receiptReplaySqlUnchanged=$true;receiptBefore=$receiptBefore;receiptAfter=$receiptAfter;protectedCodeAbsentFromScopedLogs=$true;fixtureCodeRestored=$true;metricLogCount=$metricFiles.Count;teacherProbe=$true;drawioPositive=$true;lessonPositive=($LessonId -gt 0);
+  fixturePrefix=$Prefix;negativeExit=0;positiveExit=0;beforeDomainDigest=$before.digest;afterDenialsDomainDigest=$after.digest;beforeDomainCounts=$before.counts;afterDenialsDomainCounts=$after.counts;domainQueryCount=$before.queryCount;
+  domainDigestEqual=$true;staleManualBatchSqlUnchanged=$true;staleManualBefore=$staleBefore.digest;staleManualAfter=$staleAfter.digest;staleManualBeforeCounts=$staleBefore.counts;staleManualAfterCounts=$staleAfter.counts;lostAckExactReplayVerified=$true;newerAnswerAndFreshSiblingVerified=$true;receiptReplaySqlUnchanged=$true;receiptBefore=$receiptBefore.digest;receiptAfter=$receiptAfter.digest;receiptBeforeCounts=$receiptBefore.counts;receiptAfterCounts=$receiptAfter.counts;protectedCodeAbsentFromScopedLogs=$true;fixtureCodeRestored=$true;metricLogCount=$metricFiles.Count;teacherProbe=$true;drawioPositive=$true;lessonPositive=($LessonId -gt 0);
   ackReconciliation='CALLER MUST RUN reconcile.py against positive-console.log before declaring PASS';lessonProbe=($LessonId -gt 0)
  }|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $evidenceDir 'route-probe.json') -Encoding UTF8
  Write-Host 'Route HTTP/digest/log probe passed; positive ACK SQL reconciliation and teardown remain mandatory in the caller.'
@@ -424,8 +496,10 @@ catch{
   if($errorCursor -is [System.Data.SqlClient.SqlException]){$sqlNumber=[int]$errorCursor.Number;break}
   $errorCursor=$errorCursor.InnerException
  }
- $safeKey=if($script:probeDigestKey -ceq 'none' -or $script:probeDigestKey -cin @('Exam','ExamAttempts','ExamAnswers','Focus','Practice','PracticeImages','Artifacts','Capture','DriveQueue','Grants','Lessons','Quiz','Checkpoints','LessonNotes','Topic','RoomThrottle')){$script:probeDigestKey}else{'none'}
- Write-Warning ('Route probe failed at bounded stage: '+$stage+' digestKey='+$safeKey+' sqlNumber='+$sqlNumber)
+ $safeKey=if($script:probeDigestKey -ceq 'none' -or $script:probeDigestKey -cin @('Exam','ExamAttempts','ExamAnswers','Focus','Practice','PracticeImages','Artifacts','Capture','DriveQueue','Grants','Lessons','Quiz','Checkpoints','LessonNotes','Topic','RoomThrottle','synthetic-json')){$script:probeDigestKey}else{'none'}
+ $safeReason=if($script:probeDigestReason -cin @('none','sql-read','count-shape','canonical-hash')){$script:probeDigestReason}else{'none'}
+ $kind=if($script:probeDigestKind -cin @('none','null','empty','empty-array','nonempty-array','invalid')){$script:probeDigestKind}else{'none'}
+ Write-Warning ('Route probe failed at bounded stage: '+$stage+' digestKey='+$safeKey+' reason='+$safeReason+' jsonKind='+$kind+' matchedCount='+$script:probeDigestCount+' jsonRows='+$script:probeDigestJsonRows+' sqlNumber='+$sqlNumber)
  throw 'Route probe failed closed. Private logs are not published; inspect only redacted stage evidence.'
 }
 finally{

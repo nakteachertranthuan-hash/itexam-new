@@ -29,10 +29,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/refactor/technical-audit-g1-route-lab') { throw 'One exact disposable hosted lab run only.' }
           $head=(& git rev-parse HEAD).Trim();$parent=(& git rev-parse HEAD^).Trim()
-          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $parent -cne '2f0da1af78de011b02e0dfceb2eb53d8d1a89dad') { throw 'Exact reviewed lab tooling parent mismatch.' }
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $parent -cne '7e549e87b9b48a5435a0b29033996301bbd40fe1') { throw 'Exact reviewed lab tooling parent mismatch.' }
           $delta=@(& git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)
           $expected=@('tools/Invoke-CiRouteSecurityProbe.ps1','tools/Invoke-G1RouteLab.ps1','tools/Test-G1RouteLabPins.ps1','.github/workflows/itexam-g1-route-lab-offline.yml')
-          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count -or @($delta | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Expected exact four-path scoped digest and isolated teardown correction only.' }
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count -or @($delta | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Expected exact four-path canonical digest and private cleanup correction only.' }
           & git diff --quiet HEAD --
           if ($LASTEXITCODE -ne 0) { throw 'Tracked lab source modified.' }
           # Do not normalize or rewrite any checkout bytes. The exact path EOL attribute
@@ -59,13 +59,13 @@ jobs:
             }
           }
           # The original pure guard fixture intentionally rejects any actual lock.
-          # Copy only its four exact unchanged source/example files to a fresh temp
+          # Copy only its five exact reviewed source/example files to a fresh temp
           # fixture root; never move/hide the actual approved lock in this checkout.
           $offline=Join-Path $env:RUNNER_TEMP 'itexam-reviewed-offline-pure-guards'
           if(Test-Path -LiteralPath $offline){throw 'Offline guard fixture root must be fresh.'}
           New-Item -ItemType Directory -Path $offline|Out-Null
           try{
-            foreach($name in @('G1RouteLabPins.ps1','Test-G1RouteLabPins.ps1','Invoke-G1RouteLab.ps1','g1-route-lab-candidate.lock.example.json')){
+            foreach($name in @('G1RouteLabPins.ps1','Test-G1RouteLabPins.ps1','Invoke-G1RouteLab.ps1','Invoke-CiRouteSecurityProbe.ps1','g1-route-lab-candidate.lock.example.json')){
               Copy-Item -LiteralPath (Join-Path $PWD ('tools\'+$name)) -Destination (Join-Path $offline $name)
             }
             & (Join-Path $offline 'Test-G1RouteLabPins.ps1')

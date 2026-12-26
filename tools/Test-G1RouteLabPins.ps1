@@ -281,3 +281,66 @@ $script:createdSql=$false;$script:mockSqlRegistration='unverified-instance'
 Reject-G1Fixture 'SQL install attempted but not owned' {Remove-ITExamG1OwnedSql $true}
 if($script:mutationCalls -ne 0){throw 'Unverified SQL install reached registry or service mutation.'}
 Write-Host 'PASS offline SQL ownership registry/service image/PID/start and stop policy; initial/late identity refusal blocks all mocked mutations.'
+
+# Canonical domain-digest policy fixtures, no SQL execution. The actual hosted
+# synthetic SQL JSON zero/one/two-row fixture runs before any room-code write.
+$probeTokens=$null;$probeErrors=$null
+$probeAst=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Invoke-CiRouteSecurityProbe.ps1'),[ref]$probeTokens,[ref]$probeErrors)
+if($probeErrors.Count -ne 0){throw 'Route probe digest fixture source parse refused.'}
+foreach($name in @('Assert-ITExamG1DigestRow','SameDomainDigest')){
+ $matches=@($probeAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
+ if($matches.Count -ne 1){throw 'Expected one reviewed pure digest policy function.'}
+ . ([scriptblock]::Create($matches[0].Extent.Text))
+}
+$emptyHash='5ee9173b1b564e61afd2359a897c180b5ea83875a91a28537df4202aad4b3aa7'
+foreach($kind in @('null','empty','empty-array')){Assert-ITExamG1DigestRow 0 $kind 0 $emptyHash}
+Assert-ITExamG1DigestRow 2 'nonempty-array' 2 ('a'*64)
+Reject-G1Fixture 'empty digest nonempty JSON' {Assert-ITExamG1DigestRow 0 'nonempty-array' 0 $emptyHash}
+Reject-G1Fixture 'empty digest wrong canonical hash' {Assert-ITExamG1DigestRow 0 'null' 0 ('b'*64)}
+Reject-G1Fixture 'nonempty digest empty JSON' {Assert-ITExamG1DigestRow 1 'null' 1 ('a'*64)}
+Reject-G1Fixture 'digest serialized row count differs' {Assert-ITExamG1DigestRow 2 'nonempty-array' 1 ('a'*64)}
+Reject-G1Fixture 'digest invalid JSON shape' {Assert-ITExamG1DigestRow 1 'invalid' 1 ('a'*64)}
+Reject-G1Fixture 'digest missing hex' {Assert-ITExamG1DigestRow 0 'empty-array' 0 ''}
+$left=[pscustomobject]@{digest=('a'*64);queryCount=2;counts=[ordered]@{Exam=1;ExamAttempts=0}}
+$right=[pscustomobject]@{digest=('a'*64);queryCount=2;counts=[ordered]@{Exam=1;ExamAttempts=0}}
+if(-not (SameDomainDigest $left $right)){throw 'Equal digest/count fixture rejected.'}
+$right.counts.ExamAttempts=1
+if(SameDomainDigest $left $right){throw 'Different scoped row count accepted.'}
+Write-Host 'PASS offline canonical zero-row digest, nonempty shape/count refusals and exact before/after count comparison.'
+# Offline private removal policy/mocks only: no actual filesystem deletion,
+# registry/SCM operations or process killing.
+foreach($name in @('Get-ITExamG1PrivateCategory','Test-ITExamG1PrivateTransientCode','Get-ITExamG1PrivateIoCode','Assert-ITExamG1PrivateTree','Remove-ITExamG1PrivateTarget')){
+ $matches=@($labAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
+ if($matches.Count -ne 1){throw 'Expected exact private cleanup fixture function.'}
+ . ([scriptblock]::Create($matches[0].Extent.Text))
+}
+if((Get-ITExamG1PrivateCategory 'site') -cne 'site' -or (Get-ITExamG1PrivateCategory 'downloads') -cne 'downloads' -or
+   (Get-ITExamG1PrivateCategory ('route-probe-private-'+('a'*32))) -cne 'probe-private' -or (Get-ITExamG1PrivateCategory 'lab.cer') -cne 'certificate-file' -or
+   (Get-ITExamG1PrivateCategory 'report') -cne 'unexpected' -or (Get-ITExamG1PrivateCategory 'unowned') -cne 'unexpected'){throw 'Private cleanup whitelist mismatch.'}
+foreach($code in @(32,33,145)){if(-not (Test-ITExamG1PrivateTransientCode $code)){throw 'Transient retry code missing.'}}
+foreach($code in @(0,3,5,87,267)){if(Test-ITExamG1PrivateTransientCode $code){throw 'Unsafe retry code accepted.'}}
+Reject-G1Fixture 'private tree outside owned parent' {Assert-ITExamG1PrivateTree 'C:\unowned\file' 'C:\owned-lab'}
+$script:privateDeleteCalls=0;$script:privateConfirmCalls=0;$script:privateExists=$true;$script:privateFaultCode=32
+function Confirm-ITExamG1PrivateRemovalShutdown([bool]$iisGone,[bool]$sqlStopped){
+ Assert-ITExamG1CleanupRelease $iisGone $sqlStopped
+ $script:privateConfirmCalls++
+}
+function Assert-ITExamG1PrivateTree([string]$path,[string]$ownedParent){}
+function Get-ITExamG1PrivateItemOrNull([string]$path){if($script:privateExists){return [pscustomobject]@{Name='synthetic-owned'}}return $null}
+function Remove-Item{
+ $script:privateDeleteCalls++
+ if($script:privateFaultCode -eq 32 -and $script:privateDeleteCalls -ge 3){$script:privateExists=$false;return}
+ $hresult=if($script:privateFaultCode -eq 32){-2147024864}else{-2147024891}
+ throw [IO.IOException]::new('Synthetic private removal fixture',$hresult)
+}
+function Start-Sleep{}
+Remove-ITExamG1PrivateTarget 'C:\owned-lab\site' 'C:\owned-lab' 'site' $true $true
+if($script:privateDeleteCalls -ne 3 -or $script:privateConfirmCalls -ne 3 -or $script:privateExists){throw 'Bounded transient retry fixture failed.'}
+$script:privateFaultCode=5;$script:privateDeleteCalls=0;$script:privateConfirmCalls=0;$script:privateExists=$true
+Reject-G1Fixture 'private permanent access failure' {Remove-ITExamG1PrivateTarget 'C:\owned-lab\site' 'C:\owned-lab' 'site' $true $true}
+if($script:privateDeleteCalls -ne 1 -or $script:privateConfirmCalls -ne 1){throw 'Permanent private failure retried.'}
+$script:privateDeleteCalls=0;$script:privateConfirmCalls=0
+Reject-G1Fixture 'private removal wrong category/path' {Remove-ITExamG1PrivateTarget 'C:\owned-lab\other' 'C:\owned-lab' 'site' $true $true}
+Reject-G1Fixture 'private removal missing shutdown' {Remove-ITExamG1PrivateTarget 'C:\owned-lab\site' 'C:\owned-lab' 'site' $false $true}
+if($script:privateDeleteCalls -ne 0){throw 'Missing shutdown reached private deletion.'}
+Write-Host 'PASS offline private path whitelist/boundary and bounded transient-only retry with mandatory shutdown recheck; no actual deletion.'
