@@ -1,0 +1,9 @@
+# PERF03 candidate48: standalone pause/submit only
+
+Candidate based on exact 5b3fb24 (1211 green), not production. Raw migration48 uses the same EF Target as 47; all new lifecycle/lease/receipt times are UTC datetime2. Expected legacy datetime values are copied verbatim for CAS. Down refuses active or indeterminate intents.
+
+The caller accepts an exact actor, scope, file, student and open-generation intent in a short SQL transaction before any Drive operation. One active intent per practice fences opener, writer queue, upload, grade, review and bulk expiry. Remote execution is outside the SQL transaction; scoped final CAS changes status only after verified owner content/effective ACL closure, and preserves grade/feedback. A pending response explicitly has IsSuccess=false and Data=true: it is NOT an ACK. Browser retains immutable nonce, mode and generation and hides the editor during uncertainty; Index gives the same student a retry POST. A rejected stale pagehide is harmless.
+
+Unresolved writer grants remain HOLD regardless of readback; known observed exact-file generations retire only after verified closure. Unknown/other grants and parent ACLs are never mutated. A closure-only lost reply may be acknowledged for monotonic submit only after fresh verified containment, with sticky indeterminate evidence; pause remains HOLD because late revoke could race reopen. Unknown active intents never expire by TTL. Bounded backpressure (4096 active/indeterminate and 20000 total), seven-day known terminal retention. No new paid worker; IIS in-app lane only. Actual IIS recycle, late Drive effects, real QA provider and load remain gated.
+
+Still open: grading and dashboard bulk remote-inside-SQL (only fenced against active standalone close), teacher topic/question staged template uploads. Do not mark PERF03 complete or deploy this candidate.

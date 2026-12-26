@@ -96,6 +96,7 @@
     <Compile Include="StandalonePracticeAppTests.cs" />
     <Compile Include="PracticeStorageV2Tests.cs" />
     <Compile Include="PracticeDriveQueueTests.cs" />
+    <Compile Include="PracticeClosurePolicyTests.cs" />
     <Compile Include="QaIsolationTests.cs" />
     <Compile Include="MigrationSeedTests.cs" />
     <Compile Include="LoadMetricsTests.cs" />

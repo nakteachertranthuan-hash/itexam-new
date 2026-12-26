@@ -1,9 +1,21 @@
-﻿using System.ComponentModel.DataAnnotations;
+﻿using System;
+using System.ComponentModel.DataAnnotations;
 using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 
 namespace itexam_v2.Models.Practices
 {
+    // Read-only status for the owner's practice list. A retry nonce is disclosed only
+    // to the same authenticated actor and current exact open generation.
+    public sealed class PracticeClosureStatusViewModel
+    {
+        public int PracticeId { get; set; }
+        public Guid? RequestId { get; set; }
+        public Guid? OpenGeneration { get; set; }
+        public bool RequestedSubmit { get; set; }
+        public bool IsHold { get; set; }
+    }
+
     /// <summary>
     /// ViewModel tạo mới hoặc cập nhật Chủ đề thực hành (Google Docs, Sheets, Slides hoặc draw.io).
     /// </summary>

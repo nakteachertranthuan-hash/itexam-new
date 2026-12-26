@@ -68,6 +68,7 @@ namespace itexam_v2.Tests
             const string drawing = "202612261525000_AddPracticeDrawingUploadOutbox";
             const string journal = "202612261535000_AddPracticeWriterIntentJournal";
             const string snapshot = "202612261545000_AddWrongPracticeSnapshotIdentity";
+            const string closure = "202612261555000_AddPracticeClosureIntents";
             var migrator = new DbMigrator(new Configuration
             {
                 TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
@@ -76,12 +77,14 @@ namespace itexam_v2.Tests
             const string legacyPayload = "{\"selectedId\":\"A\"}";
             int legacyExamId, legacyAnswerId, legacyArtifactId, legacyProgressId;
             var ordered = migrator.GetLocalMigrations().ToArray();
-            Assert.That(ordered.Length, Is.EqualTo(47));
-            Assert.That(ordered.Skip(41), Is.EqualTo(new[] { latest, throttle, publication, drawing, journal, snapshot }));
+            Assert.That(ordered.Length, Is.EqualTo(48));
+            Assert.That(ordered.Skip(41), Is.EqualTo(new[] { latest, throttle, publication, drawing, journal, snapshot, closure }));
             Assert.That(((IMigrationMetadata)new AddPracticeDrawingUploadOutbox()).Target,
                 Is.EqualTo(((IMigrationMetadata)new AddSubmittedViewerVerification()).Target), "Raw 45 must preserve model44.");
             Assert.That(((IMigrationMetadata)new AddPracticeWriterIntentJournal()).Target,
                 Is.EqualTo(((IMigrationMetadata)new AddPracticeDrawingUploadOutbox()).Target), "Raw 46 must preserve model45.");
+            Assert.That(((IMigrationMetadata)new AddPracticeClosureIntents()).Target,
+                Is.EqualTo(((IMigrationMetadata)new AddWrongPracticeSnapshotIdentity()).Target), "Raw48 must preserve model47.");
             migrator.Update();
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             // Rehearse the subsequent rollback/upgrade chain at SQL Server 2016 compatibility.
@@ -94,21 +97,24 @@ namespace itexam_v2.Tests
                     command.ExecuteNonQuery();
                 }
             }
-            AssertExactMigrationStage(sql.ConnectionString, 47, snapshot, true, 4, true, true);
+            AssertExactMigrationStage(sql.ConnectionString, 48, closure, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, true);
+            AssertClosureRollbackRequiresReconciliation(sql.ConnectionString, migrator, snapshot, closure);
             migrator.Update(journal);
             AssertExactMigrationStage(sql.ConnectionString, 46, journal, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, false);
-            AssertWriterRollbackRequiresReconciliation(sql.ConnectionString, migrator, drawing, journal, snapshot);
+            AssertWriterRollbackRequiresReconciliation(sql.ConnectionString, migrator, drawing, journal, snapshot, closure);
             migrator.Update(drawing);
             AssertExactMigrationStage(sql.ConnectionString, 45, drawing, true, 4, true);
-            AssertDrawingRollbackRequiresDrain(sql.ConnectionString, migrator, publication, drawing, journal, snapshot);
+            AssertDrawingRollbackRequiresDrain(sql.ConnectionString, migrator, publication, drawing, journal, snapshot, closure);
             migrator.Update(journal);
             AssertExactMigrationStage(sql.ConnectionString, 46, journal, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, false);
             migrator.Update(snapshot);
             AssertExactMigrationStage(sql.ConnectionString, 47, snapshot, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, true);
+            migrator.Update(closure);
+            AssertExactMigrationStage(sql.ConnectionString, 48, closure, true, 4, true, true);
             using (var db = OpenContext(sql.ConnectionString))
             {
                 Assert.That(db.Database.CompatibleWithModel(true), Is.True, "Latest EF model must match migration history.");
@@ -188,6 +194,9 @@ namespace itexam_v2.Tests
             migrator.Update(snapshot);
             AssertExactMigrationStage(sql.ConnectionString, 47, snapshot, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, true);
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { closure }));
+            migrator.Update(closure);
+            AssertExactMigrationStage(sql.ConnectionString, 48, closure, true, 4, true, true);
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             using (var db = OpenContext(sql.ConnectionString))
             {
@@ -233,6 +242,8 @@ namespace itexam_v2.Tests
             migrator.Update(snapshot);
             AssertExactMigrationStage(sql.ConnectionString, 47, snapshot, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, true);
+            migrator.Update(closure);
+            AssertExactMigrationStage(sql.ConnectionString, 48, closure, true, 4, true, true);
             using (var db = OpenContext(sql.ConnectionString))
             {
                 Assert.That(db.Database.CompatibleWithModel(true), Is.True);
@@ -265,6 +276,34 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
             // contexts. A synthetic failing first row must not prevent a later healthy row, and
             // two independent finalizers of the same remaining row produce exactly one result.
             await AssertIndependentExpiryWorkerAsync(sql.ConnectionString, legacyExamId, newExamId);
+        }
+
+        private static void AssertClosureRollbackRequiresReconciliation(string cs, DbMigrator migrator, string snapshot, string closure)
+        {
+            Guid request = Guid.NewGuid();
+            using (var conn = new SqlConnection(cs))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    command.CommandText = @"INSERT dbo.PracticeClosureIntents(RequestId,PracticeId,StudentId,SchoolId,TopicId,SubjectId,AppType,StorageVersion,ExpectedStatus,ExpectedAccessMode,ActorId,ActorRole,RequestedSubmit,Operation,CreatedAtUtc)
+VALUES(@id,-1,-1,-1,-1,-1,1,1,1,1,-1,1,1,2,SYSUTCDATETIME())";
+                    command.Parameters.AddWithValue("@id", request);
+                    Assert.That(command.ExecuteNonQuery(), Is.EqualTo(1));
+                    Assert.That(Assert.Catch<Exception>(() => migrator.Update(snapshot)).ToString(), Does.Contain("Reconcile active or indeterminate practice closure intents"));
+                    command.CommandText = "UPDATE dbo.PracticeClosureIntents SET State=1,Indeterminate=1,ObservedAtUtc=SYSUTCDATETIME(),VerifiedAtUtc=SYSUTCDATETIME(),AppliedAtUtc=SYSUTCDATETIME(),CompletedAtUtc=SYSUTCDATETIME() WHERE RequestId=@id";
+                    Assert.That(command.ExecuteNonQuery(), Is.EqualTo(1));
+                    Assert.That(Assert.Catch<Exception>(() => migrator.Update(snapshot)).ToString(), Does.Contain("Reconcile active or indeterminate practice closure intents"));
+                    command.CommandText = "SELECT COUNT(*) FROM sys.columns WHERE object_id=OBJECT_ID('dbo.PracticeClosureIntents') AND name LIKE '%Utc' AND system_type_id=42";
+                    Assert.That(command.ExecuteScalar(), Is.EqualTo(8));
+                    command.CommandText = "DELETE dbo.PracticeClosureIntents WHERE RequestId=@id AND Indeterminate=1 AND CompletedAtUtc IS NOT NULL";
+                    Assert.That(command.ExecuteNonQuery(), Is.EqualTo(1));
+                }
+            }
+            migrator.Update(snapshot);
+            AssertExactMigrationStage(cs, 47, snapshot, true, 4, true, true);
+            migrator.Update(closure);
+            AssertExactMigrationStage(cs, 48, closure, true, 4, true, true);
         }
 
         private static void AssertWriterRollbackRequiresReconciliation(string cs, DbMigrator migrator, string drawing, string journal,

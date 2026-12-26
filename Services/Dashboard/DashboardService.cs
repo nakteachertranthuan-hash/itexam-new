@@ -439,12 +439,20 @@ namespace itexam_v2.Services.Dashboard
                     await PracticeWorkspaceService.LockPracticeForUpdateAsync(_db, id);
 
                 var practices = await submissions.Include(p => p.Student).OrderBy(p => p.Id).ToListAsync();
-                var savedDrawingIds = await SavedDrawingIdsAsync(practices.Where(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit));
+                // Bulk split-phase is a separate residual PERF03 item. Until then,
+                // never allow the legacy bulk remote path to race an explicit close fence.
+                var closurePending = new List<StudentPractice>();
+                foreach (var practice in practices)
+                    if (await PracticeClosureIntent.HasActiveAsync(_db, practice.Id)) closurePending.Add(practice);
+                var eligible = practices.Where(p => !closurePending.Any(x => x.Id == p.Id)).ToList();
+                var savedDrawingIds = await SavedDrawingIdsAsync(eligible.Where(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit));
                 result = await CollectPracticesAsync(
-                    practices, savedDrawingIds,
+                    eligible, savedDrawingIds,
                     p => PracticeWorkspaceService.PublishSubmittedFileAsync(_cloudProvider, p),
                     () => _db.SaveChangesAsync(),
                     p => _db.Entry(p).State = EntityState.Detached);
+                foreach (var pending in closurePending)
+                    result.FailedPractices.Add(new PracticeCollectionFailure { PracticeId = pending.Id, StudentName = pending.Student?.FullName });
                 transaction.Commit();
             }
 
@@ -680,6 +688,7 @@ namespace itexam_v2.Services.Dashboard
                 {
                     try
                     {
+                        if (await PracticeClosureIntent.HasActiveAsync(_db, item.Id)) continue;
                         await PracticeWorkspaceService.PublishSubmittedFileAsync(_cloudProvider, item);
 
                         item.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;

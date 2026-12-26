@@ -252,6 +252,7 @@ namespace itexam_v2.Tests
                 await AssertDurableDrawingUploadsAsync(connectionString);
                 await AssertCaptureScopeHoldsAsync(connectionString);
                 await AssertGoogleWriterCutoffAsync(connectionString);
+                await AssertDurablePracticeClosuresAsync(connectionString);
 
                 // A QA-like expired practice with a stored Drive reference and no queued work:
                 // the isolated sweep must not create a job, access Drive, or alter the row.
@@ -358,6 +359,7 @@ WHERE JobId=@p0 AND RequestKey=@p1 AND ObservedAtUtc IS NULL AND CompletedAtUtc 
                     var rollback46 = new DbMigrator(new Configuration { TargetDatabase = new DbConnectionInfo(connectionString, "System.Data.SqlClient") });
                     var held = Assert.Catch<Exception>(() => rollback46.Update("202612261525000_AddPracticeDrawingUploadOutbox"));
                     Assert.That(held.ToString(), Does.Contain("Reconcile unresolved writer intents"));
+                    rollback46.Update();
                     Assert.That(job.LeaseToken, Is.Null);
                     Assert.That(job.LastError, Does.Contain(DriveBusyException.UserMessage));
                     Assert.That(db.StudentPractices.Single(p => p.Id == practiceId).IsPreparingFile, Is.True);
@@ -1037,6 +1039,83 @@ WHERE GenerationId=@p0 AND ObservedAtUtc IS NULL AND VerifiedAtUtc IS NOT NULL A
             }
         }
 
+        private static async Task AssertDurablePracticeClosuresAsync(string cs)
+        {
+            UserSessionModel student;
+            int id, topicId;
+            Guid generation = Guid.NewGuid(), request = Guid.NewGuid();
+            string file = "synthetic-close-" + generation.ToString("N");
+            using (var db = OpenContext(cs))
+            {
+                var user = db.Users.Include(u => u.SchoolClass).Single(u => u.Username == "hs_khoi6");
+                student = new UserSessionModel { UserId = user.Id, Role = UserRole.Student, SchoolId = user.SchoolId,
+                    ClassId = user.ClassId, Grade = user.SchoolClass.Grade, FullName = "QA closure" };
+                var topic = new PracticeTopic { Title = "QA closure intent", Grade = user.SchoolClass.Grade,
+                    SchoolId = student.SchoolId, AppType = WorkspaceAppType.GoogleDocs, IsPublished = true, CreatedByUserId = user.Id };
+                db.PracticeTopics.Add(topic); await db.SaveChangesAsync(); topicId = topic.Id;
+                var practice = new StudentPractice { StudentId=user.Id, ClassId=user.ClassId, TopicId=topic.Id,
+                    PracticeTitle="QA closure", AppType=WorkspaceAppType.GoogleDocs, CloudFileId=file,
+                    PermissionId="u:link:synthetic", FileUrl="https://example.invalid/edit", EmbedUrl="https://example.invalid/embed",
+                    AccessMode=WorkspaceAccessMode.AnyoneCanEdit, Status=PracticeStatus.InProgress, StorageVersion=PracticeStorageVersions.V2,
+                    EditExpiresAt=DateTime.Now.AddMinutes(20), WorkspaceOpenId=generation, Score=3m, TeacherFeedback="prior synthetic feedback" };
+                db.StudentPractices.Add(practice); await db.SaveChangesAsync(); id=practice.Id;
+            }
+            var drive = new QueueDrive();
+            drive.WriterFiles.Add(file);
+            drive.OnPublication = async () =>
+            {
+                // Simulated slow Drive. This independent real SQL write must complete before
+                // remote return, while the durable closure fence denies editor disclosure.
+                await Task.Delay(5000);
+                using (var db=OpenContext(cs))
+                {
+                    db.Database.CommandTimeout=3;
+                    Assert.That(await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.StudentPractices SET PracticeTitle=PracticeTitle WHERE Id=@p0", id), Is.EqualTo(1));
+                    Assert.That(await PracticeClosureIntent.HasActiveAsync(db,id), Is.True);
+                    Assert.That((await new PracticeWorkspaceService(db,drive).GetOpenedWorkspaceAsync(topicId,student)).IsSuccess, Is.False);
+                    var current=await db.StudentPractices.AsNoTracking().SingleAsync(p=>p.Id==id);
+                    Assert.That(current.Status, Is.EqualTo(PracticeStatus.InProgress));
+                    Assert.That(current.Score, Is.EqualTo(3m));
+                }
+                throw new IOException("synthetic lost closure reply");
+            };
+            using (var db=OpenContext(cs))
+            {
+                var pending=await new PracticeWorkspaceService(db,drive).CloseAndDowngradePracticeAsync(id,student,true,generation,request);
+                Assert.That(pending.IsSuccess, Is.False);
+                Assert.That(pending.Data, Is.True, "Durable pending is not a submit ACK.");
+                var journal=await PracticeClosureIntent.ReadAsync(db,request);
+                Assert.That(journal, Is.Not.Null);
+                Assert.That(journal.Indeterminate, Is.True);
+                Assert.That(journal.CompletedAtUtc, Is.Null);
+                Assert.That(drive.Published.Count, Is.EqualTo(1));
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeClosureIntents SET AvailableAtUtc=SYSUTCDATETIME() WHERE RequestId=@p0",request);
+            }
+            drive.OnPublication=null;
+            using (var db=OpenContext(cs))
+            {
+                var service=new PracticeWorkspaceService(db,drive);
+                Assert.That((await service.CloseAndDowngradePracticeAsync(id,student,true,generation,request)).IsSuccess, Is.True);
+                var receipt=await PracticeClosureIntent.ReadAsync(db,request);
+                Assert.That(receipt.Indeterminate, Is.True, "Monotonic closure may apply but uncertainty remains durable.");
+                Assert.That(receipt.AppliedAtUtc, Is.Not.Null);
+                Assert.That(receipt.VerifiedAtUtc, Is.Not.Null);
+                var row=await db.StudentPractices.AsNoTracking().SingleAsync(p=>p.Id==id);
+                Assert.That(row.Status, Is.EqualTo(PracticeStatus.Submitted));
+                Assert.That(row.AccessMode, Is.EqualTo(WorkspaceAccessMode.AnyoneViewOnly));
+                Assert.That(row.Score, Is.EqualTo(3m));
+                Assert.That(row.TeacherFeedback, Is.EqualTo("prior synthetic feedback"));
+                Assert.That((await service.CloseAndDowngradePracticeAsync(id,student,true,generation,request)).IsSuccess, Is.True);
+                Assert.That(drive.Published.Count, Is.EqualTo(2), "Exact replay does not call Drive again.");
+                // Deliberate test-only disposal of the exact synthetic intent/target.
+                await db.Database.ExecuteSqlCommandAsync("DELETE dbo.PracticeClosureIntents WHERE RequestId=@p0 AND PracticeId=@p1",request,id);
+                db.StudentPractices.Remove(await db.StudentPractices.FindAsync(id));
+                db.PracticeTopics.Remove(await db.PracticeTopics.FindAsync(topicId));
+                await db.SaveChangesAsync();
+            }
+            TestContext.WriteLine("Private SQL closure: slow fake Drive permits independent write, pending exact nonce, sticky lost reply, verified monotonic ACK, previous grade preserved.");
+        }
+
         private static async Task AssertDurableDrawingUploadsAsync(string cs)
         {
             UserSessionModel student;
@@ -1448,11 +1527,12 @@ FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", id).SingleAsync();
                 return OnLock?.Invoke() ?? Task.CompletedTask;
             }
 
-            public Task SetSubmittedPracticeViewerAsync(string fileId, string permissionId, WorkspaceAppType appType, bool allowPrivateDrawing = false)
+            public Func<Task> OnPublication { get; set; }
+            public async Task SetSubmittedPracticeViewerAsync(string fileId, string permissionId, WorkspaceAppType appType, bool allowPrivateDrawing = false)
             {
                 Published.Add(fileId);
                 WriterFiles.Remove(fileId);
-                return Task.CompletedTask;
+                if (OnPublication != null) await OnPublication();
             }
 
             public Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(string templateFileId, string fileName,

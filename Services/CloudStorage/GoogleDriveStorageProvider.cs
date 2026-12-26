@@ -1517,7 +1517,10 @@ namespace itexam_v2.Services.CloudStorage
                 {
                     var create = drive.Permissions.Create(new Permission { Type = "anyone", Role = "reader", AllowFileDiscovery = false }, fileId);
                     if (sharedDrive) create.SupportsAllDrives = true;
-                    await DriveRetry.ExecuteAsync(create, "permissions.create");
+                    // Explicit closure intents may lose scope while waiting on Drive. Recheck
+                    // before expanding access, including each quota retry; known revocation
+                    // and owner content containment still proceed independently.
+                    await DriveRetry.ExecuteAsync(create, "permissions.create", readerPublication: true);
                 }
                 catch (Google.GoogleApiException ex) when (allowPrivateDrawing && appType == WorkspaceAppType.DrawIO && IsSharingDenied(ex))
                 {

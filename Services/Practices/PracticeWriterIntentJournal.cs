@@ -100,7 +100,7 @@ namespace itexam_v2.Services.Practices
 
         internal static async Task<bool> BeginAsync(PracticeDriveQueue.Claim claim, Guid generation, int studentId,
             int schoolId, WorkspaceAppType appType, string requestKey, string expectedFileId, string expectedPermissionId,
-            CancellationToken stopping, string preexistingCreateFileId = null)
+            CancellationToken stopping, string preexistingCreateFileId = null, Guid? expectedPracticeOpenGeneration = null)
         {
             QaIsolation.ThrowIfEnabled();
             byte kind = claim.JobKind == PracticeDriveJobKind.CreateExamFile || claim.JobKind == PracticeDriveJobKind.ReopenExamFile
@@ -115,7 +115,8 @@ namespace itexam_v2.Services.Practices
                     await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, claim.TargetId);
                     var current = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == claim.TargetId, stopping);
                     if (current == null || current.StudentId != studentId || current.Topic?.SchoolId != schoolId ||
-                        current.AppType != appType || !current.Topic.IsPublished ||
+                        current.AppType != appType || current.WorkspaceOpenId != expectedPracticeOpenGeneration ||
+                        await PracticeClosureIntent.HasActiveAsync(db, claim.TargetId, stopping) || !current.Topic.IsPublished ||
                         !await PracticeDriveQueue.PracticeStudentStillAuthorizedAsync(db, current, stopping) ||
                         (create ? !current.IsPreparingFile || current.Status != PracticeStatus.InProgress ||
                             current.AccessMode != WorkspaceAccessMode.AnyoneCanEdit :
@@ -189,6 +190,7 @@ WHERE EXISTS (SELECT 1 FROM dbo.PracticeDriveJobs WITH (UPDLOCK) WHERE Id=@job A
                 claim.WriterScopeStudentId = studentId;
                 claim.WriterScopeSchoolId = schoolId;
                 claim.WriterExpectedFileId = expectedFileId;
+                claim.WriterExpectedPracticeOpenGeneration = expectedPracticeOpenGeneration;
                 return true;
             }
         }
@@ -292,6 +294,8 @@ WHERE GenerationId=@generation AND CompletedAtUtc IS NULL;", stopping, Arg("@gen
  SELECT TOP(1) j.* FROM dbo.PracticeWriterIntents j WITH (UPDLOCK,READPAST,READCOMMITTEDLOCK)
  WHERE j.CompletedAtUtc IS NULL AND j.AvailableAtUtc<=SYSUTCDATETIME()
  AND (j.RecoveryLeaseUntilUtc IS NULL OR j.RecoveryLeaseUntilUtc<=SYSUTCDATETIME())
+ AND (j.TargetKind<>1 OR NOT EXISTS(SELECT 1 FROM dbo.PracticeClosureIntents c WITH (READCOMMITTEDLOCK)
+   WHERE c.PracticeId=j.TargetId AND c.CompletedAtUtc IS NULL AND c.State=0))
  AND NOT EXISTS (SELECT 1 FROM dbo.PracticeDriveJobs w WITH (READCOMMITTEDLOCK) WHERE w.TargetId=j.TargetId
    AND ((j.TargetKind=1 AND w.Kind IN (2,6)) OR (j.TargetKind=2 AND w.Kind IN (1,5)))
    AND w.LeaseToken IS NOT NULL AND w.LeaseUntilUtc>SYSUTCDATETIME())
@@ -312,6 +316,8 @@ OUTPUT inserted.*;", Arg("@token", token), Arg("@seconds", LeaseSeconds)).Single
                 return await db.Database.ExecuteSqlCommandAsync(@"
 UPDATE dbo.PracticeWriterIntents SET RecoveryLeaseUntilUtc=DATEADD(second,@seconds,SYSUTCDATETIME())
 WHERE GenerationId=@generation AND CompletedAtUtc IS NULL AND RecoveryLeaseToken=@token AND RecoveryLeaseUntilUtc>SYSUTCDATETIME()
+AND (@kind<>1 OR NOT EXISTS(SELECT 1 FROM dbo.PracticeClosureIntents c WITH (READCOMMITTEDLOCK)
+ WHERE c.PracticeId=@target AND c.CompletedAtUtc IS NULL AND c.State=0))
 AND NOT EXISTS(SELECT 1 FROM dbo.PracticeDriveJobs w WITH (READCOMMITTEDLOCK) WHERE w.TargetId=@target
  AND ((@kind=1 AND w.Kind IN(2,6)) OR (@kind=2 AND w.Kind IN(1,5)))
  AND w.LeaseToken IS NOT NULL AND w.LeaseUntilUtc>SYSUTCDATETIME());",
@@ -340,7 +346,8 @@ AND NOT EXISTS(SELECT 1 FROM dbo.PracticeDriveJobs w WITH (READCOMMITTEDLOCK) WH
                         return TargetState.ScopeMismatch;
                     // Missing current school metadata cannot authorize open/reader publication,
                     // but the original journal still proves this exact known owner file.
-                    if (p.Topic?.SchoolId.HasValue != true) return TargetState.Closed;
+                    if (p.Topic?.SchoolId.HasValue != true || await PracticeClosureIntent.HasActiveAsync(db, p.Id, stopping))
+                        return TargetState.Closed;
                     if (p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && p.EditExpiresAt > DateTime.Now &&
                         PracticeDriveQueue.CanResumePractice(p, DateTime.Now) && p.Topic.IsPublished &&
                         await PracticeDriveQueue.PracticeStudentStillAuthorizedAsync(db, p, stopping)) return TargetState.Open;
