@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Data.Entity;
+using System.Diagnostics;
+using System.Threading;
 using System.Data.SqlClient;
 using System.Linq;
 using System.Threading.Tasks;
@@ -39,6 +41,7 @@ namespace itexam_v2.Services.Auth
         private readonly IAuthVerificationService _verificationService;
         private readonly LoginDeviceGuardService _deviceGuard;
         private readonly IPracticeGradingGrantService _gradingGrants;
+        private readonly LocalLoginPasswordWorkGate _passwordWorkGate;
 
         public AccountOrchestratorService(
             ItExamDbContext db,
@@ -46,7 +49,20 @@ namespace itexam_v2.Services.Auth
             IAuthProviderFactory authProviderFactory,
             IAuthVerificationService verificationService,
             IPracticeGradingGrantService gradingGrants = null)
+            : this(db, sessionHelper, authProviderFactory, verificationService, gradingGrants,
+                LocalLoginPasswordWorkGate.Shared)
         {
+        }
+
+        internal AccountOrchestratorService(
+            ItExamDbContext db,
+            ISessionHelper sessionHelper,
+            IAuthProviderFactory authProviderFactory,
+            IAuthVerificationService verificationService,
+            IPracticeGradingGrantService gradingGrants,
+            LocalLoginPasswordWorkGate passwordWorkGate)
+        {
+            _passwordWorkGate = passwordWorkGate ?? throw new ArgumentNullException(nameof(passwordWorkGate));
             _db = db ?? throw new ArgumentNullException(nameof(db));
             _sessionHelper = sessionHelper ?? throw new ArgumentNullException(nameof(sessionHelper));
             _authProviderFactory = authProviderFactory ?? throw new ArgumentNullException(nameof(authProviderFactory));
@@ -95,12 +111,56 @@ namespace itexam_v2.Services.Auth
                 return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.RejectedMessage);
 
             bool passwordVerified = false;
+            bool proofStarted = false;
             try
             {
-                // Both real proof and dummy/top-up work occur AFTER reservation
-                // and OUTSIDE the user-row lock/SQL transaction.
-                if (!PasswordHasherHelper.VerifyForSignIn(verifyInput.Data.RawPassword, credential?.PasswordHash,
-                    out string upgradedHash))
+                // Reserve is already committed and its owned connection closed.
+                // Bound CPU-only work asynchronously; no SQL or account lock
+                // may execute while the permit is held.
+                var cancellation = attempt?.PasswordWorkCancellation ?? CancellationToken.None;
+                // SQL returns the actual UTC expiry of each reserved generation.
+                // A late waiter must not begin proving under an already-expired
+                // short burst reservation. The finite wait is also capped at 60s.
+                DateTime earliestExpiry = reservation.Min(row => row.ExpiresAtUtc);
+                var queued = Stopwatch.StartNew();
+                bool validProof;
+                string upgradedHash;
+                using (var permit = await _passwordWorkGate.TryEnterAsync(cancellation, earliestExpiry - DateTime.UtcNow))
+                {
+                    queued.Stop();
+                    if (attempt != null)
+                    {
+                        attempt.PasswordWorkQueueMilliseconds = queued.Elapsed.TotalMilliseconds;
+                        attempt.PasswordWorkOutcome = permit.Outcome;
+                    }
+                    bool expired = DateTime.UtcNow >= earliestExpiry;
+                    if (!permit.Acquired || cancellation.IsCancellationRequested || expired)
+                    {
+                        if (attempt != null)
+                        {
+                            if (cancellation.IsCancellationRequested) attempt.PasswordWorkOutcome = PasswordWorkAdmission.Cancelled;
+                            else if (expired) attempt.PasswordWorkOutcome = PasswordWorkAdmission.ReservationExpired;
+                        }
+                        return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.RejectedMessage);
+                    }
+
+                    proofStarted = true;
+                    if (attempt != null) attempt.PasswordProofStarted = true;
+                    var derivation = Stopwatch.StartNew();
+                    try
+                    {
+                        validProof = PasswordHasherHelper.VerifyForSignIn(verifyInput.Data.RawPassword,
+                            credential?.PasswordHash, out upgradedHash);
+                    }
+                    finally
+                    {
+                        derivation.Stop();
+                        if (attempt != null) attempt.PasswordWorkDerivationMilliseconds = derivation.Elapsed.TotalMilliseconds;
+                    }
+                }
+                // Native/managed KDF is synchronous; cancellation after work
+                // starts is not an unused reservation and cannot refund it.
+                if (!validProof || cancellation.IsCancellationRequested)
                     return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.InvalidCredentials);
 
                 using (var transaction = _db.Database.BeginTransaction())
@@ -148,8 +208,12 @@ namespace itexam_v2.Services.Auth
             }
             finally
             {
-                // Only release our reservation; a successful proof cannot erase concurrent failures.
+                // Mutually exclusive release paths. Resource overload/cancel
+                // BEFORE proof only refunds that unused generation; actual
+                // wrong/stale/cancelled proofs stay charged. Never retry an
+                // uncertain release or erase another request's failure.
                 if (passwordVerified) await throttle.ReleaseVerifiedAsync(reservation);
+                else if (!proofStarted) await throttle.ReleaseUnusedReservationAsync(reservation);
             }
         }
 

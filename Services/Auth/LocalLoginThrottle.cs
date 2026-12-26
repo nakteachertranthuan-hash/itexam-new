@@ -308,7 +308,16 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
             return rows.Count == 4 ? rows : null;
         }
 
-        internal async Task ReleaseVerifiedAsync(List<Reservation> rows)
+        internal Task ReleaseVerifiedAsync(List<Reservation> rows) =>
+            ReleaseReservationAsync(rows, "LocalLoginThrottle.Release");
+
+        // A resource-denied request that never started ANY password proof returns
+        // only its own reservation, not another request's failure count. The
+        // caller chooses one mutually exclusive release path in finally.
+        internal Task ReleaseUnusedReservationAsync(List<Reservation> rows) =>
+            ReleaseReservationAsync(rows, "LocalLoginThrottle.ReleaseUnused");
+
+        private async Task ReleaseReservationAsync(List<Reservation> rows, string stage)
         {
             if (rows == null || rows.Count != 4 || !rows.Select(r => r.LockOrder).SequenceEqual(new[] { 0, 1, 2, 3 })) return;
             int? priorTimeout = _db.Database.CommandTimeout;
@@ -328,7 +337,7 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
             catch (Exception ex)
             {
                 // The failed decrement remains a counted attempt, never a security bypass.
-                SafeErrors.Report(ex, "LocalLoginThrottle.Release");
+                SafeErrors.Report(ex, stage);
             }
             finally
             {
@@ -336,7 +345,7 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
                 if (ownsConnection)
                 {
                     try { EndOwnedConnection(); }
-                    catch (Exception ex) { SafeErrors.Report(ex, "LocalLoginThrottle.ReleaseConnection"); }
+                    catch (Exception ex) { SafeErrors.Report(ex, stage + "Connection"); }
                 }
             }
         }

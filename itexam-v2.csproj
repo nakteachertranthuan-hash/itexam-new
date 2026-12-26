@@ -467,6 +467,7 @@
     <Compile Include="Services\Auth\AccessScopeService.cs" />
     <Compile Include="Services\Auth\AccountOrchestratorService.cs" />
     <Compile Include="Services\Auth\LocalLoginThrottle.cs" />
+    <Compile Include="Services\Auth\LocalLoginPasswordWorkGate.cs" />
     <Compile Include="Services\Auth\LoginDeviceGuardService.cs" />
     <Compile Include="Services\Auth\LoginAlertTransport.cs" />
     <Compile Include="Startup.cs" />

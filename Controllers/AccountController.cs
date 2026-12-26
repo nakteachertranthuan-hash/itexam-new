@@ -1,4 +1,6 @@
-﻿using System.Data.Entity;
+﻿using System;
+using System.Data.Entity;
+using System.Threading;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -83,7 +85,7 @@ namespace itexam_v2.Controllers
                 return View(model);
             }
 
-            var attempt = GetDeviceAttempt();
+            var attempt = GetDeviceAttempt(localPassword: true);
             var result = await _accountService.SignInLocalAsync(model, attempt);
             if (!result.IsSuccess)
             {
@@ -291,9 +293,19 @@ namespace itexam_v2.Controllers
 
         private string TransferToken => Session?[TransferTokenKey] as string;
 
-        private LoginDeviceAttempt GetDeviceAttempt()
+        private LoginDeviceAttempt GetDeviceAttempt(bool localPassword = false)
         {
-            return new LoginDeviceAttempt { IpAddress = Request.UserHostAddress, UserAgent = Request.UserAgent };
+            var attempt = new LoginDeviceAttempt { IpAddress = Request.UserHostAddress, UserAgent = Request.UserAgent };
+            if (localPassword)
+            {
+                // Supported on integrated IIS. Classic/test providers may not expose
+                // a disconnect token; the finite password work wait still applies.
+                try { attempt.PasswordWorkCancellation = Response?.ClientDisconnectedToken ?? CancellationToken.None; }
+                catch (NotSupportedException) { }
+                catch (NotImplementedException) { }
+                catch (HttpException) { }
+            }
+            return attempt;
         }
 
         private async Task<string> BeginTransferAsync(LoginDeviceAttempt attempt, string returnUrl)

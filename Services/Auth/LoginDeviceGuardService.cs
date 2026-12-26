@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
+using System.Threading;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
@@ -22,6 +23,13 @@ namespace itexam_v2.Services.Auth
         public string UserAgent { get; set; }
         public string Token { get; internal set; }
         internal int[] AlertRecipients { get; set; }
+        // Internal synthetic benchmark/resource diagnostics; never included in an
+        // external authentication reply.
+        internal CancellationToken PasswordWorkCancellation { get; set; }
+        internal PasswordWorkAdmission PasswordWorkOutcome { get; set; }
+        internal double PasswordWorkQueueMilliseconds { get; set; }
+        internal double PasswordWorkDerivationMilliseconds { get; set; }
+        internal bool PasswordProofStarted { get; set; }
     }
 
     public class LoginTransferNotice
