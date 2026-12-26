@@ -4,7 +4,7 @@ Set-StrictMode -Version 2
 function Need($ok,[string]$message){if(-not $ok){throw $message}}
 function Mark([string]$message){Write-Host $message}
 $ref='refs/heads/qa/technical-audit-iis-teardown-fixture'
-$parent='d54a8270b93cbf448f145cc0354333aa3b3a7dab'
+$parent='e846f826eda7b98bb5be05a4744a3a71c7b87e14'
 $sourceBlob='90ac25d8afe495975067e74d4b8180e969ddc0de'
 Need ($env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:RUNNER_OS -ceq 'Windows' -and
  $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_RUN_ATTEMPT -ceq '1' -and $env:GITHUB_REPOSITORY -ceq 'nakteachertranthuan-hash/itexam-new' -and $env:GITHUB_REF -ceq $ref) 'Exact disposable fixture only.'
@@ -67,6 +67,7 @@ $webSid=$null;$runtimeWorker=$null;$cert=$null;$rootCreated=$false;$leafCreated=
 $booted=$false;$shutdown=$false;$leafGone=$false;$privateGone=$false;$firewallGone=$false;$hostsCertGone=$false
 $stage='fresh-root';$failure='none';$ioCode=0
 $script:isolationStage='not-started';$script:sslPortBindingState='not-checked'
+$script:sslBaselineEmpty=$false;$script:ownedSslBinding=$null;$script:ownedSslBindingRemoved=$false
 function Assert-FixtureRoot{
  Need ((Assert-RunnerTemp) -ieq $temp -and [IO.Path]::GetFullPath($lab) -ieq (Join-Path $temp 'itexam-g1-iis-teardown-only')) 'Owned root path mismatch.'
  $item=Get-ITExamG1PrivateItemOrNull $lab
@@ -93,9 +94,94 @@ function Assert-ExactFixtureAcl{
   Need ((Get-Acl -LiteralPath $path -ErrorAction Stop).Sddl -ceq $aclProof[$path]) 'Fixture ACL changed; no deletion.'
  }
 }
-function Test-OwnedSslBindingAbsent{
- $candidate=@(Get-ChildItem IIS:\SslBindings -ErrorAction Stop|Where-Object{$_.Port -eq $webPort})
- return ($candidate.Count -eq 0)
+# Microsoft IIS WebAdministration SSLBinding WMI class documents IPAddress,
+# Port, CertificateHash, CertificateStoreName and BindingOwnerId. The
+# IIS:\SslBindings provider documents the literal IP!port key. Both must agree.
+# No netsh, wildcard deletion, WMI mutation, fallback identity, or new feature.
+function Get-FixtureSslSnapshot{
+ $provider=@(Get-ChildItem IIS:\SslBindings -ErrorAction Stop|Where-Object{$_.Port -eq 18443})
+ $wmi=@(Get-CimInstance -Namespace 'root/WebAdministration' -ClassName 'SSLBinding' -Filter 'Port=18443' -ErrorAction Stop)
+ $literal=$null
+ if($provider.Count -eq 1 -and [string]$provider[0].IPAddress -ceq '127.0.0.1'){
+  $literal=Get-Item -LiteralPath 'IIS:\SslBindings\127.0.0.1!18443' -ErrorAction Stop
+ }
+ return [pscustomobject]@{provider=$provider;wmi=$wmi;literal=$literal}
+}
+function Test-FixtureSslSnapshotAbsent($snapshot){
+ Need ($null -ne $snapshot) 'SSL metadata snapshot absent.'
+ return (@($snapshot.provider).Count -eq 0 -and @($snapshot.wmi).Count -eq 0 -and $null -eq $snapshot.literal)
+}
+function Test-OwnedSslBindingAbsent{return (Test-FixtureSslSnapshotAbsent (Get-FixtureSslSnapshot))}
+function Assert-FixtureSslSnapshotIdentity($snapshot,$expected){
+ Need ($null -ne $snapshot -and $null -ne $expected -and $expected.ip -ceq '127.0.0.1' -and $expected.port -eq 18443 -and
+  $expected.store -ieq 'My' -and $expected.thumb -cmatch '^[0-9A-Fa-f]{40}$' -and $expected.flags -eq 0 -and
+  $expected.host -ceq 'itexam-load.staging.example') 'Recorded SSL binding identity refused.'
+ Need (@($snapshot.provider).Count -eq 1 -and @($snapshot.wmi).Count -eq 1 -and @($snapshot.literal).Count -eq 1 -and $null -ne $snapshot.literal) 'SSL provider/WMI port count or literal identity refused.'
+ foreach($row in @($snapshot.provider[0],$snapshot.literal)){
+  Need ([string]$row.IPAddress -ceq $expected.ip -and [int]$row.Port -eq $expected.port -and [string]$row.Store -ieq $expected.store) 'SSL provider IP/port/store refused.'
+ }
+ Need ([string]$snapshot.literal.PSChildName -ceq '127.0.0.1!18443') 'SSL literal provider key refused.'
+ $w=$snapshot.wmi[0];$owner=[Guid]::Empty;$expectedOwner=[Guid]::Empty
+ Need ([Guid]::TryParse([string]$w.BindingOwnerId,[ref]$owner) -and [Guid]::TryParse([string]$expected.owner,[ref]$expectedOwner) -and
+  $owner -ne [Guid]::Empty -and $owner -eq $expectedOwner -and [string]$w.IPAddress -ceq $expected.ip -and [int]$w.Port -eq $expected.port -and
+  [string]$w.CertificateStoreName -ieq $expected.store -and [string]$w.CertificateHash -cmatch '^[0-9A-Fa-f]{40}$' -and
+  [string]$w.CertificateHash -ieq $expected.thumb) 'SSL WMI owner/cert/store/IP identity refused.'
+}
+function Capture-FixtureSslBinding{
+ Need ($script:sslBaselineEmpty -and $script:createdSite -and $script:createdPool -and $null -ne $cert -and
+  $cert.Thumbprint -cmatch '^[0-9A-Fa-f]{40}$' -and $pool -ceq 'ITExamLoadLab' -and $webPort -eq 18443) 'SSL capture ownership prerequisites refused.'
+ $mgr=[Microsoft.Web.Administration.ServerManager]::new()
+ try{
+  $refs=@($mgr.Sites|ForEach-Object{$_.Bindings}|Where-Object{$_.BindingInformation -match ':18443:'})
+  $own=$mgr.Sites[$pool]
+  Need ($null -ne $own -and $own.Name -ceq $pool -and @($own.Bindings).Count -eq 1 -and $refs.Count -eq 1) 'SSL capture site references ambiguous.'
+  $b=$own.Bindings[0];[byte[]]$hash=$b.CertificateHash
+  Need ($b.Protocol -ceq 'https' -and $b.BindingInformation -ceq '127.0.0.1:18443:itexam-load.staging.example' -and
+   [int]$b.SslFlags -eq 0 -and [string]$b.CertificateStoreName -ieq 'My' -and $hash.Length -eq 20 -and
+   ([BitConverter]::ToString($hash).Replace('-','')) -ieq $cert.Thumbprint) 'SSL capture MWA site certificate/flags refused.'
+ }finally{$mgr.Dispose()}
+ $snapshot=Get-FixtureSslSnapshot
+ Need (@($snapshot.wmi).Count -eq 1) 'SSL capture WMI record ambiguous.'
+ $expected=[pscustomobject]@{ip='127.0.0.1';port=18443;store='My';thumb=[string]$cert.Thumbprint;
+  owner=[string]$snapshot.wmi[0].BindingOwnerId;flags=0;host='itexam-load.staging.example'}
+ Assert-FixtureSslSnapshotIdentity $snapshot $expected
+ # Record immutable scalar identity in this script's private memory only.
+ $script:ownedSslBinding=$expected
+ Mark 'PASS exact synthetic SSL binding identity captured; no values published.'
+}
+function Assert-NoFixturePortReferences{
+ Assert-NoFixtureWorker
+ $mgr=[Microsoft.Web.Administration.ServerManager]::new()
+ try{
+  Need (@($mgr.Sites|ForEach-Object{$_.Bindings}|Where-Object{$_.BindingInformation -match ':18443:'}).Count -eq 0) 'Current site still references fixture SSL port.'
+ }finally{$mgr.Dispose()}
+}
+function Remove-FixtureOwnedSslBinding{
+ $script:isolationStage='ssl-binding-absence'
+ $snapshot=Get-FixtureSslSnapshot
+ if(Test-FixtureSslSnapshotAbsent $snapshot){
+  $script:sslPortBindingState='absent'
+  $script:isolationStage='ssl-binding-site-reproof'
+  Assert-NoFixturePortReferences
+  return
+ }
+ $script:sslPortBindingState='present';$script:isolationStage='ssl-binding-identity'
+ Need ($script:sslBaselineEmpty -and $null -ne $script:ownedSslBinding) 'No exact captured SSL binding ownership; retain isolation.'
+ Assert-FixtureSslSnapshotIdentity $snapshot $script:ownedSslBinding
+ $script:isolationStage='ssl-binding-site-reproof'
+ Assert-NoFixturePortReferences
+ $script:isolationStage='ssl-binding-final-identity'
+ $fresh=Get-FixtureSslSnapshot
+ Assert-FixtureSslSnapshotIdentity $fresh $script:ownedSslBinding
+ Assert-NoFixturePortReferences
+ $script:isolationStage='ssl-binding-remove-exact'
+ # Exact literal key only. No wildcard, Force, recursion or fallback.
+ Remove-Item -LiteralPath 'IIS:\SslBindings\127.0.0.1!18443' -ErrorAction Stop
+ $script:isolationStage='ssl-binding-verify-absent'
+ Assert-NoFixturePortReferences
+ Need (Test-OwnedSslBindingAbsent) 'Exact owned SSL binding remains; retain isolation.'
+ $script:sslPortBindingState='absent';$script:ownedSslBindingRemoved=$true
+ Mark 'PASS exact captured synthetic SSL binding removed and port absence verified.'
 }
 function Remove-FixturePrivate{
  Assert-NoFixtureWorker;Assert-FixtureRoot
@@ -129,10 +215,8 @@ function Remove-FixturePrivate{
 function Remove-FixtureIsolation{
  $script:isolationStage='shutdown-reproof'
  Assert-NoFixtureWorker
- $script:isolationStage='ssl-binding-absence'
- $sslAbsent=Test-OwnedSslBindingAbsent
- $script:sslPortBindingState=if($sslAbsent){'absent'}else{'present'}
- Need $sslAbsent 'Owned HTTPS binding removal not verified; retain certificate and egress.'
+ Remove-FixtureOwnedSslBinding
+ Need ($script:sslPortBindingState -ceq 'absent') 'Owned HTTPS binding removal not verified; retain certificate and egress.'
  if($script:hostsTouched){
   $script:isolationStage='hosts-hash'
   Need ((Get-FileHash -LiteralPath $hosts -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $script:hostsAfterHash) 'Hosts changed outside fixture edit.'
@@ -196,6 +280,7 @@ try{
    @($mgr.Sites|ForEach-Object{$_.Bindings}|Where-Object{$_.BindingInformation -match ':18443:'}).Count -eq 0) 'Fixture name/port already in use.'
  }finally{$mgr.Dispose()}
  Need (Test-OwnedSslBindingAbsent) 'Existing SSL binding refused.'
+ $script:sslBaselineEmpty=$true
  Need (@(Get-NetTCPConnection -LocalPort $webPort -State Listen -ErrorAction SilentlyContinue).Count -eq 0) 'Existing TCP listener refused.'
  Need (-not (Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue)) 'Existing firewall rule refused.'
  Need ((Get-Content -LiteralPath $hosts -Raw) -notmatch [regex]::Escape($hostName)) 'Existing hostname refused.'
@@ -272,6 +357,8 @@ try{
  $binding=@(Get-WebBinding -Name $pool -Protocol https)
  Need ($binding.Count -eq 1 -and $binding[0].bindingInformation -ceq "127.0.0.1:$($webPort):$hostName") 'Owned HTTPS binding refused.'
  $binding[0].AddSslCertificate($cert.Thumbprint,'my')
+ $stage='owned-ssl-capture'
+ Capture-FixtureSslBinding
  $mgr=[Microsoft.Web.Administration.ServerManager]::new()
  try{
   $s=$mgr.Sites[$pool];Need ($null -ne $s -and $s.Name -ceq $pool) 'Owned site missing.'
@@ -313,10 +400,10 @@ try{
  if($shutdown -and $privateGone){
   try{Remove-FixtureIsolation;Mark 'PASS owned egress, hosts and certificate restoration.'}catch{Mark ('FAIL fixture isolation substage='+$script:isolationStage+' sslPortBindingState='+$script:sslPortBindingState);if($failure -ceq 'none'){$failure='isolation-restore'}}
  }
- $passed=($booted -and $shutdown -and $leafGone -and $privateGone -and $firewallGone -and $hostsCertGone -and $failure -ceq 'none')
+ $passed=($booted -and $shutdown -and $leafGone -and $privateGone -and $firewallGone -and $hostsCertGone -and $null -ne $script:ownedSslBinding -and $script:sslPortBindingState -ceq 'absent' -and $failure -ceq 'none')
  # Fixed enum/booleans only; report path outside private tree, never publish raw logs.
  [ordered]@{fixture='iis-teardown-only';image='windows-2025';booted=$booted;exactWorkerRemoved=$shutdown;syntheticConfigLeafRemoved=$leafGone;privateTreeRemoved=$privateGone;
-  firewallRestored=$firewallGone;hostsCertificateRestored=$hostsCertGone;failureStage=$failure;boundedIisStage=$script:iisCleanupStage;boundedIisDetail=$script:iisCleanupDetail;boundedIsolationStage=$script:isolationStage;sslPortBindingState=$script:sslPortBindingState;privateIoCode=$ioCode;passed=$passed}|ConvertTo-Json -Compress|Set-Content -LiteralPath $report -Encoding UTF8
+  firewallRestored=$firewallGone;hostsCertificateRestored=$hostsCertGone;failureStage=$failure;boundedIisStage=$script:iisCleanupStage;boundedIisDetail=$script:iisCleanupDetail;boundedIsolationStage=$script:isolationStage;sslPortBindingState=$script:sslPortBindingState;ownedSslBindingCaptured=($null -ne $script:ownedSslBinding);ownedSslBindingRemoved=$script:ownedSslBindingRemoved;privateIoCode=$ioCode;passed=$passed}|ConvertTo-Json -Compress|Set-Content -LiteralPath $report -Encoding UTF8
  if(-not $passed){throw 'Synthetic IIS fixture failed closed; not app/CAS/load evidence.'}
  Mark 'PASS independent synthetic IIS teardown-only fixture; no application, SQL, CAS, capacity or release inference.'
 }
