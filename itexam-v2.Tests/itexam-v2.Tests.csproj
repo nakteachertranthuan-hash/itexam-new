@@ -37,6 +37,7 @@
       <HintPath>..\packages\DocumentFormat.OpenXml.2.7.2\lib\net46\DocumentFormat.OpenXml.dll</HintPath>
     </Reference>
     <Reference Include="System.Data" />
+    <Reference Include="System.Xml" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="WindowsBase" />
     <Reference Include="System.Web" />
