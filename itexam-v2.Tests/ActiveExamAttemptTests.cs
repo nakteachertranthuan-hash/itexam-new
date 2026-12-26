@@ -99,10 +99,10 @@ namespace itexam_v2.Tests
             migrator.Update(journal);
             AssertExactMigrationStage(sql.ConnectionString, 46, journal, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, false);
-            AssertWriterRollbackRequiresReconciliation(sql.ConnectionString, migrator, drawing, journal);
+            AssertWriterRollbackRequiresReconciliation(sql.ConnectionString, migrator, drawing, journal, snapshot);
             migrator.Update(drawing);
             AssertExactMigrationStage(sql.ConnectionString, 45, drawing, true, 4, true);
-            AssertDrawingRollbackRequiresDrain(sql.ConnectionString, migrator, publication, drawing);
+            AssertDrawingRollbackRequiresDrain(sql.ConnectionString, migrator, publication, drawing, journal, snapshot);
             migrator.Update(journal);
             AssertExactMigrationStage(sql.ConnectionString, 46, journal, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, false);
@@ -267,7 +267,8 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
             await AssertIndependentExpiryWorkerAsync(sql.ConnectionString, legacyExamId, newExamId);
         }
 
-        private static void AssertWriterRollbackRequiresReconciliation(string cs, DbMigrator migrator, string drawing, string journal)
+        private static void AssertWriterRollbackRequiresReconciliation(string cs, DbMigrator migrator, string drawing, string journal,
+            params string[] expectedPending)
         {
             // Private LocalDB, synthetic journal identity only: never a live Drive object/permission.
             Guid generation = Guid.NewGuid();
@@ -308,10 +309,11 @@ WHERE GenerationId=@id AND RequestKey=@request AND CompletedAtUtc IS NULL AND Ob
             AssertExactMigrationStage(cs, 45, drawing, true, 4, true);
             migrator.Update(journal);
             AssertExactMigrationStage(cs, 46, journal, true, 4, true, true);
-            Assert.That(migrator.GetPendingMigrations(), Is.Empty);
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(expectedPending), "Only the explicitly reviewed later migrations remain pending.");
         }
 
-        private static void AssertDrawingRollbackRequiresDrain(string cs, DbMigrator migrator, string publication, string drawing)
+        private static void AssertDrawingRollbackRequiresDrain(string cs, DbMigrator migrator, string publication, string drawing,
+            params string[] expectedPending)
         {
             // Isolated raw migration test only: no real student/file IDs, no provider or worker.
             var request = Guid.NewGuid();
@@ -370,7 +372,7 @@ WHERE RequestId=@id;";
             AssertExactMigrationStage(cs, 44, publication, true, 4);
             migrator.Update(drawing);
             AssertExactMigrationStage(cs, 45, drawing, true, 4, true);
-            Assert.That(migrator.GetPendingMigrations(), Is.Empty);
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(expectedPending), "Only the explicitly reviewed later migrations remain pending.");
         }
 
         private static void AssertExactMigrationStage(string cs, int count, string latest,
