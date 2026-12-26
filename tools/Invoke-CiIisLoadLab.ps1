@@ -81,10 +81,119 @@ function Pids{
 function OnePid{
  for($i=0;$i -lt 30;$i++){$p=@(Pids);if($p.Count -eq 1){return $p[0]};Start-Sleep -Milliseconds 500};throw 'Expected exactly one lab IIS worker.'
 }
+# Fresh non-admin local SAM identities; no group membership, security policy or admin-account changes.
+$script:localClient=$null;$script:localWeb=$null;$script:localTools=Join-Path $lab 'local-tools'
+$script:python=$null;$script:psExe=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+function NewLabIdentity([string]$sam,[string]$description){
+ Need ($sam -in @('ITExamLabClient','ITExamLabWeb')) 'Unexpected local SAM identity.'
+ Need (-not (Get-LocalUser -Name $sam -ErrorAction SilentlyContinue)) 'Unexpected existing local account.'
+ Need ($env:COMPUTERNAME -match '^[A-Za-z0-9-]{1,15}$') 'Unexpected local host name.'
+ $rng=[Security.Cryptography.RandomNumberGenerator]::Create();$bytes=New-Object byte[] 32;$secure=New-Object Security.SecureString
+ try{
+  $rng.GetBytes($bytes)
+  foreach($ch in ('Qa!9'.ToCharArray())){$secure.AppendChar($ch)}
+  foreach($ch in ([BitConverter]::ToString($bytes).Replace('-','').ToCharArray())){$secure.AppendChar($ch)}
+  $secure.MakeReadOnly()
+ }finally{$rng.Dispose();[Array]::Clear($bytes,0,$bytes.Length)}
+ try{
+  $user=New-LocalUser -Name $sam -Password $secure -Description $description -AccountExpires (Get-Date).AddHours(3)
+  $identity=[pscustomobject]@{Sam=$sam;Name="$env:COMPUTERNAME\$sam";Sid=$user.SID.Value;Password=$secure;Temp=(Join-Path $lab "$sam-temp")}
+  Need ($user.Enabled -and $identity.Sid -match '^S-1-5-21-[0-9-]+$') 'Expected fresh local SAM account.'
+  New-Item -ItemType Directory -Path $identity.Temp|Out-Null
+  Native 'icacls.exe' @($identity.Temp,'/grant',($identity.Name+':(OI)(CI)M'),'/Q')|Out-Null
+  return $identity
+ }catch{$secure.Dispose();throw}
+}
+function LocalProcess($identity,[string]$exe,[string[]]$values,[bool]$seed=$false){
+ Need ($identity.Sam -in @('ITExamLabClient','ITExamLabWeb') -and $identity.Name -ceq "$env:COMPUTERNAME\$($identity.Sam)") 'Unapproved process identity.'
+ Need ($exe -ieq $script:python -or $exe -ieq $script:psExe) 'Unapproved local child executable.'
+ Need (@($values|Where-Object{$_ -match '["\r\n]'}).Count -eq 0) 'Ambiguous process argument refused.'
+ $psi=New-Object System.Diagnostics.ProcessStartInfo
+ $psi.FileName=$exe;$psi.Arguments=($values|ForEach-Object{'"'+$_+'"'}) -join ' '
+ $psi.Domain=$env:COMPUTERNAME;$psi.UserName=$identity.Sam;$psi.Password=$identity.Password;$psi.LoadUserProfile=$true
+ $psi.UseShellExecute=$false;$psi.CreateNoWindow=$true;$psi.WorkingDirectory=$script:localTools
+ $psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true
+ # Minimal child environment. No CI token, GITHUB_ENV, cloud credentials, proxies or runner-account profile.
+ $psi.EnvironmentVariables.Clear()
+ $psi.EnvironmentVariables['SystemRoot']=$env:SystemRoot;$psi.EnvironmentVariables['WINDIR']=$env:WINDIR
+ $psi.EnvironmentVariables['ComSpec']=$env:ComSpec;$psi.EnvironmentVariables['PATH']=(Join-Path $env:WINDIR 'System32')+';'+$env:WINDIR
+ $psi.EnvironmentVariables['TEMP']=$identity.Temp;$psi.EnvironmentVariables['TMP']=$identity.Temp
+ $psi.EnvironmentVariables['PYTHONDONTWRITEBYTECODE']='1'
+ $psi.EnvironmentVariables['LAB_EXPECTED_NAME']=$identity.Name;$psi.EnvironmentVariables['LAB_EXPECTED_SID']=$identity.Sid;$psi.EnvironmentVariables['LAB_PYTHON']=$script:python
+ if($seed){Need ($identity.Sam -ceq 'ITExamLabClient' -and $env:LOADTEST_PASSWORD.Length -ge 12) 'Seed credential unavailable.';$psi.EnvironmentVariables['LOADTEST_PASSWORD']=$env:LOADTEST_PASSWORD}
+ $child=$null
+ try{
+  $child=[System.Diagnostics.Process]::Start($psi)
+  Need ($null -ne $child) 'Local SAM process could not start.'
+  $stdout=$child.StandardOutput.ReadToEndAsync();$stderr=$child.StandardError.ReadToEndAsync()
+  if(-not $child.WaitForExit(120000)){try{$child.Kill()}catch{};throw 'Local SAM process exceeded 120-second bound.'}
+  $out=$stdout.GetAwaiter().GetResult();$err=$stderr.GetAwaiter().GetResult()
+  if($child.ExitCode -ne 0){Write-Host ('Local process exit '+$child.ExitCode);if($err.Length -gt 0){Write-Host $err};throw 'Local SAM process failed.'}
+  return $out.Trim()
+ }finally{if($child){$child.Dispose()};$psi.Password=$null}
+}
+function LocalProof($identity,[string]$phase){
+ $out=LocalProcess $identity $script:psExe @('-NoProfile','-NonInteractive','-File',(Join-Path $script:localTools 'probe.ps1'))
+ $r=$out|ConvertFrom-Json
+ Need ($r.result -ceq 'PASS' -and $r.windowsName -ieq $identity.Name -and $r.windowsSid -ceq $identity.Sid -and $r.originalLogin -ieq $identity.Name -and $r.catalog -ceq $db -and $r.localAddress -ceq '127.0.0.1' -and $r.authScheme -ceq 'NTLM' -and $r.marker -ceq 'isolated-staging' -and $r.sysadmin -eq 0 -and $r.dbOwner -eq 0 -and $r.externalRows -eq 0) 'Local identity proof mismatch.'
+ $out|Set-Content -LiteralPath (Join-Path $report "$phase-$($identity.Sam)-proof.json") -Encoding UTF8
+ Mark "PASS $phase local SAM $($identity.Sam): exact SID/login, NTLM, loopback, marker, non-admin, zero Drive rows."
+}
+function CreateLocalProofTool {
+ New-Item -ItemType Directory -Path $script:localTools|Out-Null
+ foreach($file in @('seed.py','reconcile.py')){Copy-Item -LiteralPath (Join-Path $repo "loadtest\$file") -Destination $script:localTools}
+ @'
+$ErrorActionPreference='Stop'
+$id=[System.Security.Principal.WindowsIdentity]::GetCurrent()
+$principal=[System.Security.Principal.WindowsPrincipal]::new($id)
+if($id.Name -ine $env:LAB_EXPECTED_NAME -or $id.User.Value -cne $env:LAB_EXPECTED_SID -or $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Actual Windows identity or privileges incorrect.'}
+$env:LAB_ACTUAL_NAME=$id.Name;$env:LAB_ACTUAL_SID=$id.User.Value
+& $env:LAB_PYTHON -B (Join-Path $PSScriptRoot 'probe.py')
+if($LASTEXITCODE -ne 0){throw 'Local ODBC authentication/scope probe failed.'}
+'@|Set-Content -LiteralPath (Join-Path $script:localTools 'probe.ps1') -Encoding UTF8
+ @'
+import os,json,pyodbc
+c=pyodbc.connect('DRIVER={ODBC Driver 18 for SQL Server};SERVER=tcp:127.0.0.1,15433;DATABASE=ITExam_LoadTest_CI;Trusted_Connection=yes;Encrypt=yes;TrustServerCertificate=yes',timeout=5)
+try:
+ r=c.cursor().execute("""SELECT DB_NAME(), ORIGINAL_LOGIN(), SUSER_SNAME(),
+ CONVERT(varchar(48),CONNECTIONPROPERTY('local_net_address')),
+ CONVERT(varchar(20),CONNECTIONPROPERTY('auth_scheme')),
+ CONVERT(varchar(32),(SELECT value FROM sys.extended_properties WHERE class=0 AND name=N'ITExam.LoadTest')),
+ IS_SRVROLEMEMBER('sysadmin'), IS_MEMBER('db_owner'), IS_MEMBER('db_datareader'), IS_MEMBER('db_datawriter'), IS_MEMBER('db_ddladmin'),
+ CONVERT(int,SERVERPROPERTY('IsLocalDB')),CONVERT(int,SERVERPROPERTY('ProductMajorVersion')),
+ (SELECT COUNT_BIG(*) FROM dbo.PracticeDriveJobs)+(SELECT COUNT_BIG(*) FROM dbo.ExamPracticeCaptureJobs)+(SELECT COUNT_BIG(*) FROM dbo.PracticeDriveFolders)+(SELECT COUNT_BIG(*) FROM dbo.ExamPracticeArtifacts)+(SELECT COUNT_BIG(*) FROM dbo.StudentPractices),
+ OBJECT_ID(N'dbo.ASPStateTempSessions',N'U')""").fetchone()
+ expected=os.environ['LAB_EXPECTED_NAME'].casefold()
+ assert r[0]=='ITExam_LoadTest_CI' and r[1].casefold()==expected and r[2].casefold()==expected and r[3]=='127.0.0.1'
+ assert r[4]=='NTLM' and r[5]=='isolated-staging' and tuple(r[6:13])==(0,0,1,1,0,0,16) and r[13]==0 and r[14] is not None
+ print(json.dumps(dict(result='PASS',windowsName=os.environ['LAB_ACTUAL_NAME'],windowsSid=os.environ['LAB_ACTUAL_SID'],catalog=r[0],originalLogin=r[1],localAddress=r[3],authScheme=r[4],marker=r[5],sysadmin=r[6],dbOwner=r[7],externalRows=r[13])))
+finally:
+ c.close()
+'@|Set-Content -LiteralPath (Join-Path $script:localTools 'probe.py') -Encoding UTF8
+ foreach($identity in @($script:localClient,$script:localWeb)){Native 'icacls.exe' @($script:localTools,'/grant',($identity.Name+':(OI)(CI)RX'),'/T','/Q')|Out-Null}
+ Native 'icacls.exe' @($report,'/grant',($script:localClient.Name+':(OI)(CI)RX'),'/T','/Q')|Out-Null
+}
+function SecureWebIdentity {
+ # Fresh ephemeral pool only. IIS protected config provider encrypts credentials at rest.
+ # Password converted only for the in-process API setter, never arguments, file or output.
+ Add-Type -Path (Join-Path $env:WINDIR 'System32\inetsrv\Microsoft.Web.Administration.dll')
+ $manager=[Microsoft.Web.Administration.ServerManager]::new();$ptr=[IntPtr]::Zero
+ try{
+  $p=$manager.ApplicationPools[$pool]
+  Need ($p -ne $null -and $p.Name -ceq $pool) 'Unexpected application pool.'
+  $p.ProcessModel.IdentityType=[Microsoft.Web.Administration.ProcessModelIdentityType]::SpecificUser
+  $p.ProcessModel.UserName=$script:localWeb.Name
+  $ptr=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($script:localWeb.Password)
+  $p.ProcessModel.Password=[Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr)
+  $manager.CommitChanges()
+ }finally{if($ptr -ne [IntPtr]::Zero){[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)};$manager.Dispose()}
+ [xml]$hostConfig=Get-Content -LiteralPath (Join-Path $env:WINDIR 'System32\inetsrv\config\applicationHost.config') -Raw
+ $node=$hostConfig.SelectSingleNode("//system.applicationHost/applicationPools/add[@name='ITExamLoadLab']/processModel")
+ Need ($node -and $node.GetAttribute('userName') -ieq $script:localWeb.Name -and $node.GetAttribute('password') -match '^\[enc:.+:enc\]$') 'IIS SpecificUser config was not protected; lab stopped.'
+}
 function Measure($label,$students,[bool]$recycle=$false){
  VerifyNetworkIsolation
- $seed=& python loadtest/seed.py --database $db --port $sqlPort --run $label --students $students
- Need ($LASTEXITCODE -eq 0) "Seed failed: $label."
+ $seed=LocalProcess $script:localClient $script:python @('-B',(Join-Path $script:localTools 'seed.py'),'--database',$db,'--port',[string]$sqlPort,'--run',$label,'--students',[string]$students) $true
  $f=$seed|ConvertFrom-Json
  Need ($f.QA_PREFIX -ceq "lt_$label" -and [int]$f.STUDENTS -eq $students -and [int]$f.examId -gt 0) 'Unexpected fixture.'
  $env:STAGING_HOSTS=$hostName;$env:TARGET_URL=$base;$env:QA_PREFIX=$f.QA_PREFIX;$env:STUDENTS=[string]$students
@@ -117,9 +226,9 @@ function Measure($label,$students,[bool]$recycle=$false){
  if($null -eq $save){$save=$s.metrics.'http_req_duration{name:save}'.values.'p(95)'};if($null -eq $submit){$submit=$s.metrics.'http_req_duration{name:submit}'.values.'p(95)'}
  Mark "$label exit=$exit; p95 save=$save ms, submit=$submit ms; co-located synthetic lab only."
  Need ($exit -eq 0) "k6 failed tier $label; subsequent tiers NOT RUN."
- $r=& python loadtest/reconcile.py --database $db --port $sqlPort --prefix $f.QA_PREFIX --exam-id $f.examId --students $students --mode exam --evidence $evidence
- $rc=$LASTEXITCODE;$r|Set-Content -LiteralPath (Join-Path $report "$label-reconciliation.json") -Encoding UTF8
- Need ($rc -eq 0 -and ($r|ConvertFrom-Json).result -ceq 'PASS') "SQL reconciliation failed: $label."
+ $r=LocalProcess $script:localClient $script:python @('-B',(Join-Path $script:localTools 'reconcile.py'),'--database',$db,'--port',[string]$sqlPort,'--prefix',[string]$f.QA_PREFIX,'--exam-id',[string]$f.examId,'--students',[string]$students,'--mode','exam','--evidence',$evidence)
+ $r|Set-Content -LiteralPath (Join-Path $report "$label-reconciliation.json") -Encoding UTF8
+ Need (($r|ConvertFrom-Json).result -ceq 'PASS') "SQL reconciliation failed: $label."
  if($recycle){Need (@(Select-String -LiteralPath $evidence -Pattern 'ITEXAM_ACK ').Count -ge 2) 'Multiple ACKs over recycle expected.';Mark 'PASS controlled ordinary-exam session recycle, not Drive worker recovery.'}
  Mark "PASS $label k6 plus SQL reconciliation."
 }
@@ -229,13 +338,6 @@ try{
  $web.configuration.'system.webServer'.modules.SetAttribute('runAllManagedModulesForAllRequests','true')
  $web.Save((Join-Path $site 'Web.config'))
  Need (@(Get-ChildItem -LiteralPath $site -Recurse -File|Where-Object{$_.Name -match '^(keys_sa|SA)\.json$'}).Count -eq 0) 'External key files forbidden.'
- Need (@(Get-NetFirewallProfile|Where-Object{-not $_.Enabled}).Count -eq 0) 'Firewall inactive.'
- BlockExternal 'ITExamLoadLab-IIS' (Join-Path $env:WINDIR 'System32\inetsrv\w3wp.exe')
- BlockExternal 'ITExamLoadLab-k6' $script:k6
- $sqlpid=(Get-CimInstance Win32_Service|Where-Object{$_.Name -ceq $service}).ProcessId
- BlockExternal 'ITExamLoadLab-SQL' (Get-Process -Id $sqlpid).Path
- VerifyNetworkIsolation
- Mark 'PASS non-loopback outbound firewall filters active for IIS, SQL and k6.'
  $hosts=Join-Path $env:WINDIR 'System32\drivers\etc\hosts'
  Need ((Get-Content -LiteralPath $hosts -Raw) -notmatch [regex]::Escape($hostName)) 'Existing lab hosts entry.'
  Add-Content -LiteralPath $hosts -Value @('',('127.0.0.1 '+$hostName)) -Encoding ASCII
@@ -249,13 +351,47 @@ try{
  Set-ItemProperty "IIS:\AppPools\$pool" -Name processModel.identityType -Value 'ApplicationPoolIdentity'
  Set-ItemProperty "IIS:\AppPools\$pool" -Name processModel.maxProcesses -Value 1
  Set-ItemProperty "IIS:\AppPools\$pool" -Name processModel.idleTimeout -Value ([TimeSpan]::Zero)
- Set-ItemProperty "IIS:\AppPools\$pool" -Name startMode -Value 'AlwaysRunning'
+ Set-ItemProperty "IIS:\AppPools\$pool" -Name autoStart -Value $false
+ Set-ItemProperty "IIS:\AppPools\$pool" -Name startMode -Value 'OnDemand'
  Set-ItemProperty "IIS:\AppPools\$pool" -Name recycling.disallowOverlappingRotation -Value $true
  if((Get-WebAppPoolState -Name $pool).Value -eq 'Started'){Stop-WebAppPool -Name $pool}
- $master=Conn 'master';try{$master.Open();[void](Scope $master 'master');Exec $master 'CREATE LOGIN [IIS APPPOOL\ITExamLoadLab] FROM WINDOWS'}finally{$master.Dispose()}
- $c=Conn $db;try{$c.Open();[void](Scope $c $db);Exec $c 'CREATE USER [IIS APPPOOL\ITExamLoadLab] FOR LOGIN [IIS APPPOOL\ITExamLoadLab] WITH DEFAULT_SCHEMA=dbo; ALTER ROLE db_datareader ADD MEMBER [IIS APPPOOL\ITExamLoadLab]; ALTER ROLE db_datawriter ADD MEMBER [IIS APPPOOL\ITExamLoadLab]; ALTER ROLE db_ddladmin ADD MEMBER [IIS APPPOOL\ITExamLoadLab];'}finally{$c.Dispose()}
- Native 'icacls.exe' @($site,'/grant',("IIS APPPOOL\"+$pool+':(OI)(CI)RX'),'/T','/Q')
- Native 'icacls.exe' @((Join-Path $site 'App_Data'),'/grant',("IIS APPPOOL\"+$pool+':(OI)(CI)M'),'/T','/Q')
+ $stage='create two local non-admin Windows SAM identities and session schema'
+ $script:python=(Get-Command python.exe -ErrorAction Stop).Source
+ $script:localClient=NewLabIdentity 'ITExamLabClient' 'Disposable synthetic SQL seed/reconciliation client'
+ $script:localWeb=NewLabIdentity 'ITExamLabWeb' 'Disposable synthetic IIS application worker'
+ SecureWebIdentity
+ if((Get-WebAppPoolState -Name $pool).Value -eq 'Started'){Stop-WebAppPool -Name $pool}
+ CreateLocalProofTool
+ $master=Conn 'master';try{
+  $master.Open();[void](Scope $master 'master')
+  foreach($identity in @($script:localClient,$script:localWeb)){Exec $master "CREATE LOGIN [$($identity.Name)] FROM WINDOWS WITH DEFAULT_DATABASE=[$db]"}
+ }finally{$master.Dispose()}
+ $c=Conn $db;try{
+  $c.Open();[void](Scope $c $db)
+  foreach($identity in @($script:localClient,$script:localWeb)){Exec $c "CREATE USER [$($identity.Name)] FOR LOGIN [$($identity.Name)] WITH DEFAULT_SCHEMA=dbo; ALTER ROLE db_datareader ADD MEMBER [$($identity.Name)]; ALTER ROLE db_datawriter ADD MEMBER [$($identity.Name)];"}
+  # Pre-create exact v1.1 provider disk session table; no db_ddladmin/db_owner runtime grants.
+  Exec $c 'CREATE TABLE dbo.ASPStateTempSessions (SessionId nvarchar(88) NOT NULL PRIMARY KEY CLUSTERED, Created datetime NOT NULL DEFAULT GETUTCDATE(), Expires datetime NOT NULL, LockDate datetime NOT NULL, LockDateLocal datetime NOT NULL, LockCookie int NOT NULL, Timeout int NOT NULL, Locked bit NOT NULL, SessionItemLong image NULL, Flags int NOT NULL DEFAULT 0); CREATE NONCLUSTERED INDEX Index_Expires ON dbo.ASPStateTempSessions(Expires);'
+ }finally{$c.Dispose()}
+ Native 'icacls.exe' @($site,'/grant',($script:localWeb.Name+':(OI)(CI)RX'),'/T','/Q')
+ Native 'icacls.exe' @((Join-Path $site 'App_Data'),'/grant',($script:localWeb.Name+':(OI)(CI)M'),'/T','/Q')
+ Need ((Get-WebAppPoolState -Name $pool).Value -eq 'Stopped' -and -not (Test-Path "IIS:\Sites\$pool")) 'Site/pool must remain stopped or absent before firewall.'
+ $stage='pre-isolation local SAM integrated authentication'
+ LocalProof $script:localClient 'pre-block';LocalProof $script:localWeb 'pre-block'
+ $stage='enforce and verify non-loopback outbound firewall'
+ Need (@(Get-NetFirewallProfile|Where-Object{-not $_.Enabled}).Count -eq 0) 'Firewall inactive.'
+ BlockExternal 'ITExamLoadLab-IIS' (Join-Path $env:WINDIR 'System32\inetsrv\w3wp.exe')
+ BlockExternal 'ITExamLoadLab-k6' $script:k6
+ $sqlpid=(Get-CimInstance Win32_Service|Where-Object{$_.Name -ceq $service}).ProcessId
+ BlockExternal 'ITExamLoadLab-SQL' (Get-Process -Id $sqlpid).Path
+ BlockExternal 'ITExamLoadLab-ClientPython' $script:python
+ VerifyNetworkIsolation
+ Mark 'PASS non-loopback outbound firewall filters active for IIS, SQL, k6 and local Python.'
+ $stage='post-isolation local SAM integrated authentication'
+ LocalProof $script:localClient 'post-block';LocalProof $script:localWeb 'post-block'
+ VerifyNetworkIsolation
+ Need ((Get-WebAppPoolState -Name $pool).Value -eq 'Stopped' -and -not (Test-Path "IIS:\Sites\$pool")) 'Site/pool closed gate failed.'
+ Set-ItemProperty "IIS:\AppPools\$pool" -Name autoStart -Value $true
+ Set-ItemProperty "IIS:\AppPools\$pool" -Name startMode -Value 'AlwaysRunning'
  New-Website -Name $pool -PhysicalPath $site -ApplicationPool $pool -IPAddress 127.0.0.1 -Port $webPort -HostHeader $hostName -Ssl|Out-Null
  $script:createdSite=$true
  (Get-WebBinding -Name $pool -Protocol https).AddSslCertificate($cert.Thumbprint,'my')
@@ -265,7 +401,12 @@ try{
  $stage='full IIS HTTPS app boot'
  $r=Invoke-WebRequest -UseBasicParsing -Uri "$base/Account/Login" -MaximumRedirection 0 -TimeoutSec 90
  Need ($r.StatusCode -eq 200 -and $r.Content.Contains('__RequestVerificationToken')) 'Expected real login form unavailable.'
- $c=Conn $db;try{$c.Open();[void](Scope $c $db);$t=Query $c 'SELECT (SELECT COUNT_BIG(*) FROM dbo.PracticeDriveJobs)+(SELECT COUNT_BIG(*) FROM dbo.ExamPracticeCaptureJobs)+(SELECT COUNT_BIG(*) FROM dbo.PracticeDriveFolders)+(SELECT COUNT_BIG(*) FROM dbo.ExamPracticeArtifacts)+(SELECT COUNT_BIG(*) FROM dbo.StudentPractices) AS ExternalRows';Need ([long]$t.Rows[0].ExternalRows -eq 0) 'Unexpected Drive data in fixture.'}finally{$c.Dispose()}
+ $runtimePid=OnePid
+ $worker=Get-CimInstance Win32_Process -Filter "ProcessId=$runtimePid"
+ $owner=Invoke-CimMethod -InputObject $worker -MethodName GetOwnerSid
+ Need ($owner.ReturnValue -eq 0 -and $owner.Sid -ceq $script:localWeb.Sid) 'IIS worker does not actually run as the verified local web SID.'
+ Mark 'PASS IIS worker process owner is the exact verified local web SID.'
+ LocalProof $script:localClient 'post-boot';LocalProof $script:localWeb 'post-boot'
  Mark 'PASS full IIS HTTPS login and isolated zero-Drive fixture.'
  $b=New-Object byte[] 32;$rng=[Security.Cryptography.RandomNumberGenerator]::Create();try{$rng.GetBytes($b)}finally{$rng.Dispose()}
  $env:LOADTEST_PASSWORD='QA!' + [Convert]::ToBase64String($b);Write-Output "::add-mask::$env:LOADTEST_PASSWORD"
@@ -281,6 +422,7 @@ try{
  if($script:proc){try{if(-not $script:proc.HasExited){$script:proc.Kill()};$script:proc.Dispose()}catch{}}
  if($script:createdSite){try{Stop-WebSite -Name $pool -ErrorAction Stop}catch{}}
  if($script:createdPool){try{Stop-WebAppPool -Name $pool -ErrorAction Stop}catch{}}
+ foreach($identity in @($script:localClient,$script:localWeb)){if($identity){$identity.Password.Dispose()}}
  # Only synthetic metrics, ACK logs and summaries. Never upload config, keys, DB files, or certificate.
  $data=Join-Path $site 'App_Data';if(Test-Path -LiteralPath $data){Get-ChildItem -LiteralPath $data -Filter 'itexam-load-metrics.jsonl*' -File -ErrorAction SilentlyContinue|Copy-Item -Destination $report -ErrorAction Continue}
  # Hosted VM is destroyed automatically; never touch any user or hosting machine.
