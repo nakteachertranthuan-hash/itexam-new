@@ -445,11 +445,15 @@
     </Compile>
     <Compile Include="Migrations\202612261545000_AddWrongPracticeSnapshotIdentity.cs" />
     <Compile Include="Migrations\202612261555000_AddPracticeClosureIntents.cs" />
+    <Compile Include="Migrations\202612261605000_AddDurableStudentImportJobs.cs" />
     <Compile Include="Migrations\202612261545000_AddWrongPracticeSnapshotIdentity.Designer.cs">
       <DependentUpon>202612261545000_AddWrongPracticeSnapshotIdentity.cs</DependentUpon>
     </Compile>
     <Compile Include="Migrations\202612261555000_AddPracticeClosureIntents.Designer.cs">
       <DependentUpon>202612261555000_AddPracticeClosureIntents.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Migrations\202612261605000_AddDurableStudentImportJobs.Designer.cs">
+      <DependentUpon>202612261605000_AddDurableStudentImportJobs.cs</DependentUpon>
     </Compile>
     <Compile Include="Migrations\202612240243030_AddExamFocusMonitoring.Designer.cs">
       <DependentUpon>202612240243030_AddExamFocusMonitoring.cs</DependentUpon>
@@ -997,6 +1001,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612261555000_AddPracticeClosureIntents.resx">
       <DependentUpon>202612261555000_AddPracticeClosureIntents.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612261605000_AddDurableStudentImportJobs.resx">
+      <DependentUpon>202612261605000_AddDurableStudentImportJobs.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612261515000_AddSubmittedViewerVerification.resx">
       <DependentUpon>202612261515000_AddSubmittedViewerVerification.cs</DependentUpon>
