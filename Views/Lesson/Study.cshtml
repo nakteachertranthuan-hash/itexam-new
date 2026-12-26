@@ -243,7 +243,7 @@
                 <div class="card-body p-4">
                     <div id="lesson-quiz-result" class="alert d-none mb-4"></div>
 
-                    <div id="lesson-quiz-form">
+                    <div id="lesson-quiz-form" data-quiz-version="@Model.QuizVersionToken">
                         @foreach (var q in Model.QuizQuestions)
                         {
                             bool isMulti = q.QuestionType == QuestionType.MultipleChoice;
@@ -513,7 +513,8 @@
             const $btn = $(this);
             const payload = {
                 __RequestVerificationToken: getAntiForgeryToken(),
-                LessonId: lessonId
+                LessonId: lessonId,
+                QuizVersionToken: $('#lesson-quiz-form').attr('data-quiz-version')
             };
 
             let qIdx = 0;
