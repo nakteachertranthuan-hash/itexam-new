@@ -392,6 +392,68 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void FunctionalPostIdentityAdmitsOnlyAnonymousLoginAndExactSyntheticLogoutTicket()
+        {
+            using (var scope = new FunctionalConfigScope())
+            {
+                var anonymous = new System.Security.Principal.GenericIdentity("");
+                var other = new System.Security.Principal.GenericIdentity("unrelated-fixture");
+                var exact = new System.Web.Security.FormsIdentity(new System.Web.Security.FormsAuthenticationTicket(
+                    1, scope.Username, DateTime.Now.AddMinutes(-1), DateTime.Now.AddMinutes(1), false, ""));
+                var wrong = new System.Web.Security.FormsIdentity(new System.Web.Security.FormsAuthenticationTicket(
+                    1, "wrong-fixture", DateTime.Now.AddMinutes(-1), DateTime.Now.AddMinutes(1), false, ""));
+                var expired = new System.Web.Security.FormsIdentity(new System.Web.Security.FormsAuthenticationTicket(
+                    1, scope.Username, DateTime.Now.AddMinutes(-2), DateTime.Now.AddMinutes(-1), false, ""));
+                bool Login(System.Security.Principal.IIdentity identity) =>
+                    FunctionalQaPostGate.AllowsIdentity(true, false, identity?.IsAuthenticated == true, false);
+                bool Logout(System.Security.Principal.IIdentity identity) =>
+                    FunctionalQaPostGate.AllowsIdentity(false, true, identity?.IsAuthenticated == true,
+                        QaIsolation.HasExactFunctionalTicket(identity as System.Web.Security.FormsIdentity, identity?.Name));
+                Assert.That(Login(null), Is.True);
+                Assert.That(Login(anonymous), Is.True);
+                Assert.That(Login(exact), Is.False);
+                Assert.That(Login(other), Is.False);
+                Assert.That(Logout(exact), Is.True);
+                Assert.That(Logout(null), Is.False);
+                Assert.That(Logout(anonymous), Is.False);
+                Assert.That(Logout(other), Is.False);
+                Assert.That(Logout(wrong), Is.False);
+                Assert.That(Logout(expired), Is.False);
+                Assert.That(FunctionalQaPostGate.AllowsIdentity(false, false, true, true), Is.False);
+                Assert.That(FunctionalQaPostGate.AllowsIdentity(true, true, true, true), Is.False);
+                Assert.That(FunctionalQaPostGate.AllowsIdentity(false, true, false, true), Is.False);
+            }
+        }
+
+        [TestCase("missing-cookie")]
+        [TestCase("missing-form-token")]
+        [TestCase("wrong-cookie")]
+        [TestCase("wrong-form-token")]
+        public void FunctionalPostPrevalidationMapsFrameworkTokenRejectionsToBadRequest(string syntheticReason)
+        {
+            // The framework's token validation throws HttpAntiForgeryException for these
+            // failure conditions. Exercise the mapping without handling or generating secrets.
+            int calls = 0;
+            int status = FunctionalQaPostGate.ValidationStatus(() =>
+            {
+                calls++;
+                throw new HttpAntiForgeryException(syntheticReason);
+            });
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(status, Is.EqualTo(400));
+        }
+
+        [Test]
+        public void FunctionalPostPrevalidationAdmitsSuccessfulValidationAndFailsClosedOnUnexpectedErrors()
+        {
+            int calls = 0;
+            Assert.That(FunctionalQaPostGate.ValidationStatus(() => { calls++; }), Is.Zero);
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(FunctionalQaPostGate.ValidationStatus(() => throw new InvalidOperationException("synthetic")), Is.EqualTo(503));
+            Assert.That(FunctionalQaPostGate.ValidationStatus(null), Is.EqualTo(503));
+        }
+
+        [Test]
         public void FunctionalExpiredFormReturnsDirectGenericBadRequestWithoutRequestOrSessionAccess()
         {
             using (var scope = new FunctionalConfigScope())
@@ -554,6 +616,7 @@ namespace itexam_v2.Tests
                 using (new FunctionalConfigScope(username, fixtureId + 1, target, now))
                     Assert.That(QaIsolation.VerifyDatabaseMarker(db.Database.Connection, null), Is.False, "Wrong fixture binding.");
                 var beforeCsrf = await db.Users.AsNoTracking().SingleAsync(u => u.Id == fixtureId);
+                Assert.That(FunctionalQaPostGate.ValidationStatus(() => throw new HttpAntiForgeryException("synthetic")), Is.EqualTo(400));
                 AssertFunctionalCsrfDenied();
                 var afterCsrf = await db.Users.AsNoTracking().SingleAsync(u => u.Id == fixtureId);
                 Assert.That(afterCsrf.SecurityStamp, Is.EqualTo(beforeCsrf.SecurityStamp));

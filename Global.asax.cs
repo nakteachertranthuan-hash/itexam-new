@@ -10,6 +10,7 @@ using System.Web.Mvc;
 using System.Web.Optimization;
 using System.Web.Routing;
 using itexam_v2.Services;
+using itexam_v2.Services.Auth;
 using itexam_v2.Common.Enums;
 using itexam_v2.Helpers.Session;
 
@@ -109,12 +110,39 @@ namespace itexam_v2
         {
             if (!QaIsolation.FunctionalRequested || !(Context.Items[QaIsolation.FunctionalRequestKey] is bool admitted) || !admitted)
                 return;
-            if ((Request.RawUrl == QaIsolation.FunctionalProofPath || Request.RawUrl == QaIsolation.FunctionalLogoutPath) &&
-                !QaIsolation.HasExactFunctionalTicket(Context.User?.Identity as FormsIdentity, Context.User?.Identity?.Name))
+            bool protectedRoute = Request.RawUrl == QaIsolation.FunctionalProofPath || Request.RawUrl == QaIsolation.FunctionalLogoutPath;
+            var identity = Context.User?.Identity;
+            bool exactTicket = protectedRoute && QaIsolation.HasExactFunctionalTicket(identity as FormsIdentity, identity?.Name);
+            if (protectedRoute && !exactTicket)
             {
                 Context.Items.Remove(QaIsolation.FunctionalRequestKey);
                 ApplyQaResponseHeaders(false);
                 FinishQaRequest(false, 401);
+                return;
+            }
+
+            // Validate functional POST tokens before AcquireRequestState, MVC authorization
+            // filters (including CustomAuth/Touch), or TempData can mutate any SQL state.
+            // Anonymous Login and exact synthetic Logout are the only admitted POST identities.
+            // MVC's ValidateAntiForgeryToken remains in place as defense in depth.
+            if (Request.HttpMethod == "POST")
+            {
+                if (!FunctionalQaPostGate.AllowsIdentity(Request.RawUrl == QaIsolation.FunctionalLoginPath,
+                    Request.RawUrl == QaIsolation.FunctionalLogoutPath, identity?.IsAuthenticated == true, exactTicket))
+                {
+                    Context.Items.Remove(QaIsolation.FunctionalRequestKey);
+                    ApplyQaResponseHeaders(false);
+                    FinishQaRequest(false, 401);
+                    return;
+                }
+                int status = FunctionalQaPostGate.ValidationStatus(AntiForgery.Validate);
+                if (status != 0)
+                {
+                    Context.Items.Remove(QaIsolation.FunctionalRequestKey);
+                    ApplyQaResponseHeaders(false);
+                    FinishQaRequest(false, status);
+                    return;
+                }
             }
         }
 

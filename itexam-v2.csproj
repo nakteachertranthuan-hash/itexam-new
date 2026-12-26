@@ -467,6 +467,7 @@
     <Compile Include="Controllers\LoginAlertsController.cs" />
     <Compile Include="Models\Entities\LoginTransferRequest.cs" />
     <Compile Include="Services\Auth\AuthProviders.cs" />
+    <Compile Include="Services\Auth\FunctionalQaPostGate.cs" />
     <Compile Include="Services\Auth\AuthVerificationService.cs" />
     <Compile Include="Services\Auth\AccountProfileService.cs" />
     <Compile Include="Services\Auth\PasswordResetService.cs" />
