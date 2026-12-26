@@ -2,7 +2,7 @@ name: ITExam next integrated Windows verification
 on:
   push:
     branches:
-      - qa/arch03-note-utc-20261226
+      - qa/arch03-exam-utc-display-20261226
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    if: github.ref == 'refs/heads/qa/arch03-note-utc-20261226'
+    if: github.ref == 'refs/heads/qa/arch03-exam-utc-display-20261226'
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -23,7 +23,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:GITHUB_REF -cne 'refs/heads/qa/arch03-note-utc-20261226') { throw 'Integration branch only.' }
+          if ($env:GITHUB_REF -cne 'refs/heads/qa/arch03-exam-utc-display-20261226') { throw 'Integration branch only.' }
           $actual = (& git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Unexpected integration source commit.' }
           if ((& git status --porcelain --untracked-files=no)) { throw 'Tracked checkout must be clean.' }
@@ -189,6 +189,8 @@ jobs:
           }
           $noteUtc = $report.SelectSingleNode("//test-case[@name='KnownUtcNoteDatetime2AndMvcWirePreserveInstantWithoutHostLocalShift']")
           if (-not $noteUtc -or $noteUtc.result -ne 'Passed') { throw 'Mandatory ARCH03 private SQL/MVC UTC note regression missing or failed.' }
+          $examUtc = $report.SelectSingleNode("//test-case[@name='ExamUtcDisplayPrivateSqlRespectsHiddenReceiptAndArtifactScope']")
+          if (-not $examUtc -or $examUtc.result -ne 'Passed') { throw 'Mandatory ARCH03 private SQL scope/display regression missing or failed.' }
           # All G1 parameterized cases and updated OTP contracts must be present, not just a green total.
           $requiredGroups = @{
             'itexam_v2.Tests.SecurityAuditG1Tests.' = 11
@@ -253,7 +255,8 @@ jobs:
           node itexam-v2.Tests/ExamAnswerResilienceTests.js --browser
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path -LiteralPath 'arch03-note-wire.json')) { throw 'Exact synthetic note MVC UTC wire corpus missing.' }
-          node itexam-v2.Tests/LessonNoteTimeBrowserTests.js arch03-note-wire.json --browser
+          if (-not (Test-Path -LiteralPath 'arch03-exam-display.json')) { throw 'Exact synthetic exam UTC display corpus missing.' }
+          node itexam-v2.Tests/LessonNoteTimeBrowserTests.js arch03-note-wire.json --exam-corpus arch03-exam-display.json --browser
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Publish synthetic browser corpus (no real data)
         if: always()
@@ -265,7 +268,7 @@ jobs:
           retention-days: 7
       - name: Produce reviewed G1+ lab-only runtime and static SQL
         id: g1_lab_package
-        if: success() && github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/qa/arch03-note-utc-20261226'
+        if: success() && github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/refactor/technical-audit-next-integrated'
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
