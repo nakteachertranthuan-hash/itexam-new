@@ -2,7 +2,7 @@ name: ITExam Windows audit verification
 on:
   push:
     branches:
-      - qa/technical-audit-g3-combined-login-ingress
+      - qa/technical-audit-g3-combined-login-fresh-reserve
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/qa/technical-audit-g3-combined-login-ingress' && github.event_name == 'push'
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/qa/technical-audit-g3-combined-login-fresh-reserve' && github.event_name == 'push'
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -139,6 +139,16 @@ jobs:
           $pinnedSubmitCases = @(
             'itexam_v2.Tests.CombinedLoginBenchmarkTests.FullLoginOuterGateCohortRamp("current")',
             'itexam_v2.Tests.CombinedLoginBenchmarkTests.FullLoginOuterGateCohortRamp("legacy")',
+            'itexam_v2.Tests.LocalLoginPasswordWorkGateTests.FreshReservationAfterRealRolloverIsBoundedAndGenerationSafe("correct")',
+            'itexam_v2.Tests.LocalLoginPasswordWorkGateTests.FreshReservationAfterRealRolloverIsBoundedAndGenerationSafe("wrong")',
+            'itexam_v2.Tests.LocalLoginPasswordWorkGateTests.FreshReservationAfterRealRolloverIsBoundedAndGenerationSafe("unknown")',
+            'itexam_v2.Tests.LocalLoginPasswordWorkGateTests.FreshReservationAfterRealRolloverIsBoundedAndGenerationSafe("disabled")',
+            'itexam_v2.Tests.LocalLoginPasswordWorkGateTests.FreshReservationAfterRealRolloverIsBoundedAndGenerationSafe("alias")',
+            'itexam_v2.Tests.LocalLoginPasswordWorkGateTests.FreshReservationAfterRealRolloverIsBoundedAndGenerationSafe("cancel")',
+            'itexam_v2.Tests.LocalLoginPasswordWorkGateTests.FreshReservationAfterRealRolloverIsBoundedAndGenerationSafe("quota")',
+            'itexam_v2.Tests.LocalLoginPasswordWorkGateTests.FreshReservationAfterRealRolloverIsBoundedAndGenerationSafe("uncertain")',
+            'itexam_v2.Tests.LocalLoginPasswordWorkGateTests.FreshReservationAfterRealRolloverIsBoundedAndGenerationSafe("second-expiry")',
+
             'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("pinned-removed",False,False)',
             'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("pinned-timeout",True,False)',
             'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("legacy-type",False,True)',
