@@ -22,7 +22,7 @@ using NUnit.Framework;
 namespace itexam_v2.Tests
 {
     [TestFixture,NonParallelizable]
-    public sealed class AdminStudentImportBatchLifecycleTests
+    public sealed partial class AdminStudentImportBatchLifecycleTests
     {
         private static byte[] Hash(string value)=>AdminStudentImportEnvelopeProtector.Digest(Encoding.UTF8.GetBytes(value));
         private static ItExamDbContext Open(string cs){var db=new ItExamDbContext();db.Database.Connection.ConnectionString=cs;return db;}
