@@ -1,0 +1,9 @@
+# EXAM04/WORKER03 deadline and ordering-edit sweep follow-up
+
+Exact reviewed integration base 3b8028a. No schema changes, production access, legacy timestamp rewrite, or new deadline policy.
+
+The teacher ordering-definition edit helper formerly graded expired Doing attempts directly in its caller's SQL transaction; unlike the independent/scoped expiry worker, it did not check the resolved historical class/exam school or void marker after acquiring the attempt lock. This correction uses the same existing HasResolvedExpirySchool and nonvoid criteria. Unresolved/voided Doing rows are held and retain the existing teacher edit blocker. The caller retains transaction ownership; explicit valid historical original-class resolution still works across a later pupil transfer. Synthetic LocalDB tests check caller rollback and preserved ACK, grade and receipt for held rows.
+
+Separate diagnostic-only test compares real persisted SQL datetime values at 0/.003/.007-second fractions with the in-memory inclusive 30-second grace policy and actual SQL CAS/locked sweep at one tick before, at, and one tick after the boundary. Tests use a frozen injected clock with existing legacy server-local semantics; no deadline runtime change. Exact SQL comparison may reveal a precision gap; never weaken a failed characterization to claim parity.
+
+Receipt semantics remain a product decision: direct timeout submission currently sets SubmitTime to server admission time after the attempt lock, whereas independent/ordering sweeps use ExpiresAt. Result view displays this stored time as server receipt and duration = SubmitTime - StartTime; history ordering also uses SubmitTime. Existing data has mixed semantics. A later decision should explicitly distinguish effective deadline vs actual receipt/admission time rather than blanket converting or rewriting historical records; this change does neither.
