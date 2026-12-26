@@ -10,8 +10,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    if: github.ref == 'refs/heads/refactor/technical-audit-next-integrated'
-    runs-on: windows-2022
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.event_name == 'push' && github.ref == 'refs/heads/refactor/technical-audit-next-integrated'
+    runs-on: windows-2025
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +23,9 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:GITHUB_REF -cne 'refs/heads/refactor/technical-audit-next-integrated') { throw 'Integration branch only.' }
+          if ($env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_EVENT_NAME -cne 'push' -or
+              $env:GITHUB_REF -cne 'refs/heads/refactor/technical-audit-next-integrated') { throw 'Exact integration repository push branch only.' }
+          if ($env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows') { throw 'Standard GitHub-hosted Windows only.' }
           $actual = (& git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Unexpected integration source commit.' }
           if ((& git status --porcelain --untracked-files=no)) { throw 'Tracked checkout must be clean.' }
@@ -49,10 +51,21 @@ jobs:
             'Migrations/202612261605000_AddDurableStudentImportJobs.cs' = '78ade2df79697b9bc2429e808d0725b27b38aa93'
             'Migrations/202612261605000_AddDurableStudentImportJobs.Designer.cs' = 'aab499e5ef96f4ef8cecbffde35b55f002c1e2b1'
             'Migrations/202612261605000_AddDurableStudentImportJobs.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
+            'Migrations/202612261615000_AddPracticeGradeIntents.Designer.cs' = 'e7c48c6a56b50087e21fc8b866389ad7b1f28c13'
+            'Migrations/202612261615000_AddPracticeGradeIntents.cs' = '7254a01f7de947ea4677322643f4a44fc619e490'
+            'Migrations/202612261615000_AddPracticeGradeIntents.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
+            'Services/Practices/PracticeGradePolicy.cs' = 'eb1364b8aff8f695cdb3a47b62fad0b4636485c5'
+            'itexam-v2.Tests/PracticeGradePolicyTests.cs' = '3ac2a5fad55cb707debb4d1c099476e414685c7e'
+            'Services/Practices/PracticeGradeTransport.cs' = '72b5a807c7d998316fc09edb7cdb18241fa288cc'
+            'itexam-v2.Tests/PracticeGradeTransportTests.cs' = '08d6a562885f8afb3f60431b240c9edce2f1eca1'
+            'Scripts/workspace-grade-intent.js' = '1c9ff821dcb7243eccb51771cf0729c831ae34b3'
+            'Services/Practices/PracticeGradeIntent.cs' = '0e575cb58db739a5407ca31a285ebd1cedb731c2'
+            'itexam-v2.Tests/PracticeGradePrimitiveTests.cs' = '0eb811a33ad2b56660cbedcc4ae0ece1d97fa6a2'
+            'itexam-v2.Tests/WorkspaceGradeIntentClientTests.js' = '2ebe2e4002fd63222a3b3aabb1e90979b49982dd'
           }
           foreach ($path in $pins.Keys) {
             $blob = (& git rev-parse ("HEAD:" + $path)).Trim()
-            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43/44/45/46/47/48/49 pin changed.' }
+            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43–50 or dormant Grade source/test pin changed.' }
           }
       - uses: microsoft/setup-msbuild@v2
       - name: Verify tracked private-file and secret-shape guard
@@ -97,6 +110,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node itexam-v2.Tests/PracticeClosureRetryTests.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $gradeClient = @(& node --test itexam-v2.Tests/WorkspaceGradeIntentClientTests.js)
+          $gradeClientExit = $LASTEXITCODE
+          $gradeClient | Write-Host
+          if ($gradeClientExit -ne 0 -or '# tests 13' -cnotin $gradeClient -or '# pass 13' -cnotin $gradeClient -or '# fail 0' -cnotin $gradeClient) { throw 'Mandatory exact 13 manual Workspace Grade client cases did not pass.' }
           python -B loadtest/test_reconcile.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Restore NuGet packages
@@ -169,12 +186,18 @@ jobs:
             <configSections>
               <section name="entityFramework" type="System.Data.Entity.Internal.ConfigFile.EntityFrameworkSection, EntityFramework" requirePermission="false"/>
             </configSections>
+            <appSettings><add key="PracticeGrade:EnableIntents" value="false" /></appSettings>
+            <system.web>__SYNTHETIC_MACHINE_KEY__</system.web>
             <connectionStrings>
               <add name="ItExamDbConnection" connectionString="Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_CI_Unused;Integrated Security=True" providerName="System.Data.SqlClient"/>
             </connectionStrings>
             <entityFramework><providers><provider invariantName="System.Data.SqlClient" type="System.Data.Entity.SqlServer.SqlProviderServices, EntityFramework.SqlServer"/></providers></entityFramework>
           </configuration>
           '@
+          # Same per-run generated synthetic key; never print or artifact the config.
+          $syntheticMachineKey = (Get-Content -Raw App_Data/ITExamConfig/machineKey.config).Trim()
+          if (-not $syntheticMachineKey.StartsWith('<machineKey ')) { throw 'Missing generated synthetic test key.' }
+          $cfg = $cfg.Replace('__SYNTHETIC_MACHINE_KEY__',$syntheticMachineKey)
           Set-Content -Path 'itexam-v2.Tests/bin/Release/itexam-v2.Tests.exe.config' -Value $cfg -Encoding UTF8
       - name: Run NUnit regression and SQL integration tests
         shell: powershell
@@ -182,8 +205,29 @@ jobs:
           & .\itexam-v2.Tests\bin\Release\itexam-v2.Tests.exe --result=TestResult.xml --labels=On
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [xml]$report = Get-Content TestResult.xml
+          $schema50 = $report.SelectSingleNode("//test-case[@name='ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback']/output")
+          if (-not $schema50 -or -not $schema50.InnerText.Contains("Private schema50: dormant grade activation barriers trusted")) { throw 'Mandatory native dormant grade schema proof did not execute.' }
+          $primitive = $report.SelectSingleNode("//test-case[@name='DormantGradePrimitiveExactPrivateSqlAtomicApplyAndFakeRemoteFaults']")
+          if (-not $primitive -or $primitive.result -ne 'Passed') { throw 'Mandatory private Grade composite missing/failed.' }
+          $proof = $primitive.SelectSingleNode("output")
+          if (-not $proof -or -not $proof.InnerText.Contains("Private Grade retention: native varchar/nvarchar width normalized; stored trailing space requires exact Unicode byte length.") -or
+              -not $proof.InnerText.Contains("Private Grade worker: active-paused exact one-per-wake, conflicting lease skipped") -or
+              -not $proof.InnerText.Contains("Private Grade transport: same locked current context, default-off active pause/no legacy admission") -or
+              -not $proof.InnerText.Contains("Private Grade primitive: exact disposable catalog, no host") -or
+              -not $proof.InnerText.Contains("Private Grade primitive atomic rollback: injected receipt failure after grade CAS") -or
+              -not $proof.InnerText.Contains("Private Grade primitive: exact fixture owner verified; all Grade intents/revisions removed and three trusted dormant barriers restored.")) {
+            throw 'Mandatory dormant Grade SQL/worker/transport/fault/restoration evidence missing.'
+          }
+          foreach ($name in @('ProtectedTicketPreservesExactSnapshotAndRejectsTamperPurposeActorTargetNonce','ExpiredAndRecoveryTokensCanReadReceiptButDoNotMintNewAuthority')) {
+            $test = $report.SelectSingleNode("//test-case[@name='$name']")
+            if (-not $test -or $test.result -ne 'Passed') { throw 'Mandatory Grade protected transport proof missing.' }
+          }
+          $transport = $report.SelectNodes("//test-case[contains(@fullname,'itexam_v2.Tests.PracticeGradeTransportTests.')]")
+          if ($transport.Count -ne 17 -or @($transport | Where-Object { $_.result -ne 'Passed' }).Count -ne 0) { throw 'Exact 17 Grade transport truth-table/token/route metadata cases must pass.' }
+          $policy = $report.SelectNodes("//test-case[contains(@fullname,'itexam_v2.Tests.PracticeGradePolicyTests.')]")
+          if ($policy.Count -ne 19 -or @($policy | Where-Object { $_.result -ne 'Passed' }).Count -ne 0) { throw 'Exact 19 Grade policy cases must pass.' }
           if ([int]$report.'test-run'.failed -ne 0 -or [int]$report.'test-run'.warnings -ne 0 -or [int]$report.'test-run'.skipped -ne 0 -or [int]$report.'test-run'.inconclusive -ne 0 -or
-              [int]$report.'test-run'.passed -le 0 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
+              [int]$report.'test-run'.passed -lt 1296 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
             throw 'NUnit did not pass every test (including skipped/inconclusive cases)'
           }
           foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','OrderingEditSweepUsesSameExpirySchoolAndVoidHoldWithinCallerTransaction','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','InitialDashboardReadsOnlyRenderedStatsAndScopedOptions','PendingZipExcelImportAndManualGradeRefreshTheSelectedClassQueue','SyncAuthorizationAndAsyncServiceHaveEquivalentSqlAndRevocationRules','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded','LocalLoginThrottleMigrationAndDistributedAdmissionAreAtomic','LocalPasswordEntryPointThrottlesAliasesReleasesCorrectProofAndFailsClosedWithoutTable','SqlAuthorizationMatrixAppliesSchoolClassSubjectOwnerAndHistoricalScope','StateChangingNavigationActionsRequirePostRoleAndCsrf','RoomCodeFailuresAreScopedToStudentAndExamAndExpire','LessonReadDoesNotRecordVisitButExplicitStudyDoes','HostileAutosaveAndFinalBatchPreserveSqlAckAndTimeoutReconciles','InvalidHistoricalPinnedKeyBlocksSqlGradeBeforeAnyFinalAnswerMutation','ExpiredCorruptPinnedKeyDoesNotPreventHealthySqlSweep','ReadOnlyInventoryUsesExactValidatorAndDoesNotRepairMalformedQuestion','RichTextPreservesVietnameseMathTablesFormattingAndRasterImages','MissingLinkCurrentPracticeKeepsExistingManualGradingFallback','UnicodeSurrogatePairsArePreservedButMalformedUnicodeRejected','ExportSyntheticBrowserCorpus','HistoricalAckCompatibilityPreservesSqlBytesAndAmbiguousAckHolds','ExportScopeMatrixUsesAuthorizedClassSubjectAndArtifactOwnership','ArtifactScopeAndSubmittedViewerPublicationAreIndependentGates','InvalidDisplayShapeFailsClosedAndOrderingNeverReturnsRawFallback','LegacyOptionMetadataNeverLeaksThroughActiveAndResultPolicySql','ExamRequestGraphUsesOneCallerContextAndSeparateRequestDependencies','ReceiptPolicyKeepsScoresAndReviewDataWithheldWithoutReadingMaximums','ReceiptPolicyKeepsKnownUnknownAndEmptyMaximumsDistinct','LegacyGraceStopsAtFirstTickAfterInclusiveBoundary','VerifiedUtcInstantKeepsUtcAndDisplaysVietnamWithoutUsingHostLocalZone','ReleasedHistoricalReviewNeverRevealsReusedHiddenQuestionRevision','ResultProjectionWithholdsUnpinnedContentOnlyForStudentAndRedactsPracticeKeysForBoth','LessonQuizMalformedAuthoringAndStudentSubmissionNeverMutateStoredQuizOrAttempts','LessonQuizVersionBindsExactRevisionAndConcurrentTeacherEditBeforeSqlGrade','MalformedStoredMatrixHoldsNewStartAndTeacherPreviewButKeepsPinnedAttempt','CompletePinnedPracticeRequiresActualPinnedOptionsAndRubricNotJustManualType','KnownUtcNoteDatetime2AndMvcWirePreserveInstantWithoutHostLocalShift','ExamUtcDisplayPrivateSqlRespectsHiddenReceiptAndArtifactScope','ThrottleSqlBatchCommitsBeforeResultAndDoesNotOwnCallerTransaction','ExactlyFiveFailedCanonicalProofsAcrossAliasesAndPeersBlockUntilExistingWindowExpires','ExistingPasswordSameNatBurstPreservesHashAndRateLimits')) {

@@ -1028,9 +1028,11 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", claim.Id
                     _nextJournalCollectUtc = DateTime.UtcNow.AddMinutes(15);
                     await PracticeWriterIntentJournal.CollectAsync(stopping);
                     await PracticeClosureIntent.CollectAsync(PracticeDriveQueue.OpenDb, stopping);
+                    await PracticeGradeIntent.CollectAsync(PracticeDriveQueue.OpenDb, stopping);
                 }
                 var recovery = PracticeWriterIntentJournal.ProcessRecoveryAsync(storage, stopping);
                 var closure = PracticeClosureIntent.ProcessNextAsync(PracticeDriveQueue.OpenDb, storage, null, stopping);
+                var grade = PracticeGradeIntent.ProcessNextAsync(PracticeDriveQueue.OpenDb, storage, stopping);
                 var normal = Task.WhenAll(Enumerable.Range(0, Parallelism).Select(async _ =>
                 {
                     for (int i = 0; i < 10 && !stopping.IsCancellationRequested; i++)
@@ -1039,7 +1041,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", claim.Id
                             break;
                     }
                 }));
-                await Task.WhenAll(recovery, closure, normal);
+                await Task.WhenAll(recovery, closure, grade, normal);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {

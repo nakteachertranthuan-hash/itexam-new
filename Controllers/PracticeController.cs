@@ -132,6 +132,7 @@ namespace itexam_v2.Controllers
             var receipt=await PracticeGradeIntent.AcceptAsync(PracticeDrawingUploadOutbox.OpenLike(_db),ticket.Context,
                 ticket.Nonce,score,teacherFeedback,actor.Data,admissionExpiresUtc:ticket.ExpiresAtUtc,
                 allowNew:ticket.Admission&&mode==GradeAdmissionMode.Enabled,requireRuntimeGate:true,admissionIssuedUtc:ticket.IssuedAtUtc);
+            if(receipt.Status==PracticeGradeReceiptStatus.Pending)PracticeDriveQueueWorker.Wake();
             return Json(receipt.IsSuccess?model_Result<object>.Success(PracticeGradeTransport.ReceiptData(receipt),receipt.Message):
                 model_Result<object>.Fail(receipt.Message,PracticeGradeTransport.ReceiptData(receipt)));
         }

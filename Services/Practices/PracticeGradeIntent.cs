@@ -49,11 +49,10 @@ namespace itexam_v2.Services.Practices
         internal string Message { get; set; }
     }
 
-    // Dormant standalone primitive, explicitly invoked only in private fixture.
-    // No controller, PracticeWorkspaceService action, IIS worker, route or startup
-    // calls this class. Schema50's trusted constraints prohibit Grade and nonzero
-    // revisions. Future activation is a separate ordered rollout with old consumers
-    // stopped; operation-specific filters in PracticeClosureIntent are protective.
+    // Schema50's trusted constraints still prohibit Grade and nonzero revisions.
+    // Runtime routes/worker additionally require the separately reviewed Active marker
+    // and exact operation shape; internal fixture calls test the primitive on its
+    // disposable catalog only. Old Pause/Submit consumers remain mode-specific.
     internal static class PracticeGradeIntent
     {
         private const byte GradeOperation=3;
@@ -444,11 +443,79 @@ WHERE RequestId=@id AND Operation=3 AND State=2 AND CompletedAtUtc IS NULL AND L
             }
         }
 
-        private static async Task<Intent> ClaimAsync(Func<ItExamDbContext> open,Guid nonce,Guid token,CancellationToken stopping)
+        private static async Task<bool> RuntimeDrainAllowedAsync(ItExamDbContext db,CancellationToken stopping)
+        {
+            var mode=await PracticeGradeActivation.ModeAsync(db,stopping);
+            return mode==GradeAdmissionMode.Enabled||mode==GradeAdmissionMode.Paused;
+        }
+
+        // Existing IIS wake adds only one bounded Grade candidate per pass. The
+        // actual claim remains exact nonce+lease CAS, never a remote call in SQL.
+        // Admission pause still drains already accepted work, never creates new rows.
+        internal static async Task<bool> ProcessNextAsync(Func<ItExamDbContext> open,IPracticeFileStorage storage,CancellationToken stopping)
+        {
+            if(QaIsolation.Enabled||storage==null)return false;
+            stopping.ThrowIfCancellationRequested();
+            Guid nonce;
+            using(var db=open())
+            {
+                if(!await RuntimeDrainAllowedAsync(db,stopping))return false;
+                using(var tx=db.Database.BeginTransaction(IsolationLevel.ReadCommitted))
+                {
+                    nonce=await db.Database.SqlQuery<Guid>(@"
+SELECT TOP(1) c.RequestId FROM dbo.PracticeClosureIntents c WITH (READPAST,READCOMMITTEDLOCK)
+WHERE c.Operation=3 AND c.RequiresRemote=1 AND c.State=0 AND c.CompletedAtUtc IS NULL
+AND c.AvailableAtUtc<=SYSUTCDATETIME() AND (c.LeaseUntilUtc IS NULL OR c.LeaseUntilUtc<=SYSUTCDATETIME())
+AND NOT EXISTS (SELECT 1 FROM dbo.PracticeDriveJobs j WITH (READCOMMITTEDLOCK)
+ WHERE j.TargetId=c.PracticeId AND j.Kind IN (2,3,4,6) AND j.LeaseToken IS NOT NULL AND j.LeaseUntilUtc>SYSUTCDATETIME())
+AND NOT EXISTS (SELECT 1 FROM dbo.PracticeWriterIntents w WITH (READCOMMITTEDLOCK)
+ WHERE w.TargetKind=1 AND w.TargetId=c.PracticeId AND w.CompletedAtUtc IS NULL AND w.RecoveryLeaseToken IS NOT NULL)
+ORDER BY c.AvailableAtUtc,c.CreatedAtUtc,c.RequestId;").SingleOrDefaultAsync(stopping);
+                    tx.Commit();
+                }
+            }
+            return nonce!=Guid.Empty&&await ProcessExactAsync(open,storage,nonce,stopping,requireRuntimeGate:true);
+        }
+
+        // Completed, determinate owned receipts only. Keep active/HOLD/indeterminate,
+        // mismatched legacy target/scope and newer receipts. No reset of GradeRevision,
+        // no deletion of owner data or old Pause/Submit rows. Admission tokens expire
+        // long before this fixed 30-day receipt retention.
+        internal static async Task<int> CollectAsync(Func<ItExamDbContext> open,CancellationToken stopping)
+        {
+            if(QaIsolation.Enabled)return 0;
+            try
+            {
+                using(var db=open())
+                {
+                    if(!await RuntimeDrainAllowedAsync(db,stopping))return 0;
+                    return await db.Database.ExecuteSqlCommandAsync(@"
+DELETE TOP(200) c FROM dbo.PracticeClosureIntents c
+WHERE c.Operation=3 AND c.State IN(1,3) AND c.Indeterminate=0
+  AND c.CompletedAtUtc<DATEADD(day,-30,SYSUTCDATETIME()) AND c.LeaseToken IS NULL
+  AND c.LeaseUntilUtc IS NULL AND c.AvailableAtUtc IS NULL
+  AND EXISTS(SELECT 1 FROM dbo.StudentPractices p JOIN dbo.PracticeTopics t ON t.Id=p.TopicId
+      JOIN dbo.Users u ON u.Id=p.StudentId
+      WHERE p.Id=c.PracticeId AND p.StudentId=c.StudentId AND p.TopicId=c.TopicId
+      AND t.SchoolId=c.SchoolId AND t.SubjectId=c.SubjectId AND u.SchoolId=c.SchoolId
+      AND (p.ClassId=c.ClassId OR p.ClassId IS NULL AND c.ClassId IS NULL)
+      AND p.AppType=c.AppType AND p.StorageVersion=c.StorageVersion
+      AND (p.WorkspaceOpenId=c.OpenGeneration OR p.WorkspaceOpenId IS NULL AND c.OpenGeneration IS NULL)
+      AND ((CONVERT(nvarchar(max),p.CloudFileId) COLLATE Latin1_General_100_BIN2=CONVERT(nvarchar(max),c.CloudFileId) COLLATE Latin1_General_100_BIN2 AND DATALENGTH(CONVERT(nvarchar(max),p.CloudFileId))=DATALENGTH(CONVERT(nvarchar(max),c.CloudFileId))) OR p.CloudFileId IS NULL AND c.CloudFileId IS NULL)
+      AND ((CONVERT(nvarchar(max),p.DrawingFileId) COLLATE Latin1_General_100_BIN2=CONVERT(nvarchar(max),c.DrawingFileId) COLLATE Latin1_General_100_BIN2 AND DATALENGTH(CONVERT(nvarchar(max),p.DrawingFileId))=DATALENGTH(CONVERT(nvarchar(max),c.DrawingFileId))) OR p.DrawingFileId IS NULL AND c.DrawingFileId IS NULL)
+      AND ((CONVERT(nvarchar(max),p.PermissionId) COLLATE Latin1_General_100_BIN2=CONVERT(nvarchar(max),c.PermissionId) COLLATE Latin1_General_100_BIN2 AND DATALENGTH(CONVERT(nvarchar(max),p.PermissionId))=DATALENGTH(CONVERT(nvarchar(max),c.PermissionId))) OR p.PermissionId IS NULL AND c.PermissionId IS NULL)
+      AND p.GradeRevision>=CASE WHEN c.State=1 THEN c.AppliedGradeRevision ELSE c.ExpectedGradeRevision END);",stopping);
+                }
+            }
+            catch(OperationCanceledException) when(stopping.IsCancellationRequested){throw;}
+            catch(Exception ex){SafeErrors.Report(ex,"Practice.GradeCollect");return 0;}
+        }
+
+        private static async Task<Intent> ClaimAsync(Func<ItExamDbContext> open,Guid nonce,Guid token,CancellationToken stopping,bool requireRuntimeGate)
         {
             using(var db=open())
             {
-                if(!await ActivationAllowedAsync(db,stopping))return null;
+                if(!await ActivationAllowedAsync(db,stopping)||requireRuntimeGate&&!await RuntimeDrainAllowedAsync(db,stopping))return null;
                 using(var tx=db.Database.BeginTransaction(IsolationLevel.ReadCommitted))
                 {
                     var row=await db.Database.SqlQuery<Intent>(@"
@@ -470,23 +537,26 @@ Attempts=CASE WHEN Attempts<10000 THEN Attempts+1 ELSE Attempts END OUTPUT inser
             }
         }
 
-        private static async Task<bool> RenewAsync(Func<ItExamDbContext> open,Guid nonce,Guid token,CancellationToken stopping)
+        private static async Task<bool> RenewAsync(Func<ItExamDbContext> open,Guid nonce,Guid token,CancellationToken stopping,bool requireRuntimeGate)
         {
             using(var db=open())
+            {
+                if(requireRuntimeGate&&!await RuntimeDrainAllowedAsync(db,stopping))return false;
                 return await db.Database.ExecuteSqlCommandAsync(@"UPDATE dbo.PracticeClosureIntents
 SET LeaseUntilUtc=DATEADD(second,@seconds,SYSUTCDATETIME())
 WHERE RequestId=@id AND Operation=3 AND State=0 AND CompletedAtUtc IS NULL AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();",
                     stopping,Arg("@seconds",PracticeClosureIntent.LeaseSeconds),GuidArg("@id",nonce),GuidArg("@token",token))==1;
+            }
         }
 
-        private static async Task HeartbeatAsync(Func<ItExamDbContext> open,Guid nonce,Guid token,CancellationToken timer,CancellationTokenSource operation)
+        private static async Task HeartbeatAsync(Func<ItExamDbContext> open,Guid nonce,Guid token,CancellationToken timer,CancellationTokenSource operation,bool requireRuntimeGate)
         {
             try
             {
                 while(!timer.IsCancellationRequested)
                 {
                     await Task.Delay(TimeSpan.FromSeconds(PracticeClosureIntent.LeaseSeconds/4),timer);
-                    if(!await RenewAsync(open,nonce,token,timer)){operation.Cancel();return;}
+                    if(!await RenewAsync(open,nonce,token,timer,requireRuntimeGate)){operation.Cancel();return;}
                 }
             }
             catch(OperationCanceledException) when(timer.IsCancellationRequested){}
@@ -497,10 +567,11 @@ WHERE RequestId=@id AND Operation=3 AND State=0 AND CompletedAtUtc IS NULL AND L
             current!=null && row.GradeSnapshot.Matches(current,await RevisionAsync(db,row.PracticeId,stopping)) &&
             await NoOtherReferenceAsync(db,row,stopping);
 
-        private static async Task<bool> CanPublishAsync(Func<ItExamDbContext> open,Intent row,Guid token,CancellationToken stopping)
+        private static async Task<bool> CanPublishAsync(Func<ItExamDbContext> open,Intent row,Guid token,CancellationToken stopping,bool requireRuntimeGate)
         {
             using(var db=open())
             {
+                if(requireRuntimeGate&&!await RuntimeDrainAllowedAsync(db,stopping))return false;
                 if(await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeClosureIntents
 WHERE RequestId=@id AND Operation=3 AND State=0 AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();",
                     GuidArg("@id",row.RequestId),GuidArg("@token",token)).SingleAsync(stopping)!=1)return false;
@@ -512,24 +583,27 @@ WHERE RequestId=@id AND Operation=3 AND State=0 AND LeaseToken=@token AND LeaseU
             }
         }
 
-        // Explicit single request only; NEVER registered as an IIS worker or route.
-        internal static async Task<bool> ProcessExactAsync(Func<ItExamDbContext> open,IPracticeFileStorage storage,Guid nonce,CancellationToken stopping)
+        // Single exact request. The IIS lane must pass requireRuntimeGate=true;
+        // fixture-only explicit invocation can rehearse the separate SQL primitive.
+        internal static async Task<bool> ProcessExactAsync(Func<ItExamDbContext> open,IPracticeFileStorage storage,Guid nonce,CancellationToken stopping,
+            bool requireRuntimeGate=false)
         {
             if(QaIsolation.Enabled||storage==null||nonce==Guid.Empty)return false;
             stopping.ThrowIfCancellationRequested();
-            Guid token=Guid.NewGuid(); var row=await ClaimAsync(open,nonce,token,stopping);
+            Guid token=Guid.NewGuid(); var row=await ClaimAsync(open,nonce,token,stopping,requireRuntimeGate);
             if(row==null)return false;
             bool started=false,observed=false,verified=false,unknownWriter=false,actor=false;
             string error=null;
             using(var operation=CancellationTokenSource.CreateLinkedTokenSource(stopping))
             using(var renewing=CancellationTokenSource.CreateLinkedTokenSource(stopping))
-            using(var fence=new DriveMutationLease(ct=>RenewAsync(open,nonce,token,ct),operation.Token))
+            using(var fence=new DriveMutationLease(ct=>RenewAsync(open,nonce,token,ct,requireRuntimeGate),operation.Token))
             {
-                Task heartbeat=HeartbeatAsync(open,nonce,token,renewing.Token,operation);
+                Task heartbeat=HeartbeatAsync(open,nonce,token,renewing.Token,operation,requireRuntimeGate);
                 try
                 {
                     using(var db=open())
                     {
+                        if(requireRuntimeGate&&!await RuntimeDrainAllowedAsync(db,operation.Token))throw new DriveMutationLeaseLostException();
                         var current=await Items(db).AsNoTracking().SingleOrDefaultAsync(p=>p.Id==row.PracticeId,operation.Token);
                         if(!SameImmutable(row,await ReadAsync(db,row.RequestId,operation.Token))||
                             !await ExactCurrentAsync(db,row,current,operation.Token))error=ScopeHold;
@@ -553,7 +627,7 @@ WHERE RequestId=@id AND Operation=3 AND State=0 AND LeaseToken=@token AND LeaseU
                             started=true;await DriveMutationLease.CheckAsync(true,operation.Token);
                             if(publish)
                             {
-                                using(var window=new PracticeClosurePublicationWindow(ct=>CanPublishAsync(open,row,token,ct)))
+                                using(var window=new PracticeClosurePublicationWindow(ct=>CanPublishAsync(open,row,token,ct,requireRuntimeGate)))
                                 {
                                     // Check even before the provider's first call; provider
                                     // rechecks before every newly public reader attempt.
@@ -589,17 +663,18 @@ WHERE RequestId=@id AND Operation=3 AND State=0 AND LeaseToken=@token AND LeaseU
                 }
                 finally{renewing.Cancel();await heartbeat;}
             }
-            await FinishAsync(open,row,token,started,observed,verified,unknownWriter,error,stopping);
+            await FinishAsync(open,row,token,started,observed,verified,unknownWriter,error,stopping,requireRuntimeGate);
             return true;
         }
 
         private static async Task FinishAsync(Func<ItExamDbContext> open,Intent row,Guid token,bool started,bool observed,bool verified,
-            bool unknownWriter,string error,CancellationToken stopping)
+            bool unknownWriter,string error,CancellationToken stopping,bool requireRuntimeGate)
         {
             using(var db=open())
             using(var tx=db.Database.BeginTransaction(IsolationLevel.Serializable))
             {
                 await PracticeWorkspaceService.LockPracticeForUpdateAsync(db,row.PracticeId);
+                if(requireRuntimeGate&&!await RuntimeDrainAllowedAsync(db,stopping))return; // preserve durable lease/evidence for review
                 var current=await Items(db).SingleOrDefaultAsync(p=>p.Id==row.PracticeId,stopping);
                 if(await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeClosureIntents WITH (UPDLOCK)
 WHERE RequestId=@id AND Operation=3 AND State=0 AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();",

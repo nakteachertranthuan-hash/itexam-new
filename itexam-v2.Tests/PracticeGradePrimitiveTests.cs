@@ -227,6 +227,10 @@ WHERE name IN('CK_ClosureIntent_Operation','CK_ClosureIntent_GradeDormant','CK_S
                 }
                 Assert.That(await Context(f,closed),Is.Null);
                 Assert.That(await Revision(f,closed),Is.Zero);
+                var dormantDrive=new FakeDrive();
+                Assert.That(await PracticeGradeIntent.ProcessNextAsync(f.Open,dormantDrive,Stop),Is.False);
+                Assert.That(await PracticeGradeIntent.CollectAsync(f.Open,Stop),Is.Zero);
+                Assert.That(dormantDrive.Published+dormantDrive.Contained,Is.Zero);
                 // Exact owned new isolated catalog only; no runtime activation switch.
                 using(var db=open())
                 using(var tx=db.Database.BeginTransaction())
@@ -246,6 +250,7 @@ WHERE name IN('CK_ClosureIntent_Operation','CK_ClosureIntent_GradeDormant','CK_S
                 var drive=new FakeDrive();
                 await AssertScopeHistory(f,closed);
                 await AssertSharedOldClosureFence(f,drive);
+                await AssertWorkerLane(f);
                 await AssertSqlOnlyAndReplay(f,closed,drive);
                 await AssertDrawingAndPreparing(f,drive);
                 await AssertSlowAndLostReply(f,drive);
@@ -300,6 +305,121 @@ WHERE name IN('CK_ClosureIntent_Operation','CK_ClosureIntent_GradeDormant','CK_S
                     TestContext.WriteLine("Private Grade primitive: exact fixture owner verified; all Grade intents/revisions removed and three trusted dormant barriers restored.");
                 }
             }
+        }
+
+        private static async Task AssertWorkerLane(Fixture f)
+        {
+            var drive=new FakeDrive();
+            int first=await NewPractice(f),second=await NewPractice(f),blocked=await NewPractice(f);
+            var n1=Guid.NewGuid();var n2=Guid.NewGuid();var n3=Guid.NewGuid();
+            Assert.That((await Accept(f,await Context(f,first),n1)).Status,Is.EqualTo(PracticeGradeReceiptStatus.Pending));
+            Assert.That((await Accept(f,await Context(f,second),n2)).Status,Is.EqualTo(PracticeGradeReceiptStatus.Pending));
+            Assert.That((await Accept(f,await Context(f,blocked),n3)).Status,Is.EqualTo(PracticeGradeReceiptStatus.Pending));
+            int driveJob;
+            using(var db=f.Open())
+            {
+                Assert.That(await PracticeGradeActivation.ModeAsync(db),Is.EqualTo(GradeAdmissionMode.Paused));
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeClosureIntents SET AvailableAtUtc=DATEADD(second,-60,SYSUTCDATETIME()) WHERE RequestId=@p0",n1);
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeClosureIntents SET AvailableAtUtc=DATEADD(second,-30,SYSUTCDATETIME()) WHERE RequestId=@p0",n2);
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeClosureIntents SET AvailableAtUtc=DATEADD(second,-120,SYSUTCDATETIME()) WHERE RequestId=@p0",n3);
+                var conflicting=new PracticeDriveJob{Kind=PracticeDriveJobKind.LockPracticeFile,TargetId=blocked,
+                    AvailableAtUtc=DateTime.UtcNow,LeaseToken=Guid.NewGuid(),LeaseUntilUtc=DateTime.UtcNow.AddMinutes(5),
+                    CreatedAtUtc=DateTime.UtcNow,DriveRequestKey=Guid.NewGuid().ToString("N")};
+                db.PracticeDriveJobs.Add(conflicting);await db.SaveChangesAsync();driveJob=conflicting.Id;
+            }
+            try
+            {
+                Assert.That(await PracticeGradeIntent.ProcessNextAsync(f.Open,drive,Stop),Is.True);
+                Assert.That((await Receipt(f,n1)).State,Is.EqualTo(1));Assert.That((await Receipt(f,n2)).State,Is.Zero);
+                Assert.That((await Receipt(f,n3)).Attempts,Is.Zero);Assert.That(drive.Published,Is.EqualTo(1));
+                await AssertPrior(f,second);await AssertPrior(f,blocked);
+                // A fake lost remote reply consumes only that exact candidate. Next
+                // wake retries once after backoff, preserving sticky ambiguity.
+                drive.Fail=new IOException("synthetic worker lost reply");
+                Assert.That(await PracticeGradeIntent.ProcessNextAsync(f.Open,drive,Stop),Is.True);
+                var pending=await Receipt(f,n2);
+                Assert.That(pending.State,Is.Zero);Assert.That(pending.Indeterminate,Is.True);await AssertPrior(f,second);
+                await Due(f,n2);Assert.That(await PracticeGradeIntent.ProcessNextAsync(f.Open,drive,Stop),Is.True);
+                Assert.That((await Receipt(f,n2)).State,Is.EqualTo(1));Assert.That((await Receipt(f,n2)).Indeterminate,Is.True);
+                Assert.That(await Revision(f,second),Is.EqualTo(1L));
+                Assert.That(await PracticeGradeIntent.ProcessNextAsync(f.Open,drive,Stop),Is.False,"Earlier due conflicting lease is skipped without effect.");
+                Assert.That((await Receipt(f,n3)).Attempts,Is.Zero);await AssertPrior(f,blocked);
+            }
+            finally
+            {
+                using(var db=f.Open())Assert.That(await db.Database.ExecuteSqlCommandAsync("DELETE dbo.PracticeDriveJobs WHERE Id=@p0 AND TargetId=@p1",driveJob,blocked),Is.EqualTo(1));
+            }
+            // Two independent wake calls racing the single eligible exact request
+            // cannot duplicate remote effect or grade revision.
+            int before=drive.Published;
+            drive.Before=async()=>await Task.Delay(250);
+            try
+            {
+                var raced=await Task.WhenAll(PracticeGradeIntent.ProcessNextAsync(f.Open,drive,Stop),PracticeGradeIntent.ProcessNextAsync(f.Open,drive,Stop));
+                Assert.That(raced.Count(x=>x),Is.EqualTo(1));Assert.That(drive.Published,Is.EqualTo(before+1));
+                Assert.That((await Receipt(f,n3)).State,Is.EqualTo(1));Assert.That(await Revision(f,blocked),Is.EqualTo(1L));
+            }
+            finally{drive.Before=null;}
+
+            int holdId=await NewPractice(f);var holdContext=await Context(f,holdId);var hold=Guid.NewGuid();var writer=Guid.NewGuid();f.WriterIds.Add(writer);
+            using(var db=f.Open())
+                await db.Database.ExecuteSqlCommandAsync(@"INSERT dbo.PracticeWriterIntents
+(GenerationId,JobId,TargetKind,TargetId,StudentId,SchoolId,AppType,ExpectedFileId,ExpectedPermissionId,CreatedAtUtc)
+VALUES(@p0,-1,1,@p1,@p2,@p3,1,@p4,N'u:link:synthetic',SYSUTCDATETIME())",
+                    writer,holdId,f.Student.UserId,f.Teacher.SchoolId.Value,holdContext.Snapshot.Closure.CloudFileId);
+            Assert.That((await Accept(f,holdContext,hold)).Status,Is.EqualTo(PracticeGradeReceiptStatus.Pending));
+            before=drive.Published;
+            Assert.That(await PracticeGradeIntent.ProcessNextAsync(f.Open,drive,Stop),Is.True);
+            var held=await Receipt(f,hold);
+            Assert.That(held.State,Is.EqualTo(2));Assert.That(held.VerifiedAtUtc,Is.Null);
+            Assert.That(drive.Published,Is.EqualTo(before));Assert.That(drive.Contained,Is.EqualTo(1));await AssertPrior(f,holdId);
+            Assert.That(await PracticeGradeIntent.ProcessNextAsync(f.Open,drive,Stop),Is.False,"HOLD never auto-rearms on worker wakes.");
+            Assert.That((await Receipt(f,hold)).Attempts,Is.EqualTo(held.Attempts));
+            int mismatch=await NewPractice(f,true);var mismatchNonce=Guid.NewGuid();
+            Assert.That((await Accept(f,await Context(f,mismatch),mismatchNonce)).Status,Is.EqualTo(PracticeGradeReceiptStatus.Applied));
+            int caseMismatch=await NewPractice(f,true);var caseNonce=Guid.NewGuid();
+            Assert.That((await Accept(f,await Context(f,caseMismatch),caseNonce)).Status,Is.EqualTo(PracticeGradeReceiptStatus.Applied));
+            int trailingMismatch=await NewPractice(f,true);var trailingNonce=Guid.NewGuid();
+            Assert.That((await Accept(f,await Context(f,trailingMismatch),trailingNonce)).Status,Is.EqualTo(PracticeGradeReceiptStatus.Applied));
+            using(var db=f.Open())
+            {
+                // Native legacy columns are varchar, durable receipts nvarchar.
+                // Comparing raw byte counts would incorrectly retain exact ASCII
+                // identifiers; compare normalized Unicode bytes and BIN2 instead.
+                const string columns="name IN(N'CloudFileId',N'DrawingFileId',N'PermissionId')";
+                Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.StudentPractices') AND "+columns+" AND TYPE_NAME(user_type_id)=N'varchar'").SingleAsync(),Is.EqualTo(3));
+                Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.PracticeClosureIntents') AND "+columns+" AND TYPE_NAME(user_type_id)=N'nvarchar'").SingleAsync(),Is.EqualTo(3));
+                Assert.That(await db.Database.SqlQuery<int>(@"SELECT CASE WHEN
+ DATALENGTH(p.CloudFileId)*2=DATALENGTH(c.CloudFileId) AND DATALENGTH(p.PermissionId)*2=DATALENGTH(c.PermissionId)
+ AND DATALENGTH(CONVERT(nvarchar(max),p.CloudFileId))=DATALENGTH(CONVERT(nvarchar(max),c.CloudFileId))
+ AND DATALENGTH(CONVERT(nvarchar(max),p.PermissionId))=DATALENGTH(CONVERT(nvarchar(max),c.PermissionId))
+ THEN 1 ELSE 0 END FROM dbo.StudentPractices p JOIN dbo.PracticeClosureIntents c ON c.PracticeId=p.Id
+ WHERE c.RequestId=@p0",n1).SingleAsync(),Is.EqualTo(1),"Exact ASCII identifier lengths differ only by native SQL type.");
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.StudentPractices SET CloudFileId=@p1 WHERE Id=@p0",mismatch,"synthetic-grade-changed-"+Guid.NewGuid().ToString("N"));
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.StudentPractices SET CloudFileId=UPPER(CloudFileId) WHERE Id=@p0",caseMismatch);
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.StudentPractices SET PermissionId=PermissionId+' ' WHERE Id=@p0",trailingMismatch);
+                Assert.That(await db.Database.SqlQuery<int>(@"SELECT CASE WHEN
+ CONVERT(nvarchar(max),p.PermissionId) COLLATE Latin1_General_100_BIN2=c.PermissionId COLLATE Latin1_General_100_BIN2
+ AND DATALENGTH(CONVERT(nvarchar(max),p.PermissionId))=DATALENGTH(c.PermissionId)+2 THEN 1 ELSE 0 END
+ FROM dbo.StudentPractices p JOIN dbo.PracticeClosureIntents c ON c.PracticeId=p.Id WHERE c.RequestId=@p0",trailingNonce).SingleAsync(),Is.EqualTo(1),"Native SQL trailing space is stored; BIN2 equality alone ignores it.");
+                TestContext.WriteLine("Private Grade retention: native varchar/nvarchar width normalized; stored trailing space requires exact Unicode byte length.");
+                // Age determinate and sticky completed receipts. Current GradeRevision is
+                // independent from retention; active HOLD and old Pause remain untouched.
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeClosureIntents SET CompletedAtUtc=DATEADD(day,-31,SYSUTCDATETIME()) WHERE RequestId IN(@p0,@p1,@p2,@p3,@p4)",n1,n2,mismatchNonce,caseNonce,trailingNonce);
+            }
+            Assert.That(await PracticeGradeIntent.CollectAsync(f.Open,Stop),Is.EqualTo(1),"Collect exactly one old determinate Unicode-normalized owned receipt.");
+            Assert.That(await Receipt(f,n1),Is.Null);Assert.That(await Receipt(f,n2),Is.Not.Null);
+            Assert.That(await Receipt(f,n3),Is.Not.Null,"Recent determinate receipt retained.");
+            Assert.That(await Receipt(f,hold),Is.Not.Null);Assert.That(await Receipt(f,mismatchNonce),Is.Not.Null,"Changed exact file scope retains audit receipt.");
+            Assert.That(await Receipt(f,caseNonce),Is.Not.Null,"BIN2 case-only mismatch retains audit receipt.");
+            Assert.That(await Receipt(f,trailingNonce),Is.Not.Null,"Normalized Unicode length rejects trailing-space mismatch.");
+            Assert.That(await Revision(f,first),Is.EqualTo(1L));Assert.That(await Revision(f,mismatch),Is.EqualTo(1L));
+            using(var db=f.Open())
+            {
+                var old=await PracticeClosureIntent.ReadAsync(db,f.OldClosureIds.Last());
+                Assert.That(old,Is.Not.Null);Assert.That(old.Operation,Is.EqualTo((byte)PracticeClosureOperation.Pause));Assert.That(old.State,Is.Zero);
+            }
+            TestContext.WriteLine("Private Grade worker: active-paused exact one-per-wake, conflicting lease skipped, concurrent wake lease CAS once, sticky retry, unknown writer HOLD never rearmed, determinate owned 30-day retention only, old Pause and revisions preserved.");
         }
 
         private static async Task AssertTransport(Fixture f,FakeDrive drive)
