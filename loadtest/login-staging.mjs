@@ -1,6 +1,17 @@
 import { stagingOrigin } from './staging.mjs';
 
+const EXPECTED = Object.freeze({
+    GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', LAB_RUNNER_ENV: 'github-hosted',
+    RUNNER_OS: 'Windows', GITHUB_REPOSITORY: 'nakteachertranthuan-hash/itexam-new',
+    GITHUB_REF: 'refs/heads/refactor/technical-audit-g3-login-lab', GITHUB_EVENT_NAME: 'push',
+});
+
 export function loginFixtureConfig(env) {
+    if (!Object.entries(EXPECTED).every(([key,value]) => env[key] === value) ||
+        !/^[0-9a-f]{40}$/.test(env.ITEXAM_G3_RUNTIME_SHA || '') ||
+        !/^[0-9a-f]{64}$/.test(env.ITEXAM_G3_IDS_SHA256 || '')) {
+        throw new Error('Login workload requires the exact GitHub-hosted approved lab ref and runtime/migration pins.');
+    }
     const base = stagingOrigin(env.TARGET_URL, env.STAGING_HOSTS);
     if (base !== 'https://itexam-load.staging.example:18443' ||
         String(env.STAGING_HOSTS || '').trim().toLowerCase() !== 'itexam-load.staging.example') {

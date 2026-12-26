@@ -1,9 +1,11 @@
 # Standalone synthetic HTTP login workload — pluggable lab contract
 
 This suite is benchmark tooling only. It must run inside the independently
-reviewed ephemeral GitHub-hosted full IIS / local SQL Express harness, with an
-explicit approved lock for the exact combined G1+CNG runtime source, static
-43-migration schema and verified materialized runtime. No deployment package
+reviewed ephemeral GitHub-hosted full IIS / local SQL Express harness on
+exact branch `refactor/technical-audit-g3-login-lab`, with an explicit
+approved lock for the exact combined G1+CNG runtime source, ordered static
+43-migration schema (44+ only for separately approved integrated sources)
+and verified materialized runtime. No deployment package
 or live Plesk/site/production access. Do not invoke against an unpinned runtime.
 
 ## Harness prerequisites
@@ -15,15 +17,30 @@ or live Plesk/site/production access. Do not invoke against an unpinned runtime.
 - Local SQL Express `tcp:127.0.0.1,15433`, catalog `ITExam_LoadTest_CI`,
   metadata markers `ITExam.LoadTest=isolated-staging` and
   `ITExam.RuntimeSourceSha=<exact 40-character lowercase source SHA>`.
-  Exact 43 migration history including
-  `202612260815000_AddLocalLoginThrottle`; SQL-backed ASP.NET session table;
-  private synthetic data only and zero Drive/workspace rows. Use separately
-  scoped non-admin Windows SQL client/web identities and existing scope proof.
-- Run seed/reconcile only under restricted `ITExamLabClient` identity via the
-  harness, environment `LAB_EXPECTED_NAME=<host>\ITExamLabClient`; SQL verifies
-  exact original/effective login, NTLM, loopback, markers, reader/writer and
-  no sysadmin/db_owner/db_ddladmin. Dedicated synthetic `LOADTEST_PASSWORD`
-  (12–128 chars) supplied through process environment, not command line/log.
+  Exact ordered migration history including the full reviewed historical
+  42-ID prefix and `202612260815000_AddLocalLoginThrottle`; SQL-backed
+  ASP.NET session, compat130, zero Drive/workspace rows. Use separate scoped
+  **SQL-authentication** client/web logins (Windows SAM/NTLM had failed on
+  hosted lab runners; deliberately no integrated-auth fallback).
+- The adapted guard `loadtest/login_ci_sql.py` derives from reviewed G1
+  guard at 3124fec567d71fed509985735071d2cd119fc152. It requires GitHub-hosted
+  Windows exact repo/ref/push environment, `ITEXAM_CI_SQL_AUTH=1`,
+  `ITEXAM_CI_SQL_LOGIN=ITExamLabClient`, ephemeral generated
+  `ITEXAM_CI_SQL_PASSWORD` in the harness process environment and exact
+  password format. Never accept the web login in seed/reconcile or print
+  a connection string. SQL independently verifies original/effective
+  login/database user, SQL auth, loopback, source/fixture markers,
+  reader/writer, no sysadmin/db_owner/db_ddladmin/msdb/CONTROL SERVER,
+  exact Express instance/schema and zero external rows.
+- Lock-pinned ordered migration ID bytes must be at
+  `RUNNER_TEMP/itexam-g3-login-pinned/schema/migration-ids.txt`. The reviewed
+  harness passes `ITEXAM_G3_RUNTIME_SHA`, `ITEXAM_G3_IDS_FILE` and
+  `ITEXAM_G3_IDS_SHA256`; helper checks exact runtime SHA against command
+  argument and DB marker, exact file path/bytes SHA, unique sorted 43-ID
+  historical prefix plus explicitly reviewed additional IDs and exact live
+  migration history. No arbitrary count-only acceptance.
+- Dedicated synthetic `LOADTEST_PASSWORD` (12–128 chars) supplied through
+  the process environment, not command line/log.
 - Build and test exact runtime in its isolated workflow; no actual target
   Windows trust/CNG availability is established by this lab. Keep native
   writer HOLD until separately verified on approved target QA and rollback
@@ -37,8 +54,9 @@ Each tier creates fresh fixture labels. Do not continue after lower tier
 failure. Retain only aggregate synthetic evidence and reconcile while owned
 site/SQL are still available. Do not replay a failed tier against used users.
 
-Copy `login_scope.py`, `seed_login.py`, `reconcile_login.py` into the restricted
-client tools directory under the reviewed harness. For each tier invoke
+Copy `login_ci_sql.py`, `login_scope.py`, `seed_login.py`, `reconcile_login.py`
+into the client tools directory under the reviewed harness with only scoped
+SQL-auth environment and exact GitHub-hosted/manifest guards. For each tier invoke
 `seed_login.py` using guarded parameters:
 
 ```text
@@ -76,7 +94,7 @@ reconciliation; final owned lab shutdown/cleanup removes synthetic sessions.
 Measure login POST, end-to-end valid/denied and protected GET p50/p95/p99,
 exact success/denied counters, no invented production latency SLA.
 
-Run `reconcile_login.py` under the same restricted SQL client, with the same
+Run `reconcile_login.py` under the same restricted SQL-auth client, with the same
 seed parameters and `--fixture <fixture JSON> --summary <k6 summary JSON>`.
 It checks exact expected metric counts/Rate values, uniquely admitted active
 stamps and 600k upgrades for all synthetic valid accounts, protected route
@@ -90,6 +108,6 @@ IDs, stamps, password hashes or credentials are printed.
 
 Offline tests: `node loadtest/test_login_staging.mjs`,
 `node --input-type=module --check < loadtest/login.js`,
-`python -B loadtest/test_login_scope.py` (parser includes pinned k6 legacy
-`Rate.value` summary format and newer nested format). These do not execute
+`python -B loadtest/test_login_scope.py` (includes exact SQL-auth branch/credential/file/hash/ordered IDs guards,
+pinned k6 legacy `Rate.value` summary format and newer nested format). These do not execute
 IIS or SQL. Actual HTTP evidence remains pending approved harness pins.

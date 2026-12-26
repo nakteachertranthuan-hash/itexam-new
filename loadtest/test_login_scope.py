@@ -2,6 +2,9 @@ import argparse
 import base64
 import hashlib
 import unittest
+import tempfile
+from pathlib import Path
+from login_ci_sql import EXPECTED, MIGRATION_PREFIX, connection_string, reviewed_ids
 
 from login_scope import validate, bucket_keys
 from seed_login import password_hash
@@ -21,6 +24,46 @@ class LoginLabTest(unittest.TestCase):
                        dict(students=31), dict(mode="exam"), dict(mode="mixed", students=150)):
             with self.assertRaises(ValueError):
                 validate(self.args(**change))
+
+    def test_reviewed_sql_auth_no_fallback_or_widening(self):
+        env = {**EXPECTED, "ITEXAM_CI_SQL_AUTH":"1", "ITEXAM_CI_SQL_LOGIN":"ITExamLabClient",
+               "ITEXAM_CI_SQL_PASSWORD":"Qa!9"+"A"*64,"ITEXAM_G3_RUNTIME_SHA":"a"*40,
+               "ITEXAM_G3_IDS_SHA256":"b"*64}
+        cs = connection_string("ITExam_LoadTest_CI",15433,env=env)
+        self.assertIn("SERVER=tcp:127.0.0.1,15433;",cs)
+        self.assertIn("UID=ITExamLabClient;",cs)
+        self.assertIn("Trusted_Connection=no;",cs)
+        for change in ({"GITHUB_REF":"refs/heads/master"},{"RUNNER_ENVIRONMENT":"self-hosted"},
+                       {"GITHUB_EVENT_NAME":"workflow_dispatch"},{"ITEXAM_CI_SQL_AUTH":"0"},
+                       {"ITEXAM_CI_SQL_LOGIN":"ITExamLabWeb"},{"ITEXAM_CI_SQL_LOGIN":"sa"},
+                       {"ITEXAM_CI_SQL_PASSWORD":"not-ephemeral"},{"ITEXAM_G3_RUNTIME_SHA":"bad"},
+                       {"ITEXAM_G3_IDS_SHA256":"bad"}):
+            with self.assertRaises(ValueError):
+                connection_string("ITExam_LoadTest_CI",15433,env={**env,**change})
+        with self.assertRaises(ValueError):
+            connection_string("other_db",15433,env=env)
+
+    def test_exact_ordered_reviewed_migration_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"itexam-g3-login-pinned"/"schema"/"migration-ids.txt"
+            path.parent.mkdir(parents=True)
+            def write(ids):
+                data=("\n".join(ids)+"\n").encode()
+                path.write_bytes(data)
+                return {"RUNNER_TEMP":temp,"ITEXAM_G3_IDS_FILE":str(path),
+                        "ITEXAM_G3_IDS_SHA256":hashlib.sha256(data).hexdigest()}
+            env=write(MIGRATION_PREFIX)
+            self.assertEqual(reviewed_ids(env),MIGRATION_PREFIX)
+            extra=MIGRATION_PREFIX+("202612260900000_SyntheticReviewedAdditionalMigration",)
+            self.assertEqual(reviewed_ids(write(extra)),extra)
+            with self.assertRaises(ValueError):
+                reviewed_ids(env) # exact bytes changed after first pin
+            with self.assertRaises(ValueError):
+                reviewed_ids(write(tuple(reversed(MIGRATION_PREFIX)))) # wrong order/prefix
+            with self.assertRaises(ValueError):
+                reviewed_ids(write(MIGRATION_PREFIX[:-1])) # missing G1 migration
+            with self.assertRaises(ValueError):
+                reviewed_ids({**write(MIGRATION_PREFIX),"ITEXAM_G3_IDS_FILE":str(Path(temp)/"wrong.txt")})
 
     def test_bucket_digest_and_synthetic_hash_format(self):
         self.assertEqual(bucket_keys(7, "ALIAS"), bucket_keys(7, "other"))

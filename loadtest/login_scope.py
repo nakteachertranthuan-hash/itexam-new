@@ -1,13 +1,12 @@
-"""Guards for the dedicated, synthetic 43-migration login endpoint lab."""
+"""Guards for the dedicated, synthetic exact reviewed 43+ migration login endpoint lab."""
 import argparse
 import hashlib
 import os
 import re
+from login_ci_sql import connection_string, check_ci_sql
 
 CATALOG = "ITExam_LoadTest_CI"
 PORT = 15433
-THROTTLE_MIGRATION = "202612260815000_AddLocalLoginThrottle"
-CONTEXT = "itexam_v2.Migrations.Configuration"
 PEER = "127.0.0.1"
 
 
@@ -42,43 +41,16 @@ def bucket_keys(user_id, identifier):
 
 def connect(args):
     validate(args)
-    expected = os.environ.get("LAB_EXPECTED_NAME", "")
-    if not re.fullmatch(r"[A-Za-z0-9-]{1,15}\\ITExamLabClient", expected, re.I):
-        raise RuntimeError("Missing restricted lab client identity.")
+    if args.runtime_sha != os.getenv("ITEXAM_G3_RUNTIME_SHA", ""):
+        raise RuntimeError("Approved runtime source does not match requested fixture.")
+    # Exact reviewed private SQL-auth helper checks GitHub-hosted branch/ref,
+    # ephemeral client credentials, loopback/catalog, ordered pinned schema,
+    # runtime marker, least privileges, no msdb/control server, zero external rows.
+    # There is deliberately no Trusted_Connection/NTLM fallback.
     import pyodbc
-    connection = pyodbc.connect(
-        "DRIVER={ODBC Driver 18 for SQL Server};SERVER=tcp:127.0.0.1,15433;"
-        "DATABASE=ITExam_LoadTest_CI;Trusted_Connection=yes;Encrypt=yes;TrustServerCertificate=yes",
-        timeout=5,
-    )
+    connection = pyodbc.connect(connection_string(args.database, args.port), timeout=5)
     try:
-        cursor = connection.cursor()
-        r = cursor.execute("""
-            SELECT DB_NAME(),ORIGINAL_LOGIN(),SUSER_SNAME(),
-                CONVERT(varchar(48),CONNECTIONPROPERTY('local_net_address')),
-                CONVERT(varchar(20),CONNECTIONPROPERTY('auth_scheme')),
-                CONVERT(varchar(32),(SELECT value FROM sys.extended_properties WHERE class=0 AND name=N'ITExam.LoadTest')),
-                CONVERT(varchar(40),(SELECT value FROM sys.extended_properties WHERE class=0 AND name=N'ITExam.RuntimeSourceSha')),
-                IS_SRVROLEMEMBER('sysadmin'),IS_MEMBER('db_owner'),IS_MEMBER('db_datareader'),
-                IS_MEMBER('db_datawriter'),IS_MEMBER('db_ddladmin'),
-                CONVERT(int,SERVERPROPERTY('IsLocalDB')),CONVERT(int,SERVERPROPERTY('ProductMajorVersion')),
-                CONVERT(nvarchar(128),SERVERPROPERTY('Edition')),CONVERT(nvarchar(128),SERVERPROPERTY('InstanceName')),
-                OBJECT_ID(N'dbo.ASPStateTempSessions',N'U'),OBJECT_ID(N'dbo.LocalLoginThrottleBuckets',N'U'),
-                (SELECT COUNT_BIG(*) FROM dbo.PracticeDriveJobs)+(SELECT COUNT_BIG(*) FROM dbo.ExamPracticeCaptureJobs)+
-                (SELECT COUNT_BIG(*) FROM dbo.PracticeDriveFolders)+(SELECT COUNT_BIG(*) FROM dbo.ExamPracticeArtifacts)+
-                (SELECT COUNT_BIG(*) FROM dbo.StudentPractices)
-        """).fetchone()
-        if not (r and r[0] == CATALOG and r[1].casefold() == expected.casefold()
-                and r[2].casefold() == expected.casefold() and r[3] == PEER and r[4] == "NTLM"
-                and r[5] == "isolated-staging" and r[6] == args.runtime_sha
-                and tuple(r[7:14]) == (0, 0, 1, 1, 0, 0, 16)
-                and r[14].startswith("Express") and r[15] == "SQLEXPRESS"
-                and r[16] is not None and r[17] is not None and r[18] == 0):
-            raise RuntimeError("Private login SQL scope proof failed.")
-        migrations = cursor.execute(
-            "SELECT MigrationId FROM dbo.__MigrationHistory WHERE ContextKey=? ORDER BY MigrationId", CONTEXT).fetchall()
-        if len(migrations) != 43 or migrations[-1][0] != THROTTLE_MIGRATION:
-            raise RuntimeError("Unexpected exact G1 migration history.")
+        check_ci_sql(connection)
         return connection
     except BaseException:
         connection.close()

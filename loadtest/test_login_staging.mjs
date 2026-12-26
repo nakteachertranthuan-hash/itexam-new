@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict';
 import { loginFixtureConfig } from './login-staging.mjs';
-const good = {TARGET_URL:'https://itexam-load.staging.example:18443', STAGING_HOSTS:'itexam-load.staging.example',
+const good = {GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'github-hosted',LAB_RUNNER_ENV:'github-hosted',
+    RUNNER_OS:'Windows',GITHUB_REPOSITORY:'nakteachertranthuan-hash/itexam-new',
+    GITHUB_REF:'refs/heads/refactor/technical-audit-g3-login-lab',GITHUB_EVENT_NAME:'push',
+    ITEXAM_G3_RUNTIME_SHA:'a'.repeat(40),ITEXAM_G3_IDS_SHA256:'b'.repeat(64),TARGET_URL:'https://itexam-load.staging.example:18443', STAGING_HOSTS:'itexam-load.staging.example',
     QA_PREFIX:'lt_lg_test30', LOGIN_MODE:'valid', STUDENTS:'30', LOADTEST_PASSWORD:'synthetic-test-only'};
 assert.equal(loginFixtureConfig(good).vus,30);
 assert.equal(loginFixtureConfig({...good, LOGIN_MODE:'mixed'}).vus,54);
 assert.equal(loginFixtureConfig({...good, STUDENTS:'150'}).vus,150);
 for(const changes of [
+    {GITHUB_REF:'refs/heads/master'},{GITHUB_EVENT_NAME:'workflow_dispatch'},
+    {RUNNER_ENVIRONMENT:'self-hosted'},{ITEXAM_G3_RUNTIME_SHA:'bad'},{ITEXAM_G3_IDS_SHA256:'bad'},
     {TARGET_URL:'https://itexam.online',STAGING_HOSTS:'itexam.online'},
     {TARGET_URL:'https://other.example:18443',STAGING_HOSTS:'other.example'},
     {TARGET_URL:'https://127.0.0.1:18443',STAGING_HOSTS:'127.0.0.1'},
