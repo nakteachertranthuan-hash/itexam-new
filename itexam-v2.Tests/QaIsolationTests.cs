@@ -75,7 +75,7 @@ namespace itexam_v2.Tests
                 using (var home = new HomeController())
                 {
                     Assert.That(home.Privacy(), Is.TypeOf<ViewResult>());
-                    Assert.That((bool)home.ViewBag.QaSmoke, Is.True);
+                    Assert.That((bool)home.ViewData["QaSmoke"], Is.True);
                 }
             }
             finally { QaIsolation.ReadSetting = previous; }
