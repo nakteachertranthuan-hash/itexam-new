@@ -1004,8 +1004,24 @@
                 const $file = $('<input type="file" accept=".png,image/png" class="form-control form-control-sm" data-practice-png-picker />')
                     .attr('aria-label', 'Chọn ảnh PNG câu ' + qId);
                 const $upload = $('<button type="button" class="btn btn-success btn-sm">Nộp ảnh PNG</button>');
-                let uploadId = null;
-                $file.on('change', function () { uploadId = null; });
+                // Freeze both the File and its nonce until a durable terminal result.
+                // The picker must not replace the bytes of an unacknowledged request.
+                let pendingUpload = null;
+                let sendingUpload = null;
+                function refreshUploadControls() {
+                    $file.prop('disabled', !!pendingUpload);
+                    $upload.prop('disabled', !!sendingUpload)
+                        .text(pendingUpload ? 'Thử lại ảnh đang chờ' : 'Nộp ảnh PNG');
+                }
+                $file.on('change', function () {
+                    if (pendingUpload) {
+                        // Disabled pickers cannot normally change, but a synthetic change or
+                        // browser restore must not replace the immutable pending File.
+                        $file.val('');
+                        $status.attr('class', 'small mt-2 text-warning').text(
+                            'Ảnh "' + pendingUpload.file.name + '" đang chờ xác nhận. Hãy thử lại ảnh này trước.');
+                    }
+                });
                 function newUploadId() {
                     const bytes = new Uint8Array(16);
                     crypto.getRandomValues(bytes);
@@ -1015,35 +1031,57 @@
                 }
                 $container.append($('<div class="d-flex gap-2 mt-3 align-items-center"></div>').append($file, $upload));
                 $upload.on('click', function () {
-                    const file = $file[0].files[0];
-                    if (!file) {
-                        $status.attr('class', 'small mt-2 text-danger').text('Hãy chọn ảnh PNG đã xuất từ draw.io.');
-                        return;
+                    if (sendingUpload) return;
+                    if (!pendingUpload) {
+                        const file = $file[0].files[0];
+                        if (!file || file.size <= 0 || file.size > 5 * 1024 * 1024) {
+                            $status.attr('class', 'small mt-2 text-danger').text('Hãy chọn ảnh PNG đã xuất từ draw.io (tối đa 5 MB).');
+                            return;
+                        }
+                        pendingUpload = Object.freeze({ id: newUploadId(), file: file });
                     }
+                    const request = pendingUpload;
+                    // Each HTTP attempt has its own identity, even when retrying the same File.
+                    // A late callback from an older attempt cannot ACK or release a newer one.
+                    const flight = { request: request };
+                    sendingUpload = flight;
+                    refreshUploadControls();
                     const form = new FormData();
                     form.append('__RequestVerificationToken', getAntiForgeryToken());
                     form.append('attemptId', attemptId);
                     form.append('questionId', qId);
-                    uploadId = uploadId || newUploadId();
-                    form.append('requestId', uploadId);
-                    form.append('image', file);
-                    $upload.prop('disabled', true);
+                    form.append('requestId', request.id);
+                    form.append('image', request.file);
                     $status.attr('class', 'small mt-2 text-primary').text('Đang lưu ảnh, chưa nộp xong. Vui lòng chờ...');
                     $.ajax({
                         url: '@Url.Action("UploadPracticeImage", "Exam")', type: 'POST', data: form,
                         processData: false, contentType: false, dataType: 'json', timeout: 30000
                     }).done(function (res) {
+                        if (sendingUpload !== flight || pendingUpload !== request) return;
                         if (res && res.IsSuccess) {
-                            uploadId = null;
+                            pendingUpload = null;
+                            $file.val('');
                             markState('uploaded', 'Đã nộp ảnh PNG (xem ảnh bên dưới). Có thể nộp lại ảnh mới trước khi hết giờ.');
                             showUploadedPreview();
                         } else {
-                            if (res && res.Message === 'Không lưu được ảnh mới; ảnh đã lưu trước đó không thay đổi.') uploadId = null;
+                            // Durable rejection or definitive pre-enqueue validation failure allows
+                            // another selection. Pending/busy/unknown keeps the same exact bytes.
+                            if (res && (res.Message === 'Không lưu được ảnh mới; ảnh đã lưu trước đó không thay đổi.' ||
+                                res.Message === 'Vui lòng chọn ảnh PNG xuất từ draw.io (tối đa 5 MB).' ||
+                                res.Message === 'Mã lưu ảnh không hợp lệ.')) {
+                                pendingUpload = null;
+                                $file.val('');
+                            }
                             $status.attr('class', 'small mt-2 text-danger').text((res && res.Message) || 'Chưa nộp được ảnh.');
                         }
                     }).fail(function () {
-                        $status.attr('class', 'small mt-2 text-danger').text('Mất kết nối, chưa nộp được ảnh. Hãy thử lại.');
-                    }).always(function () { $upload.prop('disabled', false); });
+                        if (sendingUpload !== flight || pendingUpload !== request) return;
+                        $status.attr('class', 'small mt-2 text-warning').text('Mất kết nối, chưa xác nhận ảnh. Hãy bấm thử lại ảnh đang chờ.');
+                    }).always(function () {
+                        if (sendingUpload !== flight) return;
+                        sendingUpload = null;
+                        refreshUploadControls();
+                    });
                 });
             }
             $container.append($status, $preview);
