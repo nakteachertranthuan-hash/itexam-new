@@ -567,6 +567,7 @@ namespace itexam_v2.Models.Exams
 
     public class WrongQuestionPracticeItemViewModel
     {
+        public int SnapshotAnswerId { get; set; }
         public int QuestionId { get; set; }
         public QuestionType QuestionType { get; set; }
         public string ContentHtml { get; set; }
@@ -596,6 +597,9 @@ namespace itexam_v2.Models.Exams
         [Range(1, int.MaxValue)]
         public int QuestionId { get; set; }
 
+        [Range(1, int.MaxValue)]
+        public int SnapshotAnswerId { get; set; }
+
         [Required(ErrorMessage = "Vui lòng chọn câu trả lời trước khi kiểm tra.")]
         [AllowHtml] // Strict bounded JSON schema and escaped output are enforced by the service.
         public string StudentAnswerJson { get; set; }
@@ -603,6 +607,7 @@ namespace itexam_v2.Models.Exams
 
     public class WrongQuestionPracticeCheckResultViewModel
     {
+        public int SnapshotAnswerId { get; set; }
         public int QuestionId { get; set; }
         public bool IsCorrect { get; set; }
         public bool IsMastered { get; set; }

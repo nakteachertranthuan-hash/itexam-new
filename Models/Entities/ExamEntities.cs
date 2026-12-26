@@ -333,6 +333,8 @@ namespace itexam_v2.Models.Entities
 
         public DateTime LastWrongAtUtc { get; set; } = DateTime.UtcNow;
         public DateTime? LastPracticedAtUtc { get; set; }
+        // Unknown for pre-migration progress. Never infer mastery from timestamps alone.
+        public int? LastPracticedSnapshotAnswerId { get; set; }
 
         public virtual AppUser Student { get; set; }
         public virtual Question Question { get; set; }

@@ -222,6 +222,8 @@ namespace itexam_v2.Controllers
         public async Task<JsonResult> CheckWrongQuestionPractice(WrongQuestionPracticeCheckInputModel input)
         {
             Response.Cache.SetNoStore();
+            if (input == null || input.SnapshotAnswerId <= 0)
+                return Json(model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail(WrongQuestionPracticeService.StaleSnapshotMessage));
             if (!ModelState.IsValid)
             {
                 return Json(model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail("Dữ liệu câu trả lời ôn tập không hợp lệ."));

@@ -65,16 +65,19 @@ namespace itexam_v2.Tests
             const string latest = "202612250000000_AddExamResultPolicyAndAnswerRevision";
             const string throttle = "202612260815000_AddLocalLoginThrottle";
             const string publication = "202612261515000_AddSubmittedViewerVerification";
+            const string drawing = "202612261525000_AddPracticeDrawingUploadOutbox";
+            const string journal = "202612261535000_AddPracticeWriterIntentJournal";
+            const string snapshot = "202612261545000_AddWrongPracticeSnapshotIdentity";
             var migrator = new DbMigrator(new Configuration
             {
                 TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
             });
 
             const string legacyPayload = "{\"selectedId\":\"A\"}";
-            int legacyExamId, legacyAnswerId, legacyArtifactId;
+            int legacyExamId, legacyAnswerId, legacyArtifactId, legacyProgressId;
             var ordered = migrator.GetLocalMigrations().ToArray();
-            Assert.That(ordered.Length, Is.EqualTo(44));
-            Assert.That(ordered.Skip(41), Is.EqualTo(new[] { latest, throttle, publication }));
+            Assert.That(ordered.Length, Is.EqualTo(47));
+            Assert.That(ordered.Skip(41), Is.EqualTo(new[] { latest, throttle, publication, drawing, journal, snapshot }));
             migrator.Update();
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             // Rehearse the subsequent rollback/upgrade chain at SQL Server 2016 compatibility.
@@ -87,7 +90,8 @@ namespace itexam_v2.Tests
                     command.ExecuteNonQuery();
                 }
             }
-            AssertExactMigrationStage(sql.ConnectionString, 44, publication, true, 4);
+            AssertExactMigrationStage(sql.ConnectionString, 47, snapshot, true, 4);
+            AssertSnapshotIdentityColumn(sql.ConnectionString, true);
             using (var db = OpenContext(sql.ConnectionString))
             {
                 Assert.That(db.Database.CompatibleWithModel(true), Is.True, "Latest EF model must match migration history.");
@@ -111,6 +115,10 @@ namespace itexam_v2.Tests
                 db.SaveChanges();
                 legacyAnswerId = answer.Id;
                 Assert.That(db.ExamAttemptAnswers.Single(a => a.Id == legacyAnswerId).AnswerRevision, Is.EqualTo(7L));
+                var progress = new StudentWrongQuestionProgress { StudentId=student.Id, QuestionId=questionId,
+                    IsMastered=true, PracticeAttempts=4, CorrectPracticeCount=3, LastWrongAtUtc=DateTime.UtcNow.AddDays(-1),
+                    LastPracticedAtUtc=DateTime.UtcNow, LastPracticedSnapshotAnswerId=legacyAnswerId };
+                db.StudentWrongQuestionProgresses.Add(progress); db.SaveChanges(); legacyProgressId=progress.Id;
                 var artifact = new ExamPracticeArtifact { AttemptId = attempt.Id, QuestionId = questionId,
                     StudentId = student.Id, SchoolId = exam.SchoolId ?? student.SchoolId.Value, AppType = WorkspaceAppType.GoogleDocs,
                     CapturedAt = DateTime.Now, DriveVerifiedAtUtc = DateTime.UtcNow, DriveLockedAt = DateTime.Now,
@@ -151,6 +159,16 @@ namespace itexam_v2.Tests
             AssertExactMigrationStage(sql.ConnectionString, 43, throttle, true, 0);
             migrator.Update(publication);
             AssertExactMigrationStage(sql.ConnectionString, 44, publication, true, 4);
+            AssertSnapshotIdentityColumn(sql.ConnectionString, false);
+            migrator.Update(drawing);
+            AssertExactMigrationStage(sql.ConnectionString, 45, drawing, true, 4);
+            AssertSnapshotIdentityColumn(sql.ConnectionString, false);
+            migrator.Update(journal);
+            AssertExactMigrationStage(sql.ConnectionString, 46, journal, true, 4);
+            AssertSnapshotIdentityColumn(sql.ConnectionString, false);
+            migrator.Update(snapshot);
+            AssertExactMigrationStage(sql.ConnectionString, 47, snapshot, true, 4);
+            AssertSnapshotIdentityColumn(sql.ConnectionString, true);
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             using (var db = OpenContext(sql.ConnectionString))
             {
@@ -173,7 +191,39 @@ namespace itexam_v2.Tests
                 Assert.That(migratedJob.CaptureRequested, Is.True);
                 Assert.That(migratedJob.PublicationAttempts, Is.Zero);
                 Assert.That(migratedJob.PublicationOnly, Is.False);
+                var progress = db.StudentWrongQuestionProgresses.Single(p=>p.Id==legacyProgressId);
+                Assert.That(progress.LastPracticedSnapshotAnswerId, Is.Null, "No inferred/backfilled identity on upgrade.");
+                Assert.That(progress.PracticeAttempts, Is.EqualTo(4));
+                Assert.That(progress.CorrectPracticeCount, Is.EqualTo(3));
+                Assert.That(progress.IsMastered, Is.True, "Historical stored counter/state is not mass reset.");
+                progress.LastPracticedSnapshotAnswerId=legacyAnswerId; db.SaveChanges();
             }
+            migrator.Update(journal);
+            AssertExactMigrationStage(sql.ConnectionString, 46, journal, true, 4);
+            AssertSnapshotIdentityColumn(sql.ConnectionString, false);
+            using (var conn = new SqlConnection(sql.ConnectionString))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    command.CommandText="SELECT COUNT(*) FROM dbo.StudentWrongQuestionProgresses WHERE Id=@id AND PracticeAttempts=4 AND CorrectPracticeCount=3 AND IsMastered=1";
+                    command.Parameters.AddWithValue("@id",legacyProgressId);
+                    Assert.That(command.ExecuteScalar(), Is.EqualTo(1), "Down47 preserves legacy row/counters.");
+                }
+            }
+            migrator.Update(snapshot);
+            AssertExactMigrationStage(sql.ConnectionString, 47, snapshot, true, 4);
+            AssertSnapshotIdentityColumn(sql.ConnectionString, true);
+            using (var db = OpenContext(sql.ConnectionString))
+            {
+                Assert.That(db.Database.CompatibleWithModel(true), Is.True);
+                var progress=db.StudentWrongQuestionProgresses.Single(p=>p.Id==legacyProgressId);
+                Assert.That(progress.LastPracticedSnapshotAnswerId, Is.Null);
+                Assert.That(progress.PracticeAttempts, Is.EqualTo(4));
+                Assert.That(progress.CorrectPracticeCount, Is.EqualTo(3));
+                Assert.That(progress.IsMastered, Is.True);
+            }
+            TestContext.WriteLine("Private SQL migration 47 nullable snapshot identity/no FK/default/backfill, down/up preserves existing progress counters.");
             int newExamId;
             using (var conn = new SqlConnection(sql.ConnectionString))
             {
@@ -231,6 +281,27 @@ FROM dbo.__MigrationHistory;";
             }
             TestContext.Progress.WriteLine("Integrated private SQL migration stage: " + count +
                 "; raw throttle=" + hasThrottle + "; publication columns=" + publicationColumns);
+        }
+
+        private static void AssertSnapshotIdentityColumn(string cs, bool present)
+        {
+            using (var conn = new SqlConnection(cs))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    command.CommandText=@"SELECT COUNT(*) FROM sys.columns c
+WHERE c.object_id=OBJECT_ID(N'dbo.StudentWrongQuestionProgresses') AND c.name=N'LastPracticedSnapshotAnswerId'
+AND c.is_nullable=1 AND c.system_type_id=56 AND c.default_object_id=0
+AND NOT EXISTS(SELECT 1 FROM sys.foreign_key_columns f WHERE f.parent_object_id=c.object_id AND f.parent_column_id=c.column_id)";
+                    Assert.That(command.ExecuteScalar(), Is.EqualTo(present?1:0));
+                    if (!present)
+                    {
+                        command.CommandText="SELECT CASE WHEN COL_LENGTH(N'dbo.StudentWrongQuestionProgresses', N'LastPracticedSnapshotAnswerId') IS NULL THEN 1 ELSE 0 END";
+                        Assert.That(command.ExecuteScalar(), Is.EqualTo(1));
+                    }
+                }
+            }
         }
 
         private static async Task AssertIndependentExpiryWorkerAsync(string cs, int examA, int examB)
@@ -702,7 +773,7 @@ FROM dbo.__MigrationHistory;";
             const string oldOptions = "{\"options\":[{\"id\":\"A\",\"text\":\"Released A\"},{\"id\":\"B\",\"text\":\"Released B\"}]}";
             const string newOptions = "{\"options\":[{\"id\":\"A\",\"text\":\"Unreleased A\"},{\"id\":\"B\",\"text\":\"Unreleased B\",\"isCorrect\":true}]}";
             var student = new UserSessionModel { Role = UserRole.Student, Grade = GradeLevel.Grade6 };
-            int questionId, oldExamId, newExamId, legacyExamId, oldAttemptId, newAttemptId, legacyAttemptId;
+            int questionId, oldExamId, newExamId, legacyExamId, oldAttemptId, newAttemptId, legacyAttemptId, oldSnapshotId, newSnapshotId;
             using (var db = OpenContext(sql.ConnectionString))
             {
                 var account = db.Users.Single(u => u.Username == "hs_khoi6");
@@ -734,6 +805,8 @@ FROM dbo.__MigrationHistory;";
                 };
                 var oldAttempt = makeAttempt(oldExamId, now);
                 var newAttempt = makeAttempt(newExamId, now.AddHours(1));
+                // Intentional same submitted timestamp: answer ID resolves the release ordering.
+                newAttempt.SubmitTime = oldAttempt.SubmitTime;
                 var legacyAttempt = makeAttempt(legacyExamId, now.AddHours(2));
                 db.ExamAttempts.AddRange(new[] { oldAttempt, newAttempt, legacyAttempt }); await db.SaveChangesAsync();
                 oldAttemptId=oldAttempt.Id; newAttemptId=newAttempt.Id; legacyAttemptId=legacyAttempt.Id;
@@ -749,6 +822,11 @@ FROM dbo.__MigrationHistory;";
                     StudentAnswerJson=b, AnswerRevision=7, EarnedScore=0.25m, MaxScoreAtStart=1m };
                 legacyAttempt.TotalScore=0.25m;
                 db.ExamAttemptAnswers.AddRange(new[] { oldAnswer, newAnswer, legacyAnswer }); await db.SaveChangesAsync();
+                oldSnapshotId=oldAnswer.Id; newSnapshotId=newAnswer.Id;
+                db.StudentWrongQuestionProgresses.Add(new StudentWrongQuestionProgress { StudentId=student.UserId, QuestionId=questionId,
+                    PracticeAttempts=4, CorrectPracticeCount=2, IsMastered=true, LastWrongAtUtc=DateTime.UtcNow.AddDays(-1),
+                    LastPracticedAtUtc=DateTime.UtcNow, LastPracticedSnapshotAnswerId=null });
+                await db.SaveChangesAsync();
             }
 
             using (var db = OpenContext(sql.ConnectionString))
@@ -779,15 +857,20 @@ FROM dbo.__MigrationHistory;";
                 Assert.That(item.ContentHtml, Does.Contain("Released original stem"));
                 Assert.That(item.ClientOptionsJson, Does.Contain("Released A").And.Not.Contain("Unreleased").And.Not.Contain("isCorrect"));
                 Assert.That(item.WrongTimesInExams, Is.EqualTo(1));
+                Assert.That(item.SnapshotAnswerId, Is.EqualTo(oldSnapshotId));
+                Assert.That(item.IsMastered, Is.False, "Legacy unknown identity cannot imply mastery.");
+                Assert.That(item.PracticeAttempts, Is.EqualTo(4)); Assert.That(item.CorrectPracticeCount, Is.EqualTo(2));
                 Assert.That(page.Data.ExamFilters.Any(x=>x.ExamId==newExamId||x.ExamId==legacyExamId), Is.False);
-                var wrong = await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel { QuestionId=questionId, StudentAnswerJson=b }, student);
+                var wrong = await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel { QuestionId=questionId, SnapshotAnswerId=oldSnapshotId, StudentAnswerJson=b }, student);
                 Assert.That(wrong.IsSuccess, Is.True, wrong.Message); Assert.That(wrong.Data.IsCorrect, Is.False);
                 Assert.That(wrong.Data.ExplanationHtml, Is.EqualTo("<p>Released original explanation</p>"));
-                var right = await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel { QuestionId=questionId, StudentAnswerJson=a }, student);
+                var right = await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel { QuestionId=questionId, SnapshotAnswerId=oldSnapshotId, StudentAnswerJson=a }, student);
                 Assert.That(right.IsSuccess, Is.True, right.Message); Assert.That(right.Data.IsCorrect, Is.True);
-                Assert.That(right.Data.PracticeAttempts, Is.EqualTo(2));
+                Assert.That(right.Data.PracticeAttempts, Is.EqualTo(6));
+                Assert.That(right.Data.SnapshotAnswerId, Is.EqualTo(oldSnapshotId));
+                Assert.That(right.Data.IsMastered, Is.True);
                 var foreign = new UserSessionModel { Role=UserRole.Student, UserId=student.UserId+999999, SchoolId=student.SchoolId, Grade=student.Grade };
-                Assert.That((await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel { QuestionId=questionId, StudentAnswerJson=b }, foreign)).IsSuccess, Is.False);
+                Assert.That((await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel { QuestionId=questionId, SnapshotAnswerId=oldSnapshotId, StudentAnswerJson=b }, foreign)).IsSuccess, Is.False);
                 Assert.That((await workflow.GetAttemptResultAsync(newAttemptId, foreign)).IsSuccess, Is.False);
 
                 var dashboard = new itexam_v2.Services.Dashboard.DashboardService(db, new StudentAuth(student),
@@ -801,13 +884,41 @@ FROM dbo.__MigrationHistory;";
                 Assert.That((await dashboard.ExportExamResultsAsync(newExamId, student)).IsSuccess, Is.False);
                 Assert.That((await workflow.GetAttemptPracticeGradeDetailsAsync(newAttemptId, student)).IsSuccess, Is.False);
 
-                db.Exams.Single(x=>x.Id==oldExamId).AllowStudentViewResult=false; await db.SaveChangesAsync();
-                Assert.That((await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel { QuestionId=questionId, StudentAnswerJson=a }, student)).IsSuccess, Is.False);
+                // Hidden guessed ID and legacy browser without identity do not mutate practice.
+                foreach (int invalidSnapshot in new[] { 0, newSnapshotId })
+                    Assert.That((await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel
+                        { QuestionId=questionId, SnapshotAnswerId=invalidSnapshot, StudentAnswerJson=b }, student)).Message,
+                        Is.EqualTo(WrongQuestionPracticeService.StaleSnapshotMessage));
+                // The later snapshot becomes eligible despite equal submit timestamps. Old mastery
+                // does not carry over and the old rendered page must reload without a practice write.
                 db.Exams.Single(x=>x.Id==newExamId).AllowStudentViewResult=true; await db.SaveChangesAsync();
-                var nowReleased = await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel { QuestionId=questionId, StudentAnswerJson=b }, student);
+                var newerPage = await practice.GetWrongQuestionsAsync(student, null, true);
+                var newerItem = newerPage.Data.Items.Single(x=>x.QuestionId==questionId);
+                Assert.That(newerItem.SnapshotAnswerId, Is.EqualTo(newSnapshotId));
+                Assert.That(newerItem.IsMastered, Is.False);
+                Assert.That(newerItem.PracticeAttempts, Is.EqualTo(6));
+                Assert.That((await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel
+                    { QuestionId=questionId, SnapshotAnswerId=oldSnapshotId, StudentAnswerJson=a }, student)).Message,
+                    Is.EqualTo(WrongQuestionPracticeService.StaleSnapshotMessage));
+                db.Exams.Single(x=>x.Id==newExamId).AllowStudentViewResult=false; await db.SaveChangesAsync();
+                Assert.That((await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel
+                    { QuestionId=questionId, SnapshotAnswerId=newSnapshotId, StudentAnswerJson=b }, student)).Message,
+                    Is.EqualTo(WrongQuestionPracticeService.StaleSnapshotMessage));
+                db.Exams.Single(x=>x.Id==oldExamId).AllowStudentViewResult=false; await db.SaveChangesAsync();
+                Assert.That((await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel
+                    { QuestionId=questionId, SnapshotAnswerId=oldSnapshotId, StudentAnswerJson=a }, student)).Message,
+                    Is.EqualTo(WrongQuestionPracticeService.StaleSnapshotMessage));
+                var unchanged = await db.StudentWrongQuestionProgresses.AsNoTracking().SingleAsync(x=>x.StudentId==student.UserId&&x.QuestionId==questionId);
+                Assert.That(unchanged.PracticeAttempts, Is.EqualTo(6));
+                Assert.That(unchanged.LastPracticedSnapshotAnswerId, Is.EqualTo(oldSnapshotId));
+                db.Exams.Single(x=>x.Id==newExamId).AllowStudentViewResult=true; await db.SaveChangesAsync();
+                var nowReleased = await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel { QuestionId=questionId, SnapshotAnswerId=newSnapshotId, StudentAnswerJson=b }, student);
                 Assert.That(nowReleased.IsSuccess, Is.True, nowReleased.Message); Assert.That(nowReleased.Data.IsCorrect, Is.True);
                 Assert.That(nowReleased.Data.ExplanationHtml, Is.EqualTo("<p>Unreleased revised explanation</p>"));
+                Assert.That(nowReleased.Data.SnapshotAnswerId, Is.EqualTo(newSnapshotId));
+                Assert.That(nowReleased.Data.PracticeAttempts, Is.EqualTo(7));
             }
+            await AssertConcurrentPracticePolicyChangeWaitsAsync(sql.ConnectionString,student,questionId,newSnapshotId,newExamId,oldExamId,b);
             using (var db = OpenContext(sql.ConnectionString))
             {
                 var attempts=db.ExamAttempts.AsNoTracking().Where(x=>x.Id==oldAttemptId||x.Id==newAttemptId||x.Id==legacyAttemptId).ToList();
@@ -819,8 +930,83 @@ FROM dbo.__MigrationHistory;";
                 Assert.That(answers.Single(x=>x.AttemptId==legacyAttemptId).AnswerRevision, Is.EqualTo(7));
                 Assert.That(answers.Single(x=>x.AttemptId==legacyAttemptId).EarnedScore, Is.EqualTo(0.25m));
                 Assert.That(answers.Single(x=>x.AttemptId==legacyAttemptId).QuestionTypeAtStart, Is.Null);
-                TestContext.WriteLine("EXAM03 synthetic released historical snapshot, hidden reused revision, legacy receipt, catalog/history, student export denial, disclosed policy toggle: pass; official scores/revisions unchanged.");
+                var progress = db.StudentWrongQuestionProgresses.AsNoTracking().Single(x=>x.StudentId==student.UserId&&x.QuestionId==questionId);
+                Assert.That(progress.LastPracticedSnapshotAnswerId, Is.EqualTo(newSnapshotId));
+                Assert.That(progress.PracticeAttempts, Is.EqualTo(8));
+                TestContext.WriteLine("EXAM03 synthetic released historical snapshot, hidden reused revision, legacy receipt, catalog/history, student export denial, snapshot-bound stale/revoked/unknown denied, same-timestamp identity mastery, concurrent policy SQL locks: pass; official scores/revisions unchanged.");
             }
+        }
+
+        private static async Task AssertConcurrentPracticePolicyChangeWaitsAsync(string cs, UserSessionModel student,
+            int questionId, int snapshotId, int releasedExam, int withheldExam, string answer)
+        {
+            using (var db = OpenContext(cs))
+            using (var barrier = new PracticeSnapshotReadBarrier(db))
+            {
+                DbInterception.Add(barrier);
+                Task<model_Result<WrongQuestionPracticeCheckResultViewModel>> check = null;
+                try
+                {
+                    var practice = new WrongQuestionPracticeService(db, new QuestionStrategyFactory());
+                    check=Task.Run(()=>practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel
+                        { QuestionId=questionId, SnapshotAnswerId=snapshotId, StudentAnswerJson=answer },student));
+                    Assert.That(await Task.Run(()=>barrier.Loaded.Wait(TimeSpan.FromSeconds(15))), Is.True,
+                        "Expected synthetic SQL snapshot read in grading transaction.");
+                    foreach (var change in new[] { new { Id=releasedExam, Release=false }, new { Id=withheldExam, Release=true } })
+                    {
+                        using (var conn = new SqlConnection(cs))
+                        {
+                            conn.Open();
+                            using (var tran=conn.BeginTransaction())
+                            using (var command=conn.CreateCommand())
+                            {
+                                command.Transaction=tran;
+                                command.CommandText="SET LOCK_TIMEOUT 1000; UPDATE dbo.Exams SET AllowStudentViewResult=@release WHERE Id=@id";
+                                command.Parameters.AddWithValue("@id",change.Id); command.Parameters.AddWithValue("@release",change.Release);
+                                try
+                                {
+                                    var denied=Assert.Throws<SqlException>(()=>command.ExecuteNonQuery(),
+                                        "Concurrent revoke/release must wait until the selected practice transaction commits.");
+                                    Assert.That(denied.Number, Is.EqualTo(1222));
+                                }
+                                finally { tran.Rollback(); }
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    barrier.Resume.Set();
+                    try
+                    {
+                        if(check!=null)
+                        {
+                            var result=await check;
+                            Assert.That(result.IsSuccess, Is.True, result.Message);
+                            Assert.That(result.Data.SnapshotAnswerId, Is.EqualTo(snapshotId));
+                        }
+                    }
+                    finally { DbInterception.Remove(barrier); }
+                }
+            }
+        }
+
+        private sealed class PracticeSnapshotReadBarrier : DbCommandInterceptor, IDisposable
+        {
+            private readonly ItExamDbContext _context;
+            internal readonly ManualResetEventSlim Loaded=new ManualResetEventSlim(false);
+            internal readonly ManualResetEventSlim Resume=new ManualResetEventSlim(false);
+            internal PracticeSnapshotReadBarrier(ItExamDbContext context) { _context=context; }
+
+            public override void ReaderExecuted(DbCommand command, DbCommandInterceptionContext<DbDataReader> context)
+            {
+                if(command.Transaction==null||!context.DbContexts.Any(c=>c==_context)||
+                    !command.CommandText.Contains("ContentHtmlAtStart")||!command.CommandText.Contains("AllowStudentViewResult")) return;
+                Loaded.Set();
+                if(!Resume.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException("Synthetic practice lock test barrier.");
+            }
+
+            public void Dispose() { Loaded.Dispose(); Resume.Dispose(); }
         }
 
         [Test]
