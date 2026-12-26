@@ -1,26 +1,35 @@
 # Self-contained synthetic lab. Runs only when this tool/workflow changes on the audit branch.
-name: ITExam experimental ephemeral IIS SQL-auth lab
+name: ITExam isolated IIS load lab (pinned EF schema)
 on:
   push:
     branches:
-      - lab/itexam-ci-sql-auth
+      - lab/itexam-ci-load-pinned-ef
     paths:
       - '.github/workflows/itexam-ephemeral-iis-load.yml'
       - 'tools/Invoke-CiIisLoadLab.ps1'
+      - 'tools/Get-CiPinnedSchema.ps1'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: itexam-experimental-isolated-sql-auth-lab
   cancel-in-progress: false
 jobs:
   lab:
-    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/lab/itexam-ci-sql-auth'
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/lab/itexam-ci-load-pinned-ef'
     runs-on: windows-2022
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Verify and materialize pinned static SQL only
+        env:
+          LAB_RUNNER_ENV: ${{ runner.environment }}
+          CI_SCHEMA_TOKEN: ${{ github.token }}
+        shell: powershell
+        run: |
+          & .\tools\Get-CiPinnedSchema.ps1
       - name: Full IIS and local SQL Express synthetic lab
         env:
           LAB_RUNNER_ENV: ${{ runner.environment }}

@@ -1,6 +1,7 @@
 # Disposable GitHub-hosted Windows load lab. No production/hosting/Drive access.
 $ErrorActionPreference='Stop'
-if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-ci-sql-auth' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable GitHub-hosted experimental branch only.'}
+if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-ci-load-pinned-ef' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable GitHub-hosted experimental branch only.'}
+if(-not [string]::IsNullOrEmpty($env:CI_SCHEMA_TOKEN)){throw 'Pinned artifact token must not be present in full lab step.'}
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if((& git -C $repo rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'Checkout mismatch.'}
 $lab=Join-Path (Resolve-Path $env:RUNNER_TEMP).Path 'itexam-iis-load-lab'
@@ -133,9 +134,9 @@ function SqlProof([string]$phase){
   $out=PythonProcess $login $pw @('-B',(Join-Path $repo 'loadtest\ci_sql_probe.py'))
   $script:detail='verify scoped SQL proof JSON'
   $r=$out|ConvertFrom-Json
-  Need ($r.result -ceq 'PASS' -and $r.login -ceq $login -and $r.catalog -ceq $db -and $r.host -ceq '127.0.0.1' -and $r.auth -ceq 'SQL' -and $r.marker -ceq 'isolated-staging' -and $r.nonAdmin -eq $true -and $r.zeroExternalRows -eq $true) 'Scoped SQL proof mismatch.'
+  Need ($r.result -ceq 'PASS' -and $r.login -ceq $login -and $r.catalog -ceq $db -and $r.host -ceq '127.0.0.1' -and $r.auth -ceq 'SQL' -and $r.marker -ceq 'isolated-staging' -and $r.nonAdmin -eq $true -and $r.zeroExternalRows -eq $true -and $r.migrationCount -eq 42 -and $r.migrationIdsMatch -eq $true) 'Scoped SQL proof mismatch.'
   $out|Set-Content -LiteralPath (Join-Path $report "$phase-$login-proof.json") -Encoding UTF8
-  Mark "PASS $phase $login SQL login, exact catalog, loopback, marker, non-admin, zero Drive rows."
+  Mark "PASS $phase $login SQL login, exact catalog, loopback, marker, 42 pinned migration IDs, non-admin, zero Drive rows."
   $script:detail='scoped SQL proof completed'
  }
 }
@@ -223,6 +224,50 @@ function Assert-ITExamLabFunctionResolution([string]$phase){
  foreach($name in $lower){Mark "INFO $phase function $name resolves locally above lower-precedence commands."}
  Mark "PASS $phase custom function dispatch: $($names.Count) unique functions; no aliases or ambiguous function resolution."
 }
+# Only generated disposable site config. After scoped marker/42 exact IDs proof,
+# disable EF Code First runtime initialization; never grant CREATE/VIEW ANY DATABASE.
+function SetVerifiedExistingSchemaConfig{
+ $script:detail='verify owned stopped site config'
+ Need ($script:createdPool -and -not $script:createdSite -and $pool -ceq 'ITExamLoadLab' -and (Get-WebAppPoolState -Name $pool).Value -eq 'Stopped' -and -not (Test-Path "IIS:\Sites\$pool")) 'Owned pool/site must remain stopped/absent.'
+ Need ((Resolve-Path $site).Path -ieq (Join-Path $lab 'site')) 'Generated site path mismatch.'
+ $path=Join-Path $site 'Web.config'
+ [xml]$web=Get-Content -LiteralPath $path -Raw
+ $ef=$web.SelectSingleNode('/configuration/entityFramework')
+ $provider=$web.SelectSingleNode('/configuration/entityFramework/providers/provider[@invariantName="System.Data.SqlClient"]')
+ $session=$web.SelectSingleNode('/configuration/system.web/sessionState')
+ $sqlSession=$web.SelectSingleNode('/configuration/system.web/sessionState/providers/add[@name="SqlSessionStateProviderAsync"]')
+ Need ($ef -and $provider -and $provider.GetAttribute('type') -ceq 'System.Data.Entity.SqlServer.SqlProviderServices, EntityFramework.SqlServer' -and $session -and $session.GetAttribute('mode') -ceq 'Custom' -and $session.GetAttribute('customProvider') -ceq 'SqlSessionStateProviderAsync' -and $sqlSession -and $sqlSession.GetAttribute('connectionStringName') -ceq 'ItExamDbConnection' -and $sqlSession.GetAttribute('UseInMemoryTable') -ceq 'false') 'Unexpected EF or SQL session provider.'
+ Need ($web.SelectNodes('/configuration/entityFramework/contexts').Count -eq 0) 'Unexpected existing EF context initialization setting.'
+ $beforeProvider=$provider.OuterXml;$beforeSession=$session.OuterXml
+ $contexts=$web.CreateElement('contexts');$context=$web.CreateElement('context')
+ $context.SetAttribute('type','itexam_v2.Data.ItExamDbContext, itexam-v2');$context.SetAttribute('disableDatabaseInitialization','true')
+ [void]$contexts.AppendChild($context);[void]$ef.PrependChild($contexts)
+ $web.Save($path)
+ [xml]$verified=Get-Content -LiteralPath $path -Raw
+ $exact=$verified.SelectNodes('/configuration/entityFramework/contexts/context')
+ Need ($exact.Count -eq 1 -and $exact[0].Attributes.Count -eq 2 -and $exact[0].GetAttribute('type') -ceq 'itexam_v2.Data.ItExamDbContext, itexam-v2' -and $exact[0].GetAttribute('disableDatabaseInitialization') -ceq 'true' -and $exact[0].ChildNodes.Count -eq 0 -and $verified.SelectSingleNode('/configuration/entityFramework/providers/provider[@invariantName="System.Data.SqlClient"]').OuterXml -ceq $beforeProvider -and $verified.SelectSingleNode('/configuration/system.web/sessionState').OuterXml -ceq $beforeSession) 'Generated context pin or unchanged session/provider verification failed.'
+ $hash=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+ Mark "PASS generated site-only exact existing-schema initializer off, SQL session/provider unchanged; Web.config SHA256=$hash."
+ return $hash
+}
+function WaitOwnedLabPool([string]$wanted){
+ Need ($script:createdPool -and $script:createdSite -and $pool -ceq 'ITExamLoadLab' -and $wanted -cin @('Started','Stopped')) 'Only owned disposable pool state may be polled.'
+ for($i=0;$i -lt 60;$i++){
+  if((Get-WebAppPoolState -Name $pool).Value -eq $wanted){return}
+  Start-Sleep -Milliseconds 500
+ }
+ throw 'Owned pool state did not converge in 30 seconds.'
+}
+function VerifyRecycle1AckSession($fixture,[string]$line){
+ Need ($line.StartsWith('ITEXAM_ACK ')) 'Expected first fixture ACK.'
+ $ack=$line.Substring(11)|ConvertFrom-Json
+ Need ($ack.prefix -ceq 'lt_recycle1' -and $ack.username -ceq 'lt_recycle1_s001' -and [int]$ack.examId -eq [int]$fixture.examId -and [string]$ack.attemptId -cmatch '^[1-9][0-9]{0,9}$' -and [string]$ack.questionId -cmatch '^[1-9][0-9]{0,9}$' -and [string]$ack.revision -cmatch '^[1-9][0-9]{0,18}$' -and $ack.selectedId -cin @('A','B')) 'Unexpected first ACK scope.'
+ $out=PythonProcess $script:clientLogin $script:clientPassword @('-B',(Join-Path $repo 'loadtest\ci_sql_probe.py'),'--recycle1',[string]$fixture.examId,[string]$ack.attemptId,[string]$ack.questionId,[string]$ack.revision,[string]$ack.selectedId)
+ $gate=$out|ConvertFrom-Json
+ Need ($gate.result -ceq 'PASS' -and $gate.login -ceq $script:clientLogin -and $gate.catalog -ceq $db -and $gate.host -ceq '127.0.0.1' -and $gate.auth -ceq 'SQL' -and $gate.marker -ceq 'isolated-staging' -and $gate.nonAdmin -eq $true -and $gate.zeroExternalRows -eq $true -and $gate.migrationCount -eq 42 -and $gate.migrationIdsMatch -eq $true -and $gate.recycle1SessionProof -eq $true -and $gate.activeFixtureSession -eq $true -and $gate.persistedSessionRows -ge 1 -and $gate.uniqueDoingAttempt -eq $true -and $gate.exactAckInSql -eq $true) 'Single-user positive login/session/ACK SQL gate rejected.'
+ $out|Set-Content -LiteralPath (Join-Path $report 'recycle1-pre-recycle-gate.json') -Encoding UTF8
+ Mark 'PASS one synthetic student login/protected Exam/first ACK + active SQL session + persisted session row + exact acknowledged answer; authorized own pool recycle.'
+}
 function Invoke-ITExamLoadTier($label,$students,[bool]$recycle=$false){
  VerifyNetworkIsolation
  $seed=PythonProcess $script:clientLogin $script:clientPassword @('-B',(Join-Path $repo 'loadtest\seed.py'),'--database',$db,'--port',[string]$sqlPort,'--run',$label,'--students',[string]$students) $true
@@ -242,13 +287,28 @@ function Invoke-ITExamLoadTier($label,$students,[bool]$recycle=$false){
    if((Test-Path -LiteralPath $evidence) -and (Select-String -LiteralPath $evidence -Pattern 'ITEXAM_ACK ' -Quiet)){$acked=$true;break};Start-Sleep -Milliseconds 200
   }
   Need $acked 'No autosave ACK before controlled IIS recycle.'
+  $first=@(Get-Content -LiteralPath $evidence|Where-Object{$_.StartsWith('ITEXAM_ACK ')})
+  Need ($first.Count -ge 1) 'First ACK disappeared.'
+  VerifyRecycle1AckSession $f $first[0]
+  VerifyNetworkIsolation
+  Need ((Get-FileHash -LiteralPath (Join-Path $site 'Web.config') -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $generatedWebHash) 'Generated Web.config changed before recycle.'
   $before=OnePid
-  Restart-WebAppPool -Name $pool
+  $worker=Get-CimInstance Win32_Process -Filter "ProcessId=$before";$owner=Invoke-CimMethod -InputObject $worker -MethodName GetOwnerSid
+  Need ($owner.ReturnValue -eq 0 -and $owner.Sid -ceq $webSid) 'Pre-recycle worker owner mismatch.'
+  $script:detail='controlled owned pool stop'
+  Stop-WebAppPool -Name $pool;WaitOwnedLabPool 'Stopped'
+  Need (@(Pids).Count -eq 0) 'Owned stopped pool still has a worker.'
+  $script:detail='controlled owned pool start'
+  Start-WebAppPool -Name $pool;WaitOwnedLabPool 'Started'
   $warm=Invoke-WebRequest -UseBasicParsing -Uri "$base/Home/Privacy" -MaximumRedirection 0 -TimeoutSec 30
   Need ($warm.StatusCode -eq 200) 'Post-recycle warmup failed.'
   $after=OnePid
   Need ($before -ne $after) 'IIS worker PID did not change.'
-  Mark "IIS controlled recycle: old PID $before, new PID $after; pre-recycle ACK recorded."
+  $worker=Get-CimInstance Win32_Process -Filter "ProcessId=$after";$owner=Invoke-CimMethod -InputObject $worker -MethodName GetOwnerSid
+  Need ($owner.ReturnValue -eq 0 -and $owner.Sid -ceq $webSid) 'Replacement worker owner mismatch.'
+  VerifyNetworkIsolation
+  $acksAtReplacement=@(Select-String -LiteralPath $evidence -Pattern '^ITEXAM_ACK ').Count
+  Mark "IIS controlled recycle: old PID $before, new PID $after; stopped/started exact pool and replacement owner verified; pre-recycle ACK in SQL."
  }
  Need ($script:proc.WaitForExit(330000)) 'k6 process exceeded bounded wait.'
  $exit=$script:proc.ExitCode;$script:proc.Dispose();$script:proc=$null
@@ -261,7 +321,7 @@ function Invoke-ITExamLoadTier($label,$students,[bool]$recycle=$false){
  $r=PythonProcess $script:clientLogin $script:clientPassword @('-B',(Join-Path $repo 'loadtest\reconcile.py'),'--database',$db,'--port',[string]$sqlPort,'--prefix',[string]$f.QA_PREFIX,'--exam-id',[string]$f.examId,'--students',[string]$students,'--mode','exam','--evidence',$evidence)
  $r|Set-Content -LiteralPath (Join-Path $report "$label-reconciliation.json") -Encoding UTF8
  Need (($r|ConvertFrom-Json).result -ceq 'PASS') "SQL reconciliation failed: $label."
- if($recycle){Need (@(Select-String -LiteralPath $evidence -Pattern 'ITEXAM_ACK ').Count -ge 2) 'Multiple ACKs over recycle expected.';Mark 'PASS controlled ordinary-exam session recycle, not Drive worker recovery.'}
+ if($recycle){Need (@(Select-String -LiteralPath $evidence -Pattern '^ITEXAM_ACK ').Count -gt $acksAtReplacement) 'No ACK after confirmed replacement worker.';Mark 'PASS post-replacement ACK and complete SQL reconciliation; controlled ordinary-exam session recycle, not Drive worker recovery.'}
  Mark "PASS $label k6 plus SQL reconciliation."
 }
 try{
@@ -278,31 +338,17 @@ try{
  Native $msbuild @('itexam-v2.sln','/m','/p:Configuration=Release','/p:MvcBuildViews=true','/verbosity:minimal')
  Native 'node.exe' @('loadtest/test_staging.mjs');Native 'python.exe' @('-B','loadtest/test_reconcile.py');Native 'python.exe' @('-B','loadtest/test_ci_sql_auth.py')
  Mark 'PASS Release/Razor build and offline guard tests.'
- $stage='generate 42-migration schema (no Update or Seed)'
- $localdb=Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
- $ld=if($localdb){$localdb.Source}else{(Get-ChildItem "$env:ProgramFiles\Microsoft SQL Server" -Filter SqlLocalDB.exe -Recurse -ErrorAction SilentlyContinue|Sort-Object FullName -Descending|Select-Object -First 1).FullName}
- Need (Test-Path -LiteralPath $ld) 'LocalDB tool not found.'
- Native $ld @('create','ITExam_CI');Native $ld @('start','ITExam_CI')
- $probe=[System.Data.SqlClient.SqlConnection]::new('Data Source=(localdb)\ITExam_CI;Initial Catalog=master;Integrated Security=True;Pooling=False;Connect Timeout=10')
- try{$probe.Open();$t=Query $probe "SELECT CONVERT(int,SERVERPROPERTY('IsLocalDB')) AS IsLocal";Need ([int]$t.Rows[0].IsLocal -eq 1) 'Expected private LocalDB.'}finally{$probe.Dispose()}
- $env:ITEXAM_MIGRATION_TEST_SQL='Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_Migration_LoadLab;Integrated Security=True;Pooling=False;Connect Timeout=10'
- $gen=Join-Path $lab 'generator';New-Item -ItemType Directory -Path $gen|Out-Null
- Copy-Item -Path (Join-Path $repo 'bin\*') -Destination $gen -Recurse
- $genExe=Join-Path $gen 'QaMigrationScripts.exe'
- Native (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') @('/nologo','/target:exe',"/out:$genExe",'/reference:System.Data.dll',"/reference:$(Join-Path $gen 'EntityFramework.dll')",(Join-Path $repo 'tools\QaMigrationScripts.cs'))
- @'
-<?xml version="1.0" encoding="utf-8"?>
-<configuration>
-<configSections><section name="entityFramework" type="System.Data.Entity.Internal.ConfigFile.EntityFrameworkSection, EntityFramework" requirePermission="false"/></configSections>
-<connectionStrings><add name="ItExamDbConnection" connectionString="Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_CI_Unused;Integrated Security=True" providerName="System.Data.SqlClient"/></connectionStrings>
-<entityFramework><providers><provider invariantName="System.Data.SqlClient" type="System.Data.Entity.SqlServer.SqlProviderServices, EntityFramework.SqlServer"/></providers></entityFramework>
-</configuration>
-'@|Set-Content -LiteralPath "$genExe.config" -Encoding UTF8
- $generated=Join-Path $lab 'generated';Native $genExe @($generated)
- $schema=Join-Path $generated 'full-schema-REVIEW-ONLY.sql';$raw=Get-Content -LiteralPath $schema -Raw
- Need ($raw -notmatch '(?im)^\s*(USE\s+|CREATE\s+DATABASE|DROP\s+DATABASE|ALTER\s+DATABASE)|xp_cmdshell|sp_execute_external_script|OPENROWSET\s*\(|OPENQUERY\s*\(') 'Unsafe schema content.'
- Need (@(Get-Content -LiteralPath (Join-Path $generated 'migration-ids.txt')).Count -eq 42) 'Unexpected migration count.'
- Mark 'PASS generated 42 migration schema from exact app.'
+ $stage='consume pinned static 0-to-42 SQL (no LocalDB generator)'
+ $pinned=Join-Path (Resolve-Path $env:RUNNER_TEMP).Path 'itexam-ci-pinned-schema'
+ Need (Test-Path -LiteralPath $pinned -PathType Container) 'Verified pinned schema directory missing.'
+ $schema=Join-Path $pinned 'full-schema-REVIEW-ONLY.sql';$ids=Join-Path $pinned 'migration-ids.txt';$manifest=Join-Path $pinned 'manifest.json'
+ Need (@(Get-ChildItem -LiteralPath $pinned -Force).Count -eq 3 -and (Test-Path -LiteralPath $schema -PathType Leaf) -and (Test-Path -LiteralPath $ids -PathType Leaf) -and (Test-Path -LiteralPath $manifest -PathType Leaf)) 'Expected only three static pinned files.'
+ Need ((Get-Item -LiteralPath $schema).Length -eq 1286378 -and (Get-FileHash -LiteralPath $schema -Algorithm SHA256).Hash.ToLowerInvariant() -ceq '6394825c0bbef62eb02bc1ac0fd6c17657106cbb03950a597f9c6bf3f52b3dba' -and (Get-FileHash -LiteralPath $ids -Algorithm SHA256).Hash.ToLowerInvariant() -ceq 'bd7bc2f77733ef72beb395f8dfe90ed8b2986a93132b7d96fcd0cb3af6f67388' -and (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant() -ceq 'e1f3609a8cea81e2bd2f387aad7f63cf0ea682f8e16e45aac00042bc6373235d') 'Static schema/IDs/manifest hash mismatch.'
+ $raw=Get-Content -LiteralPath $schema -Raw -Encoding UTF8;$idList=@(Get-Content -LiteralPath $ids -Encoding UTF8)
+ Need ($idList.Count -eq 42 -and @($idList|Sort-Object -Unique).Count -eq 42 -and $idList[0] -ceq '202611130411486_InitialItExamV2Schema' -and $idList[-1] -ceq '202612250000000_AddExamResultPolicyAndAnswerRevision' -and @($idList|Where-Object{$_ -cnotmatch '^[0-9]{15}_[A-Za-z0-9_]+$' -or -not $raw.Contains($_)}).Count -eq 0) 'Unexpected migration IDs.'
+ Need ($raw -notmatch '(?im)^\s*(USE\s+|(?:CREATE|DROP|ALTER)\s+(?:DATABASE|LOGIN|CREDENTIAL|SERVER ROLE|ENDPOINT)\b|BACKUP\s+|RESTORE\s+|:|!|GO\s+[0-9]+)|xp_cmdshell|sp_execute_external_script|OPENROWSET\s*\(|OPENQUERY\s*\(|sp_addlinkedserver|sp_configure|nhtuymh5_|file://|[A-Za-z]:\\') 'Unsafe pinned schema content.'
+ Need ($raw -notmatch '(?i)\b(STRING_AGG|TRANSLATE|CONCAT_WS|TRIM)\s*\(|CREATE\s+OR\s+ALTER') 'SQL 2016 compatibility review required.'
+ Mark 'PASS verified pinned static schema/manifest/42 IDs and safety checks; no LocalDB generator or artifact executable.'
  $stage='install SQL Express'
  Need ((Get-PSDrive -Name C).Free -ge 7GB) 'Insufficient remaining disk for full SQL Express.'
  Need (-not (Get-Service -Name 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue)) 'Unexpected preexisting SQL instance.'
@@ -343,12 +389,20 @@ try{
   Need ([int]$t.Rows[0].Fresh -eq 1) 'Existing fixture DB.'
   Exec $master 'CREATE DATABASE [ITExam_LoadTest_CI]';Exec $master 'ALTER DATABASE [ITExam_LoadTest_CI] SET COMPATIBILITY_LEVEL=130'
   $master.ChangeDatabase($db);[void](Scope $master $db)
+  $t=Query $master "SELECT COUNT(*) AS UserTables FROM sys.tables WHERE is_ms_shipped=0"
+  Need ([int]$t.Rows[0].UserTables -eq 0) 'Fixture catalog must be empty before static SQL.'
+  Exec $master "EXEC sys.sp_addextendedproperty @name=N'ITExam.LoadTest',@value=N'isolated-staging'"
+  $t=Query $master "SELECT CONVERT(varchar(32),value) AS Marker FROM sys.extended_properties WHERE class=0 AND name=N'ITExam.LoadTest'"
+  Need ($t.Rows.Count -eq 1 -and $t.Rows[0].Marker -ceq 'isolated-staging') 'Fresh catalog marker verification failed.'
+  Mark 'PASS fresh empty loopback marker catalog before static schema execution.'
   # EF generator outputs ordinary GO-separated batches; no sqlcmd commands, includes or remote execution.
   Need ($raw -notmatch '(?im)^\s*[:!]|^\s*GO\s+[0-9]+') 'Unexpected SQL batch directive.'
   foreach($batch in [regex]::Split($raw,'(?im)^[ \t]*GO[ \t]*(?:--[^\r\n]*)?\r?$')){if(-not [string]::IsNullOrWhiteSpace($batch)){Exec $master $batch}}
   $t=Query $master "SELECT COUNT(*) AS Migrations FROM dbo.__MigrationHistory WHERE ContextKey=N'itexam_v2.Migrations.Configuration'"
   Need ([int]$t.Rows[0].Migrations -eq 42) 'Schema migration count not 42.'
-  Exec $master "EXEC sys.sp_addextendedproperty @name=N'ITExam.LoadTest',@value=N'isolated-staging'"
+  [void](Scope $master $db)
+  $t=Query $master "SELECT CONVERT(varchar(32),value) AS Marker FROM sys.extended_properties WHERE class=0 AND name=N'ITExam.LoadTest'"
+  Need ($t.Rows.Count -eq 1 -and $t.Rows[0].Marker -ceq 'isolated-staging') 'Catalog marker mismatch after static schema.'
   $stage='bootstrap exact session schema';Exec $master 'CREATE TABLE dbo.ASPStateTempSessions (SessionId nvarchar(88) NOT NULL PRIMARY KEY CLUSTERED, Created datetime NOT NULL DEFAULT GETUTCDATE(), Expires datetime NOT NULL, LockDate datetime NOT NULL, LockDateLocal datetime NOT NULL, LockCookie int NOT NULL, Timeout int NOT NULL, Locked bit NOT NULL, SessionItemLong image NULL, Flags int NOT NULL DEFAULT 0); CREATE NONCLUSTERED INDEX Index_Expires ON dbo.ASPStateTempSessions(Expires);'
   $master.ChangeDatabase('master');[void](Scope $master 'master')
   $stage='bootstrap random scoped SQL logins';$script:clientPassword=RandomLabPassword;$script:webPassword=RandomLabPassword
@@ -440,6 +494,9 @@ try{
  $stage='post-isolation scoped SQL authentication'
  SqlProof 'post-block'
  VerifyNetworkIsolation
+ $stage='verified existing schema generated site config before first start'
+ $generatedWebHash=SetVerifiedExistingSchemaConfig
+ VerifyNetworkIsolation
  Need ((Get-WebAppPoolState -Name $pool).Value -eq 'Stopped' -and -not (Test-Path "IIS:\Sites\$pool")) 'Site/pool closed gate failed.'
  Set-ItemProperty "IIS:\AppPools\$pool" -Name autoStart -Value $true
  Set-ItemProperty "IIS:\AppPools\$pool" -Name startMode -Value 'AlwaysRunning'
@@ -450,6 +507,7 @@ try{
  $bindings=@(Get-WebBinding -Name $pool)
  Need ($bindings.Count -eq 1 -and $bindings[0].protocol -eq 'https' -and $bindings[0].bindingInformation -ceq "127.0.0.1:$($webPort):$hostName") 'Unexpected IIS bindings.'
  $stage='full IIS HTTPS app boot'
+ Need ((Get-FileHash -LiteralPath (Join-Path $site 'Web.config') -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $generatedWebHash) 'Generated Web.config changed before boot.'
  $r=Invoke-WebRequest -UseBasicParsing -Uri "$base/Account/Login" -MaximumRedirection 0 -TimeoutSec 90
  Need ($r.StatusCode -eq 200 -and $r.Content.Contains('__RequestVerificationToken')) 'Expected real login form unavailable.'
  $runtimePid=OnePid
@@ -459,6 +517,7 @@ try{
  Mark 'PASS IIS worker process owner is the exact verified local web SID.'
  SqlProof 'post-boot'
  Mark 'PASS full IIS HTTPS login and isolated zero-Drive fixture.'
+ Need ((Get-FileHash -LiteralPath (Join-Path $site 'Web.config') -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $generatedWebHash) 'Generated Web.config changed after boot.'
  $b=New-Object byte[] 32;$rng=[Security.Cryptography.RandomNumberGenerator]::Create();try{$rng.GetBytes($b)}finally{$rng.Dispose()}
  $env:LOADTEST_PASSWORD='QA!' + [Convert]::ToBase64String($b);Write-Output "::add-mask::$env:LOADTEST_PASSWORD"
  $stage='verify pre-load function dispatch after module imports';$script:detail='PS command resolution';Assert-ITExamLabFunctionResolution 'pre-load';$script:detail='dispatch guard completed'
