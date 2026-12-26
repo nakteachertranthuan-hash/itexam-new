@@ -24,14 +24,38 @@ function Scope($c,$catalog){
  Need ($t.Rows.Count -eq 1 -and $t.Rows[0].Catalog -ceq $catalog -and $t.Rows[0].Address -ceq '127.0.0.1' -and [int]$t.Rows[0].IsLocal -eq 0 -and [int]$t.Rows[0].Major -eq 16 -and $t.Rows[0].Edition -like 'Express*' -and $t.Rows[0].Instance -ceq 'SQLEXPRESS') 'Unexpected SQL server, catalog, version or transport.'
  return [string]$t.Rows[0].Version
 }
+# Block all network traffic from each lab process on every NIC except the OS IPv4 loopback.
+# Microsoft New-NetFirewallRule -InterfaceAlias filters real adapters; verify active filters.
+# This avoids unsupported 0-prefix address forms and also blocks non-IPv4 egress on those NICs.
+$script:guardedPrograms=@{}
+$script:guardedInterfaces=$null
+function ExternalInterfaces {
+ $loop=@(Get-NetIPAddress -AddressFamily IPv4 -IPAddress 127.0.0.1)
+ Need ($loop.Count -eq 1) 'Could not identify a unique OS loopback interface.'
+ $interfaces=@(Get-NetIPInterface|Where-Object{$_.InterfaceIndex -ne $loop[0].InterfaceIndex}|Select-Object -ExpandProperty InterfaceAlias -Unique|Sort-Object)
+ Need ($interfaces.Count -ge 1 -and @($interfaces|Where-Object{$_ -match '[*?\[\]]'}).Count -eq 0) 'Could not identify exact non-loopback interfaces.'
+ return ,$interfaces
+}
+function VerifyNetworkIsolation {
+ $now=@(ExternalInterfaces)
+ Need (($now -join '|') -ceq ($script:guardedInterfaces -join '|')) 'Network adapter set changed; lab stopped.'
+ Need (@(Get-NetFirewallProfile|Where-Object{-not $_.Enabled}).Count -eq 0) 'Firewall inactive.'
+ foreach($name in $script:guardedPrograms.Keys){
+  $rule=Get-NetFirewallRule -PolicyStore ActiveStore -Name $name
+  Need ($rule.Enabled.ToString() -eq 'True' -and $rule.Action.ToString() -eq 'Block' -and $rule.Direction.ToString() -eq 'Outbound') 'Firewall blocking rule inactive.'
+  $iface=@(($rule|Get-NetFirewallInterfaceFilter).InterfaceAlias|Sort-Object)
+  $program=($rule|Get-NetFirewallApplicationFilter).Program
+  $remote=@(($rule|Get-NetFirewallAddressFilter).RemoteAddress)
+  Need (($iface -join '|') -ceq ($script:guardedInterfaces -join '|') -and [string]$program -ieq $script:guardedPrograms[$name] -and $remote.Count -eq 1 -and $remote[0] -eq 'Any') 'Firewall filters do not match all physical/virtual non-loopback adapters.'
+ }
+}
 function BlockExternal($name,$program){
  Need (Test-Path -LiteralPath $program -PathType Leaf) 'Executable missing for network guard.'
  Need (-not (Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue)) 'Unexpected existing firewall rule.'
- # Complement of IPv4 loopback subnet; all IPv6 blocked. No broad machine/network policy changes.
- $outside=@('0.0.0.0/2','64.0.0.0/3','96.0.0.0/4','112.0.0.0/5','120.0.0.0/6','124.0.0.0/7','126.0.0.0/8','128.0.0.0/1','::/0')
- New-NetFirewallRule -Name $name -DisplayName $name -Program $program -Direction Outbound -Action Block -RemoteAddress $outside -Profile Any|Out-Null
- $rule=Get-NetFirewallRule -Name $name
- Need ($rule.Enabled.ToString() -eq 'True' -and $rule.Action.ToString() -eq 'Block') 'Firewall rule did not take effect.'
+ if($null -eq $script:guardedInterfaces){$script:guardedInterfaces=@(ExternalInterfaces)}
+ New-NetFirewallRule -Name $name -DisplayName $name -Program $program -Direction Outbound -Action Block -RemoteAddress Any -InterfaceAlias $script:guardedInterfaces -Profile Any|Out-Null
+ $script:guardedPrograms[$name]=$program
+ VerifyNetworkIsolation
 }
 function Config($root){
  @'
@@ -58,6 +82,7 @@ function OnePid{
  for($i=0;$i -lt 30;$i++){$p=@(Pids);if($p.Count -eq 1){return $p[0]};Start-Sleep -Milliseconds 500};throw 'Expected exactly one lab IIS worker.'
 }
 function Measure($label,$students,[bool]$recycle=$false){
+ VerifyNetworkIsolation
  $seed=& python loadtest/seed.py --database $db --port $sqlPort --run $label --students $students
  Need ($LASTEXITCODE -eq 0) "Seed failed: $label."
  $f=$seed|ConvertFrom-Json
@@ -209,6 +234,8 @@ try{
  BlockExternal 'ITExamLoadLab-k6' $script:k6
  $sqlpid=(Get-CimInstance Win32_Service|Where-Object{$_.Name -ceq $service}).ProcessId
  BlockExternal 'ITExamLoadLab-SQL' (Get-Process -Id $sqlpid).Path
+ VerifyNetworkIsolation
+ Mark 'PASS non-loopback outbound firewall filters active for IIS, SQL and k6.'
  $hosts=Join-Path $env:WINDIR 'System32\drivers\etc\hosts'
  Need ((Get-Content -LiteralPath $hosts -Raw) -notmatch [regex]::Escape($hostName)) 'Existing lab hosts entry.'
  Add-Content -LiteralPath $hosts -Value @('',('127.0.0.1 '+$hostName)) -Encoding ASCII
