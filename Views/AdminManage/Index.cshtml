@@ -916,7 +916,7 @@
                 // 3. Nút Đổi MK
                 $('<button type="button" class="btn btn-sm btn-outline-primary me-1 d-inline-flex align-items-center justify-content-center" title="Đổi mật khẩu" aria-label="Đổi mật khẩu"><span class="iconify" data-icon="mdi:key-outline" data-width="16" data-height="16"></span></button>').on('click', function () {
                     Swal.fire({
-                        title: 'Đặt lại mật khẩu cho ' + u.Username,
+                        titleText: 'Đặt lại mật khẩu cho ' + u.Username,
                         input: 'password',
                         inputPlaceholder: 'Nhập mật khẩu mới (>= 6 ký tự)',
                         showCancelButton: true,
