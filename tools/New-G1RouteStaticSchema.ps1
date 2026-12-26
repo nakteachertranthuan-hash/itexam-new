@@ -28,7 +28,9 @@ $reviewedFullPath=[IO.Path]::GetFullPath($ReviewedIdsPath)
 Assert-ITExamG1Condition ($reviewedFullPath.StartsWith($repo.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase) -or
  $reviewedFullPath.StartsWith([IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)) 'Reviewed IDs file outside owned source/temp.'
 Assert-ITExamG1Condition ((FileHash $generator) -ceq $ApprovedGeneratorSha256 -and (FileHash $ReviewedIdsPath) -ceq $ReviewedIdsSha256) 'Reviewed generator/ID file SHA mismatch.'
-$expected=@(Get-Content -LiteralPath $ReviewedIdsPath -Encoding UTF8)
+# Windows PowerShell 5 Get-Content strings carry provider ETS note properties.
+# ReadAllLines returns plain CLR strings, not provider-wrapped output objects.
+[string[]]$expected=[IO.File]::ReadAllLines($ReviewedIdsPath,[Text.Encoding]::UTF8)
 Assert-ITExamG1IdList $expected
 $paths=@(& git -C $repo ls-tree -r --name-only $ApprovedSourceSha -- Migrations)
 Assert-ITExamG1Condition ($LASTEXITCODE -eq 0) 'Candidate migration source listing failed.'
@@ -66,10 +68,23 @@ try{
   $file=Join-Path $out $name
   [ordered]@{path=$name;bytes=(Get-Item -LiteralPath $file).Length;sha256=(FileHash $file)}
  })
- [ordered]@{source_commit=$ApprovedSourceSha;source_tree_verified_baseline=$ApprovedSourceSha;source_dll_sha256=$ApprovedDllSha256;
+ $manifest=[ordered]@{source_commit=$ApprovedSourceSha;source_tree_verified_baseline=$ApprovedSourceSha;source_dll_sha256=$ApprovedDllSha256;
   generator_sha256=$ApprovedGeneratorSha256;generator_blob_sha=$generatorBlob;run_id=$env:GITHUB_RUN_ID;run_attempt=$env:GITHUB_RUN_ATTEMPT;
   migration_ids=$expected;files=$records
- }|ConvertTo-Json -Depth 6|Set-Content -LiteralPath (Join-Path $out 'manifest.json') -Encoding UTF8
+ }
+ $json=$manifest|ConvertTo-Json -Depth 6
+ [byte[]]$manifestBytes=[Text.Encoding]::UTF8.GetBytes($json)
+ Assert-ITExamG1Condition ($manifestBytes.Length -gt 0 -and $manifestBytes.Length -le 524288) 'Schema manifest exceeds exact 512 KiB bound.'
+ $roundTrip=$json|ConvertFrom-Json
+ Assert-ITExamG1PropertySet $roundTrip @('source_commit','source_tree_verified_baseline','source_dll_sha256','generator_sha256','generator_blob_sha','run_id','run_attempt','migration_ids','files')
+ Assert-ITExamG1Condition (@($roundTrip.migration_ids|Where-Object{$_ -isnot [string]}).Count -eq 0) 'Schema manifest migration IDs must be plain JSON strings.'
+ Assert-ITExamG1SameIds $roundTrip.migration_ids $expected
+ Assert-ITExamG1Condition (
+  $records.Count -eq 2 -and @($roundTrip.files).Count -eq 2 -and
+  (Get-Item -LiteralPath $sql).Length -le 8388608 -and (Get-Item -LiteralPath $ids).Length -le 32768 -and
+  ((Get-Item -LiteralPath $sql).Length+(Get-Item -LiteralPath $ids).Length+$manifestBytes.Length) -le 10420224
+ ) 'Schema package exceeds component bounds or conservative 10 MiB ZIP budget.'
+ [IO.File]::WriteAllBytes((Join-Path $out 'manifest.json'),$manifestBytes)
  Write-Host ('PASS exact '+$expected.Count+' migration IDs and static SQL from same candidate DLL; no Update/Seed or executables in artifact.')
 }catch{if(Test-Path -LiteralPath $out){Remove-Item -LiteralPath $out -Recurse -Force};throw 'G1 static schema packaging refused.'}
 finally{Remove-Item -LiteralPath $work -Recurse -Force}

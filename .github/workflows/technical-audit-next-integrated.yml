@@ -266,24 +266,22 @@ jobs:
           $head = (& git rev-parse HEAD).Trim()
           $parent = (& git rev-parse HEAD^).Trim()
           if ($head -cne $env:GITHUB_SHA -or $parent -cne $a.approved_parent_sha) { throw 'Wrong reviewed commit or parent.' }
-          $expected = @(
-            'tools/G1RouteLabPins.ps1','tools/G1RouteSchemaScripts.cs',
-            'tools/New-G1RouteRuntimeOverlay.ps1','tools/New-G1RouteStaticSchema.ps1',
-            'tools/g1-route-reviewed-migration-ids.txt',$marker,
-            '.github/workflows/technical-audit-next-integrated.yml'
-          )
+          # Exact reviewed correction: no application, migration, ID-list, or other producer changes.
+          if ($parent -cne '45d352e6156d5e45f8bf7e9463119d21e8803b74') { throw 'Only the reviewed producer serialization correction is authorized.' }
+          $expected = @('tools/New-G1RouteStaticSchema.ps1',$marker,'.github/workflows/technical-audit-next-integrated.yml')
           if ($changed.Count -ne $expected.Count -or @($changed | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Packaging commit is not exact tooling-only delta.' }
           if (@($a.changed_paths).Count -ne $expected.Count -or @($a.changed_paths | Sort-Object -Unique).Count -ne $expected.Count -or @($a.changed_paths | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Reviewed marker changed-path set differs.' }
           # Exact marker file properties reviewed; verify all four producer and ID
           # source blobs. Do not accept arbitrary paths from the marker.
-          $pinnedFiles = $expected[0..4]
+          $pinnedFiles = @('tools/G1RouteLabPins.ps1','tools/G1RouteSchemaScripts.cs',
+            'tools/New-G1RouteRuntimeOverlay.ps1','tools/New-G1RouteStaticSchema.ps1','tools/g1-route-reviewed-migration-ids.txt')
           foreach($path in $pinnedFiles) {
             $rec = @($a.source_blobs | Where-Object { $_.path -ceq $path })
             if ($rec.Count -ne 1 -or (& git rev-parse ("HEAD:"+$path)).Trim() -cne $rec[0].git_blob_sha) { throw 'Producer/ID source blob mismatch.' }
           }
           if (@($a.source_blobs).Count -ne 5) { throw 'Unexpected marker path.' }
           . .\tools\G1RouteLabPins.ps1
-          $ids = @(Get-Content -LiteralPath $pinnedFiles[4] -Encoding UTF8)
+          [string[]]$ids = [IO.File]::ReadAllLines((Join-Path $PWD $pinnedFiles[4]),[Text.Encoding]::UTF8)
           Assert-ITExamG1IdList $ids
           if ($ids.Count -ne 44 -or $ids[43] -cne '202612261515000_AddSubmittedViewerVerification') { throw 'Only the reviewed exact 44-migration candidate is authorized.' }
           $idsPath = Join-Path $env:RUNNER_TEMP 'approved-g1-migration-ids.txt'
@@ -291,6 +289,14 @@ jobs:
           [IO.File]::WriteAllBytes($idsPath,[Text.Encoding]::UTF8.GetBytes(($ids -join [char]10)+[char]10))
           $idsSha = (Get-FileHash -LiteralPath $idsPath -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($idsSha -cne $a.reviewed_ids_sha256) { throw 'Approved canonical ordered ID hash changed.' }
+          # Offline Windows PowerShell 5 regression before any producer or SQL generator runs.
+          [string[]]$offlineIds = [IO.File]::ReadAllLines($idsPath,[Text.Encoding]::UTF8)
+          $probe = [ordered]@{migration_ids=$offlineIds} | ConvertTo-Json -Depth 6
+          if ([Text.Encoding]::UTF8.GetByteCount($probe) -gt 32768) { throw 'Offline scalar-ID JSON serialization regressed.' }
+          $parsed = $probe | ConvertFrom-Json
+          if (@($parsed.migration_ids | Where-Object { $_ -isnot [string] }).Count -ne 0) { throw 'Offline scalar-ID JSON shape regressed.' }
+          Assert-ITExamG1SameIds $parsed.migration_ids $ids
+          Write-Host 'PASS offline exact 44 migration ID plain-string JSON round trip (no SQL, no artifact executed).'
           $generatorSha = (Get-FileHash -LiteralPath ($pinnedFiles[1]) -Algorithm SHA256).Hash.ToLowerInvariant()
           $runtime = Join-Path $env:RUNNER_TEMP 'itexam-g1-lab-overlay'
           $schema = Join-Path $env:RUNNER_TEMP 'itexam-g1-lab-static-schema'

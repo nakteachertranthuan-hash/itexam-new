@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "approved_parent_sha": "87baad5fcffad6e61fdb61b0b33f8065ebf3d898",
+  "approved_parent_sha": "45d352e6156d5e45f8bf7e9463119d21e8803b74",
   "source_blobs": [
     {
       "path": "tools/G1RouteLabPins.ps1",
@@ -16,7 +16,7 @@
     },
     {
       "path": "tools/New-G1RouteStaticSchema.ps1",
-      "git_blob_sha": "9adf201d47a68b541c4f81c4945eda1d0f8e3686"
+      "git_blob_sha": "7296263896aac56d1116ab1840aff78d81866173"
     },
     {
       "path": "tools/g1-route-reviewed-migration-ids.txt",
@@ -25,11 +25,7 @@
   ],
   "reviewed_ids_sha256": "6ab6a00ffbf85844b99a918d3c1fc6789a3e36f2c24c6d3dd92b34e985064fd1",
   "changed_paths": [
-    "tools/G1RouteLabPins.ps1",
-    "tools/G1RouteSchemaScripts.cs",
-    "tools/New-G1RouteRuntimeOverlay.ps1",
     "tools/New-G1RouteStaticSchema.ps1",
-    "tools/g1-route-reviewed-migration-ids.txt",
     "tools/g1-route-producer-approval.json",
     ".github/workflows/technical-audit-next-integrated.yml"
   ]
