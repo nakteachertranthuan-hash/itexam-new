@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Globalization;
 using System.Linq;
 using itexam_v2.Common.Enums;
 using Newtonsoft.Json;
@@ -347,6 +348,75 @@ namespace itexam_v2.Services.Questions
             }
             return true;
         }
+
+        /// <summary>
+        /// Student display is a closed projection, never a serialization of the stored options JObject.
+        /// Older authoring/imports could leave extra answer flags or teacher metadata in options.
+        /// Keep the exact IDs and text the learner sees; discard every other property, including
+        /// nested props and practice template identifiers. The stored options and key remain unchanged
+        /// for snapshot grading and the separately authorized teacher editor.
+        /// </summary>
+        internal static JObject ProjectDisplayOptions(QuestionType type, string optionsJson)
+        {
+            if (!TryReadObject(optionsJson, MaxOptionsLength, out var options)) return new JObject();
+            switch (type)
+            {
+                case QuestionType.SingleChoice:
+                case QuestionType.MultipleChoice:
+                    var choices = DisplayItems(Field(options, "options"), "text",
+                        StringComparer.OrdinalIgnoreCase, normalizeIds: true);
+                    return choices == null ? new JObject() : new JObject { ["options"] = choices };
+                case QuestionType.TrueFalseCluster:
+                    var statements = DisplayItems(Field(options, "statements"), "content",
+                        StringComparer.Ordinal, legacyStatementText: true);
+                    return statements == null ? new JObject() : new JObject { ["statements"] = statements };
+                case QuestionType.FillInBlankDragDrop:
+                    var blanks = Field(options, "blankKeys") as JArray;
+                    var bank = Field(options, "wordBank") as JArray;
+                    if (!DistinctIds(blanks, StringComparer.Ordinal, 1, MaxItems) || bank == null ||
+                        bank.Count == 0 || !bank.All(x => StringValue(x))) return new JObject();
+                    return new JObject { ["blankKeys"] = blanks.DeepClone(), ["wordBank"] = bank.DeepClone() };
+                case QuestionType.Matching:
+                    var left = DisplayItems(Field(options, "leftColumn"), "content", StringComparer.Ordinal);
+                    var right = DisplayItems(Field(options, "rightColumn"), "content", StringComparer.OrdinalIgnoreCase, normalizeIds: true);
+                    return left == null || right == null ? new JObject() : new JObject { ["leftColumn"] = left, ["rightColumn"] = right };
+                case QuestionType.Ordering:
+                    var steps = DisplayItems(Field(options, "items"), "content", StringComparer.Ordinal);
+                    return steps == null ? new JObject() : new JObject { ["items"] = steps };
+                case QuestionType.CloudPractice:
+                    var appType = Field(options, "appType");
+                    if (appType?.Type != JTokenType.Integer ||
+                        !int.TryParse(appType.ToString(Formatting.None), NumberStyles.Integer, CultureInfo.InvariantCulture, out int app) ||
+                        !Enum.IsDefined(typeof(WorkspaceAppType), app))
+                        return new JObject();
+                    return new JObject { ["appType"] = app };
+                default:
+                    return new JObject();
+            }
+        }
+
+        private static JArray DisplayItems(JToken token, string textField, StringComparer comparer,
+            bool legacyStatementText = false, bool normalizeIds = false)
+        {
+            if (!ReadOptionItems(token, textField, comparer, out _, legacyStatementText, normalizeIds))
+                return null;
+            var safe = new JArray();
+            foreach (var entry in (JArray)token)
+            {
+                var item = (JObject)entry;
+                // True/False historically used "text" in some authoring imports. Canonicalize
+                // the public prop before shuffle so legitimate old statement content survives.
+                var text = Field(item, textField) ?? (legacyStatementText ? Field(item, "text") : null);
+                safe.Add(new JObject { ["id"] = (string)Field(item, "id"), [textField] = (string)text });
+            }
+            return safe;
+        }
+
+        internal static string SerializeDisplayOptions(JObject projected) =>
+            JsonConvert.SerializeObject(projected, new JsonSerializerSettings { StringEscapeHandling = StringEscapeHandling.EscapeHtml });
+
+        internal static string ProjectDisplayOptionsJson(QuestionType type, string optionsJson) =>
+            SerializeDisplayOptions(ProjectDisplayOptions(type, optionsJson));
 
         private static bool ExactFields(JObject obj, params string[] names) =>
             obj.Properties().All(p => names.Contains(p.Name, StringComparer.OrdinalIgnoreCase));

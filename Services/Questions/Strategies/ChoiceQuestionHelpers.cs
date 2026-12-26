@@ -4,7 +4,6 @@ using System.Linq;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Models.QuestionPayloads;
-using Newtonsoft.Json;
 
 namespace itexam_v2.Services.Questions.Strategies
 {
@@ -39,14 +38,8 @@ namespace itexam_v2.Services.Questions.Strategies
             return model_Result<bool>.Success(true);
         }
 
-        public string BuildClientOptionsJson(string optionsJson, bool shuffleOptions)
-        {
-            if (!shuffleOptions || !TryDeserialize(optionsJson, out ChoiceOptionsPayload payload) || payload.Options == null)
-                return optionsJson;
-
-            ShuffleList(payload.Options);
-            return JsonConvert.SerializeObject(payload);
-        }
+        public string BuildClientOptionsJson(string optionsJson, bool shuffleOptions) =>
+            BuildClientDisplayOptionsJson(SupportedType, optionsJson, shuffleOptions);
 
         public model_Result<QuestionGradeResult> Grade(
             string answerKeyJson,
@@ -109,14 +102,8 @@ namespace itexam_v2.Services.Questions.Strategies
             return model_Result<bool>.Success(true);
         }
 
-        public string BuildClientOptionsJson(string optionsJson, bool shuffleOptions)
-        {
-            if (!shuffleOptions || !TryDeserialize(optionsJson, out ChoiceOptionsPayload payload) || payload.Options == null)
-                return optionsJson;
-
-            ShuffleList(payload.Options);
-            return JsonConvert.SerializeObject(payload);
-        }
+        public string BuildClientOptionsJson(string optionsJson, bool shuffleOptions) =>
+            BuildClientDisplayOptionsJson(SupportedType, optionsJson, shuffleOptions);
 
         public model_Result<QuestionGradeResult> Grade(
             string answerKeyJson,

@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using itexam_v2.Common.Enums;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace itexam_v2.Services.Questions
 {
@@ -53,6 +55,43 @@ namespace itexam_v2.Services.Questions
                 list[i] = list[swapIndex];
                 list[swapIndex] = temp;
             }
+        }
+
+        /// <summary>Project only display-safe fields before applying the original shuffle policy.</summary>
+        protected string BuildClientDisplayOptionsJson(QuestionType type, string optionsJson, bool shuffleOptions)
+        {
+            var safe = QuestionJson.ProjectDisplayOptions(type, optionsJson);
+            switch (type)
+            {
+                case QuestionType.SingleChoice:
+                case QuestionType.MultipleChoice:
+                    if (shuffleOptions) ShuffleDisplayArray(safe, "options");
+                    break;
+                case QuestionType.TrueFalseCluster:
+                    if (shuffleOptions) ShuffleDisplayArray(safe, "statements");
+                    break;
+                case QuestionType.FillInBlankDragDrop:
+                    if (shuffleOptions) ShuffleDisplayArray(safe, "wordBank");
+                    break;
+                case QuestionType.Matching:
+                    ShuffleDisplayArray(safe, "rightColumn");
+                    if (shuffleOptions) ShuffleDisplayArray(safe, "leftColumn");
+                    break;
+                case QuestionType.Ordering:
+                    // Original option order is the correct sequence. Always shuffle,
+                    // and never fall back to raw stored JSON when parsing fails.
+                    ShuffleDisplayArray(safe, "items");
+                    break;
+            }
+            return QuestionJson.SerializeDisplayOptions(safe);
+        }
+
+        private void ShuffleDisplayArray(JObject safe, string field)
+        {
+            if (!(safe[field] is JArray array)) return;
+            var detachedItems = array.Select(item => item.DeepClone()).ToList();
+            ShuffleList(detachedItems);
+            safe[field] = new JArray(detachedItems);
         }
 
         /// <summary>

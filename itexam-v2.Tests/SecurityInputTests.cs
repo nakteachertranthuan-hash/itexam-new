@@ -83,14 +83,117 @@ namespace itexam_v2.Tests
         public void AllScriptJsonPathsEncodeClosingScriptAndPreserveLiteralText(QuestionType type)
         {
             const string literal = "</ScRiPt><img src=x onerror=alert(1)> tiếng Việt";
-            string raw = JsonConvert.SerializeObject(new { text = literal });
-            foreach (string escaped in new[] { ExamOptionDisplay.FormatJson(type, raw), ExamOptionDisplay.FormatObjectJson(raw) })
-            {
-                Assert.That(escaped, Does.Not.Contain("<").And.Not.Contain(">"));
-                Assert.That((string)JObject.Parse(escaped)["text"], Is.EqualTo(literal));
-            }
+            string raw = LegacyDisplayPayload(type, literal);
+            string display = ExamOptionDisplay.FormatJson(type, raw);
+            Assert.That(display, Does.Not.Contain("<").And.Not.Contain(">").And.Not.Contain(PrivateMetadata));
+            if (type != QuestionType.CloudPractice)
+                Assert.That(JObject.Parse(display).ToString(), Does.Contain(literal));
+            else Assert.That((int)JObject.Parse(display)["appType"], Is.EqualTo(1));
+            // The general authorized object formatter still safely escapes arbitrary literal text.
+            string escaped = ExamOptionDisplay.FormatObjectJson(JsonConvert.SerializeObject(new { text = literal }));
+            Assert.That(escaped, Does.Not.Contain("<").And.Not.Contain(">"));
+            Assert.That((string)JObject.Parse(escaped)["text"], Is.EqualTo(literal));
             Assert.That(ExamOptionDisplay.FormatObjectJson("not json </script>", true), Is.EqualTo("null"));
             Assert.That(ExamOptionDisplay.FormatObjectJson("{\"selectedId\":\"A\",\"selectedId\":\"B\"}"), Is.EqualTo("{}"));
+        }
+
+        private const string PrivateMetadata = "G1_SYNTHETIC_PRIVATE_METADATA";
+        private static readonly QuestionType[] DisplayTypes =
+        {
+            QuestionType.SingleChoice, QuestionType.MultipleChoice, QuestionType.TrueFalseCluster,
+            QuestionType.FillInBlankDragDrop, QuestionType.Matching, QuestionType.Ordering, QuestionType.CloudPractice
+        };
+
+        private static string LegacyDisplayPayload(QuestionType type, string literal)
+        {
+            Func<string, string, string, JObject> item = (id, field, value) => new JObject
+            {
+                ["id"] = id, [field] = value, ["isCorrect"] = true,
+                ["teacherNote"] = new JObject { ["answerKey"] = PrivateMetadata }
+            };
+            var payload = new JObject { ["answerKey"] = PrivateMetadata, ["teacherMetadata"] = "not for learner" };
+            switch (type)
+            {
+                case QuestionType.SingleChoice:
+                case QuestionType.MultipleChoice:
+                    payload["options"] = new JArray(item("A", "text", literal), item("B", "text", "B"),
+                        item("C", "text", "C"), item("D", "text", "D")); break;
+                case QuestionType.TrueFalseCluster:
+                    payload["statements"] = new JArray(item("a", "text", literal), item("b", "content", "B"),
+                        item("c", "content", "C"), item("d", "content", "D")); break;
+                case QuestionType.FillInBlankDragDrop:
+                    payload["blankKeys"] = new JArray("1", "2"); payload["wordBank"] = new JArray(literal, "từ hai"); break;
+                case QuestionType.Matching:
+                    payload["leftColumn"] = new JArray(item("L1", "content", literal), item("L2", "content", "L2"));
+                    payload["rightColumn"] = new JArray(item("R1", "content", "R1"), item("R2", "content", "R2")); break;
+                case QuestionType.Ordering:
+                    payload["items"] = new JArray(item("a", "content", literal), item("b", "content", "B"), item("c", "content", "C")); break;
+                case QuestionType.CloudPractice:
+                    payload["appType"] = 1; payload["templateFileId"] = PrivateMetadata; payload["rubric"] = PrivateMetadata; break;
+            }
+            return payload.ToString(Formatting.None);
+        }
+
+        private static void AssertDisplayShape(QuestionType type, string json, string literal)
+        {
+            Assert.That(json, Does.Not.Contain(PrivateMetadata).And.Not.Contain("isCorrect").And.Not.Contain("teacherMetadata")
+                .And.Not.Contain("teacherNote").And.Not.Contain("answerKey").And.Not.Contain("templateFileId").And.Not.Contain("rubric"));
+            var actual = JObject.Parse(json);
+            string[] props;
+            switch (type)
+            {
+                case QuestionType.SingleChoice:
+                case QuestionType.MultipleChoice: props = new[] { "options" }; break;
+                case QuestionType.TrueFalseCluster: props = new[] { "statements" }; break;
+                case QuestionType.FillInBlankDragDrop: props = new[] { "blankKeys", "wordBank" }; break;
+                case QuestionType.Matching: props = new[] { "leftColumn", "rightColumn" }; break;
+                case QuestionType.Ordering: props = new[] { "items" }; break;
+                default: props = new[] { "appType" }; break;
+            }
+            Assert.That(actual.Properties().Select(p => p.Name), Is.EquivalentTo(props));
+            foreach (var arr in actual.Properties().Select(x => x.Value).OfType<JArray>())
+            {
+                foreach (var entry in arr.OfType<JObject>())
+                    Assert.That(entry.Properties().Select(p => p.Name), Is.EquivalentTo(new[] { "id",
+                        type == QuestionType.SingleChoice || type == QuestionType.MultipleChoice ? "text" : "content" }));
+            }
+            if (type == QuestionType.CloudPractice)
+                Assert.That((int)actual["appType"], Is.EqualTo(1));
+            else Assert.That(actual.ToString(), Does.Contain(literal));
+        }
+
+        [TestCase(QuestionType.SingleChoice)]
+        [TestCase(QuestionType.MultipleChoice)]
+        [TestCase(QuestionType.TrueFalseCluster)]
+        [TestCase(QuestionType.FillInBlankDragDrop)]
+        [TestCase(QuestionType.Matching)]
+        [TestCase(QuestionType.Ordering)]
+        [TestCase(QuestionType.CloudPractice)]
+        public void StudentDisplayProjectsOnlyFieldAllowlistWithAndWithoutShuffle(QuestionType type)
+        {
+            const string literal = "Tiếng Việt & x < 2 </script><img src=x>";
+            string raw = LegacyDisplayPayload(type, literal);
+            var strategy = new QuestionStrategyFactory().GetStrategy(type);
+            foreach (bool shuffle in new[] { false, true })
+            {
+                string active = strategy.BuildClientOptionsJson(raw, shuffle);
+                AssertDisplayShape(type, active, literal);
+                AssertDisplayShape(type, ExamOptionDisplay.FormatJson(type, active), literal);
+            }
+            // Released review displays original option order (not shuffled), with the same field allowlist.
+            AssertDisplayShape(type, ExamOptionDisplay.FormatJson(type, raw), literal);
+            Assert.That(raw, Does.Contain(PrivateMetadata), "Projection does not mutate authoring or snapshot material.");
+        }
+
+        [Test]
+        public void InvalidDisplayShapeFailsClosedAndOrderingNeverReturnsRawFallback()
+        {
+            const string bad = "{\"items\":[{\"id\":\"a\",\"content\":null,\"answerKey\":\"hidden\"}],\"order\":[\"a\"]}";
+            var strategy = new QuestionStrategyFactory().GetStrategy(QuestionType.Ordering);
+            Assert.That(strategy.BuildClientOptionsJson(bad, false), Is.EqualTo("{}"));
+            Assert.That(ExamOptionDisplay.FormatJson(QuestionType.Ordering, bad), Is.EqualTo("{}"));
+            Assert.That(ExamOptionDisplay.FormatJson((QuestionType)999, "{\"answerKey\":\"hidden\"}"), Is.EqualTo("{}"));
+            Assert.That(ExamOptionDisplay.FormatJson(QuestionType.CloudPractice, "{\"appType\":9999999999999999999}"), Is.EqualTo("{}"));
         }
 
         [TestCase(null)]
@@ -478,7 +581,13 @@ namespace itexam_v2.Tests
             {
                 fragments = hostile.Select(RichTextHtml.Sanitize).ToArray(),
                 json = ExamOptionDisplay.FormatObjectJson(JsonConvert.SerializeObject(new { text = scriptLiteral })),
-                literal = scriptLiteral
+                literal = scriptLiteral,
+                projectionMarker = PrivateMetadata,
+                displayOptions = DisplayTypes.Select(type => new
+                {
+                    type = (int)type,
+                    json = ExamOptionDisplay.FormatJson(type, LegacyDisplayPayload(type, scriptLiteral))
+                }).ToArray()
             };
             string output = System.IO.Path.Combine(TestContext.CurrentContext.WorkDirectory, "g1-browser-corpus.json");
             System.IO.File.WriteAllText(output, JsonConvert.SerializeObject(payload), new System.Text.UTF8Encoding(false));
@@ -554,6 +663,75 @@ namespace itexam_v2.Tests
             }
         }
 
+        [Test]
+        public async Task LegacyOptionMetadataNeverLeaksThroughActiveAndResultPolicySql()
+        {
+            string cs = PrivateSql();
+            const string literal = "Tiếng Việt </script><img src=x>";
+            string legacy = LegacyDisplayPayload(QuestionType.SingleChoice, literal);
+            Assert.That(QuestionJson.KeyMatchesOptions(QuestionType.SingleChoice, legacy, A), Is.True,
+                "The exact historically accepted key/options remain gradeable.");
+            Assert.That(QuestionJson.ValidAuthoringOptions(QuestionType.SingleChoice, legacy), Is.False,
+                "New authoring rejects unknown fields; this fixture represents historical data.");
+            var fixture = await CreateFixture(cs, legacy, allowResults: false);
+            using (var db = Context(cs))
+            {
+                var active = await Service(db, fixture.Student).StartOrResumeAttemptAsync(fixture.Exam);
+                Assert.That(active.IsSuccess, Is.True, active.Message);
+                Assert.That(active.Data.AttemptId, Is.EqualTo(fixture.Attempt));
+                var shown = active.Data.Questions.Single(q => q.QuestionId == fixture.First);
+                AssertDisplayShape(QuestionType.SingleChoice, shown.ClientOptionsJson, literal);
+                AssertDisplayShape(QuestionType.SingleChoice, ExamOptionDisplay.FormatJson(shown.QuestionType, shown.ClientOptionsJson), literal);
+                Assert.That(JsonConvert.SerializeObject(active.Data), Does.Not.Contain(PrivateMetadata).And.Not.Contain("AnswerKeyJson"));
+                Assert.That((await Service(db, fixture.Student).SaveSingleAnswerAsync(Input(fixture.Attempt, fixture.First, A, 0))).IsSuccess, Is.True);
+            }
+            using (var db = Context(cs))
+            {
+                var receipt = await Service(db, fixture.Student).SubmitAndGradeExamAsync(new SubmitExamInputModel { AttemptId = fixture.Attempt });
+                Assert.That(receipt.IsSuccess, Is.True, receipt.Message);
+                Assert.That(receipt.Data.TotalScore, Is.Null);
+            }
+            using (var db = Context(cs))
+            {
+                var hidden = await Service(db, fixture.Student).GetAttemptResultAsync(fixture.Attempt, fixture.Student);
+                Assert.That(hidden.IsSuccess, Is.True, hidden.Message);
+                Assert.That(hidden.Data.ReceiptOnly, Is.True);
+                Assert.That(hidden.Data.QuestionReviews, Is.Empty);
+                Assert.That(JsonConvert.SerializeObject(hidden.Data), Does.Not.Contain(PrivateMetadata).And.Not.Contain("AnswerKeyJson"));
+
+                // Authorized system-admin reviewer still sees the explicit released grading key
+                // but not arbitrary teacher fields in display options.
+                var reviewer = await Service(db, fixture.Student).GetAttemptResultAsync(fixture.Attempt,
+                    new UserSessionModel { Role = UserRole.Admin }, includeFocusEvents: false);
+                Assert.That(reviewer.IsSuccess, Is.True, reviewer.Message);
+                var staffReview = reviewer.Data.QuestionReviews.Single(r => r.QuestionId == fixture.First);
+                Assert.That(staffReview.AnswerKeyJson, Is.EqualTo(A));
+                AssertDisplayShape(staffReview.QuestionType, staffReview.OptionsJson, literal);
+
+                var exam = db.Exams.Single(e => e.Id == fixture.Exam);
+                exam.AllowStudentViewResult = true;
+                await db.SaveChangesAsync();
+            }
+            using (var db = Context(cs))
+            {
+                var released = await Service(db, fixture.Student).GetAttemptResultAsync(fixture.Attempt, fixture.Student);
+                Assert.That(released.IsSuccess, Is.True, released.Message);
+                Assert.That(released.Data.ReceiptOnly, Is.False);
+                Assert.That(released.Data.TotalScore, Is.EqualTo(1m));
+                var review = released.Data.QuestionReviews.Single(r => r.QuestionId == fixture.First);
+                Assert.That(review.AnswerKeyJson, Is.EqualTo(A));
+                AssertDisplayShape(review.QuestionType, review.OptionsJson, literal);
+                AssertDisplayShape(review.QuestionType, ExamOptionDisplay.FormatJson(review.QuestionType, review.OptionsJson), literal);
+                Assert.That(JsonConvert.SerializeObject(released.Data), Does.Not.Contain(PrivateMetadata));
+                var raw = db.ExamAttemptAnswers.Single(a => a.AttemptId == fixture.Attempt && a.QuestionId == fixture.First);
+                Assert.That(raw.OptionsJsonAtStart, Is.EqualTo(legacy));
+                Assert.That(raw.AnswerKeyJsonAtStart, Is.EqualTo(A));
+                Assert.That(raw.StudentAnswerJson, Is.EqualTo(A));
+                Assert.That(raw.AnswerRevision, Is.EqualTo(1));
+                Assert.That(raw.EarnedScore, Is.EqualTo(1m));
+            }
+        }
+
         private static SaveAnswerInputModel Input(int attempt, int question, string payload, long revision) => new SaveAnswerInputModel
         {
             AttemptId = attempt, QuestionId = question, StudentAnswerJson = payload, ExpectedAnswerRevision = revision
@@ -575,8 +753,8 @@ namespace itexam_v2.Tests
             return sql.ConnectionString;
         }
 
-        private sealed class Fixture { public UserSessionModel Student; public int Attempt, First, Second; }
-        private static async Task<Fixture> CreateFixture(string cs)
+        private sealed class Fixture { public UserSessionModel Student; public int Exam, Attempt, First, Second; }
+        private static async Task<Fixture> CreateFixture(string cs, string firstOptions = Options, bool allowResults = true)
         {
             var fixture = new Fixture();
             int examId;
@@ -589,14 +767,15 @@ namespace itexam_v2.Tests
                     Grade = GradeLevel.Grade6, QuestionType = QuestionType.SingleChoice, ContentHtml = "<p>QA</p>",
                     OptionsJson = Options, AnswerKeyJson = A, IsActive = true };
                 Question first = create(), second = create();
+                first.OptionsJson = firstOptions;
                 var exam = new Exam { Title = "Security QA " + Guid.NewGuid().ToString("N"), Grade = GradeLevel.Grade6,
                     IsPublished = true, MaxAttempts = 1, DurationMinutes = 30, SchoolId = user.SchoolId,
-                    CreatedByUserId = user.Id, AllowStudentViewResult = true, EnableFocusMonitoring = false };
+                    CreatedByUserId = user.Id, AllowStudentViewResult = allowResults, EnableFocusMonitoring = false };
                 exam.ExamQuestions.Add(new ExamQuestion { Question = first, Score = 1m, OrderIndex = 1 });
                 exam.ExamQuestions.Add(new ExamQuestion { Question = second, Score = 1m, OrderIndex = 2 });
                 db.Exams.Add(exam);
                 await db.SaveChangesAsync();
-                examId = exam.Id; fixture.First = first.Id; fixture.Second = second.Id;
+                examId = exam.Id; fixture.Exam = examId; fixture.First = first.Id; fixture.Second = second.Id;
             }
             using (var db = Context(cs))
             {
