@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - refactor/technical-audit-phase-1
+      - refactor/technical-audit-pinned-submit # isolated review branch; remove after verification
   workflow_dispatch:
 permissions:
   contents: read
