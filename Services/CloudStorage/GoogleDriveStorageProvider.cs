@@ -30,7 +30,8 @@ namespace itexam_v2.Services.CloudStorage
     /// <summary>
     /// Triển khai lưu trữ và điều khiển tài liệu thực hành trên Google Drive v3 thông qua Service Account.
     /// </summary>
-    public class GoogleDriveStorageProvider : ICloudStorageProvider, IPracticeFileStorage, IPracticeInstructionStorage, IPracticeTemplateStorage
+    public class GoogleDriveStorageProvider : ICloudStorageProvider, IPracticeFileStorage, IPracticeInstructionStorage, IPracticeTemplateStorage,
+        IPracticeDrawingStagingStorage
     {
         private static readonly Lazy<GoogleCredential> _credential = CachedOnceLoaded(LoadCredentialSync);
         private static readonly Lazy<DriveService> _driveService = CachedOnceLoaded(CreateDriveService);
@@ -98,13 +99,13 @@ namespace itexam_v2.Services.CloudStorage
             }
             catch (UnauthorizedAccessException ex)
             {
-                System.Diagnostics.Trace.TraceError("Google Service Account key is not readable: {0}", physicalPath);
+                System.Diagnostics.Trace.TraceError("Drive credential key permission failure: {0}", ex.GetType().Name);
                 throw new UnauthorizedAccessException(
                     $"Ứng dụng không có quyền đọc tệp JSON của Google Service Account ({displayName}). Hãy cấp quyền đọc cho application pool.", ex);
             }
             catch (Exception ex) when (ex is FileNotFoundException || ex is DirectoryNotFoundException)
             {
-                System.Diagnostics.Trace.TraceError("Google Service Account key not found: {0}", physicalPath);
+                System.Diagnostics.Trace.TraceError("Drive credential key missing: {0}", ex.GetType().Name);
                 throw new FileNotFoundException(
                     $"Không tìm thấy tệp JSON của Google Service Account ({displayName}).", physicalPath, ex);
             }
@@ -838,6 +839,123 @@ namespace itexam_v2.Services.CloudStorage
                 throw new InvalidOperationException("Không thể xác minh quyền riêng tư của thư mục lưu trữ.");
             }
             return folder.Id;
+        }
+
+        private const string DrawingRequestProperty = "itexamDrawingUpload";
+        private const string DrawingHashProperty = "itexamDrawingSha256";
+        private const string DrawingStagingFields = "id,mimeType,ownedByMe,writersCanShare,driveId,trashed,size,sha256Checksum,parents,appProperties";
+
+        public async Task<string> AllocateDrawingImageIdAsync(CancellationToken token)
+        {
+            var drive = _getPracticeDrive();
+            var request = drive.Files.GenerateIds();
+            request.Count = 1;
+            var response = await DriveRetry.ExecuteAsync(request, "files.generateIds", read: true, cancellationToken: token);
+            if (response.Ids == null || response.Ids.Count != 1 || !IsDriveId(response.Ids[0]) || response.Ids[0].Length > 128)
+                throw new InvalidOperationException("Không thể cấp mã lưu ảnh sơ đồ.");
+            return response.Ids[0];
+        }
+
+        public async Task<string> GetVerifiedDrawingParentAsync(string fileId, Guid requestId, string sha256, CancellationToken token)
+        {
+            var drive = _getPracticeDrive();
+            var get = drive.Files.Get(fileId);
+            get.Fields = DrawingStagingFields;
+            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true, cancellationToken: token);
+            if (!IsVerifiedStagedDrawing(file, fileId, requestId, sha256, null) || file.Parents?.Count != 1 || !IsDriveId(file.Parents[0]) ||
+                !IsOwnerOnly(await ListPracticePermissionsAsync(drive, fileId, token: token)))
+                throw new InvalidOperationException("Không thể xác minh thư mục ảnh trước đó.");
+            return file.Parents[0];
+        }
+
+        private static async Task VerifyDrawingDestinationAsync(DriveService drive, string folderId, CancellationToken token)
+        {
+            if (!IsDriveId(folderId))
+                throw new InvalidOperationException("Không thể xác minh thư mục lưu ảnh.");
+            var get = drive.Files.Get(folderId);
+            get.Fields = "id,mimeType,ownedByMe,writersCanShare,driveId,trashed";
+            var folder = await DriveRetry.ExecuteAsync(get, "files.get", read: true, cancellationToken: token);
+            if (folder.Id != folderId || folder.MimeType != "application/vnd.google-apps.folder" ||
+                folder.Trashed != false || !IsPrivatePracticeFile(folder) ||
+                !IsOwnerOnly(await ListPracticePermissionsAsync(drive, folderId, token: token)))
+                throw new InvalidOperationException("Thư mục lưu ảnh không riêng tư.");
+        }
+
+        public async Task StoreDrawingImageOnceAsync(string fileId, Guid requestId, string folderId, string fileName,
+            string sha256, byte[] content, CancellationToken token)
+        {
+            if (!IsDriveId(fileId) || requestId == Guid.Empty || !Regex.IsMatch(sha256 ?? "", @"\A[0-9a-f]{64}\z"))
+                throw new InvalidOperationException("Mã ảnh sơ đồ không hợp lệ.");
+            var drive = _getPracticeDrive();
+            var get = drive.Files.Get(fileId);
+            get.Fields = DrawingStagingFields;
+            Google.Apis.Drive.v3.Data.File metadata = null;
+            try { metadata = await DriveRetry.ExecuteAsync(get, "files.get", read: true, cancellationToken: token); }
+            catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == HttpStatusCode.NotFound) { }
+
+            if (metadata == null)
+            {
+                // Do not create private student material in a folder whose inherited/effective
+                // ACL could expose it even before we have a chance to verify the new file.
+                await VerifyDrawingDestinationAsync(drive, folderId, token);
+                try
+                {
+                    using (var linked = DriveMutationLease.Link(token))
+                    using (var stream = new MemoryStream(content, writable: false))
+                    {
+                        var create = drive.Files.Create(new Google.Apis.Drive.v3.Data.File
+                        {
+                            Id = fileId, Name = fileName, MimeType = "image/png", Parents = new[] { PrivateParent(folderId) },
+                            WritersCanShare = false,
+                            AppProperties = new Dictionary<string, string> {
+                                [DrawingRequestProperty] = requestId.ToString("N"), [DrawingHashProperty] = sha256 }
+                        }, stream, "image/png");
+                        create.IgnoreDefaultVisibility = true;
+                        create.Fields = DrawingStagingFields;
+                        var progress = await DriveRetry.RunUploadAsync("files.createDrawing", () => create.UploadAsync(linked?.Token ?? token));
+                        if (progress.Status != UploadStatus.Completed)
+                            throw progress.Exception ?? new IOException("Google Drive chưa nhận đủ ảnh sơ đồ.");
+                    }
+                }
+                catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == HttpStatusCode.Conflict)
+                {
+                    // Persisted pre-generated binary ID: a lost response/409 must be verified,
+                    // never create a second image. A known existing ID is not overwritten.
+                }
+                metadata = await DriveRetry.ExecuteAsync(get, "files.get", read: true, cancellationToken: token);
+            }
+
+            if (!IsVerifiedStagedDrawing(metadata, fileId, requestId, sha256, content.LongLength) ||
+                metadata.Parents == null || !metadata.Parents.Contains(folderId) ||
+                !IsOwnerOnly(await ListPracticePermissionsAsync(drive, fileId, token: token)))
+                throw new InvalidOperationException("Không xác minh được ảnh sơ đồ riêng tư đã lưu.");
+        }
+
+        private static bool IsVerifiedStagedDrawing(Google.Apis.Drive.v3.Data.File metadata, string fileId, Guid requestId,
+            string sha256, long? length)
+        {
+            return metadata != null && metadata.Id == fileId && metadata.Trashed == false && metadata.MimeType == "image/png" &&
+                IsPrivatePracticeFile(metadata) && metadata.AppProperties != null &&
+                metadata.AppProperties.TryGetValue(DrawingRequestProperty, out string marker) && marker == requestId.ToString("N") &&
+                metadata.AppProperties.TryGetValue(DrawingHashProperty, out string hash) && hash == sha256 &&
+                (!length.HasValue || metadata.Size == length) &&
+                string.Equals(metadata.Sha256Checksum, sha256, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public async Task DeleteStagedDrawingAsync(string fileId, Guid requestId, string sha256, CancellationToken token)
+        {
+            var drive = _getPracticeDrive();
+            var get = drive.Files.Get(fileId);
+            get.Fields = DrawingStagingFields;
+            try
+            {
+                var metadata = await DriveRetry.ExecuteAsync(get, "files.get", read: true, cancellationToken: token);
+                if (!IsVerifiedStagedDrawing(metadata, fileId, requestId, sha256, null) ||
+                    !IsOwnerOnly(await ListPracticePermissionsAsync(drive, fileId, token: token)))
+                    throw new InvalidOperationException("Không xóa ảnh sơ đồ chưa xác minh quyền sở hữu.");
+                await DriveRetry.ExecuteAsync(drive.Files.Delete(fileId), "files.delete", cancellationToken: token);
+            }
+            catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == HttpStatusCode.NotFound) { }
         }
 
         /// <summary>

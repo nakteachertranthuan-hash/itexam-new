@@ -178,7 +178,7 @@
             const frame = document.getElementById('cloud-editor-iframe');
             const uploadUrl = '@Url.Action("UploadDrawing", "Practice")';
             const imageUrl = '@Url.Action("DrawingImage", "Practice", new { id = Model.Id })';
-            const state = { hasSaved: @(hasDrawing ? "true" : "false"), revision: 0, savedRevision: 0, pending: null, inFlight: null, loadFailed: false };
+            const state = { hasSaved: @(hasDrawing ? "true" : "false"), revision: 0, savedRevision: 0, pending: null, inFlight: null, retryUpload: null, loadFailed: false };
             const loadFailedStatus = 'Không tải được sơ đồ đã lưu, hãy tải lại trang.';
             const loadFailedMessage = 'Chưa tải lại được sơ đồ đã lưu nên chưa thể lưu đè. Ảnh cũ vẫn còn trên hệ thống; hãy tải lại trang.';
             function isDirty() { return state.revision !== state.savedRevision; }
@@ -249,6 +249,43 @@
                 return state.inFlight;
             }
 
+            function newUploadId() {
+                const bytes = new Uint8Array(16);
+                crypto.getRandomValues(bytes);
+                bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
+                const hex = Array.from(bytes, x => x.toString(16).padStart(2, '0')).join('');
+                return hex.slice(0,8)+'-'+hex.slice(8,12)+'-'+hex.slice(12,16)+'-'+hex.slice(16,20)+'-'+hex.slice(20);
+            }
+
+            function sendDrawing(request) {
+                const form = new FormData();
+                form.append('__RequestVerificationToken', getAntiForgeryToken());
+                form.append('practiceId', String(practiceId));
+                form.append('requestId', request.id);
+                form.append('image', request.blob, 'so-do.png');
+                return $.ajax({
+                    url: uploadUrl, type: 'POST', data: form,
+                    processData: false, contentType: false, dataType: 'json', timeout: 30000
+                }).then(function (res) {
+                    if (!res || !res.IsSuccess) {
+                        // Terminal rejection permits a new save; ambiguous/pending retains the
+                        // same nonce AND exact image bytes even if the editor is changed meanwhile.
+                        if (res && res.Message === 'Không lưu được ảnh mới; ảnh đã lưu trước đó không thay đổi.')
+                            state.retryUpload = null;
+                        throw new Error((res && res.Message) || 'Chưa lưu được sơ đồ.');
+                    }
+                    state.retryUpload = null;
+                    state.hasSaved = true;
+                    state.savedRevision = Math.max(state.savedRevision, request.revision);
+                    $('#drawing-preview').attr('src', imageUrl + '?v=' + Date.now()).removeClass('d-none');
+                    $('#drawing-preview-empty').addClass('d-none');
+                    setStatus(isDirty() ? 'Có thay đổi chưa lưu.' : 'Đã lưu sơ đồ lúc ' + new Date().toLocaleTimeString('vi-VN'),
+                        isDirty() ? 'text-warning' : 'text-success');
+                }, function () {
+                    throw new Error('Mất kết nối. Hãy thử lại để xác nhận ảnh đang lưu.');
+                });
+            }
+
             function exportAndUpload() {
                 if (state.loadFailed) {
                     setStatus(loadFailedStatus, 'text-danger');
@@ -256,6 +293,10 @@
                 }
                 const exportedRevision = state.revision;
                 setStatus('Đang lưu sơ đồ...', 'text-primary');
+                if (state.retryUpload) return sendDrawing(state.retryUpload).catch(function (err) {
+                    setStatus('Chưa xác nhận lưu sơ đồ.', 'text-warning', err && err.message);
+                    throw err;
+                });
                 return new Promise(function (resolve, reject) {
                     const request = { resolve: resolve, reject: reject };
                     state.pending = request;
@@ -264,24 +305,8 @@
                     }, 20000);
                     post({ action: 'export', format: 'xmlpng', currentPage: true, spinKey: 'saving' });
                 }).then(function (dataUrl) {
-                    const form = new FormData();
-                    form.append('__RequestVerificationToken', getAntiForgeryToken());
-                    form.append('practiceId', String(practiceId));
-                    form.append('image', dataUrlToBlob(dataUrl), 'so-do.png');
-                    return $.ajax({
-                        url: uploadUrl, type: 'POST', data: form,
-                        processData: false, contentType: false, dataType: 'json', timeout: 30000
-                    }).then(function (res) {
-                        if (!res || !res.IsSuccess) throw new Error((res && res.Message) || 'Chưa lưu được sơ đồ.');
-                        state.hasSaved = true;
-                        state.savedRevision = Math.max(state.savedRevision, exportedRevision);
-                        $('#drawing-preview').attr('src', imageUrl + '?v=' + Date.now()).removeClass('d-none');
-                        $('#drawing-preview-empty').addClass('d-none');
-                        setStatus(isDirty() ? 'Có thay đổi chưa lưu.' : 'Đã lưu sơ đồ lúc ' + new Date().toLocaleTimeString('vi-VN'),
-                            isDirty() ? 'text-warning' : 'text-success');
-                    }, function () {
-                        throw new Error('Mất kết nối, chưa lưu được sơ đồ.');
-                    });
+                    state.retryUpload = { id: newUploadId(), blob: dataUrlToBlob(dataUrl), revision: exportedRevision };
+                    return sendDrawing(state.retryUpload);
                 }).catch(function (err) {
                     const text = err && err.message && err.message !== 'timeout' && err.message !== 'busy'
                         ? err.message : 'Chưa lưu được sơ đồ. Vui lòng thử lại.';

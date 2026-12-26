@@ -34,10 +34,13 @@ jobs:
             'Migrations/202612261515000_AddSubmittedViewerVerification.cs' = 'f08fa35f930d520ade636abde8d059a8c97c3609'
             'Migrations/202612261515000_AddSubmittedViewerVerification.Designer.cs' = '1c508c2a882d7f176a05fe8e81a37cf3a42dd4b0'
             'Migrations/202612261515000_AddSubmittedViewerVerification.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
+            'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.cs' = 'a5c545a27b66582d593723b3acbe7e326511ef06'
+            'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.Designer.cs' = '63f84e3e6bf0b7254680f28ce374a894abb5d270'
+            'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
           }
           foreach ($path in $pins.Keys) {
             $blob = (& git rev-parse ("HEAD:" + $path)).Trim()
-            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43/44 pin changed.' }
+            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43/44/45 pin changed.' }
           }
       - uses: microsoft/setup-msbuild@v2
       - name: Verify tracked private-file and secret-shape guard
@@ -77,6 +80,8 @@ jobs:
           Get-Content -Raw loadtest/exam.js | node --input-type=module --check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test itexam-v2.Tests/FillBlankTextTests.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node itexam-v2.Tests/ExamDrawingUploadRetryTests.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B loadtest/test_reconcile.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -196,6 +201,13 @@ jobs:
             }
           }
           $g2Cases = @(
+            'itexam_v2.Tests.PracticeDriveTests.DrawingPreallocatedIdRecovers409OnlyForMatchingOwnerHashAndRequest',
+            'itexam_v2.Tests.PracticeDriveTests.DrawingNeverUploadsIntoEffectivelySharedFolder',
+            'itexam_v2.Tests.PracticeDriveTests.DrawingPreviousParentMustBelongToVerifiedOwnerOnlyPng',
+            'itexam_v2.Tests.PracticeDriveTests.DrawingNeverOverwritesOrDeletesUnrelatedPreallocatedId("owner")',
+            'itexam_v2.Tests.PracticeDriveTests.DrawingNeverOverwritesOrDeletesUnrelatedPreallocatedId("hash")',
+            'itexam_v2.Tests.PracticeDriveTests.DrawingNeverOverwritesOrDeletesUnrelatedPreallocatedId("request")',
+            'itexam_v2.Tests.PracticeDriveTests.DrawingQueueBudgetRejectsAtExactRowActiveAndByteLimits',
             'ItExam.Tests.ExamPracticeTests.ExpiryScopeHoldsUnresolvedSchoolAndRespectsHistoricalClass',
             'ItExam.Tests.ExamPracticeTests.IndependentExpiryCursorAdvancesBeyondABatchOfPermanentlyInvalidRows',
             'ItExam.Tests.PracticalGradingQueueTests.QueueDoesNotFinalizeAttemptsFromReadOnlyGet',

@@ -65,6 +65,7 @@ namespace itexam_v2.Tests
             const string latest = "202612250000000_AddExamResultPolicyAndAnswerRevision";
             const string throttle = "202612260815000_AddLocalLoginThrottle";
             const string publication = "202612261515000_AddSubmittedViewerVerification";
+            const string drawing = "202612261525000_AddPracticeDrawingUploadOutbox";
             var migrator = new DbMigrator(new Configuration
             {
                 TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
@@ -73,8 +74,10 @@ namespace itexam_v2.Tests
             const string legacyPayload = "{\"selectedId\":\"A\"}";
             int legacyExamId, legacyAnswerId, legacyArtifactId;
             var ordered = migrator.GetLocalMigrations().ToArray();
-            Assert.That(ordered.Length, Is.EqualTo(44));
-            Assert.That(ordered.Skip(41), Is.EqualTo(new[] { latest, throttle, publication }));
+            Assert.That(ordered.Length, Is.EqualTo(45));
+            Assert.That(ordered.Skip(41), Is.EqualTo(new[] { latest, throttle, publication, drawing }));
+            Assert.That(((IMigrationMetadata)new AddPracticeDrawingUploadOutbox()).Target,
+                Is.EqualTo(((IMigrationMetadata)new AddSubmittedViewerVerification()).Target), "Raw 45 must preserve model44.");
             migrator.Update();
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             // Rehearse the subsequent rollback/upgrade chain at SQL Server 2016 compatibility.
@@ -87,7 +90,8 @@ namespace itexam_v2.Tests
                     command.ExecuteNonQuery();
                 }
             }
-            AssertExactMigrationStage(sql.ConnectionString, 44, publication, true, 4);
+            AssertExactMigrationStage(sql.ConnectionString, 45, drawing, true, 4, true);
+            AssertDrawingRollbackRequiresDrain(sql.ConnectionString, migrator, publication, drawing);
             using (var db = OpenContext(sql.ConnectionString))
             {
                 Assert.That(db.Database.CompatibleWithModel(true), Is.True, "Latest EF model must match migration history.");
@@ -151,6 +155,8 @@ namespace itexam_v2.Tests
             AssertExactMigrationStage(sql.ConnectionString, 43, throttle, true, 0);
             migrator.Update(publication);
             AssertExactMigrationStage(sql.ConnectionString, 44, publication, true, 4);
+            migrator.Update(drawing);
+            AssertExactMigrationStage(sql.ConnectionString, 45, drawing, true, 4, true);
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             using (var db = OpenContext(sql.ConnectionString))
             {
@@ -198,8 +204,70 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
             await AssertIndependentExpiryWorkerAsync(sql.ConnectionString, legacyExamId, newExamId);
         }
 
+        private static void AssertDrawingRollbackRequiresDrain(string cs, DbMigrator migrator, string publication, string drawing)
+        {
+            // Isolated raw migration test only: no real student/file IDs, no provider or worker.
+            var request = Guid.NewGuid();
+            var payload = new byte[] { 1, 2, 3, 4, 5 };
+            string hash = PracticeDrawingUploadOutbox.Digest(payload);
+            using (var conn = new SqlConnection(cs))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    command.CommandText = @"INSERT dbo.PracticeDrawingUploadIntents
+(RequestId,TargetKind,TargetId,QuestionId,StudentId,SchoolId,Payload,PayloadSha256,PayloadLength,FolderPathJson,FileName,CreatedAtUtc,AvailableAtUtc)
+VALUES(@id,1,-1,0,-1,-1,@bytes,@sha,@length,N'[]',N'synthetic.png',SYSUTCDATETIME(),SYSUTCDATETIME());";
+                    command.Parameters.AddWithValue("@id", request);
+                    command.Parameters.AddWithValue("@bytes", payload);
+                    command.Parameters.AddWithValue("@sha", hash);
+                    command.Parameters.AddWithValue("@length", payload.Length);
+                    Assert.That(command.ExecuteNonQuery(), Is.EqualTo(1));
+                }
+            }
+            var blocked = Assert.Catch<Exception>(() => migrator.Update(publication));
+            Assert.That(blocked.ToString(), Does.Contain("Drain drawing upload intents"));
+            AssertExactMigrationStage(cs, 45, drawing, true, 4, true);
+            using (var conn = new SqlConnection(cs))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    command.CommandText = "SELECT Payload FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@id AND TerminalState=0";
+                    command.Parameters.AddWithValue("@id", request);
+                    Assert.That((byte[])command.ExecuteScalar(), Is.EqualTo(payload), "Pending bytes remain unchanged after rejected Down.");
+                    command.CommandText = @"UPDATE dbo.PracticeDrawingUploadIntents SET TerminalState=2,Payload=NULL,
+CompletedAtUtc=SYSUTCDATETIME(),CleanupFileId=N'synthetic-cleanup',CleanupRequestId=@id,CleanupSha256=@sha
+WHERE RequestId=@id;";
+                    command.Parameters.AddWithValue("@sha", hash);
+                    Assert.That(command.ExecuteNonQuery(), Is.EqualTo(1));
+                }
+            }
+            blocked = Assert.Catch<Exception>(() => migrator.Update(publication));
+            Assert.That(blocked.ToString(), Does.Contain("Drain drawing upload intents"));
+            AssertExactMigrationStage(cs, 45, drawing, true, 4, true);
+            using (var conn = new SqlConnection(cs))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    command.CommandText = "SELECT COUNT(*) FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@id AND TerminalState=2 AND Payload IS NULL AND CleanupFileId=N'synthetic-cleanup' AND CleanupRequestId=@id AND CleanupSha256=@sha";
+                    command.Parameters.AddWithValue("@id", request);
+                    command.Parameters.AddWithValue("@sha", hash);
+                    Assert.That(command.ExecuteScalar(), Is.EqualTo(1), "Pending cleanup survives rejected Down.");
+                    command.CommandText = "DELETE dbo.PracticeDrawingUploadIntents WHERE RequestId=@id;";
+                    Assert.That(command.ExecuteNonQuery(), Is.EqualTo(1), "Drain only synthetic fixture row.");
+                }
+            }
+            migrator.Update(publication);
+            AssertExactMigrationStage(cs, 44, publication, true, 4);
+            migrator.Update(drawing);
+            AssertExactMigrationStage(cs, 45, drawing, true, 4, true);
+            Assert.That(migrator.GetPendingMigrations(), Is.Empty);
+        }
+
         private static void AssertExactMigrationStage(string cs, int count, string latest,
-            bool hasThrottle, int publicationColumns)
+            bool hasThrottle, int publicationColumns, bool hasDrawing = false)
         {
             using (var conn = new SqlConnection(cs))
             {
@@ -215,6 +283,10 @@ SELECT COUNT_BIG(*), MAX(MigrationId),
     CASE WHEN COL_LENGTH(N'dbo.ExamPracticeCaptureJobs',N'PublicationAttempts') IS NULL THEN 0 ELSE 1 END +
     CASE WHEN COL_LENGTH(N'dbo.ExamPracticeCaptureJobs',N'PublicationOnly') IS NULL THEN 0 ELSE 1 END
 , (SELECT CAST(compatibility_level AS int) FROM sys.databases WHERE database_id=DB_ID())
+, CASE WHEN OBJECT_ID(N'dbo.PracticeDrawingUploadIntents',N'U') IS NULL THEN 0 ELSE 1 END
+, CASE WHEN EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.PracticeDrawingUploadIntents',N'U')
+    AND name=N'AppliedAtUtc' AND TYPE_NAME(user_type_id)=N'datetime2' AND scale=7 AND is_nullable=1) THEN 1 ELSE 0 END
+, CASE WHEN COL_LENGTH(N'dbo.PracticeDrawingUploadIntents',N'AppliedAtLocal') IS NULL THEN 0 ELSE 1 END
 FROM dbo.__MigrationHistory;";
                     using (var reader = command.ExecuteReader())
                     {
@@ -225,12 +297,15 @@ FROM dbo.__MigrationHistory;";
                         Assert.That(reader.GetInt32(3), Is.EqualTo(hasThrottle ? 1 : 0));
                         Assert.That(reader.GetInt32(4), Is.EqualTo(publicationColumns));
                         Assert.That(reader.GetInt32(5), Is.EqualTo(130));
+                        Assert.That(reader.GetInt32(6), Is.EqualTo(hasDrawing ? 1 : 0));
+                        Assert.That(reader.GetInt32(7), Is.EqualTo(hasDrawing ? 1 : 0), "UTC receipt must be nullable datetime2(7).");
+                        Assert.That(reader.GetInt32(8), Is.Zero, "Never introduce a new host-local receipt column.");
                         Assert.That(reader.Read(), Is.False);
                     }
                 }
             }
             TestContext.Progress.WriteLine("Integrated private SQL migration stage: " + count +
-                "; raw throttle=" + hasThrottle + "; publication columns=" + publicationColumns);
+                "; raw throttle=" + hasThrottle + "; publication columns=" + publicationColumns + "; drawing=" + hasDrawing);
         }
 
         private static async Task AssertIndependentExpiryWorkerAsync(string cs, int examA, int examB)

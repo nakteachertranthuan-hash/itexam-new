@@ -160,8 +160,10 @@ namespace itexam_v2.Controllers
         [HttpPost]
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> UploadDrawing(int practiceId, HttpPostedFileBase image)
+        public async Task<JsonResult> UploadDrawing(int practiceId, HttpPostedFileBase image, Guid? requestId = null)
         {
+            if (!ModelState.IsValid)
+                return Json(model_Result<bool>.Fail("Mã lưu ảnh không hợp lệ."));
             if (image == null || image.ContentLength <= 0 || image.ContentLength > ExamPracticeRules.MaxImageBytes)
             {
                 return Json(model_Result<bool>.Fail("Vui lòng chọn ảnh PNG xuất từ draw.io (tối đa 5 MB)."));
@@ -174,7 +176,7 @@ namespace itexam_v2.Controllers
                 content = buffer.ToArray();
             }
 
-            return Json(await _practiceService.UploadDrawingAsync(practiceId, content, _sessionHelper.GetCurrentSession()));
+            return Json(await _practiceService.UploadDrawingAsync(practiceId, content, _sessionHelper.GetCurrentSession(), requestId));
         }
 
         /// <summary>

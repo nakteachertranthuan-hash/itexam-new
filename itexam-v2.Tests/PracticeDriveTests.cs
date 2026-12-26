@@ -323,6 +323,108 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task DrawingPreallocatedIdRecovers409OnlyForMatchingOwnerHashAndRequest()
+        {
+            var requestId = Guid.NewGuid();
+            var bytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
+            string hash = PracticeDrawingUploadOutbox.Digest(bytes);
+            string metadata = StagedDrawingMetadata(requestId, hash);
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/generateIds", @"{""ids"":[""preallocated""]}", query: "count=1");
+            http.Expect("GET", "/files/preallocated", DriveError(404, "notFound"), status: HttpStatusCode.NotFound);
+            http.Expect("GET", "/files/folder", @"{""id"":""folder"",""mimeType"":""application/vnd.google-apps.folder"",""ownedByMe"":true,""writersCanShare"":false,""trashed"":false}");
+            http.Expect("GET", "/files/folder/permissions", Permissions(Owner));
+            http.Expect("POST", "/upload/drive/v3/files", DriveError(409, "conflict"), status: HttpStatusCode.Conflict,
+                verifyBody: body => Assert.That(body, Does.Contain(@"""id"":""preallocated""").And.Contain(requestId.ToString("N")).And.Contain(hash)));
+            http.Expect("GET", "/files/preallocated", metadata);
+            http.Expect("GET", "/files/preallocated/permissions", Permissions(Owner));
+            // Retry after lost ACK reconciles the same ID, never performs another POST or DELETE.
+            http.Expect("GET", "/files/preallocated", metadata);
+            http.Expect("GET", "/files/preallocated/permissions", Permissions(Owner));
+            using (var slots = new SemaphoreSlim(1, 1))
+            using (var drive = NewThrottledDrive(http, slots))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                var id = await provider.AllocateDrawingImageIdAsync(CancellationToken.None);
+                Assert.That(id, Is.EqualTo("preallocated"));
+                await provider.StoreDrawingImageOnceAsync(id, requestId, "folder", "synthetic.png", hash, bytes, CancellationToken.None);
+                await provider.StoreDrawingImageOnceAsync(id, requestId, "folder", "synthetic.png", hash, bytes, CancellationToken.None);
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public void DrawingNeverUploadsIntoEffectivelySharedFolder()
+        {
+            var requestId = Guid.NewGuid();
+            var bytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
+            var hash = PracticeDrawingUploadOutbox.Digest(bytes);
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/preallocated", DriveError(404, "notFound"), status: HttpStatusCode.NotFound);
+            http.Expect("GET", "/files/folder", @"{""id"":""folder"",""mimeType"":""application/vnd.google-apps.folder"",""ownedByMe"":true,""writersCanShare"":false,""trashed"":false}");
+            http.Expect("GET", "/files/folder/permissions", Permissions(Owner,
+                @"{""id"":""inherited"",""type"":""group"",""role"":""reader"",""permissionDetails"":[{""inherited"":true,""role"":""reader""}]}"));
+            using (var drive = NewDrive(http))
+            {
+                Assert.ThrowsAsync<InvalidOperationException>(() => new GoogleDriveStorageProvider(() => drive)
+                    .StoreDrawingImageOnceAsync("preallocated", requestId, "folder", "synthetic.png", hash, bytes, CancellationToken.None));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public void DrawingPreviousParentMustBelongToVerifiedOwnerOnlyPng()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/old-image", @"{""id"":""old-image"",""mimeType"":""image/png"",""ownedByMe"":false,""writersCanShare"":false,""trashed"":false,""parents"":[""unrelated""]}");
+            using (var drive = NewDrive(http))
+            {
+                Assert.ThrowsAsync<InvalidOperationException>(() => new GoogleDriveStorageProvider(() => drive)
+                    .GetVerifiedDrawingParentAsync("old-image", Guid.NewGuid(), new string('0',64), CancellationToken.None));
+                http.AssertDone();
+            }
+        }
+
+        [TestCase("owner")]
+        [TestCase("hash")]
+        [TestCase("request")]
+        public void DrawingNeverOverwritesOrDeletesUnrelatedPreallocatedId(string mismatch)
+        {
+            var id = Guid.NewGuid();
+            var bytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
+            var hash = PracticeDrawingUploadOutbox.Digest(bytes);
+            var metadata = StagedDrawingMetadata(mismatch == "request" ? Guid.NewGuid() : id,
+                mismatch == "hash" ? new string('0', 64) : hash);
+            if (mismatch == "owner") metadata = metadata.Replace(@"""ownedByMe"":true", @"""ownedByMe"":false");
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/preallocated", metadata);
+            http.Expect("GET", "/files/preallocated", metadata);
+            using (var drive = NewDrive(http))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                Assert.ThrowsAsync<InvalidOperationException>(() => provider.StoreDrawingImageOnceAsync("preallocated", id,
+                    "folder", "synthetic.png", hash, bytes, CancellationToken.None));
+                Assert.ThrowsAsync<InvalidOperationException>(() => provider.DeleteStagedDrawingAsync("preallocated", id, hash, CancellationToken.None));
+                http.AssertDone();
+            }
+        }
+
+        private static string StagedDrawingMetadata(Guid request, string hash) =>
+            @"{""id"":""preallocated"",""mimeType"":""image/png"",""ownedByMe"":true,""writersCanShare"":false,""trashed"":false,
+                ""size"":8,""sha256Checksum"":""" + hash + @""",""parents"":[""folder""],""appProperties"":{""itexamDrawingUpload"":""" +
+                request.ToString("N") + @""",""itexamDrawingSha256"":""" + hash + @"""}}";
+
+        [Test]
+        public void DrawingQueueBudgetRejectsAtExactRowActiveAndByteLimits()
+        {
+            Assert.That(PracticeDrawingUploadOutbox.WithinBudget(9999,127,PracticeDrawingUploadOutbox.MaxPendingBytes-8,8), Is.True);
+            Assert.That(PracticeDrawingUploadOutbox.WithinBudget(10000,0,0,8), Is.False);
+            Assert.That(PracticeDrawingUploadOutbox.WithinBudget(0,128,0,8), Is.False);
+            Assert.That(PracticeDrawingUploadOutbox.WithinBudget(0,0,PracticeDrawingUploadOutbox.MaxPendingBytes-7,8), Is.False);
+            Assert.That(PracticeDrawingUploadOutbox.WithinBudget(0,0,0,ExamPracticeRules.MaxImageBytes+1), Is.False);
+        }
+
+        [Test]
         public void LeaseLossBeforeMutationDoesNotSendAnyDriveWrite()
         {
             var http = new FakeDriveHandler();

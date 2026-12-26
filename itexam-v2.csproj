@@ -434,6 +434,10 @@
     <Compile Include="Migrations\202612261515000_AddSubmittedViewerVerification.Designer.cs">
       <DependentUpon>202612261515000_AddSubmittedViewerVerification.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202612261525000_AddPracticeDrawingUploadOutbox.cs" />
+    <Compile Include="Migrations\202612261525000_AddPracticeDrawingUploadOutbox.Designer.cs">
+      <DependentUpon>202612261525000_AddPracticeDrawingUploadOutbox.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\202612240243030_AddExamFocusMonitoring.Designer.cs">
       <DependentUpon>202612240243030_AddExamFocusMonitoring.cs</DependentUpon>
     </Compile>
@@ -510,6 +514,7 @@
     <Compile Include="Services\Exams\ExamPracticeCaptureOutbox.cs" />
     <Compile Include="Services\Exams\ExamPracticeCaptureWorker.cs" />
     <Compile Include="Services\Practices\PracticeDriveQueue.cs" />
+    <Compile Include="Services\Practices\PracticeDrawingUploadOutbox.cs" />
     <Compile Include="Services\Exams\TeacherExamManageService.cs" />
     <Compile Include="Services\Exams\WrongQuestionPracticeService.cs" />
     <Compile Include="Services\Lessons\LessonLearningPath.cs" />
@@ -963,6 +968,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612240243030_AddExamFocusMonitoring.resx">
       <DependentUpon>202612240243030_AddExamFocusMonitoring.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612261525000_AddPracticeDrawingUploadOutbox.resx">
+      <DependentUpon>202612261525000_AddPracticeDrawingUploadOutbox.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612261515000_AddSubmittedViewerVerification.resx">
       <DependentUpon>202612261515000_AddSubmittedViewerVerification.cs</DependentUpon>
