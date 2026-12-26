@@ -847,11 +847,8 @@ SET @inserted += @@ROWCOUNT;
             if (currentUser == null || !currentUser.IsTeacher || !currentUser.SchoolId.HasValue)
                 return model_Result<PracticalGradingQueueViewModel>.Fail("Bạn không có quyền chấm bài thực hành.");
 
-            if (examId.HasValue)
-                await FinalizeExpiredAttemptsForExamAsync(examId.Value, currentUser);
-            else
-                await FinalizeExpiredAttemptsAsync(currentUser);
-
+            // Read-only grading dashboard/ZIP GETs. The independent expiry worker finalizes
+            // abandoned attempts; explicit grade-import POSTs retain their scoped fallback.
             int schoolId = currentUser.SchoolId.Value;
             var assignments = AccessScopeService.TeachingAssignments(_db.TeacherClassAssignments.AsNoTracking(),
                 currentUser, _accessScope.GetEffectiveTeacherSubjectId(currentUser), includeArchivedClasses: true);
@@ -1408,7 +1405,7 @@ SET @inserted += @@ROWCOUNT;
                 stopping.ThrowIfCancellationRequested();
                 try
                 {
-                    if (!await FinalizeExpiredAttemptAsync(id))
+                    if (!await FinalizeExpiredAttemptAsync(id, stopping))
                         continue;
                 }
                 catch (Exception)
@@ -1420,18 +1417,19 @@ SET @inserted += @@ROWCOUNT;
             return finalized;
         }
 
-        private async Task<bool> FinalizeExpiredAttemptAsync(int attemptId)
+        internal async Task<bool> FinalizeExpiredAttemptAsync(int attemptId, CancellationToken stopping = default)
         {
+            if (QaIsolation.Enabled) return false;
             using (var transaction = _db.Database.BeginTransaction())
             {
                 await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", attemptId)
-                    .ToListAsync();
-                var attempt = await _db.ExamAttempts.FirstOrDefaultAsync(a => a.Id == attemptId);
-                if (attempt == null || !CanSweepExpired(attempt, _clock.LegacyLocalNow()))
+                    .ToListAsync(stopping);
+                var attempt = await _db.ExamAttempts.FirstOrDefaultAsync(a => a.Id == attemptId, stopping);
+                if (attempt == null || attempt.VoidedAtUtc.HasValue || !CanSweepExpired(attempt, _clock.LegacyLocalNow()))
                     return false;
-                await _db.Entry(attempt).Collection(a => a.Answers).LoadAsync();
+                await _db.Entry(attempt).Collection(a => a.Answers).LoadAsync(stopping);
                 var examQuestions = await _db.ExamQuestions.Include(eq => eq.Question).AsNoTracking()
-                    .Where(eq => eq.ExamId == attempt.ExamId).ToListAsync();
+                    .Where(eq => eq.ExamId == attempt.ExamId).ToListAsync(stopping);
                 bool queuedCapture = await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, true, attempt.ExpiresAt);
                 transaction.Commit();
                 if (queuedCapture)

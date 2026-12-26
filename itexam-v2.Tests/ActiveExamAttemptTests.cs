@@ -37,7 +37,7 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public void ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback()
+        public async Task ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback()
         {
             var configured = Environment.GetEnvironmentVariable("ITEXAM_MIGRATION_TEST_SQL");
             if (string.IsNullOrWhiteSpace(configured))
@@ -58,7 +58,7 @@ namespace itexam_v2.Tests
             });
 
             const string legacyPayload = "{\"selectedId\":\"A\"}";
-            int legacyExamId, legacyAnswerId;
+            int legacyExamId, legacyAnswerId, legacyArtifactId;
             migrator.Update();
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             using (var db = OpenContext(sql.ConnectionString))
@@ -84,6 +84,16 @@ namespace itexam_v2.Tests
                 db.SaveChanges();
                 legacyAnswerId = answer.Id;
                 Assert.That(db.ExamAttemptAnswers.Single(a => a.Id == legacyAnswerId).AnswerRevision, Is.EqualTo(7L));
+                var artifact = new ExamPracticeArtifact { AttemptId = attempt.Id, QuestionId = questionId,
+                    StudentId = student.Id, SchoolId = exam.SchoolId ?? student.SchoolId.Value, AppType = WorkspaceAppType.GoogleDocs,
+                    CapturedAt = DateTime.Now, DriveVerifiedAtUtc = DateTime.UtcNow, DriveLockedAt = DateTime.Now,
+                    SubmittedViewerVerifiedAtUtc = DateTime.UtcNow, SubmittedViewerError = "synthetic publication state" };
+                db.ExamPracticeArtifacts.Add(artifact);
+                db.SaveChanges();
+                legacyArtifactId = artifact.Id;
+                db.ExamPracticeCaptureJobs.Add(new ExamPracticeCaptureJob
+                    { ArtifactId = artifact.Id, CaptureRequested = true, PublicationAttempts = 3, PublicationOnly = true });
+                db.SaveChanges();
             }
             migrator.Update(previous);
             using (var conn = new SqlConnection(sql.ConnectionString))
@@ -102,7 +112,7 @@ namespace itexam_v2.Tests
                 conn.Open();
                 using (var command = conn.CreateCommand())
                 {
-                    command.CommandText = "SELECT CASE WHEN COL_LENGTH('dbo.ExamPracticeArtifacts','SubmittedViewerVerifiedAtUtc') IS NULL AND COL_LENGTH('dbo.ExamPracticeArtifacts','SubmittedViewerError') IS NULL AND COL_LENGTH('dbo.ExamPracticeCaptureJobs','PublicationAttempts') IS NULL THEN 1 ELSE 0 END";
+                    command.CommandText = "SELECT CASE WHEN COL_LENGTH('dbo.ExamPracticeArtifacts','SubmittedViewerVerifiedAtUtc') IS NULL AND COL_LENGTH('dbo.ExamPracticeArtifacts','SubmittedViewerError') IS NULL AND COL_LENGTH('dbo.ExamPracticeCaptureJobs','PublicationAttempts') IS NULL AND COL_LENGTH('dbo.ExamPracticeCaptureJobs','PublicationOnly') IS NULL THEN 1 ELSE 0 END";
                     Assert.That(command.ExecuteScalar(), Is.EqualTo(1));
                 }
             }
@@ -121,6 +131,15 @@ namespace itexam_v2.Tests
                 Assert.That(migrated.EarnedScore, Is.EqualTo(1m));
                 Assert.That(db.ExamAttemptAnswers.All(a => a.AnswerRevision == 0), Is.True);
                 Assert.That(new Exam().AllowStudentViewResult, Is.False);
+                var migratedArtifact = db.ExamPracticeArtifacts.Single(a => a.Id == legacyArtifactId);
+                Assert.That(migratedArtifact.CapturedAt, Is.Not.Null);
+                Assert.That(migratedArtifact.DriveVerifiedAtUtc, Is.Not.Null);
+                Assert.That(migratedArtifact.SubmittedViewerVerifiedAtUtc, Is.Null);
+                Assert.That(migratedArtifact.SubmittedViewerError, Is.Null);
+                var migratedJob = db.ExamPracticeCaptureJobs.Single(j => j.ArtifactId == legacyArtifactId);
+                Assert.That(migratedJob.CaptureRequested, Is.True);
+                Assert.That(migratedJob.PublicationAttempts, Is.Zero);
+                Assert.That(migratedJob.PublicationOnly, Is.False);
             }
             int newExamId;
             using (var conn = new SqlConnection(sql.ConnectionString))
@@ -140,6 +159,58 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
                 Assert.That(db.Exams.Single(e => e.Id == newExamId).AllowStudentViewResult, Is.False);
             }
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
+            // No teacher request: the independent worker processes expired attempts with fresh
+            // contexts. A synthetic failing first row must not prevent a later healthy row, and
+            // two independent finalizers of the same remaining row produce exactly one result.
+            await AssertIndependentExpiryWorkerAsync(sql.ConnectionString, legacyExamId, newExamId);
+        }
+
+        private static async Task AssertIndependentExpiryWorkerAsync(string cs, int examA, int examB)
+        {
+            int first, second;
+            DateTime now = DateTime.Now, expires = now.AddMinutes(-1);
+            using (var db = OpenContext(cs))
+            {
+                var student = db.Users.Single(u => u.Username == "hs_khoi6");
+                var a = new ExamAttempt { ExamId = examA, StudentId = student.Id, ClassId = student.ClassId,
+                    Status = ExamAttemptStatus.Doing, ExpiresAt = expires, StartTime = expires.AddMinutes(-5) };
+                var b = new ExamAttempt { ExamId = examB, StudentId = student.Id, ClassId = student.ClassId,
+                    Status = ExamAttemptStatus.Doing, ExpiresAt = expires, StartTime = expires.AddMinutes(-5) };
+                db.ExamAttempts.Add(a);
+                db.ExamAttempts.Add(b);
+                await db.SaveChangesAsync();
+                first = a.Id; second = b.Id;
+            }
+            int openings = 0;
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            var cursor = await ExamExpiryBackgroundWorker.SweepBatchAsync(() =>
+            {
+                if (++openings == 2) throw new InvalidOperationException("synthetic poisoned work item");
+                return OpenContext(cs);
+            }, 0, now, CancellationToken.None);
+            Assert.That(cursor, Is.EqualTo(second));
+            using (var db = OpenContext(cs))
+            {
+                Assert.That(db.ExamAttempts.Single(a => a.Id == first).Status, Is.EqualTo(ExamAttemptStatus.Doing));
+                var healthy = db.ExamAttempts.Single(a => a.Id == second);
+                Assert.That(healthy.Status, Is.EqualTo(ExamAttemptStatus.TimeoutSubmitted));
+                Assert.That((healthy.SubmitTime.Value - expires).Duration(), Is.LessThan(TimeSpan.FromMilliseconds(5)));
+            }
+            TestContext.Progress.WriteLine("G2 isolated expiry batch (one poisoned + one healthy) elapsed ms: " + elapsed.ElapsedMilliseconds);
+            Assert.That(await ExamExpiryBackgroundWorker.SweepBatchAsync(() => OpenContext(cs), cursor, now, CancellationToken.None), Is.Zero);
+            async Task<bool> FinalizeOne()
+            {
+                using (var db = OpenContext(cs))
+                {
+                    var service = new ExamWorkflowService(db,
+                        new AuthVerificationService(db, new itexam_v2.Helpers.Session.SessionHelper()), new QuestionStrategyFactory());
+                    return await service.FinalizeExpiredAttemptAsync(first, CancellationToken.None);
+                }
+            }
+            var finalized = await Task.WhenAll(FinalizeOne(), FinalizeOne());
+            Assert.That(finalized.Count(x => x), Is.EqualTo(1));
+            using (var db = OpenContext(cs))
+                Assert.That(db.ExamAttempts.Single(a => a.Id == first).Status, Is.EqualTo(ExamAttemptStatus.TimeoutSubmitted));
         }
 
         [Test]

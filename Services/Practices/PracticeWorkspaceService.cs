@@ -48,9 +48,6 @@ namespace itexam_v2.Services.Practices
 
     public class PracticeWorkspaceService : IPracticeWorkspaceService
     {
-        private static readonly ConcurrentDictionary<string, SemaphoreSlim> _studentTopicLocks
-            = new ConcurrentDictionary<string, SemaphoreSlim>();
-
         private readonly ItExamDbContext _db;
         private readonly IPracticeFileStorage _cloudProvider;
         private readonly IAccessScopeService _accessScope;
@@ -89,15 +86,16 @@ namespace itexam_v2.Services.Practices
                 return model_Result<StudentPractice>.Fail("Chỉ tài khoản Học sinh đã cập nhật Khối lớp mới có thể thực hiện bài thực hành.");
             }
 
-            string lockKey = $"{currentUser.UserId}_{topicId}";
-            var semaphore = _studentTopicLocks.GetOrAdd(lockKey, _ => new SemaphoreSlim(1, 1));
-
-            await semaphore.WaitAsync();
             try
             {
                 using (LoadMetrics.MeasureTransaction())
                 using (var transaction = _db.Database.BeginTransaction(IsolationLevel.RepeatableRead))
                 {
+                    // The key deliberately excludes class: the existing lookup accepts null legacy
+                    // class and must serialize with a class-specific request. SQL lock ownership is
+                    // the transaction, not a process or thread; no app-pool-local semaphore.
+                    if (!await AcquireStudentTopicLockAsync(_db, currentUser.UserId, topicId))
+                        return model_Result<StudentPractice>.Fail("Bài thực hành đang được chuẩn bị. Hãy thử lại sau ít giây.");
                     var topic = await AccessScopeService.PracticeTopicsInSchool(_db.PracticeTopics.AsNoTracking(), currentUser.SchoolId)
                         .FirstOrDefaultAsync(t => t.Id == topicId && t.IsPublished);
 
@@ -234,10 +232,6 @@ namespace itexam_v2.Services.Practices
             {
                 if (DriveBusyException.IsBusy(ex)) return model_Result<StudentPractice>.Fail(DriveBusyException.UserMessage);
                 return model_Result<StudentPractice>.Fail($"Lỗi khởi tạo bài thực hành trên đám mây: {ex.Message}");
-            }
-            finally
-            {
-                semaphore.Release();
             }
         }
 
@@ -705,6 +699,19 @@ namespace itexam_v2.Services.Practices
                 if (DriveBusyException.IsBusy(ex)) return model_Result<bool>.Fail(DriveBusyException.UserMessage);
                 return model_Result<bool>.Fail($"Lỗi khi thu hồi quyền chỉnh sửa bài thực hành: {ex.Message}");
             }
+        }
+
+        internal static async Task<bool> AcquireStudentTopicLockAsync(ItExamDbContext db, int studentId, int topicId)
+        {
+            if (db.Database.CurrentTransaction == null)
+                throw new InvalidOperationException("Practice business lock requires a SQL transaction.");
+            string resource = "ITExam.Practice.StudentTopic." + studentId.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                "." + topicId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            int result = await db.Database.SqlQuery<int>(@"
+DECLARE @result int;
+EXEC @result=sys.sp_getapplock @Resource=@p0, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=5000;
+SELECT @result;", resource).SingleAsync();
+            return result >= 0;
         }
 
         internal static Task LockPracticeForUpdateAsync(ItExamDbContext db, int id) =>

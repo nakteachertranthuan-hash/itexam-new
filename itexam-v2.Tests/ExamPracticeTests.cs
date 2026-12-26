@@ -33,6 +33,27 @@ namespace ItExam.Tests
     public class ExamPracticeTests
     {
         [Test]
+        public void IndependentExpiryCursorAdvancesBeyondABatchOfPermanentlyInvalidRows()
+        {
+            var now = DateTime.Now;
+            var rows = Enumerable.Range(1, 120)
+                .Select(id => new ExamAttempt { Id = id, Status = ExamAttemptStatus.Doing, ExpiresAt = now.AddMinutes(-1) })
+                .Concat(new[]
+                {
+                    new ExamAttempt { Id = 121, Status = ExamAttemptStatus.Submitted, ExpiresAt = now.AddMinutes(-1) },
+                    new ExamAttempt { Id = 122, Status = ExamAttemptStatus.Doing, ExpiresAt = now.AddSeconds(-30) },
+                    new ExamAttempt { Id = 123, Status = ExamAttemptStatus.Doing, ExpiresAt = now.AddMinutes(-1), VoidedAtUtc = DateTime.UtcNow }
+                }).AsQueryable();
+            var first = ExamExpiryBackgroundWorker.CandidateIds(rows, 0, now).ToArray();
+            Assert.That(first, Is.EqualTo(Enumerable.Range(1, ExamExpiryBackgroundWorker.BatchSize)));
+            var second = ExamExpiryBackgroundWorker.CandidateIds(rows, first.Last(), now).ToArray();
+            Assert.That(second, Is.EqualTo(Enumerable.Range(51, ExamExpiryBackgroundWorker.BatchSize)));
+            Assert.That(ExamExpiryBackgroundWorker.CandidateIds(rows, second.Last(), now),
+                Is.EqualTo(Enumerable.Range(101, 20)));
+            Assert.That(ExamExpiryBackgroundWorker.CandidateIds(rows, 120, now), Is.Empty);
+        }
+
+        [Test]
         public void PendingZipMatchesFilesByAttemptAndQuestionAndReportsOnlyPendingMissingFiles()
         {
             var pending = new[]

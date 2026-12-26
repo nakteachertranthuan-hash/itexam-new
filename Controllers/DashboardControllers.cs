@@ -101,8 +101,6 @@ namespace itexam_v2.Controllers
                 currentUser.ShouldPromptTeacherGoogleLink = false;
                 _sessionHelper.SetSession(currentUser);
             }
-            if (currentUser != null)
-                TeacherDashboardExpirySweep.Schedule(currentUser.UserId);
             return View(result.Data);
         }
 
@@ -144,7 +142,6 @@ namespace itexam_v2.Controllers
         public async Task<ActionResult> ExportExamResults(int examId, string schoolYear = null)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
-            await _examService.FinalizeExpiredAttemptsForExamAsync(examId, currentUser);
             var result = await _dashboardService.ExportExamResultsAsync(examId, currentUser, schoolYear);
             if (!result.IsSuccess)
             {
@@ -158,7 +155,6 @@ namespace itexam_v2.Controllers
         public async Task<ActionResult> DownloadPracticeGradeTemplate(int examId, int? classId = null)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
-            await _examService.FinalizeExpiredAttemptsForExamAsync(examId, currentUser);
             var result = await _practiceGradeImportService.BuildTemplateAsync(examId, classId, currentUser);
             if (!result.IsSuccess)
             {
@@ -256,7 +252,6 @@ namespace itexam_v2.Controllers
         public async Task<JsonResult> GetClassExamResults(int classId, int examId)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
-            await _examService.FinalizeExpiredAttemptsAsync(currentUser);
             var result = await _dashboardService.GetClassExamRosterStatusAsync(classId, examId, currentUser);
             return Json(result, JsonRequestBehavior.AllowGet);
         }

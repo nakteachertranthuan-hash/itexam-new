@@ -54,7 +54,7 @@ jobs:
         if: github.ref == 'refs/heads/refactor/technical-audit-g2-drive'
         shell: powershell
         run: |
-          & .\itexam-v2.Tests\bin\Release\itexam-v2.Tests.exe --test=itexam_v2.Tests.PracticeDriveTests,itexam_v2.Tests.PracticeStorageV2Tests --result=G2TestResult.xml --labels=On
+          & .\itexam-v2.Tests\bin\Release\itexam-v2.Tests.exe --test=itexam_v2.Tests.PracticeDriveTests,itexam_v2.Tests.PracticeStorageV2Tests,ItExam.Tests.ExamPracticeTests.IndependentExpiryCursorAdvancesBeyondABatchOfPermanentlyInvalidRows,ItExam.Tests.PracticalGradingQueueTests.QueueDoesNotFinalizeAttemptsFromReadOnlyGet --result=G2TestResult.xml --labels=On
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [xml]$report = Get-Content G2TestResult.xml
           if ([int]$report.'test-run'.failed -ne 0 -or [int]$report.'test-run'.skipped -ne 0 -or [int]$report.'test-run'.inconclusive -ne 0 -or [int]$report.'test-run'.passed -le 0 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) { throw 'Focused G2 suite did not pass every selected test.' }
