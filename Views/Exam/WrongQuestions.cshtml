@@ -157,6 +157,7 @@
                 <div class="card border-0 shadow-sm mb-4 practice-question-card"
                      id="practice-card-@q.QuestionId"
                      data-question-id="@q.QuestionId"
+                     data-snapshot-answer-id="@q.SnapshotAnswerId"
                      data-question-type="@((int)q.QuestionType)"
                      data-mastered="@(q.IsMastered ? "true" : "false")">
                     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -420,8 +421,9 @@
             $(document).on('click', '.btn-check-practice', function () {
                 const $btn = $(this);
                 const qId = parseInt($btn.data('question-id'), 10);
+                const snapshotAnswerId = parseInt($('#practice-card-' + qId).attr('data-snapshot-answer-id'), 10);
                 const ansJson = answersMap[qId];
-                if (!ansJson) {
+                if (!snapshotAnswerId || !ansJson) {
                     Swal.fire({ icon: 'info', text: 'Hãy chọn hoặc sắp xếp câu trả lời trước khi kiểm tra nhé!' });
                     return;
                 }
@@ -434,6 +436,7 @@
                     data: {
                         __RequestVerificationToken: getToken(),
                         QuestionId: qId,
+                        SnapshotAnswerId: snapshotAnswerId,
                         StudentAnswerJson: ansJson
                     },
                     success: function (res) {
@@ -443,6 +446,10 @@
                             return;
                         }
                         const d = res.Data;
+                        if (d.SnapshotAnswerId !== snapshotAnswerId) {
+                            Swal.fire({ icon: 'info', text: 'Phiên bản câu hỏi ôn tập đã thay đổi. Hãy tải lại trang.' });
+                            return;
+                        }
                         const $card = $('#practice-card-' + qId);
                         const wasMastered = String($card.attr('data-mastered')) === 'true';
                         $card.attr('data-mastered', d.IsMastered ? 'true' : 'false');

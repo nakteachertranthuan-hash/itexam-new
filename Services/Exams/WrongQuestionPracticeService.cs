@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Entity;
+using System.Data.SqlClient;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
@@ -31,6 +34,9 @@ namespace itexam_v2.Services.Exams
     /// </summary>
     public class WrongQuestionPracticeService : IWrongQuestionPracticeService
     {
+        internal const string StaleSnapshotMessage = "Phiên bản câu hỏi ôn tập không khả dụng hoặc đã thay đổi. Hãy tải lại trang.";
+        private const string BusyMessage = "Chưa thể kiểm tra đáp án. Vui lòng thử lại.";
+
         private readonly ItExamDbContext _db;
         private readonly IQuestionStrategyFactory _questionStrategyFactory;
 
@@ -147,10 +153,10 @@ namespace itexam_v2.Services.Exams
             WrongQuestionPracticeCheckInputModel input,
             UserSessionModel student)
         {
-            if (input == null || input.QuestionId <= 0 || string.IsNullOrWhiteSpace(input.StudentAnswerJson))
-            {
+            if (input == null || input.QuestionId <= 0 || input.SnapshotAnswerId <= 0)
+                return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail(StaleSnapshotMessage);
+            if (string.IsNullOrWhiteSpace(input.StudentAnswerJson) || input.StudentAnswerJson.Length > QuestionJson.MaxAnswerLength)
                 return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail("Dữ liệu câu trả lời ôn tập không hợp lệ.");
-            }
 
             if (student == null || !student.IsStudent || !student.SchoolId.HasValue)
             {
@@ -160,77 +166,105 @@ namespace itexam_v2.Services.Exams
             int studentId = student.UserId;
             int schoolId = student.SchoolId.Value;
 
-            // Xác minh câu hỏi thực sự nằm trong tập câu làm sai của chính học sinh (chống dò câu hỏi trái phép)
-            var candidates = await ReleasedSnapshotRows(PublishedWrongAnswers(_db.ExamAttemptAnswers.AsNoTracking(), studentId, schoolId)
-                .Where(a => a.QuestionId == input.QuestionId))
-                .OrderByDescending(a => a.SubmittedAt).ThenByDescending(a => a.AnswerId)
-                .ToListAsync();
-            var latestWrong = ValidReleasedSnapshots(candidates).FirstOrDefault();
-
-            if (latestWrong == null || latestWrong.Question == null)
+            int? previousTimeout = _db.Database.CommandTimeout;
+            try
             {
-                return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail("Câu hỏi ôn tập không khả dụng hoặc chưa được công bố.");
-            }
-
-            Question question = latestWrong.Question;
-            if (!QuestionJson.ValidStudentAnswerFor(input.StudentAnswerJson, question.QuestionType))
-                return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail("Dữ liệu câu trả lời ôn tập không hợp lệ.");
-            if (!QuestionJson.KeyMatchesOptions(question.QuestionType, question.OptionsJson, question.AnswerKeyJson))
-                return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail("Dữ liệu đáp án gốc cần giáo viên kiểm tra.");
-            DateTime lastWrongUtc = ToUtcSafe(latestWrong.SubmittedAt);
-
-            IQuestionStrategy strategy = _questionStrategyFactory.GetStrategy(question.QuestionType);
-            var gradeOutcome = strategy.Grade(question.AnswerKeyJson, input.StudentAnswerJson, 1m, question.ScoringRule);
-            if (!gradeOutcome.IsSuccess || gradeOutcome.Data == null)
-            {
-                return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail(
-                    gradeOutcome.Message ?? "Không thể chấm câu trả lời ôn tập.");
-            }
-
-            bool isCorrect = gradeOutcome.Data.IsFullCorrect;
-            DateTime nowUtc = DateTime.UtcNow;
-
-            var progress = await _db.StudentWrongQuestionProgresses
-                .FirstOrDefaultAsync(p => p.StudentId == studentId && p.QuestionId == question.Id);
-
-            if (progress == null)
-            {
-                progress = new StudentWrongQuestionProgress
+                _db.Database.CommandTimeout = 10;
+                // Serializable preserves the eligible released set, ownership and progress through
+                // the commit. A per-student/question app lock serializes concurrent practice writes,
+                // including first insert. No network call or external IO occurs in this transaction.
+                using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
                 {
-                    StudentId = studentId,
-                    QuestionId = question.Id,
-                    LastWrongAtUtc = lastWrongUtc
-                };
-                _db.StudentWrongQuestionProgresses.Add(progress);
+                    string resource = "ITExam.WrongPractice." + studentId.ToString(CultureInfo.InvariantCulture) +
+                        "." + input.QuestionId.ToString(CultureInfo.InvariantCulture);
+                    int locked = await _db.Database.SqlQuery<int>(@"DECLARE @result int;
+EXEC @result = sys.sp_getapplock @Resource=@p0, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=3000;
+SELECT @result;", resource).SingleAsync();
+                    if (locked < 0)
+                        return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail(BusyMessage);
+                    if (!await _db.Users.AsNoTracking().AnyAsync(u => u.Id == studentId && u.Role == UserRole.Student &&
+                            u.IsActive && u.SchoolId == schoolId))
+                        return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail(StaleSnapshotMessage);
+
+                    var candidates = await ReleasedSnapshotRows(PublishedWrongAnswers(_db.ExamAttemptAnswers.AsNoTracking(), studentId, schoolId)
+                        .Where(a => a.QuestionId == input.QuestionId))
+                        .OrderByDescending(a => a.SubmittedAt).ThenByDescending(a => a.AnswerId)
+                        .ToListAsync();
+                    var latestWrong = ValidReleasedSnapshots(candidates).FirstOrDefault();
+                    // Do not silently grade a newly published version or an older revoked version
+                    // that differs from the exact snapshot this page rendered.
+                    if (latestWrong == null || latestWrong.AnswerId != input.SnapshotAnswerId)
+                        return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail(StaleSnapshotMessage);
+
+                    Question question = latestWrong.Question;
+                    if (!QuestionJson.ValidStudentAnswerFor(input.StudentAnswerJson, question.QuestionType))
+                        return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail("Dữ liệu câu trả lời ôn tập không hợp lệ.");
+                    DateTime lastWrongUtc = ToUtcSafe(latestWrong.SubmittedAt);
+                    IQuestionStrategy strategy = _questionStrategyFactory.GetStrategy(question.QuestionType);
+                    var gradeOutcome = strategy.Grade(question.AnswerKeyJson, input.StudentAnswerJson, 1m, question.ScoringRule);
+                    if (!gradeOutcome.IsSuccess || gradeOutcome.Data == null)
+                        return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail(
+                            gradeOutcome.Message ?? "Không thể chấm câu trả lời ôn tập.");
+
+                    bool isCorrect = gradeOutcome.Data.IsFullCorrect;
+                    DateTime nowUtc = DateTime.UtcNow;
+                    var progress = await _db.StudentWrongQuestionProgresses
+                        .FirstOrDefaultAsync(p => p.StudentId == studentId && p.QuestionId == question.Id);
+                    if (progress == null)
+                    {
+                        progress = new StudentWrongQuestionProgress { StudentId = studentId, QuestionId = question.Id };
+                        _db.StudentWrongQuestionProgresses.Add(progress);
+                    }
+                    ApplyPracticeOutcome(progress, isCorrect, lastWrongUtc, nowUtc, latestWrong.AnswerId);
+                    await _db.SaveChangesAsync();
+                    transaction.Commit();
+
+                    return model_Result<WrongQuestionPracticeCheckResultViewModel>.Success(
+                        new WrongQuestionPracticeCheckResultViewModel
+                        {
+                            QuestionId = question.Id,
+                            SnapshotAnswerId = latestWrong.AnswerId,
+                            IsCorrect = isCorrect,
+                            IsMastered = progress.IsMastered,
+                            PracticeAttempts = progress.PracticeAttempts,
+                            CorrectPracticeCount = progress.CorrectPracticeCount,
+                            ExplanationHtml = itexam_v2.Helpers.Security.RichTextHtml.Sanitize(question.ExplanationHtml)
+                        },
+                        isCorrect
+                            ? "Chính xác! Câu hỏi đã được đánh dấu là đã nắm vững (không ảnh hưởng điểm kiểm tra chính thức)."
+                            : "Chưa chính xác. Hãy xem gợi ý và thử lại nhé!");
+                }
             }
+            catch (Exception ex) when (IsLockFailure(ex))
+            {
+                return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail(BusyMessage);
+            }
+            finally
+            {
+                _db.Database.CommandTimeout = previousTimeout;
+            }
+        }
 
-            ApplyPracticeOutcome(progress, isCorrect, lastWrongUtc, nowUtc);
-            await _db.SaveChangesAsync();
-
-            return model_Result<WrongQuestionPracticeCheckResultViewModel>.Success(
-                new WrongQuestionPracticeCheckResultViewModel
-                {
-                    QuestionId = question.Id,
-                    IsCorrect = isCorrect,
-                    IsMastered = progress.IsMastered,
-                    PracticeAttempts = progress.PracticeAttempts,
-                    CorrectPracticeCount = progress.CorrectPracticeCount,
-                    ExplanationHtml = itexam_v2.Helpers.Security.RichTextHtml.Sanitize(question.ExplanationHtml)
-                },
-                isCorrect
-                    ? "Chính xác! Câu hỏi đã được đánh dấu là đã nắm vững (không ảnh hưởng điểm kiểm tra chính thức)."
-                    : "Chưa chính xác. Hãy xem gợi ý và thử lại nhé!");
+        private static bool IsLockFailure(Exception exception)
+        {
+            for (Exception ex = exception; ex != null; ex = ex.InnerException)
+                if (ex is SqlException sql && sql.Errors.Cast<SqlError>().Any(error =>
+                    error.Number == -2 || error.Number == 1205 || error.Number == 1222 ||
+                    error.Number == 2601 || error.Number == 2627)) return true;
+            return false;
         }
 
         internal static void ApplyPracticeOutcome(
             StudentWrongQuestionProgress progress,
             bool isCorrect,
             DateTime lastWrongAtUtc,
-            DateTime practicedAtUtc)
+            DateTime practicedAtUtc, int snapshotAnswerId)
         {
             if (progress == null) throw new ArgumentNullException(nameof(progress));
+            if (snapshotAnswerId <= 0) throw new ArgumentOutOfRangeException(nameof(snapshotAnswerId));
 
             progress.PracticeAttempts++;
+            progress.LastPracticedSnapshotAnswerId = snapshotAnswerId;
             progress.LastWrongAtUtc = lastWrongAtUtc;
             progress.LastPracticedAtUtc = practicedAtUtc;
             if (isCorrect)
@@ -268,10 +302,12 @@ namespace itexam_v2.Services.Exams
                     progressMap.TryGetValue(g.Key, out StudentWrongQuestionProgress prog);
 
                     DateTime latestWrongUtc = ToUtcSafe(latest.SubmittedAt);
-                    bool mastered = prog != null
-                        && prog.IsMastered
-                        && prog.LastPracticedAtUtc.HasValue
-                        && prog.LastPracticedAtUtc.Value >= latestWrongUtc;
+                    // Cumulative counters/history stay, but mastery of any other (or unknown
+                    // pre-migration) snapshot must not follow a newly released question version.
+                    bool mastered = prog != null && prog.IsMastered && latest.AnswerId > 0
+                        && prog.LastPracticedSnapshotAnswerId == latest.AnswerId
+                        && prog.LastWrongAtUtc == latestWrongUtc
+                        && prog.LastPracticedAtUtc.HasValue;
 
                     IQuestionStrategy strategy = strategyFactory.GetStrategy(latest.Question.QuestionType);
                     string clientOptionsJson = strategy.BuildClientOptionsJson(latest.Question.OptionsJson, shuffleOptions: true);
@@ -279,6 +315,7 @@ namespace itexam_v2.Services.Exams
                     return new WrongQuestionPracticeItemViewModel
                     {
                         QuestionId = g.Key,
+                        SnapshotAnswerId = latest.AnswerId,
                         QuestionType = latest.Question.QuestionType,
                         ContentHtml = latest.Question.ContentHtml,
                         ClientOptionsJson = clientOptionsJson,

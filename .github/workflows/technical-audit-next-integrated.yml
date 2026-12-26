@@ -40,10 +40,13 @@ jobs:
             'Migrations/202612261535000_AddPracticeWriterIntentJournal.cs' = '8d7beea9733e52bcdb66546377b04a6a776530de'
             'Migrations/202612261535000_AddPracticeWriterIntentJournal.Designer.cs' = '7a1ebf15eff73b665640440853e137cb40737afb'
             'Migrations/202612261535000_AddPracticeWriterIntentJournal.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
+            'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.cs' = 'de95bcabca13f43dd1fcf646d1e78a12402255fe'
+            'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.Designer.cs' = 'c2e248a975221fc78074292b32f314f1ab1ea552'
+            'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
           }
           foreach ($path in $pins.Keys) {
             $blob = (& git rev-parse ("HEAD:" + $path)).Trim()
-            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43/44/45/46 pin changed.' }
+            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43/44/45/46/47 pin changed.' }
           }
       - uses: microsoft/setup-msbuild@v2
       - name: Verify tracked private-file and secret-shape guard
@@ -204,6 +207,9 @@ jobs:
             }
           }
           $g2Cases = @(
+            'itexam_v2.Tests.WrongQuestionPracticeTests.MasteryRequiresExactSnapshotIdentityEvenWhenTimestampsTie(null)',
+            'itexam_v2.Tests.WrongQuestionPracticeTests.MasteryRequiresExactSnapshotIdentityEvenWhenTimestampsTie(10)',
+            'itexam_v2.Tests.WrongQuestionPracticeTests.MasteryRequiresExactSnapshotIdentityEvenWhenTimestampsTie(11)',
             'ItExam.Tests.ExamPracticeTests.CaptureScopeUsesHistoricalClassAndRejectsMissingOrMismatchedOwnership',
             'itexam_v2.Tests.PracticeDriveQueueTests.GoogleWriterWindowIsStrictWhileAnswerTransportGraceIsUnchanged',
             'itexam_v2.Tests.PracticeDriveQueueTests.WriterWindowSamplesClockAfterDelayedScopeQuery',

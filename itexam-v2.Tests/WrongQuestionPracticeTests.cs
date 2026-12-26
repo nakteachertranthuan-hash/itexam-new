@@ -197,13 +197,13 @@ namespace itexam_v2.Tests
             {
                 new WrongQuestionPracticeService.WrongAnswerProjection
                 {
-                    QuestionId = 301, ExamId = 1, ExamTitle = "Đề A",
+                    AnswerId = 1001, QuestionId = 301, ExamId = 1, ExamTitle = "Đề A",
                     SubmittedAt = new DateTime(2026, 11, 20, 8, 0, 0, DateTimeKind.Utc),
                     Question = qMastered
                 },
                 new WrongQuestionPracticeService.WrongAnswerProjection
                 {
-                    QuestionId = 302, ExamId = 1, ExamTitle = "Đề A",
+                    AnswerId = 1002, QuestionId = 302, ExamId = 1, ExamTitle = "Đề A",
                     SubmittedAt = new DateTime(2026, 11, 24, 8, 0, 0, DateTimeKind.Utc),
                     Question = qRelapsed
                 }
@@ -214,6 +214,8 @@ namespace itexam_v2.Tests
                 new StudentWrongQuestionProgress
                 {
                     QuestionId = 301,
+                    LastPracticedSnapshotAnswerId = 1001,
+                    LastWrongAtUtc = new DateTime(2026, 11, 20, 8, 0, 0, DateTimeKind.Utc),
                     IsMastered = true,
                     PracticeAttempts = 1,
                     CorrectPracticeCount = 1,
@@ -222,6 +224,8 @@ namespace itexam_v2.Tests
                 new StudentWrongQuestionProgress
                 {
                     QuestionId = 302,
+                    LastPracticedSnapshotAnswerId = 999,
+                    LastWrongAtUtc = new DateTime(2026, 11, 20, 8, 0, 0, DateTimeKind.Utc),
                     IsMastered = true,
                     PracticeAttempts = 2,
                     CorrectPracticeCount = 1,
@@ -247,6 +251,27 @@ namespace itexam_v2.Tests
             Assert.That(fullPage.Items[1].IsMastered, Is.True);
         }
 
+        [TestCase(null)]
+        [TestCase(10)]
+        [TestCase(11)]
+        public void MasteryRequiresExactSnapshotIdentityEvenWhenTimestampsTie(int? previousSnapshot)
+        {
+            var question = BuildSingleChoiceQuestion(1);
+            var sameTime = new DateTime(2026, 11, 20, 8, 0, 0, DateTimeKind.Utc);
+            var page = WrongQuestionPracticeService.BuildWrongQuestionPage(new[]
+            {
+                new WrongQuestionPracticeService.WrongAnswerProjection { QuestionId=1, AnswerId=10, ExamId=1, SubmittedAt=sameTime, Question=question },
+                new WrongQuestionPracticeService.WrongAnswerProjection { QuestionId=1, AnswerId=11, ExamId=2, SubmittedAt=sameTime, Question=question }
+            }, new[] { new StudentWrongQuestionProgress { QuestionId=1, IsMastered=true,
+                LastWrongAtUtc=sameTime, LastPracticedAtUtc=sameTime.AddDays(1), LastPracticedSnapshotAnswerId=previousSnapshot,
+                PracticeAttempts=7, CorrectPracticeCount=5 } }, null, true, new QuestionStrategyFactory());
+            var item = page.Items.Single();
+            Assert.That(item.SnapshotAnswerId, Is.EqualTo(11));
+            Assert.That(item.IsMastered, Is.EqualTo(previousSnapshot==11));
+            Assert.That(item.PracticeAttempts, Is.EqualTo(7));
+            Assert.That(item.CorrectPracticeCount, Is.EqualTo(5));
+        }
+
         [Test]
         public void ApplyPracticeOutcome_CorrectSetsMastered_IncorrectClearsMastered()
         {
@@ -259,17 +284,19 @@ namespace itexam_v2.Tests
             var t1 = new DateTime(2026, 11, 21, 9, 0, 0, DateTimeKind.Utc);
             var t2 = new DateTime(2026, 11, 22, 9, 0, 0, DateTimeKind.Utc);
 
-            WrongQuestionPracticeService.ApplyPracticeOutcome(progress, isCorrect: true, lastWrongAtUtc: lastWrong, practicedAtUtc: t1);
+            WrongQuestionPracticeService.ApplyPracticeOutcome(progress, isCorrect: true, lastWrongAtUtc: lastWrong, practicedAtUtc: t1, snapshotAnswerId: 17);
             Assert.That(progress.PracticeAttempts, Is.EqualTo(1));
             Assert.That(progress.CorrectPracticeCount, Is.EqualTo(1));
             Assert.That(progress.IsMastered, Is.True);
             Assert.That(progress.LastPracticedAtUtc, Is.EqualTo(t1));
+            Assert.That(progress.LastPracticedSnapshotAnswerId, Is.EqualTo(17));
 
-            WrongQuestionPracticeService.ApplyPracticeOutcome(progress, isCorrect: false, lastWrongAtUtc: lastWrong, practicedAtUtc: t2);
+            WrongQuestionPracticeService.ApplyPracticeOutcome(progress, isCorrect: false, lastWrongAtUtc: lastWrong, practicedAtUtc: t2, snapshotAnswerId: 18);
             Assert.That(progress.PracticeAttempts, Is.EqualTo(2));
             Assert.That(progress.CorrectPracticeCount, Is.EqualTo(1));
             Assert.That(progress.IsMastered, Is.False);
             Assert.That(progress.LastPracticedAtUtc, Is.EqualTo(t2));
+            Assert.That(progress.LastPracticedSnapshotAnswerId, Is.EqualTo(18));
         }
 
         [Test]
@@ -300,12 +327,12 @@ namespace itexam_v2.Tests
             var service = CreateServiceWithUninitializedDb();
 
             var teacherRes = await service.CheckPracticeAnswerAsync(
-                new WrongQuestionPracticeCheckInputModel { QuestionId = 1, StudentAnswerJson = "{\"selectedId\":\"A\"}" },
+                new WrongQuestionPracticeCheckInputModel { QuestionId = 1, SnapshotAnswerId = 10, StudentAnswerJson = "{\"selectedId\":\"A\"}" },
                 new UserSessionModel { UserId = 1, Role = UserRole.Teacher, SchoolId = 1 });
             Assert.That(teacherRes.IsSuccess, Is.False);
 
             var emptyRes = await service.CheckPracticeAnswerAsync(
-                new WrongQuestionPracticeCheckInputModel { QuestionId = 1, StudentAnswerJson = "   " },
+                new WrongQuestionPracticeCheckInputModel { QuestionId = 1, SnapshotAnswerId = 10, StudentAnswerJson = "   " },
                 new UserSessionModel { UserId = 2, Role = UserRole.Student, SchoolId = 1 });
             Assert.That(emptyRes.IsSuccess, Is.False);
         }
