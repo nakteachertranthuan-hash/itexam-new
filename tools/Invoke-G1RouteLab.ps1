@@ -558,7 +558,7 @@ try{
  Need ((Get-AuthenticodeSignature -LiteralPath $installer).Status -eq 'Valid') 'SQL installer signature unverified.'
  $script:sqlInstallAttempted=$true
  $p=Start-Process -FilePath $installer -ArgumentList @('/IACCEPTSQLSERVERLICENSETERMS','/ENU','/ACTION=Install','/quiet') -PassThru
- if(-not $p.WaitForExit(900000)){throw 'SQL install exceeded 15 minutes.'}
+ if(-not $p.WaitForExit(900000)){try{$p.Kill();[void]$p.WaitForExit(30000)}catch{};throw 'Owned SQL installer exceeded 15 minutes.'}
  Need ($p.ExitCode -eq 0) "SQL install failed or requires reboot, exit=$($p.ExitCode)."
  $service='MSSQL$SQLEXPRESS'
  Need (Get-Service -Name $service -ErrorAction SilentlyContinue) 'Full SQL Express service not available.'
@@ -643,7 +643,8 @@ try{
  Need ((Get-FileHash -LiteralPath $odbc -Algorithm SHA256).Hash -ceq '21EF69E4B942F18ACED55FA7C3A8D7263004E113A96690BAC7509645E1B1A310') 'ODBC driver installer checksum mismatch.'
  Need ((Get-AuthenticodeSignature -LiteralPath $odbc).Status -eq 'Valid') 'ODBC driver signature unverified.'
  $odbcInstall=Start-Process -FilePath msiexec.exe -ArgumentList @('/i',('"'+$odbc+'"'),'/quiet','/norestart','IACCEPTMSODBCSQLLICENSETERMS=YES') -PassThru
- Need ($odbcInstall.WaitForExit(180000) -and $odbcInstall.ExitCode -eq 0) 'ODBC driver setup failed or needs restart.'
+ if(-not $odbcInstall.WaitForExit(180000)){try{$odbcInstall.Kill();[void]$odbcInstall.WaitForExit(30000)}catch{};throw 'Owned ODBC installer timed out.'}
+ Need ($odbcInstall.ExitCode -eq 0) 'ODBC driver setup failed or needs restart.'
  Native 'python.exe' @('-m','pip','install','--disable-pip-version-check','--only-binary=:all:','pyodbc==5.2.0')
  Native 'python.exe' @('-c',"import pyodbc; assert 'ODBC Driver 18 for SQL Server' in pyodbc.drivers()")
  $kzip=Join-Path $downloads 'k6.zip'

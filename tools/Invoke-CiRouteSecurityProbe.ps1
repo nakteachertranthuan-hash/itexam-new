@@ -284,10 +284,21 @@ AND (@lesson=0 OR EXISTS (SELECT 1 FROM dbo.Lessons l WHERE l.Id=@lesson AND l.S
  $logRoot=[Environment]::ExpandEnvironmentVariables([string]$website.logFile.directory)
  Need ($website.logFile.enabled -and $website.logFile.logFormat.ToString() -eq 'W3C') 'Site-specific W3C log unavailable.'
  $ownedLogs=Join-Path $logRoot ('W3SVC'+$website.id)
+ function Read-OwnedG1Log([string]$path){
+  $item=Get-Item -LiteralPath $path
+  Need (-not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $item.Length -le 16777216) 'Owned scoped log bound/link invalid.'
+  # IIS and metrics logs may be open for append; explicitly allow existing write locks.
+  $stream=[IO.File]::Open($item.FullName,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+  try{
+   Need ($stream.Length -le 16777216) 'Owned log exceeded bound.'
+   $reader=[IO.StreamReader]::new($stream,[Text.Encoding]::UTF8,$true)
+   try{return $reader.ReadToEnd()}finally{$reader.Dispose()}
+  }finally{$stream.Dispose()}
+ }
  $observed=$false
- for($i=0;$i -lt 30 -and -not $observed;$i++){
+ for($i=0;$i -lt 120 -and -not $observed;$i++){
   foreach($file in @(Get-ChildItem -LiteralPath $ownedLogs -Filter '*.log' -File -ErrorAction SilentlyContinue)){
-   $value=[IO.File]::ReadAllText($file.FullName)
+   $value=Read-OwnedG1Log $file.FullName
    Assert-NoG1ProbeSecrets $value
    if($value -match '\bPOST\s+/Exam/StartExam\b'){$observed=$true}
   }
@@ -296,7 +307,7 @@ AND (@lesson=0 OR EXISTS (SELECT 1 FROM dbo.Lessons l WHERE l.Id=@lesson AND l.S
  Need $observed 'No actual StartExam W3C log observed; cannot claim log check.'
  $metricFiles=@(Get-ChildItem -LiteralPath (Join-Path $site 'App_Data') -Filter 'itexam-load-metrics.jsonl*' -File)
  foreach($file in @($metricFiles)+@(Get-ChildItem -LiteralPath $private -File)){
-  $value=[IO.File]::ReadAllText($file.FullName)
+  $value=Read-OwnedG1Log $file.FullName
   Assert-NoG1ProbeSecrets $value
  }
  $stage='protected fixture code restoration'
