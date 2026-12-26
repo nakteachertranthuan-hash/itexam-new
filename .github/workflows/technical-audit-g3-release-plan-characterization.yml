@@ -1,0 +1,276 @@
+name: ITExam explicit SQL release-plan characterization
+on:
+  push:
+    branches:
+      - qa/technical-audit-g3-release-plan-characterization
+permissions:
+  contents: read
+concurrency:
+  group: itexam-g3-release-plan-characterization-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  windows:
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/qa/technical-audit-g3-release-plan-characterization' && github.event_name == 'push'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      ITEXAM_EXPECTED_IMAGE: windows-2025
+      ITEXAM_G3_RELEASE_PLAN_DIAGNOSTIC: release-plan-v1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+          ref: ${{ github.sha }}
+      - name: Verify test-only candidate and exact frozen source
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or
+              $env:GITHUB_REF -cne 'refs/heads/qa/technical-audit-g3-release-plan-characterization' -or
+              $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+              $env:RUNNER_OS -cne 'Windows' -or $env:ITEXAM_EXPECTED_IMAGE -cne 'windows-2025' -or
+              $env:ITEXAM_G3_RELEASE_PLAN_DIAGNOSTIC -cne 'release-plan-v1') {
+            throw 'Only exact one-shot hosted Windows 2025 diagnostics are authorized.'
+          }
+          if ((& git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA -or $LASTEXITCODE -ne 0) { throw 'Source SHA mismatch.' }
+          if ((& git status --porcelain --untracked-files=no)) { throw 'Tracked checkout must be clean.' }
+          $parent = (& git rev-parse 'HEAD^').Trim()
+          if ($LASTEXITCODE -ne 0 -or $parent -cne '38da4c83882062d2253b85ecdcb310e7e94b16df') { throw 'Exact reviewed test-only parent mismatch.' }
+          $base = (& git rev-parse 'HEAD^^').Trim()
+          if ($LASTEXITCODE -ne 0 -or $base -cne '03f7ac7df1c34fa97c06729fcb2ff76aafd52d3f') { throw 'Exact frozen runtime grandparent mismatch.' }
+          $allChanges = @(& git diff --name-only $base HEAD)
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot check exact changed paths.' }
+          $expected = @('itexam-v2.Tests/LocalLoginReleasePlanCharacterizationTests.cs',
+            'itexam-v2.Tests/itexam-v2.Tests.csproj','.github/workflows/technical-audit-g3-release-plan-characterization.yml')
+          if ($allChanges.Count -ne $expected.Count -or @(Compare-Object $expected $allChanges -CaseSensitive).Count -ne 0) {
+            throw 'Only reviewed fixture, compile include and dedicated workflow may differ.'
+          }
+          $changed = @(& git diff --name-only $parent HEAD)
+          if ($LASTEXITCODE -ne 0 -or $changed.Count -ne 1 -or
+              $changed[0] -cne '.github/workflows/technical-audit-g3-release-plan-characterization.yml') { throw 'Workflow-only diagnostic, no runtime or test changes.' }
+          $pins = @{
+            'itexam-v2.Tests/CurrentPasswordLoginBenchmarkTests.cs' = 'c29ce0b4f88cd404ed823ac4323731dc1b8fb266'
+            'itexam-v2.Tests/SecurityAuditG1Tests.cs' = '7f78d87ffbf5947ef208a867b917231d9b7b2acc'
+            'itexam-v2.Tests/LocalLoginReleasePlanCharacterizationTests.cs' = '7cb9d232adc928ef0386024b43b7b153ef295bc0'
+            'itexam-v2.Tests/itexam-v2.Tests.csproj' = '5c641f2d315e4fd438b41efedbb23344eec90051'
+            'Services/Auth/LocalLoginThrottle.cs' = 'e9735b04fe9d77fb3c4f88afd728df7b8fc6a4dc'
+            'Services/Auth/AccountOrchestratorService.cs' = '7e24b7d6cd65e756873a53a7bfc4f05feffc8fe1'
+            'Helpers/Security/PasswordHasherHelper.cs' = 'bd368490d2f1ca42559d4169071a672af8c85b8c'
+            'Migrations/202612260815000_AddLocalLoginThrottle.cs' = '9087464bac2a723dd1d16340941ba12b48e150b7'
+            'Migrations/202612260815000_AddLocalLoginThrottle.Designer.cs' = '42a86d37631c07139be09c303431d58595db6b20'
+            'Migrations/202612260815000_AddLocalLoginThrottle.resx' = '266d20e6c59105a688734d5a085b691f40a24363'
+            'Migrations/202612261515000_AddSubmittedViewerVerification.cs' = 'f08fa35f930d520ade636abde8d059a8c97c3609'
+            'Migrations/202612261515000_AddSubmittedViewerVerification.Designer.cs' = '1c508c2a882d7f176a05fe8e81a37cf3a42dd4b0'
+            'Migrations/202612261515000_AddSubmittedViewerVerification.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
+            'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.cs' = 'a5c545a27b66582d593723b3acbe7e326511ef06'
+            'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.Designer.cs' = '63f84e3e6bf0b7254680f28ce374a894abb5d270'
+            'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
+            'Migrations/202612261535000_AddPracticeWriterIntentJournal.cs' = '8d7beea9733e52bcdb66546377b04a6a776530de'
+            'Migrations/202612261535000_AddPracticeWriterIntentJournal.Designer.cs' = '7a1ebf15eff73b665640440853e137cb40737afb'
+            'Migrations/202612261535000_AddPracticeWriterIntentJournal.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
+            'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.cs' = 'de95bcabca13f43dd1fcf646d1e78a12402255fe'
+            'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.Designer.cs' = 'c2e248a975221fc78074292b32f314f1ab1ea552'
+            'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
+            'Migrations/202612261555000_AddPracticeClosureIntents.cs' = 'd7f4d465c9c1e9f870dd3083e2637bfcee05918c'
+            'Migrations/202612261555000_AddPracticeClosureIntents.Designer.cs' = '1b58f1f38fb47dfb82e2ab23a8e8821aa0d59d02'
+            'Migrations/202612261555000_AddPracticeClosureIntents.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
+            'Migrations/202612261605000_AddDurableStudentImportJobs.cs' = '78ade2df79697b9bc2429e808d0725b27b38aa93'
+            'Migrations/202612261605000_AddDurableStudentImportJobs.Designer.cs' = 'aab499e5ef96f4ef8cecbffde35b55f002c1e2b1'
+            'Migrations/202612261605000_AddDurableStudentImportJobs.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
+            'Migrations/202612261615000_AddPracticeGradeIntents.Designer.cs' = 'e7c48c6a56b50087e21fc8b866389ad7b1f28c13'
+            'Migrations/202612261615000_AddPracticeGradeIntents.cs' = '7254a01f7de947ea4677322643f4a44fc619e490'
+            'Migrations/202612261615000_AddPracticeGradeIntents.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
+          }
+          foreach ($path in $pins.Keys) {
+            $blob = (& git rev-parse ("HEAD:" + $path)).Trim()
+            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Exact benchmark, runtime or migration pin changed.' }
+          }
+      - name: Record actual runner environment (aggregate only)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = 'ReleasePlanDiagnostic.txt'
+          $os = Get-CimInstance Win32_OperatingSystem
+          if ($os.Caption -notmatch 'Windows Server 2025(?: |$)') { throw 'Actual OS does not match requested hosted image.' }
+          @(
+            "requested-image=$env:ITEXAM_EXPECTED_IMAGE",
+            "image-os=$env:ImageOS",
+            "image-version=$env:ImageVersion",
+            "actual-os=$($os.Caption)",
+            "os-version=$($os.Version)",
+            "os-build=$($os.BuildNumber)",
+            "logical-cpu=$([Environment]::ProcessorCount)",
+            "is-64-bit=$([Environment]::Is64BitOperatingSystem)",
+            "source-sha=$env:GITHUB_SHA",
+            "run-id=$env:GITHUB_RUN_ID",
+            "run-attempt=$env:GITHUB_RUN_ATTEMPT",
+            'phase=runner-verified'
+          ) | Set-Content -LiteralPath $report -Encoding UTF8
+          Get-Content -LiteralPath $report
+      - uses: microsoft/setup-msbuild@v2
+      - name: Verify tracked private-file and secret-shape guard
+        shell: powershell
+        run: |
+          python -B tools/check_tracked_secrets.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/check_tracked_secrets.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify read-only QA config guard offline
+        shell: powershell
+        run: |
+          & .\tools\Test-QAConfig-ReadOnlyFixture.ps1
+      - name: Prepare disposable configuration
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item AppSettings.example.config AppSettings.config
+          $cs = 'Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_CI_Unused;Integrated Security=True;Connect Timeout=30'
+          Set-Content -Path App_Data/ITExamConfig/connectionStrings.config -Value "<connectionStrings><add name=`"ItExamDbConnection`" connectionString=`"$cs`" providerName=`"System.Data.SqlClient`" /></connectionStrings>" -Encoding UTF8
+          $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+          $validation = New-Object byte[] 64
+          $decryption = New-Object byte[] 32
+          $rng.GetBytes($validation)
+          $rng.GetBytes($decryption)
+          $rng.Dispose()
+          $vk = [BitConverter]::ToString($validation).Replace('-', '')
+          $dk = [BitConverter]::ToString($decryption).Replace('-', '')
+          Set-Content -Path App_Data/ITExamConfig/machineKey.config -Value "<machineKey validationKey=`"$vk`" decryptionKey=`"$dk`" validation=`"HMACSHA256`" decryption=`"AES`" />" -Encoding UTF8
+      - name: Restore NuGet packages
+        run: nuget restore itexam-v2.sln -NonInteractive
+      - name: Build exact frozen Release with Razor compilation
+        run: msbuild itexam-v2.sln /m /p:Configuration=Release /p:MvcBuildViews=true /verbosity:minimal
+      - name: Start fresh private LocalDB once and record actual engine
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = 'ReleasePlanDiagnostic.txt'
+          'phase=localdb-starting' | Add-Content -LiteralPath $report
+          # The diagnostic may not install, select a fallback version, change registry/storage,
+          # delete/recreate an instance, increase timeouts or retry a failed startup.
+          $localdb = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
+          if (-not $localdb) { throw 'SqlLocalDB executable unavailable on this hosted image; no benchmark.' }
+          $exe = $localdb.Source
+          $versions = @(& $exe versions)
+          if ($LASTEXITCODE -ne 0 -or $versions.Count -eq 0) { throw 'Cannot identify installed LocalDB versions.' }
+          'installed-localdb-versions:' | Add-Content -LiteralPath $report
+          $versions | Add-Content -LiteralPath $report
+          $versions | Write-Host
+          $existing = @(& $exe info)
+          if ($LASTEXITCODE -ne 0 -or @($existing | Where-Object { $_.Trim() -ceq 'ITExam_CI' }).Count -ne 0) { throw 'Fresh diagnostic instance required.' }
+          & $exe create ITExam_CI
+          if ($LASTEXITCODE -ne 0) { throw 'LocalDB create failed; no benchmark.' }
+          & $exe start ITExam_CI
+          if ($LASTEXITCODE -ne 0) { throw 'LocalDB start failed; no benchmark.' }
+          # The tool may report success despite startup failure. Require real SQL proof,
+          # once only; no secondary engine, no restart and no synthetic prewarm.
+          $cs = 'Data Source=(localdb)\ITExam_CI;Initial Catalog=master;Integrated Security=True;Connect Timeout=10;Pooling=False'
+          $probe = [System.Data.SqlClient.SqlConnection]::new($cs)
+          try {
+            $probe.Open()
+            $cmd = $probe.CreateCommand()
+            try {
+              $cmd.CommandTimeout = 10
+              $cmd.CommandText = "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128)), CAST(SERVERPROPERTY('Edition') AS nvarchar(128)), CAST(SERVERPROPERTY('EngineEdition') AS int)"
+              $reader = $cmd.ExecuteReader()
+              try {
+                if (-not $reader.Read()) { throw 'LocalDB engine proof missing; no benchmark.' }
+                $engine = @("sql-version=$($reader.GetString(0))", "sql-edition=$($reader.GetString(1))", "sql-engine-edition=$($reader.GetInt32(2))")
+                $engine | Add-Content -LiteralPath $report
+                $engine | Write-Host
+              } finally { $reader.Dispose() }
+            } finally { $cmd.Dispose() }
+          } finally { $probe.Dispose() }
+          'phase=localdb-sql-verified' | Add-Content -LiteralPath $report
+          $suffix = "${{ github.run_id }}_${{ github.run_attempt }}"
+          $prefix = 'Data Source=(localdb)\ITExam_CI;Integrated Security=True;Connect Timeout=30;Initial Catalog='
+          "ITEXAM_SECURITY_TEST_SQL=${prefix}ITExam_Security_${suffix}_ReleasePlanDiagnostic" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          if (-not (Test-Path 'itexam-v2.Tests/bin/Release/EntityFramework.SqlServer.dll')) { throw 'EF SQL provider missing from regression output' }
+          $cfg = @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <configSections>
+              <section name="entityFramework" type="System.Data.Entity.Internal.ConfigFile.EntityFrameworkSection, EntityFramework" requirePermission="false"/>
+            </configSections>
+            <connectionStrings>
+              <add name="ItExamDbConnection" connectionString="Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_CI_Unused;Integrated Security=True" providerName="System.Data.SqlClient" />
+            </connectionStrings>
+            <entityFramework><providers><provider invariantName="System.Data.SqlClient" type="System.Data.Entity.SqlServer.SqlProviderServices, EntityFramework.SqlServer"/></providers></entityFramework>
+          </configuration>
+          '@
+          Set-Content -Path 'itexam-v2.Tests/bin/Release/itexam-v2.Tests.exe.config' -Value $cfg -Encoding UTF8
+
+
+      - name: Run one explicit release-plan test and retain aggregate observations only
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = 'ReleasePlanDiagnostic.txt'
+          'phase=single-explicit-diagnostic-starting' | Add-Content -LiteralPath $report
+          $required = 'itexam_v2.Tests.LocalLoginReleasePlanCharacterizationTests.ExactGuardedReleasePredicateParityAndBoundedAggregatePlanEvidence'
+          $filter = '--test=' + $required
+          $safeAggregates = [System.Collections.Generic.List[string]]::new()
+          $measuredGroups = [System.Collections.Generic.List[string]]::new()
+          $safePatterns = @(
+            '^release-plan database-compatibility=[0-9]+$',
+            '^release semantic parity: (matching|one-replaced|one-missing|one-zero|matching-expired|all-replaced)$',
+            '^release-plan noise-rows=(0|4096) variant=(exact-or|typed-values-join) observations=4 table-logical-reads-med=[0-9.,]+ min=[0-9]+ max=[0-9]+ update-plan-seek-counts=([0-9]+,){3}[0-9]+ update-plan-scan-counts=([0-9]+,){3}[0-9]+ update-plan-write-counts=([0-9]+,){3}[0-9]+ instrumented-lock-acquire-us-med=[0-9.,]+ instrumented-dml-us-med=[0-9.,]+ instrumented-transaction-us-med=[0-9.,]+ min=[0-9]+ max=[0-9]+$',
+            '^release-plan diagnostic complete: semantic checks and bounded aggregate observations; no deployment or performance improvement claim from pass status alone\.$'
+          )
+          # Raw plan XML/SQL/messages are not written by the test. Retain only
+          # matching full aggregate lines, in memory until the command finishes.
+          # Do not copy native output or the full test log into artifacts.
+          & .\itexam-v2.Tests\bin\Release\itexam-v2.Tests.exe $filter --result=TestResult.xml --labels=On | ForEach-Object {
+            $line = ([string]$_).Trim()
+            foreach ($pattern in $safePatterns) {
+              if ($line -cmatch $pattern -and $line.Length -le 900 -and $safeAggregates.Count -lt 32) {
+                $safeAggregates.Add($line)
+                if ($line -cmatch '^release-plan noise-rows=(0|4096) variant=(exact-or|typed-values-join) observations=4 ') {
+                  $measuredGroups.Add($Matches[1] + ':' + $Matches[2])
+                }
+                Write-Host $line
+                break
+              }
+            }
+          }
+          $testExit = $LASTEXITCODE
+          "nunit-exit=$testExit" | Add-Content -LiteralPath $report
+          'allowlisted-aggregate-lines:' | Add-Content -LiteralPath $report
+          $safeAggregates | Add-Content -LiteralPath $report
+          if (-not (Test-Path -LiteralPath 'TestResult.xml')) {
+            'outcome=diagnostic-evidence-unavailable-HOLD' | Add-Content -LiteralPath $report
+            throw 'Exact NUnit evidence missing; no repeat or fallback.'
+          }
+          [xml]$xml = Get-Content -LiteralPath 'TestResult.xml'
+          $cases = @($xml.SelectNodes('//test-case'))
+          if ($cases.Count -ne 1 -or $cases[0].fullname -cne $required) {
+            'outcome=exact-test-selection-incomplete-HOLD' | Add-Content -LiteralPath $report
+            throw 'Unexpected NUnit test selection.'
+          }
+          "$($cases[0].fullname): $($cases[0].result); assertions=$($cases[0].asserts)" | Add-Content -LiteralPath $report
+          if ($testExit -ne 0 -or [int]$xml.'test-run'.total -ne 1 -or [int]$xml.'test-run'.passed -ne 1 -or
+              [int]$xml.'test-run'.failed -ne 0 -or [int]$xml.'test-run'.warnings -ne 0 -or
+              [int]$xml.'test-run'.skipped -ne 0 -or [int]$xml.'test-run'.inconclusive -ne 0 -or $cases[0].result -cne 'Passed') {
+            'outcome=semantic-or-native-plan-observation-incomplete-HOLD-not-measured-no-improvement' | Add-Content -LiteralPath $report
+            throw 'Explicit diagnostic incomplete or failed; preserve evidence and HOLD.'
+          }
+          $expectedGroups = @('0:exact-or','0:typed-values-join','4096:exact-or','4096:typed-values-join')
+          if ($measuredGroups.Count -ne $expectedGroups.Count -or @(Compare-Object $expectedGroups @($measuredGroups) -CaseSensitive).Count -ne 0) {
+            'outcome=aggregate-plan-observations-incomplete-HOLD' | Add-Content -LiteralPath $report
+            throw 'Four exact measured groups required; no fallback/repeat.'
+          }
+          # Completion means the semantic/ownership and actual native plan/IO
+          # observations were obtained. A green test does not imply lower reads,
+          # shorter tenure, or permission to change the runtime predicate.
+          'outcome=measured-comparison-complete-review-improvement-or-HOLD' | Add-Content -LiteralPath $report
+          Get-Content -LiteralPath $report
+      - name: Publish exact aggregate and NUnit diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: itexam-g3-release-plan-characterization-windows-2025
+          path: |
+            ReleasePlanDiagnostic.txt
+            TestResult.xml
+          if-no-files-found: ignore
+          retention-days: 7
