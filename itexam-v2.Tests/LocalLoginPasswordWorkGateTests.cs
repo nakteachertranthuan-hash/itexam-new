@@ -144,8 +144,9 @@ namespace itexam_v2.Tests
             using(var canceled=new CancellationTokenSource())
             {
                 canceled.Cancel();
-                await Denied(cs,gate,new LoginDeviceAttempt { IpAddress=peer,PasswordWorkCancellation=canceled.Token },
-                    password,PasswordWorkAdmission.Cancelled,false);
+                var cancelledBeforeIngress=new LoginDeviceAttempt { IpAddress=peer,PasswordWorkCancellation=canceled.Token };
+                await Denied(cs,gate,cancelledBeforeIngress,password,PasswordWorkAdmission.NotStarted,false);
+                Assert.That(cancelledBeforeIngress.LoginAdmissionOutcome,Is.EqualTo(LoginAdmissionOutcome.Cancelled));
             }
             await CheckBuckets(cs,id,name,peer,1);
             await CheckUnchanged(cs,id,legacy,originalStamp);
@@ -370,7 +371,8 @@ namespace itexam_v2.Tests
             using (var cancellation = new CancellationTokenSource())
             {
                 var queuedAttempt = new LoginDeviceAttempt { IpAddress=peer, PasswordWorkCancellation=cancellation.Token };
-                var pending = Denied(cs, gate, queuedAttempt, password, PasswordWorkAdmission.ReservationExpired, false);
+                var outerShort=new LocalLoginAdmissionGate(1,2,TimeSpan.FromSeconds(1));
+                var pending = Denied(cs, gate, queuedAttempt, password, PasswordWorkAdmission.ReservationExpired, false,outerShort);
                 try
                 {
                     await WaitForQueuedRequest(gate, pending);
@@ -411,6 +413,170 @@ namespace itexam_v2.Tests
             Assert.That(await ReadBurstExpiry(cs, burst), Is.GreaterThan(expiry));
             await CheckUnchanged(cs, fixture.Item1, fixture.Item2, fixture.Item3);
             TestContext.WriteLine("Actual SQL burst expiry: admitted=2,2,2,2; unused-refund=1,1,1,1; next wrong after rollover=2,2,2,1; no proof/session mutation for expired waiter.");
+        }
+
+        [TestCase("correct")]
+        [TestCase("wrong")]
+        [TestCase("unknown")]
+        [TestCase("disabled")]
+        [TestCase("alias")]
+        [TestCase("cancel")]
+        [TestCase("quota")]
+        [TestCase("uncertain")]
+        [TestCase("second-expiry")]
+        public async Task FreshReservationAfterRealRolloverIsBoundedAndGenerationSafe(string scenario)
+        {
+            string cs=EdgeConnection("_Rollover"+scenario.Replace("-",""));
+            const string name="hs_khoi6",peer="192.0.2.215";
+            string password=Guid.NewGuid().ToString("N");
+            var fixture=await SeedEdgeUser(cs,name,password);
+            string identifier=scenario=="unknown"?"synthetic_missing_user":name;
+            int id=scenario=="unknown"?0:fixture.Item1;
+            var keys=LocalLoginThrottle.BucketKeys(id,identifier,peer);
+            var seedCpu=new LocalLoginPasswordWorkGate(1,2,TimeSpan.FromSeconds(5));
+            using(var db=Open(cs))
+            {
+                var session=new TestSession();
+                var service=new AccountOrchestratorService(db,session,new AuthProviderFactory(),new AuthVerificationService(db,session),null,seedCpu);
+                var prior=await service.SignInLocalAsync(new LoginViewModel{UsernameOrEmail=identifier,Password=password+"-wrong"},new LoginDeviceAttempt{IpAddress=peer});
+                Assert.That(prior.IsSuccess,Is.False);
+                Assert.That(prior.Message,Is.EqualTo(LocalLoginThrottle.InvalidCredentials));
+            }
+            Assert.That(await ReadEdgeCounts(cs,id,identifier,peer),Is.EqualTo(new[]{1,1,1,1}));
+            if(scenario=="disabled")
+                using(var db=Open(cs))
+                    await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.Users SET IsActive=0 WHERE Id=@p0",fixture.Item1);
+            // Genuine stored SQL expiry, not a simulated application timer.
+            await SetBurstExpiry(cs,keys[3],3);
+            DateTime oldExpiry=await ReadBurstExpiry(cs,keys[3]);
+            var gate=new LocalLoginPasswordWorkGate(1,2,TimeSpan.FromSeconds(15));
+            var ingress=new LocalLoginAdmissionGate(1,2,TimeSpan.FromSeconds(20));
+            using(var cancellation=new CancellationTokenSource())
+            using(var held=await gate.TryEnterAsync(CancellationToken.None))
+            {
+                var attempt=new LoginDeviceAttempt{IpAddress=peer,PasswordWorkCancellation=cancellation.Token};
+                var session=new TestSession();
+                var observer=new RolloverObserver(cs,scenario,fixture.Item1,keys,cancellation);
+                DbInterception.Add(observer);
+                try
+                {
+                    using(var db=Open(cs))
+                    {
+                        var service=new AccountOrchestratorService(db,session,new AuthProviderFactory(),new AuthVerificationService(db,session),null,gate,ingress);
+                        string supplied=scenario=="wrong"?password+"-wrong":password;
+                        var pending=service.SignInLocalAsync(new LoginViewModel{UsernameOrEmail=identifier,Password=supplied},attempt);
+                        try
+                        {
+                            await WaitForQueuedRequest(gate,pending);
+                            Assert.That(await ReadEdgeCounts(cs,id,identifier,peer),Is.EqualTo(new[]{2,2,2,2}));
+                            bool expectProof=scenario=="correct" || scenario=="wrong" || scenario=="unknown" || scenario=="disabled";
+                            if(expectProof)
+                            {
+                                var timer=System.Diagnostics.Stopwatch.StartNew();
+                                while(!(attempt.FreshReservationRetryCount==1 && gate.Outstanding==2) &&
+                                    !pending.IsCompleted && timer.Elapsed<TimeSpan.FromSeconds(8)) await Task.Delay(10);
+                                Assert.That(pending.IsCompleted,Is.False,"fresh normal reservation should wait for CPU");
+                                Assert.That(attempt.FreshReservationRetryCount,Is.EqualTo(1));
+                                Assert.That(observer.Reserves,Is.EqualTo(2));
+                                Assert.That(observer.ConfirmedRefunds,Is.EqualTo(1));
+                                Assert.That(await ReadBurstExpiry(cs,keys[3]),Is.GreaterThan(oldExpiry));
+                                held.Dispose();
+                            }
+                            var result=await pending;
+                            Assert.That(result.IsSuccess,Is.EqualTo(scenario=="correct"));
+                            if(scenario=="disabled") Assert.That(result.Message,Does.Contain("đã bị khóa"));
+                            else if(scenario!="correct") Assert.That(result.Message,Is.EqualTo(LocalLoginThrottle.InvalidCredentials));
+                            Assert.That(attempt.PasswordProofStarted,Is.EqualTo(expectProof));
+                            Assert.That(session.GetCurrentSession()!=null,Is.EqualTo(scenario=="correct"));
+                            Assert.That(observer.ConfirmedRefunds,Is.EqualTo(1),"old unused refund sent exactly once");
+                            bool second=expectProof || scenario=="quota" || scenario=="second-expiry";
+                            Assert.That(observer.Reserves,Is.EqualTo(second?2:1),"never third reserve");
+                            Assert.That(attempt.FreshReservationRetryCount,Is.EqualTo(second?1:0));
+                            int expectedOrdinaryRelease=scenario=="correct" || scenario=="disabled" || scenario=="second-expiry"?1:0;
+                            Assert.That(observer.OrdinaryReleases,Is.EqualTo(expectedOrdinaryRelease),"no duplicate old decrement");
+                            int[] expected;
+                            if(scenario=="correct" || scenario=="disabled") expected=new[]{1,1,1,0};
+                            else if(scenario=="wrong" || scenario=="unknown") expected=new[]{2,2,2,1};
+                            else if(scenario=="quota") expected=new[]{LocalLoginThrottle.AccountLimit,1,1,1};
+                            else if(scenario=="uncertain") expected=new[]{0,2,2,2};
+                            else if(scenario=="second-expiry") expected=new[]{1,1,1,0};
+                            else expected=new[]{1,1,1,1};
+                            Assert.That(await ReadEdgeCounts(cs,id,identifier,peer),Is.EqualTo(expected));
+                            if(scenario!="correct") await CheckUnchanged(cs,fixture.Item1,fixture.Item2,fixture.Item3);
+                            else using(var check=Open(cs))
+                            {
+                                var user=await check.Users.AsNoTracking().SingleAsync(u=>u.Id==fixture.Item1);
+                                Assert.That(user.PasswordHash,Does.StartWith(PasswordHasherHelper.CurrentIterations+"."));
+                                Assert.That(user.ActiveSessionStamp,Is.EqualTo(user.SecurityStamp));
+                            }
+                            TestContext.WriteLine("Rollover scenario="+scenario+" reserve="+observer.Reserves+
+                                " verified-unused-refund="+observer.ConfirmedRefunds+" ordinary-release="+observer.OrdinaryReleases+
+                                " actual-proof="+attempt.PasswordProofStarted+" fresh-retries="+attempt.FreshReservationRetryCount);
+                        }
+                        finally
+                        {
+                            cancellation.Cancel();held.Dispose();
+                            try { await pending; } catch {}
+                        }
+                    }
+                }
+                finally {DbInterception.Remove(observer);}
+            }
+            Assert.That(gate.Outstanding,Is.Zero);
+            Assert.That(ingress.Outstanding,Is.Zero);
+        }
+
+        private sealed class RolloverObserver:DbCommandInterceptor
+        {
+            private readonly string _cs,_scenario;
+            private readonly int _id;
+            private readonly string[] _keys;
+            private readonly CancellationTokenSource _cancel;
+            private int _reserves,_confirmed,_ordinary,_clockReads;
+            internal int Reserves=>Volatile.Read(ref _reserves);
+            internal int ConfirmedRefunds=>Volatile.Read(ref _confirmed);
+            internal int OrdinaryReleases=>Volatile.Read(ref _ordinary);
+            internal RolloverObserver(string cs,string scenario,int id,string[] keys,CancellationTokenSource cancel)
+            {_cs=cs;_scenario=scenario;_id=id;_keys=keys;_cancel=cancel;}
+
+            public override void ReaderExecuting(DbCommand command,DbCommandInterceptionContext<DbDataReader> context)
+            {
+                if(command.CommandText==LocalLoginThrottle.ReserveSql)
+                {
+                    int n=Interlocked.Increment(ref _reserves);
+                    if(n==2 && _scenario=="second-expiry")
+                        Execute("UPDATE dbo.LocalLoginThrottleBuckets SET AttemptCount=0,ExpiresAtUtc=DATEADD(second,2,SYSUTCDATETIME()) WHERE BucketKey=@key",_keys[3]);
+                }
+                else if(command.CommandText==LocalLoginThrottle.ConfirmedUnusedRefundSql)
+                {
+                    Interlocked.Increment(ref _confirmed);
+                    if(_scenario=="uncertain")
+                        Execute("UPDATE dbo.LocalLoginThrottleBuckets SET AttemptCount=0 WHERE BucketKey=@key",_keys[0]);
+                }
+                else if(command.CommandText==LocalLoginThrottle.GenerationRemainingSql && Interlocked.Increment(ref _clockReads)==1)
+                {
+                    if(_scenario=="alias")
+                        Execute("UPDATE dbo.Users SET Username=N'synthetic_renamed_rollover' WHERE Id=@id",null);
+                    else if(_scenario=="cancel") _cancel.Cancel();
+                    else if(_scenario=="quota")
+                        Execute("UPDATE dbo.LocalLoginThrottleBuckets SET AttemptCount=30 WHERE BucketKey=@key",_keys[0]);
+                }
+            }
+            public override void NonQueryExecuting(DbCommand command,DbCommandInterceptionContext<int> context)
+            {
+                if(command.CommandText==LocalLoginThrottle.ReleaseSql) Interlocked.Increment(ref _ordinary);
+            }
+            private void Execute(string sql,string key)
+            {
+                using(var cn=new SqlConnection(_cs))
+                using(var cmd=new SqlCommand(sql,cn))
+                {
+                    cn.Open();
+                    cmd.Parameters.AddWithValue("@id",_id);
+                    if(key!=null) cmd.Parameters.AddWithValue("@key",key);
+                    Assert.That(cmd.ExecuteNonQuery(),Is.EqualTo(1));
+                }
+            }
         }
 
         private static string EdgeConnection(string suffix)
@@ -491,13 +657,13 @@ namespace itexam_v2.Tests
         }
 
         private static async Task Denied(string cs,LocalLoginPasswordWorkGate gate,LoginDeviceAttempt attempt,
-            string password,PasswordWorkAdmission outcome,bool started)
+            string password,PasswordWorkAdmission outcome,bool started,LocalLoginAdmissionGate ingress=null)
         {
             using(var db=Open(cs))
             {
                 var session=new TestSession();
                 var service=new AccountOrchestratorService(db,session,new AuthProviderFactory(),
-                    new AuthVerificationService(db,session),null,gate);
+                    new AuthVerificationService(db,session),null,gate,ingress);
                 var result=await service.SignInLocalAsync(new LoginViewModel
                     {UsernameOrEmail="hs_khoi6",Password=password},attempt);
                 Assert.That(result.IsSuccess,Is.False);

@@ -347,7 +347,7 @@ namespace itexam_v2.Tests
         {
             public Request Request;
             public bool Admitted, SessionStored;
-            public int ReturnedUserId;
+            public int ReturnedUserId, FreshReservationRetries;
             public int? ReturnedSchoolId;
             public string Category;
             public double Milliseconds, InitialQueueMilliseconds, IngressQueueMilliseconds, WorkQueueMilliseconds, DerivationMilliseconds;
@@ -381,6 +381,7 @@ namespace itexam_v2.Tests
                                 var attempt = new LoginDeviceAttempt { IpAddress = request.Peer ?? peer };
                                 var result = await service.SignInLocalAsync(new LoginViewModel
                                 { UsernameOrEmail = request.Identifier, Password = request.Password }, attempt);
+                                sample.FreshReservationRetries=attempt.FreshReservationRetryCount;
                                 sample.IngressOutcome=attempt.LoginAdmissionOutcome;
                                 sample.IngressQueueMilliseconds=attempt.LoginAdmissionQueueMilliseconds;
                                 sample.WorkOutcome = attempt.PasswordWorkOutcome;
@@ -427,6 +428,7 @@ namespace itexam_v2.Tests
                             " initial-scheduler-queue-p95-ms=" + Percentile(queue,0.95).ToString("F1") +
                             " service-after-initial-queue-p95-ms=" + Percentile(service,0.95).ToString("F1") +
                             " ingress-queue-p95-ms=" + (ingressQueue.Length==0?"none":Percentile(ingressQueue,0.95).ToString("F1")) +
+                            " fresh-reservation-retries="+kind.Sum(x=>x.FreshReservationRetries) +
                             " ingress-outcomes=" + string.Join(",",kind.GroupBy(x=>x.IngressOutcome).Select(x=>x.Key+":"+x.Count())) +
                             " KDF-queue-p95-ms=" + (workQueue.Length==0?"none":Percentile(workQueue,0.95).ToString("F1")) +
                             " KDF-derive-p95-ms=" + (derivation.Length==0?"none":Percentile(derivation,0.95).ToString("F1")) +
@@ -443,6 +445,7 @@ namespace itexam_v2.Tests
                         " ingress-outstanding-after="+LocalLoginAdmissionGate.Shared.Outstanding+
                         " KDF-active-limit=" + LocalLoginPasswordWorkGate.Shared.ActiveLimit +
                         " KDF-outstanding-after=" + LocalLoginPasswordWorkGate.Shared.Outstanding);
+                    Assert.That(samples.All(x=>x.FreshReservationRetries<=1),Is.True,"No more than one fresh normal reservation per request");
                     Assert.That(LocalLoginAdmissionGate.Shared.Outstanding,Is.Zero,"No leaked outer ingress permit/waiter");
                     Assert.That(LocalLoginPasswordWorkGate.Shared.Outstanding,Is.Zero,"No leaked KDF gate permit/waiter");
                     // Aggregate stage labels and SQL numeric codes only. Reader
@@ -485,6 +488,8 @@ namespace itexam_v2.Tests
                 if (sql.IndexOf("sp_getapplock", StringComparison.OrdinalIgnoreCase) >= 0 &&
                     sql.IndexOf("INSERT dbo.LocalLoginThrottleBuckets", StringComparison.OrdinalIgnoreCase) >= 0)
                     return "rate-reserve";
+                if(sql==LocalLoginThrottle.GenerationRemainingSql) return "rate-expiry-clock";
+                if(sql==LocalLoginThrottle.ConfirmedUnusedRefundSql) return "rate-confirmed-unused-refund";
                 if (sql.IndexOf("sp_getapplock", StringComparison.OrdinalIgnoreCase) >= 0 &&
                     sql.IndexOf("AttemptCount=AttemptCount-1", StringComparison.OrdinalIgnoreCase) >= 0)
                     return "rate-release";

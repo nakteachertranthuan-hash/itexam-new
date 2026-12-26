@@ -232,3 +232,49 @@ salt upgrade distinct. Report outer queue separately from inner KDF
 queue and prove both outstanding counters zero. Stop each independent
 ramp on legitimate denial or SQL error, preserve all failures. The
 60s pre-reserve admission limit is a resource bound, not a login SLA.
+
+Outer ingress candidate exact b4358f1c7619e0e5f68da8cfdf60bc7ecbc4c3f8,
+CI 51932729119: 1063/1065 PASS. Alternating legacy/current burst 30/30
+p95 6.049s,100/100 p95 18.898s, 148/150 p95 30.262s; two strict
+ReservationExpired before proof, ingress queue p95 29.800s but inner
+KDF queue only 0.417s; zero SQL errors/leaked permits, reserve/release
+p95 197/199ms. Fixed shared generation boundary still matters even after
+outer queue. Later mixed/hostile steps not reached in this run.
+Independent all-current 30/100/150 all admitted, p95 5.870/18.771/27.820s,
+all-legacy 30/100/150 all admitted, p95 5.739/19.112/28.897s, all exact
+session/hash/bucket/exam integrity checks PASS, zero SQL errors/leaked
+permits. Both bounds unchanged; neither cohort establishes accepted login
+latency target. Second failing assertion was old pre-canceled fixture
+expecting inner Cancelled while outer correctly rejects before proof
+(NotStarted, outer Cancelled). Correct the obsolete test expectation,
+preserve earlier failure. Do not consider runtime release-safe.
+
+Fresh-generation rollover experiment (lab only, no change to CPU2/outer4,
+quota/caps/windows/schema/timeouts or work factor): only a first
+unused KDF lease with genuine reservation expiry can attempt a fresh
+normal SQL reservation. Cancel/full/timeout/actual proof/SQL failure/
+ambiguity/normal quota denial never retry. Identical policy for known,
+unknown, inactive or transfer request before ANY proof, no extra dummy
+KDF outside durable quota. Exactly one confirmed unused decrement using
+the same four ordered app locks and generations. For rollover only,
+SQL validates each existing unchanged generation still has an outstanding
+charge; a missing/replaced old generation is allowed as a no-op only
+after its own SQL expiry. Expected exact update row count, transaction
+commit, positive acknowledgement and owned connection close mandatory;
+uncertain response never retries or falls back to a second decrement.
+Old reservation marked refund-attempted before await; finally cannot
+repeat it. Read-only SQL clock proof (one bounded wait/recheck if needed)
+confirms real earliest old expiry before new normal reserve. Re-resolve
+same canonical alias/ID/hash/stamp exactly; changed identity fails closed.
+Original monotonic ingress deadline still applies before fresh reservation
+and proof; no proof once deadline elapsed, no third reserve ever.
+Connected authentication/device/activation after actual proof remains
+the existing domain policy; wrong/unknown/real canceled proof charged.
+Prior generation test with shorter outer deadline still rejects.
+Separate real private SQL scenarios correct/wrong/unknown/disabled,
+alias changed, canceled during expiry check, quota full, uncertain refund
+and second expiry verify exact reserve/refund/ordinary release counts,
+one actual proof maximum, no third reserve, no stale session/hash mutation
+or decrement of another generation. Full mixed and both all-current/all-
+legacy service cohort ramps report exact fresh retry count/clock and
+confirmed refund SQL command stages without identifiers or secrets.
