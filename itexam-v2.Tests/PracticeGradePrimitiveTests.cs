@@ -377,17 +377,42 @@ VALUES(@p0,-1,1,@p1,@p2,@p3,1,@p4,N'u:link:synthetic',SYSUTCDATETIME())",
             Assert.That((await Receipt(f,hold)).Attempts,Is.EqualTo(held.Attempts));
             int mismatch=await NewPractice(f,true);var mismatchNonce=Guid.NewGuid();
             Assert.That((await Accept(f,await Context(f,mismatch),mismatchNonce)).Status,Is.EqualTo(PracticeGradeReceiptStatus.Applied));
+            int caseMismatch=await NewPractice(f,true);var caseNonce=Guid.NewGuid();
+            Assert.That((await Accept(f,await Context(f,caseMismatch),caseNonce)).Status,Is.EqualTo(PracticeGradeReceiptStatus.Applied));
+            int trailingMismatch=await NewPractice(f,true);var trailingNonce=Guid.NewGuid();
+            Assert.That((await Accept(f,await Context(f,trailingMismatch),trailingNonce)).Status,Is.EqualTo(PracticeGradeReceiptStatus.Applied));
             using(var db=f.Open())
             {
+                // Native legacy columns are varchar, durable receipts nvarchar.
+                // Comparing raw byte counts would incorrectly retain exact ASCII
+                // identifiers; compare normalized Unicode bytes and BIN2 instead.
+                const string columns="name IN(N'CloudFileId',N'DrawingFileId',N'PermissionId')";
+                Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.StudentPractices') AND "+columns+" AND TYPE_NAME(user_type_id)=N'varchar'").SingleAsync(),Is.EqualTo(3));
+                Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.PracticeClosureIntents') AND "+columns+" AND TYPE_NAME(user_type_id)=N'nvarchar'").SingleAsync(),Is.EqualTo(3));
+                Assert.That(await db.Database.SqlQuery<int>(@"SELECT CASE WHEN
+ DATALENGTH(p.CloudFileId)*2=DATALENGTH(c.CloudFileId) AND DATALENGTH(p.PermissionId)*2=DATALENGTH(c.PermissionId)
+ AND DATALENGTH(CONVERT(nvarchar(max),p.CloudFileId))=DATALENGTH(CONVERT(nvarchar(max),c.CloudFileId))
+ AND DATALENGTH(CONVERT(nvarchar(max),p.PermissionId))=DATALENGTH(CONVERT(nvarchar(max),c.PermissionId))
+ THEN 1 ELSE 0 END FROM dbo.StudentPractices p JOIN dbo.PracticeClosureIntents c ON c.PracticeId=p.Id
+ WHERE c.RequestId=@p0",n1).SingleAsync(),Is.EqualTo(1),"Exact ASCII identifier lengths differ only by native SQL type.");
                 await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.StudentPractices SET CloudFileId=@p1 WHERE Id=@p0",mismatch,"synthetic-grade-changed-"+Guid.NewGuid().ToString("N"));
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.StudentPractices SET CloudFileId=UPPER(CloudFileId) WHERE Id=@p0",caseMismatch);
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.StudentPractices SET PermissionId=PermissionId+' ' WHERE Id=@p0",trailingMismatch);
+                Assert.That(await db.Database.SqlQuery<int>(@"SELECT CASE WHEN
+ CONVERT(nvarchar(max),p.PermissionId) COLLATE Latin1_General_100_BIN2=c.PermissionId COLLATE Latin1_General_100_BIN2
+ AND DATALENGTH(CONVERT(nvarchar(max),p.PermissionId))=DATALENGTH(c.PermissionId)+2 THEN 1 ELSE 0 END
+ FROM dbo.StudentPractices p JOIN dbo.PracticeClosureIntents c ON c.PracticeId=p.Id WHERE c.RequestId=@p0",trailingNonce).SingleAsync(),Is.EqualTo(1),"Native SQL trailing space is stored; BIN2 equality alone ignores it.");
+                TestContext.WriteLine("Private Grade retention: native varchar/nvarchar width normalized; stored trailing space requires exact Unicode byte length.");
                 // Age determinate and sticky completed receipts. Current GradeRevision is
                 // independent from retention; active HOLD and old Pause remain untouched.
-                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeClosureIntents SET CompletedAtUtc=DATEADD(day,-31,SYSUTCDATETIME()) WHERE RequestId IN(@p0,@p1,@p2)",n1,n2,mismatchNonce);
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeClosureIntents SET CompletedAtUtc=DATEADD(day,-31,SYSUTCDATETIME()) WHERE RequestId IN(@p0,@p1,@p2,@p3,@p4)",n1,n2,mismatchNonce,caseNonce,trailingNonce);
             }
-            Assert.That(await PracticeGradeIntent.CollectAsync(f.Open,Stop),Is.EqualTo(1));
+            Assert.That(await PracticeGradeIntent.CollectAsync(f.Open,Stop),Is.EqualTo(1),"Collect exactly one old determinate Unicode-normalized owned receipt.");
             Assert.That(await Receipt(f,n1),Is.Null);Assert.That(await Receipt(f,n2),Is.Not.Null);
             Assert.That(await Receipt(f,n3),Is.Not.Null,"Recent determinate receipt retained.");
             Assert.That(await Receipt(f,hold),Is.Not.Null);Assert.That(await Receipt(f,mismatchNonce),Is.Not.Null,"Changed exact file scope retains audit receipt.");
+            Assert.That(await Receipt(f,caseNonce),Is.Not.Null,"BIN2 case-only mismatch retains audit receipt.");
+            Assert.That(await Receipt(f,trailingNonce),Is.Not.Null,"Normalized Unicode length rejects trailing-space mismatch.");
             Assert.That(await Revision(f,first),Is.EqualTo(1L));Assert.That(await Revision(f,mismatch),Is.EqualTo(1L));
             using(var db=f.Open())
             {

@@ -501,9 +501,9 @@ WHERE c.Operation=3 AND c.State IN(1,3) AND c.Indeterminate=0
       AND (p.ClassId=c.ClassId OR p.ClassId IS NULL AND c.ClassId IS NULL)
       AND p.AppType=c.AppType AND p.StorageVersion=c.StorageVersion
       AND (p.WorkspaceOpenId=c.OpenGeneration OR p.WorkspaceOpenId IS NULL AND c.OpenGeneration IS NULL)
-      AND ((p.CloudFileId COLLATE Latin1_General_100_BIN2=c.CloudFileId COLLATE Latin1_General_100_BIN2 AND DATALENGTH(p.CloudFileId)=DATALENGTH(c.CloudFileId)) OR p.CloudFileId IS NULL AND c.CloudFileId IS NULL)
-      AND ((p.DrawingFileId COLLATE Latin1_General_100_BIN2=c.DrawingFileId COLLATE Latin1_General_100_BIN2 AND DATALENGTH(p.DrawingFileId)=DATALENGTH(c.DrawingFileId)) OR p.DrawingFileId IS NULL AND c.DrawingFileId IS NULL)
-      AND ((p.PermissionId COLLATE Latin1_General_100_BIN2=c.PermissionId COLLATE Latin1_General_100_BIN2 AND DATALENGTH(p.PermissionId)=DATALENGTH(c.PermissionId)) OR p.PermissionId IS NULL AND c.PermissionId IS NULL)
+      AND ((CONVERT(nvarchar(max),p.CloudFileId) COLLATE Latin1_General_100_BIN2=CONVERT(nvarchar(max),c.CloudFileId) COLLATE Latin1_General_100_BIN2 AND DATALENGTH(CONVERT(nvarchar(max),p.CloudFileId))=DATALENGTH(CONVERT(nvarchar(max),c.CloudFileId))) OR p.CloudFileId IS NULL AND c.CloudFileId IS NULL)
+      AND ((CONVERT(nvarchar(max),p.DrawingFileId) COLLATE Latin1_General_100_BIN2=CONVERT(nvarchar(max),c.DrawingFileId) COLLATE Latin1_General_100_BIN2 AND DATALENGTH(CONVERT(nvarchar(max),p.DrawingFileId))=DATALENGTH(CONVERT(nvarchar(max),c.DrawingFileId))) OR p.DrawingFileId IS NULL AND c.DrawingFileId IS NULL)
+      AND ((CONVERT(nvarchar(max),p.PermissionId) COLLATE Latin1_General_100_BIN2=CONVERT(nvarchar(max),c.PermissionId) COLLATE Latin1_General_100_BIN2 AND DATALENGTH(CONVERT(nvarchar(max),p.PermissionId))=DATALENGTH(CONVERT(nvarchar(max),c.PermissionId))) OR p.PermissionId IS NULL AND c.PermissionId IS NULL)
       AND p.GradeRevision>=CASE WHEN c.State=1 THEN c.AppliedGradeRevision ELSE c.ExpectedGradeRevision END);",stopping);
                 }
             }

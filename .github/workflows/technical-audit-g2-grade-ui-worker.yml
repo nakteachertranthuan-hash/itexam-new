@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 5
           ref: ${{ github.sha }}
       - name: Verify exact isolated integration source and pinned migration
         shell: powershell
@@ -33,18 +33,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot verify tracked checkout.' }
           $parents = ((& git rev-list --parents -n 1 HEAD).Trim() -split '\s+')
           if ($LASTEXITCODE -ne 0 -or $parents.Count -ne 2 -or $parents[0] -cne $actual -or
-              $parents[1] -cne '4beaf709af14252c55dc10be6d7e13ee0e2472bf') { throw 'Exact failed worker sole parent required.' }
+              $parents[1] -cne 'e04b4340271400fdaf4db49bff9d968581cd8723') { throw 'Exact tested worker sole parent required.' }
           $grandparents = ((& git rev-list --parents -n 1 HEAD^).Trim() -split '\s+')
           if ($LASTEXITCODE -ne 0 -or $grandparents.Count -ne 2 -or $grandparents[0] -cne $parents[1] -or
-              $grandparents[1] -cne '5b83228102cab0c1001363d60485df3897e5cc6e') { throw 'Exact reviewed UI grandparent required.' }
-          $baseParents = ((& git rev-list --parents -n 1 HEAD^^).Trim() -split '\s+')
-          if ($LASTEXITCODE -ne 0 -or $baseParents.Count -ne 2 -or $baseParents[0] -cne $grandparents[1] -or
+              $grandparents[1] -cne '4beaf709af14252c55dc10be6d7e13ee0e2472bf') { throw 'Exact initial worker grandparent required.' }
+          $greatGrandparents = ((& git rev-list --parents -n 1 HEAD^^).Trim() -split '\s+')
+          if ($LASTEXITCODE -ne 0 -or $greatGrandparents.Count -ne 2 -or $greatGrandparents[0] -cne $grandparents[1] -or
+              $greatGrandparents[1] -cne '5b83228102cab0c1001363d60485df3897e5cc6e') { throw 'Exact reviewed UI ancestor required.' }
+          $baseParents = ((& git rev-list --parents -n 1 HEAD^^^).Trim() -split '\s+')
+          if ($LASTEXITCODE -ne 0 -or $baseParents.Count -ne 2 -or $baseParents[0] -cne $greatGrandparents[1] -or
               $baseParents[1] -cne '826f18e38b9205b0a966b30427bfa49af049b346') { throw 'Exact green transport baseline required.' }
-          $fix = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^ HEAD)
+          $retention = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^ HEAD)
+          if ($LASTEXITCODE -ne 0 -or $retention.Count -ne 3 -or
+              -not ($retention -ccontains "M`t.github/workflows/technical-audit-g2-grade-ui-worker.yml") -or
+              -not ($retention -ccontains "M`tServices/Practices/PracticeGradeIntent.cs") -or
+              -not ($retention -ccontains "M`titexam-v2.Tests/PracticeGradePrimitiveTests.cs")) { throw 'Only exact retention normalization, diagnostic and guard allowed.' }
+          $fix = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^^ HEAD^)
           if ($LASTEXITCODE -ne 0 -or $fix.Count -ne 2 -or
               -not ($fix -ccontains "M`t.github/workflows/technical-audit-g2-grade-ui-worker.yml") -or
-              -not ($fix -ccontains "M`tServices/Practices/PracticeGradeIntent.cs")) { throw 'Only exact missing brace correction and workflow guard allowed.' }
-          $ui = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^^^ HEAD^^)
+              -not ($fix -ccontains "M`tServices/Practices/PracticeGradeIntent.cs")) { throw 'Only exact prior missing brace correction and workflow guard allowed.' }
+          $ui = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^^^^ HEAD^^^)
           if ($LASTEXITCODE -ne 0) { throw 'Cannot verify exact UI delta.' }
           $expectedUi = @(
             "A`tScripts/workspace-grade-intent.js"
@@ -55,7 +63,7 @@ jobs:
           )
           if ($ui.Count -ne $expectedUi.Count) { throw 'Only exact manual UI delta allowed.' }
           foreach ($p in $expectedUi) { if (-not ($ui -ccontains $p)) { throw 'Unexpected UI path.' } }
-          $worker = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^^ HEAD^)
+          $worker = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^^^ HEAD^^)
           if ($LASTEXITCODE -ne 0) { throw 'Cannot verify exact worker delta.' }
           $expectedWorker = @(
             "A`t.github/workflows/technical-audit-g2-grade-ui-worker.yml"
@@ -109,11 +117,11 @@ jobs:
             'itexam-v2.csproj' = 'b20e9646e70de56a24b93487ce69e5f8c883a2f1'
             'docs/technical-audit-g2-grade-primitive.md' = '66771d1851c69d7ce2098b5597123e401e6e7ec3'
             'Services/Practices/PracticeClosureIntent.cs' = '2450c449013d404bee23c60e7a07a2c24177949e'
-            'Services/Practices/PracticeGradeIntent.cs' = '9efeacb462889028ba34c95ce93d7f40262b767a'
+            'Services/Practices/PracticeGradeIntent.cs' = '0e575cb58db739a5407ca31a285ebd1cedb731c2'
             'Services/Practices/PracticeGradePolicy.cs' = 'eb1364b8aff8f695cdb3a47b62fad0b4636485c5'
             'itexam-v2.Tests/PracticeClosurePolicyTests.cs' = '0abfef92d4754f181e469290c3b5e7be9f1c835b'
             'itexam-v2.Tests/PracticeGradePolicyTests.cs' = '3ac2a5fad55cb707debb4d1c099476e414685c7e'
-            'itexam-v2.Tests/PracticeGradePrimitiveTests.cs' = 'e7231e50df1cc92b75efb709d5700ef40169df2e'
+            'itexam-v2.Tests/PracticeGradePrimitiveTests.cs' = '0eb811a33ad2b56660cbedcc4ae0ece1d97fa6a2'
             'itexam-v2.Tests/itexam-v2.Tests.csproj' = '8a6105d770547fad205c52566ce652542879e690'
           }
           foreach ($path in $pins.Keys) {
@@ -261,7 +269,8 @@ jobs:
           $primitive = $report.SelectSingleNode("//test-case[@name='DormantGradePrimitiveExactPrivateSqlAtomicApplyAndFakeRemoteFaults']")
           if (-not $primitive -or $primitive.result -ne 'Passed') { throw 'Mandatory private Grade primitive test missing/failed.' }
           $proof = $primitive.SelectSingleNode("output")
-          if (-not $proof -or -not $proof.InnerText.Contains("Private Grade worker: active-paused exact one-per-wake, conflicting lease skipped") -or
+          if (-not $proof -or -not $proof.InnerText.Contains("Private Grade retention: native varchar/nvarchar width normalized; stored trailing space requires exact Unicode byte length.") -or
+              -not $proof.InnerText.Contains("Private Grade worker: active-paused exact one-per-wake, conflicting lease skipped") -or
               -not $proof.InnerText.Contains("Private Grade transport: same locked current context, default-off active pause/no legacy admission") -or
               -not $proof.InnerText.Contains("Private Grade primitive: exact disposable catalog, no host") -or
               -not $proof.InnerText.Contains("Private Grade primitive atomic rollback: injected receipt failure after grade CAS") -or
