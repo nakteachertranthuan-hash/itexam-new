@@ -105,16 +105,20 @@
                                         <div class="small text-danger">@weak.ReviewReason</div>
                                     </div>
                                     <div class="d-flex gap-2">
-                                        <a href="@Url.Action("Study", "Lesson", new { id = weak.LessonId })#step-theory"
-                                           class="btn btn-sm btn-warning fw-semibold">
-                                            Xem lại lý thuyết
-                                        </a>
+                                        <form method="post" action="@Url.Action("StudyStart", "Lesson")">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="id" value="@weak.LessonId" />
+                                            <input type="hidden" name="step" value="#step-theory" />
+                                            <button type="submit" class="btn btn-sm btn-warning fw-semibold">Xem lại lý thuyết</button>
+                                        </form>
                                         @if (weak.QuizQuestionCount > 0)
                                         {
-                                            <a href="@Url.Action("Study", "Lesson", new { id = weak.LessonId })#step-quiz"
-                                               class="btn btn-sm btn-outline-primary fw-semibold">
-                                                Làm lại kiểm tra
-                                            </a>
+                                            <form method="post" action="@Url.Action("StudyStart", "Lesson")">
+                                                @Html.AntiForgeryToken()
+                                                <input type="hidden" name="id" value="@weak.LessonId" />
+                                                <input type="hidden" name="step" value="#step-quiz" />
+                                                <button type="submit" class="btn btn-sm btn-outline-primary fw-semibold">Làm lại kiểm tra</button>
+                                            </form>
                                         }
                                     </div>
                                 </div>
@@ -217,11 +221,15 @@
                                     }
                                     else
                                     {
-                                        <a href="@Url.Action("Study", "Lesson", new { id = item.LessonId })@targetAnchor"
-                                           class="btn @ctaClass px-4 d-inline-flex align-items-center gap-1 fw-semibold">
-                                            <span>@(item.NextStepLabel ?? "Vào học")</span>
-                                            <span class="iconify" data-icon="mdi:arrow-right" data-width="18"></span>
-                                        </a>
+                                        <form method="post" action="@Url.Action("StudyStart", "Lesson")">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="id" value="@item.LessonId" />
+                                            <input type="hidden" name="step" value="@targetAnchor" />
+                                            <button type="submit" class="btn @ctaClass px-4 d-inline-flex align-items-center gap-1 fw-semibold">
+                                                <span>@(item.NextStepLabel ?? "Vào học")</span>
+                                                <span class="iconify" data-icon="mdi:arrow-right" data-width="18"></span>
+                                            </button>
+                                        </form>
                                     }
                                 </div>
                             </div>
@@ -235,7 +243,7 @@
 @section scripts {
     <script>
     (function ($) {
-        const studyBaseUrl = '@Url.Action("Study", "Lesson")';
+        const studyStartUrl = '@Url.Action("StudyStart", "Lesson")';
 
         function escapeHtml(str) {
             return $('<div>').text(str == null ? '' : String(str)).html();
@@ -279,7 +287,8 @@
 
                     let html = '<div class="d-flex flex-column gap-2">';
                     items.forEach(function (n) {
-                        const link = studyBaseUrl + '/' + n.LessonId + '#lesson-notes';
+                        const token = $('#global-logout-form input[name="__RequestVerificationToken"]').val();
+                        const lessonId = Number(n.LessonId);
                         html += '<div class="p-3 bg-light rounded-3 border d-flex justify-content-between align-items-start flex-wrap gap-2">' +
                             '<div class="flex-grow-1">' +
                                 '<div class="d-flex align-items-center flex-wrap gap-2 mb-1">' +
@@ -289,7 +298,13 @@
                                 '<div class="small text-secondary" style="white-space: pre-wrap;">' + escapeHtml(n.Content) + '</div>' +
                                 '<div class="small text-muted mt-1" style="font-size: 0.78rem;">Cập nhật: ' + escapeHtml(formatNoteDate(n.UpdatedAtUtc)) + '</div>' +
                             '</div>' +
-                            '<a href="' + escapeHtml(link) + '" class="btn btn-sm btn-outline-primary fw-semibold flex-shrink-0">Mở bài học</a>' +
+                            (Number.isInteger(lessonId) && lessonId > 0 && token
+                                ? '<form method="post" action="' + escapeHtml(studyStartUrl) + '">' +
+                                  '<input type="hidden" name="__RequestVerificationToken" value="' + escapeHtml(token) + '">' +
+                                  '<input type="hidden" name="id" value="' + lessonId + '">' +
+                                  '<input type="hidden" name="step" value="#lesson-notes">' +
+                                  '<button type="submit" class="btn btn-sm btn-outline-primary fw-semibold flex-shrink-0">Mở bài học</button></form>'
+                                : '') +
                         '</div>';
                     });
                     html += '</div>';

@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -59,7 +60,6 @@ namespace itexam_v2.Services.Exams
         private readonly IQuestionStrategyFactory _questionStrategyFactory;
         private readonly IAccessScopeService _accessScope;
         private readonly IExamPracticeService _practiceService;
-        private static readonly RoomCodeAttemptLimiter RoomCodes = new RoomCodeAttemptLimiter();
 
         [ThreadStatic]
         private static Random _localRandom;
@@ -231,9 +231,11 @@ namespace itexam_v2.Services.Exams
 
             if (!string.IsNullOrWhiteSpace(exam.AccessCode))
             {
-                var check = RoomCodes.Check(student.UserId, examId, exam.AccessCode, accessCode, _clock.UtcNow);
+                var check = await RoomCodeAttemptLimiter.CheckAsync(_db, student.UserId, examId, exam.AccessCode, accessCode);
+                if (check == RoomCodeAttemptLimiter.Decision.Unavailable)
+                    return model_Result<ExamPaperViewModel>.Fail("Hệ thống kiểm tra mã đang bận. Vui lòng thử lại sau.");
                 if (check == RoomCodeAttemptLimiter.Decision.Throttled)
-                    return model_Result<ExamPaperViewModel>.Fail("Bạn đã nhập mã quá nhiều lần. Vui lòng thử lại sau 5 phút.");
+                    return model_Result<ExamPaperViewModel>.Fail("Bạn đã nhập mã quá nhiều lần. Vui lòng thử lại sau ít phút.");
                 if (check != RoomCodeAttemptLimiter.Decision.Allowed)
                     return model_Result<ExamPaperViewModel>.Fail(
                         "Mã kỳ kiểm tra không chính xác hoặc chưa được nhập. Vui lòng hỏi giáo viên để lấy mã vào phòng thi.");
@@ -2210,56 +2212,77 @@ SET @inserted += @@ROWCOUNT;
     }
 
     /// <summary>
-    /// Bounded per authenticated student/exam room-code throttle. This process-local
-    /// guard intentionally does not share a school/NAT IP budget. It is not a durable
-    /// cross-IIS-worker limiter; use a SQL-backed guard before multi-instance rollout.
-    /// No submitted code is retained in the cache or returned in failures.
+    /// Durable authenticated student/exam room-code throttle shared across IIS workers.
+    /// Depends on migration AddLocalLoginThrottle (one shared bucket table). The
+    /// namespace-separated SHA256 key contains only a digest of numeric identifiers, not the code.
+    /// Compare in application memory; SQL receives only the boolean match and digest.
     /// </summary>
-    internal sealed class RoomCodeAttemptLimiter
+    internal static class RoomCodeAttemptLimiter
     {
-        internal enum Decision { Allowed, Incorrect, Throttled }
+        internal enum Decision { Allowed, Incorrect, Throttled, Unavailable }
         internal const int MaxFailures = 8;
-        internal static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
-        private const int MaxBuckets = 10000;
-        private readonly object _gate = new object();
-        private readonly Dictionary<Tuple<int, int>, Bucket> _buckets = new Dictionary<Tuple<int, int>, Bucket>();
-        private sealed class Bucket { internal int Failures; internal DateTime UntilUtc; }
-
-        internal Decision Check(int studentId, int examId, string expected, string provided, DateTime utcNow)
+        internal const int WindowSeconds = 300;
+        internal static string BucketKey(int studentId, int examId)
         {
-            // Empty/unprotected exams have no room-code gate.
-            if (string.IsNullOrWhiteSpace(expected)) return Decision.Allowed;
-            var key = Tuple.Create(studentId, examId);
-            lock (_gate)
-            {
-                _buckets.TryGetValue(key, out var bucket);
-                if (bucket != null && utcNow >= bucket.UntilUtc)
-                {
-                    _buckets.Remove(key);
-                    bucket = null;
-                }
-                if (bucket != null && bucket.Failures >= MaxFailures) return Decision.Throttled;
-                bool matches = provided != null && provided.Length <= 256 &&
-                    string.Equals(expected.Trim(), provided.Trim(), StringComparison.OrdinalIgnoreCase);
-                if (matches)
-                {
-                    _buckets.Remove(key);
-                    return Decision.Allowed;
-                }
+            string scope = FormattableString.Invariant($"itexam.room-code.v1:{studentId}:{examId}");
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(scope))).Replace("-", "").ToLowerInvariant();
+        }
 
-                if (bucket == null)
+        internal static async Task<Decision> CheckAsync(ItExamDbContext db, int studentId, int examId, string expected, string provided)
+        {
+            if (string.IsNullOrWhiteSpace(expected)) return Decision.Allowed;
+            bool matches = provided != null && provided.Length <= 256 &&
+                string.Equals(expected.Trim(), provided.Trim(), StringComparison.OrdinalIgnoreCase);
+            string key = BucketKey(studentId, examId);
+            try
+            {
+                using (var transaction = db.Database.BeginTransaction(IsolationLevel.ReadCommitted))
                 {
-                    if (_buckets.Count >= MaxBuckets)
-                    {
-                        foreach (var expired in _buckets.Where(pair => pair.Value.UntilUtc <= utcNow).Select(pair => pair.Key).ToList())
-                            _buckets.Remove(expired);
-                        if (_buckets.Count >= MaxBuckets) return Decision.Throttled;
-                    }
-                    bucket = new Bucket { UntilUtc = utcNow.Add(Window) };
-                    _buckets.Add(key, bucket);
+                    int outcome = await db.Database.SqlQuery<int>(@"
+SET NOCOUNT ON;
+DECLARE @locked int;
+EXEC @locked = sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive',
+    @LockOwner='Transaction', @LockTimeout=3000;
+IF @locked < 0 BEGIN SELECT 3; RETURN; END;
+
+DECLARE @now datetime2(3) = SYSUTCDATETIME(), @count int, @expires datetime2(3);
+SELECT @count=AttemptCount, @expires=ExpiresAtUtc
+FROM dbo.LocalLoginThrottleBuckets WITH (UPDLOCK)
+WHERE BucketKey=@key;
+
+IF @expires > @now AND @count >= @maximum BEGIN SELECT 2; RETURN; END;
+IF @matches = 1
+BEGIN
+    DELETE dbo.LocalLoginThrottleBuckets WHERE BucketKey=@key;
+    SELECT 0; RETURN;
+END;
+
+IF @count IS NULL
+    INSERT dbo.LocalLoginThrottleBuckets(BucketKey, ExpiresAtUtc, AttemptCount)
+        VALUES (@key, DATEADD(second, @windowSeconds, @now), 1);
+ELSE IF @expires <= @now
+    UPDATE dbo.LocalLoginThrottleBuckets
+        SET AttemptCount=1, ExpiresAtUtc=DATEADD(second, @windowSeconds, @now) WHERE BucketKey=@key;
+ELSE
+    UPDATE dbo.LocalLoginThrottleBuckets SET AttemptCount=AttemptCount+1 WHERE BucketKey=@key;
+SELECT 1;",
+                        new SqlParameter("@resource", SqlDbType.NVarChar, 255) { Value = "ITExam.RoomCode." + key },
+                        new SqlParameter("@key", SqlDbType.Char, 64) { Value = key },
+                        new SqlParameter("@matches", SqlDbType.Bit) { Value = matches },
+                        new SqlParameter("@maximum", SqlDbType.Int) { Value = MaxFailures },
+                        new SqlParameter("@windowSeconds", SqlDbType.Int) { Value = WindowSeconds }).SingleAsync();
+                    transaction.Commit();
+                    return outcome == 0 ? Decision.Allowed : outcome == 1 ? Decision.Incorrect :
+                        outcome == 2 ? Decision.Throttled : Decision.Unavailable;
                 }
-                bucket.Failures++;
-                return Decision.Incorrect;
+            }
+            catch (Exception ex)
+            {
+                // A missing migration, SQL outage or lock failure cannot bypass the code
+                // throttle. No code, key or SQL error body is included in logs/results.
+                Trace.TraceWarning("Room code throttle unavailable ({0}).", ex.GetType().Name);
+                return Decision.Unavailable;
             }
         }
     }

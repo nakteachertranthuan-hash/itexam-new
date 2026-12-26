@@ -167,17 +167,21 @@ namespace itexam_v2.Controllers
             return Json(result, JsonRequestBehavior.AllowGet);
         }
 
-        [HttpGet]
+        [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<JsonResult> FilterExams(ExamFilterInputModel filter)
         {
+            // A search term may be a room code: do not send it via URL, history or Referer.
+            Response.Cache.SetNoStore();
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _teacherExamService.GetTeacherExamsAsync(filter, currentUser);
-            return Json(result, JsonRequestBehavior.AllowGet);
+            return Json(result);
         }
 
         [HttpGet]
         public async Task<JsonResult> GetExamDetail(int id)
         {
+            Response.Cache.SetNoStore();
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _teacherExamService.GetExamDetailForEditAsync(id, currentUser);
             return Json(result, JsonRequestBehavior.AllowGet);

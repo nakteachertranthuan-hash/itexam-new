@@ -200,6 +200,8 @@ namespace itexam_v2.Filters
                     urlHelper.Action("Index", "Practice") :
                 controller == typeof(ExamController) && action.ActionName == nameof(ExamController.OpenOriginalPractice) ?
                     urlHelper.Action("Index", "TeacherDashboard") :
+                controller == typeof(LessonController) && action.ActionName == nameof(LessonController.StudyStart) ?
+                    urlHelper.Action("Index", "Lesson") :
                 filterContext.HttpContext.Request.RawUrl;
             filterContext.Result = new RedirectToRouteResult(new RouteValueDictionary
             {

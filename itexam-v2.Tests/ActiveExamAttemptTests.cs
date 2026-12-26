@@ -8,6 +8,11 @@ using System.Data.Entity.Migrations;
 using System.Data.Entity.Migrations.Infrastructure;
 using System.Data.SqlClient;
 using System.Linq;
+using System.IO;
+using System.Web;
+using System.Web.Hosting;
+using System.Web.Mvc.Async;
+using System.Web.Routing;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Mvc;
@@ -15,6 +20,7 @@ using itexam_v2.Controllers;
 using itexam_v2.Filters;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Practices;
+using itexam_v2.Services.Lessons;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
@@ -529,14 +535,42 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
             {
                 Tuple.Create(typeof(ExamController), nameof(ExamController.StartExam)),
                 Tuple.Create(typeof(PracticeController), nameof(PracticeController.OpenWorkspace)),
-                Tuple.Create(typeof(ExamController), nameof(ExamController.OpenOriginalPractice))
+                Tuple.Create(typeof(ExamController), nameof(ExamController.OpenOriginalPractice)),
+                Tuple.Create(typeof(LessonController), nameof(LessonController.StudyStart)),
+                Tuple.Create(typeof(TeacherExamController), nameof(TeacherExamController.FilterExams))
             })
             {
                 var method = entry.Item1.GetMethod(entry.Item2);
                 Assert.That(method.IsDefined(typeof(HttpPostAttribute), true), Is.True, entry.Item2);
                 Assert.That(method.IsDefined(typeof(HttpGetAttribute), true), Is.False, entry.Item2);
                 Assert.That(method.IsDefined(typeof(ValidateAntiForgeryTokenAttribute), true), Is.True, entry.Item2);
-                Assert.That(method.IsDefined(typeof(CustomAuthAttribute), true), Is.True, entry.Item2);
+                Assert.That(method.IsDefined(typeof(CustomAuthAttribute), true) ||
+                    entry.Item1.IsDefined(typeof(CustomAuthAttribute), true), Is.True, entry.Item2);
+
+                // Use MVC's actual reflected async selector, not just attribute presence.
+                var descriptor = new ReflectedAsyncControllerDescriptor(entry.Item1);
+                var previous = HttpContext.Current;
+                try
+                {
+                    foreach (var verb in new[] { "GET", "HEAD", "POST" })
+                    {
+                        var request = new HttpContext(new RouteWorkerRequest(verb));
+                        HttpContext.Current = request;
+                        var context = new ControllerContext(new HttpContextWrapper(request), new RouteData(), new RouteFixtureController());
+                        var selected = descriptor.FindAction(context, entry.Item2);
+                        if (verb != "POST")
+                            Assert.That(selected, Is.Null, entry.Item2 + " " + verb);
+                        else
+                        {
+                            Assert.That(selected, Is.TypeOf<TaskAsyncActionDescriptor>());
+                            var csrf = FilterProviders.Providers.GetFilters(context, selected)
+                                .Select(filter => filter.Instance).OfType<ValidateAntiForgeryTokenAttribute>().Single();
+                            Assert.Throws<HttpAntiForgeryException>(() => csrf.OnAuthorization(new AuthorizationContext(context, selected)),
+                                entry.Item2 + " must reject missing cookie/form token");
+                        }
+                    }
+                }
+                finally { HttpContext.Current = previous; }
             }
             var readExam = typeof(ExamController).GetMethod(nameof(ExamController.TakeExam));
             Assert.That(readExam.IsDefined(typeof(HttpGetAttribute), true), Is.True);
@@ -545,25 +579,115 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
                 .IsDefined(typeof(HttpGetAttribute), true), Is.True);
             Assert.That(typeof(ExamController).GetMethod(nameof(ExamController.StartExam)).GetParameters()
                 .Any(parameter => string.Equals(parameter.Name, "accessCode", StringComparison.OrdinalIgnoreCase)), Is.False);
+            Assert.That(typeof(LessonController).GetMethod(nameof(LessonController.Study))
+                .IsDefined(typeof(HttpGetAttribute), true), Is.True);
+        }
+
+        private sealed class RouteFixtureController : Controller { }
+        private sealed class RouteWorkerRequest : SimpleWorkerRequest
+        {
+            private readonly string _verb;
+            internal RouteWorkerRequest(string verb) : base("/", AppDomain.CurrentDomain.BaseDirectory, "route-fixture", "", new StringWriter()) { _verb = verb; }
+            public override string GetHttpVerbName() => _verb;
         }
 
         [Test]
-        public void RoomCodeFailuresAreScopedToStudentAndExamAndExpire()
+        public async Task RoomCodeFailuresAreScopedToStudentAndExamAndExpire()
         {
-            var limiter = new RoomCodeAttemptLimiter();
-            var now = new DateTime(2026, 12, 26, 8, 0, 0, DateTimeKind.Utc);
-            var decisions = Enumerable.Range(0, RoomCodeAttemptLimiter.MaxFailures + 12).AsParallel()
-                .Select(_ => limiter.Check(1, 10, "Room", "wrong", now)).ToArray();
+            string connectionString = RouteSqlFixture();
+            int student = 100000000 + Math.Abs(Guid.NewGuid().GetHashCode() % 10000000);
+            int exam = 200000000 + Math.Abs(Guid.NewGuid().GetHashCode() % 10000000);
+            Func<int, int, string, Task<RoomCodeAttemptLimiter.Decision>> check = async (studentId, examId, value) =>
+            {
+                using (var db = OpenContext(connectionString))
+                    return await RoomCodeAttemptLimiter.CheckAsync(db, studentId, examId, "Room", value);
+            };
+
+            // Separate EF contexts and SQL connections represent different IIS requests/workers.
+            var decisions = await Task.WhenAll(Enumerable.Range(0, RoomCodeAttemptLimiter.MaxFailures + 4)
+                .Select(_ => Task.Run(() => check(student, exam, "wrong"))));
             Assert.That(decisions.Count(d => d == RoomCodeAttemptLimiter.Decision.Incorrect),
                 Is.EqualTo(RoomCodeAttemptLimiter.MaxFailures));
-            Assert.That(decisions.Count(d => d == RoomCodeAttemptLimiter.Decision.Throttled), Is.EqualTo(12));
-            Assert.That(limiter.Check(1, 10, "Room", "Room", now), Is.EqualTo(RoomCodeAttemptLimiter.Decision.Throttled));
-            Assert.That(limiter.Check(2, 10, "Room", " room ", now), Is.EqualTo(RoomCodeAttemptLimiter.Decision.Allowed));
-            Assert.That(limiter.Check(1, 11, "Room", "ROOM", now), Is.EqualTo(RoomCodeAttemptLimiter.Decision.Allowed));
-            Assert.That(limiter.Check(1, 10, "Room", "Room", now.Add(RoomCodeAttemptLimiter.Window)),
-                Is.EqualTo(RoomCodeAttemptLimiter.Decision.Allowed));
-            Assert.That(limiter.Check(1, 10, "Room", new string('x', 4096), now.Add(RoomCodeAttemptLimiter.Window)),
-                Is.EqualTo(RoomCodeAttemptLimiter.Decision.Incorrect));
+            Assert.That(decisions.Count(d => d == RoomCodeAttemptLimiter.Decision.Throttled), Is.EqualTo(4));
+            Assert.That(await check(student, exam, "Room"), Is.EqualTo(RoomCodeAttemptLimiter.Decision.Throttled));
+            Assert.That(await check(student + 1, exam, " room "), Is.EqualTo(RoomCodeAttemptLimiter.Decision.Allowed));
+            Assert.That(await check(student, exam + 1, "ROOM"), Is.EqualTo(RoomCodeAttemptLimiter.Decision.Allowed));
+            using (var db = OpenContext(connectionString))
+            {
+                var key = RoomCodeAttemptLimiter.BucketKey(student, exam);
+                Assert.That(db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", key).Single(),
+                    Is.EqualTo(RoomCodeAttemptLimiter.MaxFailures));
+                db.Database.ExecuteSqlCommand("UPDATE dbo.LocalLoginThrottleBuckets SET ExpiresAtUtc=DATEADD(second,-1,SYSUTCDATETIME()) WHERE BucketKey=@p0", key);
+            }
+            Assert.That(await check(student, exam, "Room"), Is.EqualTo(RoomCodeAttemptLimiter.Decision.Allowed));
+            Assert.That(await check(student, exam, new string('x', 4096)), Is.EqualTo(RoomCodeAttemptLimiter.Decision.Incorrect));
+            Assert.That(await check(student, exam, "Room"), Is.EqualTo(RoomCodeAttemptLimiter.Decision.Allowed));
+        }
+
+        private static string RouteSqlFixture()
+        {
+            var configured = Environment.GetEnvironmentVariable("ITEXAM_ATTEMPT_TEST_SQL");
+            if (string.IsNullOrWhiteSpace(configured)) Assert.Ignore("Set ITEXAM_ATTEMPT_TEST_SQL for a private LocalDB database.");
+            var sql = new SqlConnectionStringBuilder(configured);
+            Assert.That(sql.DataSource, Is.EqualTo(@"(localdb)\ITExam_CI").IgnoreCase);
+            Assert.That(sql.IntegratedSecurity, Is.True);
+            Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_AttemptRace_"));
+            Assert.That(sql.AttachDBFilename, Is.Empty);
+            Assert.That(sql.FailoverPartner, Is.Empty);
+            new DbMigrator(new Configuration { TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient") }).Update();
+            return sql.ConnectionString;
+        }
+
+        [Test]
+        public async Task LessonReadDoesNotRecordVisitButExplicitStudyDoes()
+        {
+            string connectionString = RouteSqlFixture();
+            var student = new UserSessionModel { Role = UserRole.Student, Grade = GradeLevel.Grade6 };
+            int lessonId;
+            using (var db = OpenContext(connectionString))
+            {
+                var account = db.Users.Single(u => u.Username == "hs_khoi6");
+                student.UserId = account.Id;
+                student.SchoolId = account.SchoolId;
+                student.ClassId = account.ClassId;
+                var lesson = new Lesson
+                {
+                    Grade = GradeLevel.Grade6, SchoolId = account.SchoolId, CreatedByUserId = account.Id,
+                    Title = "Synthetic read only " + Guid.NewGuid().ToString("N"), ContentHtml = "<p>fixture</p>",
+                    ContentType = LessonContentType.RichText, IsPublished = true, IsLocked = false
+                };
+                db.Lessons.Add(lesson);
+                await db.SaveChangesAsync();
+                lessonId = lesson.Id;
+            }
+
+            using (var db = OpenContext(connectionString))
+            {
+                var service = new LessonService(db, new StudentAuth(student));
+                var read = await service.GetLessonDetailAsync(lessonId, student);
+                Assert.That(read.IsSuccess, Is.True, read.Message);
+                Assert.That(read.Data.Status, Is.EqualTo(LearningStatus.NotStarted));
+                Assert.That(db.StudentLessons.Count(p => p.LessonId == lessonId && p.StudentId == student.UserId), Is.Zero);
+                var visit = await service.GetLessonDetailAndTrackAsync(lessonId, student);
+                Assert.That(visit.IsSuccess, Is.True, visit.Message);
+                Assert.That(visit.Data.Status, Is.EqualTo(LearningStatus.Learning));
+                var stored = db.StudentLessons.Single(p => p.LessonId == lessonId && p.StudentId == student.UserId);
+                stored.LastAccessedAt = new DateTime(2026, 1, 1, 8, 0, 0);
+                await db.SaveChangesAsync();
+            }
+            using (var db = OpenContext(connectionString))
+            {
+                var service = new LessonService(db, new StudentAuth(student));
+                var read = await service.GetLessonDetailAsync(lessonId, student);
+                Assert.That(read.IsSuccess, Is.True);
+                Assert.That(read.Data.Status, Is.EqualTo(LearningStatus.Learning));
+                var afterRead = db.StudentLessons.AsNoTracking().Single(p => p.LessonId == lessonId && p.StudentId == student.UserId);
+                Assert.That(afterRead.LastAccessedAt, Is.EqualTo(new DateTime(2026, 1, 1, 8, 0, 0)));
+                var visit = await service.GetLessonDetailAndTrackAsync(lessonId, student);
+                Assert.That(visit.IsSuccess, Is.True);
+                Assert.That(db.StudentLessons.AsNoTracking().Single(p => p.LessonId == lessonId && p.StudentId == student.UserId).LastAccessedAt,
+                    Is.GreaterThan(afterRead.LastAccessedAt));
+            }
         }
 
         [TestCase(WorkspaceAppType.DrawIO)]

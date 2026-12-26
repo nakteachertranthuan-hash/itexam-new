@@ -151,7 +151,7 @@ jobs:
           if ($workspaceRouteCases.Count -ne 2 -or @($workspaceRouteCases | Where-Object { $_.result -ne 'Passed' }).Count -ne 0) {
             throw "Both workspace read-only SQL cases must pass"
           }
-          foreach ($test in @('StateChangingNavigationActionsRequirePostRoleAndCsrf','RoomCodeFailuresAreScopedToStudentAndExamAndExpire')) {
+          foreach ($test in @('StateChangingNavigationActionsRequirePostRoleAndCsrf','RoomCodeFailuresAreScopedToStudentAndExamAndExpire','LessonReadDoesNotRecordVisitButExplicitStudyDoes')) {
             $case = $report.SelectSingleNode("//test-case[@name='$test']")
             if (-not $case -or $case.result -ne 'Passed') { throw "Mandatory route test did not pass: $test" }
           }

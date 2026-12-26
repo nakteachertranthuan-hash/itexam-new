@@ -59,14 +59,14 @@ namespace itexam_v2.Controllers
         }
 
         /// <summary>
-        /// Xem nội dung chi tiết bài giảng HTML và tự động ghi nhận tiến độ đang học.
+        /// Xem nội dung bài giảng không thay đổi tiến độ (GET an toàn khi tải lại).
         /// </summary>
         [HttpGet]
         [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
         public async Task<ActionResult> Study(int id)
         {
             var currentUser = _sessionHelper.GetCurrentSession();
-            var result = await _lessonService.GetLessonDetailAndTrackAsync(id, currentUser);
+            var result = await _lessonService.GetLessonDetailAsync(id, currentUser);
 
             if (!result.IsSuccess)
             {
@@ -99,6 +99,23 @@ namespace itexam_v2.Controllers
 
             return View(result.Data);
         }
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<ActionResult> StudyStart(int id, string step = null)
+        {
+            var result = await _lessonService.GetLessonDetailAndTrackAsync(id, _sessionHelper.GetCurrentSession());
+            if (!result.IsSuccess)
+            {
+                TempData["ErrorMessage"] = result.Message;
+                return RedirectToAction(nameof(Index));
+            }
+            // Only these known in-page anchors are accepted; never redirect to user URLs.
+            string fragment = step == "#step-theory" || step == "#step-practice" ||
+                step == "#step-quiz" || step == "#lesson-notes" ? step : string.Empty;
+            return Redirect(Url.Action(nameof(Study), new { id }) + fragment);
+        }
+
         /// <summary>
         /// Trang quản lý và biên soạn bài giảng HTML dành cho Giáo viên và Admin.
         /// </summary>
