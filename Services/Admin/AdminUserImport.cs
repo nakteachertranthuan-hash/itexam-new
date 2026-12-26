@@ -278,7 +278,13 @@ namespace itexam_v2.Services.Admin
             return cell.GetFormattedString().Trim();
         }
 
-        public static model_Result<List<AdminImportRow>> Parse(Stream stream)
+        public static model_Result<List<AdminImportRow>> Parse(Stream stream) => ParseCore(stream,null);
+
+        // Durable path has already bounded compressed/expanded bytes. Limit
+        // pathological sparse physical row traversal without changing legacy Parse.
+        internal static model_Result<List<AdminImportRow>> ParseDurable(Stream stream) => ParseCore(stream,10001);
+
+        private static model_Result<List<AdminImportRow>> ParseCore(Stream stream,int? maxPhysicalRow)
         {
             const string unreadable = "Không đọc được tệp. Vui lòng dùng tệp Excel .xlsx tải từ nút \"Tải tệp mẫu\".";
             if (!stream.CanSeek)
@@ -320,6 +326,8 @@ namespace itexam_v2.Services.Admin
 
                 var rows = new List<AdminImportRow>();
                 int last = ws.LastRowUsed()?.RowNumber() ?? 1;
+                if (maxPhysicalRow.HasValue && last > maxPhysicalRow.Value)
+                    return model_Result<List<AdminImportRow>>.Fail("Tệp có vùng dòng dữ liệu quá lớn. Vui lòng bỏ các dòng trống dư thừa và thử lại.");
                 for (int r = 2; r <= last; r++)
                 {
                     var row = new AdminImportRow

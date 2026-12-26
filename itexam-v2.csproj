@@ -489,6 +489,14 @@
     <Compile Include="Services\Admin\AdminUserImport.cs" />
     <Compile Include="Services\Admin\AdminUserImportService.cs" />
     <Compile Include="Services\Admin\AdminUserImportJobs.cs" />
+    <Compile Include="Services\Admin\AdminStudentImportEnvelopeProtector.cs" />
+    <Compile Include="Services\Admin\AdminStudentImportLedgerStore.cs" />
+    <Compile Include="Services\Admin\AdminStudentImportCanonicalBinding.cs" />
+    <Compile Include="Services\Admin\AdminStudentImportWorkbookPreparation.cs" />
+    <Compile Include="Services\Admin\AdminStudentImportBatchModels.cs" />
+    <Compile Include="Services\Admin\AdminStudentImportBatchStore.cs" />
+    <Compile Include="Services\Admin\AdminStudentImportLifecycle.cs" />
+    <Compile Include="Services\Admin\AdminStudentImportWake.cs" />
     <Compile Include="Services\Admin\ActivationReissueService.cs" />
     <Compile Include="Services\Admin\SchoolYearRollover.cs" />
     <Compile Include="Services\Admin\SchoolYearRolloverService.cs" />
