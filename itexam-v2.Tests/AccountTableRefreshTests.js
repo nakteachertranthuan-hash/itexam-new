@@ -375,7 +375,7 @@ function makeElement(id, initial) {
         const posts = [];
         const timers = [];
         let confirmClose;
-        const modal = { dataset: { restoreOnly: String(restoreOnly) } };
+        const modal = { dataset: { restoreOnly: String(restoreOnly), importUiVersion: "3", importMode: "legacy-v2" } };
         const progressSelector = '#import-users-progress';
         const elements = { [summary]: makeElement(summary), [progressSelector]: makeElement(progressSelector, { hidden: true }) };
         elements[progressSelector].removeClass = () => { elements[progressSelector].hidden = false; };
@@ -396,7 +396,7 @@ function makeElement(id, initial) {
             };
             if (!elements[selector]) elements[selector] = makeElement(selector);
             if (selector === '#global-school-year') elements[selector].value = '2026-2027';
-            elements[selector].data = key => key === 'import-storage-key' ? storageKey : '/progress';
+            elements[selector].data = key => key === 'import-storage-key' ? storageKey : key === 'import-ui-version' ? '3' : '/progress';
             elements[selector].removeAttr = () => elements[selector];
             return elements[selector];
         }
