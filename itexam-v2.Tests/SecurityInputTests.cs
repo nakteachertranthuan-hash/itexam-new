@@ -14,6 +14,7 @@ using itexam_v2.Helpers.Security;
 using itexam_v2.Migrations;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
+using itexam_v2.Models.QuestionPayloads;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Questions;
@@ -329,7 +330,7 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public void ReadOnlyInventoryUsesExactValidatorAndDoesNotRepairMalformedQuestion()
+        public async Task ReadOnlyInventoryUsesExactValidatorAndDoesNotRepairMalformedQuestion()
         {
             var fixtureSql = new SqlConnectionStringBuilder(PrivateSql()) { InitialCatalog = "ITExam_KeyInventory_" + Guid.NewGuid().ToString("N") };
             string previousSql = Environment.GetEnvironmentVariable("ITEXAM_KEY_INVENTORY_SQL");
@@ -351,6 +352,43 @@ namespace itexam_v2.Tests
                 Assert.That(QuestionKeyInventory.Run(), Is.EqualTo(2), "Malformed current key blocks gate");
                 using (var db = Context(fixtureSql.ConnectionString))
                     Assert.That(db.Questions.Single(q => q.Id == id).AnswerKeyJson, Is.EqualTo("{\"selectedId\":null}"));
+                foreach (bool pinnedMissingMaximum in new[] { false, true })
+                {
+                    var missing = await CreateFixture(fixtureSql.ConnectionString);
+                    using (var db = Context(fixtureSql.ConnectionString))
+                    {
+                        var attempt = db.ExamAttempts.Include(a => a.Answers).Single(a => a.Id == missing.Attempt);
+                        var answer = attempt.Answers.Single(a => a.QuestionId == missing.First);
+                        db.ExamQuestions.Remove(db.ExamQuestions.Single(q => q.ExamId == attempt.ExamId && q.QuestionId == missing.First));
+                        if (pinnedMissingMaximum) answer.MaxScoreAtStart = null;
+                        else answer.QuestionTypeAtStart = null;
+                        await db.SaveChangesAsync();
+                    }
+                }
+                foreach (bool ambiguous in new[] { false, true })
+                {
+                    var legacy = await CreateFixture(fixtureSql.ConnectionString);
+                    using (var db = Context(fixtureSql.ConnectionString))
+                    {
+                        var answer = db.ExamAttemptAnswers.Single(a => a.AttemptId == legacy.Attempt && a.QuestionId == legacy.First);
+                        answer.StudentAnswerJson = ambiguous ? "{\"selectedId\":\"A\",\"selectedId\":\"B\"}" : "{'selectedId':'A','legacyExtra':true}";
+                        answer.AnswerRevision = 1;
+                        await db.SaveChangesAsync();
+                    }
+                }
+                // Verify all reason counters, not just an already failing aggregate.
+                var oldOut = Console.Out;
+                using (var aggregate = new System.IO.StringWriter())
+                {
+                    int result;
+                    try { Console.SetOut(aggregate); result = QuestionKeyInventory.Run(); }
+                    finally { Console.SetOut(oldOut); }
+                    Assert.That(result, Is.EqualTo(2));
+                    var counts = aggregate.ToString();
+                    Assert.That(counts, Does.Contain("missing_question_link=1").And.Contain("unknown_maximum=1")
+                        .And.Contain("invalid_key_schema=1").And.Contain("ambiguous_ack=1").And.Contain("compatible_legacy_ack=1"));
+                    TestContext.Progress.WriteLine(counts);
+                }
                 Environment.SetEnvironmentVariable("ITEXAM_KEY_INVENTORY_CATALOG", "ITExam_KeyInventory_wrong_marker");
                 Assert.That(QuestionKeyInventory.Run(), Is.EqualTo(1), "Wrong expected catalog fails before connection");
             }
@@ -358,6 +396,161 @@ namespace itexam_v2.Tests
             {
                 Environment.SetEnvironmentVariable("ITEXAM_KEY_INVENTORY_SQL", previousSql);
                 Environment.SetEnvironmentVariable("ITEXAM_KEY_INVENTORY_CATALOG", previousCatalog);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task UnlocatedHistoricalGradeSourceCannotFabricateZeroSqlReceipt(bool pinnedMissingMaximum)
+        {
+            string cs = PrivateSql();
+            var fixture = await CreateFixture(cs);
+            using (var db = Context(cs))
+            {
+                var save = await Service(db, fixture.Student).SaveSingleAnswerAsync(Input(fixture.Attempt, fixture.First, A, 0));
+                Assert.That(save.IsSuccess, Is.True, save.Message);
+            }
+            using (var db = Context(cs))
+            {
+                var attempt = db.ExamAttempts.Include(a => a.Answers).Single(a => a.Id == fixture.Attempt);
+                var answer = attempt.Answers.Single(a => a.QuestionId == fixture.First);
+                var link = db.ExamQuestions.Single(q => q.ExamId == attempt.ExamId && q.QuestionId == fixture.First);
+                db.ExamQuestions.Remove(link);
+                if (pinnedMissingMaximum) answer.MaxScoreAtStart = null;
+                else answer.QuestionTypeAtStart = null;
+                await db.SaveChangesAsync();
+            }
+            using (var db = Context(cs))
+            {
+                var result = await Service(db, fixture.Student).SubmitAndGradeExamAsync(new SubmitExamInputModel
+                {
+                    AttemptId = fixture.Attempt,
+                    FinalAnswers = new List<SaveAnswerInputModel> { Input(fixture.Attempt, fixture.First, B, 1) }
+                });
+                Assert.That(result.IsSuccess, Is.False);
+                Assert.That(result.Message, Is.EqualTo(ExamWorkflowService.InvalidStoredKeyMessage));
+            }
+            AssertDraft(cs, fixture);
+        }
+
+        [Test]
+        public void MissingLinkCurrentPracticeKeepsExistingManualGradingFallback()
+        {
+            var manual = new ExamAttemptAnswer { QuestionId = 1 };
+            Assert.That(ExamWorkflowService.GradeAnswer(manual, null, true, new QuestionStrategyFactory()), Is.Zero);
+            Assert.That(manual.RequiresManualGrading, Is.True);
+            var ordinary = new ExamAttemptAnswer { QuestionId = 1, StudentAnswerJson = A, EarnedScore = .5m, IsCorrect = true };
+            Assert.Throws<ExamWorkflowService.InvalidQuestionGradeException>(() =>
+                ExamWorkflowService.GradeAnswer(ordinary, null, false, new QuestionStrategyFactory()));
+            Assert.That(ordinary.EarnedScore, Is.EqualTo(.5m));
+            Assert.That(ordinary.IsCorrect, Is.True);
+        }
+
+        [Test]
+        public void UnicodeSurrogatePairsArePreservedButMalformedUnicodeRejected()
+        {
+            string valid = "{\"filledBlanks\":{\"1\":\"Tiếng Việt \\uD83D\\uDE00\"}}";
+            Assert.That(QuestionJson.TryReadStudentAnswer(valid, out _), Is.True);
+            Assert.That(QuestionJson.TryReadStudentAnswer("{\"filledBlanks\":{\"1\":\"\\uD83D\"}}", out _), Is.False);
+            Assert.That(QuestionJson.TryReadStudentAnswer("{\"filledBlanks\":{\"1\":\"\\uDE00\"}}", out _), Is.False);
+        }
+
+        [Test]
+        public void ExportSyntheticBrowserCorpus()
+        {
+            // Synthetic fixtures only. Used by independent headless HTML5 browser proof;
+            // no database records, personal data or configuration in the artifact.
+            var hostile = new[]
+            {
+                "<script>window.__xss=1</script>",
+                "<img src=x onerror='window.__xss=1'>",
+                "<a href='jav&#x61;script&#58;window.__xss=1'>Link</a>",
+                "<svg><g onload='window.__xss=1'></g></svg>",
+                "<math><mtext><svg><foreignObject><img src=x onerror=window.__xss=1></foreignObject></svg></mtext></math>",
+                "<iframe srcdoc='<script>parent.__xss=1</script>'></iframe>",
+                "<p title='{{1}} onerror=window.__xss=1'>Tiếng Việt &lt;img src=x onerror=window.__xss=1&gt; {{1}} <strong>{{2}}</strong></p>",
+                "<img alt='{{1}} onerror=window.__xss=1' src='data:image/svg+xml;base64,PHN2Zz4='>",
+                "<p id='itexamBlankText' name='document' style='color:red;background-image:url(javascript:alert(1))'>{{1}}</p>",
+                "<noscript><p title='</noscript><img src=x onerror=window.__xss=1>'>X"
+            };
+            const string scriptLiteral = "</script><img src=x onerror=window.__xss=1> tiếng Việt";
+            var payload = new
+            {
+                fragments = hostile.Select(RichTextHtml.Sanitize).ToArray(),
+                json = ExamOptionDisplay.FormatObjectJson(JsonConvert.SerializeObject(new { text = scriptLiteral })),
+                literal = scriptLiteral
+            };
+            string output = System.IO.Path.Combine(TestContext.CurrentContext.WorkDirectory, "g1-browser-corpus.json");
+            System.IO.File.WriteAllText(output, JsonConvert.SerializeObject(payload), new System.Text.UTF8Encoding(false));
+            Assert.That(System.IO.File.Exists(output), Is.True);
+        }
+
+        [TestCase("{\"selectedId\":\"A\",\"legacyExtra\":true}")]
+        [TestCase("{'selectedId':'A'}")]
+        [TestCase("{\"SelectedId\":\"A\"}")]
+        public void UnambiguousLegacyAcknowledgementMatchesOldTypedParserWithoutRewriting(string raw)
+        {
+            // Characterize the old grading behavior explicitly, then compare in-memory normalization.
+            var old = JsonConvert.DeserializeObject<SingleChoiceAnswerPayload>(raw);
+            Assert.That(old.SelectedId, Is.EqualTo("A"));
+            Assert.That(QuestionJson.ReadStoredAnswer(raw, QuestionType.SingleChoice, out var canonical),
+                Is.EqualTo(QuestionJson.StoredAnswerKind.CompatibleLegacy));
+            Assert.That(JObject.Parse(canonical).Count, Is.EqualTo(1));
+            Assert.That((string)JObject.Parse(canonical)["selectedId"], Is.EqualTo(old.SelectedId));
+            var rendered = ExamOptionDisplay.FormatStoredStudentAnswerJson(QuestionType.SingleChoice, raw, out bool review);
+            Assert.That(review, Is.False);
+            Assert.That((string)JObject.Parse(rendered)["selectedId"], Is.EqualTo("A"));
+        }
+
+        [TestCase("{\"selectedId\":\"A\",\"selectedId\":\"B\"}")]
+        [TestCase("{\"selectedId\":1}")]
+        [TestCase("{\"selectedId\":\"A\",\"answers\":{\"a\":true}}")]
+        [TestCase("{\"unknown\":true}")]
+        [TestCase("not-json")]
+        public void AmbiguousHistoricalAcknowledgementRequiresReview(string raw)
+        {
+            Assert.That(QuestionJson.ReadStoredAnswer(raw, QuestionType.SingleChoice, out _),
+                Is.EqualTo(QuestionJson.StoredAnswerKind.Ambiguous));
+            Assert.That(ExamOptionDisplay.FormatStoredStudentAnswerJson(QuestionType.SingleChoice, raw, out var review), Is.EqualTo("null"));
+            Assert.That(review, Is.True);
+        }
+
+        [Test]
+        public async Task HistoricalAckCompatibilityPreservesSqlBytesAndAmbiguousAckHolds()
+        {
+            string cs = PrivateSql();
+            foreach (bool ambiguous in new[] { false, true })
+            {
+                var fixture = await CreateFixture(cs);
+                using (var db = Context(cs))
+                {
+                    Assert.That((await Service(db, fixture.Student).SaveSingleAnswerAsync(Input(fixture.Attempt, fixture.First, A, 0))).IsSuccess, Is.True);
+                }
+                string raw = ambiguous ? "{\"selectedId\":\"A\",\"selectedId\":\"B\"}" :
+                    "{'selectedId':'A','legacyExtra':true}";
+                // Simulate an old version's acknowledged write in the disposable fixture; do not
+                // use the new autosave path, which correctly rejects noncanonical new writes.
+                using (var db = Context(cs))
+                {
+                    var answer = db.ExamAttemptAnswers.Single(a => a.AttemptId == fixture.Attempt && a.QuestionId == fixture.First);
+                    answer.StudentAnswerJson = raw;
+                    await db.SaveChangesAsync();
+                }
+                using (var db = Context(cs))
+                {
+                    var result = await Service(db, fixture.Student).SubmitAndGradeExamAsync(new SubmitExamInputModel { AttemptId = fixture.Attempt });
+                    Assert.That(result.IsSuccess, Is.EqualTo(!ambiguous), result.Message);
+                    if (ambiguous) Assert.That(result.Message, Is.EqualTo(ExamWorkflowService.AmbiguousStoredAnswerMessage));
+                }
+                using (var db = Context(cs))
+                {
+                    var attempt = db.ExamAttempts.Include(a => a.Answers).Single(a => a.Id == fixture.Attempt);
+                    var answer = attempt.Answers.Single(a => a.QuestionId == fixture.First);
+                    Assert.That(answer.StudentAnswerJson, Is.EqualTo(raw));
+                    Assert.That(answer.AnswerRevision, Is.EqualTo(1));
+                    Assert.That(attempt.Status, Is.EqualTo(ambiguous ? ExamAttemptStatus.Doing : ExamAttemptStatus.Submitted));
+                    Assert.That(attempt.TotalScore, Is.EqualTo(ambiguous ? 0m : 1m));
+                }
             }
         }
 

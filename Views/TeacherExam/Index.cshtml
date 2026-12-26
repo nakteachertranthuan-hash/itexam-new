@@ -1903,7 +1903,7 @@
                 $left.append($('<div class="fw-bold small text-primary"></div>').text('Câu ' + (idx + 1) + ' (Mã #' + item.id + ' - ' + item.typeName + ')'));
                 const $content = $('<div class="small text-muted"></div>');
                 if (item.summary != null) $content.text(item.summary);
-                else $content.html(item.contentHtml);
+                else $content.append(renderQuestionStem(item.contentHtml).contents());
                 $left.append($content);
 
                 const $right = $('<div class="d-flex flex-shrink-0 align-items-center gap-2"></div>');

@@ -697,7 +697,8 @@ SET @inserted += @@ROWCOUNT;
 
                         // A malformed historical key is not a wrong student answer. Fail before mutating drafts
                         // or computing a zero score. Existing submitted results are never automatically regraded.
-                        EnsureGradableKeys(attempt, examQuestions);
+                        var practiceAnswerIds = await CurrentPracticeAnswerIdsAsync(attempt);
+                        EnsureGradableAnswers(attempt, examQuestions, practiceAnswerIds);
                         if (AcceptsAnswers(attempt, now) && input.FinalAnswers != null)
                         {
                             var answerLookup = attempt.Answers.ToDictionary(a => a.QuestionId, a => a);
@@ -745,7 +746,7 @@ SET @inserted += @@ROWCOUNT;
                             }
                         }
 
-                        queuedCapture = await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, hasExpired, now, keysChecked: true);
+                        queuedCapture = await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, hasExpired, now, practiceAnswerIds);
                         finalizedNow = true;
                     }
 
@@ -759,10 +760,11 @@ SET @inserted += @@ROWCOUNT;
                     receipt = BuildSubmissionReceipt(attempt, maxScores, attempt.Exam.AllowStudentViewResult);
                     transaction.Commit();
                 }
-                catch (InvalidQuestionGradeException)
+                catch (InvalidQuestionGradeException ex)
                 {
                     transaction.Rollback();
-                    return model_Result<ExamSubmissionReceipt>.Fail(InvalidStoredKeyMessage);
+                    // This typed exception contains a fixed localized diagnostic only, never payload text.
+                    return model_Result<ExamSubmissionReceipt>.Fail(ex.Message);
                 }
                 catch (Exception ex)
                 {
@@ -1878,48 +1880,77 @@ SET @inserted += @@ROWCOUNT;
         }
 
         internal const string InvalidStoredKeyMessage =
-            "Dữ liệu đáp án gốc của đề cần giáo viên kiểm tra. Hệ thống không tự chấm sai; bản nháp đã lưu vẫn được giữ.";
+            "Dữ liệu đáp án hoặc thang điểm gốc của đề cần giáo viên kiểm tra. Hệ thống không tự chấm sai; bản nháp đã lưu vẫn được giữ.";
+
+        internal const string AmbiguousStoredAnswerMessage =
+            "Bản nháp đã lưu có định dạng cũ cần giáo viên kiểm tra. Hệ thống giữ nguyên bản gốc; nếu còn thời gian, hãy chọn và lưu lại đáp án.";
 
         internal sealed class InvalidQuestionGradeException : Exception
         {
-            internal InvalidQuestionGradeException(int questionId)
-                : base(InvalidStoredKeyMessage)
+            internal InvalidQuestionGradeException(int questionId, bool ambiguousAnswer = false)
+                : base(ambiguousAnswer ? AmbiguousStoredAnswerMessage : InvalidStoredKeyMessage)
             {
-                Trace.TraceWarning("Exam grading blocked: invalid stored key/schema for question {0}.", questionId);
+                Trace.TraceWarning(ambiguousAnswer
+                    ? "Exam grading blocked: ambiguous historical answer for question {0}."
+                    : "Exam grading blocked: invalid stored key, question link or score for question {0}.", questionId);
             }
         }
 
-        private static void EnsureGradableKeys(ExamAttempt attempt, IList<ExamQuestion> examQuestions)
+        private static void EnsureGradableAnswers(ExamAttempt attempt, IList<ExamQuestion> examQuestions, ISet<int> practiceAnswerIds)
         {
-            var lookup = examQuestions.ToDictionary(eq => eq.QuestionId, eq => eq.Question);
+            var lookup = examQuestions.ToDictionary(eq => eq.QuestionId);
             foreach (var answer in attempt.Answers)
             {
-                // Read only the pinned columns, not the lazy Question navigation property. This
-                // preserves the fully-pinned fast path and avoids one database query per answer.
+                // Read only pinned columns, not the lazy Question navigation property. A live link
+                // is required only for legacy type/max fallback. Never fabricate a zero maximum.
+                lookup.TryGetValue(answer.QuestionId, out var current);
+                QuestionType gradeType;
                 if (answer.QuestionTypeAtStart.HasValue)
                 {
-                    if (!QuestionJson.KeyMatchesOptions(answer.QuestionTypeAtStart.Value, answer.OptionsJsonAtStart, answer.AnswerKeyJsonAtStart))
+                    gradeType = answer.QuestionTypeAtStart.Value;
+                    if (!QuestionJson.KeyMatchesOptions(gradeType, answer.OptionsJsonAtStart, answer.AnswerKeyJsonAtStart) ||
+                        (answer.QuestionTypeAtStart.Value != QuestionType.CloudPractice &&
+                         (!answer.MaxScoreAtStart.HasValue && current == null)))
                         throw new InvalidQuestionGradeException(answer.QuestionId);
                 }
-                else if (lookup.TryGetValue(answer.QuestionId, out var current) && current != null &&
-                    !QuestionJson.KeyMatchesOptions(current.QuestionType, current.OptionsJson, current.AnswerKeyJson))
+                else if (current?.Question != null)
+                {
+                    gradeType = current.Question.QuestionType;
+                    if (!QuestionJson.KeyMatchesOptions(gradeType, current.Question.OptionsJson, current.Question.AnswerKeyJson))
+                        throw new InvalidQuestionGradeException(answer.QuestionId);
+                }
+                else if (!practiceAnswerIds.Contains(answer.QuestionId))
+                {
+                    // Existing manual-practice fallback is preserved. An unpinned ordinary/unknown
+                    // answer with no current exam link is not safely gradeable.
                     throw new InvalidQuestionGradeException(answer.QuestionId);
+                }
+                else gradeType = QuestionType.CloudPractice;
+                if (QuestionJson.ReadStoredAnswer(answer.StudentAnswerJson, gradeType, out _) == QuestionJson.StoredAnswerKind.Ambiguous)
+                    throw new InvalidQuestionGradeException(answer.QuestionId, ambiguousAnswer: true);
             }
+        }
+
+        private async Task<HashSet<int>> CurrentPracticeAnswerIdsAsync(ExamAttempt attempt)
+        {
+            var answerIds = attempt.Answers.Select(a => a.QuestionId).ToList();
+            return new HashSet<int>(await _db.Questions.AsNoTracking()
+                .Where(q => answerIds.Contains(q.Id) && q.QuestionType == QuestionType.CloudPractice)
+                .Select(q => q.Id).ToListAsync());
         }
 
         private async Task<bool> GradeAndFinalizeAttemptInternalAsync(
             ExamAttempt attempt,
             IList<ExamQuestion> examQuestions,
             bool isTimeout,
-            DateTime submittedAt, bool keysChecked = false)
+            DateTime submittedAt, HashSet<int> checkedPracticeIds = null)
         {
-            // Preflight all questions before changing any tracked grades; the sweep reuses the EF context.
-            if (!keysChecked) EnsureGradableKeys(attempt, examQuestions);
+            // Submit already validated all questions before applying final answers. Sweeps perform
+            // the same preflight before changing any tracked grades. Use the existing live-practice
+            // read exactly once, even for the fully pinned ordinary fast path.
+            var practiceAnswerIds = checkedPracticeIds ?? await CurrentPracticeAnswerIdsAsync(attempt);
+            if (checkedPracticeIds == null) EnsureGradableAnswers(attempt, examQuestions, practiceAnswerIds);
             var questionLookup = examQuestions.ToDictionary(eq => eq.QuestionId, eq => eq);
-            var answerIds = attempt.Answers.Select(a => a.QuestionId).ToList();
-            var practiceAnswerIds = new HashSet<int>(await _db.Questions.AsNoTracking()
-                .Where(q => answerIds.Contains(q.Id) && q.QuestionType == QuestionType.CloudPractice)
-                .Select(q => q.Id).ToListAsync());
             decimal totalEarned = 0m;
 
             foreach (var studentAns in attempt.Answers)
@@ -2032,6 +2063,8 @@ SET @inserted += @@ROWCOUNT;
             if (HasPinnedQuestion(studentAns))
             {
                 question = PinnedQuestion(studentAns);
+                if (question.QuestionType != QuestionType.CloudPractice && !studentAns.MaxScoreAtStart.HasValue && currentExamQuestion == null)
+                    throw new InvalidQuestionGradeException(studentAns.QuestionId);
                 maxScore = studentAns.MaxScoreAtStart ?? currentExamQuestion?.Score ?? 0m;
             }
             else if (currentExamQuestion?.Question != null)
@@ -2041,19 +2074,21 @@ SET @inserted += @@ROWCOUNT;
             }
             else
             {
-                if (isPracticeQuestion)
-                {
-                    studentAns.RequiresManualGrading = true;
-                    studentAns.IsCorrect = false;
-                    studentAns.EarnedScore = 0m;
-                }
+                if (!isPracticeQuestion)
+                    throw new InvalidQuestionGradeException(studentAns.QuestionId);
+                studentAns.RequiresManualGrading = true;
+                studentAns.IsCorrect = false;
+                studentAns.EarnedScore = 0m;
                 return 0m;
             }
 
             if (!keyChecked && !QuestionJson.KeyMatchesOptions(question.QuestionType, question.OptionsJson, question.AnswerKeyJson))
                 throw new InvalidQuestionGradeException(studentAns.QuestionId);
+            if (QuestionJson.ReadStoredAnswer(studentAns.StudentAnswerJson, question.QuestionType, out string safeAnswer) == QuestionJson.StoredAnswerKind.Ambiguous)
+                throw new InvalidQuestionGradeException(studentAns.QuestionId, ambiguousAnswer: true);
             IQuestionStrategy strategy = strategyFactory.GetStrategy(question.QuestionType);
-            var gradeOutcome = strategy.Grade(question.AnswerKeyJson, studentAns.StudentAnswerJson, maxScore, question.ScoringRule);
+            // Use an in-memory compatibility value only; never overwrite the acknowledged raw JSON.
+            var gradeOutcome = strategy.Grade(question.AnswerKeyJson, safeAnswer, maxScore, question.ScoringRule);
 
             if (gradeOutcome.IsSuccess && gradeOutcome.Data != null)
             {

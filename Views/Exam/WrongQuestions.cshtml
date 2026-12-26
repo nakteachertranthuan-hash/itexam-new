@@ -201,6 +201,7 @@
 
 @section scripts {
     <script src="@Url.Content("~/Scripts/matching-question.js")"></script>
+    <script src="@Url.Content("~/Scripts/fill-blank-text.js")"></script>
     <script>
     (function ($) {
         const QuestionType = {
@@ -312,15 +313,23 @@
             } else if (qType === QuestionType.FillInBlankDragDrop) {
                 const filled = {};
                 const $stem = $('#stem-' + qId);
-                if (!$stem.data('original-html')) {
-                    $stem.data('original-html', $stem.html());
+                const stem = $stem[0];
+                // Clone the existing safe DOM for reset; no innerHTML serialization/reparse.
+                const original = $stem.data('original-nodes');
+                if (!original) {
+                    $stem.data('original-nodes', Array.from(stem.childNodes, node => node.cloneNode(true)));
                 } else {
-                    $stem.html($stem.data('original-html'));
+                    while (stem.firstChild) stem.removeChild(stem.firstChild);
+                    original.forEach(node => stem.appendChild(node.cloneNode(true)));
                 }
-                const html = $stem.html().replace(/\{\{(\d+)\}\}/g, function (_, num) {
-                    return '<span class="blank-dropzone" data-qid="' + qId + '" data-blank="' + num + '">[ Chỗ trống ' + num + ' ]</span>';
+                window.itexamBlankText.replace(stem, optionsData.blankKeys, function (key, doc) {
+                    const zone = doc.createElement('span');
+                    zone.className = 'blank-dropzone';
+                    zone.setAttribute('data-qid', String(qId));
+                    zone.setAttribute('data-blank', key);
+                    zone.textContent = '[ Chỗ trống ' + key + ' ]';
+                    return zone;
                 });
-                $stem.html(html);
 
                 const $bank = $('<div class="p-2 bg-light rounded border"></div>');
                 $bank.append('<div class="small text-muted mb-1">Bấm chọn từ bên dưới rồi bấm vào ô trống trong đề bài:</div>');

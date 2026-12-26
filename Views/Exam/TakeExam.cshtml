@@ -300,8 +300,13 @@
                                 <script type="application/json" id="options-json-@q.QuestionId">
                                 @Html.Raw(ExamOptionDisplay.FormatJson(q.QuestionType, q.ClientOptionsJson))
                                 </script>
+                                @{ bool needsDraftReview; string safeDraft = ExamOptionDisplay.FormatStoredStudentAnswerJson(q.QuestionType, q.SavedStudentAnswerJson, out needsDraftReview); }
+                                @if (needsDraftReview)
+                                {
+                                    <div class="alert alert-warning small mt-2">Bản nháp cũ cần kiểm tra. Nếu còn thời gian, hãy chọn và lưu lại đáp án; nếu hết giờ, hãy báo giáo viên. Bản gốc vẫn được giữ.</div>
+                                }
                                 <script type="application/json" id="saved-ans-@q.QuestionId">
-                                @Html.Raw(ExamOptionDisplay.FormatObjectJson(q.SavedStudentAnswerJson, true))
+                                @Html.Raw(safeDraft)
                                 </script>
                             </div>
                         </div>
@@ -404,6 +409,7 @@
 
 @section scripts {
     <script src="@Url.Content("~/Scripts/matching-question.js")"></script>
+    <script src="@Url.Content("~/Scripts/fill-blank-text.js")"></script>
     <script>
     (function ($) {
         const attemptId = @Model.AttemptId;
@@ -667,11 +673,14 @@
             const filledBlanks = (savedAns && savedAns.filledBlanks) ? $.extend({}, savedAns.filledBlanks) : {};
 
             // Thay thế ký hiệu {{key}} trong câu dẫn bằng ô thả từ (Dropzone)
-            let stemHtml = $stem.html();
-            stemHtml = stemHtml.replace(/\{\{(\w+)\}\}/g, function (match, blankKey) {
-                return '<span class="blank-dropzone" data-blank-key="' + blankKey + '" data-q-id="' + qId + '">(' + blankKey + ') Kéo từ vào đây</span>';
+            window.itexamBlankText.replace($stem[0], optionsData.blankKeys, function (blankKey, doc) {
+                const zone = doc.createElement('span');
+                zone.className = 'blank-dropzone';
+                zone.setAttribute('data-blank-key', blankKey);
+                zone.setAttribute('data-q-id', String(qId));
+                zone.textContent = '(' + blankKey + ') Kéo từ vào đây';
+                return zone;
             });
-            $stem.html(stemHtml);
 
             // Khôi phục các từ đã điền trước đó
             $stem.find('.blank-dropzone').each(function () {

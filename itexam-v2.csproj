@@ -767,6 +767,7 @@
     <Content Include="Scripts\login-owner-alerts.js" />
     <Content Include="Scripts\expired-form-recovery.js" />
     <Content Include="Scripts\matching-question.js" />
+    <Content Include="Scripts\fill-blank-text.js" />
     <Content Include="Scripts\requiredJS\jquery.signalR-2.4.3.min.js" />
     <Content Include="Scripts\requiredJS\jquery.signalR-LICENSE.txt" />
     <Content Include="Views\Exam\TakeExam.cshtml" />

@@ -53,6 +53,13 @@ namespace itexam_v2.Helpers
                 : nullWhenInvalid ? "null" : "{}";
         }
 
+        public static string FormatStoredStudentAnswerJson(QuestionType type, string raw, out bool needsReview)
+        {
+            var status = QuestionJson.ReadStoredAnswer(raw, type, out var safe);
+            needsReview = status == QuestionJson.StoredAnswerKind.Ambiguous;
+            return FormatObjectJson(safe, true);
+        }
+
         private static string TextValue(JToken token) => token?.Type == JTokenType.String ? (string)token : null;
 
         private static string PositionLabel(int index, char firstLetter)

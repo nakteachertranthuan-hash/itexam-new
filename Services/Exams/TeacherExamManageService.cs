@@ -523,9 +523,9 @@ namespace itexam_v2.Services.Exams
                     {
                         workflow = new ExamWorkflowService(_db, _authVerificationService, _questionStrategyFactory, _accessScope, _practiceService);
                         try { queuedCapture = await workflow.FinalizeAbandonedAttemptsAsync(entity.Id, DateTime.Now); }
-                        catch (ExamWorkflowService.InvalidQuestionGradeException)
+                        catch (ExamWorkflowService.InvalidQuestionGradeException ex)
                         {
-                            return model_Result<int>.Fail(ExamWorkflowService.InvalidStoredKeyMessage);
+                            return model_Result<int>.Fail(ex.Message);
                         }
                     }
 
