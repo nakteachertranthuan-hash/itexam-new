@@ -203,7 +203,27 @@ function PrivateWebConfig {
  $script:detail='private configuration completed'
  return $webSid.Value
 }
-function Measure($label,$students,[bool]$recycle=$false){
+# Fail before expensive setup if any script function is hidden by a PowerShell alias
+# or resolves ambiguously; no global alias modifications.
+function Assert-ITExamLabFunctionResolution([string]$phase){
+ $tokens=$null;$parseErrors=$null
+ $ast=[System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath,[ref]$tokens,[ref]$parseErrors)
+ if($parseErrors -and $parseErrors.Count -ne 0){throw 'Lab function resolution: script parse failed.'}
+ $names=@($ast.FindAll({param($node)$node -is [System.Management.Automation.Language.FunctionDefinitionAst]},$true)|ForEach-Object{$_.Name})
+ if($names.Count -eq 0 -or @($names|Sort-Object -Unique).Count -ne $names.Count){throw 'Lab function resolution: duplicate or absent function definitions.'}
+ $lower=@()
+ foreach($name in $names){
+  $selected=@(Get-Command -Name $name -ErrorAction Stop)
+  $all=@(Get-Command -Name $name -All -ErrorAction Stop)
+  if($selected.Count -ne 1 -or $selected[0].CommandType -ne [System.Management.Automation.CommandTypes]::Function -or $selected[0].ScriptBlock.File -ine $PSCommandPath -or @($all|Where-Object{$_.CommandType -eq [System.Management.Automation.CommandTypes]::Alias}).Count -ne 0 -or @($all|Where-Object{$_.CommandType -eq [System.Management.Automation.CommandTypes]::Function}).Count -ne 1){Write-Host "FAIL $phase custom function resolution conflict: $name";throw 'Lab function resolution conflict.'}
+  # Lower-priority executable/cmdlet names are harmless only when the selected command
+  # is verified to be the exact function in this script; report any such name collision.
+  if($all.Count -gt 1){$lower+=@($name)}
+ }
+ foreach($name in $lower){Mark "INFO $phase function $name resolves locally above lower-precedence commands."}
+ Mark "PASS $phase custom function dispatch: $($names.Count) unique functions; no aliases or ambiguous function resolution."
+}
+function Invoke-ITExamLoadTier($label,$students,[bool]$recycle=$false){
  VerifyNetworkIsolation
  $seed=PythonProcess $script:clientLogin $script:clientPassword @('-B',(Join-Path $repo 'loadtest\seed.py'),'--database',$db,'--port',[string]$sqlPort,'--run',$label,'--students',[string]$students) $true
  $f=$seed|ConvertFrom-Json
@@ -246,6 +266,7 @@ function Measure($label,$students,[bool]$recycle=$false){
 }
 try{
  Set-Location $repo;Add-Type -AssemblyName System.Data
+ $stage='upfront custom function dispatch guard';$script:detail='PS command resolution';Assert-ITExamLabFunctionResolution 'upfront';$script:detail='dispatch guard completed'
  $stage='upfront credential-free canonical builder guard';$script:detail='dummy roundtrip';VerifyDummyBuilder;$script:detail='guard completed'
  Need ((Get-PSDrive -Name C).Free -ge 8GB) 'Insufficient system drive space (8 GiB minimum).'
  foreach($key in @('ITEXAM_GOOGLE_EMAIL_SA_JSON','ITEXAM_GOOGLE_EMAIL_SA_KEY_PATH','GOOGLE_APPLICATION_CREDENTIALS','K6_CLOUD_TOKEN','K6_CLOUD_STACK_ID','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY')){[Environment]::SetEnvironmentVariable($key,$null,'Process')}
@@ -440,8 +461,9 @@ try{
  Mark 'PASS full IIS HTTPS login and isolated zero-Drive fixture.'
  $b=New-Object byte[] 32;$rng=[Security.Cryptography.RandomNumberGenerator]::Create();try{$rng.GetBytes($b)}finally{$rng.Dispose()}
  $env:LOADTEST_PASSWORD='QA!' + [Convert]::ToBase64String($b);Write-Output "::add-mask::$env:LOADTEST_PASSWORD"
- $stage='one ordinary exam controlled IIS recycle';Measure 'recycle1' 1 $true
- foreach($tier in @(30,100,150)){$stage="ordinary exam load $tier";Measure "exam$tier" $tier}
+ $stage='verify pre-load function dispatch after module imports';$script:detail='PS command resolution';Assert-ITExamLabFunctionResolution 'pre-load';$script:detail='dispatch guard completed'
+ $stage='one ordinary exam controlled IIS recycle';Invoke-ITExamLoadTier 'recycle1' 1 $true
+ foreach($tier in @(30,100,150)){$stage="ordinary exam load $tier";Invoke-ITExamLoadTier "exam$tier" $tier}
  Mark 'PASS lab tiers + ordinary session recycle. Actual Plesk/Drive/production capacity NOT RUN.'
 }catch{
  $kind=$_.Exception.GetType().Name;$line=$_.InvocationInfo.ScriptLineNumber;$inner=$_.Exception.InnerException;$innerType=if($inner){$inner.GetType().Name}else{'None'}
