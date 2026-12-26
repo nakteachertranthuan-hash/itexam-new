@@ -193,6 +193,45 @@ namespace itexam_v2.Tests
                                 tx.Rollback();
                             }
                         }
+                        // A genuine SqlClient command timeout sends attention before the
+                        // SQL app-lock timeout. TRY/CATCH cannot handle attention: XACT_ABORT
+                        // is what prevents an abandoned transaction and retained app locks.
+                        foreach (bool releasing in new[] { false, true })
+                        using (var attention = new SqlConnection(cs))
+                        {
+                            attention.Open();
+                            using (var settings = new SqlCommand("SET XACT_ABORT OFF; SET NOCOUNT OFF;", attention))
+                                settings.ExecuteNonQuery();
+                            using (var canceled = new SqlCommand(releasing ? LocalLoginThrottle.ReleaseSql : LocalLoginThrottle.ReserveSql, attention))
+                            {
+                                canceled.CommandTimeout = 1;
+                                canceled.Parameters.AddRange(releasing ? LocalLoginThrottle.ReleaseParameters(rows) :
+                                    LocalLoginThrottle.ReserveParameters(user, "fixture", peer));
+                                var error = Assert.ThrowsAsync<SqlException>(async () =>
+                                {
+                                    if (releasing) await canceled.ExecuteNonQueryAsync();
+                                    else using (var reader = await canceled.ExecuteReaderAsync()) await reader.ReadAsync();
+                                });
+                                Assert.That(error.Number, Is.EqualTo(-2));
+                            }
+                            var afterAttention = BatchSessionState(attention);
+                            TestContext.WriteLine("Throttle attention {0}: tran,xact,abort,nocount,locktimeout,implicit={1}",
+                                releasing ? "release" : "reserve", string.Join(",", afterAttention));
+                            Assert.That(afterAttention.Take(2), Is.EqualTo(new[] { 0, 0 }));
+                            // Do not assume session SET restoration after attention. The
+                            // application's owned EF connection is closed/reset before reuse.
+                            using (var independent = new SqlConnection(cs))
+                            {
+                                independent.Open();
+                                using (var tx = independent.BeginTransaction())
+                                {
+                                    Assert.That(AcquireThrottleAppLock(independent, tx, keys[2]), Is.GreaterThanOrEqualTo(0));
+                                    Assert.That(AcquireThrottleAppLock(independent, tx, keys[3]), Is.GreaterThanOrEqualTo(0));
+                                    tx.Rollback();
+                                }
+                            }
+                            attention.Close();
+                        }
                         blockingTransaction.Rollback();
                     }
                 }
@@ -248,6 +287,25 @@ namespace itexam_v2.Tests
                     transaction.Rollback();
                 }
 
+                // Reject an explicitly caller-open EF session too, without changing its
+                // settings or closing it even when no transaction was begun.
+                using (var db = Open(cs))
+                {
+                    db.Database.Connection.Open();
+                    await db.Database.ExecuteSqlCommandAsync(TransactionalBehavior.DoNotEnsureTransaction,
+                        "SET XACT_ABORT ON; SET NOCOUNT ON; SET LOCK_TIMEOUT 1888;");
+                    var limiter = new LocalLoginThrottle(db);
+                    Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                    {
+                        await limiter.TryReserveAsync(99305, "guarded-open", peer);
+                    });
+                    await limiter.ReleaseVerifiedAsync(rows);
+                    Assert.That(db.Database.Connection.State, Is.EqualTo(System.Data.ConnectionState.Open));
+                    Assert.That(BatchSessionState((SqlConnection)db.Database.Connection),
+                        Is.EqualTo(new[] { 0, 0, 1, 1, 1888, 0 }));
+                    db.Database.Connection.Close();
+                }
+
                 // Implicit transactions ON would cause nested transaction behavior.
                 // Reject before changing settings even if no transaction has started yet.
                 using (var command = new SqlCommand("SET IMPLICIT_TRANSACTIONS ON;", connection))
@@ -266,7 +324,7 @@ namespace itexam_v2.Tests
             }
 
             using (var db = Open(cs))
-                foreach (int deniedId in new[] { 99302, 99303, 99304 })
+                foreach (int deniedId in new[] { 99302, 99303, 99304, 99305 })
                 {
                     string accountKey = LocalLoginThrottle.BucketKeys(deniedId, "", peer)[0];
                     Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", accountKey).SingleAsync(), Is.Zero);

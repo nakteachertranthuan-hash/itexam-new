@@ -250,15 +250,26 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
             KeyParameter("@key4", rows[3].BucketKey), ExpiryParameter("@expiry4", rows[3].ExpiresAtUtc)
         };
 
-        private void EnsureNoCallerTransaction()
+        private void EnsureOwnConnection()
         {
-            if (_db.Database.CurrentTransaction != null)
+            // Account entry points use an EF-managed connection. Do not modify or close a
+            // caller-owned open session: hard client attention skips SQL TRY/CATCH and can
+            // leave changed SET options until the owned connection is returned to the pool.
+            if (_db.Database.CurrentTransaction != null || _db.Database.Connection.State != ConnectionState.Closed)
                 throw new InvalidOperationException("Local login throttle requires an autonomous SQL batch.");
+        }
+
+        private void EndOwnedConnection()
+        {
+            // EF normally closes a connection it opened. If a canceled command leaves it
+            // open/broken, close only the connection which was closed on our entry.
+            if (_db.Database.Connection.State == ConnectionState.Closed) return;
+            _db.Database.Connection.Close();
         }
 
         internal async Task<List<Reservation>> TryReserveAsync(int userId, string identifier, string peer)
         {
-            EnsureNoCallerTransaction();
+            EnsureOwnConnection();
             List<Reservation> rows;
             int? priorTimeout = _db.Database.CommandTimeout;
             _db.Database.CommandTimeout = 15;
@@ -274,6 +285,7 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
             finally
             {
                 _db.Database.CommandTimeout = priorTimeout;
+                EndOwnedConnection();
             }
             // Failed cleanup cannot permit more guesses. It is intentionally best-effort;
             // at most 32 expired rows are removed per request, even for blocked requests.
@@ -289,6 +301,8 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
             finally
             {
                 _db.Database.CommandTimeout = priorTimeout;
+                try { EndOwnedConnection(); }
+                catch (Exception ex) { SafeErrors.Report(ex, "LocalLoginThrottle.CleanupConnection"); }
             }
             return rows.Count == 4 ? rows : null;
         }
@@ -297,9 +311,11 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
         {
             if (rows == null || rows.Count != 4 || !rows.Select(r => r.LockOrder).SequenceEqual(new[] { 0, 1, 2, 3 })) return;
             int? priorTimeout = _db.Database.CommandTimeout;
+            bool ownsConnection = false;
             try
             {
-                EnsureNoCallerTransaction();
+                EnsureOwnConnection();
+                ownsConnection = true;
                 _db.Database.CommandTimeout = 15;
                 // The same ordered SQL app locks and per-row generations apply on
                 // release. The autonomous batch commits before EF's continuation.
@@ -316,6 +332,11 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
             finally
             {
                 _db.Database.CommandTimeout = priorTimeout;
+                if (ownsConnection)
+                {
+                    try { EndOwnedConnection(); }
+                    catch (Exception ex) { SafeErrors.Report(ex, "LocalLoginThrottle.ReleaseConnection"); }
+                }
             }
         }
     }
