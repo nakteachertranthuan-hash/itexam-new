@@ -52,3 +52,52 @@ Windows CNG capability/health signal; fallback remains same cost and may be
 too slow for shared hosting. Other password writes are included in ordinary
 regression; measure reset/activation/import writer workload if they become
 capacity concerns. Do not infer production behavior from any hosted runner.
+
+## Measured combined baseline (keep failures visible)
+
+Exact benchmark head `64d6cde0a0d2db0f329ea7243bc179a274c0d5d0`,
+run [51924980497](https://github.com/nakteachertranthuan-hash/itexam-new/actions/runs/51924980497):
+1,055 other tests passed; login scale test failed at 100. At 30 legitimate
+same-peer requests, 30/30 admitted, p50/p95/p99 4,161/4,483/4,499 ms,
+210 SQL commands, zero SQL errors. At 100, 38 admitted and 62 operational
+denials, p95 5,325 ms, 73 lock/deadlock/timeout errors observed in aggregate.
+150, mixed and cooldown were not run.
+
+Same exact application runtime, diagnostic test-only head
+`e911fd7bc68bd523ed917b361471b2205d0c353f`, run
+[51926181665](https://github.com/nakteachertranthuan-hash/itexam-new/actions/runs/51926181665):
+on a different runner, fail already at 30 (26 admitted, 4 operational denials,
+p95 3,791 ms, batch 3,838 ms). All four SQL errors were
+**rate-reserve SQL51020**. Command p95: reserve 3,293 ms; release 2,257 ms;
+cleanup 505 ms; user row lock 58 ms; credential projection 14 ms.
+The 3-second shared SQL application lock was contended. This is consistent
+with a client-side EF transaction awaiting scheduled continuation before
+commit while CPU-bound KDF work competes for the same runner; do not assert
+exclusive causality until the measured server-side commit-before-result
+candidate comparison. 1,055 other tests passed, including exact password
+reset/rename/reassign stale-proof denials. Subsequent tiers not run.
+
+Independent remediation by G1 owner keeps all quota, generation, timeout
+and lock ordering semantics; moves reserve/release BEGIN/COMMIT to autonomous
+SQL batches, copies generation rows into a table variable and commits before
+result delivery, rolls back on error and verifies genuine SqlClient attention
+clears earlier locks, rejects caller-owned/open or implicit transaction
+sessions, and closes only the connection it owned. Combine only reviewed
+exact green runtime and tests, compare per-stage SQL timings/codes and
+runner variability. Initial scheduler queue and service-after-initial-queue
+p95 and admitted/request throughput are also reported; these are not the
+exam submit SLA.
+
+Known true-proof denial (disabled/unactivated/transfer) still follows the
+G1 reservation-release policy, and repeated known correct proofs otherwise
+can consume CPU without accumulating wrong-proof count. This is a separate
+resource and policy tradeoff, not solved by CNG or SQL lock remediation.
+Do not claim defense against every CPU-pressure case. Actual target proxy/
+forwarding topology and native provider capability remain unverified:
+transport-peer keys must not trust arbitrary forwarded headers, and a proxy
+address shared by all schools may collapse buckets. No release authorization.
+
+Rebenchmark uses exact independently reviewed G1 server-batch runtime/test source
+`476d205a030bec216e08ac231601f7b39a7a5238`, CI 51927992086 PASS.
+No quota, cap, timeout or migration changes. Only required System.Transactions
+framework references merged; benchmark branch workflow guard retained.

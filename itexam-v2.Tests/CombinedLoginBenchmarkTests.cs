@@ -282,7 +282,7 @@ namespace itexam_v2.Tests
             public int ReturnedUserId;
             public int? ReturnedSchoolId;
             public string Category;
-            public double Milliseconds;
+            public double Milliseconds, InitialQueueMilliseconds;
         }
 
         private static async Task<Sample[]> Measure(string cs, string peer, Request[] requests, string label)
@@ -298,7 +298,8 @@ namespace itexam_v2.Tests
                     Task<Sample>[] jobs = requests.Select(async request =>
                     {
                         await gate.Task;
-                        var sample = new Sample { Request = request };
+                        var sample = new Sample { Request = request,
+                            InitialQueueMilliseconds = (Stopwatch.GetTimestamp()-started)*1000d/Stopwatch.Frequency };
                         try
                         {
                             using (var db = Open(cs))
@@ -336,13 +337,19 @@ namespace itexam_v2.Tests
                     foreach (var kind in samples.GroupBy(x => x.Request.Kind))
                     {
                         var times = kind.Select(x => x.Milliseconds).OrderBy(x => x).ToArray();
+                        var queue = kind.Select(x=>x.InitialQueueMilliseconds).OrderBy(x=>x).ToArray();
+                        var service = kind.Select(x=>Math.Max(0,x.Milliseconds-x.InitialQueueMilliseconds)).OrderBy(x=>x).ToArray();
                         TestContext.Progress.WriteLine(label + " " + kind.Key + " n=" + times.Length +
                             " p50-ms=" + Percentile(times, 0.5).ToString("F1") +
                             " p95-ms=" + Percentile(times, 0.95).ToString("F1") +
                             " p99-ms=" + Percentile(times, 0.99).ToString("F1") +
+                            " initial-scheduler-queue-p95-ms=" + Percentile(queue,0.95).ToString("F1") +
+                            " service-after-initial-queue-p95-ms=" + Percentile(service,0.95).ToString("F1") +
                             " categories=" + string.Join(",", kind.GroupBy(x => x.Category).Select(x => x.Key + ":" + x.Count())));
                     }
                     TestContext.Progress.WriteLine(label + " batch-ms=" + batchMs.ToString("F1") +
+                        " admitted-per-second=" + (samples.Count(x=>x.Admitted)*1000d/Math.Max(1,batchMs)).ToString("F2") +
+                        " requests-per-second=" + (samples.Length*1000d/Math.Max(1,batchMs)).ToString("F2") +
                         " approximate-process-cpu-ms=" + (long)(process.TotalProcessorTime-cpuStart).TotalMilliseconds +
                         " SQL commands=" + counter.Commands + " SQL errors=" + counter.Errors +
                         " lock/deadlock/timeout errors=" + counter.LockErrors);
