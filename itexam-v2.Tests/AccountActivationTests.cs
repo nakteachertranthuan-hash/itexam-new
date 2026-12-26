@@ -135,6 +135,37 @@ namespace itexam_v2.Tests
             Array.Sort(times);
             TestContext.Progress.WriteLine("PBKDF2-HMAC-SHA256 V2 600000 iterations, C# .NET Framework hasher ms: "
                 + string.Join("/", times) + " median=" + times[1]);
+
+            // Synthetic sequential path measurements; not an IIS/NAT capacity test.
+            var legacy = PasswordHasherHelper.HashSecret(password, 10000);
+            var current = PasswordHasherHelper.HashPassword(password);
+            MeasurePasswordPath("legacy-verify-only", () =>
+                Assert.That(PasswordHasherHelper.VerifyPassword(password, legacy), Is.True));
+            MeasurePasswordPath("current-verify", () =>
+                Assert.That(PasswordHasherHelper.VerifyForSignIn(password, current, out string none), Is.True));
+            MeasurePasswordPath("legacy-first-signin-upgrade", () =>
+            {
+                Assert.That(PasswordHasherHelper.VerifyForSignIn(password, legacy, out string upgraded), Is.True);
+                Assert.That(upgraded, Is.Not.Null);
+            });
+            MeasurePasswordPath("legacy-wrong-topup", () =>
+                Assert.That(PasswordHasherHelper.VerifyForSignIn(password + "-wrong", legacy, out string none), Is.False));
+            MeasurePasswordPath("unknown-account-dummy", () =>
+                Assert.That(PasswordHasherHelper.VerifyForSignIn(password, null, out string none), Is.False));
+        }
+
+        private static void MeasurePasswordPath(string label, Action operation)
+        {
+            using (var process = Process.GetCurrentProcess())
+            {
+                TimeSpan cpuStart = process.TotalProcessorTime;
+                var stopwatch = Stopwatch.StartNew();
+                operation();
+                stopwatch.Stop();
+                process.Refresh();
+                TestContext.Progress.WriteLine(label + ": wall-ms=" + stopwatch.ElapsedMilliseconds +
+                    ", approximate-process-cpu-ms=" + (long)(process.TotalProcessorTime - cpuStart).TotalMilliseconds);
+            }
         }
 
         private static AppUser ImportedUser(string code)
