@@ -222,10 +222,7 @@ namespace itexam_v2.Services.Dashboard
             }
 
             var teacherSubjects = _accessScope.GetTeachingSubjectIds(currentUser);
-            var activeAssignments = TeacherAssignments(currentUser, includeArchivedClasses: false);
-            int? teacherSchoolId = currentUser.SchoolId;
             int? adminSchoolId = AccessScopeService.GetSchoolAdminId(currentUser);
-            bool systemAdmin = AccessScopeService.IsSystemAdmin(currentUser);
 
             var lessonQuery = LessonScope.ForTeacher(_db.Lessons.AsNoTracking(), currentUser, teacherSubjects);
             var topicQuery = AccessScopeService.PracticeTopicsForStaff(_db.PracticeTopics.AsNoTracking(), currentUser, teacherSubjects);
@@ -239,28 +236,6 @@ namespace itexam_v2.Services.Dashboard
                 examQuery = examQuery.Where(e => teacherSubjects.Contains(e.SubjectId));
             }
 
-            var recentPracticesQuery = PracticesInAssignedClasses(GetStaffPractices(currentUser), activeAssignments).AsNoTracking();
-            var openPracticeQuery = recentPracticesQuery.Where(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit);
-
-            var recentAttemptsQuery = ExamWorkflowService.OfficialSubmissions(_db.ExamAttempts.AsNoTracking());
-
-            if (!systemAdmin)
-            {
-                recentAttemptsQuery = currentUser.SchoolId.HasValue
-                    ? AccessScopeService.ExamAttemptsInSchool(recentAttemptsQuery, currentUser.SchoolId.Value)
-                    : recentAttemptsQuery.Where(a => false);
-            }
-            if (currentUser.IsTeacher)
-                recentAttemptsQuery = recentAttemptsQuery.Where(a => activeAssignments.Any(x =>
-                    x.ClassId == (a.ClassId ?? a.Student.ClassId) && x.SubjectId == a.Exam.SubjectId));
-            if (ExamWorkflowService.IsSchoolAdmin(currentUser))
-                recentAttemptsQuery = recentAttemptsQuery.Where(a => !a.Answers.Any(ans =>
-                    ans.Question.QuestionType == itexam_v2.Common.Enums.QuestionType.CloudPractice ||
-                    ans.QuestionTypeAtStart == itexam_v2.Common.Enums.QuestionType.CloudPractice));
-
-            if (!currentUser.IsTeacher)
-                recentAttemptsQuery = recentAttemptsQuery.Where(a => false);
-
             var googleLink = await PracticeGradingGrantService.FindTeacherGoogleLinkAsync(_db.UserLogins.AsNoTracking(), currentUser);
 
             var vm = new TeacherDashboardViewModel
@@ -272,45 +247,8 @@ namespace itexam_v2.Services.Dashboard
                 TotalLessons = await lessonQuery.CountAsync(),
                 TotalPracticeTopics = await topicQuery.CountAsync(),
                 TotalQuestionsInBank = await questionQuery.CountAsync(),
-                TotalPublishedExams = await examQuery.CountAsync(e => e.IsPublished),
-                OpenEditablePracticesCount = await openPracticeQuery.CountAsync()
+                TotalPublishedExams = await examQuery.CountAsync(e => e.IsPublished)
             };
-
-            vm.RecentStudentAttempts = await recentAttemptsQuery
-                .OrderByDescending(a => a.SubmitTime)
-                .Take(8)
-                .Select(a => new RecentExamAttemptItem
-                {
-                    AttemptId = a.Id,
-                    ExamId = a.ExamId,
-                    ExamTitle = a.Exam.Title,
-                    StudentName = a.Student.FullName,
-                    ClassName = a.ClassId.HasValue
-                        ? (a.SchoolClass.SchoolId == teacherSchoolId ? a.SchoolClass.ClassName : null)
-                        : (a.Student.SchoolClass.SchoolId == teacherSchoolId ? a.Student.SchoolClass.ClassName : null),
-                    TotalScore = a.TotalScore,
-                    Status = a.Status,
-                    StartTime = a.StartTime,
-                    SubmitTime = a.SubmitTime
-                })
-                .ToListAsync();
-
-            vm.RecentStudentPractices = await recentPracticesQuery
-                .OrderByDescending(p => p.CreatedAt)
-                .Take(8)
-                .Select(p => new RecentPracticeItem
-                {
-                    PracticeId = p.Id,
-                    TopicId = p.TopicId,
-                    PracticeTitle = p.PracticeTitle,
-                    StudentName = p.Student.FullName,
-                    AppType = p.AppType,
-                    AccessMode = p.AccessMode,
-                    Status = p.Status,
-                    CreatedAt = p.CreatedAt,
-                    EditExpiresAt = p.EditExpiresAt
-                })
-                .ToListAsync();
 
             var classSubjects = await HistoricalExamAssignments(currentUser)
                 .Select(a => new { a.ClassId, a.SubjectId }).Distinct().ToListAsync();
