@@ -2,7 +2,7 @@ name: ITExam Windows audit verification
 on:
   push:
     branches:
-      - refactor/technical-audit-g1-input
+      - qa/exam02-browser-resilience-20261226
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    if: github.ref == 'refs/heads/refactor/technical-audit-g1-input'
+    if: github.ref == 'refs/heads/qa/exam02-browser-resilience-20261226'
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -167,6 +167,8 @@ jobs:
         run: |
           if (-not (Test-Path -LiteralPath 'g1-browser-corpus.json')) { throw 'Exact synthetic C# browser corpus missing.' }
           node itexam-v2.Tests/FillBlankTextBrowserTests.js g1-browser-corpus.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node itexam-v2.Tests/ExamAnswerResilienceTests.js --browser
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Publish synthetic browser corpus (no real data)
         if: always()
