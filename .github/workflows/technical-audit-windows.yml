@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - refactor/technical-audit-phase-1
+      - refactor/technical-audit-g2-drive
   workflow_dispatch:
 permissions:
   contents: read

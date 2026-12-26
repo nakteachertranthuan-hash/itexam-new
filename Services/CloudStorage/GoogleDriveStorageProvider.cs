@@ -442,10 +442,12 @@ namespace itexam_v2.Services.CloudStorage
             }
 
             var (grants, _) = await GetLockedPracticePermissionsAsync(drive, cloudFileId, studentPermissionId, token);
+            if (grants.Any(IsDirectLinkReader) && !HasOwnerReadOnlyRestriction(file))
+                throw new InvalidOperationException("Chưa xác minh được khóa nội dung của tệp thực hành.");
             return grants;
         }
 
-        private const string PracticeVerificationFields = "id,ownedByMe,writersCanShare,driveId,modifiedTime,owners(emailAddress)";
+        private const string PracticeVerificationFields = "id,ownedByMe,writersCanShare,driveId,modifiedTime,owners(emailAddress),contentRestrictions(readOnly,ownerRestricted)";
 
         public async Task<PracticeFileVerification> VerifyPracticeFileAsync(string cloudFileId, DateTime cutoffLocal)
         {
@@ -1029,8 +1031,14 @@ namespace itexam_v2.Services.CloudStorage
             return permissions.Count == 1 && permissions[0].Role == "owner" && permissions[0].Type == "user";
         }
 
-        private static async Task<List<Permission>> ListDirectPracticePermissionsAsync(DriveService drive, string fileId,
-            bool sharedDrive = false, CancellationToken token = default)
+        private static Task<List<Permission>> ListDirectPracticePermissionsAsync(DriveService drive, string fileId,
+            bool sharedDrive = false, CancellationToken token = default) =>
+            ListPracticePermissionsAsync(drive, fileId, sharedDrive, token, directOnly: true);
+
+        // The direct projection is ONLY for about-to-be-mutated grants. Never use it to prove a lock:
+        // permissionDetails can include inherited-only or mixed direct/inherited grants.
+        private static async Task<List<Permission>> ListPracticePermissionsAsync(DriveService drive, string fileId,
+            bool sharedDrive = false, CancellationToken token = default, bool directOnly = false)
         {
             var list = drive.Permissions.List(fileId);
             if (sharedDrive)
@@ -1042,23 +1050,87 @@ namespace itexam_v2.Services.CloudStorage
                 var page = await DriveRetry.ExecuteAsync(list, "permissions.list", read: true, cancellationToken: token);
                 if (page.Permissions != null)
                 {
-                    foreach (var permission in page.Permissions)
-                    {
-                        var details = permission.PermissionDetails;
-                        if (details?.Count > 0)
-                        {
-                            var direct = details.Where(d => d.Inherited != true).ToList();
-                            if (direct.Count == 0)
-                                continue;
-                            if (direct.Count != details.Count && direct.All(d => !string.IsNullOrEmpty(d.Role)))
-                                permission.Role = direct.OrderBy(d => Array.IndexOf(DriveRolesByPrivilege, d.Role)).First().Role;
-                        }
-                        permissions.Add(permission);
-                    }
+                    permissions.AddRange(page.Permissions);
                 }
                 list.PageToken = page.NextPageToken;
             } while (!string.IsNullOrEmpty(list.PageToken));
-            return permissions;
+            return directOnly ? DirectPracticePermissions(permissions) : permissions;
+        }
+
+        private static List<Permission> DirectPracticePermissions(IEnumerable<Permission> permissions)
+        {
+            var result = new List<Permission>();
+            foreach (var permission in permissions)
+            {
+                var details = permission.PermissionDetails;
+                if (details?.Count > 0)
+                {
+                    var direct = details.Where(d => d.Inherited == false).ToList();
+                    if (direct.Count == 0)
+                        continue;
+                    if (direct.Count != details.Count && direct.All(d => !string.IsNullOrEmpty(d.Role)))
+                    {
+                        // Preserve the effective top-level role for verification, and project a
+                        // new object for mutations. Fields here match the permissions.list mask.
+                        result.Add(new Permission
+                        {
+                            Id = permission.Id, Type = permission.Type, EmailAddress = permission.EmailAddress,
+                            AllowFileDiscovery = permission.AllowFileDiscovery,
+                            Role = direct.OrderBy(d => Array.IndexOf(DriveRolesByPrivilege, d.Role)).First().Role,
+                            PermissionDetails = direct
+                        });
+                        continue;
+                    }
+                }
+                result.Add(permission);
+            }
+            return result;
+        }
+
+        private static bool EffectiveReader(Permission permission) =>
+            permission?.Role == "reader" && (permission.Type == "anyone" || permission.Type == "user" ||
+                permission.Type == "group" || permission.Type == "domain") &&
+            (permission.PermissionDetails == null ||
+             permission.PermissionDetails.All(detail => detail.Role == "reader"));
+
+        private static bool EffectiveOwner(Permission permission) =>
+            permission?.Type == "user" && permission.Role == "owner" &&
+            (permission.PermissionDetails == null ||
+             permission.PermissionDetails.All(detail => detail.Role == "owner"));
+
+        private static bool IsDirectGrant(Permission permission) =>
+            permission.PermissionDetails == null || permission.PermissionDetails.Count == 0 ||
+            permission.PermissionDetails.Any(detail => detail.Inherited == false);
+
+        private static bool HasOwnerReadOnlyRestriction(Google.Apis.Drive.v3.Data.File file) =>
+            file.ContentRestrictions?.Any(r => r.ReadOnly__ == true && r.OwnerRestricted == true) == true;
+
+        private static void RequireEffectiveReaders(List<Permission> permissions, bool sharedDrive,
+            bool requireLink, bool allowLink)
+        {
+            var owners = permissions.Where(EffectiveOwner).ToList();
+            var grants = permissions.Where(p => !EffectiveOwner(p)).ToList();
+            var links = grants.Where(p => p.Type == "anyone").ToList();
+            if ((!sharedDrive && !IsOwnerOnly(owners)) ||
+                grants.Any(p => !EffectiveReader(p)) ||
+                links.Any(p => !allowLink || p.AllowFileDiscovery != false) ||
+                (requireLink && (links.Count != 1 || !IsDirectGrant(links[0]))))
+                throw new InvalidOperationException("Chưa xác minh được quyền chỉ xem thực tế của tệp thực hành.");
+        }
+
+        private static async Task VerifySubmittedViewerAsync(DriveService drive, string fileId, bool sharedDrive,
+            bool requireLink, string expectedMimeType)
+        {
+            var get = drive.Files.Get(fileId);
+            get.Fields = "ownedByMe,writersCanShare,driveId,mimeType,contentRestrictions(readOnly,ownerRestricted),isAppAuthorized";
+            if (sharedDrive)
+                get.SupportsAllDrives = true;
+            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true);
+            if (file.MimeType != expectedMimeType || !HasOwnerReadOnlyRestriction(file) ||
+                (sharedDrive ? string.IsNullOrEmpty(file.DriveId) || file.IsAppAuthorized != true : !IsPrivatePracticeFile(file)))
+                throw new InvalidOperationException("Chưa xác minh được khóa nội dung của tệp thực hành.");
+            RequireEffectiveReaders(await ListPracticePermissionsAsync(drive, fileId, sharedDrive),
+                sharedDrive, requireLink, allowLink: true);
         }
 
         private static readonly string[] DriveRolesByPrivilege =
@@ -1096,7 +1168,8 @@ namespace itexam_v2.Services.CloudStorage
             if (file.MimeType != mimeType || (sharedDrive ? !legacy || file.IsAppAuthorized != true : file.OwnedByMe != true))
                 throw new InvalidOperationException("Không thể xác minh tệp thực hành do hệ thống sở hữu.");
 
-            var permissions = await ListDirectPracticePermissionsAsync(drive, fileId, sharedDrive);
+            var effectiveBefore = await ListPracticePermissionsAsync(drive, fileId, sharedDrive);
+            var permissions = DirectPracticePermissions(effectiveBefore);
             var owners = permissions.Where(p => p.Role == "owner").ToList();
             var grants = permissions.Where(p => p.Role != "owner").ToList();
             var link = grants.SingleOrDefault(p => p.Type == "anyone");
@@ -1106,7 +1179,7 @@ namespace itexam_v2.Services.CloudStorage
                 grants.Any(p => p != link && p != student && p.Role != "reader"))
                 throw new InvalidOperationException("Tệp thực hành có quyền chỉnh sửa hoặc nhận xét ngoài phạm vi cho phép.");
 
-            bool locked = file.ContentRestrictions?.Any(r => r.ReadOnly__ == true && r.OwnerRestricted == true) == true;
+            bool locked = HasOwnerReadOnlyRestriction(file);
             if (sharedDrive && !locked && file.Capabilities?.CanModifyOwnerContentRestriction != true)
                 throw new InvalidOperationException("Không thể khóa nội dung tệp thực hành trong bộ nhớ dùng chung.");
             if ((!sharedDrive && file.WritersCanShare != false) || !locked)
@@ -1122,6 +1195,13 @@ namespace itexam_v2.Services.CloudStorage
                 await DriveRetry.ExecuteAsync(updateFile, "files.update");
             }
 
+            // A child permission update cannot remove inherited privilege. Do not publish a file
+            // with an inherited writer/commenter (including shared-drive organizers), and never
+            // change the parent ACL. The content restriction above is still useful containment.
+            if (effectiveBefore.Any(p => p.PermissionDetails?.Any(d => d.Inherited == true && d.Role != "reader") == true && !EffectiveOwner(p)) ||
+                effectiveBefore.Any(p => !IsDirectGrant(p) && !EffectiveReader(p) && !EffectiveOwner(p)))
+                throw new InvalidOperationException("Tệp thực hành có quyền chỉnh sửa kế thừa; cần kiểm tra vùng lưu trữ.");
+
             if (student != null && UsesLinkPermission(permissionId))
             {
                 await DeletePracticePermissionAsync(drive, fileId, student.Id);
@@ -1133,8 +1213,13 @@ namespace itexam_v2.Services.CloudStorage
             }
 
             if (IsDirectLinkReader(link))
+            {
+                await VerifySubmittedViewerAsync(drive, fileId, sharedDrive, requireLink: true, expectedMimeType: mimeType);
                 return;
+            }
 
+            // The existing link writer is changed below; the final effective ACL must also prove
+            // that no inherited writer/commenter survives. Never edit a parent folder to repair it.
             var reader = new Permission { Type = "anyone", Role = "reader", AllowFileDiscovery = false };
             try
             {
@@ -1158,7 +1243,11 @@ namespace itexam_v2.Services.CloudStorage
                 (link == null || link.Role == "reader") && IsSharingDenied(ex))
             {
                 System.Diagnostics.Trace.TraceWarning("Drive link sharing denied for a submitted drawing; using the ITExam preview.");
+                await VerifySubmittedViewerAsync(drive, fileId, sharedDrive, requireLink: false, expectedMimeType: mimeType);
+                return;
             }
+
+            await VerifySubmittedViewerAsync(drive, fileId, sharedDrive, requireLink: true, expectedMimeType: mimeType);
         }
 
         private static bool IsSharingDenied(Google.GoogleApiException ex) =>
@@ -1220,6 +1309,8 @@ namespace itexam_v2.Services.CloudStorage
 
             if (!editable && studentGrant.Role == "reader")
             {
+                RequireEffectiveReaders(await ListPracticePermissionsAsync(drive, cloudFileId),
+                    sharedDrive: false, requireLink: false, allowLink: false);
                 return;
             }
 
@@ -1235,6 +1326,11 @@ namespace itexam_v2.Services.CloudStorage
 
             await DriveRetry.ExecuteAsync(drive.Permissions.Update(new Permission { Role = editable ? "writer" : "reader" },
                 cloudFileId, id), "permissions.update");
+            if (!editable)
+            {
+                RequireEffectiveReaders(await ListPracticePermissionsAsync(drive, cloudFileId),
+                    sharedDrive: false, requireLink: false, allowLink: false);
+            }
         }
 
         private async Task RemovePracticeLinkGrantsAsync(string fileId, string permissionId)
@@ -1258,6 +1354,8 @@ namespace itexam_v2.Services.CloudStorage
             {
                 throw new InvalidOperationException("Tệp thực hành có quyền chia sẻ không hợp lệ ngoài phạm vi chấm bài.");
             }
+            RequireEffectiveReaders(await ListPracticePermissionsAsync(drive, fileId),
+                sharedDrive: false, requireLink: false, allowLink: false);
         }
 
         public async Task<string> GrantPracticeViewerAsync(string cloudFileId, string studentPermissionId,
@@ -1297,7 +1395,11 @@ namespace itexam_v2.Services.CloudStorage
 
             var (grants, studentGrant) = await GetLockedPracticePermissionsAsync(drive, cloudFileId, studentPermissionId);
             if (grants.Any(IsDirectLinkReader))
+            {
+                if (!HasOwnerReadOnlyRestriction(file))
+                    throw new InvalidOperationException("Chưa xác minh được khóa nội dung của tệp thực hành.");
                 return null;
+            }
 
             if (string.Equals(studentGrant?.EmailAddress, trimmedTeacherEmail, StringComparison.OrdinalIgnoreCase))
             {
@@ -1352,7 +1454,9 @@ namespace itexam_v2.Services.CloudStorage
         {
             bool linkAccess = UsesLinkPermission(studentPermissionId);
             var studentId = NamedStudentPermissionId(studentPermissionId);
-            var permissions = await ListDirectPracticePermissionsAsync(drive, cloudFileId, token: token);
+            var effective = await ListPracticePermissionsAsync(drive, cloudFileId, token: token);
+            RequireEffectiveReaders(effective, sharedDrive: false, requireLink: false, allowLink: true);
+            var permissions = effective.Where(IsDirectGrant).ToList();
             var owners = permissions.Where(p => p.Role == "owner").ToList();
             var grants = permissions.Where(p => p.Role != "owner").ToList();
             var studentGrant = grants.FirstOrDefault(p => p.Id == studentId && p.Type == "user");
