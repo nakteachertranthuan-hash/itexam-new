@@ -551,8 +551,9 @@ namespace itexam_v2.Services.CloudStorage
 
             try
             {
-                if (!IsPrivatePracticeFile(file) ||
-                    !IsOwnerOnly(await ListDirectPracticePermissionsAsync(drive, file.Id)))
+                var effective = await ListPracticePermissionsAsync(drive, file.Id);
+                if (!IsPrivatePracticeFile(file) || effective.Any(HasUnsafeInheritedRole) ||
+                    !IsOwnerOnly(DirectPracticePermissions(effective)))
                 {
                     throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp thực hành.");
                 }
@@ -645,7 +646,10 @@ namespace itexam_v2.Services.CloudStorage
             if (file.MimeType != mimeType || !IsPrivatePracticeFile(file))
                 throw new InvalidOperationException("Không thể xác minh quyền riêng tư của tệp thực hành.");
 
-            var permissions = await ListDirectPracticePermissionsAsync(drive, file.Id);
+            var effective = await ListPracticePermissionsAsync(drive, file.Id);
+            if (effective.Any(HasUnsafeInheritedRole))
+                throw new InvalidOperationException("Tệp có quyền chỉnh sửa kế thừa; không thể mở quyền sửa an toàn.");
+            var permissions = DirectPracticePermissions(effective);
             var grants = permissions.Where(p => p.Role != "owner").ToList();
             var students = grants.Where(p => p.Type == "user").ToList();
             var links = grants.Where(p => p.Type == "anyone").ToList();
@@ -702,8 +706,7 @@ namespace itexam_v2.Services.CloudStorage
                 throw new InvalidOperationException("Không thể xác minh quyền sở hữu tệp thực hành.");
 
             var effective = await ListPracticePermissionsAsync(drive, cloudFileId);
-            if (effective.Any(p => !EffectiveOwner(p) && p.PermissionDetails?.Any(d =>
-                d.Inherited == true && d.Role != "reader") == true))
+            if (effective.Any(HasUnsafeInheritedRole))
                 throw new InvalidOperationException("Tệp có quyền chỉnh sửa kế thừa; không thể mở quyền sửa an toàn.");
             var permissions = DirectPracticePermissions(effective);
             var grants = permissions.Where(p => p.Role != "owner").ToList();
@@ -1111,6 +1114,10 @@ namespace itexam_v2.Services.CloudStorage
             permission.PermissionDetails == null || permission.PermissionDetails.Count == 0 ||
             permission.PermissionDetails.Any(detail => detail.Inherited == false);
 
+        private static bool HasUnsafeInheritedRole(Permission p) =>
+            !EffectiveOwner(p) && (p.PermissionDetails?.Any(d => d.Inherited == true && d.Role != "reader") == true ||
+                (!IsDirectGrant(p) && !EffectiveReader(p)));
+
         private static bool HasOwnerReadOnlyRestriction(Google.Apis.Drive.v3.Data.File file) =>
             file.ContentRestrictions?.Any(r => r.ReadOnly__ == true && r.OwnerRestricted == true) == true;
 
@@ -1184,78 +1191,75 @@ namespace itexam_v2.Services.CloudStorage
             var link = grants.SingleOrDefault(p => p.Type == "anyone");
             string studentId = managed ? NamedStudentPermissionId(permissionId) : null;
             var student = grants.FirstOrDefault(p => p.Type == "user" && p.Id == studentId && !string.IsNullOrEmpty(studentId));
-            if ((!sharedDrive && !IsOwnerOnly(owners)) ||
-                grants.Any(p => p != link && p != student && p.Role != "reader"))
-                throw new InvalidOperationException("Tệp thực hành có quyền chỉnh sửa hoặc nhận xét ngoài phạm vi cho phép.");
+            if (!sharedDrive && !IsOwnerOnly(owners))
+                throw new InvalidOperationException("Không thể xác minh chủ sở hữu tệp thực hành.");
+
+            // Unexpected/inherited privilege bars publication, but must not cause us to abandon
+            // containment of known direct grants. Never edit unknown grants or parent permissions.
+            bool unsafeBefore = grants.Any(p => p != link && p != student && p.Role != "reader") ||
+                effectiveBefore.Any(HasUnsafeInheritedRole);
+            Exception containmentFailure = null;
+            async Task ContainAsync(Func<Task> action)
+            {
+                try { await action(); }
+                catch (Exception ex) when (!(ex is OperationCanceledException))
+                {
+                    if (containmentFailure == null) containmentFailure = ex;
+                }
+            }
 
             bool locked = HasOwnerReadOnlyRestriction(file);
             if (sharedDrive && !locked && file.Capabilities?.CanModifyOwnerContentRestriction != true)
-                throw new InvalidOperationException("Không thể khóa nội dung tệp thực hành trong bộ nhớ dùng chung.");
-            if ((!sharedDrive && file.WritersCanShare != false) || !locked)
-            {
-                var updateFile = drive.Files.Update(new Google.Apis.Drive.v3.Data.File
+                unsafeBefore = true;
+            else if ((!sharedDrive && file.WritersCanShare != false) || !locked)
+                await ContainAsync(async () =>
                 {
-                    WritersCanShare = sharedDrive ? (bool?)null : false,
-                    ContentRestrictions = locked ? null : new[] { new ContentRestriction { ReadOnly__ = true, OwnerRestricted = true } }
-                }, fileId);
-                if (sharedDrive)
-                    updateFile.SupportsAllDrives = true;
-                updateFile.Fields = "id";
-                await DriveRetry.ExecuteAsync(updateFile, "files.update");
-            }
+                    var updateFile = drive.Files.Update(new Google.Apis.Drive.v3.Data.File
+                    {
+                        WritersCanShare = sharedDrive ? (bool?)null : false,
+                        ContentRestrictions = locked ? null : new[] { new ContentRestriction { ReadOnly__ = true, OwnerRestricted = true } }
+                    }, fileId);
+                    if (sharedDrive) updateFile.SupportsAllDrives = true;
+                    updateFile.Fields = "id";
+                    await DriveRetry.ExecuteAsync(updateFile, "files.update");
+                });
 
-            // A child permission update cannot remove inherited privilege. Do not publish a file
-            // with an inherited writer/commenter (including shared-drive organizers), and never
-            // change the parent ACL. The content restriction above is still useful containment.
-            if (effectiveBefore.Any(p => p.PermissionDetails?.Any(d => d.Inherited == true && d.Role != "reader") == true && !EffectiveOwner(p)) ||
-                effectiveBefore.Any(p => !IsDirectGrant(p) && !EffectiveReader(p) && !EffectiveOwner(p)))
-                throw new InvalidOperationException("Tệp thực hành có quyền chỉnh sửa kế thừa; cần kiểm tra vùng lưu trữ.");
+            // Downgrade a known direct public writer first, even if another grant cannot be
+            // repaired. If a direct grant has inherited elevated privilege, update only its
+            // direct grant; the final raw ACL readback still rejects inherited writers.
+            if (link != null && !IsDirectLinkReader(link))
+                await ContainAsync(async () =>
+                {
+                    var update = drive.Permissions.Update(new Permission { Role = "reader", AllowFileDiscovery = false }, fileId, link.Id);
+                    if (sharedDrive) update.SupportsAllDrives = true;
+                    await DriveRetry.ExecuteAsync(update, "permissions.update");
+                });
 
             if (student != null && UsesLinkPermission(permissionId))
-            {
-                await DeletePracticePermissionAsync(drive, fileId, student.Id);
-            }
+                await ContainAsync(() => DeletePracticePermissionAsync(drive, fileId, student.Id));
             else if (student != null && student.Role != "reader")
-            {
-                await DriveRetry.ExecuteAsync(drive.Permissions.Update(new Permission { Role = "reader" },
-                    fileId, student.Id), "permissions.update");
-            }
+                await ContainAsync(async () => await DriveRetry.ExecuteAsync(
+                    drive.Permissions.Update(new Permission { Role = "reader" }, fileId, student.Id), "permissions.update"));
 
-            if (IsDirectLinkReader(link))
+            if (link == null && !unsafeBefore && containmentFailure == null)
             {
-                await VerifySubmittedViewerAsync(drive, fileId, sharedDrive, requireLink: true, expectedMimeType: mimeType);
-                return;
-            }
-
-            // The existing link writer is changed below; the final effective ACL must also prove
-            // that no inherited writer/commenter survives. Never edit a parent folder to repair it.
-            var reader = new Permission { Type = "anyone", Role = "reader", AllowFileDiscovery = false };
-            try
-            {
-                if (link != null)
+                try
                 {
-                    reader.Type = null;
-                    var update = drive.Permissions.Update(reader, fileId, link.Id);
-                    if (sharedDrive)
-                        update.SupportsAllDrives = true;
-                    await DriveRetry.ExecuteAsync(update, "permissions.update");
-                }
-                else
-                {
-                    var create = drive.Permissions.Create(reader, fileId);
-                    if (sharedDrive)
-                        create.SupportsAllDrives = true;
+                    var create = drive.Permissions.Create(new Permission { Type = "anyone", Role = "reader", AllowFileDiscovery = false }, fileId);
+                    if (sharedDrive) create.SupportsAllDrives = true;
                     await DriveRetry.ExecuteAsync(create, "permissions.create");
                 }
-            }
-            catch (Google.GoogleApiException ex) when (allowPrivateDrawing && appType == WorkspaceAppType.DrawIO &&
-                (link == null || link.Role == "reader") && IsSharingDenied(ex))
-            {
-                System.Diagnostics.Trace.TraceWarning("Drive link sharing denied for a submitted drawing; using the ITExam preview.");
-                await VerifySubmittedViewerAsync(drive, fileId, sharedDrive, requireLink: false, expectedMimeType: mimeType);
-                return;
+                catch (Google.GoogleApiException ex) when (allowPrivateDrawing && appType == WorkspaceAppType.DrawIO && IsSharingDenied(ex))
+                {
+                    System.Diagnostics.Trace.TraceWarning("Drive link sharing denied for a submitted drawing; using the ITExam preview.");
+                    await VerifySubmittedViewerAsync(drive, fileId, sharedDrive, requireLink: false, expectedMimeType: mimeType);
+                    return;
+                }
             }
 
+            // No extra public reader is created when residual privilege or a failed containment
+            // remains unresolved. Success still requires fresh effective readback, which also
+            // reconciles an ambiguous/lost PATCH response without claiming an unsafe lock.
             await VerifySubmittedViewerAsync(drive, fileId, sharedDrive, requireLink: true, expectedMimeType: mimeType);
         }
 

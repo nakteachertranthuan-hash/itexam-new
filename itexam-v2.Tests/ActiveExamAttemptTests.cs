@@ -172,6 +172,10 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
             using (var db = OpenContext(cs))
             {
                 var student = db.Users.Single(u => u.Username == "hs_khoi6");
+                var exam1 = db.Exams.Single(e => e.Id == examA);
+                var exam2 = db.Exams.Single(e => e.Id == examB);
+                exam1.SchoolId = student.SchoolId;
+                exam2.SchoolId = student.SchoolId;
                 var a = new ExamAttempt { ExamId = examA, StudentId = student.Id, ClassId = student.ClassId,
                     Status = ExamAttemptStatus.Doing, ExpiresAt = expires, StartTime = expires.AddMinutes(-5) };
                 var b = new ExamAttempt { ExamId = examB, StudentId = student.Id, ClassId = student.ClassId,
@@ -210,7 +214,21 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
             var finalized = await Task.WhenAll(FinalizeOne(), FinalizeOne());
             Assert.That(finalized.Count(x => x), Is.EqualTo(1));
             using (var db = OpenContext(cs))
+            {
                 Assert.That(db.ExamAttempts.Single(a => a.Id == first).Status, Is.EqualTo(ExamAttemptStatus.TimeoutSubmitted));
+                var schoolless = db.Exams.Single(e => e.Id == examB);
+                schoolless.SchoolId = null;
+                var student = db.Users.Single(u => u.Username == "hs_khoi6");
+                var unresolved = new ExamAttempt { ExamId = examB, StudentId = student.Id, ClassId = student.ClassId,
+                    Status = ExamAttemptStatus.Doing, ExpiresAt = expires };
+                db.ExamAttempts.Add(unresolved);
+                await db.SaveChangesAsync();
+                var service = new ExamWorkflowService(db,
+                    new AuthVerificationService(db, new itexam_v2.Helpers.Session.SessionHelper()), new QuestionStrategyFactory());
+                Assert.That(await service.FinalizeExpiredAttemptAsync(unresolved.Id, CancellationToken.None), Is.False);
+                Assert.That(unresolved.Status, Is.EqualTo(ExamAttemptStatus.Doing));
+                Assert.That(unresolved.SubmitTime, Is.Null);
+            }
         }
 
         [Test]

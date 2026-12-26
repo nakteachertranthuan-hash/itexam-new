@@ -550,7 +550,8 @@ namespace itexam_v2.Tests
             {
                 var rows = await db.StudentPractices.Where(p => p.StudentId == studentId && p.TopicId == topicId).ToListAsync();
                 Assert.That(rows.Count, Is.EqualTo(1));
-                var job = await db.PracticeDriveJobs.SingleAsync(j => j.TargetId == rows[0].Id && j.Kind == PracticeDriveJobKind.CreatePracticeFile);
+                int createdPracticeId = rows[0].Id;
+                var job = await db.PracticeDriveJobs.SingleAsync(j => j.TargetId == createdPracticeId && j.Kind == PracticeDriveJobKind.CreatePracticeFile);
                 Assert.That(fake.CreateCalls, Is.Zero);
                 // Synthetic test cleanup only, not a business-data deduplication migration.
                 db.PracticeDriveJobs.Remove(job);

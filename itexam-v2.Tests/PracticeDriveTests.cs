@@ -292,8 +292,8 @@ namespace itexam_v2.Tests
             http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student, LinkWriter));
             http.Expect("PATCH", "/files/workspace", lockedSheet, verifyBody: body =>
                 Assert.That(body, Does.Contain(@"""readOnly"":true").And.Contain(@"""ownerRestricted"":true")));
-            http.Expect("DELETE", "/files/workspace/permissions/student", "");
             http.Expect("PATCH", "/files/workspace/permissions/anyoneWithLink", reader, verifyBody: AssertLinkReaderBody);
+            http.Expect("DELETE", "/files/workspace/permissions/student", "");
             http.Expect("GET", "/files/workspace", lockedSheet);
             http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, repairedReader));
             if (!inheritedWriter)
@@ -546,11 +546,51 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void SubmittedDrawingContainsKnownPublicWriterDespiteInheritedCommenter()
+        {
+            const string png = @"{""ownedByMe"":true,""writersCanShare"":false,""mimeType"":""image/png""}";
+            const string inheritedCommenter = @"{""id"":""group"",""type"":""group"",""role"":""commenter"",""permissionDetails"":[{""inherited"":true,""role"":""commenter""}]}";
+            var http = new FakeDriveHandler();
+            ExpectSubmittedReadback(http, "drawing", png, Owner, LinkWriter, inheritedCommenter);
+            http.Expect("PATCH", "/files/drawing", OwnerLocked(png));
+            http.Expect("PATCH", "/files/drawing/permissions/anyoneWithLink", UnlistedReader, verifyBody: AssertLinkReaderBody);
+            ExpectSubmittedReadback(http, "drawing", OwnerLocked(png), Owner, UnlistedReader, inheritedCommenter);
+            using (var drive = NewDrive(http))
+            {
+                Assert.ThrowsAsync<InvalidOperationException>(() => new GoogleDriveStorageProvider(() => drive)
+                    .SetSubmittedPracticeViewerAsync("drawing", null, WorkspaceAppType.DrawIO, allowPrivateDrawing: true));
+                http.AssertDone(); // no parent/unknown grant mutation and no false publication
+            }
+        }
+
+        [Test]
+        public void FailedOwnerRestrictionStillAttemptsKnownPublicWriterDowngrade()
+        {
+            var file = PrivateFile("workspace");
+            var http = new FakeDriveHandler();
+            ExpectSubmittedReadback(http, "workspace", file, Owner, LinkWriter, Student);
+            http.Expect("PATCH", "/files/workspace", DriveError(403, "forbidden"), status: HttpStatusCode.Forbidden);
+            http.Expect("PATCH", "/files/workspace/permissions/anyoneWithLink", UnlistedReader, verifyBody: AssertLinkReaderBody);
+            http.Expect("DELETE", "/files/workspace/permissions/student", "");
+            http.Expect("GET", "/files/workspace", file);
+            using (var drive = NewDrive(http))
+            {
+                Assert.ThrowsAsync<InvalidOperationException>(() => new GoogleDriveStorageProvider(() => drive)
+                    .SetSubmittedPracticeViewerAsync("workspace", "u:link:student", WorkspaceAppType.GoogleDocs));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
         public void SubmittedRepairDoesNotPublishAFileWithAnUnexpectedWriter()
         {
             var http = new FakeDriveHandler();
             http.Expect("GET", "/files/workspace", PrivateFile("workspace", "spreadsheet"));
             http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student, LinkWriter));
+            var locked = OwnerLocked(PrivateFile("workspace", "spreadsheet"));
+            http.Expect("PATCH", "/files/workspace", locked);
+            http.Expect("PATCH", "/files/workspace/permissions/anyoneWithLink", UnlistedReader, verifyBody: AssertLinkReaderBody);
+            ExpectSubmittedReadback(http, "workspace", locked, Owner, Student, UnlistedReader);
             using (var drive = NewDrive(http))
             {
                 var provider = new GoogleDriveStorageProvider(() => drive);
@@ -570,6 +610,8 @@ namespace itexam_v2.Tests
             http.Expect("GET", "/files/legacy/permissions", Permissions(manager), query: "supportsAllDrives=true");
             http.Expect("PATCH", "/files/legacy", @"{""id"":""legacy""}", query: "supportsAllDrives=true", verifyBody: body =>
                 Assert.That(body, Does.Contain(@"""readOnly"":true").And.Contain(@"""ownerRestricted"":true").And.Not.Contain("writersCanShare")));
+            http.Expect("GET", "/files/legacy", OwnerLocked(sheet), query: "supportsAllDrives=true");
+            http.Expect("GET", "/files/legacy/permissions", Permissions(manager), query: "supportsAllDrives=true");
             using (var drive = NewDrive(http))
             {
                 var provider = new GoogleDriveStorageProvider(() => drive);
@@ -632,6 +674,7 @@ namespace itexam_v2.Tests
             http.Expect("GET", "/files/workspace", sheet);
             http.Expect("GET", "/files/workspace/permissions", folderGrants);
             http.Expect("PATCH", "/files/workspace", OwnerLocked(sheet));
+            ExpectSubmittedReadback(http, "workspace", OwnerLocked(sheet), Owner, inheritedWriter, inheritedDomain);
             using (var drive = NewDrive(http))
             {
                 var provider = new GoogleDriveStorageProvider(() => drive);

@@ -156,7 +156,7 @@ namespace itexam_v2.Services.Exams
         {
             DateTime graceEnded = ExamWorkflowService.ExpirySweepCutoff(now);
             return attempts.Where(a => a.Id > afterId && a.Status == ExamAttemptStatus.Doing && a.VoidedAtUtc == null &&
-                a.ExpiresAt < graceEnded).OrderBy(a => a.Id).Select(a => a.Id).Take(BatchSize);
+                a.Exam != null && a.Exam.SchoolId.HasValue && a.ExpiresAt < graceEnded).OrderBy(a => a.Id).Select(a => a.Id).Take(BatchSize);
         }
 
         internal static async Task<int> SweepBatchAsync(Func<ItExamDbContext> openDb, int afterId, DateTime now,

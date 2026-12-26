@@ -1408,13 +1408,31 @@ SET @inserted += @@ROWCOUNT;
                     if (!await FinalizeExpiredAttemptAsync(id, stopping))
                         continue;
                 }
-                catch (Exception)
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested) { throw; }
+                catch (Exception ex)
                 {
+                    // Transaction disposed without commit. Do not let accepted/tracked entities
+                    // from that failed attempt bleed into a later SaveChanges on the scoped request.
+                    foreach (var entry in _db.ChangeTracker.Entries().ToList())
+                        entry.State = EntityState.Detached;
+                    Trace.TraceWarning("Scoped expiry deferred: attemptId={0}; exception={1}", id, ex.GetType().Name);
                     continue;
                 }
                 finalized++;
             }
             return finalized;
+        }
+
+        internal static bool HasResolvedExpirySchool(ExamAttempt attempt)
+        {
+            int? schoolId = attempt?.Exam?.SchoolId;
+            if (!schoolId.HasValue || attempt.Student == null || attempt.Student.Id != attempt.StudentId)
+                return false;
+            // Historical class snapshot is authoritative across a later student transfer; a legacy
+            // attempt without one may be finalized only if the current school resolves consistently.
+            return attempt.ClassId.HasValue
+                ? attempt.SchoolClass != null && attempt.SchoolClass.Id == attempt.ClassId.Value && attempt.SchoolClass.SchoolId == schoolId.Value
+                : attempt.Student.SchoolId == schoolId;
         }
 
         internal async Task<bool> FinalizeExpiredAttemptAsync(int attemptId, CancellationToken stopping = default)
@@ -1424,8 +1442,10 @@ SET @inserted += @@ROWCOUNT;
             {
                 await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", attemptId)
                     .ToListAsync(stopping);
-                var attempt = await _db.ExamAttempts.FirstOrDefaultAsync(a => a.Id == attemptId, stopping);
-                if (attempt == null || attempt.VoidedAtUtc.HasValue || !CanSweepExpired(attempt, _clock.LegacyLocalNow()))
+                var attempt = await _db.ExamAttempts.Include(a => a.Exam).Include(a => a.Student).Include(a => a.SchoolClass)
+                    .FirstOrDefaultAsync(a => a.Id == attemptId, stopping);
+                if (attempt == null || attempt.VoidedAtUtc.HasValue || !HasResolvedExpirySchool(attempt) ||
+                    !CanSweepExpired(attempt, _clock.LegacyLocalNow()))
                     return false;
                 await _db.Entry(attempt).Collection(a => a.Answers).LoadAsync(stopping);
                 var examQuestions = await _db.ExamQuestions.Include(eq => eq.Question).AsNoTracking()
