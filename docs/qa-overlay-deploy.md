@@ -26,3 +26,39 @@ Use only after explicit QA deployment approval and code/artifact verification, w
 Isolation mode is off when the setting is absent, enabled when true, malformed explicit settings fail closed. On the exact QA HTTPS host only, fresh anonymous GET /qa-smoke returns static readiness, GET /Account/Login renders a noninteractive smoke view without constructing account/session/DB services or accepting credentials, GET /Home/Privacy renders without shared external layout. No query string, cookies, auth headers or alternate paths; all other managed requests return generic 503. All Drive queue/capture workers and sweep/process/enqueue paths are blocked; external credential/client/service boundaries fail closed. This is defense in depth, not network isolation or public authorization; do not serve old static placeholder files or allow IIS paths to bypass managed-request gating. Use raw HTTP with no subresource fetching, no cookies, no auth. Verify the 503 negative cases (POST Login, /Exam, /Practice, /api, /signalr, queries, alternate host). Keep QA offline again if any gate fails.
 
 This smoke mode does **not** establish SQL session compatibility, actual authentication, exam/save/submit functionality, Google Drive, or recycle/load gates. Full QA requires separate provider schema/permissions verification, confirmed QA-only Drive identities and stored references, network restrictions, explicit approval, safe QA configuration and app pool recycle. Do not turn isolation off while existing Drive folder mappings may reference other environments. No production app setting needs changing.
+
+
+## Optional restricted functional QA — synthetic local authentication and SQL session ONLY
+
+Separate approval required. This mode does not permit dashboard, exams, Drive, email, R2, API, SignalR, static files, Google login, registration, password reset, avatar upload or any other route. Never disable isolation. Existing anonymous smoke retains Session Off. Keep the authorized QA site offline until all gates pass. The functional mode uses real local authentication and existing async SQL session provider; external services and workers remain blocked.
+
+### Independent private target and marker
+
+Prepare the private target manifest from the review-only template, with independently approved exact HTTPS DNS host, absolute physical application root, SQL data source/catalog/login, database user, original login and verified SQL Server instance identity. Store it only as `App_Data/ITExamConfig/qa-functional-target.xml` within the verified isolated QA root with restrictive ACL, never in source, artifact, chat or public logs. Do not derive the approved pins from the secret connection file or from an unverified live connection. ConnectionStrings and machine key remain independently protected. Require a directly resolved local physical path, no aliases, reparse points or relative/UNC paths. Verify SQL actual identity against the private expected values, including exact DB_NAME(), USER_NAME(), ORIGINAL_LOGIN(), SUSER_SNAME() and SERVERPROPERTY('ServerName'). No system database, attached database, failover partner, Windows impersonation or other environment.
+
+The independently authorized QA operator creates a dedicated run marker table only in the disposable QA database; never in a production migration or application startup:
+
+```sql
+CREATE TABLE dbo.QaFunctionalRunMarker (
+    RunId uniqueidentifier PRIMARY KEY,
+    RunNonceSha256 char(64) NOT NULL,
+    FixtureUserId int NOT NULL,
+    FixtureUsername nvarchar(80) NOT NULL,
+    ExpiresUtc datetime2(0) NOT NULL,
+    EnvironmentName nvarchar(32) NOT NULL,
+    TargetHost nvarchar(253) NOT NULL,
+    TargetPhysicalRoot nvarchar(1024) NOT NULL
+);
+```
+
+Independently generate a fresh run GUID and random nonce digest. Insert exactly one scoped row for the fresh synthetic account ID and username, exact approved host/root and short UTC expiry, with EnvironmentName = 'isolated-qa'. The marker table and row are private QA-only, not a production application schema feature. Supply the matching run GUID/nonce digest in the private target manifest, not in connection information, request logs or source. SQL identity/marker verification is a parameterized read-only query before MVC/session acquisition; every synthetic login/Touch/End mutation must also check the marker and identity inside its own transaction. Missing/wrong marker, mismatched DB identity, expiry or inaccessible table fails closed. Independently verify and remove the exact run marker and fixture only after offline restoration; prove unrelated row counts remain unchanged.
+
+### Controlled run
+
+1. Preserve original offline marker and smoke configs privately; review the artifact manifest, effective IIS all-managed-request gating and protected files. Do not record secret header, cookies, POST content, credentials, SQL parameters or real identities; disable tracing/IIS output/kernel/ASP.NET output caching. Independently set a server-side or authorized operator restore watchdog before activation; application TTL denies requests but does not restore files.
+2. Insert exactly one generated local Student fixture with username `qa_auth_<32 lowercase hex>`, email `<username>@example.invalid`, a temporary random password and reviewed hash, no linked external accounts or active session, no real school/class/data. Record its exact positive ID privately. Create the matching marker row only after independently verifying the target SQL identity.
+3. Generate a separate random 32-byte access key, private canonical base64url header and SHA256 digest (do not put raw key in config). Set `QA:IsolationMode=true`, `QA:FunctionalMode=true`, `QA:FunctionalKeySha256`, `QA:FunctionalUsername`, `QA:FunctionalUserId`, `QA:FunctionalIssuedUtc`, `QA:FunctionalExpiresUtc` using exact UTC seconds, issued <= now and 0 < TTL <= 5 minutes. Use the private manifest and functional review template; no Google keys. Run file-only `Test-QAConfig.ps1 -SiteRoot <verified-absolute-root> -FunctionalQa` on the exact QA host/private offline copy; separate effective IIS and SQL marker validation is required before taking offline marker out. If IIS caching/security/ACL settings are locked, remain offline.
+4. Only raw HTTPS exact host:443 and exact paths `GET /Account/Login`, `POST /Account/Login`, `GET /Account/QaSessionProof`, `POST /Account/Logout` with one exact access header; never follow redirects automatically, fetch subresources, use a real user's credentials, or send requests to another environment. Query, aliases, encoded paths, other methods, non-HTTPS, wrong port, Authorization/proxy authorization, method overrides, malformed/duplicate Content-Type, missing/duplicate/extra POST fields and credentials invalid for this run fail closed. Dedicated secure anti-forgery/auth/session cookie namespaces; exact unexpired FormsIdentity required before protected routes acquire session, and matching synthetic SQL session before MVC. Verify raw response no-store/noindex/nosniff/CSP, denied static/config paths and no cache hits. Check exact synthetic SQL session persistence and logout cleanup. No external integrations.
+5. Stop on any unexpected result. Restore original offline marker first, verify offline and restore original smoke configs/keys policy privately. Remove only exact marker/fixture/session records after verified scope, with no unrelated writes. Report pass/fail, status/timing, counts and hashes only.
+
+A private LocalDB service fixture is not actual HTTPS transport/session-provider evidence. Before any real hosting activation require a separate isolated, loopback-only and nonpublishable HTTP test on a disposable IIS/SQL environment with pinned test TLS, synthetic private marker, and identical gate semantics. No test-only configuration bypass in deployable artifacts; test build must not be uploaded or used on hosting.

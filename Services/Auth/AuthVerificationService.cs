@@ -32,16 +32,24 @@ namespace itexam_v2.Services.Auth
             bool requireCompletedProfile = true)
         {
             var session = _sessionHelper.GetCurrentSession();
-            bool reloadProfile = ShouldReloadProfile(session, forceDbCheck);
+            if (QaIsolation.Enabled && (session == null || session.AuthProvider != AuthProviderType.Local ||
+                !QaIsolation.IsConfiguredSyntheticStudent(session.UserId, session.Username, session.Email, session.Role)))
+                return model_Result<UserSessionModel>.SessionFail(SessionVerifyStatus.SessionExpired, QaIsolation.BlockedMessage);
+            if (QaIsolation.Enabled && !QaIsolation.VerifyDatabaseMarker(_db.Database.Connection, null))
+                return model_Result<UserSessionModel>.SessionFail(SessionVerifyStatus.SessionExpired, QaIsolation.BlockedMessage);
+            bool reloadProfile = ShouldReloadProfile(session, forceDbCheck || QaIsolation.Enabled);
             var result = await VerifyCoreAsync(session, reloadProfile, requireCompletedProfile);
-            ApplyResult(session, reloadProfile, result);
+            if (!QaIsolation.Enabled || result.IsSuccess) ApplyResult(session, reloadProfile, result);
             return result;
         }
 
         internal model_Result<UserSessionModel> VerifyActiveSession(bool forceDbCheck, bool requireCompletedProfile)
         {
             var session = _sessionHelper.GetCurrentSession();
-            bool reloadProfile = ShouldReloadProfile(session, forceDbCheck);
+            if (QaIsolation.Enabled && (session == null || session.AuthProvider != AuthProviderType.Local ||
+                !QaIsolation.IsConfiguredSyntheticStudent(session.UserId, session.Username, session.Email, session.Role)))
+                return model_Result<UserSessionModel>.SessionFail(SessionVerifyStatus.SessionExpired, QaIsolation.BlockedMessage);
+            bool reloadProfile = ShouldReloadProfile(session, forceDbCheck || QaIsolation.Enabled);
             var result = VerifyCoreAsync(session, reloadProfile, requireCompletedProfile).GetAwaiter().GetResult();
             ApplyResult(session, reloadProfile, result);
             return result;
@@ -96,6 +104,8 @@ namespace itexam_v2.Services.Auth
                 .FirstOrDefaultAsync(u => u.Id == currentSession.UserId)
                 .ConfigureAwait(false);
 
+            if (QaIsolation.Enabled && (dbUser == null || !QaIsolation.IsConfiguredSyntheticStudent(dbUser.Id, dbUser.Username, dbUser.Email, dbUser.Role)))
+                return model_Result<UserSessionModel>.SessionFail(SessionVerifyStatus.SessionExpired, QaIsolation.BlockedMessage);
             if (dbUser == null || !dbUser.IsActive)
             {
                 LoginDeviceGuardService.LogRejection("AuthVerification", "AccountUnavailable", currentSession);
@@ -149,6 +159,7 @@ namespace itexam_v2.Services.Auth
 
         private async Task<model_Result<UserSessionModel>> ExpireSessionAsync(UserSessionModel session)
         {
+            if (QaIsolation.Enabled) return model_Result<UserSessionModel>.SessionFail(SessionVerifyStatus.SessionExpired, QaIsolation.BlockedMessage);
             var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == session.UserId).ConfigureAwait(false);
             var reason = LoginDeviceGuardService.GetRejectionReason(user, session, DateTime.UtcNow, SessionIdlePolicy.ForRole(session.Role));
             LoginDeviceGuardService.LogRejection("AuthVerification", reason ?? "SessionChanged", session);

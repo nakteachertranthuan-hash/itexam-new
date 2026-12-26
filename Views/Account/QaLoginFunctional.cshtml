@@ -1,0 +1,17 @@
+@{
+    Layout = null;
+}
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>ITExam QA local authentication</title></head>
+<body>
+    <h1>ITExam QA synthetic local authentication</h1>
+    <form method="post" action="/Account/Login" autocomplete="off">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="ReturnUrl" value="/Account/QaSessionProof">
+        <label>Synthetic username <input name="UsernameOrEmail" type="text" required></label>
+        <label>Temporary password <input name="Password" type="password" required></label>
+        <button type="submit">Sign in to QA</button>
+    </form>
+</body>
+</html>

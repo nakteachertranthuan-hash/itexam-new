@@ -73,7 +73,9 @@ namespace itexam_v2.Services.Auth
         public LoginDeviceGuardService(ItExamDbContext db, ILoginAlertNotifier notifier = null)
         {
             _db = db;
-            _notifier = notifier ?? new SignalRLoginAlertNotifier(db);
+            _notifier = QaIsolation.Enabled
+                ? (ILoginAlertNotifier)new QaDisabledLoginAlertNotifier()
+                : notifier ?? new SignalRLoginAlertNotifier(db);
         }
 
         internal static bool HasValidSession(AppUser user, DateTime now) =>
@@ -104,7 +106,24 @@ namespace itexam_v2.Services.Auth
 
         internal async Task<bool> TouchAsync(UserSessionModel session, DateTime now)
         {
-            if (string.IsNullOrEmpty(session.SecurityStamp)) return false;
+            if (session == null || string.IsNullOrEmpty(session.SecurityStamp)) return false;
+            if (QaIsolation.Enabled)
+            {
+                if (session.AuthProvider != AuthProviderType.Local ||
+                    !QaIsolation.IsConfiguredSyntheticStudent(session.UserId, session.Username, session.Email, session.Role)) return false;
+                using (var transaction = _db.Database.BeginTransaction())
+                {
+                    var user = await LockUserAsync(session.UserId);
+                    if (user == null || !QaIsolation.IsConfiguredSyntheticStudent(user.Id, user.Username, user.Email, user.Role) ||
+                        !MatchesSession(user, session, now, SessionIdlePolicy.ForRole(session.Role))) return false;
+                    if (!QaIsolation.VerifyDatabaseMarker(_db.Database.Connection, transaction.UnderlyingTransaction)) return false;
+                    if (user.ActiveSessionLastActivityAt < now) user.ActiveSessionLastActivityAt = now;
+                    if (!QaIsolation.FunctionalEnabled) return false;
+                    await _db.SaveChangesAsync();
+                    transaction.Commit();
+                    return true;
+                }
+            }
             return await _db.Database.ExecuteSqlCommandAsync(
                 "UPDATE dbo.Users SET ActiveSessionLastActivityAt = CASE WHEN ActiveSessionLastActivityAt < @p0 THEN @p0 ELSE ActiveSessionLastActivityAt END " +
                 "WHERE Id = @p1 AND SecurityStamp = @p2 AND ActiveSessionStamp = SecurityStamp " +
@@ -115,11 +134,19 @@ namespace itexam_v2.Services.Auth
         internal async Task EndAsync(UserSessionModel session)
         {
             if (session == null) return;
+            if (QaIsolation.Enabled && (session.AuthProvider != AuthProviderType.Local ||
+                !QaIsolation.IsConfiguredSyntheticStudent(session.UserId, session.Username, session.Email, session.Role)))
+                throw new InvalidOperationException(QaIsolation.BlockedMessage);
             using (var transaction = _db.Database.BeginTransaction())
             {
                 var user = await LockUserAsync(session.UserId);
+                if (QaIsolation.Enabled && (user == null || !QaIsolation.IsConfiguredSyntheticStudent(user.Id, user.Username, user.Email, user.Role)))
+                    throw new InvalidOperationException(QaIsolation.BlockedMessage);
                 if (!MatchesSession(user, session, DateTime.UtcNow, SessionIdlePolicy.ForRole(session.Role))) return;
+                if (QaIsolation.Enabled && !QaIsolation.VerifyDatabaseMarker(_db.Database.Connection, transaction.UnderlyingTransaction))
+                    throw new InvalidOperationException(QaIsolation.BlockedMessage);
                 EndSession(user);
+                if (QaIsolation.Enabled && !QaIsolation.FunctionalEnabled) throw new InvalidOperationException(QaIsolation.BlockedMessage);
                 await _db.SaveChangesAsync();
                 transaction.Commit();
             }
@@ -133,7 +160,9 @@ namespace itexam_v2.Services.Auth
             var id = await _db.Database.SqlQuery<int>(
                 "SELECT Id FROM dbo.Users WITH (UPDLOCK, ROWLOCK) WHERE Id = @p0", userId).SingleOrDefaultAsync();
             if (id == 0) return null;
-            return await _db.Users.Include(u => u.School).Include(u => u.SchoolClass).SingleAsync(u => u.Id == id);
+            var user = await _db.Users.Include(u => u.School).Include(u => u.SchoolClass).SingleAsync(u => u.Id == id);
+            if (QaIsolation.Enabled) await _db.Entry(user).ReloadAsync();
+            return user;
         }
 
         internal async Task<AppUser> LockCurrentUserAsync(UserSessionModel session)
@@ -146,6 +175,7 @@ namespace itexam_v2.Services.Auth
             string googleSubject = null, string googleEmail = null)
         {
             var now = DateTime.UtcNow;
+            if (QaIsolation.Enabled) return false;
             if (TryStartUnclaimedSession(user, now))
                 return true;
 

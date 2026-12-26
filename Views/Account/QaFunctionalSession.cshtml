@@ -1,0 +1,14 @@
+@{
+    Layout = null;
+}
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>ITExam QA session proof</title></head>
+<body>
+    <h1>ITExam QA authenticated synthetic session.</h1>
+    <form method="post" action="/Account/Logout">
+        @Html.AntiForgeryToken()
+        <button type="submit">Sign out of QA</button>
+    </form>
+</body>
+</html>
