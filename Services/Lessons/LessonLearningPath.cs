@@ -1,6 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.IO;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Web;
+using System.Web.Security;
 using itexam_v2.Common.Enums;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -43,7 +49,65 @@ namespace itexam_v2.Services.Lessons
     public class LessonQuizSubmitRequest
     {
         public int LessonId { get; set; }
+        public string QuizVersionToken { get; set; }
         public List<LessonQuizAnswerInput> Answers { get; set; } = new List<LessonQuizAnswerInput>();
+    }
+
+    // Opaque authenticated token: an exposed raw key hash could be brute-forced
+    // using the small answer space. Bind it to the exact quiz and pupil, not time.
+    internal static class LessonQuizVersion
+    {
+        private const string Purpose = "ITExam.LessonQuizVersion.v1";
+        internal static bool HasTokenShape(string token)
+        {
+            return !string.IsNullOrEmpty(token) && token.Length <= 256 && token[token.Length-1] >= '0' && token[token.Length-1] <= '2' &&
+                token.All(c => c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' ||
+                    c >= '0' && c <= '9' || c == '-' || c == '_');
+        }
+
+        private static byte[] Digest(int pupilId, int schoolId, int lessonId, string exactJson, decimal passScore)
+        {
+            using (var bytes = new MemoryStream())
+            using (var writer = new BinaryWriter(bytes, Encoding.UTF8))
+            using (var sha = SHA256.Create())
+            {
+                writer.Write(pupilId);
+                writer.Write(schoolId);
+                writer.Write(lessonId);
+                writer.Write(exactJson ?? "");
+                writer.Write(passScore.ToString("G29", CultureInfo.InvariantCulture));
+                writer.Flush();
+                return sha.ComputeHash(bytes.ToArray());
+            }
+        }
+
+        internal static string Issue(int pupilId, int schoolId, int lessonId, string exactJson, decimal passScore)
+        {
+            return HttpServerUtility.UrlTokenEncode(MachineKey.Protect(
+                Digest(pupilId, schoolId, lessonId, exactJson, passScore), Purpose));
+        }
+
+        internal static bool Matches(string token, int pupilId, int schoolId, int lessonId,
+            string exactJson, decimal passScore)
+        {
+            if (!HasTokenShape(token)) return false;
+            try
+            {
+                var decoded = HttpServerUtility.UrlTokenDecode(token);
+                if (decoded == null || decoded.Length == 0) return false;
+                var digest = MachineKey.Unprotect(decoded, Purpose);
+                var expected = Digest(pupilId, schoolId, lessonId, exactJson, passScore);
+                if (digest == null || digest.Length != expected.Length) return false;
+                int difference = 0;
+                for (int i = 0; i < expected.Length; i++) difference |= expected[i] ^ digest[i];
+                return difference == 0;
+            }
+            catch (CryptographicException) { return false; }
+            catch (FormatException) { return false; }
+            catch (ArgumentException) { return false; }
+            catch (NullReferenceException) { return false; } // malformed MachineKey payload on Mono
+            catch (IndexOutOfRangeException) { return false; }
+        }
     }
 
     public class LessonQuizQuestionFeedback

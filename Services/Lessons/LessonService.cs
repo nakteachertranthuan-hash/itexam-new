@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
 using System.Data.SqlClient;
@@ -426,6 +427,9 @@ namespace itexam_v2.Services.Lessons
                 StudentPracticeScore = studentPracticeScore,
                 QuizPassScore = passScore,
                 QuizQuestions = LessonLearningPath.ToStudentQuestions(quizQuestions),
+                QuizVersionToken = currentUser.IsStudent && !quizUnavailable && quizQuestions.Count > 0
+                    ? LessonQuizVersion.Issue(currentUser.UserId, currentUser.SchoolId.Value, lesson.Id,
+                        lesson.QuizQuestionsJson, lesson.QuizPassScore) : null,
                 QuizUnavailable = quizUnavailable,
                 QuizAttemptsCount = quizAttemptsCount,
                 BestQuizScore = bestQuizScore,
@@ -524,47 +528,76 @@ namespace itexam_v2.Services.Lessons
                 return model_Result<LessonQuizGradeResult>.Fail("Chỉ tài khoản Học sinh mới được nộp bài kiểm tra cuối bài.");
             }
 
-            var lesson = await LessonScope.OpenForStudent(_db.Lessons.AsNoTracking(), student)
-                .FirstOrDefaultAsync(l => l.Id == request.LessonId);
+            if (!LessonQuizVersion.HasTokenShape(request.QuizVersionToken))
+                return model_Result<LessonQuizGradeResult>.Fail("Phiên bản bài kiểm tra không hợp lệ. Hãy tải lại bài học trước khi nộp.");
 
-            if (lesson == null)
-            {
+            // Do not acquire an update lock for a lesson outside the pupil's scope.
+            if (!await LessonScope.OpenForStudent(_db.Lessons.AsNoTracking(), student)
+                .AnyAsync(l => l.Id == request.LessonId))
                 return model_Result<LessonQuizGradeResult>.Fail("Bài học không tồn tại hoặc không thuộc khối lớp của bạn.");
-            }
 
-            if (!LessonLearningPath.TryParseStoredQuiz(lesson.QuizQuestionsJson, out var questions))
-                return model_Result<LessonQuizGradeResult>.Fail("Câu hỏi kiểm tra lịch sử cần giáo viên xác minh; chưa chấm hoặc ghi kết quả.");
-            if (questions.Count == 0)
+            int? previousTimeout = _db.Database.CommandTimeout;
+            try
             {
-                return model_Result<LessonQuizGradeResult>.Fail("Bài học này chưa có câu hỏi kiểm tra.");
+                _db.Database.CommandTimeout = 10;
+                using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
+                {
+                    // Same lock order as teacher quiz writes (lesson first, attempts second).
+                    // Scope is re-evaluated after the row lock; no external call inside.
+                    await LockLessonForQuizAsync(request.LessonId);
+                    var lesson = await LessonScope.OpenForStudent(_db.Lessons.AsNoTracking(), student)
+                        .FirstOrDefaultAsync(l => l.Id == request.LessonId);
+
+                    if (lesson == null)
+                    {
+                        return model_Result<LessonQuizGradeResult>.Fail("Bài học không tồn tại hoặc không thuộc khối lớp của bạn.");
+                    }
+
+                    if (!LessonLearningPath.TryParseStoredQuiz(lesson.QuizQuestionsJson, out var questions))
+                        return model_Result<LessonQuizGradeResult>.Fail("Câu hỏi kiểm tra lịch sử cần giáo viên xác minh; chưa chấm hoặc ghi kết quả.");
+                    if (questions.Count == 0)
+                    {
+                        return model_Result<LessonQuizGradeResult>.Fail("Bài học này chưa có câu hỏi kiểm tra.");
+                    }
+
+                    if (!LessonQuizVersion.Matches(request.QuizVersionToken, student.UserId, student.SchoolId.Value,
+                        lesson.Id, lesson.QuizQuestionsJson, lesson.QuizPassScore))
+                        return model_Result<LessonQuizGradeResult>.Fail("Bài kiểm tra đã thay đổi hoặc phiên bản không hợp lệ. Hãy tải lại bài học trước khi nộp.");
+
+                    if (!LessonLearningPath.ValidSubmittedQuizAnswers(questions, request.Answers))
+                        return model_Result<LessonQuizGradeResult>.Fail("Câu trả lời có mã câu hỏi hoặc phương án trùng/không hợp lệ. Hãy tải lại bài học.");
+                    decimal passScore = lesson.QuizPassScore > 0m ? lesson.QuizPassScore : LessonLearningPath.DefaultPassScore;
+                    var graded = LessonLearningPath.GradeQuiz(questions, request.Answers, passScore);
+
+                    int previousAttempts = await _db.StudentLessonQuizAttempts
+                        .CountAsync(a => a.LessonId == lesson.Id && a.StudentId == student.UserId);
+
+                    var attempt = new StudentLessonQuizAttempt
+                    {
+                        LessonId = lesson.Id,
+                        StudentId = student.UserId,
+                        AttemptNumber = previousAttempts + 1,
+                        AnswersJson = JsonConvert.SerializeObject(request.Answers ?? new List<LessonQuizAnswerInput>()),
+                        CorrectCount = graded.CorrectCount,
+                        TotalQuestions = graded.TotalQuestions,
+                        Score = graded.Score,
+                        IsPassed = graded.IsPassed,
+                        SubmittedAt = DateTime.Now
+                    };
+                    _db.StudentLessonQuizAttempts.Add(attempt);
+                    await _db.SaveChangesAsync();
+
+                    transaction.Commit();
+                    graded.AttemptId = attempt.Id;
+                    graded.AttemptNumber = attempt.AttemptNumber;
+                    return model_Result<LessonQuizGradeResult>.Success(graded, graded.RecommendationMessage);
+                }
             }
-
-            if (!LessonLearningPath.ValidSubmittedQuizAnswers(questions, request.Answers))
-                return model_Result<LessonQuizGradeResult>.Fail("Câu trả lời có mã câu hỏi hoặc phương án trùng/không hợp lệ. Hãy tải lại bài học.");
-            decimal passScore = lesson.QuizPassScore > 0m ? lesson.QuizPassScore : LessonLearningPath.DefaultPassScore;
-            var graded = LessonLearningPath.GradeQuiz(questions, request.Answers, passScore);
-
-            int previousAttempts = await _db.StudentLessonQuizAttempts
-                .CountAsync(a => a.LessonId == lesson.Id && a.StudentId == student.UserId);
-
-            var attempt = new StudentLessonQuizAttempt
+            catch (Exception ex) when (IsQuizConcurrencyFailure(ex))
             {
-                LessonId = lesson.Id,
-                StudentId = student.UserId,
-                AttemptNumber = previousAttempts + 1,
-                AnswersJson = JsonConvert.SerializeObject(request.Answers ?? new List<LessonQuizAnswerInput>()),
-                CorrectCount = graded.CorrectCount,
-                TotalQuestions = graded.TotalQuestions,
-                Score = graded.Score,
-                IsPassed = graded.IsPassed,
-                SubmittedAt = DateTime.Now
-            };
-            _db.StudentLessonQuizAttempts.Add(attempt);
-            await _db.SaveChangesAsync();
-
-            graded.AttemptId = attempt.Id;
-            graded.AttemptNumber = attempt.AttemptNumber;
-            return model_Result<LessonQuizGradeResult>.Success(graded, graded.RecommendationMessage);
+                return model_Result<LessonQuizGradeResult>.Fail("Bài kiểm tra đang được cập nhật. Hãy tải lại bài học và thử lại.");
+            }
+            finally { _db.Database.CommandTimeout = previousTimeout; }
         }
 
         // =====================================================================
@@ -718,78 +751,115 @@ namespace itexam_v2.Services.Lessons
                 ? Math.Round(model.QuizPassScore, 2)
                 : LessonLearningPath.DefaultPassScore;
 
-            if (entity != null)
-            {
-                bool quizChanged = !string.Equals(
-                    entity.QuizQuestionsJson ?? string.Empty,
-                    normalizedQuizJson ?? string.Empty,
-                    StringComparison.Ordinal);
-
-                entity.Grade = model.Grade;
-                entity.Title = model.Title.Trim();
-                entity.Summary = model.Summary?.Trim();
-                entity.ContentHtml = contentHtml;
-                entity.OrderIndex = model.OrderIndex;
-                if (model.IsPublished.HasValue)
-                {
-                    entity.IsPublished = model.IsPublished.Value;
-                    entity.IsLocked = entity.IsPublished && model.IsLocked;
-                }
-                entity.PracticeTopicId = practiceTopicId;
-                entity.QuizQuestionsJson = normalizedQuizJson;
-                entity.QuizPassScore = passScore;
-                entity.UpdatedAt = DateTime.Now;
-
-                if (quizChanged)
-                {
-                    var staleAttempts = await _db.StudentLessonQuizAttempts
-                        .Where(a => a.LessonId == entity.Id)
-                        .ToListAsync();
-                    if (staleAttempts.Count > 0)
-                    {
-                        _db.StudentLessonQuizAttempts.RemoveRange(staleAttempts);
-                    }
-                }
-            }
-            else
-            {
-                entity = new Lesson
-                {
-                    Grade = model.Grade,
-                    Title = model.Title.Trim(),
-                    Summary = model.Summary?.Trim(),
-                    ContentHtml = contentHtml,
-                    ContentType = contentType,
-                    OrderIndex = model.OrderIndex,
-                    IsPublished = model.IsPublished ?? true,
-                    IsLocked = (model.IsPublished ?? true) && model.IsLocked,
-                    PracticeTopicId = practiceTopicId,
-                    QuizQuestionsJson = normalizedQuizJson,
-                    QuizPassScore = passScore,
-                    SchoolId = currentUser.SchoolId,
-                    SubjectId = subjectId,
-                    CreatedByUserId = currentUser.UserId,
-                    CreatedAt = DateTime.Now
-                };
-                _db.Lessons.Add(entity);
-            }
-
-            if (nextPackage != null)
-            {
-                nextPackage.Lesson = entity;
-                _db.LessonInteractivePackages.Add(nextPackage);
-            }
-
+            int? previousTimeout = _db.Database.CommandTimeout;
             try
             {
-                await _db.SaveChangesAsync();
+                _db.Database.CommandTimeout = 10;
+                using (var transaction = _db.Database.BeginTransaction(IsolationLevel.Serializable))
+                {
+                    if (entity != null)
+                    {
+                        await LockLessonForQuizAsync(entity.Id);
+                        var current = await LessonScope.ForTeacher(_db.Lessons.AsNoTracking(), currentUser, subjects)
+                            .FirstOrDefaultAsync(l => l.Id == entity.Id);
+                        if (current == null || current.UpdatedAt != entity.UpdatedAt ||
+                            current.QuizPassScore != entity.QuizPassScore ||
+                            !string.Equals(current.QuizQuestionsJson, entity.QuizQuestionsJson, StringComparison.Ordinal))
+                            return model_Result<int>.Fail("Bài học vừa được cập nhật. Hãy nạp lại phiên bản hiện tại và thử lại.");
+
+                        bool quizChanged = !string.Equals(
+                            entity.QuizQuestionsJson ?? string.Empty,
+                            normalizedQuizJson ?? string.Empty,
+                            StringComparison.Ordinal);
+
+                        entity.Grade = model.Grade;
+                        entity.Title = model.Title.Trim();
+                        entity.Summary = model.Summary?.Trim();
+                        entity.ContentHtml = contentHtml;
+                        entity.OrderIndex = model.OrderIndex;
+                        if (model.IsPublished.HasValue)
+                        {
+                            entity.IsPublished = model.IsPublished.Value;
+                            entity.IsLocked = entity.IsPublished && model.IsLocked;
+                        }
+                        entity.PracticeTopicId = practiceTopicId;
+                        entity.QuizQuestionsJson = normalizedQuizJson;
+                        entity.QuizPassScore = passScore;
+                        entity.UpdatedAt = DateTime.Now;
+
+                        if (quizChanged)
+                        {
+                            var staleAttempts = await _db.StudentLessonQuizAttempts
+                                .Where(a => a.LessonId == entity.Id)
+                                .ToListAsync();
+                            if (staleAttempts.Count > 0)
+                            {
+                                _db.StudentLessonQuizAttempts.RemoveRange(staleAttempts);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        entity = new Lesson
+                        {
+                            Grade = model.Grade,
+                            Title = model.Title.Trim(),
+                            Summary = model.Summary?.Trim(),
+                            ContentHtml = contentHtml,
+                            ContentType = contentType,
+                            OrderIndex = model.OrderIndex,
+                            IsPublished = model.IsPublished ?? true,
+                            IsLocked = (model.IsPublished ?? true) && model.IsLocked,
+                            PracticeTopicId = practiceTopicId,
+                            QuizQuestionsJson = normalizedQuizJson,
+                            QuizPassScore = passScore,
+                            SchoolId = currentUser.SchoolId,
+                            SubjectId = subjectId,
+                            CreatedByUserId = currentUser.UserId,
+                            CreatedAt = DateTime.Now
+                        };
+                        _db.Lessons.Add(entity);
+                    }
+
+                    if (nextPackage != null)
+                    {
+                        nextPackage.Lesson = entity;
+                        _db.LessonInteractivePackages.Add(nextPackage);
+                    }
+
+                    try
+                    {
+                        await _db.SaveChangesAsync();
+                    }
+                    catch (DbUpdateException ex) when (nextPackage != null &&
+                        ex.GetBaseException() is SqlException sql && (sql.Number == 2601 || sql.Number == 2627))
+                    {
+                        return model_Result<int>.Fail("Bài học vừa được cập nhật. Hãy nạp lại phiên bản hiện tại và thử lại.");
+                    }
+                    transaction.Commit();
+                    return model_Result<int>.Success(entity.Id, "Lưu bài giảng thành công.");
+                }
             }
-            catch (DbUpdateException ex) when (nextPackage != null &&
-                ex.GetBaseException() is SqlException sql && (sql.Number == 2601 || sql.Number == 2627))
+            catch (Exception ex) when (IsQuizConcurrencyFailure(ex))
             {
-                return model_Result<int>.Fail("Bài học vừa được cập nhật. Hãy nạp lại phiên bản hiện tại và thử lại.");
+                return model_Result<int>.Fail("Bài học đang được cập nhật. Hãy tải lại phiên bản hiện tại và thử lại.");
             }
-            return model_Result<int>.Success(entity.Id, "Lưu bài giảng thành công.");
+            finally { _db.Database.CommandTimeout = previousTimeout; }
+        }
+
+        private async Task LockLessonForQuizAsync(int lessonId)
+        {
+            // Lock existing lesson before any attempt read/write. SQL UPDATE/delete
+            // also conflicts with this lock, including availability changes.
+            await _db.Database.SqlQuery<int>(
+                "SELECT Id FROM dbo.Lessons WITH (UPDLOCK, HOLDLOCK) WHERE Id=@p0", lessonId)
+                .SingleOrDefaultAsync();
+        }
+
+        private static bool IsQuizConcurrencyFailure(Exception ex)
+        {
+            var sql = ex.GetBaseException() as SqlException;
+            return sql != null && (sql.Number == -2 || sql.Number == 1205 || sql.Number == 1222);
         }
 
         public Task<InteractiveLessonViewerViewModel> GetInteractivePreviewAsync(int lessonId, UserSessionModel teacher)

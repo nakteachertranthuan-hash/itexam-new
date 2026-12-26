@@ -80,6 +80,7 @@ namespace itexam_v2.Models.Lessons
         // Chặng 3: Kiểm tra cuối bài ({Q1} / {Q2})
         public bool QuizUnavailable { get; set; }
         public decimal QuizPassScore { get; set; } = 6.5m;
+        public string QuizVersionToken { get; set; }
         public List<LessonQuizStudentQuestionViewModel> QuizQuestions { get; set; } = new List<LessonQuizStudentQuestionViewModel>();
         public int QuizAttemptsCount { get; set; }
         public decimal? BestQuizScore { get; set; }

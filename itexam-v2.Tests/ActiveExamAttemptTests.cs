@@ -1322,28 +1322,30 @@ AND NOT EXISTS(SELECT 1 FROM sys.foreign_key_columns f WHERE f.parent_object_id=
                 db.Lessons.Add(historical); await db.SaveChangesAsync(); legacyId=historical.Id;
             }
 
-            string original;
+            string original, legacyToken;
             int passedId, unansweredId, legacyPassedId;
             using(var db=OpenContext(cs))
             {
                 original=db.Lessons.AsNoTracking().Single(l=>l.Id==lessonId).QuizQuestionsJson;
                 var service=new LessonService(db,new StudentAuth(student));
+                var token=(await service.GetLessonDetailAsync(lessonId,student)).Data.QuizVersionToken;
+                legacyToken=(await service.GetLessonDetailAsync(legacyId,student)).Data.QuizVersionToken;
                 var passed=await service.SubmitLessonQuizAsync(new LessonQuizSubmitRequest
                 {
-                    LessonId=lessonId, Answers=new System.Collections.Generic.List<LessonQuizAnswerInput>
+                    LessonId=lessonId, QuizVersionToken=token, Answers=new System.Collections.Generic.List<LessonQuizAnswerInput>
                     {new LessonQuizAnswerInput {QuestionId="q1",SelectedOptionIds=new System.Collections.Generic.List<string>{"B"}}}
                 });
                 Assert.That(passed.IsSuccess, Is.True, passed.Message); Assert.That(passed.Data.Score,Is.EqualTo(10m)); passedId=passed.Data.AttemptId;
                 var unanswered=await service.SubmitLessonQuizAsync(new LessonQuizSubmitRequest
                 {
-                    LessonId=lessonId, Answers=new System.Collections.Generic.List<LessonQuizAnswerInput>
+                    LessonId=lessonId, QuizVersionToken=token, Answers=new System.Collections.Generic.List<LessonQuizAnswerInput>
                     {new LessonQuizAnswerInput {QuestionId="q1",SelectedOptionIds=null}}
                 });
                 Assert.That(unanswered.IsSuccess,Is.True,unanswered.Message); Assert.That(unanswered.Data.Score,Is.Zero);
                 unansweredId=unanswered.Data.AttemptId;
                 var prior=await service.SubmitLessonQuizAsync(new LessonQuizSubmitRequest
                 {
-                    LessonId=legacyId, Answers=new System.Collections.Generic.List<LessonQuizAnswerInput>
+                    LessonId=legacyId, QuizVersionToken=legacyToken, Answers=new System.Collections.Generic.List<LessonQuizAnswerInput>
                     {new LessonQuizAnswerInput {QuestionId="old",SelectedOptionIds=new System.Collections.Generic.List<string>{"Y"}}}
                 });
                 Assert.That(prior.IsSuccess,Is.True,prior.Message); Assert.That(prior.Data.Score,Is.EqualTo(10m)); legacyPassedId=prior.Data.AttemptId;
@@ -1371,6 +1373,7 @@ AND NOT EXISTS(SELECT 1 FROM sys.foreign_key_columns f WHERE f.parent_object_id=
             using(var db=OpenContext(cs))
             {
                 var service=new LessonService(db,new StudentAuth(student));
+                var token=(await service.GetLessonDetailAsync(lessonId,student)).Data.QuizVersionToken;
                 Func<string,string[],LessonQuizAnswerInput> ans=(id,options)=>new LessonQuizAnswerInput
                 {QuestionId=id,SelectedOptionIds=options.ToList()};
                 foreach(var bad in new[]
@@ -1384,7 +1387,7 @@ AND NOT EXISTS(SELECT 1 FROM sys.foreign_key_columns f WHERE f.parent_object_id=
                     Enumerable.Range(1,51).Select(i=>ans("q"+i,new[]{"A"})).ToArray()
                 })
                 {
-                    var denied=await service.SubmitLessonQuizAsync(new LessonQuizSubmitRequest {LessonId=lessonId,Answers=bad.ToList()});
+                    var denied=await service.SubmitLessonQuizAsync(new LessonQuizSubmitRequest {LessonId=lessonId,QuizVersionToken=token,Answers=bad.ToList()});
                     Assert.That(denied.IsSuccess,Is.False);
                 }
                 Assert.That(db.StudentLessonQuizAttempts.Count(a=>a.LessonId==lessonId),Is.EqualTo(2));
@@ -1405,7 +1408,7 @@ AND NOT EXISTS(SELECT 1 FROM sys.foreign_key_columns f WHERE f.parent_object_id=
                 Assert.That(detail.Data.QuizUnavailable,Is.True);
                 Assert.That(detail.Data.QuizQuestions,Is.Empty);
                 Assert.That(detail.Data.BestQuizScore,Is.EqualTo(10m));
-                Assert.That((await studentService.SubmitLessonQuizAsync(new LessonQuizSubmitRequest {LessonId=legacyId})).IsSuccess,Is.False);
+                Assert.That((await studentService.SubmitLessonQuizAsync(new LessonQuizSubmitRequest {LessonId=legacyId,QuizVersionToken=legacyToken})).IsSuccess,Is.False);
                 var teacherService=new LessonService(db,new StudentAuth(teacher));
                 foreach(var attemptedRepair in new[] { "", valid })
                 {
@@ -1419,6 +1422,140 @@ AND NOT EXISTS(SELECT 1 FROM sys.foreign_key_columns f WHERE f.parent_object_id=
                 Assert.That(db.StudentLessonQuizAttempts.Single(a=>a.Id==legacyPassedId).Score,Is.EqualTo(10m));
                 TestContext.WriteLine("EXAM05 private lesson quiz strict authoring/student submissions no mutation, legacy literal play unchanged, malformed historical quiz hold preserves prior score/bytes.");
             }
+        }
+
+        [Test]
+        public async Task LessonQuizVersionBindsExactRevisionAndConcurrentTeacherEditBeforeSqlGrade()
+        {
+            string cs=RouteSqlFixture();
+            var teacher=new UserSessionModel {Role=UserRole.Teacher};
+            var student=new UserSessionModel {Role=UserRole.Student,Grade=GradeLevel.Grade6};
+            const string quiz="[{\"Id\":\"q1\",\"QuestionType\":1,\"Content\":\"Version A\",\"Options\":[{\"Id\":\"A\",\"Text\":\"a\"},{\"Id\":\"B\",\"Text\":\"b\"}],\"CorrectOptionIds\":[\"A\"]}]";
+            const string title="Synthetic quiz revision";
+            Func<int?,string,decimal,itexam_v2.Models.Lessons.LessonUpsertViewModel> model=(lessonKey,json,pass)=>new itexam_v2.Models.Lessons.LessonUpsertViewModel
+            {Id=lessonKey,Title=title,ContentHtml="<p>Synthetic</p>",ContentType=LessonContentType.RichText,Grade=GradeLevel.Grade6,
+                SubjectId=1,IsPublished=true,QuizQuestionsJson=json,QuizPassScore=pass};
+            int id, secondId;
+            using(var db=OpenContext(cs))
+            {
+                var t=db.Users.Single(x=>x.Username=="gv_tinhoc"); var st=db.Users.Single(x=>x.Username=="hs_khoi6");
+                teacher.UserId=t.Id; teacher.SchoolId=t.SchoolId;
+                student.UserId=st.Id; student.SchoolId=st.SchoolId; student.ClassId=st.ClassId;
+                var svc=new LessonService(db,new StudentAuth(teacher));
+                var a=await svc.SaveLessonByTeacherAsync(model(null,quiz,6.5m)); Assert.That(a.IsSuccess,Is.True,a.Message); id=a.Data;
+                var b=await svc.SaveLessonByTeacherAsync(model(null,quiz,6.5m)); Assert.That(b.IsSuccess,Is.True,b.Message); secondId=b.Data;
+            }
+            Func<string,LessonQuizSubmitRequest> request=token=>new LessonQuizSubmitRequest
+            {LessonId=id,QuizVersionToken=token,Answers=new System.Collections.Generic.List<LessonQuizAnswerInput>
+                {new LessonQuizAnswerInput {QuestionId="q1",SelectedOptionIds=new System.Collections.Generic.List<string>{"A"}}}};
+            string oldToken, oldBytes;
+            int oldAttempt;
+            using(var db=OpenContext(cs))
+            {
+                var svc=new LessonService(db,new StudentAuth(student));
+                var view=await svc.GetLessonDetailAsync(id,student); Assert.That(view.IsSuccess,Is.True,view.Message);
+                oldToken=view.Data.QuizVersionToken; Assert.That(oldToken,Is.Not.Null.And.Not.Empty);
+                var other=(await svc.GetLessonDetailAsync(secondId,student)).Data.QuizVersionToken;
+                var tampered=HttpServerUtility.UrlTokenDecode(oldToken); tampered[tampered.Length-1]^=1;
+                foreach(var denied in new[]{null,"","not!valid","0",new string('A',257),other,HttpServerUtility.UrlTokenEncode(tampered)})
+                    Assert.That((await svc.SubmitLessonQuizAsync(request(denied))).IsSuccess,Is.False);
+                var raw=db.Lessons.AsNoTracking().Single(x=>x.Id==id).QuizQuestionsJson;
+                Assert.That(LessonQuizVersion.Matches(oldToken,student.UserId+1,student.SchoolId.Value,id,raw,6.5m),Is.False);
+                Assert.That(LessonQuizVersion.Matches(oldToken,student.UserId,student.SchoolId.Value+1,id,raw,6.5m),Is.False);
+                Assert.That(LessonQuizVersion.Matches(oldToken,student.UserId,student.SchoolId.Value,id,raw+" ",6.5m),Is.False);
+                Assert.That(LessonQuizVersion.Matches(oldToken,student.UserId,student.SchoolId.Value,id,raw,7m),Is.False);
+                Assert.That(LessonQuizVersion.Issue(student.UserId,student.SchoolId.Value,id,raw,6.5m),Is.Not.EqualTo(oldToken),
+                    "Protected token must not be a deterministic exposed hash of the hidden correct answer.");
+                Assert.That((await new LessonService(db,new StudentAuth(teacher)).SubmitLessonQuizAsync(request(oldToken))).IsSuccess,Is.False);
+                var foreign=new UserSessionModel {Role=UserRole.Student,UserId=student.UserId,SchoolId=student.SchoolId+1,Grade=GradeLevel.Grade6};
+                Assert.That((await new LessonService(db,new StudentAuth(foreign)).SubmitLessonQuizAsync(request(oldToken))).IsSuccess,Is.False);
+                Assert.That(db.StudentLessonQuizAttempts.Count(x=>x.LessonId==id),Is.Zero);
+                var result=await svc.SubmitLessonQuizAsync(request(oldToken));
+                Assert.That(result.IsSuccess,Is.True,result.Message); Assert.That(result.Data.Score,Is.EqualTo(10m)); oldAttempt=result.Data.AttemptId;
+                oldBytes=db.StudentLessonQuizAttempts.AsNoTracking().Single(x=>x.Id==oldAttempt).AnswersJson;
+            }
+
+            // Teacher changes only pass threshold: existing recorded attempt and bytes retain their original semantics;
+            // an already-open pupil form is rejected, even though displayed question IDs/options are unchanged.
+            using(var db=OpenContext(cs))
+            {
+                var update=await new LessonService(db,new StudentAuth(teacher)).SaveLessonByTeacherAsync(model(id,quiz,7m));
+                Assert.That(update.IsSuccess,Is.True,update.Message);
+            }
+            string passToken;
+            using(var db=OpenContext(cs))
+            {
+                var svc=new LessonService(db,new StudentAuth(student));
+                Assert.That((await svc.SubmitLessonQuizAsync(request(oldToken))).IsSuccess,Is.False);
+                var prior=db.StudentLessonQuizAttempts.AsNoTracking().Single(x=>x.Id==oldAttempt);
+                Assert.That(prior.AnswersJson,Is.EqualTo(oldBytes)); Assert.That(prior.Score,Is.EqualTo(10m)); Assert.That(prior.IsPassed,Is.True);
+                Assert.That(db.StudentLessonQuizAttempts.Count(x=>x.LessonId==id),Is.EqualTo(1));
+                passToken=(await svc.GetLessonDetailAsync(id,student)).Data.QuizVersionToken;
+            }
+
+            // Real teacher SaveLesson and pupil Submit race on separate private SQL connections.
+            // The teacher holds the lesson row lock before reading/deleting old attempts.
+            using(var editDb=OpenContext(cs))
+            using(var submitDb=OpenContext(cs))
+            using(var barrier=new QuizVersionEditBarrier(editDb))
+            {
+                DbInterception.Add(barrier);
+                Task<model_Result<int>> edit=null;
+                Task<model_Result<LessonQuizGradeResult>> submit=null;
+                try
+                {
+                    var revision=quiz.Replace("Version A","Version B").Replace("[\"A\"]","[\"B\"]");
+                    edit=Task.Run(()=>new LessonService(editDb,new StudentAuth(teacher)).SaveLessonByTeacherAsync(model(id,revision,7m)));
+                    Assert.That(await Task.Run(()=>barrier.Locked.Wait(TimeSpan.FromSeconds(15))),Is.True,"Teacher must hold SQL row lock.");
+                    submit=Task.Run(()=>new LessonService(submitDb,new StudentAuth(student)).SubmitLessonQuizAsync(request(passToken)));
+                    await Task.Delay(400);
+                    Assert.That(submit.IsCompleted,Is.False,"Pupil must wait for concurrent teacher version update.");
+                }
+                finally
+                {
+                    barrier.Resume.Set();
+                    try
+                    {
+                        if(edit!=null) {var e=await edit; Assert.That(e.IsSuccess,Is.True,e.Message);}
+                        if(submit!=null) {var r=await submit; Assert.That(r.IsSuccess,Is.False); Assert.That(r.Message,Does.Contain("tải lại"));}
+                    }
+                    finally {DbInterception.Remove(barrier);}
+                }
+            }
+            using(var db=OpenContext(cs))
+            {
+                // Existing explicit valid teacher replacement deletes stale quiz attempts;
+                // the stale pupil request did not add a new result for the changed content.
+                Assert.That(db.StudentLessonQuizAttempts.Count(x=>x.LessonId==id),Is.Zero);
+                var svc=new LessonService(db,new StudentAuth(student));
+                var revised=(await svc.GetLessonDetailAsync(id,student)).Data;
+                Assert.That(revised.QuizQuestions.Single().Content,Is.EqualTo("Version B"));
+                Assert.That((await svc.SubmitLessonQuizAsync(request(passToken))).IsSuccess,Is.False);
+                var current=await svc.SubmitLessonQuizAsync(request(revised.QuizVersionToken));
+                Assert.That(current.IsSuccess,Is.True,current.Message); Assert.That(current.Data.Score,Is.Zero);
+                Assert.That(db.StudentLessonQuizAttempts.Count(x=>x.LessonId==id),Is.EqualTo(1));
+                var session=new LessonService(db,new StudentAuth(teacher));
+                Assert.That((await session.SetLessonAvailabilityAsync(id,true,true)).IsSuccess,Is.True);
+                Assert.That((await svc.SubmitLessonQuizAsync(request(revised.QuizVersionToken))).IsSuccess,Is.False);
+                Assert.That(db.StudentLessonQuizAttempts.Count(x=>x.LessonId==id),Is.EqualTo(1));
+                TestContext.WriteLine("EXAM05 private SQL opaque pupil/lesson/quiz/pass version binds UI, stale/invalid/cross-scope denies, concurrent teacher edit serialized, recorded history preserved on failed stale POST.");
+            }
+        }
+
+        private sealed class QuizVersionEditBarrier : DbCommandInterceptor,IDisposable
+        {
+            private readonly ItExamDbContext _context;
+            internal readonly ManualResetEventSlim Locked=new ManualResetEventSlim(false);
+            internal readonly ManualResetEventSlim Resume=new ManualResetEventSlim(false);
+            internal QuizVersionEditBarrier(ItExamDbContext context) {_context=context;}
+            public override void ReaderExecuted(DbCommand command,DbCommandInterceptionContext<DbDataReader> context)
+            {
+                if (!context.DbContexts.Contains(_context) ||
+                    command.CommandText.IndexOf("dbo.Lessons WITH (UPDLOCK, HOLDLOCK)",StringComparison.Ordinal)<0) return;
+                Locked.Set();
+                if(!Resume.Wait(TimeSpan.FromSeconds(20))) throw new TimeoutException("Private quiz edit barrier timeout.");
+            }
+            public void Dispose() {Locked.Dispose();Resume.Dispose();}
         }
 
         [Test]
