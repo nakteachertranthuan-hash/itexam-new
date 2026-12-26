@@ -41,6 +41,7 @@
     <Reference Include="System.IO.Compression" />
     <Reference Include="WindowsBase" />
     <Reference Include="System.Web" />
+    <Reference Include="System.Xml" />
     <Reference Include="System.Web.Mvc">
       <HintPath>..\packages\Microsoft.AspNet.Mvc.5.3.0\lib\net45\System.Web.Mvc.dll</HintPath>
     </Reference>
@@ -84,6 +85,7 @@
     <Compile Include="AdminStudentImportLedgerTests.cs" />
     <Compile Include="AdminStudentImportWorkbookPreparationTests.cs" />
     <Compile Include="AdminStudentImportBatchLifecycleTests.cs" />
+    <Compile Include="AdminStudentImportProcessHandoffTests.cs" />
     <Compile Include="ActivationReissueTests.cs" />
     <Compile Include="ExamPdfLinksTests.cs" />
     <Compile Include="QuestionWordImportTests.cs" />
