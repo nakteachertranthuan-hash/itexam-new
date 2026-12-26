@@ -213,6 +213,16 @@
         }
 
         <!-- CHẶNG 3: BÀI KIỂM TRA CUỐI BÀI ({Q1} / {Q2}) -->
+        @if (Model.QuizUnavailable)
+        {
+            <div id="step-quiz" class="alert alert-warning mb-4" role="status">
+                Bài kiểm tra lịch sử cần giáo viên xác minh. Kết quả cũ vẫn được giữ nguyên; chưa thể nộp bài kiểm tra này.
+                @if (Model.BestQuizScore.HasValue)
+                {
+                    <div>Điểm cao nhất đã ghi nhận: @Model.BestQuizScore.Value.ToString("0.##")/10.</div>
+                }
+            </div>
+        }
         @if (hasQuiz)
         {
             <div id="step-quiz" class="card border-0 shadow-sm mb-4 border-start border-4 border-primary">
@@ -544,7 +554,9 @@
                     $box.html(html);
 
                     (data.Details || []).forEach(function (d) {
-                        const $q = $('.lesson-quiz-question[data-qid="' + d.QuestionId + '"]');
+                        const $q = $('.lesson-quiz-question').filter(function () {
+                            return String($(this).attr('data-qid')) === String(d.QuestionId);
+                        });
                         $q.removeClass('border-success border-danger')
                             .addClass(d.IsCorrect ? 'border-success' : 'border-danger');
                         const $fb = $q.find('.lesson-quiz-feedback');

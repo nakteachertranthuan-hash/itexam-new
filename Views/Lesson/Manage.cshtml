@@ -229,7 +229,8 @@ Mỗi câu hỏi viết trên một dòng, tối đa 500 ký tự; có 2–4 l�
                             bool canEdit = editableLessonIds.Contains(item.Id);
                             bool isInteractive = item.ContentType == LessonContentType.InteractiveHtml;
                             bool isVideo = item.ContentType == LessonContentType.Video;
-                            var quizList = LessonLearningPath.ParseQuizJson(item.QuizQuestionsJson);
+                            List<LessonQuizQuestion> quizList;
+                            bool quizUnavailable = !LessonLearningPath.TryParseStoredQuiz(item.QuizQuestionsJson, out quizList);
                             <div class="p-3 border rounded mb-2 bg-white d-flex flex-column flex-sm-row justify-content-between gap-3 js-managed-lesson">
                                 <div class="flex-grow-1 text-break">
                                     <div class="d-flex flex-wrap gap-1 mb-1">
@@ -262,6 +263,10 @@ Mỗi câu hỏi viết trên một dòng, tối đa 500 ký tự; có 2–4 l�
                                         @if (quizList.Count > 0)
                                         {
                                             <span class="badge bg-info text-dark">Kiểm tra: @quizList.Count câu</span>
+                                        }
+                                        else if (quizUnavailable)
+                                        {
+                                            <span class="badge bg-warning text-dark">Kiểm tra lịch sử cần xác minh</span>
                                         }
                                     </div>
                                     <h6 class="fw-bold mb-1">@item.Title</h6>
