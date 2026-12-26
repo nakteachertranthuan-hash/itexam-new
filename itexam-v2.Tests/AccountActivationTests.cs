@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Linq;
+using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -211,6 +212,34 @@ namespace itexam_v2.Tests
                         " approximate-process-cpu-ms=" + (long)(process.TotalProcessorTime - cpuStart).TotalMilliseconds);
                 }
             }
+        }
+
+        [Test]
+        public void ManagedPasswordFallbackKeepsExactWorkAndLogsOnlyGenericHealthSignal()
+        {
+            const string input = "synthetic-fallback-DO-NOT-LOG";
+            var salt = Encoding.UTF8.GetBytes("synthetic-salt-02");
+            string trace;
+            using (var writer = new StringWriter())
+            using (var listener = new TextWriterTraceListener(writer))
+            {
+                Trace.Listeners.Add(listener);
+                try
+                {
+                    using (var expected = new Rfc2898DeriveBytes(input, salt, 10000, HashAlgorithmName.SHA256))
+                        Assert.That(PasswordHasherHelper.DeriveManagedKey(input, salt, 10000), Is.EqualTo(expected.GetBytes(32)));
+                    using (var expected = new Rfc2898DeriveBytes(input, salt, 1000, HashAlgorithmName.SHA256))
+                        Assert.That(PasswordHasherHelper.DeriveManagedKey(input, salt, 1000), Is.EqualTo(expected.GetBytes(32)));
+                    listener.Flush();
+                    trace = writer.ToString();
+                }
+                finally { Trace.Listeners.Remove(listener); }
+            }
+            Assert.That(trace, Does.Not.Contain(input));
+            Assert.That(trace, Does.Not.Contain(Convert.ToBase64String(salt)));
+            const string text = "Password KDF native provider unavailable; using managed provider at the same work factor.";
+            Assert.That(trace.IndexOf(text, StringComparison.Ordinal), Is.GreaterThanOrEqualTo(0));
+            Assert.That(trace.IndexOf(text, StringComparison.Ordinal), Is.EqualTo(trace.LastIndexOf(text, StringComparison.Ordinal)));
         }
 
         private static AppUser ImportedUser(string code)

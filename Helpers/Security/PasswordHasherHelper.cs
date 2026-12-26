@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Globalization;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security;
 using System.Text;
+using System.Threading;
 using Microsoft.Win32.SafeHandles;
 using System.Security.Cryptography;
 
@@ -19,6 +21,7 @@ namespace itexam_v2.Helpers.Security
         private const int MaximumIterations = 1200000;
         private const int MaximumStoredHashLength = 500;
         private static readonly byte[] DummySalt = new byte[SaltSize];
+        private static int _managedFallbackReported;
 
         public static string HashPassword(string password) => HashSecret(password, CurrentIterations);
 
@@ -125,6 +128,21 @@ namespace itexam_v2.Helpers.Security
             // calls are unavailable/denied, use the managed BCL at the same work
             // factor (slower, never silently weaken the password policy).
             if (TryDeriveWindowsKey(password, salt, iterations, out byte[] key)) return key;
+            return DeriveManagedKey(password, salt, iterations);
+        }
+
+        internal static byte[] DeriveManagedKey(string password, byte[] salt, int iterations)
+        {
+            if (password == null || salt == null || salt.Length < 8 ||
+                iterations < 1 || iterations > MaximumIterations)
+                throw new ArgumentException("Invalid bounded PBKDF2 input.");
+            if (Interlocked.Exchange(ref _managedFallbackReported, 1) == 0)
+            {
+                // Generic once-per-AppDomain health signal, no credentials,
+                // user/peer ID, hash value, provider error or iteration input.
+                try { Trace.TraceWarning("Password KDF native provider unavailable; using managed provider at the same work factor."); }
+                catch { /* Telemetry failure must not prevent a legitimate password proof. */ }
+            }
             using (var algorithm = new Rfc2898DeriveBytes(password, salt, iterations, HashAlgorithmName.SHA256))
                 return algorithm.GetBytes(KeySize);
         }
