@@ -3,7 +3,7 @@ name: ITExam isolated IIS load lab (pinned EF schema)
 on:
   push:
     branches:
-      - lab/itexam-ci-load-mwa-recycle
+      - lab/itexam-ci-load-exit-proof
     paths:
       - '.github/workflows/itexam-ephemeral-iis-load.yml'
       - 'tools/Invoke-CiIisLoadLab.ps1'
@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   lab:
-    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/lab/itexam-ci-load-mwa-recycle'
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/lab/itexam-ci-load-exit-proof'
     runs-on: windows-2022
     timeout-minutes: 55
     steps:

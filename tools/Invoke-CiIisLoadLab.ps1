@@ -1,6 +1,6 @@
 # Disposable GitHub-hosted Windows load lab. No production/hosting/Drive access.
 $ErrorActionPreference='Stop'
-if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-ci-load-mwa-recycle' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable GitHub-hosted experimental branch only.'}
+if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-ci-load-exit-proof' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable GitHub-hosted experimental branch only.'}
 if(-not [string]::IsNullOrEmpty($env:CI_SCHEMA_TOKEN)){throw 'Pinned artifact token must not be present in full lab step.'}
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if((& git -C $repo rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'Checkout mismatch.'}
@@ -361,6 +361,37 @@ function VerifyRecycle1AckSession($fixture,[string]$line){
  $out|Set-Content -LiteralPath (Join-Path $report 'recycle1-pre-recycle-gate.json') -Encoding UTF8
  Mark 'PASS one synthetic student login/protected Exam/first ACK + active SQL session + persisted session row + exact acknowledged answer; authorized own pool recycle.'
 }
+# Windows PowerShell 5.1 redirected Start-Process can return null ExitCode
+# unless its real process Handle is retained while alive (PowerShell #5421).
+# Verify the exact asynchronous method with exit 0 AND nonzero before lab setup.
+function VerifyRedirectedNativeExitProof{
+ $dummyDir=Join-Path $lab 'dummy-native-exit-proof'
+ Need (-not (Test-Path -LiteralPath $dummyDir)) 'Dummy exit proof directory must be fresh.'
+ New-Item -ItemType Directory -Path $dummyDir|Out-Null
+ try{
+  foreach($wanted in @(0,7)){
+   $dummy=$null
+   try{
+    $dummy=Start-Process -FilePath $env:ComSpec -ArgumentList @('/d','/c',"exit $wanted") -PassThru -RedirectStandardOutput (Join-Path $dummyDir "dummy-$wanted.out") -RedirectStandardError (Join-Path $dummyDir "dummy-$wanted.err")
+    Need ($null -ne $dummy) 'Dummy child unavailable.'
+    $dummyHandle=$dummy.Handle
+    Need ($null -ne $dummyHandle -and $dummyHandle -ne [IntPtr]::Zero) 'Dummy native process handle unavailable.'
+    Need ($dummy.WaitForExit(5000)) 'Dummy child exceeded bounded wait.'
+    $dummy.WaitForExit()
+    Need $dummy.HasExited 'Dummy child not exited.'
+    $actual=$dummy.ExitCode
+    Need ($null -ne $actual -and $actual -is [int] -and $actual -eq $wanted) 'Dummy actual exit proof mismatch.'
+    Mark "PASS redirected asynchronous native exit proof expected=$wanted actual=$actual."
+   }finally{
+    if($dummy){try{if(-not $dummy.HasExited){$dummy.Kill();[void]$dummy.WaitForExit(5000)}}finally{$dummy.Dispose()}}
+   }
+  }
+ }finally{
+  Remove-Item -LiteralPath $dummyDir -Recurse -Force -ErrorAction Stop
+ }
+ Need (-not (Test-Path -LiteralPath $dummyDir)) 'Dummy exit files not removed.'
+ Mark 'PASS dummy exit 0 and nonzero verified; all dummy temp files removed.'
+}
 function Invoke-ITExamLoadTier($label,$students,[bool]$recycle=$false){
  VerifyNetworkIsolation
  $seed=PythonProcess $script:clientLogin $script:clientPassword @('-B',(Join-Path $repo 'loadtest\seed.py'),'--database',$db,'--port',[string]$sqlPort,'--run',$label,'--students',[string]$students) $true
@@ -374,6 +405,9 @@ function Invoke-ITExamLoadTier($label,$students,[bool]$recycle=$false){
  $arguments=@('run','--log-format=raw','--console-output',('"'+$evidence+'"'),'--summary-export',('"'+$summary+'"'),'"--summary-trend-stats=avg,min,med,max,p(90),p(95),p(99)"','"loadtest/exam.js"')
  Mark "START $label with $students ordinary exam VUs."
  $script:proc=Start-Process -FilePath $script:k6 -ArgumentList $arguments -PassThru -RedirectStandardOutput (Join-Path $report "$label-stdout.log") -RedirectStandardError (Join-Path $report "$label-stderr.log")
+ Need ($null -ne $script:proc) 'k6 child unavailable.'
+ $k6NativeHandle=$script:proc.Handle
+ Need ($null -ne $k6NativeHandle -and $k6NativeHandle -ne [IntPtr]::Zero) 'k6 native process handle unavailable.'
  if($recycle){
   $deadline=[DateTime]::UtcNow.AddSeconds(135);$acked=$false
   while([DateTime]::UtcNow -lt $deadline -and -not $script:proc.HasExited){
@@ -402,13 +436,18 @@ function Invoke-ITExamLoadTier($label,$students,[bool]$recycle=$false){
   Mark "IIS controlled recycle: old PID $($before.id), new PID $($after.id); native MWA stopped/drained and restarted exact pool, replacement PID/start time and owner SID verified; pre-recycle ACK in SQL."
  }
  Need ($script:proc.WaitForExit(330000)) 'k6 process exceeded bounded wait.'
- $exit=$script:proc.ExitCode;$script:proc.Dispose();$script:proc=$null
+ $script:proc.WaitForExit()
+ Need $script:proc.HasExited 'k6 child not exited after wait.'
+ $exit=$script:proc.ExitCode
+ Need ($null -ne $exit -and $exit -is [int]) 'Actual k6 exit code unavailable; no success inference.'
+ Mark "$label verified actual k6 native exit=$exit."
  Need (Test-Path -LiteralPath $summary) 'k6 summary not produced.'
  $s=Get-Content -LiteralPath $summary -Raw|ConvertFrom-Json
  $save=$s.metrics.'http_req_duration{name:save}'.'p(95)';$submit=$s.metrics.'http_req_duration{name:submit}'.'p(95)'
  if($null -eq $save){$save=$s.metrics.'http_req_duration{name:save}'.values.'p(95)'};if($null -eq $submit){$submit=$s.metrics.'http_req_duration{name:submit}'.values.'p(95)'}
  Mark "$label exit=$exit; p95 save=$save ms, submit=$submit ms; co-located synthetic lab only."
  Need ($exit -eq 0) "k6 failed tier $label; subsequent tiers NOT RUN."
+ $script:proc.Dispose();$script:proc=$null;$k6NativeHandle=$null
  $r=PythonProcess $script:clientLogin $script:clientPassword @('-B',(Join-Path $repo 'loadtest\reconcile.py'),'--database',$db,'--port',[string]$sqlPort,'--prefix',[string]$f.QA_PREFIX,'--exam-id',[string]$f.examId,'--students',[string]$students,'--mode','exam','--evidence',$evidence)
  $r|Set-Content -LiteralPath (Join-Path $report "$label-reconciliation.json") -Encoding UTF8
  Need (($r|ConvertFrom-Json).result -ceq 'PASS') "SQL reconciliation failed: $label."
@@ -418,6 +457,7 @@ function Invoke-ITExamLoadTier($label,$students,[bool]$recycle=$false){
 try{
  Set-Location $repo;Add-Type -AssemblyName System.Data
  $stage='upfront custom function dispatch guard';$script:detail='PS command resolution';Assert-ITExamLabFunctionResolution 'upfront';$script:detail='dispatch guard completed'
+ $stage='upfront redirected async native exit proof';$script:detail='dummy exit 0 and nonzero';VerifyRedirectedNativeExitProof;$script:detail='exit proof completed'
  $stage='upfront credential-free canonical builder guard';$script:detail='dummy roundtrip';VerifyDummyBuilder;$script:detail='guard completed'
  Need ((Get-PSDrive -Name C).Free -ge 8GB) 'Insufficient system drive space (8 GiB minimum).'
  foreach($key in @('ITEXAM_GOOGLE_EMAIL_SA_JSON','ITEXAM_GOOGLE_EMAIL_SA_KEY_PATH','GOOGLE_APPLICATION_CREDENTIALS','K6_CLOUD_TOKEN','K6_CLOUD_STACK_ID','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY')){[Environment]::SetEnvironmentVariable($key,$null,'Process')}

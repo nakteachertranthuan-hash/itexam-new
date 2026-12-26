@@ -11,7 +11,7 @@ def connection_string(database, port, *, drive=False, proof=False, env=None):
         return base + "Trusted_Connection=yes;"
     expected = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted",
                 "RUNNER_OS": "Windows", "GITHUB_REPOSITORY": "nakteachertranthuan-hash/itexam-new",
-                "GITHUB_REF": "refs/heads/lab/itexam-ci-load-mwa-recycle", "GITHUB_EVENT_NAME": "push"}
+                "GITHUB_REF": "refs/heads/lab/itexam-ci-load-exit-proof", "GITHUB_EVENT_NAME": "push"}
     login = env.get("ITEXAM_CI_SQL_LOGIN", "")
     pw = env.get("ITEXAM_CI_SQL_PASSWORD", "")
     if (opt != "1" or any(env.get(k) != v for k,v in expected.items())
