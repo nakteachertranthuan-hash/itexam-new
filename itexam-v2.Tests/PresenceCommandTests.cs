@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Security.Principal;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web;
 using System.Web.Hosting;
 using System.Web.Helpers;
@@ -273,6 +274,122 @@ namespace itexam_v2.Tests
                     reset.Parameters.AddWithValue("@stamp", Guid.NewGuid().ToString("N"));
                     reset.Parameters.AddWithValue("@id", _id);
                     Assert.That(reset.ExecuteNonQuery(), Is.EqualTo(1));
+                }
+            }
+        }
+
+        [Test]
+        public void IdentityLookupPlanMeasuresSyntheticReadsBeforeAnyIndexChange()
+        {
+            var sql = LocalSql();
+            sql.InitialCatalog += "_IdentityPlan";
+            new DbMigrator(new Configuration
+            {
+                TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
+            }).Update();
+
+            // Scope is the existing private SQL-test guard + the new disposable
+            // catalog. All inserted rows are synthetic, no password/hash/file data.
+            using (var cn = new SqlConnection(sql.ConnectionString))
+            {
+                cn.Open();
+                using (var setup = cn.CreateCommand())
+                {
+                    setup.CommandText = "SELECT COUNT(*) FROM dbo.Users WHERE Username LIKE 'Perf.G3.%'";
+                    Assert.That(Convert.ToInt32(setup.ExecuteScalar()), Is.EqualTo(0), "fixture must be fresh");
+                    setup.CommandText = @"
+                        INSERT dbo.Users (Username, Email, FullName, Role, SecurityStamp, IsActive, CreatedAt, GoogleLinkPromptHandled)
+                        SELECT N'Perf.G3.' + RIGHT('0000' + CONVERT(varchar(5), n), 4),
+                            N'Perf.G3.' + RIGHT('0000' + CONVERT(varchar(5), n), 4) + N'@example.test',
+                            N'Synthetic lookup fixture', @role, REPLACE(CONVERT(varchar(36), NEWID()), '-', ''), 1, GETUTCDATE(), 0
+                        FROM (SELECT TOP (4096) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) n
+                              FROM sys.all_objects a CROSS JOIN sys.all_objects b) source;
+                        INSERT dbo.Users (Username, Email, FullName, Role, SecurityStamp, IsActive, CreatedAt, GoogleLinkPromptHandled)
+                        VALUES (N'Perf.G3.Collision@example.test', N'Perf.G3.CollisionOther@example.test', N'Synthetic collision fixture',
+                                  @role, REPLACE(CONVERT(varchar(36), NEWID()), '-', ''), 1, GETUTCDATE(), 0),
+                               (N'Perf.G3.Collision', N'Perf.G3.Collision@example.test', N'Synthetic collision fixture',
+                                  @role, REPLACE(CONVERT(varchar(36), NEWID()), '-', ''), 1, GETUTCDATE(), 0);";
+                    setup.Parameters.AddWithValue("@role", (int)UserRole.Student);
+                    Assert.That(setup.ExecuteNonQuery(), Is.EqualTo(4098));
+                    setup.Parameters.Clear();
+                    setup.CommandText = "SELECT CONVERT(nvarchar(128), DATABASEPROPERTYEX(DB_NAME(), 'Collation'))";
+                    var collation = Convert.ToString(setup.ExecuteScalar());
+                    setup.CommandText = "SELECT COUNT(*) FROM dbo.Users a JOIN dbo.Users b ON LOWER(a.Username) = LOWER(b.Email) AND a.Id <> b.Id WHERE a.Username LIKE 'Perf.G3.%'";
+                    int crossAlias = Convert.ToInt32(setup.ExecuteScalar());
+                    Assert.That(crossAlias, Is.EqualTo(1));
+                    TestContext.Progress.WriteLine("Identity plan fixture: 4098 synthetic rows, collation=" + collation +
+                        ", cross-username/email ambiguity count=" + crossAlias + ". No account identifiers printed.");
+                }
+
+                const string lookup = "perf.g3.4096";
+                var lower = MeasureLookup(cn, "LOWER(Username) = @identifier OR LOWER(Email) = @identifier", lookup);
+                var direct = MeasureLookup(cn, "Username = @identifier OR Email = @identifier", lookup);
+                Assert.That(lower.Id.HasValue, Is.True, "legacy LOWER predicate must locate mixed-case fixture");
+                Assert.That(lower.Reads, Is.GreaterThan(0), "actual logical reads required, not an estimated plan");
+                Assert.That(direct.Reads, Is.GreaterThan(0));
+                // Direct equality is only a measured alternative. Case-sensitive
+                // deployments may not match it; never ship it as a collation-blind fix.
+                TestContext.Progress.WriteLine("Identity lookup LOWER actual logical reads=" + lower.Reads +
+                    ", ops=" + lower.Ops + "; direct actual reads=" + direct.Reads + ", ops=" + direct.Ops +
+                    "; same matched id=" + (lower.Id == direct.Id) + ". Synthetic only; no index was created.");
+                using (var indexes = cn.CreateCommand())
+                {
+                    indexes.CommandText = @"SELECT t.name, COUNT(*) FROM sys.indexes i JOIN sys.tables t ON i.object_id=t.object_id
+                        WHERE i.index_id > 0 AND t.name IN ('Users','ExamAttempts','ExamAttemptAnswers','PracticeDriveJobs','ExamPracticeCaptureJobs')
+                        GROUP BY t.name ORDER BY t.name";
+                    using (var reader = indexes.ExecuteReader())
+                        while (reader.Read()) TestContext.Progress.WriteLine("Existing indexes " + reader.GetString(0) + ": " + reader.GetInt32(1));
+                }
+            }
+        }
+
+        private sealed class LookupMeasurement
+        {
+            public int? Id;
+            public int Reads;
+            public string Ops;
+        }
+
+        private static LookupMeasurement MeasureLookup(SqlConnection cn, string predicate, string identifier)
+        {
+            var messages = new List<string>();
+            SqlInfoMessageEventHandler handler = (_, args) => messages.Add(args.Message);
+            cn.InfoMessage += handler;
+            var measurement = new LookupMeasurement();
+            try
+            {
+                using (var query = cn.CreateCommand())
+                {
+                    // predicate is a closed test-only constant, identifier is a
+                    // parameter. STATISTICS XML gives an actual executed plan.
+                    query.CommandText = "SET STATISTICS IO ON; SET STATISTICS XML ON; SELECT TOP (1) Id FROM dbo.Users WHERE " +
+                        predicate + "; SET STATISTICS XML OFF; SET STATISTICS IO OFF;";
+                    query.Parameters.Add("@identifier", System.Data.SqlDbType.NVarChar, 150).Value = identifier;
+                    using (var reader = query.ExecuteReader())
+                    {
+                        while (reader.Read()) measurement.Id = reader.GetInt32(0);
+                        Assert.That(reader.NextResult(), Is.True, "actual XML plan expected");
+                        Assert.That(reader.Read(), Is.True);
+                        string xml = string.Equals(reader.GetDataTypeName(0), "xml", StringComparison.OrdinalIgnoreCase)
+                            ? reader.GetSqlXml(0).Value : Convert.ToString(reader.GetValue(0));
+                        Assert.That(xml, Does.Contain("RunTimeCountersPerThread"), "actual execution counters required");
+                        measurement.Ops = string.Join(",", Regex.Matches(xml, "PhysicalOp=\"([^\"]+)\"")
+                            .Cast<Match>().Select(m => m.Groups[1].Value).Distinct());
+                        while (reader.NextResult()) { while (reader.Read()) { } }
+                    }
+                }
+                measurement.Reads = messages.SelectMany(message => Regex.Matches(message, @"scan count\s+\d+,\s*logical reads\s+(\d+)",
+                    RegexOptions.IgnoreCase).Cast<Match>()).Sum(m => int.Parse(m.Groups[1].Value));
+                Assert.That(measurement.Ops, Is.Not.Empty);
+                return measurement;
+            }
+            finally
+            {
+                cn.InfoMessage -= handler;
+                using (var clear = cn.CreateCommand())
+                {
+                    clear.CommandText = "SET STATISTICS XML OFF; SET STATISTICS IO OFF;";
+                    clear.ExecuteNonQuery();
                 }
             }
         }
