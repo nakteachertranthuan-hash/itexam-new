@@ -871,10 +871,10 @@ namespace itexam_v2.Tests
                 TestContext.WriteLine("Proof-control {0}: attempts={1}, account/pair/network/burst={2}, elapsed-ms={3}, test-process-cpu-ms={4:F0}",
                     invalid.Kind, LocalLoginThrottle.PairLimit + 1, string.Join(",", counts), stopwatch.ElapsedMilliseconds, cpuMs);
             }
-            var healthy = await SignIn(cs, "audit-denial-healthy", secret, sharedPeer);
-            var independent = await SignIn(cs, "audit-denial-independent", secret, differentSchoolPeer);
-            Assert.That(healthy.IsSuccess, Is.True);
-            Assert.That(independent.IsSuccess, Is.True);
+            var healthyResult = await SignIn(cs, "audit-denial-healthy", secret, sharedPeer);
+            var independentResult = await SignIn(cs, "audit-denial-independent", secret, differentSchoolPeer);
+            Assert.That(healthyResult.IsSuccess, Is.True);
+            Assert.That(independentResult.IsSuccess, Is.True);
             Assert.That((await DeniedProofBucketCounts(cs, healthyId, "audit-denial-healthy", sharedPeer)).Take(2), Is.EqualTo(new[] { 0, 0 }));
             Assert.That(await DeniedProofBucketCounts(cs, independentId, "audit-denial-independent", differentSchoolPeer), Is.EqualTo(new[] { 0, 0, 0, 0 }));
 
