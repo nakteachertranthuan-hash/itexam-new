@@ -1,6 +1,6 @@
 # Disposable GitHub-hosted Windows load lab. No production/hosting/Drive access.
 $ErrorActionPreference='Stop'
-if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-ci-load-exit-proof' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable GitHub-hosted experimental branch only.'}
+if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-ci-load-profile150' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable GitHub-hosted experimental branch only.'}
 if(-not [string]::IsNullOrEmpty($env:CI_SCHEMA_TOKEN)){throw 'Pinned artifact token must not be present in full lab step.'}
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if((& git -C $repo rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'Checkout mismatch.'}
@@ -392,6 +392,118 @@ function VerifyRedirectedNativeExitProof{
  Need (-not (Test-Path -LiteralPath $dummyDir)) 'Dummy exit files not removed.'
  Mark 'PASS dummy exit 0 and nonzero verified; all dummy temp files removed.'
 }
+# Profiling only: local counters for the owned worker, SQL service and k6 process.
+# No dumps, query texts, process arguments, thread stacks, HTTP probes or DMV grants.
+function Read-ITExamProfileProcess([int]$targetId,[long]$startTicks){
+ $p=Get-Process -Id $targetId -ErrorAction Stop
+ try{
+  Need ($p.StartTime.ToUniversalTime().Ticks -eq $startTicks -and -not $p.HasExited) 'Profile target identity changed.'
+  return [ordered]@{cpuMs=[math]::Round($p.TotalProcessorTime.TotalMilliseconds,3);threads=$p.Threads.Count;workingBytes=$p.WorkingSet64;privateBytes=$p.PrivateMemorySize64;handles=$p.HandleCount}
+ }finally{$p.Dispose()}
+}
+function Open-ITExamOwnedGcCounters([int]$workerId){
+ $opened=New-Object 'System.Collections.Generic.List[System.Diagnostics.PerformanceCounter]'
+ try{
+  $category=[System.Diagnostics.PerformanceCounterCategory]::new('.NET CLR Memory')
+  $matches=@()
+  foreach($instance in @($category.GetInstanceNames()|Where-Object{$_ -match '^w3wp(?:#\d+)?$'})){
+   $idCounter=[System.Diagnostics.PerformanceCounter]::new('.NET CLR Memory','Process ID',$instance,$true)
+   try{if($idCounter.RawValue -eq $workerId){$matches+=@($instance)}}finally{$idCounter.Dispose()}
+  }
+  if($matches.Count -ne 1){return $null}
+  foreach($counter in @('Process ID','% Time in GC','# Gen 0 Collections','# Gen 1 Collections','# Gen 2 Collections','# Bytes in all Heaps')){
+   $c=[System.Diagnostics.PerformanceCounter]::new('.NET CLR Memory',$counter,$matches[0],$true)
+   $opened.Add($c)
+  }
+  if($opened[0].RawValue -ne $workerId){foreach($c in $opened){$c.Dispose()};return $null}
+  [void]$opened[1].NextValue()
+  return ,$opened
+ }catch{foreach($c in $opened){try{$c.Dispose()}catch{}};return $null}
+}
+function Wait-ITExamProfile150($nativeProcess,$worker,$sqlIdentity,$gcCounters){
+ $timer=[Diagnostics.Stopwatch]::StartNew()
+ $rows=New-Object 'System.Collections.Generic.List[object]'
+ $k6Ticks=$nativeProcess.StartTime.ToUniversalTime().Ticks
+ $logical=[Environment]::ProcessorCount
+ $sampleWorkMs=0d;$nextGc=0d
+ $gcAvailable=($null -ne $gcCounters);$gcCount=0;$gcInitial=$gcAvailable
+ try{
+  while(-not $nativeProcess.HasExited -and $timer.ElapsedMilliseconds -lt 330000){
+   $work=[Diagnostics.Stopwatch]::StartNew();$now=[DateTime]::UtcNow
+   $elapsed=$timer.ElapsedMilliseconds
+   $w=Read-ITExamProfileProcess $worker.id $worker.ticks
+   $q=Read-ITExamProfileProcess $sqlIdentity.id $sqlIdentity.ticks
+   $k=$null
+   if(-not $nativeProcess.HasExited){
+    try{$k=Read-ITExamProfileProcess $nativeProcess.Id $k6Ticks}catch{if(-not $nativeProcess.HasExited){throw}}
+   }
+   $gc=$null
+   if($gcAvailable -and $elapsed -ge $nextGc){
+    $nextGc=$elapsed+1000
+    try{
+     if($gcCounters[0].RawValue -ne $worker.id){throw 'GC instance identity changed.'}
+     $gc=[ordered]@{timePercent=[double]$gcCounters[1].NextValue();gen0=[long]$gcCounters[2].RawValue;gen1=[long]$gcCounters[3].RawValue;gen2=[long]$gcCounters[4].RawValue;heapBytes=[long]$gcCounters[5].RawValue}
+     if($gcCounters[0].RawValue -ne $worker.id){throw 'GC instance identity changed during sample.'}
+     $gcCount++
+    }catch{$gc=$null;$gcAvailable=$false}
+   }
+   $work.Stop();$sampleWorkMs+=$work.Elapsed.TotalMilliseconds
+   $rows.Add([ordered]@{utc=$now.ToString('o');elapsedMs=$elapsed;worker=$w;sql=$q;k6=$k;gc=$gc;sampleWorkMs=[math]::Round($work.Elapsed.TotalMilliseconds,3)})
+   Need ($rows.Count -le 1500) 'Profile sample bound exceeded.'
+   $wait=[math]::Max(1,[int](250-$work.ElapsedMilliseconds))
+   if($nativeProcess.WaitForExit($wait)){break}
+  }
+  Need $nativeProcess.HasExited 'k6 process exceeded bounded profile wait.'
+  $after=OneOwnedWorker
+  Need ($after.id -eq $worker.id -and $after.ticks -eq $worker.ticks) 'Profile IIS worker identity changed.'
+  $svc=Get-CimInstance Win32_Service -Filter "Name='$service'" -ErrorAction Stop
+  Need ($svc.Name -ceq $service -and $svc.State -ceq 'Running' -and [int]$svc.ProcessId -eq $sqlIdentity.id) 'Profile SQL service identity changed.'
+  $finalSql=ReadExactOsProcess $sqlIdentity.id
+  Need ($finalSql -and $finalSql.ticks -eq $sqlIdentity.ticks -and $finalSql.proc.Path -ieq $script:guardedPrograms['ITExamLoadLab-SQL']) 'Profile SQL process identity changed.'
+  $finalSql.proc.Dispose()
+  Need ($rows.Count -gt 0) 'Profile emitted no samples.'
+  $rows|ForEach-Object{$_|ConvertTo-Json -Compress -Depth 5}|Set-Content -LiteralPath (Join-Path $report 'exam150-owned-process-samples.jsonl') -Encoding UTF8
+  [ordered]@{sampleCount=$rows.Count;elapsedMs=$timer.ElapsedMilliseconds;logicalProcessors=$logical;sampleWorkMs=[math]::Round($sampleWorkMs,3);gcSamples=$gcCount;gcStatus=if($gcAvailable){'AVAILABLE'}elseif($gcInitial){'PARTIAL'}else{'UNAVAILABLE'};managedThreadpool='UNAVAILABLE';httpQueue='UNAVAILABLE';sqlDmv='OMITTED_NO_PRIVILEGE'}|ConvertTo-Json -Compress|Set-Content -LiteralPath (Join-Path $report 'exam150-profile-meta.json') -Encoding UTF8
+  Mark "PASS owned 150 process samples=$($rows.Count); sampler work ms=$([math]::Round($sampleWorkMs,3)); GC samples=$gcCount; managed pool/HTTP queue unavailable; SQL DMV omitted."
+ }finally{if($gcCounters){foreach($c in $gcCounters){try{$c.Dispose()}catch{}}}}
+}
+# k6 v1.3.0 --summary-export legacy booleans are *failed* (not ok):
+# upstream internal/js/summary-wrapper.js oldFormatMetric.thresholds[name]=!threshold.ok
+function Test-ITExamSubmitThresholdOnly($summaryObj){
+ $m=$summaryObj.metrics
+ if($null -eq $m){return $false}
+ $expected=@{'fixture_failure'='rate==0';'http_req_duration{name:save}'='p(95)<1000';'http_req_duration{name:submit}'='p(95)<3000'}
+ $seen=0
+ foreach($metric in $m.PSObject.Properties){
+  if($null -eq $metric.Value.thresholds){continue}
+  if(-not $expected.ContainsKey($metric.Name)){return $false}
+  $props=@($metric.Value.thresholds.PSObject.Properties)
+  if($props.Count -ne 1 -or $props[0].Name -cne $expected[$metric.Name] -or $props[0].Value -isnot [bool]){return $false}
+  if($props[0].Value -ne ($metric.Name -ceq 'http_req_duration{name:submit}')){return $false}
+  $seen++
+ }
+ if($seen -ne 3){return $false}
+ if($null -eq $m.iterations.count -or $m.iterations.count -ne 150 -or ($null -ne $m.dropped_iterations.count -and $m.dropped_iterations.count -ne 0)){return $false}
+ if($null -eq $m.checks.fails -or $m.checks.fails -ne 0 -or $m.checks.passes -le 0 -or $m.checks.value -ne 1){return $false}
+ if($null -eq $m.http_req_failed.value -or $m.http_req_failed.value -ne 0 -or $m.http_req_failed.passes -ne 0 -or $m.http_req_failed.fails -le 0){return $false}
+ if($null -eq $m.fixture_failure.value -or $m.fixture_failure.value -ne 0 -or $m.fixture_failure.passes -ne 0 -or $m.fixture_failure.fails -le 0){return $false}
+ $save=$m.'http_req_duration{name:save}'.'p(95)';$submit=$m.'http_req_duration{name:submit}'.'p(95)'
+ if($null -eq $save -or $null -eq $submit -or $save -lt 0 -or $save -ge 1000 -or $submit -lt 3000){return $false}
+ return $true
+}
+
+function Test-ITExamThresholdGuardPreflight{
+ $dummy=@'
+{"metrics":{"fixture_failure":{"value":0,"passes":0,"fails":150,"thresholds":{"rate==0":false}},"http_req_duration{name:save}":{"p(95)":50,"thresholds":{"p(95)<1000":false}},"http_req_duration{name:submit}":{"p(95)":3200,"thresholds":{"p(95)<3000":true}},"iterations":{"count":150},"checks":{"value":1,"passes":100,"fails":0},"http_req_failed":{"value":0,"passes":0,"fails":100}}}
+'@
+ $x=$dummy|ConvertFrom-Json;Need (Test-ITExamSubmitThresholdOnly $x) 'Threshold-only summary guard rejected exact dummy.'
+ $x.metrics.iterations.count=149;Need (-not (Test-ITExamSubmitThresholdOnly $x)) 'Threshold guard accepted incomplete dummy.'
+ $x=$dummy|ConvertFrom-Json;$x.metrics.checks.fails=1;Need (-not (Test-ITExamSubmitThresholdOnly $x)) 'Threshold guard accepted failed check dummy.'
+ $x=$dummy|ConvertFrom-Json;$x.metrics.'http_req_duration{name:save}'.thresholds.'p(95)<1000'=$true;Need (-not (Test-ITExamSubmitThresholdOnly $x)) 'Threshold guard accepted failed save SLA dummy.'
+ $x=$dummy|ConvertFrom-Json;$x.metrics.'http_req_duration{name:submit}'.thresholds.'p(95)<3000'=$false;Need (-not (Test-ITExamSubmitThresholdOnly $x)) 'Threshold guard accepted no native threshold failure dummy.'
+ Mark 'PASS exact k6 legacy threshold-only summary positive and negative dummy guards.'
+}
+
 function Invoke-ITExamLoadTier($label,$students,[bool]$recycle=$false){
  VerifyNetworkIsolation
  $seed=PythonProcess $script:clientLogin $script:clientPassword @('-B',(Join-Path $repo 'loadtest\seed.py'),'--database',$db,'--port',[string]$sqlPort,'--run',$label,'--students',[string]$students) $true
@@ -403,6 +515,19 @@ function Invoke-ITExamLoadTier($label,$students,[bool]$recycle=$false){
  $env:K6_NO_USAGE_REPORT='true';$env:K6_INSECURE_SKIP_TLS_VERIFY='false'
  $evidence=Join-Path $report "$label-evidence.log";$summary=Join-Path $report "$label-summary.json"
  $arguments=@('run','--log-format=raw','--console-output',('"'+$evidence+'"'),'--summary-export',('"'+$summary+'"'),'"--summary-trend-stats=avg,min,med,max,p(90),p(95),p(99)"','"loadtest/exam.js"')
+ $profile=($label -ceq 'exam150' -and $students -eq 150 -and -not $recycle)
+ $gcCounters=$null;$profileWorker=$null;$profileSql=$null
+ if($profile){
+  VerifyNetworkIsolation
+  $profileWorker=OneOwnedWorker
+  $sqlSvc=Get-CimInstance Win32_Service -Filter "Name='$service'" -ErrorAction Stop
+  Need ($sqlSvc.Name -ceq $service -and $sqlSvc.State -ceq 'Running' -and [int]$sqlSvc.ProcessId -eq $sqlpid) 'Profile SQL service scope mismatch.'
+  $os=ReadExactOsProcess $sqlpid
+  Need ($os -and $os.proc.Path -ieq $script:guardedPrograms['ITExamLoadLab-SQL'] -and $os.proc.ProcessName -ceq 'sqlservr') 'Profile SQL executable scope mismatch.'
+  $profileSql=[pscustomobject]@{id=$sqlpid;ticks=$os.ticks};$os.proc.Dispose()
+  $gcCounters=Open-ITExamOwnedGcCounters $profileWorker.id
+  Mark 'Profile150 exact owned worker and local SQL service verified; optional CLR counters only if PID-proven.'
+ }
  Mark "START $label with $students ordinary exam VUs."
  $script:proc=Start-Process -FilePath $script:k6 -ArgumentList $arguments -PassThru -RedirectStandardOutput (Join-Path $report "$label-stdout.log") -RedirectStandardError (Join-Path $report "$label-stderr.log")
  Need ($null -ne $script:proc) 'k6 child unavailable.'
@@ -435,7 +560,8 @@ function Invoke-ITExamLoadTier($label,$students,[bool]$recycle=$false){
   $acksAtReplacement=@(Select-String -LiteralPath $evidence -Pattern '^ITEXAM_ACK ').Count
   Mark "IIS controlled recycle: old PID $($before.id), new PID $($after.id); native MWA stopped/drained and restarted exact pool, replacement PID/start time and owner SID verified; pre-recycle ACK in SQL."
  }
- Need ($script:proc.WaitForExit(330000)) 'k6 process exceeded bounded wait.'
+ if($profile){Wait-ITExamProfile150 $script:proc $profileWorker $profileSql $gcCounters}
+ else{Need ($script:proc.WaitForExit(330000)) 'k6 process exceeded bounded wait.'}
  $script:proc.WaitForExit()
  Need $script:proc.HasExited 'k6 child not exited after wait.'
  $exit=$script:proc.ExitCode
@@ -446,17 +572,31 @@ function Invoke-ITExamLoadTier($label,$students,[bool]$recycle=$false){
  $save=$s.metrics.'http_req_duration{name:save}'.'p(95)';$submit=$s.metrics.'http_req_duration{name:submit}'.'p(95)'
  if($null -eq $save){$save=$s.metrics.'http_req_duration{name:save}'.values.'p(95)'};if($null -eq $submit){$submit=$s.metrics.'http_req_duration{name:submit}'.values.'p(95)'}
  Mark "$label exit=$exit; p95 save=$save ms, submit=$submit ms; co-located synthetic lab only."
- Need ($exit -eq 0) "k6 failed tier $label; subsequent tiers NOT RUN."
+ $thresholdOnly=($profile -and $exit -eq 99 -and (Test-ITExamSubmitThresholdOnly $s))
+ Need ($exit -eq 0 -or $thresholdOnly) "k6 failed tier $label; subsequent tiers NOT RUN."
+ if($thresholdOnly){
+  Mark 'FAIL exam150 submit SLA native exit99; all other summary gates PASS; read-only reconciliation only, no next tier.'
+  VerifyNetworkIsolation
+  Need ((Get-FileHash -LiteralPath (Join-Path $site 'Web.config') -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $generatedWebHash) 'Generated Web.config changed before threshold-only reconciliation.'
+  SqlProof 'exam150-post-threshold'
+  VerifyNetworkIsolation
+ }
  $script:proc.Dispose();$script:proc=$null;$k6NativeHandle=$null
- $r=PythonProcess $script:clientLogin $script:clientPassword @('-B',(Join-Path $repo 'loadtest\reconcile.py'),'--database',$db,'--port',[string]$sqlPort,'--prefix',[string]$f.QA_PREFIX,'--exam-id',[string]$f.examId,'--students',[string]$students,'--mode','exam','--evidence',$evidence)
+ try{
+  $r=PythonProcess $script:clientLogin $script:clientPassword @('-B',(Join-Path $repo 'loadtest\reconcile.py'),'--database',$db,'--port',[string]$sqlPort,'--prefix',[string]$f.QA_PREFIX,'--exam-id',[string]$f.examId,'--students',[string]$students,'--mode','exam','--evidence',$evidence)
+ }catch{
+  if($thresholdOnly){Mark 'FAIL exam150 submit SLA (exit99); SQL integrity FAIL or unverified; no next tier.'}
+  throw
+ }
  $r|Set-Content -LiteralPath (Join-Path $report "$label-reconciliation.json") -Encoding UTF8
  Need (($r|ConvertFrom-Json).result -ceq 'PASS') "SQL reconciliation failed: $label."
+ if($thresholdOnly){Mark 'FAIL exam150 submit SLA native exit99; independent read-only SQL integrity PASS. No next tier.';throw '150 submit SLA failed; independent reconciliation does not change the native failure.'}
  if($recycle){Need (@(Select-String -LiteralPath $evidence -Pattern '^ITEXAM_ACK ').Count -gt $acksAtReplacement) 'No ACK after confirmed replacement worker.';Mark 'PASS post-replacement ACK and complete SQL reconciliation; controlled ordinary-exam session recycle, not Drive worker recovery.'}
  Mark "PASS $label k6 plus SQL reconciliation."
 }
 try{
  Set-Location $repo;Add-Type -AssemblyName System.Data
- $stage='upfront custom function dispatch guard';$script:detail='PS command resolution';Assert-ITExamLabFunctionResolution 'upfront';$script:detail='dispatch guard completed'
+ $stage='upfront custom function dispatch guard';$script:detail='PS command resolution';Assert-ITExamLabFunctionResolution 'upfront';Test-ITExamThresholdGuardPreflight;$script:detail='dispatch guard completed'
  $stage='upfront redirected async native exit proof';$script:detail='dummy exit 0 and nonzero';VerifyRedirectedNativeExitProof;$script:detail='exit proof completed'
  $stage='upfront credential-free canonical builder guard';$script:detail='dummy roundtrip';VerifyDummyBuilder;$script:detail='guard completed'
  Need ((Get-PSDrive -Name C).Free -ge 8GB) 'Insufficient system drive space (8 GiB minimum).'
