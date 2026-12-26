@@ -2,7 +2,7 @@ name: ITExam Windows audit verification
 on:
   push:
     branches:
-      - qa/technical-audit-g3-combined-login-bench
+      - qa/technical-audit-g3-combined-login-cpu-gate
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/qa/technical-audit-g3-combined-login-bench' && github.event_name == 'push'
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/qa/technical-audit-g3-combined-login-cpu-gate' && github.event_name == 'push'
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -132,7 +132,7 @@ jobs:
               [int]$report.'test-run'.passed -le 0 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
             throw 'NUnit did not pass every test (including skipped/inconclusive cases)'
           }
-          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded','LocalLoginThrottleMigrationAndDistributedAdmissionAreAtomic','LocalPasswordEntryPointThrottlesAliasesReleasesCorrectProofAndFailsClosedWithoutTable','SqlAuthorizationMatrixAppliesSchoolClassSubjectOwnerAndHistoricalScope','SyncAuthorizationAndAsyncServiceHaveEquivalentSqlAndRevocationRules','AdmittedLocalLoginAtomicallyUpgradesLegacyHashAndRejectsRacingPasswordReset','PasswordPolicyUpgradesLegacyOnlyAfterCorrectProofAndKeepsOldReaderCompatible','PasswordPolicyMeasuresCurrentKdfCostOnThisRunner','WindowsPbkdf2NativeMatchesIndependentVectorsAndPreviousReader','WindowsPbkdf2MeasuresNativeConcurrentCostWithoutChangingWorkFactor','ManagedPasswordFallbackKeepsExactWorkAndLogsOnlyGenericHealthSignal','CombinedLocalLoginSameNatBurstPreservesAdmissionsAndRateLimits','ThrottleSqlBatchCommitsBeforeResultAndDoesNotOwnCallerTransaction')) {
+          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded','LocalLoginThrottleMigrationAndDistributedAdmissionAreAtomic','LocalPasswordEntryPointThrottlesAliasesReleasesCorrectProofAndFailsClosedWithoutTable','SqlAuthorizationMatrixAppliesSchoolClassSubjectOwnerAndHistoricalScope','SyncAuthorizationAndAsyncServiceHaveEquivalentSqlAndRevocationRules','AdmittedLocalLoginAtomicallyUpgradesLegacyHashAndRejectsRacingPasswordReset','PasswordPolicyUpgradesLegacyOnlyAfterCorrectProofAndKeepsOldReaderCompatible','PasswordPolicyMeasuresCurrentKdfCostOnThisRunner','WindowsPbkdf2NativeMatchesIndependentVectorsAndPreviousReader','WindowsPbkdf2MeasuresNativeConcurrentCostWithoutChangingWorkFactor','ManagedPasswordFallbackKeepsExactWorkAndLogsOnlyGenericHealthSignal','CombinedLocalLoginSameNatBurstPreservesAdmissionsAndRateLimits','ThrottleSqlBatchCommitsBeforeResultAndDoesNotOwnCallerTransaction','PasswordWorkGateBoundsQueueTimeoutCancellationAndLeaseRelease','UnusedPasswordGateRefundDoesNotErasePriorWrongProofOrMutateSession')) {
             $node = $report.SelectSingleNode("//test-case[@name='$test']")
             if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory SQL test did not pass: $test" }
           }
