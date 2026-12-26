@@ -1,25 +1,34 @@
-name: ITExam isolated single-user login diagnostic
+name: ITExam isolated single-user login diagnostic (pinned schema)
 on:
   push:
     branches:
-      - lab/itexam-ci-login-diagnostic
+      - lab/itexam-ci-login-pinned-schema
     paths:
       - '.github/workflows/itexam-ci-login-diagnostic.yml'
       - 'tools/Invoke-CiIisLoginDiagnostic.ps1'
+      - 'tools/Get-CiPinnedSchema.ps1'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: itexam-single-user-login-diagnostic
   cancel-in-progress: false
 jobs:
   diagnostic:
-    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/lab/itexam-ci-login-diagnostic'
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/lab/itexam-ci-login-pinned-schema'
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Verify and materialize pinned static SQL only
+        env:
+          LAB_RUNNER_ENV: ${{ runner.environment }}
+          CI_SCHEMA_TOKEN: ${{ github.token }}
+        shell: powershell
+        run: |
+          & .\tools\Get-CiPinnedSchema.ps1
       - name: Isolated one-student HTTP login and EF existence diagnostic
         env:
           LAB_RUNNER_ENV: ${{ runner.environment }}

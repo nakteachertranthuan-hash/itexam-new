@@ -1,6 +1,7 @@
 # Disposable GitHub-hosted Windows load lab. No production/hosting/Drive access.
 $ErrorActionPreference='Stop'
-if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-ci-login-diagnostic' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable GitHub-hosted login diagnostic branch only.'}
+if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-ci-login-pinned-schema' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable GitHub-hosted login diagnostic branch only.'}
+if(-not [string]::IsNullOrEmpty($env:CI_SCHEMA_TOKEN)){throw 'Pinned artifact token must not be present in diagnostic step.'}
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if((& git -C $repo rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'Checkout mismatch.'}
 $lab=Join-Path (Resolve-Path $env:RUNNER_TEMP).Path 'itexam-iis-load-lab'
@@ -299,31 +300,20 @@ try{
  Native $msbuild @('itexam-v2.sln','/m','/p:Configuration=Release','/p:MvcBuildViews=true','/verbosity:minimal')
  Native 'node.exe' @('loadtest/test_staging.mjs');Native 'python.exe' @('-B','loadtest/test_reconcile.py');Native 'python.exe' @('-B','loadtest/test_ci_sql_auth.py')
  Mark 'PASS Release/Razor build and offline guard tests.'
- $stage='generate 42-migration schema (no Update or Seed)'
- $localdb=Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
- $ld=if($localdb){$localdb.Source}else{(Get-ChildItem "$env:ProgramFiles\Microsoft SQL Server" -Filter SqlLocalDB.exe -Recurse -ErrorAction SilentlyContinue|Sort-Object FullName -Descending|Select-Object -First 1).FullName}
- Need (Test-Path -LiteralPath $ld) 'LocalDB tool not found.'
- Native $ld @('create','ITExam_CI');Native $ld @('start','ITExam_CI')
- $probe=[System.Data.SqlClient.SqlConnection]::new('Data Source=(localdb)\ITExam_CI;Initial Catalog=master;Integrated Security=True;Pooling=False;Connect Timeout=10')
- try{$probe.Open();$t=Query $probe "SELECT CONVERT(int,SERVERPROPERTY('IsLocalDB')) AS IsLocal";Need ([int]$t.Rows[0].IsLocal -eq 1) 'Expected private LocalDB.'}finally{$probe.Dispose()}
- $env:ITEXAM_MIGRATION_TEST_SQL='Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_Migration_LoadLab;Integrated Security=True;Pooling=False;Connect Timeout=10'
- $gen=Join-Path $lab 'generator';New-Item -ItemType Directory -Path $gen|Out-Null
+ $stage='consume pinned static 0-to-42 SQL (no LocalDB generator)'
+ $pinned=Join-Path (Resolve-Path $env:RUNNER_TEMP).Path 'itexam-ci-pinned-schema'
+ Need (Test-Path -LiteralPath $pinned -PathType Container) 'Verified pinned schema directory missing.'
+ $schema=Join-Path $pinned 'full-schema-REVIEW-ONLY.sql';$ids=Join-Path $pinned 'migration-ids.txt';$manifest=Join-Path $pinned 'manifest.json'
+ Need (@(Get-ChildItem -LiteralPath $pinned -Force).Count -eq 3 -and (Test-Path -LiteralPath $schema -PathType Leaf) -and (Test-Path -LiteralPath $ids -PathType Leaf) -and (Test-Path -LiteralPath $manifest -PathType Leaf)) 'Expected only three static pinned files.'
+ Need ((Get-Item -LiteralPath $schema).Length -eq 1286378 -and (Get-FileHash -LiteralPath $schema -Algorithm SHA256).Hash.ToLowerInvariant() -ceq '6394825c0bbef62eb02bc1ac0fd6c17657106cbb03950a597f9c6bf3f52b3dba' -and (Get-FileHash -LiteralPath $ids -Algorithm SHA256).Hash.ToLowerInvariant() -ceq 'bd7bc2f77733ef72beb395f8dfe90ed8b2986a93132b7d96fcd0cb3af6f67388' -and (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant() -ceq 'e1f3609a8cea81e2bd2f387aad7f63cf0ea682f8e16e45aac00042bc6373235d') 'Static schema/IDs/manifest hash mismatch.'
+ $raw=Get-Content -LiteralPath $schema -Raw -Encoding UTF8;$idList=@(Get-Content -LiteralPath $ids -Encoding UTF8)
+ Need ($idList.Count -eq 42 -and @($idList|Sort-Object -Unique).Count -eq 42 -and $idList[0] -ceq '202611130411486_InitialItExamV2Schema' -and $idList[-1] -ceq '202612250000000_AddExamResultPolicyAndAnswerRevision' -and @($idList|Where-Object{$_ -cnotmatch '^[0-9]{15}_[A-Za-z0-9_]+$' -or -not $raw.Contains($_)}).Count -eq 0) 'Unexpected migration IDs.'
+ Need ($raw -notmatch '(?im)^\s*(USE\s+|(?:CREATE|DROP|ALTER)\s+(?:DATABASE|LOGIN|CREDENTIAL|SERVER ROLE|ENDPOINT)\b|BACKUP\s+|RESTORE\s+|:|!|GO\s+[0-9]+)|xp_cmdshell|sp_execute_external_script|OPENROWSET\s*\(|OPENQUERY\s*\(|sp_addlinkedserver|sp_configure|nhtuymh5_|file://|[A-Za-z]:\\') 'Unsafe pinned schema content.'
+ Need ($raw -notmatch '(?i)\b(STRING_AGG|TRANSLATE|CONCAT_WS|TRIM)\s*\(|CREATE\s+OR\s+ALTER') 'SQL 2016 compatibility review required.'
+ # Probe compilation needs exact build dependencies, not any executable from the artifact.
+ $gen=Join-Path $lab 'probe-runtime';New-Item -ItemType Directory -Path $gen|Out-Null
  Copy-Item -Path (Join-Path $repo 'bin\*') -Destination $gen -Recurse
- $genExe=Join-Path $gen 'QaMigrationScripts.exe'
- Native (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') @('/nologo','/target:exe',"/out:$genExe",'/reference:System.Data.dll',"/reference:$(Join-Path $gen 'EntityFramework.dll')",(Join-Path $repo 'tools\QaMigrationScripts.cs'))
- @'
-<?xml version="1.0" encoding="utf-8"?>
-<configuration>
-<configSections><section name="entityFramework" type="System.Data.Entity.Internal.ConfigFile.EntityFrameworkSection, EntityFramework" requirePermission="false"/></configSections>
-<connectionStrings><add name="ItExamDbConnection" connectionString="Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_CI_Unused;Integrated Security=True" providerName="System.Data.SqlClient"/></connectionStrings>
-<entityFramework><providers><provider invariantName="System.Data.SqlClient" type="System.Data.Entity.SqlServer.SqlProviderServices, EntityFramework.SqlServer"/></providers></entityFramework>
-</configuration>
-'@|Set-Content -LiteralPath "$genExe.config" -Encoding UTF8
- $generated=Join-Path $lab 'generated';Native $genExe @($generated)
- $schema=Join-Path $generated 'full-schema-REVIEW-ONLY.sql';$raw=Get-Content -LiteralPath $schema -Raw
- Need ($raw -notmatch '(?im)^\s*(USE\s+|CREATE\s+DATABASE|DROP\s+DATABASE|ALTER\s+DATABASE)|xp_cmdshell|sp_execute_external_script|OPENROWSET\s*\(|OPENQUERY\s*\(') 'Unsafe schema content.'
- Need (@(Get-Content -LiteralPath (Join-Path $generated 'migration-ids.txt')).Count -eq 42) 'Unexpected migration count.'
- Mark 'PASS generated 42 migration schema from exact app.'
+ Mark 'PASS verified pinned static schema/manifest/42 IDs and safety checks; no LocalDB generator or artifact executable.'
  $stage='install SQL Express'
  Need ((Get-PSDrive -Name C).Free -ge 7GB) 'Insufficient remaining disk for full SQL Express.'
  Need (-not (Get-Service -Name 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue)) 'Unexpected preexisting SQL instance.'
@@ -364,12 +354,20 @@ try{
   Need ([int]$t.Rows[0].Fresh -eq 1) 'Existing fixture DB.'
   Exec $master 'CREATE DATABASE [ITExam_LoadTest_CI]';Exec $master 'ALTER DATABASE [ITExam_LoadTest_CI] SET COMPATIBILITY_LEVEL=130'
   $master.ChangeDatabase($db);[void](Scope $master $db)
+  $t=Query $master "SELECT COUNT(*) AS UserTables FROM sys.tables WHERE is_ms_shipped=0"
+  Need ([int]$t.Rows[0].UserTables -eq 0) 'Fixture catalog must be empty before static SQL.'
+  Exec $master "EXEC sys.sp_addextendedproperty @name=N'ITExam.LoadTest',@value=N'isolated-staging'"
+  $t=Query $master "SELECT CONVERT(varchar(32),value) AS Marker FROM sys.extended_properties WHERE class=0 AND name=N'ITExam.LoadTest'"
+  Need ($t.Rows.Count -eq 1 -and $t.Rows[0].Marker -ceq 'isolated-staging') 'Fresh catalog marker verification failed.'
+  Mark 'PASS fresh empty loopback marker catalog before static schema execution.'
   # EF generator outputs ordinary GO-separated batches; no sqlcmd commands, includes or remote execution.
   Need ($raw -notmatch '(?im)^\s*[:!]|^\s*GO\s+[0-9]+') 'Unexpected SQL batch directive.'
   foreach($batch in [regex]::Split($raw,'(?im)^[ \t]*GO[ \t]*(?:--[^\r\n]*)?\r?$')){if(-not [string]::IsNullOrWhiteSpace($batch)){Exec $master $batch}}
   $t=Query $master "SELECT COUNT(*) AS Migrations FROM dbo.__MigrationHistory WHERE ContextKey=N'itexam_v2.Migrations.Configuration'"
   Need ([int]$t.Rows[0].Migrations -eq 42) 'Schema migration count not 42.'
-  Exec $master "EXEC sys.sp_addextendedproperty @name=N'ITExam.LoadTest',@value=N'isolated-staging'"
+  [void](Scope $master $db)
+  $t=Query $master "SELECT CONVERT(varchar(32),value) AS Marker FROM sys.extended_properties WHERE class=0 AND name=N'ITExam.LoadTest'"
+  Need ($t.Rows.Count -eq 1 -and $t.Rows[0].Marker -ceq 'isolated-staging') 'Catalog marker mismatch after static schema.'
   $stage='bootstrap exact session schema';Exec $master 'CREATE TABLE dbo.ASPStateTempSessions (SessionId nvarchar(88) NOT NULL PRIMARY KEY CLUSTERED, Created datetime NOT NULL DEFAULT GETUTCDATE(), Expires datetime NOT NULL, LockDate datetime NOT NULL, LockDateLocal datetime NOT NULL, LockCookie int NOT NULL, Timeout int NOT NULL, Locked bit NOT NULL, SessionItemLong image NULL, Flags int NOT NULL DEFAULT 0); CREATE NONCLUSTERED INDEX Index_Expires ON dbo.ASPStateTempSessions(Expires);'
   $master.ChangeDatabase('master');[void](Scope $master 'master')
   $stage='bootstrap random scoped SQL logins';$script:clientPassword=RandomLabPassword;$script:webPassword=RandomLabPassword

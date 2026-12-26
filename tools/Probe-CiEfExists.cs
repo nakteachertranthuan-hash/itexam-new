@@ -20,7 +20,7 @@ internal static class ProbeCiEfExists {
             if(args.Length!=1 || Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true" ||
                Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT")!="github-hosted" ||
                Environment.GetEnvironmentVariable("GITHUB_REPOSITORY")!="nakteachertranthuan-hash/itexam-new" ||
-               Environment.GetEnvironmentVariable("GITHUB_REF")!="refs/heads/lab/itexam-ci-login-diagnostic")throw new InvalidOperationException("CI scope.");
+               Environment.GetEnvironmentVariable("GITHUB_REF")!="refs/heads/lab/itexam-ci-login-pinned-schema")throw new InvalidOperationException("CI scope.");
             string path=Path.GetFullPath(args[0]);
             string exact=Path.Combine(Path.GetFullPath(Environment.GetEnvironmentVariable("RUNNER_TEMP")),
                 @"itexam-iis-load-lab\site\App_Data\ITExamConfig\connectionStrings.config");
