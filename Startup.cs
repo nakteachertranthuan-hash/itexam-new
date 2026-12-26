@@ -31,6 +31,7 @@ namespace itexam_v2
             ExamPracticeCaptureWorker.Start();
             PracticeDriveQueueWorker.Start();
             ExamExpiryBackgroundWorker.Start();
+            PracticeDrawingUploadWorker.Start();
         }
     }
 }

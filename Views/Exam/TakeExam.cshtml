@@ -1004,6 +1004,15 @@
                 const $file = $('<input type="file" accept=".png,image/png" class="form-control form-control-sm" data-practice-png-picker />')
                     .attr('aria-label', 'Chọn ảnh PNG câu ' + qId);
                 const $upload = $('<button type="button" class="btn btn-success btn-sm">Nộp ảnh PNG</button>');
+                let uploadId = null;
+                $file.on('change', function () { uploadId = null; });
+                function newUploadId() {
+                    const bytes = new Uint8Array(16);
+                    crypto.getRandomValues(bytes);
+                    bytes[6]=(bytes[6]&15)|64; bytes[8]=(bytes[8]&63)|128;
+                    const hex=Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');
+                    return hex.slice(0,8)+'-'+hex.slice(8,12)+'-'+hex.slice(12,16)+'-'+hex.slice(16,20)+'-'+hex.slice(20);
+                }
                 $container.append($('<div class="d-flex gap-2 mt-3 align-items-center"></div>').append($file, $upload));
                 $upload.on('click', function () {
                     const file = $file[0].files[0];
@@ -1015,6 +1024,8 @@
                     form.append('__RequestVerificationToken', getAntiForgeryToken());
                     form.append('attemptId', attemptId);
                     form.append('questionId', qId);
+                    uploadId = uploadId || newUploadId();
+                    form.append('requestId', uploadId);
                     form.append('image', file);
                     $upload.prop('disabled', true);
                     $status.attr('class', 'small mt-2 text-primary').text('Đang lưu ảnh, chưa nộp xong. Vui lòng chờ...');
@@ -1023,9 +1034,11 @@
                         processData: false, contentType: false, dataType: 'json', timeout: 30000
                     }).done(function (res) {
                         if (res && res.IsSuccess) {
+                            uploadId = null;
                             markState('uploaded', 'Đã nộp ảnh PNG (xem ảnh bên dưới). Có thể nộp lại ảnh mới trước khi hết giờ.');
                             showUploadedPreview();
                         } else {
+                            if (res && res.Message === 'Không lưu được ảnh mới; ảnh đã lưu trước đó không thay đổi.') uploadId = null;
                             $status.attr('class', 'small mt-2 text-danger').text((res && res.Message) || 'Chưa nộp được ảnh.');
                         }
                     }).fail(function () {

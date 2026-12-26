@@ -21,7 +21,7 @@ namespace itexam_v2.Services.Practices
 {
     public interface IPracticeWorkspaceService
     {
-        Task<model_Result<bool>> UploadDrawingAsync(int practiceId, byte[] content, UserSessionModel currentUser);
+        Task<model_Result<bool>> UploadDrawingAsync(int practiceId, byte[] content, UserSessionModel currentUser, Guid? requestId = null);
         Task<model_Result<StudentPracticeImage>> GetDrawingAsync(int practiceId, UserSessionModel currentUser);
         Task<bool> HasDrawingAsync(int practiceId);
         Task<model_Result<StudentPractice>> StartOrResumePracticeAsync(int topicId, UserSessionModel currentUser);
@@ -66,7 +66,7 @@ namespace itexam_v2.Services.Practices
             _storageVersion = storageVersion ?? (() => PracticeStorageSettings.CurrentVersion);
         }
 
-        private async Task<string> PracticeFolderAsync(PracticeTopic topic, int? classId, UserSessionModel student, DateTime recordCreatedAt)
+        private async Task<List<PracticeFolderSegment>> PracticeFolderPathAsync(PracticeTopic topic, int? classId, UserSessionModel student, DateTime recordCreatedAt)
         {
             string schoolCode = student.SchoolId.HasValue
                 ? await _db.Schools.AsNoTracking().Where(sc => sc.Id == student.SchoolId.Value).Select(sc => sc.SchoolCode).FirstOrDefaultAsync()
@@ -75,8 +75,8 @@ namespace itexam_v2.Services.Practices
                 ? await _db.Classes.AsNoTracking().Where(c => c.Id == classId.Value).Select(c => c.SchoolYear).FirstOrDefaultAsync()
                 : null;
             string schoolYear = PracticeFolderPaths.SchoolYearOf(classSchoolYear, recordCreatedAt);
-            return await _folders.ResolveAsync(PracticeFolderPaths.ForPractice(student.SchoolId, schoolCode, schoolYear, topic.Id,
-                topic.Title, classId, student.ClassName, student.Grade ?? topic.Grade));
+            return PracticeFolderPaths.ForPractice(student.SchoolId, schoolCode, schoolYear, topic.Id,
+                topic.Title, classId, student.ClassName, student.Grade ?? topic.Grade);
         }
 
         public async Task<model_Result<StudentPractice>> StartOrResumePracticeAsync(int topicId, UserSessionModel currentUser)
@@ -428,7 +428,7 @@ namespace itexam_v2.Services.Practices
             return null;
         }
 
-        public async Task<model_Result<bool>> UploadDrawingAsync(int practiceId, byte[] content, UserSessionModel currentUser)
+        public async Task<model_Result<bool>> UploadDrawingAsync(int practiceId, byte[] content, UserSessionModel currentUser, Guid? requestId = null)
         {
             if (!ExamPracticeRules.IsPng(content))
             {
@@ -440,9 +440,29 @@ namespace itexam_v2.Services.Practices
                 return model_Result<bool>.Fail("Chỉ học sinh mới nộp được ảnh sơ đồ.");
             }
 
-            // Serializable: chấm điểm/thu bài chạy song song phải chờ lần ghi ảnh này, không thể khóa bài giữa lúc kiểm tra và ghi.
+            var uploadId = requestId ?? Guid.NewGuid();
+            if (uploadId == Guid.Empty) return model_Result<bool>.Fail("Mã lưu ảnh không hợp lệ.");
+            string digest = PracticeDrawingUploadOutbox.Digest(content);
+            PracticeDrawingUploadOutbox.Receipt existing;
+            try
+            {
+                existing = requestId.HasValue
+                    ? await PracticeDrawingUploadOutbox.ReadReceiptAsync(_db, uploadId, PracticeDrawingUploadOutbox.PracticeKind,
+                        practiceId, 0, currentUser.UserId, digest) : null;
+            }
+            catch (InvalidOperationException)
+            {
+                return model_Result<bool>.Fail("Mã lưu ảnh không hợp lệ.");
+            }
+            if (existing != null)
+                return await ProcessDrawingReceiptAsync(uploadId, practiceId, currentUser.UserId, digest);
+
+            // SQL V1 retains its atomic direct write. V2 commits a durable intent, then performs
+            // remote staging outside the transaction and atomically swaps the image on recheck.
+            bool queued = false;
             using (var transaction = _db.Database.BeginTransaction(System.Data.IsolationLevel.Serializable))
             {
+                await LockPracticeForUpdateAsync(_db, practiceId);
                 var practice = await AccessScopeService.PracticesOwnedByStudent(_db.StudentPractices, currentUser.UserId)
                     .FirstOrDefaultAsync(p => p.Id == practiceId);
                 string blocked = DrawingUploadBlockReason(practice, currentUser);
@@ -462,26 +482,24 @@ namespace itexam_v2.Services.Practices
 
                 if (practice.StorageVersion == PracticeStorageVersions.V2)
                 {
-                    string previousFileId = practice.DrawingFileId;
-                    string createdFileId = null;
-                    try
+                    if (!(_cloudProvider is IPracticeDrawingStagingStorage) || !topic.SchoolId.HasValue ||
+                        practice.EditExpiresAt <= DateTime.Now)
+                        return model_Result<bool>.Fail("Không thể lưu ảnh cho phiên thực hành đã kết thúc.");
+                    var path = await PracticeFolderPathAsync(topic, practice.ClassId, currentUser, practice.CreatedAt);
+                    queued = await PracticeDrawingUploadOutbox.EnqueueAsync(_db, new PracticeDrawingUploadOutbox.Intent
                     {
-                        createdFileId = await PracticeDrawingFiles.SaveRevisionAsync(_cloudProvider, previousFileId,
-                            () => PracticeFolderAsync(topic, practice.ClassId, currentUser, practice.CreatedAt), practice.PracticeTitle + ".png", content);
-                        practice.DrawingFileId = createdFileId;
-                        await _db.SaveChangesAsync();
-                        transaction.Commit();
-                    }
-                    catch (Exception ex)
-                    {
-                        await PracticeDrawingFiles.DeleteQuietlyAsync(_cloudProvider, createdFileId);
-                        if (DriveBusyException.IsBusy(ex)) return model_Result<bool>.Fail(DriveBusyException.UserMessage);
-                        return model_Result<bool>.Fail("Chưa lưu được sơ đồ lên Google Drive. Hãy bấm \"Lưu sơ đồ\" để thử lại.");
-                    }
-                    await PracticeDrawingFiles.DeleteQuietlyAsync(_cloudProvider, previousFileId);
-                    return model_Result<bool>.Success(true, "Đã lưu ảnh sơ đồ.");
+                        RequestId = uploadId, TargetKind = PracticeDrawingUploadOutbox.PracticeKind, TargetId = practice.Id,
+                        StudentId = currentUser.UserId, SchoolId = topic.SchoolId.Value, ClassId = currentUser.ClassId,
+                        ExpectedOpenId = practice.WorkspaceOpenId, ExpectedFileId = practice.DrawingFileId,
+                        ExpectedExpiresAt = practice.EditExpiresAt, Payload = content, PayloadSha256 = digest,
+                        FolderPathJson = Newtonsoft.Json.JsonConvert.SerializeObject(path),
+                        FileName = PracticeFolderPaths.Clean(practice.PracticeTitle, "Drawing") + ".png"
+                    });
+                    if (!queued) return model_Result<bool>.Fail(PracticeDrawingUploadOutbox.BusyMessage);
+                    transaction.Commit();
                 }
-
+                else
+                {
                 DateTime now = DateTime.Now;
                 var image = await _db.StudentPracticeImages.FirstOrDefaultAsync(i => i.PracticeId == practice.Id);
                 if (image == null)
@@ -496,7 +514,30 @@ namespace itexam_v2.Services.Practices
                 await _db.SaveChangesAsync();
                 transaction.Commit();
                 return model_Result<bool>.Success(true, "Đã lưu ảnh sơ đồ.");
+                }
             }
+            return await ProcessDrawingReceiptAsync(uploadId, practiceId, currentUser.UserId, digest);
+        }
+
+        private async Task<model_Result<bool>> ProcessDrawingReceiptAsync(Guid uploadId, int practiceId, int studentId, string digest)
+        {
+            var receipt = await PracticeDrawingUploadOutbox.ReadReceiptAsync(_db, uploadId,
+                PracticeDrawingUploadOutbox.PracticeKind, practiceId, 0, studentId, digest);
+            if (receipt != null && !receipt.Applied && !receipt.Rejected)
+            {
+                using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+                {
+                    try { await PracticeDrawingUploadOutbox.ProcessNextAsync(PracticeDrawingUploadOutbox.OpenLike(_db), _cloudProvider,
+                        _cloudProvider as IPracticeDrawingStagingStorage, _folders, uploadId, timeout.Token); }
+                    catch (OperationCanceledException) { }
+                    catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("Drawing request deferred: {0}", ex.GetType().Name); }
+                }
+                PracticeDrawingUploadWorker.Wake();
+                receipt = await PracticeDrawingUploadOutbox.ReadReceiptAsync(_db, uploadId,
+                    PracticeDrawingUploadOutbox.PracticeKind, practiceId, 0, studentId, digest);
+            }
+            return receipt?.Applied == true ? model_Result<bool>.Success(true, "Đã lưu ảnh sơ đồ.") :
+                model_Result<bool>.Fail(receipt?.Rejected == true ? PracticeDrawingUploadOutbox.RejectedMessage : PracticeDrawingUploadOutbox.PendingMessage);
         }
 
         public async Task<model_Result<StudentPracticeImage>> GetDrawingAsync(int practiceId, UserSessionModel currentUser)
