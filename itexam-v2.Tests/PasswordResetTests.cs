@@ -533,11 +533,11 @@ namespace itexam_v2.Tests
             Assert.That(error.Message, Does.Contain("MapPath returned no physical"));
         }
 
-        [TestCase("render", "Render", "OTP email template rendering failed", "Không thể tạo email chứa mã OTP")]
-        [TestCase("missing sender", "CredentialKeyLoad", "GoogleSenderEmail is missing", "Dịch vụ email OTP chưa sẵn sàng")]
-        [TestCase("invalid sender", "CredentialKeyLoad", "GoogleSenderEmail must be a mailbox address", "Dịch vụ email OTP chưa sẵn sàng")]
-        [TestCase("token", "TokenDelegation", "Could not acquire a delegated access token", "Không thể xác thực dịch vụ gửi email OTP")]
-        [TestCase("gmail", "GmailApi", "Gmail API rejected the message (HTTP 403)", "Không thể gửi email chứa mã OTP")]
+        [TestCase("render", "Render", "render_failed", "Không thể tạo email chứa mã OTP")]
+        [TestCase("missing sender", "CredentialKeyLoad", "sender_missing", "Dịch vụ email OTP chưa sẵn sàng")]
+        [TestCase("invalid sender", "CredentialKeyLoad", "sender_invalid", "Dịch vụ email OTP chưa sẵn sàng")]
+        [TestCase("token", "TokenDelegation", "delegation_token_failed", "Không thể xác thực dịch vụ gửi email OTP")]
+        [TestCase("gmail", "GmailApi", "gmail_http_403", "Không thể gửi email chứa mã OTP")]
         [NonParallelizable]
         public async Task DeviceTransferEmail_ReportsSafeErrorAndTrace(string scenario, string stage, string reason, string userMessage)
         {
@@ -566,8 +566,13 @@ namespace itexam_v2.Tests
                     Assert.That(result.Message, Does.StartWith(userMessage).And.Not.Contain(sensitiveDetail));
                     listener.Flush();
                     var log = output.ToString();
-                    Assert.That(log, Does.Contain("stage=" + stage).And.Contain(reason).And.Contain("recipient=s***@gmail.com"));
-                    Assert.That(log, Does.Not.Contain(recipient).And.Not.Contain(code).And.Not.Contain(sensitiveDetail));
+                    Assert.That(log, Does.Contain("stage=" + stage).And.Contain("reason=" + reason));
+                    var id = System.Text.RegularExpressions.Regex.Match(log, @"ITExam error id=([0-9a-f]{32})");
+                    Assert.That(id.Success, Is.True);
+                    Assert.That(result.Message, Does.Contain(id.Groups[1].Value));
+                    Assert.That(log, Does.Not.Contain(recipient).And.Not.Contain("s***@gmail.com")
+                        .And.Not.Contain(code).And.Not.Contain(sensitiveDetail).And.Not.Contain("fake-token"));
+                    Assert.That(result.Message, Does.Not.Contain(reason).And.Not.Contain(recipient).And.Not.Contain(code));
                     Assert.That(handler.LastRequest != null, Is.EqualTo(scenario == "gmail"));
                 }
                 finally

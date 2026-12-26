@@ -1,6 +1,7 @@
 using System;
 using System.Configuration;
 using System.IO;
+using System.Globalization;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Mail;
@@ -33,9 +34,46 @@ namespace itexam_v2.Services.Email
             : base(reason, innerException)
         {
             Stage = stage;
+            SafeDiagnosticCode = DiagnosticCode(reason);
         }
 
         internal EmailDeliveryStage Stage { get; }
+        internal string SafeDiagnosticCode { get; }
+
+        // Never pass arbitrary exception text to a trace sink. Preserve operational
+        // diagnosis with exact fixed codes and a strictly parsed numeric HTTP status.
+        private static string DiagnosticCode(string reason)
+        {
+            switch (reason)
+            {
+                case "OTP email template rendering failed": return "render_failed";
+                case "Configured service account key path is not allowed": return "key_path_not_allowed";
+                case "Service account key file not found; check App_Data/keys_sa.json or the configured override": return "key_file_not_found";
+                case "Service account key file is not readable by the application": return "key_file_unreadable";
+                case "ITEXAM_GOOGLE_EMAIL_SA_JSON could not be loaded": return "inline_key_load_failed";
+                case "Service account key file could not be loaded": return "key_file_load_failed";
+                case "HostingEnvironment.MapPath could not map the configured service account key path":
+                case "HostingEnvironment.MapPath returned no physical service account key path": return "key_map_failed";
+                case "GoogleSenderEmail is missing from AppSettings.config": return "sender_missing";
+                case "GoogleSenderEmail must be a mailbox address": return "sender_invalid";
+                case "Google rejected the delegated token request: unauthorized_client": return "delegation_unauthorized_client";
+                case "Google rejected the delegated token request: invalid_grant": return "delegation_invalid_grant";
+                case "Google rejected the delegated token request: invalid_scope": return "delegation_invalid_scope";
+                case "Google rejected the delegated token request": return "delegation_rejected";
+                case "Could not acquire a delegated access token": return "delegation_token_failed";
+                case "Delegated access token was empty": return "delegation_token_empty";
+                case "Gmail API send failed":
+                case "Email sender failed": return "gmail_send_failed";
+            }
+
+            const string prefix = "Gmail API rejected the message (HTTP ";
+            if (reason != null && reason.Length == prefix.Length + 4 &&
+                reason.StartsWith(prefix, StringComparison.Ordinal) && reason.EndsWith(")", StringComparison.Ordinal) &&
+                int.TryParse(reason.Substring(prefix.Length, 3), NumberStyles.None, CultureInfo.InvariantCulture, out int status) &&
+                status >= 100 && status <= 599)
+                return "gmail_http_" + status.ToString(CultureInfo.InvariantCulture);
+            return "unknown";
+        }
     }
 
     /// <summary>

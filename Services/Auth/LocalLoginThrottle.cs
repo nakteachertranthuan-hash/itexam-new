@@ -16,27 +16,36 @@ namespace itexam_v2.Services.Auth
     /// <summary>
     /// Local-password throttling shared by all worker processes through SQL. Reserve before
     /// the expensive password proof; return the reservation only after a successful proof.
-    /// Fixed five-minute windows are anchored per bucket, not extended by rejected attempts.
+    /// Fixed windows are anchored per bucket, not extended by rejected attempts. Long network
+    /// suspicion tightens a short burst limit rather than locking a whole shared NAT for five minutes.
     /// </summary>
     internal sealed class LocalLoginThrottle
     {
         internal const int PairLimit = 8;
         internal const int AccountLimit = 30;
-        internal const int NetworkLimit = 300; // aggregate failures/in-flight only; large shared school NAT
-        internal const int WindowMinutes = 5;
-        internal const string RejectedMessage = "Đăng nhập chưa thành công. Vui lòng đợi vài phút và thử lại.";
-        internal const string InvalidCredentials = "Tài khoản hoặc mật khẩu không chính xác.";
+        internal const int NetworkSuspicionThreshold = 300; // aggregate failures/in-flight, not a blanket lock
+        internal const int NetworkBurstLimit = 300; // normal school NAT can admit a large concurrent login burst
+        internal const int SuspiciousBurstLimit = 15;
+        internal const int SuspiciousPairLimit = 2;
+        internal const int WindowSeconds = 5 * 60;
+        internal const int BurstSeconds = 30;
+        // Identical text for a bad proof and a blocked guess; never disclose account existence.
+        internal const string InvalidCredentials = "Đăng nhập chưa thành công. Hãy kiểm tra thông tin hoặc thử lại sau vài phút.";
+        internal const string RejectedMessage = InvalidCredentials;
         // This is intentionally not a credential. Same legacy work factor for an unknown/no-password account.
         internal const string DummyHash = "10000.AAAAAAAAAAAAAAAAAAAAAA==.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 
-        // The lock order is network, account, pair, in every reservation. SQL application
+        // The lock order is network aggregate, burst, account, pair, in every reservation/release. SQL application
         // locks are transaction-scoped and use only fixed-length, domain-separated digests.
         // No password hash computation or remote call occurs while these locks are held.
         private const string ReserveSql = @"
 SET NOCOUNT ON;
-DECLARE @now datetime2(3) = SYSUTCDATETIME(), @expires datetime2(3), @lockResult int;
+DECLARE @now datetime2(3) = SYSUTCDATETIME(), @lockResult int;
 DECLARE @resource nvarchar(255);
 SET @resource = N'ITExam.LocalLogin.' + @network;
+EXEC @lockResult = sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=3000;
+IF @lockResult < 0 THROW 51020, 'Local login throttle unavailable.', 1;
+SET @resource = N'ITExam.LocalLogin.' + @burst;
 EXEC @lockResult = sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=3000;
 IF @lockResult < 0 THROW 51020, 'Local login throttle unavailable.', 1;
 SET @resource = N'ITExam.LocalLogin.' + @account;
@@ -48,32 +57,58 @@ IF @lockResult < 0 THROW 51020, 'Local login throttle unavailable.', 1;
 
 -- Refresh the clock after lock acquisition. Never prolong a blocked window.
 SET @now = SYSUTCDATETIME();
-SET @expires = DATEADD(minute, @windowMinutes, @now);
-DECLARE @limits TABLE (BucketKey char(64) NOT NULL PRIMARY KEY, Ceiling int NOT NULL);
-INSERT @limits VALUES (@account,@accountLimit),(@pair,@pairLimit),(@network,@networkLimit);
+DECLARE @suspicious bit = 0;
+IF EXISTS(SELECT 1 FROM dbo.LocalLoginThrottleBuckets
+    WHERE BucketKey=@network AND ExpiresAtUtc>@now AND AttemptCount>=@networkSuspicionThreshold)
+    SET @suspicious = 1;
+-- No long aggregate deny. Suspicious-mode failed proofs are limited over the short
+-- burst window and a stricter account+peer bucket. This applies to known and
+-- unknown identifiers alike. A good proof immediately returns its own slot.
+DECLARE @limits TABLE (BucketKey char(64) NOT NULL PRIMARY KEY, Ceiling int NOT NULL,
+    WindowSeconds int NOT NULL, LockOrder int NOT NULL);
+INSERT @limits VALUES
+    (@network,2147483647,@windowSeconds,0),
+    (@burst,CASE WHEN @suspicious=1 THEN @suspiciousBurstLimit ELSE @burstLimit END,@burstSeconds,1),
+    (@account,@accountLimit,@windowSeconds,2),
+    (@pair,CASE WHEN @suspicious=1 THEN @suspiciousPairLimit ELSE @pairLimit END,@windowSeconds,3);
 IF EXISTS(SELECT 1 FROM dbo.LocalLoginThrottleBuckets b JOIN @limits l ON b.BucketKey=l.BucketKey
     WHERE b.ExpiresAtUtc>@now AND b.AttemptCount>=l.Ceiling)
 BEGIN
-    SELECT b.BucketKey,b.ExpiresAtUtc FROM dbo.LocalLoginThrottleBuckets b WHERE 1=0;
+    SELECT b.BucketKey,b.ExpiresAtUtc,CAST(0 AS int) AS LockOrder FROM dbo.LocalLoginThrottleBuckets b WHERE 1=0;
     RETURN;
 END;
 UPDATE b SET AttemptCount = CASE WHEN b.ExpiresAtUtc<=@now THEN 1 ELSE b.AttemptCount+1 END,
-    ExpiresAtUtc = CASE WHEN b.ExpiresAtUtc<=@now THEN @expires ELSE b.ExpiresAtUtc END
+    ExpiresAtUtc = CASE WHEN b.ExpiresAtUtc<=@now THEN DATEADD(second,l.WindowSeconds,@now) ELSE b.ExpiresAtUtc END
 FROM dbo.LocalLoginThrottleBuckets b JOIN @limits l ON b.BucketKey=l.BucketKey;
 INSERT dbo.LocalLoginThrottleBuckets(BucketKey,ExpiresAtUtc,AttemptCount)
-SELECT l.BucketKey,@expires,1 FROM @limits l
+SELECT l.BucketKey,DATEADD(second,l.WindowSeconds,@now),1 FROM @limits l
 WHERE NOT EXISTS(SELECT 1 FROM dbo.LocalLoginThrottleBuckets b WHERE b.BucketKey=l.BucketKey);
-SELECT b.BucketKey,b.ExpiresAtUtc FROM dbo.LocalLoginThrottleBuckets b JOIN @limits l ON b.BucketKey=l.BucketKey;";
+SELECT b.BucketKey,b.ExpiresAtUtc,l.LockOrder FROM dbo.LocalLoginThrottleBuckets b JOIN @limits l ON b.BucketKey=l.BucketKey ORDER BY l.LockOrder;";
 
         // Generation-safe release after a correct password. A late completion must never
         // decrement a freshly reset bucket, and a success never clears other failures.
         private const string ReleaseSql = @"
+SET NOCOUNT ON;
+DECLARE @lockResult int, @resource nvarchar(255);
+SET @resource = N'ITExam.LocalLogin.' + @key1;
+EXEC @lockResult = sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=3000;
+IF @lockResult < 0 THROW 51020, 'Local login throttle unavailable.', 1;
+SET @resource = N'ITExam.LocalLogin.' + @key2;
+EXEC @lockResult = sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=3000;
+IF @lockResult < 0 THROW 51020, 'Local login throttle unavailable.', 1;
+SET @resource = N'ITExam.LocalLogin.' + @key3;
+EXEC @lockResult = sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=3000;
+IF @lockResult < 0 THROW 51020, 'Local login throttle unavailable.', 1;
+SET @resource = N'ITExam.LocalLogin.' + @key4;
+EXEC @lockResult = sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=3000;
+IF @lockResult < 0 THROW 51020, 'Local login throttle unavailable.', 1;
 UPDATE dbo.LocalLoginThrottleBuckets
 SET AttemptCount=AttemptCount-1
 WHERE AttemptCount>0 AND
 ((BucketKey=@key1 AND ExpiresAtUtc=@expiry1) OR
  (BucketKey=@key2 AND ExpiresAtUtc=@expiry2) OR
- (BucketKey=@key3 AND ExpiresAtUtc=@expiry3));";
+ (BucketKey=@key3 AND ExpiresAtUtc=@expiry3) OR
+ (BucketKey=@key4 AND ExpiresAtUtc=@expiry4));";
 
         // Indexed expiry and a bounded amount of work outside the admission transaction.
         // READPAST skips locks on rows used by other login requests; do not touch active windows.
@@ -88,6 +123,7 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
         {
             public string BucketKey { get; set; }
             public DateTime ExpiresAtUtc { get; set; }
+            public int LockOrder { get; set; }
         }
 
         internal static string CanonicalPeer(string peer)
@@ -112,7 +148,8 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
                 ? "id:" + userId.ToString(CultureInfo.InvariantCulture)
                 : "name:" + (normalizedIdentifier ?? "").Trim().ToLowerInvariant();
             string network = CanonicalPeer(peer);
-            return new[] { Digest("account", identity), Digest("pair", identity + "|" + network), Digest("network", network) };
+            return new[] { Digest("account", identity), Digest("pair", identity + "|" + network),
+                Digest("network", network), Digest("network-burst", network) };
         }
 
         private static string Digest(string domain, string value)
@@ -130,45 +167,75 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
         {
             var keys = BucketKeys(userId, identifier, peer);
             List<Reservation> rows;
-            using (var transaction = _db.Database.BeginTransaction(IsolationLevel.ReadCommitted))
+            int? priorTimeout = _db.Database.CommandTimeout;
+            _db.Database.CommandTimeout = 15;
+            try
             {
-                rows = await _db.Database.SqlQuery<Reservation>(ReserveSql,
-                    KeyParameter("@account", keys[0]), KeyParameter("@pair", keys[1]), KeyParameter("@network", keys[2]),
-                    new SqlParameter("@accountLimit", AccountLimit), new SqlParameter("@pairLimit", PairLimit),
-                    new SqlParameter("@networkLimit", NetworkLimit), new SqlParameter("@windowMinutes", WindowMinutes))
-                    .ToListAsync();
-                if (rows.Count != 0 && rows.Count != 3)
-                    throw new InvalidOperationException("Unexpected local login reservation count.");
-                transaction.Commit();
+                using (var transaction = _db.Database.BeginTransaction(IsolationLevel.ReadCommitted))
+                {
+                    rows = await _db.Database.SqlQuery<Reservation>(ReserveSql,
+                        KeyParameter("@account", keys[0]), KeyParameter("@pair", keys[1]),
+                        KeyParameter("@network", keys[2]), KeyParameter("@burst", keys[3]),
+                        new SqlParameter("@accountLimit", AccountLimit), new SqlParameter("@pairLimit", PairLimit),
+                        new SqlParameter("@networkSuspicionThreshold", NetworkSuspicionThreshold),
+                        new SqlParameter("@burstLimit", NetworkBurstLimit), new SqlParameter("@suspiciousBurstLimit", SuspiciousBurstLimit),
+                        new SqlParameter("@suspiciousPairLimit", SuspiciousPairLimit),
+                        new SqlParameter("@windowSeconds", WindowSeconds), new SqlParameter("@burstSeconds", BurstSeconds))
+                        .ToListAsync();
+                    if (rows.Count != 0 && (rows.Count != 4 || !rows.Select(r => r.LockOrder).SequenceEqual(new[] { 0, 1, 2, 3 })))
+                        throw new InvalidOperationException("Unexpected local login reservation count/order.");
+                    transaction.Commit();
+                }
+            }
+            finally
+            {
+                _db.Database.CommandTimeout = priorTimeout;
             }
             // Failed cleanup cannot permit more guesses. It is intentionally best-effort;
             // at most 32 expired rows are removed per request, even for blocked requests.
             try
             {
+                _db.Database.CommandTimeout = 2;
                 await _db.Database.ExecuteSqlCommandAsync(CleanupSql);
             }
             catch (Exception ex)
             {
                 SafeErrors.Report(ex, "LocalLoginThrottle.Cleanup");
             }
-            return rows.Count == 3 ? rows : null;
+            finally
+            {
+                _db.Database.CommandTimeout = priorTimeout;
+            }
+            return rows.Count == 4 ? rows : null;
         }
 
         internal async Task ReleaseVerifiedAsync(List<Reservation> rows)
         {
-            if (rows == null || rows.Count != 3) return;
+            if (rows == null || rows.Count != 4 || !rows.Select(r => r.LockOrder).SequenceEqual(new[] { 0, 1, 2, 3 })) return;
+            int? priorTimeout = _db.Database.CommandTimeout;
             try
             {
+                _db.Database.CommandTimeout = 15;
                 // This private method is invoked exactly once by the login orchestration.
-                await _db.Database.ExecuteSqlCommandAsync(ReleaseSql,
-                    KeyParameter("@key1", rows[0].BucketKey), ExpiryParameter("@expiry1", rows[0].ExpiresAtUtc),
-                    KeyParameter("@key2", rows[1].BucketKey), ExpiryParameter("@expiry2", rows[1].ExpiresAtUtc),
-                    KeyParameter("@key3", rows[2].BucketKey), ExpiryParameter("@expiry3", rows[2].ExpiresAtUtc));
+                // The same ordered SQL app locks prevent a concurrent reserve vs release row-lock cycle.
+                using (var transaction = _db.Database.BeginTransaction(IsolationLevel.ReadCommitted))
+                {
+                    await _db.Database.ExecuteSqlCommandAsync(ReleaseSql,
+                        KeyParameter("@key1", rows[0].BucketKey), ExpiryParameter("@expiry1", rows[0].ExpiresAtUtc),
+                        KeyParameter("@key2", rows[1].BucketKey), ExpiryParameter("@expiry2", rows[1].ExpiresAtUtc),
+                        KeyParameter("@key3", rows[2].BucketKey), ExpiryParameter("@expiry3", rows[2].ExpiresAtUtc),
+                        KeyParameter("@key4", rows[3].BucketKey), ExpiryParameter("@expiry4", rows[3].ExpiresAtUtc));
+                    transaction.Commit();
+                }
             }
             catch (Exception ex)
             {
                 // The failed decrement remains a counted attempt, never a security bypass.
                 SafeErrors.Report(ex, "LocalLoginThrottle.Release");
+            }
+            finally
+            {
+                _db.Database.CommandTimeout = priorTimeout;
             }
         }
     }

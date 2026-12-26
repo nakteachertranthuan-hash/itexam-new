@@ -81,6 +81,18 @@ namespace itexam_v2.Tests
             Assert.That(http.FixtureResponse.Headers[SafeErrors.CorrelationHeader], Is.Null);
         }
 
+        [TestCase("Gmail API rejected the message (HTTP 403)", "gmail_http_403")]
+        [TestCase("Google rejected the delegated token request: invalid_grant", "delegation_invalid_grant")]
+        [TestCase("Gmail API rejected the message (HTTP 403) " + Sentinel, "unknown")]
+        [TestCase("token=" + Sentinel, "unknown")]
+        public void EmailDiagnosticOnlyAllowsFixedCodesAndStrictNumericStatus(string reason, string expectedCode)
+        {
+            var failure = new itexam_v2.Services.Email.EmailDeliveryException(
+                itexam_v2.Services.Email.EmailDeliveryStage.GmailApi, reason, new Exception(Sentinel));
+            string diagnostic = SafeErrors.Describe(failure, "Fixture.Email", "fixture-id");
+            Assert.That(diagnostic, Does.Contain("reason=" + expectedCode).And.Not.Contain(Sentinel).And.Not.Contain(reason));
+        }
+
         [Test]
         public void LocalLoginKeyNormalizationDoesNotTrustForwardedLists()
         {
@@ -92,7 +104,7 @@ namespace itexam_v2.Tests
                 Is.EqualTo(LocalLoginThrottle.BucketKeys(7, "another-alias@example.test", "::ffff:192.0.2.1")));
             Assert.That(LocalLoginThrottle.BucketKeys(0, " Unknown ", "192.0.2.1"),
                 Is.EqualTo(LocalLoginThrottle.BucketKeys(0, "unknown", "192.0.2.1")));
-            Assert.That(LocalLoginThrottle.BucketKeys(7, "example", "192.0.2.1").Distinct().Count(), Is.EqualTo(3));
+            Assert.That(LocalLoginThrottle.BucketKeys(7, "example", "192.0.2.1").Distinct().Count(), Is.EqualTo(4));
             Assert.That(LocalLoginThrottle.BucketKeys(7, "example", "192.0.2.1").All(key =>
                 key.Length == 64 && key.All(Uri.IsHexDigit)), Is.True);
             Assert.That(((IMigrationMetadata)new AddLocalLoginThrottle()).Target,
@@ -150,20 +162,51 @@ namespace itexam_v2.Tests
             start.SetResult(true);
             var reservations = await Task.WhenAll(contenders);
             Assert.That(reservations.Count(r => r != null), Is.EqualTo(LocalLoginThrottle.PairLimit));
+            var successfulReservations = reservations.Where(r => r != null).ToArray();
+            var released = successfulReservations[0];
             using (var db = Open(cs))
             {
                 var throttle = new LocalLoginThrottle(db);
                 Assert.That(await throttle.TryReserveAsync(account, "same-account", ip), Is.Null);
-                var released = reservations.First(r => r != null);
                 await throttle.ReleaseVerifiedAsync(released);
                 Assert.That(await throttle.TryReserveAsync(account, "retry", ip), Is.Not.Null);
+            }
+            // Both admission and release take the same network/burst/account/pair locks in
+            // the same order. Overlap independent processes; every returned proof releases
+            // exactly one reservation, and each admitted retry adds exactly one new count.
+            var overlap = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releases = successfulReservations.Skip(1).Take(4).Select(async reservation =>
+            {
+                using (var db = Open(cs))
+                {
+                    await overlap.Task;
+                    await new LocalLoginThrottle(db).ReleaseVerifiedAsync(reservation);
+                }
+            }).ToArray();
+            var retries = Enumerable.Range(0, 4).Select(async i =>
+            {
+                using (var db = Open(cs))
+                {
+                    await overlap.Task;
+                    return await new LocalLoginThrottle(db).TryReserveAsync(account, "retry-" + i, ip);
+                }
+            }).ToArray();
+            overlap.SetResult(true);
+            await Task.WhenAll(releases);
+            var admittedRetries = await Task.WhenAll(retries);
+            int expectedCount = LocalLoginThrottle.PairLimit - releases.Length + admittedRetries.Count(r => r != null);
+            using (var db = Open(cs))
+            {
+                var throttle = new LocalLoginThrottle(db);
+                foreach (var row in released)
+                    Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", row.BucketKey).SingleAsync(), Is.EqualTo(expectedCount));
                 // A fresh account at the same school NAT is not pair-throttled.
                 Assert.That(await throttle.TryReserveAsync(99102, "other", ip), Is.Not.Null);
                 // Expire only the bounded synthetic rows, then reset the time window.
                 await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.LocalLoginThrottleBuckets SET ExpiresAtUtc=DATEADD(second,-1,SYSUTCDATETIME())");
                 var newGeneration = await throttle.TryReserveAsync(account, "retry", ip);
                 Assert.That(newGeneration, Is.Not.Null);
-                await throttle.ReleaseVerifiedAsync(released);
+                await throttle.ReleaseVerifiedAsync(successfulReservations.Last()); // still outstanding in the expired generation
                 foreach (var row in newGeneration)
                     Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", row.BucketKey).SingleAsync(), Is.EqualTo(1));
             }
@@ -188,11 +231,35 @@ namespace itexam_v2.Tests
                 }
             using (var db = Open(cs))
             {
-                string networkKey = LocalLoginThrottle.BucketKeys(0, "", schoolPeer)[2];
-                Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", networkKey).SingleAsync(), Is.Zero);
-                // A network at its failed-attempt ceiling denies further unknown identifiers.
-                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.LocalLoginThrottleBuckets SET AttemptCount=@p0 WHERE BucketKey=@p1", LocalLoginThrottle.NetworkLimit, networkKey);
-                Assert.That(await new LocalLoginThrottle(db).TryReserveAsync(99000, "spray", schoolPeer), Is.Null);
+                var networkKeys = LocalLoginThrottle.BucketKeys(0, "", schoolPeer);
+                string networkKey = networkKeys[2], burstKey = networkKeys[3];
+                foreach (string key in new[] { networkKey, burstKey })
+                    Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", key).SingleAsync(), Is.Zero);
+                // Long aggregate suspicion tightens the short work budget, not a blanket
+                // 5-minute lockout of a school. Known and unknown identifiers use the same budget.
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.LocalLoginThrottleBuckets SET AttemptCount=@p0 WHERE BucketKey=@p1",
+                    LocalLoginThrottle.NetworkSuspicionThreshold, networkKey);
+                var limiter = new LocalLoginThrottle(db);
+                var newHealthy = await limiter.TryReserveAsync(99000, "healthy", schoolPeer);
+                Assert.That(newHealthy, Is.Not.Null);
+                await limiter.ReleaseVerifiedAsync(newHealthy);
+                Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", networkKey).SingleAsync(),
+                    Is.EqualTo(LocalLoginThrottle.NetworkSuspicionThreshold));
+                for (int i = 0; i < LocalLoginThrottle.SuspiciousPairLimit; i++)
+                    Assert.That(await limiter.TryReserveAsync(0, "unknown-spray", schoolPeer), Is.Not.Null);
+                Assert.That(await limiter.TryReserveAsync(0, "unknown-spray", schoolPeer), Is.Null);
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.LocalLoginThrottleBuckets SET AttemptCount=@p0, ExpiresAtUtc=DATEADD(second,30,SYSUTCDATETIME()) WHERE BucketKey=@p1",
+                    LocalLoginThrottle.SuspiciousBurstLimit, burstKey);
+                Assert.That(await limiter.TryReserveAsync(99001, "fresh-account", schoolPeer), Is.Null);
+                Assert.That(await limiter.TryReserveAsync(0, "another-unknown", schoolPeer), Is.Null);
+                // Expire only the short work window; long suspicion remains active.
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.LocalLoginThrottleBuckets SET ExpiresAtUtc=DATEADD(second,-1,SYSUTCDATETIME()) WHERE BucketKey=@p0", burstKey);
+                Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0 AND ExpiresAtUtc>SYSUTCDATETIME()", networkKey).SingleAsync(),
+                    Is.GreaterThanOrEqualTo(LocalLoginThrottle.NetworkSuspicionThreshold));
+                var afterShortWindow = await limiter.TryReserveAsync(99001, "fresh-account", schoolPeer);
+                Assert.That(afterShortWindow, Is.Not.Null);
+                await limiter.ReleaseVerifiedAsync(afterShortWindow);
+                Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", burstKey).SingleAsync(), Is.Zero);
                 // Old rows are removed without modifying active counters.
                 string staleKey = new string('A', 64);
                 await db.Database.ExecuteSqlCommandAsync("INSERT dbo.LocalLoginThrottleBuckets VALUES(@p0, DATEADD(hour,-2,SYSUTCDATETIME()),1)", staleKey);
@@ -237,6 +304,11 @@ namespace itexam_v2.Tests
             {
                 Assert.That(await db.Users.Where(u => u.Id == userId).Select(u => u.ActiveSessionStamp).SingleAsync(), Is.Null);
                 await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.LocalLoginThrottleBuckets SET ExpiresAtUtc=DATEADD(second,-1,SYSUTCDATETIME())");
+                // Simulate an active suspicious aggregate with a fresh short and pair
+                // window. A true proof remains possible instead of blocking every student.
+                string aggregateKey = LocalLoginThrottle.BucketKeys(userId, "audit-local-proof", peer)[2];
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.LocalLoginThrottleBuckets SET AttemptCount=@p0, ExpiresAtUtc=DATEADD(minute,5,SYSUTCDATETIME()) WHERE BucketKey=@p1",
+                    LocalLoginThrottle.NetworkSuspicionThreshold, aggregateKey);
             }
             var accepted = await SignIn(cs, "audit-local-proof", secret, peer);
             Assert.That(accepted.IsSuccess, Is.True, accepted.Message);
@@ -244,8 +316,71 @@ namespace itexam_v2.Tests
             using (var db = Open(cs))
             {
                 originalStamp = await db.Users.Where(u => u.Id == userId).Select(u => u.ActiveSessionStamp).SingleAsync();
-                foreach (string key in LocalLoginThrottle.BucketKeys(userId, "audit-local-proof", peer))
-                    Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", key).SingleAsync(), Is.Zero);
+                var keys = LocalLoginThrottle.BucketKeys(userId, "audit-local-proof", peer);
+                for (int i = 0; i < keys.Length; i++)
+                    Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", keys[i]).SingleAsync(),
+                        Is.EqualTo(i == 2 ? LocalLoginThrottle.NetworkSuspicionThreshold : 0));
+            }
+
+            // Actual password proof race on independent contexts, not just limiter calls:
+            // one correct and four incorrect proofs for the same account/aliases/peer.
+            int raceUserId;
+            using (var db = Open(cs))
+            {
+                var raceUser = NewStudent(await db.Classes.FirstAsync(), "audit-proof-race");
+                raceUser.PasswordHash = PasswordHasherHelper.HashPassword(secret);
+                db.Users.Add(raceUser);
+                await db.SaveChangesAsync();
+                raceUserId = raceUser.Id;
+            }
+            const string racePeer = "192.0.2.73";
+            var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var proofs = Enumerable.Range(0, 5).Select(async i =>
+            {
+                await start.Task;
+                return await SignIn(cs, i % 2 == 0 ? "audit-proof-race" : "audit-proof-race@example.test",
+                    i == 0 ? secret : "invalid-password", racePeer);
+            }).ToArray();
+            start.SetResult(true);
+            var proofResults = await Task.WhenAll(proofs);
+            Assert.That(proofResults.Count(r => r.IsSuccess), Is.EqualTo(1));
+            Assert.That(proofResults[0].IsSuccess, Is.True, proofResults[0].Message);
+            Assert.That(proofResults.Skip(1).All(r => !r.IsSuccess && r.Message == LocalLoginThrottle.InvalidCredentials), Is.True);
+            using (var db = Open(cs))
+            {
+                foreach (string key in LocalLoginThrottle.BucketKeys(raceUserId, "audit-proof-race", racePeer))
+                    Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", key).SingleAsync(), Is.EqualTo(4));
+                Assert.That(await db.Users.Where(u => u.Id == raceUserId).Select(u => u.ActiveSessionStamp).SingleAsync(), Is.Not.Null.And.Not.Empty);
+            }
+
+            // Independent SQL lock holder forces the documented 3-second app-lock limit.
+            // Even a correct password may not bypass an unavailable reservation.
+            const string lockedPeer = "192.0.2.74";
+            string lockedNetworkKey = LocalLoginThrottle.BucketKeys(userId, "audit-local-proof", lockedPeer)[2];
+            using (var blocker = new SqlConnection(cs))
+            {
+                blocker.Open();
+                using (var tx = blocker.BeginTransaction())
+                {
+                    using (var command = new SqlCommand(@"DECLARE @result int;
+                        EXEC @result=sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=3000;
+                        SELECT @result;", blocker, tx))
+                    {
+                        command.Parameters.AddWithValue("@resource", "ITExam.LocalLogin." + lockedNetworkKey);
+                        Assert.That(Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture), Is.GreaterThanOrEqualTo(0));
+                    }
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                    var timedOut = await SignIn(cs, "audit-local-proof", secret, lockedPeer);
+                    Assert.That(timedOut.IsSuccess, Is.False);
+                    Assert.That(timedOut.Message, Does.StartWith(LocalLoginThrottle.RejectedMessage).And.Not.Contain("lock"));
+                    Assert.That(timer.Elapsed, Is.LessThan(TimeSpan.FromSeconds(30)));
+                    tx.Rollback();
+                }
+            }
+            using (var db = Open(cs))
+            {
+                Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", lockedNetworkKey).SingleAsync(), Is.Zero);
+                Assert.That(await db.Users.Where(u => u.Id == userId).Select(u => u.ActiveSessionStamp).SingleAsync(), Is.EqualTo(originalStamp));
             }
 
             // Simulate an unavailable operational table without rolling back any later model

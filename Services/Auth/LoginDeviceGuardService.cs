@@ -572,7 +572,7 @@ namespace itexam_v2.Services.Auth
             }
             catch (Exception ex)
             {
-                return ReportCodeDeliveryFailure(destination,
+                return ReportCodeDeliveryFailure(
                     new EmailDeliveryException(EmailDeliveryStage.Render, "OTP email template rendering failed", ex));
             }
 
@@ -583,26 +583,31 @@ namespace itexam_v2.Services.Auth
             }
             catch (Exception ex)
             {
-                return ReportCodeDeliveryFailure(destination, ex as EmailDeliveryException ??
+                return ReportCodeDeliveryFailure(ex as EmailDeliveryException ??
                     new EmailDeliveryException(EmailDeliveryStage.GmailApi, "Email sender failed", ex));
             }
         }
 
-        private static model_Result<bool> ReportCodeDeliveryFailure(string destination, EmailDeliveryException failure)
+        private static model_Result<bool> ReportCodeDeliveryFailure(EmailDeliveryException failure)
         {
-            SafeErrors.Report(failure, "DeviceTransfer.Email." + failure.Stage);
-
+            string incident = SafeErrors.Report(failure, "DeviceTransfer.Email." + failure.Stage);
+            string message;
             switch (failure.Stage)
             {
                 case EmailDeliveryStage.Render:
-                    return model_Result<bool>.Fail("Không thể tạo email chứa mã OTP. Vui lòng thử lại hoặc liên hệ quản trị viên trường.");
+                    message = "Không thể tạo email chứa mã OTP. Vui lòng thử lại hoặc liên hệ quản trị viên trường.";
+                    break;
                 case EmailDeliveryStage.CredentialKeyLoad:
-                    return model_Result<bool>.Fail("Dịch vụ email OTP chưa sẵn sàng. Vui lòng liên hệ quản trị viên trường.");
+                    message = "Dịch vụ email OTP chưa sẵn sàng. Vui lòng liên hệ quản trị viên trường.";
+                    break;
                 case EmailDeliveryStage.TokenDelegation:
-                    return model_Result<bool>.Fail("Không thể xác thực dịch vụ gửi email OTP. Vui lòng thử lại sau hoặc liên hệ quản trị viên trường.");
+                    message = "Không thể xác thực dịch vụ gửi email OTP. Vui lòng thử lại sau hoặc liên hệ quản trị viên trường.";
+                    break;
                 default:
-                    return model_Result<bool>.Fail("Không thể gửi email chứa mã OTP. Vui lòng thử lại sau hoặc liên hệ quản trị viên trường.");
+                    message = "Không thể gửi email chứa mã OTP. Vui lòng thử lại sau hoặc liên hệ quản trị viên trường.";
+                    break;
             }
+            return model_Result<bool>.Fail(message + " (Mã sự cố: " + incident + ")");
         }
 
         private static string ConfiguredSecretCodeHash => ConfigurationManager.AppSettings[SecretCodeHashAppSetting];

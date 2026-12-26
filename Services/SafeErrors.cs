@@ -54,6 +54,8 @@ namespace itexam_v2.Services
                     detail += " SQL:" + sql.Number.ToString(CultureInfo.InvariantCulture) + "/" + sql.State.ToString(CultureInfo.InvariantCulture);
                 if (exception is Google.GoogleApiException google)
                     detail += " HTTP:" + ((int)google.HttpStatusCode).ToString(CultureInfo.InvariantCulture);
+                if (exception is itexam_v2.Services.Email.EmailDeliveryException email)
+                    detail += " stage=" + email.Stage + " reason=" + email.SafeDiagnosticCode;
                 var methods = new StackTrace(exception, false).GetFrames()?.Take(5)
                     .Select(f => f.GetMethod()).Where(m => m?.DeclaringType != null)
                     .Select(m => m.DeclaringType.FullName + "." + m.Name);
