@@ -17,13 +17,13 @@ jobs:
     if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/refactor/technical-audit-phase-1'
     runs-on: windows-2022
     timeout-minutes: 55
-    env:
-      LAB_RUNNER_ENV: ${{ runner.environment }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - name: Full IIS and local SQL Express synthetic lab
+        env:
+          LAB_RUNNER_ENV: ${{ runner.environment }}
         shell: powershell
         run: |
           & .\tools\Invoke-CiIisLoadLab.ps1
