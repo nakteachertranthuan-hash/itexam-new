@@ -172,7 +172,7 @@ namespace itexam_v2.Tests
                     var prepared=result.Data;
                     Assert.That(prepared.Rows.Count,Is.EqualTo(fixture.Count));
                     Assert.That(AdminStudentImportEnvelopeProtector.SameDigest(prepared.WorkbookDigest,AdminStudentImportEnvelopeProtector.Digest(fixture.Bytes)),Is.True);
-                    long cipherBytes=0,reserved=0;int errorCount=0;
+                    long cipherBytes=0,reserved=0;int errorCount=0;string jobHash=null;
                     for(int i=0;i<prepared.Rows.Count;i++)
                     {
                         var item=prepared.Rows[i];var expected=old.Data.Rows[i];int ordinal=i+1;
@@ -180,7 +180,9 @@ namespace itexam_v2.Tests
                         cipherBytes+=item.Cipher.Length;reserved+=item.Cipher.Length+(long)item.ResultReservation;
                         Assert.That(AdminStudentImportEnvelopeProtector.TryUnprotect(authority.Scope(prepared.JobId,ordinal,ImportEnvelopeKind.Input),
                             item.Cipher,out var plain),Is.True);
-                        Assert.That(ImportCanonicalRow.TryDecode(plain,out var canonical),Is.True);Array.Clear(plain,0,plain.Length);
+                        Assert.That(ImportPendingFrame.TryDecode(plain,out var canonical,out var defaultHash),Is.True);Array.Clear(plain,0,plain.Length);
+                        Assert.That((defaultHash==null)==canonical.IsError,Is.True);
+                        if(!canonical.IsError){if(jobHash==null)jobHash=defaultHash;Assert.That(defaultHash==jobHash,Is.True);}
                         Assert.That(canonical.DisplayRow,Is.EqualTo(expected.RowNumber));Assert.That(canonical.IsError,Is.EqualTo(expected.Status=="error"));
                         if(canonical.IsError)
                         {

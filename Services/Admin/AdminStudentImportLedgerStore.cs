@@ -55,7 +55,7 @@ namespace itexam_v2.Services.Admin
     // Dormant SQL-only primitive. No controller, background job, preview or UI
     // calls it in phase two. Caller must later derive prepared accounts solely
     // from the authenticated exact pending envelope, outside SQL transaction.
-    internal sealed class AdminStudentImportLedgerStore
+    internal sealed partial class AdminStudentImportLedgerStore
     {
         internal const int MaxActive=16, MaxRetained=128;
         internal const long MaxJobBytes=16L*1024*1024, MaxGlobalBytes=64L*1024*1024;

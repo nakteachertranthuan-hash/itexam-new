@@ -62,7 +62,7 @@ namespace itexam_v2.Services.Admin
                 SchoolId=school,ClassId=row.ClassId,SubjectId=row.SubjectId,Year=year,RoleText=row.RoleText,Username=row.Username,FullName=row.FullName,
                 ClassName=row.ClassName,SubjectCode=row.SubjectCode,ErrorMessage=row.IsValid?null:AdminUserImport.ToResult(row).Message};
             if(!c.Valid())return false;
-            try{var encoded=c.Encode();Array.Clear(encoded,0,encoded.Length);canonical=c;return true;}
+            try{var encoded=c.Encode();bool fits=encoded.Length<=AdminStudentImportEnvelopeProtector.MaxPlainBytes-512;Array.Clear(encoded,0,encoded.Length);if(!fits)return false;canonical=c;return true;}
             catch(Exception){return false;} // explicit entire-preview HOLD if exact row will not fit; never truncate
         }
         internal AdminImportRowResult Receipt(string activationCode)
@@ -125,6 +125,71 @@ namespace itexam_v2.Services.Admin
                 }
             }
             catch(Exception){return false;}
+        }
+    }
+
+    // Versioned pending payload, authenticated by the existing per-job/row purpose.
+    // One legacy default password hash per job is repeated only inside valid
+    // encrypted pending envelopes so restart preserves the exact job hash.
+    // Error rows contain no password hash; no raw hash metadata or new KDF format.
+    internal static class ImportPendingFrame
+    {
+        private const int Version=1;
+        private static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
+        private static bool HashShape(string hash)
+        {
+            if(string.IsNullOrEmpty(hash)||hash.Length>500)return false;
+            var p=hash.Split('.');
+            if(p.Length!=3||p[0]!="10000")return false;
+            try
+            {
+                var salt=Convert.FromBase64String(p[1]);var key=Convert.FromBase64String(p[2]);
+                try{return salt.Length==16&&key.Length==32&&Convert.ToBase64String(salt)==p[1]&&Convert.ToBase64String(key)==p[2];}
+                finally{Array.Clear(salt,0,salt.Length);Array.Clear(key,0,key.Length);}
+            }
+            catch(FormatException){return false;}
+        }
+        internal static byte[] Encode(ImportCanonicalRow row,string defaultHash)
+        {
+            if(row==null||(row.IsError?defaultHash!=null:!HashShape(defaultHash)))throw new InvalidOperationException();
+            byte[] canonical=row.Encode(),hash=defaultHash==null?null:Utf8.GetBytes(defaultHash);
+            try
+            {
+                using(var m=new MemoryStream())using(var w=new BinaryWriter(m,Utf8,true))
+                {
+                    w.Write(Version);w.Write(canonical.Length);w.Write(canonical);w.Write(hash==null?-1:hash.Length);
+                    if(hash!=null)w.Write(hash);
+                    w.Flush();var bytes=m.ToArray();if(m.TryGetBuffer(out var buffer))Array.Clear(buffer.Array,buffer.Offset,buffer.Count);
+                    if(bytes.Length>AdminStudentImportEnvelopeProtector.MaxPlainBytes){Array.Clear(bytes,0,bytes.Length);throw new InvalidOperationException();}
+                    return bytes;
+                }
+            }
+            finally{Array.Clear(canonical,0,canonical.Length);if(hash!=null)Array.Clear(hash,0,hash.Length);}
+        }
+        internal static bool TryDecode(byte[] bytes,out ImportCanonicalRow row,out string defaultHash)
+        {
+            row=null;defaultHash=null;
+            if(bytes==null||bytes.Length<1||bytes.Length>AdminStudentImportEnvelopeProtector.MaxPlainBytes)return false;
+            byte[] canonical=null,hash=null;
+            try
+            {
+                using(var m=new MemoryStream(bytes,false))using(var r=new BinaryReader(m,Utf8,true))
+                {
+                    if(r.ReadInt32()!=Version)return false;
+                    int n=r.ReadInt32();if(n<1||n>bytes.Length-12)return false;
+                    canonical=r.ReadBytes(n);if(canonical.Length!=n||!ImportCanonicalRow.TryDecode(canonical,out var decoded))return false;
+                    int len=r.ReadInt32();string text=null;
+                    if(len!=-1)
+                    {
+                        if(len<1||len>500||len>m.Length-m.Position)return false;
+                        hash=r.ReadBytes(len);text=Utf8.GetString(hash);
+                    }
+                    if(m.Position!=m.Length||(decoded.IsError?text!=null:!HashShape(text)))return false;
+                    row=decoded;defaultHash=text;return true;
+                }
+            }
+            catch(Exception){return false;}
+            finally{if(canonical!=null)Array.Clear(canonical,0,canonical.Length);if(hash!=null)Array.Clear(hash,0,hash.Length);}
         }
     }
 
@@ -208,9 +273,10 @@ namespace itexam_v2.Services.Admin
                         !AdminStudentImportEnvelopeProtector.SameDigest(r.ReadBytes(32),canonical)||m.Position!=m.Length)return false;
                 }
                 var job=Guid.NewGuid();var protectedRows=new List<ImportLedgerInput>(rows.Count);long reserved=0;
+                string defaultHash=rows.Any(r=>!r.IsError)?PasswordHasherHelper.HashPassword(AdminUserImport.DefaultPassword):null;
                 foreach(var row in rows)
                 {
-                    var bytes=row.Encode();
+                    var bytes=ImportPendingFrame.Encode(row,row.IsError?null:defaultHash);
                     try
                     {
                         if(!AdminStudentImportEnvelopeProtector.TryProtect(a.Scope(job,row.Ordinal,ImportEnvelopeKind.Input),bytes,out var cipher))return false;
@@ -268,6 +334,14 @@ namespace itexam_v2.Services.Admin
             SecurityStamp=_account.SecurityStamp,IsActive=_account.IsActive,CreatedAt=_account.CreatedAt,
             GoogleLinkPromptHandled=_account.GoogleLinkPromptHandled,ActivationCodeHash=_account.ActivationCodeHash};
         private PreparedImportRow(){}
+        // Only generates another server-owned email, never accepts caller fields.
+        // The original immutable code/hash/receipt remains the same.
+        internal PreparedImportRow RegenerateEmail()
+        {
+            var account=Account;account.Email=AdminUserImport.GenerateEmail(account.Role);
+            return new PreparedImportRow{JobId=JobId,Lease=Lease,Authority=Authority,Ordinal=Ordinal,
+                _digest=InputDigest,_receipt=ReceiptCipher,_account=account};
+        }
         internal static bool TryCreate(PendingImportRow pending,out PreparedImportRow prepared)
         {
             prepared=null;
@@ -278,13 +352,13 @@ namespace itexam_v2.Services.Admin
             {
                 var a=pending.Authority;
                 if(!AdminStudentImportEnvelopeProtector.TryUnprotect(a.Scope(pending.JobId,pending.Ordinal,ImportEnvelopeKind.Input),pending.Cipher,out plaintext)||
-                    !ImportCanonicalRow.TryDecode(plaintext,out var row)||!row.Matches(a,pending.Ordinal)||row.IsError)return false;
-                // Exact existing account generation semantics. This single-row proof
-                // has no email conflict fallback or batch shared default hash yet.
+                    !ImportPendingFrame.TryDecode(plaintext,out var row,out var defaultHash)||!row.Matches(a,pending.Ordinal)||row.IsError)return false;
+                // Exact existing account semantics: authenticated one per-job default
+                // hash, new activation code only for this pending preparation.
                 string code=AccountActivation.GenerateCode();
                 var account=new AppUser{Username=row.Username,FullName=row.FullName,Role=row.Role,SchoolId=row.SchoolId,
                     ClassId=row.ClassId,SubjectId=row.SubjectId,Email=AdminUserImport.GenerateEmail(row.Role),
-                    PasswordHash=PasswordHasherHelper.HashPassword(AdminUserImport.DefaultPassword),ActivationCodeHash=AccountActivation.HashCode(code)};
+                    PasswordHash=defaultHash,ActivationCodeHash=AccountActivation.HashCode(code)};
                 var result=row.Receipt(code);
                 receipt=Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(result));
                 if(!AdminStudentImportEnvelopeProtector.TryProtect(a.Scope(pending.JobId,pending.Ordinal,ImportEnvelopeKind.Result),receipt,out var cipher))return false;
@@ -296,8 +370,8 @@ namespace itexam_v2.Services.Admin
             finally{if(plaintext!=null)Array.Clear(plaintext,0,plaintext.Length);if(receipt!=null)Array.Clear(receipt,0,receipt.Length);}
         }
     }
-    // Exact error row preparation only. It has no account fields or SQL commit
-    // path; future error/batch ledger operation will consume this sealed receipt.
+    // Exact sealed error receipt, with no account fields. The batch ledger
+    // commits outcome2 atomically; valid-row fallback requires store proof.
     internal sealed class PreparedImportErrorRow
     {
         internal Guid JobId{get;private set;}
@@ -308,7 +382,13 @@ namespace itexam_v2.Services.Admin
         internal byte[] InputDigest=>(byte[])_digest.Clone();
         internal byte[] ReceiptCipher=>(byte[])_receipt.Clone();
         private PreparedImportErrorRow(){}
-        internal static bool TryCreate(PendingImportRow pending,out PreparedImportErrorRow prepared)
+        internal static bool TryCreate(PendingImportRow pending,out PreparedImportErrorRow prepared) => Create(pending,null,out prepared);
+        internal static bool TryCreateKnownFailure(PendingImportRow pending,AdminStudentImportLedgerStore.KnownFailureProof proof,out PreparedImportErrorRow prepared)
+        {
+            prepared=null;
+            return proof!=null&&proof.Matches(pending)&&Create(pending,proof,out prepared);
+        }
+        private static bool Create(PendingImportRow pending,AdminStudentImportLedgerStore.KnownFailureProof proof,out PreparedImportErrorRow prepared)
         {
             prepared=null;
             if(pending==null||pending.JobId==Guid.Empty||pending.Lease==Guid.Empty||pending.Authority?.IsValid!=true||
@@ -318,8 +398,21 @@ namespace itexam_v2.Services.Admin
             {
                 var a=pending.Authority;
                 if(!AdminStudentImportEnvelopeProtector.TryUnprotect(a.Scope(pending.JobId,pending.Ordinal,ImportEnvelopeKind.Input),pending.Cipher,out plaintext)||
-                    !ImportCanonicalRow.TryDecode(plaintext,out var row)||!row.Matches(a,pending.Ordinal)||!row.IsError)return false;
-                resultBytes=Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(row.Receipt(null)));
+                    !ImportPendingFrame.TryDecode(plaintext,out var row,out _)||!row.Matches(a,pending.Ordinal))return false;
+                AdminImportRowResult result;
+                if(proof==null){if(!row.IsError)return false;result=row.Receipt(null);}
+                else
+                {
+                    if(row.IsError)return false;result=row.Receipt(null);result.Status="error";
+                    switch(proof.Reason)
+                    {
+                        case AdminStudentImportLedgerStore.KnownFailure.UsernameExists: result.Message="Tên đăng nhập \""+row.Username+"\" đã tồn tại.";break;
+                        case AdminStudentImportLedgerStore.KnownFailure.EmailUnavailable: result.Message="Không tạo được email riêng cho tài khoản, vui lòng thử lại.";break;
+                        case AdminStudentImportLedgerStore.KnownFailure.Constraint: result.Message="Dữ liệu không còn thỏa ràng buộc (trường, lớp hoặc môn học có thể đã thay đổi; SQL 547).";break;
+                        default:return false;
+                    }
+                }
+                resultBytes=Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(result));
                 if(!AdminStudentImportEnvelopeProtector.TryProtect(a.Scope(pending.JobId,pending.Ordinal,ImportEnvelopeKind.Result),resultBytes,out var cipher))return false;
                 prepared=new PreparedImportErrorRow{JobId=pending.JobId,Lease=pending.Lease,Authority=a,Ordinal=pending.Ordinal,
                     _digest=pending.Digest,_receipt=cipher};return true;

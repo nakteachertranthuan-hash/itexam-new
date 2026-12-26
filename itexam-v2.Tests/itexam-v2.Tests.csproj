@@ -83,6 +83,7 @@
     <Compile Include="AdminUserImportTests.cs" />
     <Compile Include="AdminStudentImportLedgerTests.cs" />
     <Compile Include="AdminStudentImportWorkbookPreparationTests.cs" />
+    <Compile Include="AdminStudentImportBatchLifecycleTests.cs" />
     <Compile Include="ActivationReissueTests.cs" />
     <Compile Include="ExamPdfLinksTests.cs" />
     <Compile Include="QuestionWordImportTests.cs" />

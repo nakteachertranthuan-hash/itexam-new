@@ -198,7 +198,7 @@ namespace itexam_v2.Tests
             using(var db=Open(cs))Assert.That(Store(db).CommitPrepared(stale),Is.EqualTo(ImportLedgerDecision.Denied));
             foreach(var forged in new[]{forgedName,forgedClass,forgedRole})
             {
-                var forgedBytes=forged.Encode();
+                var forgedBytes=ImportPendingFrame.Encode(forged,PasswordHasherHelper.HashPassword(AdminUserImport.DefaultPassword));
                 Assert.That(AdminStudentImportEnvelopeProtector.TryProtect(a.Scope(id,1,ImportEnvelopeKind.Input),forgedBytes,out var forgedCipher),Is.True);
                 Array.Clear(forgedBytes,0,forgedBytes.Length);
                 Assert.That(PreparedImportRow.TryCreate(new PendingImportRow(id,lease,a,1,forgedCipher,
