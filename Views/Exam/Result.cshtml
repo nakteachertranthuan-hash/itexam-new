@@ -18,7 +18,7 @@
     int partialCount = Model.QuestionReviews.Count(q => !q.IsPendingManualGrade && !q.IsCorrect && q.EarnedScore > 0);
     int wrongCount = Model.QuestionReviews.Count(q => !q.IsPendingManualGrade && !q.IsCorrect && q.EarnedScore == 0);
     int practiceableWrongCount = Model.QuestionReviews.Count(q =>
-        !q.IsPendingManualGrade && !q.IsCorrect && q.QuestionType != QuestionType.CloudPractice);
+        !q.IsPendingManualGrade && !q.IsCorrect && !q.HistoricalContentUnavailable && q.QuestionType != QuestionType.CloudPractice);
 
     // Kiểm tra vai trò người đang xem để hiển thị đúng nút điều hướng
     var currentUser = new SessionHelper().GetCurrentSession();
@@ -332,6 +332,18 @@
                         </div>
 
                         <div class="card-body">
+                            @if (item.HistoricalContentUnavailable)
+                            {
+                                <div class="alert alert-info small">Không có phiên bản câu hỏi lịch sử đã lưu để đối chiếu an toàn. Điểm và kết quả đã chấm được giữ nguyên.</div>
+                                if (!string.IsNullOrEmpty(item.StudentAnswerJson) && item.StudentAnswerJson.Length <= 65536)
+                                {
+                                    <p class="small mb-1">Câu trả lời của em đã lưu:</p>
+                                    <pre class="small text-wrap">@item.StudentAnswerJson</pre>
+                                }
+                            }
+                            else
+                            {
+                            <div class="historical-review-content">
                             <!-- Đề bài câu hỏi -->
                             <div class="question-stem mb-3" id="review-stem-@item.QuestionId">
                                 @Html.Raw(itexam_v2.Helpers.Security.RichTextHtml.Sanitize(item.ContentHtml))
@@ -560,6 +572,8 @@
                                 <div class="alert alert-warning small mt-2">Dữ liệu trả lời lịch sử không tái hiện được an toàn. Điểm đã chấm không bị thay đổi.</div>
                             }
                             <div hidden id="rev-student-@item.QuestionId">@safeHistoricalAnswer</div>
+                            </div>
+                            }
                         </div>
                     </div>
                 }

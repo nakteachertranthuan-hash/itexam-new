@@ -761,6 +761,144 @@ FROM dbo.__MigrationHistory;";
 
 
         [Test]
+        public async Task ReleasedHistoricalReviewNeverRevealsReusedHiddenQuestionRevision()
+        {
+            var configured = Environment.GetEnvironmentVariable("ITEXAM_ATTEMPT_TEST_SQL");
+            if (string.IsNullOrWhiteSpace(configured)) Assert.Ignore("Set ITEXAM_ATTEMPT_TEST_SQL for a fresh private LocalDB database.");
+            var sql = new SqlConnectionStringBuilder(configured);
+            Assert.That(sql.DataSource, Is.EqualTo(@"(localdb)\ITExam_CI").IgnoreCase);
+            Assert.That(sql.IntegratedSecurity, Is.True);
+            Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_AttemptRace_"));
+            Assert.That(sql.FailoverPartner, Is.Empty);
+            Assert.That(sql.AttachDBFilename, Is.Empty);
+            new DbMigrator(new Configuration { TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient") }).Update();
+
+            const string a = "{\"selectedId\":\"A\"}", b = "{\"selectedId\":\"B\"}";
+            const string oldOptions = "{\"options\":[{\"id\":\"A\",\"text\":\"Released A\"},{\"id\":\"B\",\"text\":\"Released B\"}]}";
+            const string newOptions = "{\"options\":[{\"id\":\"A\",\"text\":\"Unreleased A\"},{\"id\":\"B\",\"text\":\"Unreleased B\",\"isCorrect\":true}]}";
+            var student = new UserSessionModel { Role = UserRole.Student, Grade = GradeLevel.Grade6 };
+            int questionId, oldExamId, newExamId, legacyExamId, oldAttemptId, newAttemptId, legacyAttemptId;
+            using (var db = OpenContext(sql.ConnectionString))
+            {
+                var account = db.Users.Single(u => u.Username == "hs_khoi6");
+                student.UserId = account.Id; student.SchoolId = account.SchoolId; student.ClassId = account.ClassId;
+                var question = new Question { Grade = GradeLevel.Grade6, SchoolId = student.SchoolId,
+                    CreatedByUserId = student.UserId, QuestionType = QuestionType.SingleChoice,
+                    ContentHtml = "<p>Released original stem</p>", OptionsJson = oldOptions,
+                    AnswerKeyJson = a, ExplanationHtml = "<p>Released original explanation</p>" };
+                db.Questions.Add(question);
+                await db.SaveChangesAsync();
+                questionId = question.Id;
+                var now = DateTime.Now.AddHours(-3);
+                Func<string,bool,Exam> makeExam = (title, published) => new Exam
+                {
+                    Title = title, Grade = GradeLevel.Grade6, IsPublished = true, MaxAttempts = 1,
+                    SchoolId = student.SchoolId, CreatedByUserId = student.UserId, AllowStudentViewResult = published,
+                    ExamQuestions = new System.Collections.Generic.HashSet<ExamQuestion>
+                    { new ExamQuestion { QuestionId = questionId, Score = 1m, OrderIndex = 1 } }
+                };
+                var oldExam = makeExam("QA released original", true);
+                var newExam = makeExam("QA hidden revision", false);
+                var legacyExam = makeExam("QA released legacy", true);
+                db.Exams.AddRange(new[] { oldExam, newExam, legacyExam }); await db.SaveChangesAsync();
+                oldExamId=oldExam.Id; newExamId=newExam.Id; legacyExamId=legacyExam.Id;
+                Func<int,DateTime,ExamAttempt> makeAttempt = (id, start) => new ExamAttempt
+                {
+                    ExamId=id, StudentId=student.UserId, ClassId=student.ClassId, StartTime=start,
+                    ExpiresAt=start.AddMinutes(30), SubmitTime=start.AddMinutes(5), Status=ExamAttemptStatus.Submitted
+                };
+                var oldAttempt = makeAttempt(oldExamId, now);
+                var newAttempt = makeAttempt(newExamId, now.AddHours(1));
+                var legacyAttempt = makeAttempt(legacyExamId, now.AddHours(2));
+                db.ExamAttempts.AddRange(new[] { oldAttempt, newAttempt, legacyAttempt }); await db.SaveChangesAsync();
+                oldAttemptId=oldAttempt.Id; newAttemptId=newAttempt.Id; legacyAttemptId=legacyAttempt.Id;
+                var oldAnswer = ExamWorkflowService.NewPinnedAnswer(oldAttemptId,
+                    new ExamQuestion { QuestionId=questionId, Question=question, Score=1m }, now);
+                oldAnswer.StudentAnswerJson=b; oldAnswer.AnswerRevision=1;
+                question.ContentHtml="<p>Unreleased revised stem</p>"; question.OptionsJson=newOptions;
+                question.AnswerKeyJson=b; question.ExplanationHtml="<p>Unreleased revised explanation</p>";
+                var newAnswer = ExamWorkflowService.NewPinnedAnswer(newAttemptId,
+                    new ExamQuestion { QuestionId=questionId, Question=question, Score=1m }, now.AddHours(1));
+                newAnswer.StudentAnswerJson=a; newAnswer.AnswerRevision=1;
+                var legacyAnswer = new ExamAttemptAnswer { AttemptId=legacyAttemptId, QuestionId=questionId,
+                    StudentAnswerJson=b, AnswerRevision=7, EarnedScore=0.25m, MaxScoreAtStart=1m };
+                legacyAttempt.TotalScore=0.25m;
+                db.ExamAttemptAnswers.AddRange(new[] { oldAnswer, newAnswer, legacyAnswer }); await db.SaveChangesAsync();
+            }
+
+            using (var db = OpenContext(sql.ConnectionString))
+            {
+                var workflow = Service(db, student);
+                var review = await workflow.GetAttemptResultAsync(oldAttemptId, student);
+                Assert.That(review.IsSuccess, Is.True, review.Message);
+                Assert.That(review.Data.QuestionReviews.Single().AnswerKeyJson, Is.EqualTo(a));
+                var hidden = await workflow.GetAttemptResultAsync(newAttemptId, student);
+                Assert.That(hidden.IsSuccess, Is.True, hidden.Message);
+                Assert.That(hidden.Data.ResultWithheld, Is.True);
+                Assert.That(hidden.Data.QuestionReviews, Is.Empty);
+                var legacy = await workflow.GetAttemptResultAsync(legacyAttemptId, student);
+                Assert.That(legacy.IsSuccess, Is.True, legacy.Message);
+                var row = legacy.Data.QuestionReviews.Single();
+                Assert.That(row.HistoricalContentUnavailable, Is.True);
+                Assert.That(new[] { row.ContentHtml,row.OptionsJson,row.AnswerKeyJson,row.ExplanationHtml }, Is.All.Null);
+                Assert.That(row.StudentAnswerJson, Is.EqualTo(b));
+                Assert.That(row.EarnedScore, Is.EqualTo(0.25m)); Assert.That(legacy.Data.TotalScore, Is.EqualTo(0.25m));
+                var staff = await workflow.GetAttemptResultAsync(legacyAttemptId, new UserSessionModel { Role=UserRole.Admin });
+                Assert.That(staff.IsSuccess, Is.True, staff.Message);
+                Assert.That(staff.Data.QuestionReviews.Single().AnswerKeyJson, Is.EqualTo(b), "Authorized staff legacy behavior remains unchanged.");
+
+                var practice = new WrongQuestionPracticeService(db, new QuestionStrategyFactory());
+                var page = await practice.GetWrongQuestionsAsync(student, oldExamId, true);
+                Assert.That(page.IsSuccess, Is.True, page.Message);
+                var item = page.Data.Items.Single(x=>x.QuestionId==questionId);
+                Assert.That(item.ContentHtml, Does.Contain("Released original stem"));
+                Assert.That(item.ClientOptionsJson, Does.Contain("Released A").And.Not.Contain("Unreleased").And.Not.Contain("isCorrect"));
+                Assert.That(item.WrongTimesInExams, Is.EqualTo(1));
+                Assert.That(page.Data.ExamFilters.Any(x=>x.ExamId==newExamId||x.ExamId==legacyExamId), Is.False);
+                var wrong = await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel { QuestionId=questionId, StudentAnswerJson=b }, student);
+                Assert.That(wrong.IsSuccess, Is.True, wrong.Message); Assert.That(wrong.Data.IsCorrect, Is.False);
+                Assert.That(wrong.Data.ExplanationHtml, Is.EqualTo("<p>Released original explanation</p>"));
+                var right = await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel { QuestionId=questionId, StudentAnswerJson=a }, student);
+                Assert.That(right.IsSuccess, Is.True, right.Message); Assert.That(right.Data.IsCorrect, Is.True);
+                Assert.That(right.Data.PracticeAttempts, Is.EqualTo(2));
+                var foreign = new UserSessionModel { Role=UserRole.Student, UserId=student.UserId+999999, SchoolId=student.SchoolId, Grade=student.Grade };
+                Assert.That((await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel { QuestionId=questionId, StudentAnswerJson=b }, foreign)).IsSuccess, Is.False);
+                Assert.That((await workflow.GetAttemptResultAsync(newAttemptId, foreign)).IsSuccess, Is.False);
+
+                var dashboard = new itexam_v2.Services.Dashboard.DashboardService(db, new StudentAuth(student),
+                    new GoogleDriveStorageProvider(() => { throw new InvalidOperationException("No Drive access in disclosure fixture."); }));
+                var catalog = await workflow.GetAvailableExamsForStudentAsync(student);
+                Assert.That(catalog.Data.Single(x=>x.ExamId==newExamId).HighestScore, Is.Null);
+                Assert.That(catalog.Data.Single(x=>x.ExamId==legacyExamId).HighestScore, Is.EqualTo(0.25m));
+                var history = await dashboard.GetStudentExamHistoryAsync(student, 1);
+                Assert.That(history.Data.Attempts.Single(x=>x.AttemptId==newAttemptId).TotalScore, Is.Null);
+                Assert.That(history.Data.Attempts.Single(x=>x.AttemptId==legacyAttemptId).TotalScore, Is.EqualTo(0.25m));
+                Assert.That((await dashboard.ExportExamResultsAsync(newExamId, student)).IsSuccess, Is.False);
+                Assert.That((await workflow.GetAttemptPracticeGradeDetailsAsync(newAttemptId, student)).IsSuccess, Is.False);
+
+                db.Exams.Single(x=>x.Id==oldExamId).AllowStudentViewResult=false; await db.SaveChangesAsync();
+                Assert.That((await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel { QuestionId=questionId, StudentAnswerJson=a }, student)).IsSuccess, Is.False);
+                db.Exams.Single(x=>x.Id==newExamId).AllowStudentViewResult=true; await db.SaveChangesAsync();
+                var nowReleased = await practice.CheckPracticeAnswerAsync(new WrongQuestionPracticeCheckInputModel { QuestionId=questionId, StudentAnswerJson=b }, student);
+                Assert.That(nowReleased.IsSuccess, Is.True, nowReleased.Message); Assert.That(nowReleased.Data.IsCorrect, Is.True);
+                Assert.That(nowReleased.Data.ExplanationHtml, Is.EqualTo("<p>Unreleased revised explanation</p>"));
+            }
+            using (var db = OpenContext(sql.ConnectionString))
+            {
+                var attempts=db.ExamAttempts.AsNoTracking().Where(x=>x.Id==oldAttemptId||x.Id==newAttemptId||x.Id==legacyAttemptId).ToList();
+                Assert.That(attempts.Single(x=>x.Id==legacyAttemptId).TotalScore, Is.EqualTo(0.25m));
+                Assert.That(attempts.All(x=>x.Status==ExamAttemptStatus.Submitted), Is.True);
+                var answers=db.ExamAttemptAnswers.AsNoTracking().Where(x=>x.AttemptId==oldAttemptId||x.AttemptId==newAttemptId||x.AttemptId==legacyAttemptId).ToList();
+                Assert.That(answers.Single(x=>x.AttemptId==oldAttemptId).StudentAnswerJson, Is.EqualTo(b));
+                Assert.That(answers.Single(x=>x.AttemptId==newAttemptId).AnswerKeyJsonAtStart, Is.EqualTo(b));
+                Assert.That(answers.Single(x=>x.AttemptId==legacyAttemptId).AnswerRevision, Is.EqualTo(7));
+                Assert.That(answers.Single(x=>x.AttemptId==legacyAttemptId).EarnedScore, Is.EqualTo(0.25m));
+                Assert.That(answers.Single(x=>x.AttemptId==legacyAttemptId).QuestionTypeAtStart, Is.Null);
+                TestContext.WriteLine("EXAM03 synthetic released historical snapshot, hidden reused revision, legacy receipt, catalog/history, student export denial, disclosed policy toggle: pass; official scores/revisions unchanged.");
+            }
+        }
+
+        [Test]
         public void StateChangingNavigationActionsRequirePostRoleAndCsrf()
         {
             foreach (var entry in new[]

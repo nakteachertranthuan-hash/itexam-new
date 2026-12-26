@@ -84,7 +84,17 @@ namespace itexam_v2.Tests
                     Exam = new Exam { SchoolId = 2, AllowStudentViewResult = true }
                 }
             };
-            var answers = new[] { hidden, published, foreign }.AsQueryable();
+            var legacy = new ExamAttemptAnswer
+            {
+                QuestionId = 4, Question = BuildSingleChoiceQuestion(4),
+                Attempt = published.Attempt
+            };
+            foreach (var item in new[] { hidden, published, foreign })
+            {
+                item.QuestionTypeAtStart = QuestionType.SingleChoice;
+                item.ScoringRuleAtStart = QuestionScoringRule.AllOrNothing;
+            }
+            var answers = new[] { hidden, published, foreign, legacy }.AsQueryable();
             Assert.That(WrongQuestionPracticeService.PublishedWrongAnswers(answers, 7, 2)
                 .Select(a => a.QuestionId), Is.EqualTo(new[] { 2 }));
 

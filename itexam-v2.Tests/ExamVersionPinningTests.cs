@@ -183,7 +183,7 @@ namespace ItExam.Tests
         }
 
         [Test]
-        public void ResultProjectionPreservesLegacyReviewAndRedactsPracticeKeysForStudentAndTeacher()
+        public void ResultProjectionWithholdsUnpinnedContentOnlyForStudentAndRedactsPracticeKeysForBoth()
         {
             var eq = ExamQuestionV1();
             var attempt = Attempt(eq);
@@ -204,8 +204,19 @@ namespace ItExam.Tests
                 var result = ExamWorkflowService.BuildAttemptResult(attempt, new UserSessionModel { Role = role });
                 var legacyReview = result.QuestionReviews[0];
                 Assert.That(legacyReview.DisplayOrder, Is.EqualTo(1));
-                Assert.That(legacyReview.OptionsJson, Is.EqualTo(OptionsV2));
-                Assert.That(legacyReview.AnswerKeyJson, Is.EqualTo(KeyB));
+                Assert.That(legacyReview.HistoricalContentUnavailable, Is.EqualTo(role == UserRole.Student));
+                if (role == UserRole.Student)
+                {
+                    Assert.That(legacyReview.ContentHtml, Is.Null);
+                    Assert.That(legacyReview.OptionsJson, Is.Null);
+                    Assert.That(legacyReview.AnswerKeyJson, Is.Null);
+                    Assert.That(legacyReview.ExplanationHtml, Is.Null);
+                }
+                else
+                {
+                    Assert.That(legacyReview.OptionsJson, Is.EqualTo(OptionsV2));
+                    Assert.That(legacyReview.AnswerKeyJson, Is.EqualTo(KeyB));
+                }
                 Assert.That(legacyReview.StudentAnswerJson, Is.EqualTo(KeyB));
                 Assert.That(legacyReview.EarnedScore, Is.EqualTo(3m));
 
