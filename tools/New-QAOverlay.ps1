@@ -2,8 +2,9 @@
 param([Parameter(Mandatory=$true)][string]$OutputDirectory,
       [Parameter(Mandatory=$true)][string]$SourceCommit)
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REF -ne 'refs/heads/refactor/technical-audit-phase-1') {
-    throw 'QA artifact may only be built on the isolated audit CI branch.'
+$allowedRefs = @('refs/heads/refactor/technical-audit-phase-1', 'refs/heads/perf/submit-combined-review-20261226')
+if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REF -cnotin $allowedRefs) {
+    throw 'QA artifact may only be built on an explicitly approved isolated audit CI branch.'
 }
 if ($SourceCommit -cne $env:GITHUB_SHA -or $SourceCommit -notmatch '^[0-9a-f]{40}$') { throw 'Source commit mismatch.' }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path

@@ -4,10 +4,13 @@ using System.Linq;
 using System.Net;
 using System.Web;
 using System.Web.Mvc;
+using System.Web.Mvc.Async;
 using System.Web.Routing;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
+using itexam_v2.Controllers;
+using itexam_v2.Models.Exams;
 using itexam_v2.Helpers.Session;
 using itexam_v2.Services;
 using itexam_v2.Services.Auth;
@@ -40,6 +43,45 @@ namespace itexam_v2.Filters
         /// </summary>
         public bool RequireCompletedProfile { get; set; } = true;
 
+        // Explicit opt-in pair for the exact POST Exam/SubmitExam only. No request cache.
+        public bool DeferToSubmitAuthorization { get; set; }
+        public bool ConsolidatesSubmitAuthorization { get; set; }
+
+        internal bool CanDeferToSubmitAction(ActionDescriptor descriptor, string httpMethod)
+        {
+            if (!DeferToSubmitAuthorization || ConsolidatesSubmitAuthorization || VerifyWithDatabase || Order != -1 ||
+                !RequireCompletedProfile || _allowedRoles.Length != 2 ||
+                !_allowedRoles.Contains(UserRole.Student) || !_allowedRoles.Contains(UserRole.Teacher) ||
+                !string.Equals(httpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            // MVC 5's task action invoker uses TaskAsyncActionDescriptor. Unknown/custom
+            // descriptor shapes or ambiguous policies keep the normal authorization path.
+            var action = descriptor as TaskAsyncActionDescriptor;
+            if (action == null || action.GetType() != typeof(TaskAsyncActionDescriptor) ||
+                action.ControllerDescriptor.ControllerType != typeof(ExamController) ||
+                !string.Equals(action.ActionName, nameof(ExamController.SubmitExam), StringComparison.Ordinal) ||
+                action.TaskMethodInfo != typeof(ExamController).GetMethod(nameof(ExamController.SubmitExam),
+                    new[] { typeof(SubmitExamInputModel) }) ||
+                !action.IsDefined(typeof(HttpPostAttribute), false) ||
+                action.IsDefined(typeof(AllowAnonymousAttribute), true) ||
+                action.ControllerDescriptor.IsDefined(typeof(AllowAnonymousAttribute), true) ||
+                action.IsDefined(typeof(OverrideAuthorizationAttribute), true) ||
+                action.ControllerDescriptor.IsDefined(typeof(OverrideAuthorizationAttribute), true) ||
+                !FilterProviders.Providers.Any(p => p.GetType() == typeof(FilterAttributeFilterProvider)))
+                return false;
+
+            var csrf = action.GetCustomAttributes(typeof(ValidateAntiForgeryTokenAttribute), false)
+                .OfType<ValidateAntiForgeryTokenAttribute>().ToArray();
+            if (csrf.Length != 1 || csrf[0].Order != 1) return false;
+            var actionPolicies = action.GetCustomAttributes(typeof(CustomAuthAttribute), false)
+                .OfType<CustomAuthAttribute>().ToArray();
+            return actionPolicies.Length == 1 && actionPolicies[0].GetType() == typeof(CustomAuthAttribute) &&
+                actionPolicies[0].ConsolidatesSubmitAuthorization && !actionPolicies[0].DeferToSubmitAuthorization &&
+                actionPolicies[0].VerifyWithDatabase && actionPolicies[0].RequireCompletedProfile && actionPolicies[0].Order == -1 &&
+                actionPolicies[0]._allowedRoles.SequenceEqual(new[] { UserRole.Student });
+        }
+
         public CustomAuthAttribute(params UserRole[] allowedRoles)
         {
             _allowedRoles = allowedRoles ?? new UserRole[0];
@@ -58,7 +100,8 @@ namespace itexam_v2.Filters
             finally { metrics.Auth(LoadMetrics.ElapsedMs(start)); }
         }
 
-        private void AuthorizeRequest(AuthorizationContext filterContext)
+        internal void AuthorizeRequest(AuthorizationContext filterContext, ISessionHelper sessionHelper = null,
+            Func<ItExamDbContext> createDb = null)
         {
             if (filterContext == null)
             {
@@ -74,7 +117,12 @@ namespace itexam_v2.Filters
                 return;
             }
 
-            var sessionHelper = new SessionHelper();
+            // Defer only this explicit controller instance. The exact action's own
+            // full authorization executes later, before anti-forgery and the action.
+            if (DeferToSubmitAuthorization && GetType() == typeof(CustomAuthAttribute) && CanDeferToSubmitAction(filterContext.ActionDescriptor,
+                filterContext.HttpContext.Request.HttpMethod)) return;
+
+            sessionHelper = sessionHelper ?? new SessionHelper();
             var currentSession = sessionHelper.GetCurrentSession();
 
             // 2. Chưa đăng nhập
@@ -87,7 +135,7 @@ namespace itexam_v2.Filters
 
             string httpMethod = filterContext.HttpContext.Request.HttpMethod;
             bool isStateChangingRequest = !string.Equals(httpMethod, "GET", StringComparison.OrdinalIgnoreCase);
-            using (var db = new ItExamDbContext())
+            using (var db = createDb == null ? new ItExamDbContext() : createDb())
             {
                 var verifyService = new AuthVerificationService(db, sessionHelper);
                 var verifyResult = verifyService.VerifyActiveSession(

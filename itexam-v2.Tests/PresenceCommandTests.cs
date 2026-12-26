@@ -1,5 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Security.Principal;
+using System.Text;
+using System.Web;
+using System.Web.Hosting;
+using System.Web.Helpers;
+using System.Web.Mvc;
+using System.Web.Mvc.Async;
+using System.Web.Routing;
 using System.Data.Common;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
@@ -11,6 +20,8 @@ using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
+using itexam_v2.Controllers;
+using itexam_v2.Filters;
 using itexam_v2.Helpers.Session;
 using itexam_v2.Migrations;
 using itexam_v2.Models.Entities;
@@ -131,6 +142,369 @@ namespace itexam_v2.Tests
                 Assert.That(LoginDeviceGuardService.TryConsume(transfer, teacher, DateTime.UtcNow), Is.False);
                 transaction.Commit();
             }
+        }
+
+
+        [Test]
+        public void SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy()
+        {
+            var submit = SubmitDescriptor();
+            var broad = typeof(ExamController).GetCustomAttributes(typeof(CustomAuthAttribute), false)
+                .Cast<CustomAuthAttribute>().Single();
+            Assert.That(broad.CanDeferToSubmitAction(submit, "POST"), Is.True);
+            Assert.That(broad.CanDeferToSubmitAction(submit, "GET"), Is.False);
+            Assert.That(broad.CanDeferToSubmitAction(submit, "HEAD"), Is.False);
+            Assert.That(broad.CanDeferToSubmitAction(null, "POST"), Is.False);
+            Assert.That(new CustomAuthAttribute(UserRole.Student, UserRole.Teacher)
+                .CanDeferToSubmitAction(submit, "POST"), Is.False);
+            Assert.That(new CustomAuthAttribute(UserRole.Student, UserRole.Admin)
+                { DeferToSubmitAuthorization = true }.CanDeferToSubmitAction(submit, "POST"), Is.False);
+            var save = new TaskAsyncActionDescriptor(typeof(ExamController).GetMethod(nameof(ExamController.SaveAnswer)),
+                nameof(ExamController.SaveAnswer), new ReflectedAsyncControllerDescriptor(typeof(ExamController)));
+            Assert.That(broad.CanDeferToSubmitAction(save, "POST"), Is.False);
+            var alias = new TaskAsyncActionDescriptor(submit.TaskMethodInfo, "Alias",
+                new ReflectedAsyncControllerDescriptor(typeof(ExamController)));
+            Assert.That(broad.CanDeferToSubmitAction(alias, "POST"), Is.False);
+            var other = new TaskAsyncActionDescriptor(typeof(OtherSubmitController).GetMethod(nameof(OtherSubmitController.SubmitExam)),
+                nameof(OtherSubmitController.SubmitExam), new ReflectedAsyncControllerDescriptor(typeof(OtherSubmitController)));
+            Assert.That(broad.CanDeferToSubmitAction(other, "POST"), Is.False);
+            Assert.That(broad.CanDeferToSubmitAction(new AmbiguousSubmitDescriptor(submit), "POST"), Is.False);
+
+            var previous = HttpContext.Current;
+            try
+            {
+                var request = NewPost(null, null, true);
+                HttpContext.Current = request;
+                var context = new ControllerContext(new HttpContextWrapper(request), new RouteData(), new FixtureController());
+                var selected = new ReflectedAsyncControllerDescriptor(typeof(ExamController))
+                    .FindAction(context, nameof(ExamController.SubmitExam));
+                Assert.That(selected, Is.TypeOf<TaskAsyncActionDescriptor>());
+                Assert.That(broad.CanDeferToSubmitAction(selected, request.Request.HttpMethod), Is.True);
+                var actual = FilterProviders.Providers.GetFilters(context, selected)
+                    .Where(f => f.Instance is CustomAuthAttribute || f.Instance is ValidateAntiForgeryTokenAttribute).ToArray();
+                Assert.That(actual.Length, Is.EqualTo(3));
+                Assert.That(actual[0].Scope, Is.EqualTo(FilterScope.Controller));
+                Assert.That(((CustomAuthAttribute)actual[0].Instance).DeferToSubmitAuthorization, Is.True);
+                Assert.That(actual[1].Scope, Is.EqualTo(FilterScope.Action));
+                Assert.That(((CustomAuthAttribute)actual[1].Instance).ConsolidatesSubmitAuthorization, Is.True);
+                Assert.That(actual[2].Instance, Is.TypeOf<ValidateAntiForgeryTokenAttribute>());
+            }
+            finally { HttpContext.Current = previous; }
+        }
+
+        [Test]
+        public async Task SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction()
+        {
+            var sql = LocalSql();
+            sql.InitialCatalog += "_SubmitAuth";
+            new DbMigrator(new Configuration
+            {
+                TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
+            }).Update();
+            int studentId, teacherId;
+            using (var db = OpenContext(sql.ConnectionString))
+            {
+                studentId = await db.Users.Where(u => u.Username == "hs_khoi6").Select(u => u.Id).SingleAsync();
+                teacherId = await db.Users.Where(u => u.Username == "gv_tinhoc").Select(u => u.Id).SingleAsync();
+            }
+            var session = new TestSession();
+            Func<int, UserSessionModel> reset = id =>
+            {
+                using (var db = OpenContext(sql.ConnectionString))
+                {
+                    var user = db.Users.Single(u => u.Id == id);
+                    LoginDeviceGuardService.StartSession(user, DateTime.UtcNow.AddMinutes(-1));
+                    db.SaveChanges();
+                    var result = SessionFor(user);
+                    result.LastVerifiedAt = DateTime.Now; // POST must still perform full verification.
+                    return result;
+                }
+            };
+            Func<ItExamDbContext> open = () => OpenContext(sql.ConnectionString);
+            var counter = new CommandCounter();
+            var previous = HttpContext.Current;
+            try
+            {
+                session.Current = reset(studentId);
+                // Real framework token generation/validation with a synthetic, in-process
+                // HTTP context. No external requests or actual exam action execution.
+                HttpContext.Current = NewPost(null, null, true);
+                AntiForgery.GetTokens(null, out string cookie, out string token);
+                Assert.That(cookie, Is.Not.Null.And.Not.Empty);
+                Assert.That(token, Is.Not.Null.And.Not.Empty);
+
+                DbInterception.Add(counter);
+                try
+                {
+                    var positive = RunSubmitPipeline(session, open, cookie, token);
+                    Assert.That(positive.ActionCalls, Is.EqualTo(1));
+                    Assert.That(positive.DbContexts, Is.EqualTo(1));
+                    Assert.That(positive.VerifiedStudentId, Is.EqualTo(studentId));
+                    counter.Check("Submit MVC authorization (valid antiforgery)", 2, 1);
+
+                    // Real MVC antiforgery validator rejects a missing or wrong token:
+                    // the controller/action filter order still performs exactly one intended
+                    // Touch, but the action-method sentinel is never reached.
+                    foreach (var invalid in new[] { null, "invalid-form-token" })
+                    {
+                        var denied = RunSubmitPipeline(session, open, cookie, invalid);
+                        Assert.That(denied.CsrfRejected, Is.True);
+                        Assert.That(denied.ActionCalls, Is.Zero);
+                        Assert.That(denied.DbContexts, Is.EqualTo(1));
+                        counter.Check("Submit MVC authorization (invalid antiforgery)", 2, 1);
+                    }
+                    var noCookie = RunSubmitPipeline(session, open, null, token);
+                    Assert.That(noCookie.CsrfRejected, Is.True);
+                    Assert.That(noCookie.ActionCalls, Is.Zero);
+                    counter.Check("Submit MVC authorization (missing antiforgery cookie)", 2, 1);
+
+                    var saved = session.Current;
+                    session.Current = null;
+                    var anonymous = RunSubmitPipeline(session, open, null, null);
+                    Assert.That(anonymous.Status, Is.EqualTo(401));
+                    Assert.That(anonymous.ActionCalls, Is.Zero);
+                    counter.Check("Submit anonymous", 0, 0);
+                    var redirected = RunSubmitPipeline(session, open, null, null, ajax: false);
+                    Assert.That(((RedirectToRouteResult)redirected.Result).RouteValues["action"], Is.EqualTo("Login"));
+                    Assert.That(redirected.ActionCalls, Is.Zero);
+                    counter.Check("Submit anonymous non-AJAX", 0, 0);
+
+                    session.Current = saved;
+                    session.Current.SecurityStamp = "stale-fixture-stamp";
+                    var stale = RunSubmitPipeline(session, open, cookie, token);
+                    Assert.That(stale.Status, Is.EqualTo(401));
+                    Assert.That(stale.ActionCalls, Is.Zero);
+                    counter.Check("Submit stale security stamp", 1, 0);
+                }
+                finally { DbInterception.Remove(counter); }
+
+                session.Current = reset(teacherId);
+                DbInterception.Add(counter);
+                try
+                {
+                    var teacher = RunSubmitPipeline(session, open, null, null);
+                    Assert.That(teacher.Status, Is.EqualTo(403));
+                    Assert.That(teacher.ActionCalls, Is.Zero);
+                    Assert.That(teacher.DbContexts, Is.EqualTo(1));
+                    counter.Check("Submit wrong role", 2, 1);
+                    var teacherRedirect = RunSubmitPipeline(session, open, null, null, ajax: false);
+                    Assert.That(((RedirectToRouteResult)teacherRedirect.Result).RouteValues["action"], Is.EqualTo("AccessDenied"));
+                    counter.Check("Submit wrong role non-AJAX", 2, 1);
+                }
+                finally { DbInterception.Remove(counter); }
+
+                session.Current = reset(studentId);
+                using (var db = OpenContext(sql.ConnectionString))
+                {
+                    var user = db.Users.Single(u => u.Id == studentId);
+                    user.ActiveSessionLastActivityAt = DateTime.UtcNow.AddHours(-2);
+                    db.SaveChanges();
+                }
+                DbInterception.Add(counter);
+                try
+                {
+                    var expired = RunSubmitPipeline(session, open, cookie, token);
+                    Assert.That(expired.Status, Is.EqualTo(401));
+                    Assert.That(expired.ActionCalls, Is.Zero);
+                    counter.Check("Submit expired device session", 3, 1);
+                }
+                finally { DbInterception.Remove(counter); }
+
+                session.Current = reset(studentId);
+                using (var db = OpenContext(sql.ConnectionString))
+                {
+                    var user = db.Users.Single(u => u.Id == studentId);
+                    user.ActiveSessionStamp = null;
+                    db.SaveChanges();
+                }
+                DbInterception.Add(counter);
+                try
+                {
+                    var revoked = RunSubmitPipeline(session, open, cookie, token);
+                    Assert.That(revoked.Status, Is.EqualTo(401));
+                    Assert.That(revoked.ActionCalls, Is.Zero);
+                    counter.Check("Submit revoked device session", 3, 1);
+                }
+                finally { DbInterception.Remove(counter); }
+
+                session.Current = reset(studentId);
+                using (var db = OpenContext(sql.ConnectionString))
+                {
+                    var user = db.Users.Single(u => u.Id == studentId);
+                    user.ClassId = null;
+                    db.SaveChanges();
+                }
+                DbInterception.Add(counter);
+                try
+                {
+                    var incomplete = RunSubmitPipeline(session, open, cookie, token);
+                    Assert.That(incomplete.Status, Is.EqualTo(403));
+                    Assert.That(incomplete.ActionCalls, Is.Zero);
+                    counter.Check("Submit incomplete profile", 2, 1);
+                    var redirected = RunSubmitPipeline(session, open, cookie, token, ajax: false);
+                    Assert.That(((RedirectToRouteResult)redirected.Result).RouteValues["action"], Is.EqualTo("CompleteProfile"));
+                    Assert.That(redirected.ActionCalls, Is.Zero);
+                    counter.Check("Submit incomplete profile non-AJAX", 2, 1);
+                }
+                finally { DbInterception.Remove(counter); }
+
+                // The public workflow API still verifies independently if there was no
+                // controller-authenticated request session. A stale session fails before grading.
+                session.Current = reset(studentId);
+                session.Current.SecurityStamp = "stale-direct-fixture";
+                DbInterception.Add(counter);
+                try
+                {
+                    using (var db = OpenContext(sql.ConnectionString))
+                    {
+                        var result = await Workflow(db, session).SubmitAndGradeExamAsync(new SubmitExamInputModel { AttemptId = 1 });
+                        Assert.That(result.IsSuccess, Is.False);
+                        Assert.That(result.VerifyStatus, Is.EqualTo(SessionVerifyStatus.SecurityStampMismatch));
+                        counter.Check("Submit direct service fallback", 1, 0);
+                    }
+                }
+                finally { DbInterception.Remove(counter); }
+            }
+            finally { HttpContext.Current = previous; }
+        }
+
+        private static TaskAsyncActionDescriptor SubmitDescriptor() =>
+            new TaskAsyncActionDescriptor(typeof(ExamController).GetMethod(nameof(ExamController.SubmitExam),
+                new[] { typeof(SubmitExamInputModel) }), nameof(ExamController.SubmitExam),
+                new ReflectedAsyncControllerDescriptor(typeof(ExamController)));
+
+        private sealed class AmbiguousSubmitDescriptor : TaskAsyncActionDescriptor
+        {
+            public AmbiguousSubmitDescriptor(TaskAsyncActionDescriptor descriptor)
+                : base(descriptor.TaskMethodInfo, descriptor.ActionName, descriptor.ControllerDescriptor) { }
+            public override object[] GetCustomAttributes(Type attributeType, bool inherit) =>
+                attributeType == typeof(CustomAuthAttribute)
+                    ? new object[] { new CustomAuthAttribute(UserRole.Student), new CustomAuthAttribute(UserRole.Student) }
+                    : base.GetCustomAttributes(attributeType, inherit);
+        }
+
+        public sealed class OtherSubmitController : Controller
+        {
+            [HttpPost]
+            [CustomAuth(UserRole.Student, VerifyWithDatabase = true, ConsolidatesSubmitAuthorization = true)]
+            [ValidateAntiForgeryToken(Order = 1)]
+            public Task<JsonResult> SubmitExam(SubmitExamInputModel input) => Task.FromResult<JsonResult>(null);
+        }
+
+        private sealed class FixtureController : Controller
+        {
+            public FixtureController() { ValidateRequest = false; }
+        }
+
+        private static HttpContext NewPost(string cookie, string token, bool ajax)
+        {
+            var context = new HttpContext(new SyntheticPostRequest(cookie, token, ajax));
+            context.User = new GenericPrincipal(new GenericIdentity("fixture-student"), new string[0]);
+            return context;
+        }
+
+        private sealed class SyntheticPostRequest : SimpleWorkerRequest
+        {
+            private readonly byte[] _body;
+            private readonly string _cookie;
+            private readonly bool _ajax;
+            public SyntheticPostRequest(string cookie, string token, bool ajax)
+                : base("/", AppDomain.CurrentDomain.BaseDirectory, "Exam/SubmitExam", "", new StringWriter())
+            {
+                _cookie = cookie;
+                _ajax = ajax;
+                _body = Encoding.UTF8.GetBytes(token == null ? "" :
+                    "__RequestVerificationToken=" + HttpUtility.UrlEncode(token));
+            }
+            public override string GetHttpVerbName() => "POST";
+            public override string GetKnownRequestHeader(int index)
+            {
+                if (index == HeaderContentType) return "application/x-www-form-urlencoded";
+                if (index == HeaderContentLength) return _body.Length.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (index == HeaderCookie && _cookie != null) return AntiForgeryConfig.CookieName + "=" + _cookie;
+                return base.GetKnownRequestHeader(index);
+            }
+            public override string GetUnknownRequestHeader(string name) =>
+                _ajax && string.Equals(name, "X-Requested-With", StringComparison.OrdinalIgnoreCase)
+                    ? "XMLHttpRequest" : base.GetUnknownRequestHeader(name);
+            public override string[][] GetUnknownRequestHeaders() => _ajax
+                ? new[] { new[] { "X-Requested-With", "XMLHttpRequest" } } : base.GetUnknownRequestHeaders();
+            public override byte[] GetPreloadedEntityBody() => _body;
+            public override int GetPreloadedEntityBodyLength() => _body.Length;
+            public override int GetTotalEntityBodyLength() => _body.Length;
+            public override bool IsEntireEntityBodyIsPreloaded() => true;
+        }
+
+        private static SubmitFixtureInvoker RunSubmitPipeline(TestSession session, Func<ItExamDbContext> open,
+            string cookie, string token, bool ajax = true)
+        {
+            var previous = HttpContext.Current;
+            try
+            {
+                var request = NewPost(cookie, token, ajax);
+                HttpContext.Current = request;
+                var context = new ControllerContext(new HttpContextWrapper(request), new RouteData(), new FixtureController());
+                var invoker = new SubmitFixtureInvoker(session, open);
+                try { Assert.That(invoker.InvokeAction(context, nameof(ExamController.SubmitExam)), Is.True); }
+                catch (HttpAntiForgeryException) { invoker.CsrfRejected = true; }
+                invoker.Status = request.Response.StatusCode;
+                return invoker;
+            }
+            finally { HttpContext.Current = previous; }
+        }
+
+        // Real MVC invoker and reflected filter provider/order. Replace only the auth
+        // filter's context factory with the private fixture DB; the action body is a sentinel.
+        private sealed class SubmitFixtureInvoker : ControllerActionInvoker
+        {
+            private readonly TestSession _session;
+            private readonly Func<ItExamDbContext> _open;
+            public int ActionCalls, DbContexts, VerifiedStudentId, Status;
+            public bool CsrfRejected;
+            public ActionResult Result;
+
+            public SubmitFixtureInvoker(TestSession session, Func<ItExamDbContext> open)
+            { _session = session; _open = open; }
+
+            protected override ActionDescriptor FindAction(ControllerContext controllerContext,
+                ControllerDescriptor controllerDescriptor, string actionName) =>
+                new ReflectedAsyncControllerDescriptor(typeof(ExamController)).FindAction(controllerContext, actionName);
+
+            protected override FilterInfo GetFilters(ControllerContext controllerContext, ActionDescriptor actionDescriptor)
+            {
+                var info = base.GetFilters(controllerContext, actionDescriptor);
+                for (int i = 0; i < info.AuthorizationFilters.Count; i++)
+                    if (info.AuthorizationFilters[i] is CustomAuthAttribute auth)
+                        info.AuthorizationFilters[i] = new FixtureAuthFilter(auth, _session, () => { DbContexts++; return _open(); });
+                // Test the actual anti-forgery exception before production MVC error recovery.
+                info.ExceptionFilters.Clear();
+                return info;
+            }
+
+            protected override IDictionary<string, object> GetParameterValues(ControllerContext controllerContext,
+                ActionDescriptor actionDescriptor) => new Dictionary<string, object>();
+
+            protected override ActionResult InvokeActionMethod(ControllerContext controllerContext,
+                ActionDescriptor actionDescriptor, IDictionary<string, object> parameters)
+            {
+                ActionCalls++;
+                VerifiedStudentId = CustomAuthAttribute.GetVerifiedStudentSession(controllerContext.HttpContext)?.UserId ?? 0;
+                return new EmptyResult();
+            }
+
+            protected override void InvokeActionResult(ControllerContext controllerContext, ActionResult actionResult)
+            { Result = actionResult; }
+        }
+
+        private sealed class FixtureAuthFilter : IAuthorizationFilter
+        {
+            private readonly CustomAuthAttribute _auth;
+            private readonly TestSession _session;
+            private readonly Func<ItExamDbContext> _open;
+            public FixtureAuthFilter(CustomAuthAttribute auth, TestSession session, Func<ItExamDbContext> open)
+            { _auth = auth; _session = session; _open = open; }
+            public void OnAuthorization(AuthorizationContext filterContext) =>
+                _auth.AuthorizeRequest(filterContext, _session, _open);
         }
 
         private static SqlConnectionStringBuilder LocalSql()
