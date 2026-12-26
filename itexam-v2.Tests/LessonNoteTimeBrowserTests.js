@@ -19,10 +19,29 @@ const supplied = process.argv[2];
 const corpus = supplied && supplied !== '--unit' ? JSON.parse(fs.readFileSync(supplied, 'utf8')) : synthetic;
 assert.deepEqual(corpus, synthetic, 'Exact private SQL/MVC timestamp-only synthetic corpus expected');
 const zones = ['UTC', 'America/Los_Angeles', 'Asia/Ho_Chi_Minh'];
+// Optional independent exam display corpus exercises the exact already-correct login
+// alert formatter (no login runtime change) and literal server-produced view strings.
+const examArgument=process.argv.indexOf('--exam-corpus');
+const examCorpus=examArgument>=0?JSON.parse(fs.readFileSync(process.argv[examArgument+1],'utf8')):null;
+const loginSource=fs.readFileSync(path.join(__dirname,'../Scripts/login-owner-alerts.js'),'utf8');
+const loginClock=loginSource.match(/const clock = new Intl\.DateTimeFormat\([^;]+\);/);
+assert.ok(loginClock&&loginSource.includes('clock.format(new Date(notice.createdAt))'),'Exact login alert clock and call site required');
+const loginController=fs.readFileSync(path.join(__dirname,'../Controllers/LoginAlertsController.cs'),'utf8');
+assert.equal((loginController.match(/createdAt = n\.CreatedAt\.ToString\("yyyy-MM-dd'T'HH:mm:ss'Z'"\)/g)||[]).length,2);
+const loginFunction='(function(value){'+loginClock[0]+'return clock.format(new Date(value));})';
+if(examCorpus){
+    assert.deepEqual(examCorpus,{drive:'03:15:30 26/12/2026',focusVietnam:'26/12/2026 03:15:30',
+        focusUtc:'25/12/2026 20:15:30',loginIso:'2026-12-25T20:15:30Z'});
+    const resultView=fs.readFileSync(path.join(__dirname,'../Views/Exam/Result.cshtml'),'utf8');
+    assert.ok(resultView.includes('@artifact.DriveVerifiedAtVietnamText')&&
+        resultView.includes('entry.OccurredAtVietnamText')&&resultView.includes('entry.OccurredAtUtcText'));
+    assert.doesNotMatch(resultView,/DriveVerifiedAtUtc[^\n]+\.ToLocalTime\(/);
+}
 
-function run(format, values) {
+
+function run(format, values, exam, loginFormat) {
     const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    return {
+    const result = {
         zone: resolved,
         created: format(values.createdIso),
         updated: format(values.updatedIso),
@@ -32,6 +51,12 @@ function run(format, values) {
         rejected: [null, '', '2026-12-25T20:15:30', '2026-12-25 20:15', '/Date(hello)/',
             '/Date(99999999999999999999)/', '2026-13-65T20:15:30Z'].map(format)
     };
+    if(exam) {
+        // Razor displays these server-produced strings verbatim. No legacy/date
+        // conversion in browser. Existing login alert clock formats explicit ISO Z.
+        result.exam={drive:exam.drive,focusVietnam:exam.focusVietnam,focusUtc:exam.focusUtc,login:loginFormat(exam.loginIso)};
+    }
+    return result;
 }
 function canonicalZone(zone) {
     return new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone;
@@ -45,11 +70,18 @@ function verify(result, zone) {
     assert.equal(result.legacyUpdated, result.updated);
     assert.equal(result.equivalentOffset, result.created);
     assert.ok(result.rejected.every(x => x === ''), 'Ambiguous local or invalid timestamp must not be guessed');
+    if(examCorpus) {
+        assert.equal(result.exam.drive,examCorpus.drive);
+        assert.equal(result.exam.focusVietnam,examCorpus.focusVietnam);
+        assert.equal(result.exam.focusUtc,examCorpus.focusUtc);
+        assert.match(result.exam.login,/03:15/);
+    }
 }
 let expected;
 for (const zone of zones) {
     const expression = 'const run=' + run.toString() + '; const helper=require(' + JSON.stringify(helperPath) +
-        '); process.stdout.write(JSON.stringify(run(helper.format,' + JSON.stringify(corpus) + ')));';
+        '); process.stdout.write(JSON.stringify(run(helper.format,' + JSON.stringify(corpus)+','+
+        JSON.stringify(examCorpus)+','+loginFunction+')));';
     const proc = spawnSync(process.execPath, ['-e', expression], { env: { ...process.env, TZ: zone }, encoding: 'utf8', timeout: 20000 });
     assert.equal(proc.status, 0, 'Node timezone fixture failed');
     const result = JSON.parse(proc.stdout);
@@ -58,6 +90,7 @@ for (const zone of zones) {
     else assert.equal(result.created, expected);
 }
 console.log('ARCH03 Node UTC note display: 3 actual process timezone overrides PASS');
+if(examCorpus)console.log('ARCH03 Node Drive/focus literal UTC display and existing login alert: 3 actual process timezone overrides PASS');
 
 function nativeBrowser() {
     if (process.env.CHROMIUM_EXECUTABLE_PATH) {
@@ -123,7 +156,8 @@ async function native() {
         let browserExpected;
         for(const timezoneId of zones) {
             await send('Emulation.setTimezoneOverride',{timezoneId},sessionId);
-            const expression=helper+'\n;('+run.toString()+')(window.itexamLessonNoteTime.format,'+JSON.stringify(corpus)+')';
+            const expression=helper+'\n;('+run.toString()+')(window.itexamLessonNoteTime.format,'+
+                JSON.stringify(corpus)+','+JSON.stringify(examCorpus)+','+loginFunction+')';
             const result=await send('Runtime.evaluate',{expression,returnByValue:true},sessionId);
             assert.ok(!result.exceptionDetails,'Native browser helper failed');
             verify(result.result.value,timezoneId);
@@ -132,6 +166,7 @@ async function native() {
         }
         await send('Target.closeTarget',{targetId});
         console.log('ARCH03 Chromium UTC note wire: 3 actual DevTools page timezone overrides PASS');
+        if(examCorpus)console.log('ARCH03 Chromium Drive/focus literal UTC display and existing login alert: 3 actual page timezone overrides PASS');
         ws.send(JSON.stringify({id:++nextId,method:'Browser.close'}));
     } finally {
         for(const entry of pending.values())clearTimeout(entry.timeout);

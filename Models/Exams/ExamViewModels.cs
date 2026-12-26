@@ -5,6 +5,7 @@ using System.Linq;
 using System.Web.Mvc;
 using System.Web.Routing;
 using itexam_v2.Common.Enums;
+using itexam_v2.Helpers;
 
 namespace itexam_v2.Models.Exams
 {
@@ -278,6 +279,12 @@ namespace itexam_v2.Models.Exams
         public bool HasVerifiedOriginal => !ScopeMismatch && HasPrivateDriveFile && DriveLockedAt.HasValue && DriveVerifiedAtUtc.HasValue &&
             string.IsNullOrWhiteSpace(CaptureError);
 
+        // DriveVerifiedAtUtc has an explicit UTC verification writer. The legacy
+        // DriveLockedAt/CapturedAt values are deliberately not converted.
+        public string DriveVerifiedAtVietnamText => HasVerifiedOriginal
+            ? VerifiedUtcInstant.FormatKnownUtcColumnForVietnam(DriveVerifiedAtUtc, "HH:mm:ss dd/MM/yyyy")
+            : null;
+
         public string OriginalViewUrl
         {
             get
@@ -383,6 +390,11 @@ namespace itexam_v2.Models.Exams
     {
         public string EventType { get; set; }
         public DateTime OccurredAtUtc { get; set; }
+        // Display the stored UTC-clamped value, not a reconstruction of the original
+        // browser event or correction of any legacy-local clamp provenance.
+        public string OccurredAtVietnamText => VerifiedUtcInstant.FormatKnownUtcColumnForVietnam(OccurredAtUtc, "dd/MM/yyyy HH:mm:ss");
+        public string OccurredAtUtcText => VerifiedUtcInstant.FromKnownUtcColumn(OccurredAtUtc)
+            ?.ToString("dd/MM/yyyy HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
         public int? DurationSeconds { get; set; }
         public string Note { get; set; }
     }
