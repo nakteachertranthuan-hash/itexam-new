@@ -624,6 +624,8 @@ namespace itexam_v2.Tests
             {
                 var posted = await new PracticeWorkspaceService(db, drive).UploadDrawingAsync(practiceId, png, student, request);
                 Assert.That(posted.IsSuccess, Is.False, "Lost Drive response cannot ACK before durable pointer commit.");
+                TestContext.Progress.WriteLine("Drawing initial: " + await DrawingDiagnosticAsync(db, request) + " fakeCalls=" + drive.DrawingStoreCalls);
+                Assert.That(drive.DrawingStoreCalls, Is.EqualTo(1), "Synthetic remote effect should occur before the lost response.");
             }
             using (var db = OpenContext(cs))
             {
@@ -643,7 +645,8 @@ namespace itexam_v2.Tests
             using (var db = OpenContext(cs))
             {
                 var applied = await new PracticeWorkspaceService(db, drive).UploadDrawingAsync(practiceId, png, student, request);
-                Assert.That(applied.IsSuccess, Is.True, applied.Message);
+                TestContext.Progress.WriteLine("Drawing practice retry: " + await DrawingDiagnosticAsync(db, request) + " fakeCalls=" + drive.DrawingStoreCalls);
+                Assert.That(applied.IsSuccess, Is.True, "Practice retry: " + applied.Message);
             }
             Assert.That(drive.DrawingFiles.Count, Is.EqualTo(1), "Retry must reuse the preallocated ID.");
             using (var db = OpenContext(cs))
@@ -678,7 +681,8 @@ namespace itexam_v2.Tests
             {
                 var service = new ExamPracticeService(db, new DrawingAuth(student), drive, storageVersion: () => PracticeStorageVersions.V2);
                 var result = await service.UploadDrawingAsync(attemptId, questionId, png, acceptedExamRequest);
-                Assert.That(result.IsSuccess, Is.True, result.Message);
+                TestContext.Progress.WriteLine("Drawing exam initial: " + await DrawingDiagnosticAsync(db, acceptedExamRequest) + " fakeCalls=" + drive.DrawingStoreCalls);
+                Assert.That(result.IsSuccess, Is.True, "Exam initial: " + result.Message);
             }
             string acceptedStage;
             using (var db = OpenContext(cs))
@@ -742,6 +746,16 @@ namespace itexam_v2.Tests
                 await db.SaveChangesAsync();
             }
         }
+
+        private static Task<string> DrawingDiagnosticAsync(ItExamDbContext db, Guid id) =>
+            db.Database.SqlQuery<string>(@"
+SELECT 'state='+CONVERT(varchar(10),TerminalState)+
+ ' attempts='+CONVERT(varchar(10),Attempts)+
+ ' stage='+CASE WHEN StageFileId IS NULL THEN 'none' ELSE 'allocated' END+
+ ' lease='+CASE WHEN LeaseToken IS NULL THEN 'none' ELSE 'claimed' END+
+ ' due='+CASE WHEN AvailableAtUtc<=SYSUTCDATETIME() THEN 'yes' ELSE 'no' END+
+ ' category='+COALESCE(ErrorCode,'none')
+FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", id).SingleAsync();
 
         private sealed class DrawingAuth : IAuthVerificationService
         {

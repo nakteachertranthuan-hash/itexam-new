@@ -276,8 +276,13 @@ WHERE RequestId=@id AND TerminalState=0 AND StageFileId IS NULL AND LeaseToken=@
                 catch (OperationCanceledException) when (operation.IsCancellationRequested && !stopping.IsCancellationRequested) { }
                 catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
                 {
-                    Trace.TraceWarning("Drawing outbox operation deferred: {0}", ex.GetType().Name);
-                    await RetryAsync(openDb, row, token, stopping);
+                    // Persist a bounded category, never the provider/SQL message or credential data.
+                    string code = "retry-" + ex.GetType().Name;
+                    for (var cause = ex; cause != null; cause = cause.InnerException)
+                        if (cause is SqlException sql) { code += "-" + sql.Number; break; }
+                    if (code.Length > 64) code = code.Substring(0, 64);
+                    Trace.TraceWarning("Drawing outbox operation deferred: {0}", code);
+                    await RetryAsync(openDb, row, token, code, stopping);
                 }
                 finally { renewing.Cancel(); await heartbeat; }
             }
@@ -432,7 +437,7 @@ UPDATE dbo.PracticeDrawingUploadIntents SET CleanupFileId=NULL,AvailableAtUtc=NU
 WHERE RequestId=@id AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();", stopping, Key(row.RequestId), Arg("@token", token));
         }
 
-        private static async Task RetryAsync(Func<ItExamDbContext> openDb, Intent row, Guid token, CancellationToken stopping)
+        private static async Task RetryAsync(Func<ItExamDbContext> openDb, Intent row, Guid token, string errorCode, CancellationToken stopping)
         {
             // Keep pending bytes until a durable terminal outcome; cleanup failures retain the
             // exact ID/marker for reconciliation. Bounded terminal retention and total-row cap.
@@ -448,9 +453,10 @@ WHERE RequestId=@id AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();", 
             }
             using (var db = openDb())
                 await db.Database.ExecuteSqlCommandAsync(@"
-UPDATE dbo.PracticeDrawingUploadIntents SET AvailableAtUtc=DATEADD(second,@delay,SYSUTCDATETIME()),LeaseToken=NULL,LeaseUntilUtc=NULL
+UPDATE dbo.PracticeDrawingUploadIntents SET AvailableAtUtc=DATEADD(second,@delay,SYSUTCDATETIME()),LeaseToken=NULL,LeaseUntilUtc=NULL,ErrorCode=@error
 WHERE RequestId=@id AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();", stopping,
-                    Arg("@delay", Math.Min(300, 5 * (1 << Math.Min(6, Math.Max(0, attempts - 1))))), Key(row.RequestId), Arg("@token", token));
+                    Arg("@delay", Math.Min(300, 5 * (1 << Math.Min(6, Math.Max(0, attempts - 1))))), Arg("@error", errorCode),
+                    Key(row.RequestId), Arg("@token", token));
         }
 
         internal static async Task CollectExpiredMetadataAsync(Func<ItExamDbContext> openDb, CancellationToken token)
