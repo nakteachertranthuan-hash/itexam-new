@@ -1916,8 +1916,13 @@ SET @inserted += @@ROWCOUNT;
             {
                 await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", attemptId)
                     .ToListAsync();
-                var attempt = await _db.ExamAttempts.Include(a => a.Answers).FirstOrDefaultAsync(a => a.Id == attemptId);
-                if (attempt == null || !CanSweepExpired(attempt, now))
+                var attempt = await _db.ExamAttempts.Include(a => a.Answers).Include(a => a.Exam)
+                    .Include(a => a.Student).Include(a => a.SchoolClass).FirstOrDefaultAsync(a => a.Id == attemptId);
+                // The teacher ordering-edit convenience sweep is part of the caller's
+                // transaction; enforce the same provenance/void guard as the independent
+                // worker. The caller's existing Doing-attempt blocker preserves holds.
+                if (attempt == null || attempt.VoidedAtUtc.HasValue || !HasResolvedExpirySchool(attempt) ||
+                    !CanSweepExpired(attempt, now))
                     continue;
                 var examQuestions = await _db.ExamQuestions
                     .Include(eq => eq.Question)

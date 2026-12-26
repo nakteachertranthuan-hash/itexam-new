@@ -510,6 +510,87 @@ AND NOT EXISTS(SELECT 1 FROM sys.foreign_key_columns f WHERE f.parent_object_id=
         }
 
         [Test]
+        public async Task OrderingEditSweepUsesSameExpirySchoolAndVoidHoldWithinCallerTransaction()
+        {
+            string cs=RouteSqlFixture();
+            const string options="{\"items\":[{\"id\":\"A\",\"content\":\"a\"},{\"id\":\"B\",\"content\":\"b\"},{\"id\":\"C\",\"content\":\"c\"}]}";
+            const string key="{\"order\":[\"A\",\"B\",\"C\"]}";
+            var ids=new System.Collections.Generic.Dictionary<string,int>();
+            DateTime expired=DateTime.Now.AddMinutes(-2);
+            int questionId;
+            using(var db=OpenContext(cs))
+            {
+                var seed=db.Users.Single(x=>x.Username=="hs_khoi6");
+                int school=seed.SchoolId.Value, originalClass=seed.ClassId.Value;
+                var teacher=db.Users.Single(x=>x.Username=="gv_tinhoc");
+                var foreign=new School {SchoolCode="SWE"+Guid.NewGuid().ToString("N").Substring(0,10),SchoolName="Synthetic transfer school"};
+                var foreignClass=new SchoolClass {School=foreign,ClassName="QA transfer",Grade=GradeLevel.Grade6,SchoolYear="2026-2027"};
+                var moved=new AppUser {Username="qa_sweep_"+Guid.NewGuid().ToString("N"),FullName="Synthetic transferred pupil",
+                    Role=UserRole.Student,School=foreign,SchoolClass=foreignClass};
+                db.Users.Add(moved); await db.SaveChangesAsync();
+                var q=new Question {Grade=GradeLevel.Grade6,SchoolId=school,CreatedByUserId=teacher.Id,SubjectId=1,
+                    QuestionType=QuestionType.Ordering,ContentHtml="<p>Synthetic ordering sweep</p>",OptionsJson=options,AnswerKeyJson=key};
+                db.Questions.Add(q); await db.SaveChangesAsync(); questionId=q.Id;
+                foreach(var scenario in new[]{"resolved-original-class","unresolved-school","mismatch-class","unresolved-legacy","voided-doing"})
+                {
+                    var exam=new Exam {Title="QA ordering edit "+scenario,Grade=GradeLevel.Grade6,SubjectId=1,
+                        SchoolId=scenario=="unresolved-school"?(int?)null:school,CreatedByUserId=teacher.Id,IsPublished=true};
+                    var eq=new ExamQuestion {QuestionId=q.Id,Question=q,Score=1.25m,OrderIndex=1};
+                    exam.ExamQuestions.Add(eq); db.Exams.Add(exam); await db.SaveChangesAsync();
+                    var attempt=new ExamAttempt {ExamId=exam.Id,StudentId=moved.Id,
+                        ClassId=scenario=="unresolved-legacy"?(int?)null:scenario=="mismatch-class"?foreignClass.Id:originalClass,
+                        StartTime=expired.AddMinutes(-5),ExpiresAt=expired,Status=ExamAttemptStatus.Doing,
+                        VoidedAtUtc=scenario=="voided-doing"?(DateTime?)DateTime.UtcNow:null};
+                    db.ExamAttempts.Add(attempt); await db.SaveChangesAsync();
+                    var pin=ExamWorkflowService.NewPinnedAnswer(attempt.Id,eq,expired.AddMinutes(-1));
+                    pin.StudentAnswerJson=key; pin.AnswerRevision=3; db.ExamAttemptAnswers.Add(pin);
+                    await db.SaveChangesAsync(); ids[scenario]=attempt.Id;
+                }
+            }
+            int resolved=ids["resolved-original-class"];
+            foreach(bool commit in new[]{false,true})
+            {
+                using(var db=OpenContext(cs))
+                using(var tx=db.Database.BeginTransaction(System.Data.IsolationLevel.Serializable))
+                {
+                    var service=new ExamWorkflowService(db,new AuthVerificationService(db,new itexam_v2.Helpers.Session.SessionHelper()),
+                        new QuestionStrategyFactory());
+                    Assert.That(await service.FinalizeAbandonedAttemptsAsync(questionId,DateTime.Now),Is.False,"Ordinary question must not enqueue any Drive work.");
+                    foreach(var pair in ids)
+                    {
+                        var row=db.ExamAttempts.AsNoTracking().Single(x=>x.Id==pair.Value);
+                        var answer=db.ExamAttemptAnswers.AsNoTracking().Single(x=>x.AttemptId==pair.Value);
+                        bool allowed=pair.Value==resolved;
+                        Assert.That(row.Status,Is.EqualTo(allowed?ExamAttemptStatus.TimeoutSubmitted:ExamAttemptStatus.Doing),pair.Key);
+                        Assert.That(row.TotalScore,Is.EqualTo(allowed?1.25m:0m),pair.Key);
+                        Assert.That(row.SubmitTime.HasValue,Is.EqualTo(allowed),pair.Key);
+                        Assert.That(answer.AnswerRevision,Is.EqualTo(3L)); Assert.That(answer.StudentAnswerJson,Is.EqualTo(key));
+                        Assert.That(answer.EarnedScore,Is.EqualTo(allowed?1.25m:0m),pair.Key);
+                    }
+                    // Exact existing teacher edit blocker: held attempts still Doing,
+                    // thus the actual editing caller refuses the change and rolls back.
+                    Assert.That(await db.ExamAttemptAnswers.AnyAsync(a=>a.QuestionId==questionId && a.Attempt.Status==ExamAttemptStatus.Doing),Is.True);
+                    if(commit) tx.Commit(); else tx.Rollback();
+                }
+                using(var db=OpenContext(cs))
+                {
+                    foreach(var pair in ids)
+                    {
+                        var row=db.ExamAttempts.AsNoTracking().Single(x=>x.Id==pair.Value);
+                        var answer=db.ExamAttemptAnswers.AsNoTracking().Single(x=>x.AttemptId==pair.Value);
+                        bool finalized=commit&&pair.Value==resolved;
+                        Assert.That(row.Status,Is.EqualTo(finalized?ExamAttemptStatus.TimeoutSubmitted:ExamAttemptStatus.Doing),pair.Key);
+                        Assert.That(row.SubmitTime.HasValue,Is.EqualTo(finalized));
+                        if(finalized) Assert.That(row.SubmitTime,Is.EqualTo(row.ExpiresAt),"Ordering sweep retains existing expiry timestamp.");
+                        Assert.That(answer.StudentAnswerJson,Is.EqualTo(key)); Assert.That(answer.AnswerRevision,Is.EqualTo(3L));
+                        Assert.That(answer.EarnedScore,Is.EqualTo(finalized?1.25m:0m));
+                    }
+                }
+            }
+            TestContext.WriteLine("EXAM04 ordering edit sweep private SQL: original class survives transfer, unresolved school/class/legacy and void hold, caller-owned rollback intact, no Drive or mutation of held ACKs.");
+        }
+
+        [Test]
         public async Task ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections()
         {
             var configured = Environment.GetEnvironmentVariable("ITEXAM_ATTEMPT_TEST_SQL");
