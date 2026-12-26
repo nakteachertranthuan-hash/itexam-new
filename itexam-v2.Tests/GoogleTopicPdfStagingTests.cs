@@ -87,7 +87,7 @@ namespace itexam_v2.Tests
             internal int InitCalls,PutCalls,GenerateCalls,Unexpected,PermissionCalls,GetCalls,AboutCalls;
             internal byte[] Stored=Pdf();
             internal byte[] Uploaded=>_uploaded.ToArray();
-            internal bool MissingFile,MissingChecksum,WrongAbout,UnknownAbout,MalformedAllocation,NoAllocation,PageSplit;
+            internal bool MissingFile,MissingChecksum,WrongAbout,UnknownAbout,MalformedAllocation,NoAllocation,RootAllocation,MissingAllocationSpace,WrongAllocationSpace,MissingAllocationKind,WrongAllocationKind,PageSplit;
             internal int InitError,PutError;
             internal bool PutLost;
             internal Func<string,int,JObject,JObject> ChangeMetadata;
@@ -141,10 +141,18 @@ namespace itexam_v2.Tests
                 if(req.Method==HttpMethod.Get&&path=="/drive/v3/files/generateIds")
                 {
                     GenerateCalls++;
-                    if(query["count"]!="1"||query["space"]!="drive")
-                    {TestContext.WriteLine("Mock SDK allocation diagnostic: reject=count-or-space");return Deny();}
-                    TestContext.WriteLine("Mock SDK allocation diagnostic: status=200 response=ids-array kind=not-specified synthetic-length="+(NoAllocation?"0":MalformedAllocation?"2":"1"));
-                    return Reply(200,new JObject{{"ids",NoAllocation?new JArray():MalformedAllocation?new JArray("root","other-id"):new JArray(FileId)}});
+                    // The SDK omits parameters equal to the documented defaults:
+                    // space defaults to drive; type defaults to files.
+                    if(query["count"]!="1"||(query["space"]!=null&&query["space"]!="drive")||
+                        (query["type"]!=null&&query["type"]!="files")||query["fields"]!="ids,space,kind")
+                    {TestContext.WriteLine("Mock SDK allocation diagnostic: reject=count-space-type-fields");return Deny();}
+                    var response=new JObject{{"ids",NoAllocation?new JArray():MalformedAllocation?new JArray("root","other-id"):new JArray(RootAllocation?"root":FileId)}};
+                    if(!MissingAllocationSpace)response["space"]=WrongAllocationSpace?"appDataFolder":"drive";
+                    if(!MissingAllocationKind)response["kind"]=WrongAllocationKind?"other":"drive#generatedIds";
+                    TestContext.WriteLine("Mock SDK allocation diagnostic: status=200 response=ids-array kind="+
+                        (MissingAllocationKind?"missing":WrongAllocationKind?"other":"drive#generatedIds")+" space="+
+                        (MissingAllocationSpace?"missing":WrongAllocationSpace?"appDataFolder":"drive")+" synthetic-length="+(NoAllocation?"0":MalformedAllocation?"2":"1"));
+                    return Reply(200,response);
                 }
                 if(req.Method==HttpMethod.Get&&path.StartsWith("/drive/v3/files/",StringComparison.Ordinal)&&path.EndsWith("/permissions",StringComparison.Ordinal))
                 {
@@ -295,7 +303,8 @@ namespace itexam_v2.Tests
             h=new Handler{ChangeMetadata=(id,_,j)=>{if(id==Folder)j["shared"]=true;return j;}};
             using(var svc=Service(h))Assert.ThrowsAsync<IOException>(async()=>await svc.CreateIfAbsentAsync(Upload(Pdf())));
             Assert.That(h.InitCalls+h.PutCalls,Is.Zero);Clean(h);
-            foreach(var invalid in new[]{new Handler{MalformedAllocation=true},new Handler{NoAllocation=true}})
+            foreach(var invalid in new[]{new Handler{MalformedAllocation=true},new Handler{NoAllocation=true},new Handler{RootAllocation=true},
+                new Handler{MissingAllocationSpace=true},new Handler{WrongAllocationSpace=true},new Handler{MissingAllocationKind=true},new Handler{WrongAllocationKind=true}})
             {using(var svc=Service(invalid))Assert.ThrowsAsync<IOException>(async()=>await svc.AllocateIdAsync());Assert.That(invalid.GenerateCalls,Is.EqualTo(1));Clean(invalid);}
 
             await NoRead(new Handler{MissingFile=true});await NoRead(new Handler{MissingChecksum=true});

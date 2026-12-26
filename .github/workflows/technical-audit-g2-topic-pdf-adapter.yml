@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 3
+          fetch-depth: 4
           ref: ${{ github.sha }}
       - name: Verify exact isolated PDF adapter source and pinned schema51
         shell: powershell
@@ -30,11 +30,15 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Unexpected integration source commit.' }
           if ((& git status --porcelain --untracked-files=no)) { throw 'Tracked checkout must be clean.' }
 
-          if ((& git rev-parse HEAD^).Trim() -cne '0b52de8950292bf0ba67dbb34e9d5b18512fc8b1' -or
-              (& git rev-parse HEAD^^).Trim() -cne 'd103038f3b3347b112649d412e692cf348c19c40') { throw 'Wrong exact adapter diagnostic ancestry.' }
+          if ((& git rev-parse HEAD^).Trim() -cne '379aa2d95c28238522784ab96694bf5db862cced' -or
+              (& git rev-parse HEAD^^).Trim() -cne '0b52de8950292bf0ba67dbb34e9d5b18512fc8b1' -or
+              (& git rev-parse HEAD^^^).Trim() -cne 'd103038f3b3347b112649d412e692cf348c19c40') { throw 'Wrong exact adapter allocation correction ancestry.' }
           $childChanged = @(& git diff-tree --no-commit-id --name-only -r HEAD)
-          $childAllowed = @('.github/workflows/technical-audit-g2-topic-pdf-adapter.yml','itexam-v2.Tests/GoogleTopicPdfStagingTests.cs')
-          if ($LASTEXITCODE -ne 0 -or @(Compare-Object ($childAllowed | Sort-Object) ($childChanged | Sort-Object) -CaseSensitive).Count -ne 0) { throw 'Unexpected mock-only diagnostic paths.' }
+          $childAllowed = @('.github/workflows/technical-audit-g2-topic-pdf-adapter.yml','Services/CloudStorage/GoogleTopicPdfStaging.cs','itexam-v2.Tests/GoogleTopicPdfStagingTests.cs')
+          if ($LASTEXITCODE -ne 0 -or @(Compare-Object ($childAllowed | Sort-Object) ($childChanged | Sort-Object) -CaseSensitive).Count -ne 0) { throw 'Unexpected allocation correction paths.' }
+          $diagChanged = @(& git diff-tree --no-commit-id --name-only -r HEAD^)
+          $diagAllowed = @('.github/workflows/technical-audit-g2-topic-pdf-adapter.yml','itexam-v2.Tests/GoogleTopicPdfStagingTests.cs')
+          if ($LASTEXITCODE -ne 0 -or @(Compare-Object ($diagAllowed | Sort-Object) ($diagChanged | Sort-Object) -CaseSensitive).Count -ne 0) { throw 'Unexpected preceding diagnostic paths.' }
           $reviewedPaths = @(
             'Services/CloudStorage/GoogleTopicPdfStaging.cs',
             'Services/Practices/PracticeTopicPdfIntent.cs',
@@ -45,7 +49,7 @@ jobs:
             'docs/technical-audit-g2-topic-pdf-adapter.md',
             '.github/workflows/technical-audit-g2-topic-pdf-adapter.yml'
           )
-          $changed = @(& git diff-tree --no-commit-id --name-only -r HEAD^)
+          $changed = @(& git diff-tree --no-commit-id --name-only -r HEAD^^)
           if ($LASTEXITCODE -ne 0 -or @(Compare-Object ($reviewedPaths | Sort-Object) ($changed | Sort-Object) -CaseSensitive).Count -ne 0) { throw 'Unexpected adapter source paths.' }
           $pins = @{
             'Migrations/202612260815000_AddLocalLoginThrottle.cs' = '9087464bac2a723dd1d16340941ba12b48e150b7'
@@ -90,8 +94,8 @@ jobs:
             'itexam-v2.Tests/PracticeTopicPdfPrimitiveTests.cs' = '21772dedd06ab0dad13ccb924ac59600512ead0e'
             'itexam-v2.Tests/itexam-v2.Tests.csproj' = '1685f792a4232879c1e8d5f263fbbbe1389fdfcc'
             'docs/technical-audit-g2-topic-pdf-primitive.md' = '8f6816327f053a27356e1a062010ddd5e6dd51ea'
-            'Services/CloudStorage/GoogleTopicPdfStaging.cs' = '8f6df3c3b355916478953bc6435d1466c16fb124'
-            'itexam-v2.Tests/GoogleTopicPdfStagingTests.cs' = 'e7639ca93f2603c16be0bad09aa3af372491a59f'
+            'Services/CloudStorage/GoogleTopicPdfStaging.cs' = '85bea872d6078e095294bcdde6c635834fdf7f12'
+            'itexam-v2.Tests/GoogleTopicPdfStagingTests.cs' = '445cacc11c650e1679728ea4732a25b101545b28'
             'docs/technical-audit-g2-topic-pdf-adapter.md' = '2db7f6d6c7fa9a2ae9c47c3620cf4ad010eddea0'
           }
           foreach ($path in $pins.Keys) {

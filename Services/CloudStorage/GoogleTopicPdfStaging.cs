@@ -246,9 +246,9 @@ namespace itexam_v2.Services.CloudStorage
             {
                 using(var ttl=new CancellationTokenSource(TimeSpan.FromSeconds(45)))
                 {
-                    var request=_drive.Files.GenerateIds();request.Count=1;request.Space="drive";
+                    var request=_drive.Files.GenerateIds();request.Count=1;request.Space="drive";request.Fields="ids,space,kind";
                     var r=await request.ExecuteAsync(ttl.Token).ConfigureAwait(false);
-                    if(r?.Ids?.Count==1&&NonRootId(r.Ids[0]))return r.Ids[0];
+                    if(r?.Ids?.Count==1&&r.Space=="drive"&&r.Kind=="drive#generatedIds"&&NonRootId(r.Ids[0]))return r.Ids[0];
                 }
             }
             catch(Exception){/* no file created; generic failure below */}
