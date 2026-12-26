@@ -728,6 +728,113 @@ AND NOT EXISTS(SELECT 1 FROM sys.foreign_key_columns f WHERE f.parent_object_id=
             }
         }
 
+        [TestCase("retired")]
+        [TestCase("removed")]
+        [TestCase("expired")]
+        [TestCase("legacy")]
+        [TestCase("incomplete")]
+        public async Task EmptyLivePoolResumesOnlyCompletePinnedDoingAttemptWithoutLosingAcknowledgedAnswer(string scenario)
+        {
+            string cs=RouteSqlFixture();
+            var student=new UserSessionModel {Role=UserRole.Student,Grade=GradeLevel.Grade6};
+            const string original="<p>Immutable QA question</p>";
+            const string options="{\"options\":[{\"id\":\"A\",\"text\":\"Yes\"},{\"id\":\"B\",\"text\":\"No\"}]}";
+            const string a="{\"selectedId\":\"A\"}", b="{\"selectedId\":\"B\"}";
+            int examId,questionId,attemptId;
+            using(var db=OpenContext(cs))
+            {
+                var account=db.Users.Single(x=>x.Username=="hs_khoi6");
+                student.UserId=account.Id; student.SchoolId=account.SchoolId; student.ClassId=account.ClassId;
+                var q=new Question {Grade=GradeLevel.Grade6,SchoolId=student.SchoolId,CreatedByUserId=student.UserId,
+                    QuestionType=QuestionType.SingleChoice,ContentHtml=original,OptionsJson=options,AnswerKeyJson=a};
+                var exam=new Exam {Title="QA retired live pool "+scenario,Grade=GradeLevel.Grade6,IsPublished=true,MaxAttempts=2,
+                    SchoolId=student.SchoolId,CreatedByUserId=student.UserId,AllowStudentViewResult=true,ShuffleOptions=false};
+                exam.ExamQuestions.Add(new ExamQuestion {Question=q,Score=1.25m,OrderIndex=1});
+                db.Exams.Add(exam); await db.SaveChangesAsync(); examId=exam.Id; questionId=q.Id;
+            }
+            using(var db=OpenContext(cs))
+            {
+                var service=Service(db,student);
+                var started=await service.StartOrResumeAttemptAsync(examId);
+                Assert.That(started.IsSuccess,Is.True,started.Message); attemptId=started.Data.AttemptId;
+                var saved=await service.SaveSingleAnswerAsync(new SaveAnswerInputModel {AttemptId=attemptId,QuestionId=questionId,
+                    StudentAnswerJson=a,ExpectedAnswerRevision=0});
+                Assert.That(saved.IsSuccess,Is.True,saved.Message); Assert.That(saved.Data,Is.EqualTo("1"));
+            }
+            using(var db=OpenContext(cs))
+            {
+                var q=db.Questions.Single(x=>x.Id==questionId);
+                q.IsActive=false; q.ContentHtml="<p>Changed live question</p>"; q.AnswerKeyJson=b;
+                if(scenario=="removed") db.ExamQuestions.Remove(db.ExamQuestions.Single(x=>x.ExamId==examId));
+                var answer=db.ExamAttemptAnswers.Single(x=>x.AttemptId==attemptId);
+                if(scenario=="legacy") answer.QuestionTypeAtStart=null;
+                if(scenario=="incomplete") answer.OptionsJsonAtStart=null;
+                if(scenario=="expired") db.ExamAttempts.Single(x=>x.Id==attemptId).ExpiresAt=DateTime.Now.AddMinutes(-2);
+                await db.SaveChangesAsync();
+            }
+            using(var db=OpenContext(cs))
+            {
+                var foreign=new UserSessionModel {Role=UserRole.Student,Grade=GradeLevel.Grade6,UserId=student.UserId,
+                    SchoolId=student.SchoolId+1,ClassId=student.ClassId};
+                Assert.That((await Service(db,foreign).ReadExistingAttemptAsync(examId)).IsSuccess,Is.False);
+                Assert.That((await Service(db,foreign).StartOrResumeAttemptAsync(examId)).IsSuccess,Is.False);
+                var stranger=new UserSessionModel {Role=UserRole.Student,Grade=GradeLevel.Grade6,UserId=student.UserId+1000000,
+                    SchoolId=student.SchoolId,ClassId=student.ClassId};
+                // New start with no eligible live questions must not manufacture an attempt.
+                Assert.That((await Service(db,stranger).StartOrResumeAttemptAsync(examId)).IsSuccess,Is.False);
+                var service=Service(db,student);
+                var read=await service.ReadExistingAttemptAsync(examId);
+                bool hold=scenario=="legacy"||scenario=="incomplete";
+                if(hold||scenario=="expired")
+                    Assert.That(read.IsSuccess,Is.False);
+                else
+                {
+                    Assert.That(read.IsSuccess,Is.True,read.Message); Assert.That(read.Data.AttemptId,Is.EqualTo(attemptId));
+                    var pinned=read.Data.Questions.Single();
+                    Assert.That(pinned.ContentHtml,Is.EqualTo(original)); Assert.That(pinned.SavedStudentAnswerJson,Is.EqualTo(a));
+                    Assert.That(pinned.SavedAnswerVersion,Is.EqualTo("1"));
+                    Assert.That(pinned.MaxScore,Is.EqualTo(1.25m));
+                }
+                var unmodified=db.ExamAttemptAnswers.AsNoTracking().Single(x=>x.AttemptId==attemptId);
+                Assert.That(unmodified.StudentAnswerJson,Is.EqualTo(a)); Assert.That(unmodified.AnswerRevision,Is.EqualTo(1L));
+                Assert.That(db.ExamAttempts.AsNoTracking().Single(x=>x.Id==attemptId).Status,Is.EqualTo(ExamAttemptStatus.Doing));
+                var resumed=await service.StartOrResumeAttemptAsync(examId,resumeOnly:true);
+                Assert.That(resumed.IsSuccess,Is.EqualTo(!hold),resumed.Message);
+                if(!hold)
+                {
+                    Assert.That(resumed.Data.AttemptId,Is.EqualTo(attemptId));
+                    Assert.That(resumed.Data.IsFinalized,Is.EqualTo(scenario=="expired"));
+                    if(scenario!="expired")
+                    {
+                        Assert.That(resumed.Data.Questions.Single().SavedStudentAnswerJson,Is.EqualTo(a));
+                        var submitted=await service.SubmitAndGradeExamAsync(new SubmitExamInputModel {AttemptId=attemptId});
+                        Assert.That(submitted.IsSuccess,Is.True,submitted.Message);
+                        Assert.That(submitted.Data.TotalScore,Is.EqualTo(1.25m));
+                    }
+                }
+            }
+            using(var db=OpenContext(cs))
+            {
+                var attempt=db.ExamAttempts.AsNoTracking().Single(x=>x.Id==attemptId);
+                var answer=db.ExamAttemptAnswers.AsNoTracking().Single(x=>x.AttemptId==attemptId);
+                Assert.That(answer.StudentAnswerJson,Is.EqualTo(a)); Assert.That(answer.AnswerRevision,Is.EqualTo(1L));
+                bool hold=scenario=="legacy"||scenario=="incomplete";
+                Assert.That(attempt.Status,Is.EqualTo(hold?ExamAttemptStatus.Doing:
+                    scenario=="expired"?ExamAttemptStatus.TimeoutSubmitted:ExamAttemptStatus.Submitted));
+                Assert.That(attempt.TotalScore,Is.EqualTo(hold?0m:1.25m));
+                Assert.That(attempt.SubmitTime.HasValue,Is.EqualTo(!hold));
+                Assert.That(db.ExamAttempts.Count(x=>x.ExamId==examId),Is.EqualTo(1));
+                if(!hold)
+                {
+                    Assert.That((await Service(db,student).StartOrResumeAttemptAsync(examId)).IsSuccess,Is.False);
+                    var result=await Service(db,student).GetAttemptResultAsync(attemptId,student);
+                    Assert.That(result.IsSuccess,Is.True,result.Message);
+                    Assert.That(result.Data.TotalScore,Is.EqualTo(1.25m));
+                }
+                TestContext.WriteLine("EXAM01 pinned empty live pool "+scenario+" scope/deadline/ACK/grade invariant pass.");
+            }
+        }
+
         [TestCase("pinned-removed", false, false)]
         [TestCase("pinned-timeout", true, false)]
         [TestCase("legacy-type", false, true)]

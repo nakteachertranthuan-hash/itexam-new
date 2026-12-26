@@ -196,17 +196,18 @@ namespace itexam_v2.Services.Exams
                 .OrderBy(eq => eq.OrderIndex)
                 .ToList();
 
-            if (activeQuestions.Count == 0)
-            {
-                return model_Result<ExamPaperViewModel>.Fail("Đề kiểm tra này chưa có câu hỏi nào.");
-            }
-
             DateTime now = _clock.LegacyLocalNow();
 
             var activeAttempt = await FindActiveAttemptAsync(examId, student.UserId);
 
             if (activeAttempt != null)
             {
+                // A teacher may retire the final live question after this pupil
+                // started. Resume the original immutable paper, never fabricate a
+                // missing legacy question from the empty current pool.
+                if (activeQuestions.Count == 0 && !HasCompletePinnedPaper(activeAttempt.Answers))
+                    return model_Result<ExamPaperViewModel>.Fail("Bài làm lịch sử chưa có đầy đủ câu hỏi đã chốt. Hãy liên hệ giáo viên để xác minh.");
+
                 if (readOnly)
                 {
                     // Expiry finalization is a write and is only requested by POST or the worker.
@@ -217,6 +218,9 @@ namespace itexam_v2.Services.Exams
                 }
                 return await ResumeAttemptAsync(exam, activeAttempt, activeQuestions);
             }
+
+            if (activeQuestions.Count == 0)
+                return model_Result<ExamPaperViewModel>.Fail("Đề kiểm tra này chưa có câu hỏi nào.");
 
             if (resumeOnly || readOnly)
             {
@@ -2064,6 +2068,18 @@ SET @inserted += @@ROWCOUNT;
         internal static bool HasPinnedQuestion(ExamAttemptAnswer answer)
         {
             return answer != null && answer.QuestionTypeAtStart.HasValue;
+        }
+
+        internal static bool HasCompletePinnedPaper(ICollection<ExamAttemptAnswer> answers)
+        {
+            return answers != null && answers.Count > 0 && answers.All(answer =>
+                HasPinnedQuestion(answer) && answer.MaxScoreAtStart.HasValue &&
+                answer.ScoringRuleAtStart.HasValue &&
+                Enum.IsDefined(typeof(QuestionType), answer.QuestionTypeAtStart.Value) &&
+                Enum.IsDefined(typeof(QuestionScoringRule), answer.ScoringRuleAtStart.Value) &&
+                !string.IsNullOrWhiteSpace(answer.ContentHtmlAtStart) &&
+                QuestionJson.KeyMatchesOptions(answer.QuestionTypeAtStart.Value,
+                    answer.OptionsJsonAtStart, answer.AnswerKeyJsonAtStart));
         }
 
         internal static bool CanGradeOrdinarySubmissionFromPinnedAnswers(ICollection<ExamAttemptAnswer> answers)
