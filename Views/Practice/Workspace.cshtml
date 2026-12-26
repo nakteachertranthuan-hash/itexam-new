@@ -67,7 +67,7 @@
                 else
                 {
                 <!-- Nút mở tab mới -->
-                <a href="@Model.FileUrl"
+                <a href="@Model.FileUrl" id="btn-open-practice-tab"
                    target="_blank"
                    rel="noopener"
                    class="btn btn-sm btn-outline-primary d-flex align-items-center gap-1"
@@ -90,6 +90,12 @@
                     <span class="iconify" data-icon="bi:send"></span>
                     <span>Nộp bài</span>
                 </button>
+                <button type="button" id="btn-retry-closure" class="btn btn-sm btn-warning d-none">
+                    Kiểm tra khóa bài / thử lại
+                </button>
+                <a id="btn-closure-list" href="@Url.Action("Index", "Practice")" class="btn btn-sm btn-outline-secondary d-none">
+                    Về danh sách
+                </a>
             </div>
         </div>
 
@@ -165,6 +171,7 @@
         const practiceId = @Model.Id;
         const closeEndpoint = '@Url.Action("CloseSession", "Practice")';
         const indexUrl = '@Url.Action("Index", "Practice")';
+        const openedGeneration = '@(Model.WorkspaceOpenId?.ToString() ?? "")';
         let remainingSeconds = @remainingSecs;
         let isSessionClosedExplicitly = false;
         let isWorkspaceExpanded = false;
@@ -404,53 +411,120 @@
             }
         });
 
-        // 3. Hàm gọi API thu hồi quyền AnyoneWriter -> AnyoneReader và bật ContentRestriction.ReadOnly
-        function closePracticeWorkspace(markSubmitted) {
-            if (isSessionClosedExplicitly) return;
-            isSessionClosedExplicitly = true;
+        // 3. Explicit close is a durable request. Freeze mode, nonce and open generation
+        // until an actual ACK (or definitive pre-enqueue rejection). A lost HTTP reply
+        // may have committed the closure fence, so never expose the editor on ambiguity.
+        let closeRequest = null;
+        let closeFlight = null;
+        let closeAmbiguous = false;
+        let closeRetries = 0;
+        let closeRetryTimer = null;
+        function newCloseId() {
+            const bytes = new Uint8Array(16);
+            crypto.getRandomValues(bytes);
+            bytes[6] = (bytes[6] & 15) | 64; bytes[8] = (bytes[8] & 63) | 128;
+            const hex = Array.from(bytes, x => x.toString(16).padStart(2, '0')).join('');
+            return hex.slice(0,8)+'-'+hex.slice(8,12)+'-'+hex.slice(12,16)+'-'+hex.slice(16,20)+'-'+hex.slice(20);
+        }
+        const automaticCloseId = newCloseId();
 
-            $('#btn-save-close, #btn-submit-practice').prop('disabled', true);
-            $('#permission-status-badge')
-                .removeClass('bg-danger')
-                .addClass('bg-secondary')
-                .text('Đang thu hồi quyền sửa & khóa tệp...');
+        function showClosingEditor(blocked) {
+            $('#btn-save-close, #btn-submit-practice, #btn-save-drawing').prop('disabled', blocked);
+            // Retain the iframe, do not reload/discard a local drawing on definitive
+            // pre-enqueue rejection. Hide it (and external edit link) while uncertain.
+            $('#cloud-editor-iframe, #btn-open-practice-tab').css('display', blocked ? 'none' : '');
+            $('#btn-retry-closure, #btn-closure-list').toggleClass('d-none', !blocked);
+        }
 
+        function closeStatus(message) {
+            $('#permission-status-badge').removeClass('bg-danger').addClass('bg-secondary').text(message);
+        }
+
+        function scheduleCloseRetry(request) {
+            if (closeRetries >= 6 || closeRetryTimer) return;
+            closeRetries++;
+            closeRetryTimer = setTimeout(function () {
+                closeRetryTimer = null;
+                if (closeRequest === request && !closeFlight) sendClosure(request);
+            }, 3000);
+        }
+
+        function sendClosure(request) {
+            if (closeRequest !== request || closeFlight) return;
+            const flight = { request: request };
+            closeFlight = flight;
+            $('#btn-retry-closure').prop('disabled', true);
+            closeStatus('Đang khóa tệp; chưa xác nhận đóng hoặc nộp bài...');
             $.ajax({
-                url: closeEndpoint,
-                type: 'POST',
+                url: closeEndpoint, type: 'POST', timeout: 30000,
                 data: {
                     __RequestVerificationToken: getAntiForgeryToken(),
                     practiceId: practiceId,
-                    markAsSubmitted: markSubmitted
+                    markAsSubmitted: request.submit,
+                    openedToken: request.generation,
+                    requestId: request.id
                 },
                 success: function (res) {
+                    if (closeFlight !== flight || closeRequest !== request) return;
                     if (res && res.IsSuccess) {
+                        if (closeRetryTimer) { clearTimeout(closeRetryTimer); closeRetryTimer = null; }
+                        // Do not release UI while redirecting; no stale callback can claim
+                        // a different close request or allow a new edit.
+                        closeRequest = null;
                         if (drawing) drawing.detach();
                         window.location.href = indexUrl;
-                    } else {
-                        isSessionClosedExplicitly = false;
-                        $('#btn-save-close, #btn-submit-practice').prop('disabled', false);
-                        Swal.fire({
-                            icon: 'warning',
-                            text: (res && res.Message) ? res.Message : 'Không thể khóa tệp lúc này. Vui lòng thử lại.',
-                            confirmButtonText: 'Đóng'
-                        });
+                        return;
                     }
+                    const message = res && res.Message ? res.Message : 'Chưa xác nhận đóng hoặc nộp bài.';
+                    if ((res && res.Data === true) || closeAmbiguous || message.indexOf('Đang khóa tệp;') === 0) {
+                        // Durable pending/hold, or a previous lost reply. Retain exact request.
+                        closeAmbiguous = true;
+                        closeStatus(message);
+                        if (res && res.Data === true && message.indexOf('Đang khóa tệp;') === 0)
+                            scheduleCloseRetry(request);
+                        return;
+                    }
+                    // Definitive pre-enqueue rejection, no earlier ambiguous attempt.
+                    closeRequest = null;
+                    isSessionClosedExplicitly = false;
+                    showClosingEditor(false);
+                    $('#permission-status-badge').removeClass('bg-secondary').addClass('bg-danger')
+                        .text('Đang chỉnh sửa');
+                    Swal.fire({ icon: 'warning', text: message, confirmButtonText: 'Đóng' });
                 },
                 error: function () {
-                    isSessionClosedExplicitly = false;
-                    $('#btn-save-close, #btn-submit-practice').prop('disabled', false);
-                    Swal.fire({
-                        icon: 'error',
-                        text: 'Lỗi kết nối mạng khi đóng phiên thực hành.',
-                        confirmButtonText: 'Đóng'
-                    });
+                    if (closeFlight !== flight || closeRequest !== request) return;
+                    closeAmbiguous = true;
+                    closeStatus('Mất kết nối, chưa xác nhận khóa bài. Hãy kiểm tra / thử lại cùng yêu cầu.');
+                    scheduleCloseRetry(request);
+                },
+                complete: function () {
+                    if (closeFlight !== flight) return;
+                    closeFlight = null;
+                    if (closeRequest === request) $('#btn-retry-closure').prop('disabled', false);
                 }
             });
         }
 
+        function closePracticeWorkspace(markSubmitted) {
+            if (isSessionClosedExplicitly || closeRequest) return;
+            closeRequest = Object.freeze({ id: newCloseId(), submit: markSubmitted, generation: openedGeneration });
+            isSessionClosedExplicitly = true;
+            closeAmbiguous = false;
+            closeRetries = 0;
+            showClosingEditor(true);
+            sendClosure(closeRequest);
+        }
+
+        $('#btn-retry-closure').on('click', function () {
+            if (closeRetryTimer) { clearTimeout(closeRetryTimer); closeRetryTimer = null; }
+            closeRetries = 0;
+            if (closeRequest) sendClosure(closeRequest);
+        });
+
         // Bài draw.io: lưu ảnh sơ đồ mới nhất trước khi khóa bài, không khóa nếu chưa lưu được.
         function finishWorkspace(markSubmitted, timeExpired) {
+            if (isSessionClosedExplicitly) return;
             if (drawing && markSubmitted && drawing.isEmpty()) {
                 if (timeExpired) {
                     // Hết giờ khi chưa vẽ gì: khóa như "Tạm khóa", không nộp bài trống.
@@ -547,6 +621,9 @@
         startWorkspaceTimer();
 
         // 5. TỰ ĐỘNG THU HỒI QUYỀN KHI HỌC SINH TẮT NGANG TRÌNH DUYỆT (pagehide + sendBeacon)
+        window.addEventListener('pageshow', function (evt) {
+            if (evt.persisted) window.location.reload(); // current read-only generation/fence check
+        });
         window.addEventListener('pagehide', function () {
             if (isSessionClosedExplicitly) return;
 
@@ -555,7 +632,8 @@
                 formData.append('__RequestVerificationToken', getAntiForgeryToken());
                 formData.append('practiceId', String(practiceId));
                 formData.append('markAsSubmitted', 'false');
-                if (isDrawIo) formData.append('openedToken', '@(Model.WorkspaceOpenId?.ToString() ?? "")');
+                formData.append('openedToken', openedGeneration);
+                formData.append('requestId', automaticCloseId);
                 navigator.sendBeacon(closeEndpoint, formData);
             }
         });

@@ -73,6 +73,7 @@ namespace itexam_v2.Controllers
                 .ToListAsync();
 
             ViewBag.MyPractices = myPractices;
+            ViewBag.PendingClosures = await PracticeClosureIntent.PendingForStudentAsync(_db, currentUser);
             ViewBag.ReviewOnlyPractices = AccessScopeService.ReviewOnlyPractices(myPractices, topics);
             return View(topics);
         }
@@ -196,11 +197,31 @@ namespace itexam_v2.Controllers
         [HttpPost]
         [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> CloseSession(int practiceId, bool markAsSubmitted = true, Guid? openedToken = null)
+        public async Task<JsonResult> CloseSession(int practiceId, bool markAsSubmitted = true, Guid? openedToken = null,
+            Guid? requestId = null)
         {
+            if (!ModelState.IsValid) return Json(model_Result<bool>.Fail("Mã đóng bài không hợp lệ."));
             var currentUser = _sessionHelper.GetCurrentSession();
-            var result = await _practiceService.CloseAndDowngradePracticeAsync(practiceId, currentUser, markAsSubmitted, openedToken);
+            var result = await _practiceService.CloseAndDowngradePracticeAsync(practiceId, currentUser, markAsSubmitted, openedToken, requestId);
             return Json(result);
+        }
+
+        // Read-only list exposes the exact pending nonce only to its current authorized
+        // student actor. Retry is POST with antiforgery, never implicit GET mutation.
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<ActionResult> RetryCloseSession(int practiceId, bool markAsSubmitted, Guid requestId, Guid? openedToken = null)
+        {
+            if (!ModelState.IsValid || requestId == Guid.Empty)
+            {
+                TempData["ClosureNotice"] = "Mã đóng bài không hợp lệ.";
+                return RedirectToAction("Index");
+            }
+            var result = await _practiceService.CloseAndDowngradePracticeAsync(practiceId,
+                _sessionHelper.GetCurrentSession(), markAsSubmitted, openedToken, requestId);
+            TempData["ClosureNotice"] = result.Message;
+            return RedirectToAction("Index");
         }
 
         [HttpGet]

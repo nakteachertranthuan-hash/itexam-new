@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Data.Entity;
 using System.Linq;
@@ -548,6 +548,9 @@ namespace itexam_v2.Services.Practices
                 return model_Result<StudentPractice>.Fail(
                     "Bạn không phụ trách lớp của học sinh này.");
             }
+
+            if (await PracticeClosureIntent.HasActiveAsync(_db, practice.Id))
+                return model_Result<StudentPractice>.Fail(PracticeClosurePolicy.PendingMessage);
 
             return model_Result<StudentPractice>.Success(practice);
         }

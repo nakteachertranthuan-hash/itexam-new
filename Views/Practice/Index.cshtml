@@ -6,6 +6,8 @@
     ViewBag.Title = "Thực hành Ứng dụng Đám mây - ITExam";
     var myPractices = ViewBag.MyPractices as List<StudentPractice> ?? new List<StudentPractice>();
     var reviewOnlyPractices = ViewBag.ReviewOnlyPractices as List<StudentPractice> ?? new List<StudentPractice>();
+    var pendingClosures = ViewBag.PendingClosures as List<PracticeClosureStatusViewModel> ?? new List<PracticeClosureStatusViewModel>();
+    var closureByPractice = pendingClosures.ToDictionary(p => p.PracticeId);
     var practiceByTopic = myPractices
         .Where(p => p.TopicId.HasValue)
         .GroupBy(p => p.TopicId.Value)
@@ -33,6 +35,11 @@
             </div>
         }
 
+        @if (TempData["ClosureNotice"] != null)
+        {
+            <div class="alert alert-warning" role="status">@TempData["ClosureNotice"]</div>
+        }
+
         <div class="row g-4">
             @if (!Model.Any())
             {
@@ -52,6 +59,11 @@
                 {
                     StudentPractice existing = null;
                     practiceByTopic.TryGetValue(topic.Id, out existing);
+                    PracticeClosureStatusViewModel pendingClose = null;
+                    if (existing != null)
+                    {
+                        closureByPractice.TryGetValue(existing.Id, out pendingClose);
+                    }
 
                     string badgeClass = PracticeAppDisplay.BadgeClass(topic.AppType);
                     string appIcon = PracticeAppDisplay.Icon(topic.AppType);
@@ -116,7 +128,29 @@
 
                                 @* --- 2. CỤM NÚT THAO TÁC DUY NHẤT (KHÓA LÀM TIẾP KHI ĐÃ CHẤM HOẶC ĐÃ KHÓA TỆP) --- *@
                                 <div class="d-flex flex-wrap gap-2 mt-auto">
-                                    @if (existing == null)
+                                    @if (pendingClose != null)
+                                    {
+                                        <div class="alert alert-warning mb-0 w-100 small" role="status">
+                                            @(pendingClose.IsHold ? "Chờ xác minh khóa tệp. Chưa xác nhận đóng hoặc nộp bài." :
+                                                "Đang khóa tệp. Chưa xác nhận đóng hoặc nộp bài.")
+                                        </div>
+                                        if (pendingClose.RequestId.HasValue)
+                                        {
+                                            <form method="post" action="@Url.Action("RetryCloseSession", "Practice")" class="w-100">
+                                                @Html.AntiForgeryToken()
+                                                <input type="hidden" name="practiceId" value="@existing.Id" />
+                                                <input type="hidden" name="requestId" value="@pendingClose.RequestId.Value" />
+                                                <input type="hidden" name="openedToken" value="@(pendingClose.OpenGeneration?.ToString() ?? "")" />
+                                                <input type="hidden" name="markAsSubmitted" value="@(pendingClose.RequestedSubmit ? "true" : "false")" />
+                                                <button type="submit" class="btn btn-outline-warning w-100">Kiểm tra khóa bài / thử lại</button>
+                                            </form>
+                                        }
+                                        else
+                                        {
+                                            <small class="text-muted">Vui lòng liên hệ giáo viên để xác minh phiên khóa.</small>
+                                        }
+                                    }
+                                    else if (existing == null)
                                     {
                                         @* Chưa bắt đầu làm bài *@
                                         <form method="post" action="@Url.Action("OpenWorkspace", "Practice")" class="w-100 workspace-open-form">
@@ -195,8 +229,15 @@
                             <div class="card-body">
                                 <h5 class="card-title fw-bold">@practice.PracticeTitle</h5>
                                 <p class="small text-muted">@practice.CreatedAt.ToString("dd/MM/yyyy HH:mm")</p>
-                                <a href="@Url.Action("Review", "Practice", new { id = practice.Id, returnUrl = Request.RawUrl })"
-                                   class="btn btn-outline-primary fw-semibold">Xem bài &amp; Nhận xét</a>
+                                @if (closureByPractice.ContainsKey(practice.Id))
+                                {
+                                    <p class="small text-warning">Bài đang chờ xác minh khóa. Vui lòng liên hệ giáo viên.</p>
+                                }
+                                else
+                                {
+                                    <a href="@Url.Action("Review", "Practice", new { id = practice.Id, returnUrl = Request.RawUrl })"
+                                       class="btn btn-outline-primary fw-semibold">Xem bài &amp; Nhận xét</a>
+                                }
                             </div>
                         </div>
                     </div>

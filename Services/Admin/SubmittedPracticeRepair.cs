@@ -82,7 +82,7 @@ namespace itexam_v2.Services.Admin
                     var practices = Candidates(db.StudentPractices.AsNoTracking());
                     await RepairAsync<StudentPractice>(practices.Select(p => (int?)p.Id),
                         (min, max) => practices.Where(p => p.Id <= max && (!min.HasValue || p.Id > min.Value)).OrderBy(p => p.Id),
-                        p => p.Id, p => PracticeWorkspaceService.PublishSubmittedFileAsync(storage, p, allowPrivateDrawing: false),
+                        p => p.Id, p => RepairStandaloneViewerAsync(storage, p, stopping),
                         "practiceId", RecordProgress, stopping);
 
                     var exams = ExamCandidates(db.ExamPracticeArtifacts.AsNoTracking());
@@ -109,6 +109,19 @@ namespace itexam_v2.Services.Admin
                     _running = false;
                 }
             }
+        }
+
+        private static async Task RepairStandaloneViewerAsync(IPracticeFileStorage storage, StudentPractice row, CancellationToken stopping)
+        {
+            async Task<bool> NoClosure(CancellationToken ct)
+            {
+                using (var db = new ItExamDbContext())
+                    return !await PracticeClosureIntent.HasActiveAsync(db, row.Id, ct);
+            }
+            if (!await NoClosure(stopping)) throw new InvalidOperationException(PracticeClosurePolicy.PendingMessage);
+            using (var window = new PracticeClosurePublicationWindow(NoClosure))
+                await PracticeWorkspaceService.PublishSubmittedFileAsync(storage, row, allowPrivateDrawing: false);
+            if (!await NoClosure(stopping)) throw new InvalidOperationException(PracticeClosurePolicy.PendingMessage);
         }
 
         private static async Task RepairExamViewerAsync(IPracticeFileStorage storage, ExamPracticeArtifact row, CancellationToken stopping)

@@ -444,8 +444,12 @@
       <DependentUpon>202612261535000_AddPracticeWriterIntentJournal.cs</DependentUpon>
     </Compile>
     <Compile Include="Migrations\202612261545000_AddWrongPracticeSnapshotIdentity.cs" />
+    <Compile Include="Migrations\202612261555000_AddPracticeClosureIntents.cs" />
     <Compile Include="Migrations\202612261545000_AddWrongPracticeSnapshotIdentity.Designer.cs">
       <DependentUpon>202612261545000_AddWrongPracticeSnapshotIdentity.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Migrations\202612261555000_AddPracticeClosureIntents.Designer.cs">
+      <DependentUpon>202612261555000_AddPracticeClosureIntents.cs</DependentUpon>
     </Compile>
     <Compile Include="Migrations\202612240243030_AddExamFocusMonitoring.Designer.cs">
       <DependentUpon>202612240243030_AddExamFocusMonitoring.cs</DependentUpon>
@@ -525,6 +529,8 @@
     <Compile Include="Services\Practices\PracticeDriveQueue.cs" />
     <Compile Include="Services\Practices\PracticeDrawingUploadOutbox.cs" />
     <Compile Include="Services\Practices\PracticeWriterIntentJournal.cs" />
+    <Compile Include="Services\Practices\PracticeClosurePolicy.cs" />
+    <Compile Include="Services\Practices\PracticeClosureIntent.cs" />
     <Compile Include="Services\Exams\TeacherExamManageService.cs" />
     <Compile Include="Services\Exams\WrongQuestionPracticeService.cs" />
     <Compile Include="Services\Lessons\LessonLearningPath.cs" />
@@ -988,6 +994,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612261545000_AddWrongPracticeSnapshotIdentity.resx">
       <DependentUpon>202612261545000_AddWrongPracticeSnapshotIdentity.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612261555000_AddPracticeClosureIntents.resx">
+      <DependentUpon>202612261555000_AddPracticeClosureIntents.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612261515000_AddSubmittedViewerVerification.resx">
       <DependentUpon>202612261515000_AddSubmittedViewerVerification.cs</DependentUpon>

@@ -43,10 +43,13 @@ jobs:
             'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.cs' = 'de95bcabca13f43dd1fcf646d1e78a12402255fe'
             'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.Designer.cs' = 'c2e248a975221fc78074292b32f314f1ab1ea552'
             'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
+            'Migrations/202612261555000_AddPracticeClosureIntents.cs' = 'd7f4d465c9c1e9f870dd3083e2637bfcee05918c'
+            'Migrations/202612261555000_AddPracticeClosureIntents.Designer.cs' = '1b58f1f38fb47dfb82e2ab23a8e8821aa0d59d02'
+            'Migrations/202612261555000_AddPracticeClosureIntents.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
           }
           foreach ($path in $pins.Keys) {
             $blob = (& git rev-parse ("HEAD:" + $path)).Trim()
-            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43/44/45/46/47 pin changed.' }
+            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43/44/45/46/47/48 pin changed.' }
           }
       - uses: microsoft/setup-msbuild@v2
       - name: Verify tracked private-file and secret-shape guard
@@ -88,6 +91,8 @@ jobs:
           node --test itexam-v2.Tests/FillBlankTextTests.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node itexam-v2.Tests/ExamDrawingUploadRetryTests.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node itexam-v2.Tests/PracticeClosureRetryTests.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B loadtest/test_reconcile.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -198,6 +203,7 @@ jobs:
             'itexam_v2.Tests.LessonLearningPathTests.' = 33
             'itexam_v2.Tests.StudentLessonNoteTests.' = 6
             'itexam_v2.Tests.SecurityAuditG1Tests.' = 13
+            'itexam_v2.Tests.PracticeClosurePolicyTests.' = 18
             'itexam_v2.Tests.SecurityInputTests.' = 92
             'itexam_v2.Tests.PasswordResetTests.DeviceTransferEmail_ReportsSafeErrorAndTrace(' = 5
             'itexam_v2.Tests.ActiveExamAttemptTests.WorkspaceReadDoesNotCreateReopenOrChangeQueue(' = 2

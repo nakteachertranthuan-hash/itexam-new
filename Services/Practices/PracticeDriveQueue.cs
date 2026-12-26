@@ -144,12 +144,14 @@ namespace itexam_v2.Services.Practices
             using (var db = OpenDb())
             {
                 DateTime now = DateTime.Now;
-                var lockKind = PracticeDriveJobKind.LockPracticeFile;
-                ids = await db.StudentPractices
-                    .Where(p => p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && p.EditExpiresAt <= now &&
-                        p.PermissionId.StartsWith(StudentPractice.LinkPermissionPrefix) &&
-                        !db.PracticeDriveJobs.Any(j => j.Kind == lockKind && j.TargetId == p.Id))
-                    .OrderBy(p => p.Id).Select(p => p.Id).Take(200).ToListAsync(stopping);
+                // Exclude fenced targets in the bounded SQL selection itself so pending
+                // closures cannot starve healthy expiry jobs.
+                ids = await db.Database.SqlQuery<int>(@"
+SELECT TOP(200) p.Id FROM dbo.StudentPractices p
+WHERE p.AccessMode=@p0 AND p.EditExpiresAt<=@p1 AND LEFT(p.PermissionId,7)='u:link:'
+ AND NOT EXISTS(SELECT 1 FROM dbo.PracticeDriveJobs j WHERE j.Kind=3 AND j.TargetId=p.Id)
+ AND NOT EXISTS(SELECT 1 FROM dbo.PracticeClosureIntents c WHERE c.PracticeId=p.Id AND c.CompletedAtUtc IS NULL)
+ORDER BY p.Id;", (int)WorkspaceAccessMode.AnyoneCanEdit, now).ToListAsync(stopping);
             }
 
             foreach (int id in ids)
@@ -173,6 +175,7 @@ namespace itexam_v2.Services.Practices
             using (var transaction = db.Database.BeginTransaction())
             {
                 await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, practiceId);
+                if (await PracticeClosureIntent.HasActiveAsync(db, practiceId)) return false;
                 var practice = await db.StudentPractices.FindAsync(practiceId);
                 DateTime now = DateTime.Now;
                 bool expired = practice?.PermissionId?.StartsWith(StudentPractice.LinkPermissionPrefix, StringComparison.Ordinal) == true &&
@@ -227,6 +230,7 @@ namespace itexam_v2.Services.Practices
             internal int WriterScopeStudentId { get; set; }
             internal int WriterScopeSchoolId { get; set; }
             internal string WriterExpectedFileId { get; set; }
+            internal Guid? WriterExpectedPracticeOpenGeneration { get; set; }
             internal string WriterObservedFileId { get; set; }
             internal string WriterObservedPermissionId { get; set; }
         }
@@ -252,6 +256,9 @@ namespace itexam_v2.Services.Practices
 ;WITH next_job AS (
     SELECT TOP (1) j.* FROM dbo.PracticeDriveJobs j WITH (UPDLOCK, READPAST, READCOMMITTEDLOCK)
     WHERE j.AvailableAtUtc <= SYSUTCDATETIME() AND (j.LeaseUntilUtc IS NULL OR j.LeaseUntilUtc <= SYSUTCDATETIME())
+      AND (j.Kind NOT IN (2,3,4,6) OR NOT EXISTS (
+          SELECT 1 FROM dbo.PracticeClosureIntents c WITH (READCOMMITTEDLOCK)
+          WHERE c.PracticeId=j.TargetId AND c.CompletedAtUtc IS NULL))
       AND (j.Kind NOT IN (3, 4) OR NOT EXISTS (
           SELECT 1 FROM dbo.PracticeDriveJobs opening
           WHERE opening.Kind = 6 AND opening.TargetId = j.TargetId
@@ -355,7 +362,9 @@ OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserte
                     var practice = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == claim.TargetId, stopping);
                     if (practice == null || practice.Topic == null || practice.StudentId != claim.WriterScopeStudentId ||
                         practice.Topic.SchoolId != claim.WriterScopeSchoolId ||
-                        !string.Equals(practice.CloudFileId, claim.WriterExpectedFileId, StringComparison.Ordinal)) return;
+                        practice.WorkspaceOpenId != claim.WriterExpectedPracticeOpenGeneration ||
+                        !string.Equals(practice.CloudFileId, claim.WriterExpectedFileId, StringComparison.Ordinal) ||
+                        await PracticeClosureIntent.HasActiveAsync(db, practice.Id, stopping)) return;
                     if (CanResumePractice(practice, DateTime.Now) && practice.Topic.IsPublished &&
                         await PracticeStudentStillAuthorizedAsync(db, practice, stopping)) return;
                     if (practice.Status == PracticeStatus.InProgress && !(practice.EditExpiresAt <= DateTime.Now))
@@ -412,6 +421,7 @@ OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserte
                     return;
                 }
                 await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, targetId);
+                if (await PracticeClosureIntent.HasActiveAsync(db, targetId, stopping)) return;
                 var practice = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == targetId, stopping);
                 if (practice == null || practice.StudentId != studentId ||
                     (practice.Topic?.SchoolId.HasValue == true && practice.Topic.SchoolId.Value != schoolId) ||
@@ -587,7 +597,8 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
             var existingFileId = recoveryStore == null ? null :
                 await recoveryStore.ResolveWriterIntentFileAsync(requestKey, null, practice.AppType, stopping);
             if (!practice.Topic.SchoolId.HasValue || !await PracticeWriterIntentJournal.BeginAsync(claim, token,
-                practice.StudentId, practice.Topic.SchoolId.Value, practice.AppType, requestKey, null, null, stopping, existingFileId)) return null;
+                practice.StudentId, practice.Topic.SchoolId.Value, practice.AppType, requestKey, null, null, stopping, existingFileId,
+                practice.WorkspaceOpenId)) return null;
             var (file, permissionId) = await storage.CreatePracticeFileOnceAsync(requestKey, claim.TemplateFileId, claim.FileName,
                 PracticeWorkspaceService.MapWorkspaceAppToDocType(practice.AppType), claim.StudentEmail, folderId);
             await PracticeWriterIntentJournal.ObserveAsync(claim, file.CloudFileId, permissionId, stopping);
@@ -599,7 +610,9 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
                 var tracked = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == practice.Id, ct);
                 if (tracked == null || !tracked.IsPreparingFile || tracked.StudentId != practice.StudentId ||
                     tracked.TopicId != practice.TopicId || tracked.AppType != practice.AppType ||
-                    tracked.Topic?.SchoolId != practice.Topic.SchoolId)
+                    tracked.WorkspaceOpenId != practice.WorkspaceOpenId ||
+                    tracked.Topic?.SchoolId != practice.Topic.SchoolId ||
+                    await PracticeClosureIntent.HasActiveAsync(db, tracked.Id, ct))
                     return false; // never attach an old grant to a different scope
                 if (tracked.Topic?.IsPublished != true || !await PracticeStudentStillAuthorizedAsync(db, tracked, ct))
                     PracticeWorkspaceService.MarkPracticeClosed(tracked, DateTime.Now, submitted: false);
@@ -728,7 +741,8 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
 
             string permissionId = null;
             if (allowed && practice.Topic.SchoolId.HasValue && await PracticeWriterIntentJournal.BeginAsync(claim, token,
-                practice.StudentId, practice.Topic.SchoolId.Value, practice.AppType, null, practice.CloudFileId, practice.PermissionId, stopping))
+                practice.StudentId, practice.Topic.SchoolId.Value, practice.AppType, null, practice.CloudFileId, practice.PermissionId, stopping,
+                expectedPracticeOpenGeneration: practice.WorkspaceOpenId))
             {
                 permissionId = await storage.OpenPracticeFileAsync(practice.CloudFileId, practice.PermissionId, claim.StudentEmail);
                 await PracticeWriterIntentJournal.ObserveAsync(claim, practice.CloudFileId, permissionId, stopping);
@@ -741,7 +755,9 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
                 var current = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == practice.Id, ct);
                 if (current == null || current.StudentId != practice.StudentId || current.TopicId != practice.TopicId ||
                     current.AppType != practice.AppType || current.Topic?.SchoolId != practice.Topic.SchoolId ||
-                    !string.Equals(current.CloudFileId, practice.CloudFileId, StringComparison.Ordinal))
+                    current.WorkspaceOpenId != practice.WorkspaceOpenId ||
+                    !string.Equals(current.CloudFileId, practice.CloudFileId, StringComparison.Ordinal) ||
+                    await PracticeClosureIntent.HasActiveAsync(db, current.Id, ct))
                     return false; // old remote writer must not change a newly scoped target
                 if (permissionId != null)
                     current.PermissionId = permissionId;
@@ -773,6 +789,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
             using (var db = OpenDb())
             {
                 practice = await db.StudentPractices.AsNoTracking().SingleOrDefaultAsync(p => p.Id == claim.TargetId, stopping);
+                if (await PracticeClosureIntent.HasActiveAsync(db, claim.TargetId, stopping)) return null;
             }
             if (practice == null || practice.IsPreparingFile || !practice.UsesPrivateStorage ||
                 (practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && !(practice.EditExpiresAt <= DateTime.Now)))
@@ -791,6 +808,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
             return async (db, ct) =>
             {
                 await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, practice.Id);
+                if (await PracticeClosureIntent.HasActiveAsync(db, practice.Id, ct)) return false;
                 var tracked = await db.StudentPractices.FindAsync(ct, practice.Id);
                 if (FinalizeExpiryLock(tracked, DateTime.Now))
                     await EnqueueAsync(db, PracticeDriveJobKind.ShareSubmittedPracticeFile, tracked.Id);
@@ -871,6 +889,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", stopping
                 return wake;
             }
             var practice = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == claim.TargetId, stopping);
+            if (await PracticeClosureIntent.HasActiveAsync(db, claim.TargetId, stopping)) return false;
             if (practice == null || practice.StudentId != claim.WriterScopeStudentId || practice.Topic?.SchoolId != claim.WriterScopeSchoolId ||
                 !string.Equals(practice.CloudFileId, claim.WriterObservedFileId, StringComparison.Ordinal) ||
                 !string.Equals(practice.PermissionId, claim.WriterObservedPermissionId, StringComparison.Ordinal) ||
@@ -1008,8 +1027,10 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", claim.Id
                 {
                     _nextJournalCollectUtc = DateTime.UtcNow.AddMinutes(15);
                     await PracticeWriterIntentJournal.CollectAsync(stopping);
+                    await PracticeClosureIntent.CollectAsync(PracticeDriveQueue.OpenDb, stopping);
                 }
                 var recovery = PracticeWriterIntentJournal.ProcessRecoveryAsync(storage, stopping);
+                var closure = PracticeClosureIntent.ProcessNextAsync(PracticeDriveQueue.OpenDb, storage, null, stopping);
                 var normal = Task.WhenAll(Enumerable.Range(0, Parallelism).Select(async _ =>
                 {
                     for (int i = 0; i < 10 && !stopping.IsCancellationRequested; i++)
@@ -1018,7 +1039,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", claim.Id
                             break;
                     }
                 }));
-                await Task.WhenAll(recovery, normal);
+                await Task.WhenAll(recovery, closure, normal);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {

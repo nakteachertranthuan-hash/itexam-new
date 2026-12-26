@@ -369,7 +369,8 @@ WHERE RequestId=@id AND TerminalState=0 AND StageFileId IS NULL AND LeaseToken=@
                 {
                     var p = await db.StudentPractices.AsNoTracking().Include(x => x.Topic)
                         .SingleOrDefaultAsync(x => x.Id == row.TargetId, token);
-                    return PracticeMatches(p, row) && await CurrentPracticeGradeAsync(db, row, p.Topic.Grade, token);
+                    return !await PracticeClosureIntent.HasActiveAsync(db, row.TargetId, token) &&
+                        PracticeMatches(p, row) && await CurrentPracticeGradeAsync(db, row, p.Topic.Grade, token);
                 }
                 var a = await db.ExamAttempts.AsNoTracking().Include(x => x.Exam)
                     .SingleOrDefaultAsync(x => x.Id == row.TargetId, token);
@@ -423,8 +424,8 @@ WHERE RequestId=@id AND TerminalState=0 AND StageFileId IS NULL AND LeaseToken=@
                 {
                     await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, row.TargetId);
                     var practice = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == row.TargetId, stopping);
-                    bool scopeValid = practice?.Topic != null && await CurrentStudentAsync(db, row, stopping) &&
-                        await CurrentPracticeGradeAsync(db, row, practice.Topic.Grade, stopping);
+                    bool scopeValid = practice?.Topic != null && !await PracticeClosureIntent.HasActiveAsync(db, row.TargetId, stopping) &&
+                        await CurrentStudentAsync(db, row, stopping) && await CurrentPracticeGradeAsync(db, row, practice.Topic.Grade, stopping);
                     // Sample once after the target lock and authorization checks. New receipt
                     // stores UTC; existing SQL datetime business values retain legacy basis.
                     nowUtc = SystemClock.Instance.UtcNow;

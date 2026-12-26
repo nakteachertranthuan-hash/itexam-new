@@ -102,16 +102,16 @@ namespace itexam_v2.Services.CloudStorage
         };
 
         internal static async Task<T> ExecuteAsync<T>(ClientServiceRequest<T> request, string operation, bool read = false,
-            CancellationToken cancellationToken = default, bool writerGrant = false)
+            CancellationToken cancellationToken = default, bool writerGrant = false, bool readerPublication = false)
         {
             using (var linked = DriveMutationLease.Link(cancellationToken))
             {
-                return await ExecuteCoreAsync(request, operation, read, linked?.Token ?? cancellationToken, writerGrant);
+                return await ExecuteCoreAsync(request, operation, read, linked?.Token ?? cancellationToken, writerGrant, readerPublication);
             }
         }
 
         private static async Task<T> ExecuteCoreAsync<T>(ClientServiceRequest<T> request, string operation, bool read,
-            CancellationToken cancellationToken, bool writerGrant)
+            CancellationToken cancellationToken, bool writerGrant, bool readerPublication)
         {
             TimeSpan? retryAfter = null;
             var previous = request.ModifyRequest;
@@ -122,7 +122,7 @@ namespace itexam_v2.Services.CloudStorage
                 {
                     retryAfter = null;
                     return request.ExecuteAsync(cancellationToken);
-                }, operation, read, () => retryAfter, cancellationToken, writerGrant);
+                }, operation, read, () => retryAfter, cancellationToken, writerGrant, readerPublication);
             }
             finally { request.ModifyRequest = previous; }
         }
@@ -131,7 +131,7 @@ namespace itexam_v2.Services.CloudStorage
             header?.Delta ?? (header?.Date - now);
 
         private static async Task<T> RunAsync<T>(Func<Task<T>> action, string operation, bool read, Func<TimeSpan?> retryAfter,
-            CancellationToken cancellationToken = default(CancellationToken), bool writerGrant = false)
+            CancellationToken cancellationToken = default(CancellationToken), bool writerGrant = false, bool readerPublication = false)
         {
             TimeSpan waited = TimeSpan.Zero;
             for (int attempt = 1; ; attempt++)
@@ -141,6 +141,7 @@ namespace itexam_v2.Services.CloudStorage
                     cancellationToken.ThrowIfCancellationRequested();
                     await DriveMutationLease.CheckAsync(!read, cancellationToken);
                     if (writerGrant) await PracticeWriterGrantWindow.CheckAsync(cancellationToken);
+                    if (readerPublication) await PracticeClosurePublicationWindow.CheckAsync(cancellationToken);
                     var result = await action();
                     // A successful HTTP response after SQL lease loss is not an authorized ACK.
                     // Renew/recheck immediately after mutations; the successor reconciles remote state.
