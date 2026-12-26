@@ -102,14 +102,24 @@ namespace itexam_v2.Services.Auth
             user.UpdatedAt = DateTime.Now;
         }
 
+        private const string TouchSql =
+            "UPDATE dbo.Users SET ActiveSessionLastActivityAt = CASE WHEN ActiveSessionLastActivityAt < @p0 THEN @p0 ELSE ActiveSessionLastActivityAt END " +
+            "WHERE Id = @p1 AND SecurityStamp = @p2 AND ActiveSessionStamp = SecurityStamp " +
+            "AND Role = @p3 AND IsActive = 1 AND ActiveSessionLastActivityAt > @p4";
+
+        private static object[] TouchArguments(UserSessionModel session, DateTime now) =>
+            new object[] { now, session.UserId, session.SecurityStamp, (int)session.Role, now - SessionIdlePolicy.ForRole(session.Role) };
+
+        internal bool Touch(UserSessionModel session, DateTime now)
+        {
+            if (string.IsNullOrEmpty(session.SecurityStamp)) return false;
+            return _db.Database.ExecuteSqlCommand(TouchSql, TouchArguments(session, now)) == 1;
+        }
+
         internal async Task<bool> TouchAsync(UserSessionModel session, DateTime now)
         {
             if (string.IsNullOrEmpty(session.SecurityStamp)) return false;
-            return await _db.Database.ExecuteSqlCommandAsync(
-                "UPDATE dbo.Users SET ActiveSessionLastActivityAt = CASE WHEN ActiveSessionLastActivityAt < @p0 THEN @p0 ELSE ActiveSessionLastActivityAt END " +
-                "WHERE Id = @p1 AND SecurityStamp = @p2 AND ActiveSessionStamp = SecurityStamp " +
-                "AND Role = @p3 AND IsActive = 1 AND ActiveSessionLastActivityAt > @p4",
-                now, session.UserId, session.SecurityStamp, (int)session.Role, now - SessionIdlePolicy.ForRole(session.Role)).ConfigureAwait(false) == 1;
+            return await _db.Database.ExecuteSqlCommandAsync(TouchSql, TouchArguments(session, now)).ConfigureAwait(false) == 1;
         }
 
         internal async Task EndAsync(UserSessionModel session)

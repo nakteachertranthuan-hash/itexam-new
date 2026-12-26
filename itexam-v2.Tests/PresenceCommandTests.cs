@@ -112,6 +112,74 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task SyncAuthorizationAndAsyncServiceHaveEquivalentSqlAndRevocationRules()
+        {
+            var sql = LocalSql();
+            sql.InitialCatalog += "_AuthParity";
+            new DbMigrator(new Configuration
+            {
+                TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
+            }).Update();
+
+            foreach (var scenario in new[] { "valid", "cached", "revoked", "cached-revoked", "role", "locked", "expired", "incomplete", "incomplete-allowed" })
+            {
+                var results = new List<string>();
+                foreach (bool useAsync in new[] { false, true })
+                {
+                    var session = new TestSession();
+                    using (var setup = OpenContext(sql.ConnectionString))
+                    {
+                        var user = setup.Users.Include(u => u.SchoolClass).Single(u => u.Username == "hs_khoi6");
+                        var schoolClass = setup.Classes.Single(c => c.ClassName == "6A1");
+                        user.ClassId = schoolClass.Id;
+                        user.SchoolId = schoolClass.SchoolId;
+                        user.Role = UserRole.Student;
+                        user.IsActive = true;
+                        LoginDeviceGuardService.StartSession(user, DateTime.UtcNow.AddMinutes(scenario == "expired" ? -1440 : -1));
+                        session.Current = SessionFor(user);
+                        session.Current.IsProfileCompleted = true;
+                        session.Current.LastVerifiedAt = DateTime.Now;
+                        if (scenario == "revoked" || scenario == "cached-revoked") user.SecurityStamp = Guid.NewGuid().ToString("N");
+                        if (scenario == "role") user.Role = UserRole.Teacher;
+                        if (scenario == "locked") user.IsActive = false;
+                        if (scenario.StartsWith("incomplete")) user.ClassId = null;
+                        setup.SaveChanges();
+                    }
+
+                    bool force = !scenario.StartsWith("cached");
+                    bool require = scenario != "incomplete-allowed";
+                    var counter = new CommandCounter();
+                    DbInterception.Add(counter);
+                    try
+                    {
+                        using (var db = OpenContext(sql.ConnectionString))
+                        {
+                            var service = new AuthVerificationService(db, session);
+                            var result = useAsync
+                                ? await service.VerifyActiveSessionAsync(force, require)
+                                : service.VerifyActiveSession(force, require);
+                            Assert.That(counter.AllAsyncFlagsAre(useAsync), Is.True, scenario + " EF command mode");
+                            results.Add(result.IsSuccess + "|" + result.VerifyStatus + "|" + result.Message + "|" +
+                                (session.Current == null ? "cleared" : session.Current.IsProfileCompleted.ToString()) +
+                                "|" + counter.Count + "|" + counter.Writes);
+                            bool expectedAllowed = scenario == "valid" || scenario == "cached" || scenario == "incomplete-allowed";
+                            Assert.That(result.IsSuccess, Is.EqualTo(expectedAllowed), scenario);
+                            if (expectedAllowed || scenario == "incomplete")
+                            {
+                                Assert.That(session.Current, Is.Not.Null, scenario);
+                                if (scenario != "cached") Assert.That(session.Current.SchoolName, Is.Not.Null);
+                            }
+                            else Assert.That(session.Current, Is.Null, scenario);
+                        }
+                    }
+                    finally { DbInterception.Remove(counter); }
+                }
+                Assert.That(results[0], Is.EqualTo(results[1]), scenario);
+                TestContext.Progress.WriteLine(scenario + ": sync/async authorization status and SQL command count match: " + results[0]);
+            }
+        }
+
+        [Test]
         public async Task TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff()
         {
             var sql = LocalSql();
@@ -554,9 +622,15 @@ namespace itexam_v2.Tests
         private sealed class CommandCounter : DbCommandInterceptor
         {
             private readonly List<string> _commands = new List<string>();
-            public override void NonQueryExecuting(DbCommand command, DbCommandInterceptionContext<int> context) => _commands.Add(command.CommandText);
-            public override void ScalarExecuting(DbCommand command, DbCommandInterceptionContext<object> context) => _commands.Add(command.CommandText);
-            public override void ReaderExecuting(DbCommand command, DbCommandInterceptionContext<DbDataReader> context) => _commands.Add(command.CommandText);
+            private readonly List<bool> _asyncFlags = new List<bool>();
+            public int Count => _commands.Count;
+            public int Writes => _commands.Count(sql => sql.IndexOf("UPDATE ", StringComparison.OrdinalIgnoreCase) >= 0);
+            public bool AllAsyncFlagsAre(bool mode) => _asyncFlags.Count > 0 && _asyncFlags.All(flag => flag == mode);
+            private void Record(DbCommand command, bool isAsync)
+            { _commands.Add(command.CommandText); _asyncFlags.Add(isAsync); }
+            public override void NonQueryExecuting(DbCommand command, DbCommandInterceptionContext<int> context) => Record(command, context.IsAsync);
+            public override void ScalarExecuting(DbCommand command, DbCommandInterceptionContext<object> context) => Record(command, context.IsAsync);
+            public override void ReaderExecuting(DbCommand command, DbCommandInterceptionContext<DbDataReader> context) => Record(command, context.IsAsync);
 
             public void Check(string operation, int total, int writes)
             {
@@ -565,6 +639,7 @@ namespace itexam_v2.Tests
                 Assert.That(_commands.Count, Is.EqualTo(total), operation);
                 Assert.That(actualWrites, Is.EqualTo(writes), operation);
                 _commands.Clear();
+                _asyncFlags.Clear();
             }
         }
     }
