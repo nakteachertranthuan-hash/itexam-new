@@ -82,6 +82,8 @@ namespace itexam_v2.Services.Admin
         internal async Task<model_Result<AdminImportResultViewModel>> ExecuteAsync(Stream file, string fileName, int? schoolId, string schoolYear,
             UserSessionModel currentUser, Action<int, int, int, int> report, CancellationToken stopping)
         {
+            if(AdminImportGate.ReadMode(_db)!=AdminImportMode.Legacy)
+                return model_Result<AdminImportResultViewModel>.Fail("Nhập tài khoản đang tạm dừng hoặc yêu cầu giao diện mới.");
             var prepared = await PrepareAsync(file, fileName, schoolId, schoolYear, currentUser, stopping);
             if (!prepared.IsSuccess) return model_Result<AdminImportResultViewModel>.Fail(prepared.Message);
 
@@ -266,8 +268,7 @@ namespace itexam_v2.Services.Admin
         {
             if (!(_db.Database.Connection is SqlConnection connection))
             {
-                await SaveUsersAsync(users, stopping);
-                return;
+                throw new AdminImportGateException();
             }
 
             using (var rows = new DataTable())
@@ -295,6 +296,7 @@ namespace itexam_v2.Services.Admin
                     SqlBulkCopyOptions.CheckConstraints | SqlBulkCopyOptions.FireTriggers | SqlBulkCopyOptions.KeepNulls,
                     (SqlTransaction)transaction.UnderlyingTransaction))
                 {
+                    AdminImportGate.RequireLegacy(connection,(SqlTransaction)transaction.UnderlyingTransaction);
                     bulk.DestinationTableName = "[dbo].[Users]";
                     bulk.BulkCopyTimeout = _db.Database.CommandTimeout ?? bulk.BulkCopyTimeout;
                     foreach (DataColumn column in rows.Columns)
@@ -308,15 +310,21 @@ namespace itexam_v2.Services.Admin
 
         private async Task SaveUsersAsync(AppUser[] users, CancellationToken stopping)
         {
-            _db.Users.AddRange(users);
-            try
+            if(!(_db.Database.Connection is SqlConnection connection))throw new AdminImportGateException();
+            using(var transaction=_db.Database.BeginTransaction())
             {
-                await _db.SaveChangesAsync(stopping);
-            }
-            finally
-            {
-                foreach (var user in users)
-                    _db.Entry(user).State = EntityState.Detached;
+                AdminImportGate.RequireLegacy(connection,(SqlTransaction)transaction.UnderlyingTransaction);
+                _db.Users.AddRange(users);
+                try
+                {
+                    await _db.SaveChangesAsync(stopping);
+                    transaction.Commit();
+                }
+                finally
+                {
+                    foreach (var user in users)
+                        _db.Entry(user).State = EntityState.Detached;
+                }
             }
         }
 

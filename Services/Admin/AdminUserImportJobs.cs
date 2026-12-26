@@ -21,6 +21,9 @@ namespace itexam_v2.Services.Admin
         internal static model_Result<Guid> Start(byte[] file, string fileName, int? schoolId, string schoolYear,
             UserSessionModel owner, string sessionId)
         {
+            using(var db=new ItExamDbContext())
+                if(AdminImportGate.ReadMode(db)!=AdminImportMode.Legacy)
+                    return model_Result<Guid>.Fail("Nhập tài khoản đang tạm dừng hoặc yêu cầu giao diện mới.");
             var scope = new UserSessionModel { UserId = owner.UserId, Role = owner.Role, SchoolId = owner.SchoolId };
             var upload = new AdminUserImportUpload(file, AdminUserImportService.ResolveSchoolId(scope, schoolId), schoolYear);
             var job = new AdminUserImportJob(scope, sessionId, upload);
