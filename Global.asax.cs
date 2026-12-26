@@ -54,8 +54,9 @@ namespace itexam_v2
                         request.Headers.GetValues("Authorization") != null ||
                         request.Headers.GetValues("Proxy-Authorization") != null ||
                         (request.Headers.GetValues("Content-Type")?.Length ?? 0) > 1;
+                    var iisOriginalTarget = QaIsolation.ReadIisOriginalTarget(() => request.ServerVariables["UNENCODED_URL"]);
                     allowed = QaIsolation.AllowsFunctionalRequest(request.HttpMethod, request.Url?.Host,
-                        request.Headers["Host"], request.RawUrl, request.Path, request.ApplicationPath,
+                        request.Headers["Host"], request.RawUrl, request.Path, iisOriginalTarget, request.ApplicationPath,
                         request.IsSecureConnection && request.Url?.Scheme == Uri.UriSchemeHttps, request.Url?.Port ?? -1, overrideOrEncodedBody,
                         request.Headers.GetValues(QaIsolation.FunctionalHeader));
                     if (allowed)

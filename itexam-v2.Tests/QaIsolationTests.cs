@@ -165,13 +165,13 @@ namespace itexam_v2.Tests
             {
                 string[] key = { scope.Header };
                 Assert.That(QaIsolation.AllowsFunctionalRequest("GET", scope.Target.Host.ToUpperInvariant(), scope.Target.Host,
-                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, key), Is.True);
+                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, key), Is.True);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("POST", scope.Target.Host, scope.Target.Host,
-                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, key), Is.True);
+                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, key), Is.True);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("GET", scope.Target.Host, scope.Target.Host,
-                    QaIsolation.FunctionalProofPath, QaIsolation.FunctionalProofPath, "/", true, 443, false, key), Is.True);
+                    QaIsolation.FunctionalProofPath, QaIsolation.FunctionalProofPath, QaIsolation.FunctionalProofPath, "/", true, 443, false, key), Is.True);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("POST", scope.Target.Host, scope.Target.Host,
-                    QaIsolation.FunctionalLogoutPath, QaIsolation.FunctionalLogoutPath, "/", true, 443, false, key), Is.True);
+                    QaIsolation.FunctionalLogoutPath, QaIsolation.FunctionalLogoutPath, QaIsolation.FunctionalLogoutPath, "/", true, 443, false, key), Is.True);
 
                 foreach (string route in new[] { "/", "/qa-smoke", "/Account/Login/", "/account/login",
                     "/%41ccount/Login", "/Account/Login?x=1", "/Account/Login%3fx=1", "/Account//Login",
@@ -179,34 +179,74 @@ namespace itexam_v2.Tests
                     "/Account/UploadAvatar", "/Exam", "/Practice/Workspace", "/signalr", "/api",
                     "/Content/site.css", "/App_Data/config.xml", "/bin/itexam-v2.dll" })
                     Assert.That(QaIsolation.AllowsFunctionalRequest("GET", scope.Target.Host, scope.Target.Host,
-                        route, route, "/", true, 443, false, key), Is.False, route);
+                        route, route, route, "/", true, 443, false, key), Is.False, route);
 
                 Assert.That(QaIsolation.AllowsFunctionalRequest("HEAD", scope.Target.Host, scope.Target.Host,
-                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, key), Is.False);
+                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, key), Is.False);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("POST", scope.Target.Host, scope.Target.Host,
-                    QaIsolation.FunctionalProofPath, QaIsolation.FunctionalProofPath, "/", true, 443, false, key), Is.False);
+                    QaIsolation.FunctionalProofPath, QaIsolation.FunctionalProofPath, QaIsolation.FunctionalProofPath, "/", true, 443, false, key), Is.False);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("GET", scope.Target.Host, scope.Target.Host,
-                    QaIsolation.FunctionalLogoutPath, QaIsolation.FunctionalLogoutPath, "/", true, 443, false, key), Is.False);
+                    QaIsolation.FunctionalLogoutPath, QaIsolation.FunctionalLogoutPath, QaIsolation.FunctionalLogoutPath, "/", true, 443, false, key), Is.False);
                 foreach (string host in new[] { "example.invalid", "www." + scope.Target.Host, scope.Target.Host + ":443",
                     scope.Target.Host + ".", scope.Target.Host + ",example.invalid" })
                     Assert.That(QaIsolation.AllowsFunctionalRequest("GET", scope.Target.Host, host,
-                        QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, key), Is.False);
+                        QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, key), Is.False);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("GET", "example.invalid", scope.Target.Host,
-                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, key), Is.False);
+                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, key), Is.False);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("GET", scope.Target.Host, scope.Target.Host,
-                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/child", true, 443, false, key), Is.False);
+                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/child", true, 443, false, key), Is.False);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("GET", scope.Target.Host, scope.Target.Host,
-                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", false, 443, false, key), Is.False);
+                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", false, 443, false, key), Is.False);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("POST", scope.Target.Host, scope.Target.Host,
-                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, true, key), Is.False);
+                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, true, key), Is.False);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("GET", scope.Target.Host, scope.Target.Host,
-                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 8443, false, key), Is.False);
+                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 8443, false, key), Is.False);
 
                 foreach (var bad in new[] { null, Array.Empty<string>(), new[] { "" }, new[] { scope.Header + "=" },
                     new[] { scope.Header, scope.Header }, new[] { scope.Header + "," + scope.Header }, new[] { new string('A', 43) } })
                     Assert.That(QaIsolation.AllowsFunctionalRequest("GET", scope.Target.Host, scope.Target.Host,
-                        QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, bad), Is.False);
+                        QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, bad), Is.False);
             }
+        }
+
+        [Test]
+        public void FunctionalGateRequiresExactNativeOriginalTargetAndDoesNotDecodeOrTrim()
+        {
+            using (var scope = new FunctionalConfigScope())
+            {
+                var canonical = QaIsolation.FunctionalLoginPath;
+                bool Admits(string native, string[] key) => QaIsolation.AllowsFunctionalRequest(
+                    "GET", scope.Target.Host, scope.Target.Host, canonical, canonical, native,
+                    "/", true, 443, false, key);
+                var valid = new[] { scope.Header };
+                var wrong = new[] { new string('A', 43) };
+                Assert.That(Admits(canonical, valid), Is.True);
+                Assert.That(Admits(canonical, wrong), Is.False);
+                Assert.That(Admits(canonical, null), Is.False);
+                foreach (string native in new[] { null, "", " ", canonical + " ", canonical + "," + canonical,
+                    "/Account/%4cogin", "/Account/%4Cogin", "/%41ccount/Login", "/Account%2fLogin",
+                    "/Account/%254cogin", "/Account//Login", "/Account/./Login", "/x/../Account/Login",
+                    "/Account/Login/", "/Account/Login?", "/Account/Login?x=1", "/Account%5cLogin",
+                    "https://qa.example.invalid/Account/Login" })
+                {
+                    // RawUrl and Path have both already normalized to the canonical route.
+                    // The independently preserved wire target must still deny with every key state.
+                    Assert.That(Admits(native, valid), Is.False);
+                    Assert.That(Admits(native, wrong), Is.False);
+                    Assert.That(Admits(native, null), Is.False);
+                }
+            }
+        }
+
+        [Test]
+        public void UnavailableNativeOriginalTargetFailsClosedWithoutHeaderFallback()
+        {
+            Assert.That(QaIsolation.ReadIisOriginalTarget(null), Is.Null);
+            Assert.That(QaIsolation.ReadIisOriginalTarget(() => null), Is.Null);
+            Assert.That(QaIsolation.ReadIisOriginalTarget(() => throw new System.Web.HttpException()), Is.Null);
+            Assert.That(QaIsolation.ReadIisOriginalTarget(() => throw new System.Security.SecurityException()), Is.Null);
+            Assert.That(QaIsolation.ReadIisOriginalTarget(() => throw new InvalidOperationException()), Is.Null);
+            Assert.That(QaIsolation.ReadIisOriginalTarget(() => " /Account/Login "), Is.EqualTo(" /Account/Login "));
         }
 
         [Test]

@@ -89,10 +89,20 @@ namespace itexam_v2.Services
             return rawUrl == "/qa-smoke" || rawUrl == "/Account/Login" || rawUrl == "/Home/Privacy";
         }
 
+        // The IIS native original target is a server variable, never a request header.
+        // Failure to obtain it is not permission to use a potentially normalized URL.
+        internal static string ReadIisOriginalTarget(Func<string> readServerVariable)
+        {
+            try { return readServerVariable?.Invoke(); }
+            catch (Exception) { return null; }
+        }
+
         internal static bool AllowsFunctionalRequest(string method, string host, string rawHost,
-            string rawUrl, string path, string applicationPath, bool secure, int port, bool hasForbiddenHeader, string[] keyHeaders)
+            string rawUrl, string path, string iisOriginalTarget, string applicationPath, bool secure, int port, bool hasForbiddenHeader, string[] keyHeaders)
         {
             if (!secure || port != 443 || hasForbiddenHeader || applicationPath != "/" ||
+                string.IsNullOrEmpty(iisOriginalTarget) ||
+                !string.Equals(iisOriginalTarget, rawUrl, StringComparison.Ordinal) ||
                 !string.Equals(rawUrl, path, StringComparison.Ordinal))
                 return false;
 
