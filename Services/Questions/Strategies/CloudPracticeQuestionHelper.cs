@@ -19,7 +19,8 @@ namespace itexam_v2.Services.Questions.Strategies
 
         public model_Result<bool> ValidatePayload(string optionsJson, string answerKeyJson)
         {
-            if (!TryDeserialize(optionsJson, out CloudPracticeOptionsPayload options) ||
+            if (!QuestionJson.ValidAuthoringOptions(SupportedType, optionsJson) ||
+                !TryDeserialize(optionsJson, out CloudPracticeOptionsPayload options) ||
                 !Enum.IsDefined(typeof(WorkspaceAppType), options.AppType))
                 return model_Result<bool>.Fail("Vui lòng chọn ứng dụng thực hành (Docs, Sheets, Slides hoặc draw.io).");
 
@@ -34,7 +35,7 @@ namespace itexam_v2.Services.Questions.Strategies
 
             if (!string.IsNullOrWhiteSpace(answerKeyJson) && answerKeyJson.Trim() != "{}")
             {
-                if (!TryDeserialize(answerKeyJson, out CloudPracticeAnswerKeyPayload key))
+                if (!QuestionJson.ValidPracticeKey(answerKeyJson) || !TryDeserialize(answerKeyJson, out CloudPracticeAnswerKeyPayload key))
                     return model_Result<bool>.Fail("Tiêu chí chấm không hợp lệ.");
                 if ((key.Rubric ?? string.Empty).Length > MaxRubricLength)
                     return model_Result<bool>.Fail($"Tiêu chí chấm không vượt quá {MaxRubricLength} ký tự.");
@@ -71,7 +72,11 @@ namespace itexam_v2.Services.Questions.Strategies
             options = null;
             try
             {
-                options = JsonConvert.DeserializeObject<CloudPracticeOptionsPayload>(optionsJson ?? string.Empty);
+                if (!QuestionJson.TryReadObject(optionsJson, QuestionJson.MaxOptionsLength, out var parsed) ||
+                    parsed.GetValue("appType", StringComparison.OrdinalIgnoreCase)?.Type != Newtonsoft.Json.Linq.JTokenType.Integer)
+                    return false;
+                options = parsed.ToObject<CloudPracticeOptionsPayload>(JsonSerializer.Create(new JsonSerializerSettings
+                    { TypeNameHandling = TypeNameHandling.None, MetadataPropertyHandling = MetadataPropertyHandling.Ignore }));
             }
             catch (JsonException)
             {

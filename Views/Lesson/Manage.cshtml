@@ -277,7 +277,7 @@ Mỗi câu hỏi viết trên một dòng, tối đa 500 ký tự; có 2–4 l�
                                             item.OrderIndex,
                                             item.Title,
                                             item.Summary,
-                                            ContentHtml = isInteractive || isVideo ? null : item.ContentHtml,
+                                            ContentHtml = isInteractive || isVideo ? null : itexam_v2.Helpers.Security.RichTextHtml.Sanitize(item.ContentHtml),
                                             ContentType = (int)item.ContentType,
                                             item.PracticeTopicId,
                                             item.QuizPassScore,

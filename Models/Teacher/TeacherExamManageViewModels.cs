@@ -73,11 +73,13 @@ namespace itexam_v2.Models.Teacher
         public string ContentHtml { get; set; }
 
         [Required(ErrorMessage = "Thiếu cấu trúc phương án lựa chọn (OptionsJson).")]
+        [AllowHtml] // Literal code in JSON text is not executable HTML; service validates and escapes it.
         public string OptionsJson { get; set; }
         public string TemplateFileName { get; set; }
         public string TemplateRevision { get; set; }
 
         [Required(ErrorMessage = "Thiếu dữ liệu đáp án đúng (AnswerKeyJson).")]
+        [AllowHtml] // Literal code in JSON text is not executable HTML; service validates and escapes it.
         public string AnswerKeyJson { get; set; }
 
         [AllowHtml]

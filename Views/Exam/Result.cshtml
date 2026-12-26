@@ -334,7 +334,7 @@
                         <div class="card-body">
                             <!-- Đề bài câu hỏi -->
                             <div class="question-stem mb-3" id="review-stem-@item.QuestionId">
-                                @Html.Raw(item.ContentHtml)
+                                @Html.Raw(itexam_v2.Helpers.Security.RichTextHtml.Sanitize(item.ContentHtml))
                             </div>
 
                             <!-- Vùng hiển thị đối chiếu Đáp án của Học sinh và Đáp án đúng -->
@@ -537,7 +537,7 @@
                                         <span>Giải thích đáp án:</span>
                                     </div>
                                     <div class="small text-dark mb-0">
-                                        @Html.Raw(item.ExplanationHtml)
+                                        @Html.Raw(itexam_v2.Helpers.Security.RichTextHtml.Sanitize(item.ExplanationHtml))
                                     </div>
                                 </div>
                             }
@@ -547,9 +547,9 @@
                             @Html.Raw(ExamOptionDisplay.FormatJson(item.QuestionType, item.OptionsJson))
                             </script>
                             <script type="application/json" id="rev-key-@item.QuestionId">
-                            @Html.Raw(item.AnswerKeyJson ?? "{}")
+                            @Html.Raw(ExamOptionDisplay.FormatObjectJson(item.AnswerKeyJson))
                             </script>
-                            <div hidden id="rev-student-@item.QuestionId">@item.StudentAnswerJson</div>
+                            <div hidden id="rev-student-@item.QuestionId">@ExamOptionDisplay.FormatObjectJson(item.StudentAnswerJson, true)</div>
                         </div>
                     </div>
                 }
@@ -722,7 +722,7 @@
                 }).always(function () { $btn.prop('disabled', false); });
             });
 
-            const nextPracticeUrl = @Html.Raw(Newtonsoft.Json.JsonConvert.SerializeObject(nextPracticeUrl));
+            const nextPracticeUrl = @Html.Raw(Newtonsoft.Json.JsonConvert.SerializeObject(nextPracticeUrl, new Newtonsoft.Json.JsonSerializerSettings { StringEscapeHandling = Newtonsoft.Json.StringEscapeHandling.EscapeHtml }));
 
             function submitPracticeGradeForm($form, goNextAfterSave) {
                 const $buttons = $form.find('button').prop('disabled', true);

@@ -287,7 +287,7 @@
                             <div class="card-body">
                                 <!-- Nội dung câu dẫn HTML do giáo viên biên soạn -->
                                 <div class="question-stem mb-3" id="stem-@q.QuestionId">
-                                    @Html.Raw(q.ContentHtml)
+                                    @Html.Raw(itexam_v2.Helpers.Security.RichTextHtml.Sanitize(q.ContentHtml))
                                 </div>
 
                                 <!-- Vùng hiển thị phương án tương tác theo từng QuestionType -->
@@ -301,7 +301,7 @@
                                 @Html.Raw(ExamOptionDisplay.FormatJson(q.QuestionType, q.ClientOptionsJson))
                                 </script>
                                 <script type="application/json" id="saved-ans-@q.QuestionId">
-                                @Html.Raw(string.IsNullOrWhiteSpace(q.SavedStudentAnswerJson) ? "null" : q.SavedStudentAnswerJson)
+                                @Html.Raw(ExamOptionDisplay.FormatObjectJson(q.SavedStudentAnswerJson, true))
                                 </script>
                             </div>
                         </div>

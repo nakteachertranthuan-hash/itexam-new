@@ -1,0 +1,449 @@
+using System;
+using System.Collections.Generic;
+using System.Data.Entity;
+using System.Data.Entity.Infrastructure;
+using System.Data.Entity.Migrations;
+using System.Data.SqlClient;
+using System.Linq;
+using System.Threading.Tasks;
+using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
+using itexam_v2.Data;
+using itexam_v2.Helpers;
+using itexam_v2.Helpers.Security;
+using itexam_v2.Migrations;
+using itexam_v2.Models.Entities;
+using itexam_v2.Models.Exams;
+using itexam_v2.Services.Auth;
+using itexam_v2.Services.Exams;
+using itexam_v2.Services.Questions;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using NUnit.Framework;
+
+namespace itexam_v2.Tests
+{
+    [TestFixture]
+    [NonParallelizable]
+    public class SecurityInputTests
+    {
+        private const string A = "{\"selectedId\":\"A\"}";
+        private const string B = "{\"selectedId\":\"B\"}";
+        private const string Options = "{\"options\":[{\"id\":\"A\",\"text\":\"Đáp án A\"},{\"id\":\"B\",\"text\":\"Đáp án B\"},{\"id\":\"C\",\"text\":\"C\"},{\"id\":\"D\",\"text\":\"D\"}]}";
+
+        [TestCase("<ScRiPt>alert(1)</ScRiPt>")]
+        [TestCase("<img src=x onerror=alert(1)>")]
+        [TestCase("<svg><g onload=alert(1)><a xlink:href='javascript:alert(1)'>X</a></g></svg>")]
+        [TestCase("<a href='jav&#x61;script&#58;alert(1)'>X</a>")]
+        [TestCase("<a href='java&#x09;script:alert(1)'>X</a>")]
+        [TestCase("<img src='data:image/svg+xml;base64,PHN2Zz4=' srcset='javascript:foo 1x'>")]
+        [TestCase("<iframe srcdoc='<script>alert(1)</script>'></iframe>")]
+        [TestCase("<object data='data:text/html,evil'></object><form action='/Exam/SubmitExam'><input name='x'></form>")]
+        [TestCase("<p id='studentAnswersMap' name='action' style='background-image:url(javascript:alert(1));width:expression(alert(1));color:red'>X</p>")]
+        [TestCase("<math><mtext><svg><foreignObject><img src=x onerror=alert(1)></foreignObject></svg></mtext></math>")]
+        [TestCase("<noscript><p title='</noscript><img src=x onerror=alert(1)>'>X")]
+        [TestCase("<p><a href='//unsafe.example.invalid'>X </a><img src='\\\\unsafe.example.invalid/foo'>")]
+        public void RichTextRebuildDoesNotEmitActiveMarkup(string input)
+        {
+            string clean = RichTextHtml.Sanitize(input).ToLowerInvariant();
+            Assert.That(clean, Does.Not.Contain("<script").And.Not.Contain("<svg").And.Not.Contain("<math")
+                .And.Not.Contain("<iframe").And.Not.Contain("<object").And.Not.Contain("<form")
+                .And.Not.Contain(" onerror=").And.Not.Contain(" onload=").And.Not.Contain(" srcdoc=")
+                .And.Not.Contain(" srcset=").And.Not.Contain(" href=\"javascript:").And.Not.Contain("data:image/svg")
+                .And.Not.Contain("background-image:").And.Not.Contain("expression(").And.Not.Contain(" id=").And.Not.Contain(" name=")
+                .And.Not.Contain("href=\"//").And.Not.Contain("src=\"\\\\"));
+        }
+
+        [Test]
+        public void RichTextPreservesVietnameseMathTablesFormattingAndRasterImages()
+        {
+            const string source = "<p style='color: rgb(12, 34, 56); text-align:center'>Tiếng Việt &amp; x<sup>2</sup> &lt; 10 <strong>đậm</strong></p>" +
+                "<table><tbody><tr><td colspan='2'>Bảng</td></tr></tbody></table>" +
+                "<img src='data:image/png;base64,AAAA' alt='Hình' width='80'>" +
+                "<a href='https://example.invalid/lesson'>Link</a><video src='/Content/a.mp4'></video>";
+            Assert.That(RichTextHtml.TrySanitize(source, out var clean), Is.True);
+            Assert.That(clean, Does.Contain("Tiếng Việt &amp; x<sup>2</sup> &lt; 10 <strong>đậm</strong>")
+                .And.Contain("text-align:center").And.Contain("color:rgb(12, 34, 56)")
+                .And.Contain("<table>").And.Contain("colspan=\"2\"").And.Contain("data:image/png;base64,AAAA")
+                .And.Contain("href=\"https://example.invalid/lesson\"").And.Contain("src=\"/Content/a.mp4\"")
+                .And.Contain("controls preload=\"none\""));
+            Assert.That(RichTextHtml.Sanitize(clean), Is.EqualTo(clean));
+            Assert.That(RichTextHtml.TrySanitize(new string('x', RichTextHtml.MaxLength + 1), out var oversized), Is.False);
+            Assert.That(oversized, Is.Empty);
+        }
+
+        [TestCase(QuestionType.SingleChoice)]
+        [TestCase(QuestionType.MultipleChoice)]
+        [TestCase(QuestionType.TrueFalseCluster)]
+        [TestCase(QuestionType.FillInBlankDragDrop)]
+        [TestCase(QuestionType.Matching)]
+        [TestCase(QuestionType.Ordering)]
+        [TestCase(QuestionType.CloudPractice)]
+        public void AllScriptJsonPathsEncodeClosingScriptAndPreserveLiteralText(QuestionType type)
+        {
+            const string literal = "</ScRiPt><img src=x onerror=alert(1)> tiếng Việt";
+            string raw = JsonConvert.SerializeObject(new { text = literal });
+            foreach (string escaped in new[] { ExamOptionDisplay.FormatJson(type, raw), ExamOptionDisplay.FormatObjectJson(raw) })
+            {
+                Assert.That(escaped, Does.Not.Contain("<").And.Not.Contain(">"));
+                Assert.That((string)JObject.Parse(escaped)["text"], Is.EqualTo(literal));
+            }
+            Assert.That(ExamOptionDisplay.FormatObjectJson("not json </script>", true), Is.EqualTo("null"));
+            Assert.That(ExamOptionDisplay.FormatObjectJson("{\"selectedId\":\"A\",\"selectedId\":\"B\"}"), Is.EqualTo("{}"));
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        [TestCase("null")]
+        [TestCase("[]")]
+        [TestCase("{'selectedId':'A'}")]
+        [TestCase("{selectedId:\"A\"}")]
+        [TestCase("{\"selectedId\":\"A\",}")]
+        [TestCase("{\"selectedId\":/*comment*/\"A\"}")]
+        [TestCase("{\"selectedId\":\"A\"}{}")]
+        [TestCase("{\"selectedId\":null}")]
+        [TestCase("{\"selectedId\":1}")]
+        [TestCase("{\"selectedId\":\"A\",\"selectedId\":\"B\"}")]
+        [TestCase("{\"selectedId\":\"A\",\"SelectedId\":\"B\"}")]
+        [TestCase("{\"selectedId\":\"A\",\"unknown\":1}")]
+        [TestCase("{\"selectedIds\":[\"A\",null]}")]
+        [TestCase("{\"selectedIds\":[\"A\",\" a \"]}")]
+        [TestCase("{\"answers\":{\"a\":\"false\"}}")]
+        [TestCase("{\"filledBlanks\":{\"1\":null}}")]
+        [TestCase("{\"pairs\":{\"a\":{\"value\":\"b\"}}}")]
+        [TestCase("{\"order\":[\"a\",\"a\"]}")]
+        [TestCase("{\"practice\":\"other\"}")]
+        [TestCase("{\"answers\":{\"__proto__\":false}}")]
+        [TestCase("{\"$type\":\"Anything\"}")]
+        public void InvalidStudentPayloadRejected(string json)
+        {
+            Assert.That(QuestionJson.TryReadStudentAnswer(json, out _), Is.False);
+        }
+
+        [TestCase("{}", null)]
+        [TestCase("{\"selectedId\":\"A\"}", QuestionType.SingleChoice)]
+        [TestCase("{\"selectedIds\":[]}", QuestionType.MultipleChoice)]
+        [TestCase("{\"selectedIds\":[\"A\",\"B\"]}", QuestionType.MultipleChoice)]
+        [TestCase("{\"answers\":{\"a\":false,\"b\":true}}", QuestionType.TrueFalseCluster)]
+        [TestCase("{\"filledBlanks\":{\"1\":\"Tiếng Việt & x < 2\"}}", QuestionType.FillInBlankDragDrop)]
+        [TestCase("{\"filledBlanks\":{}}", QuestionType.FillInBlankDragDrop)]
+        [TestCase("{\"pairs\":{\"a\":\"b\"}}", QuestionType.Matching)]
+        [TestCase("{\"order\":[\"a\",\"b\",\"c\"]}", QuestionType.Ordering)]
+        [TestCase("{\"practice\":\"opened\"}", QuestionType.CloudPractice)]
+        [TestCase("{\"practice\":\"uploaded\"}", QuestionType.CloudPractice)]
+        public void ValidStudentPayloadRetainsTypeAndEmptyDraft(string json, QuestionType? type)
+        {
+            Assert.That(QuestionJson.TryReadStudentAnswer(json, out var actual), Is.True);
+            Assert.That(actual, Is.EqualTo(type));
+        }
+
+        [Test]
+        public void JsonDepthLengthItemAndBatchLimitsAreBounded()
+        {
+            string longValue = "{\"filledBlanks\":{\"1\":\"" + new string('x', QuestionJson.MaxAnswerLength) + "\"}}";
+            Assert.That(QuestionJson.TryReadStudentAnswer(longValue, out _), Is.False);
+            string deep = "{\"a\":" + new string('[', 12) + "0" + new string(']', 12) + "}";
+            Assert.That(QuestionJson.TryReadObject(deep, QuestionJson.MaxOptionsLength, out _), Is.False);
+            var largeMap = new JObject();
+            for (int i = 0; i < 129; i++) largeMap["id" + i] = false;
+            Assert.That(QuestionJson.TryReadStudentAnswer(new JObject { ["answers"] = largeMap }.ToString(Formatting.None), out _), Is.False);
+            var tooMany = Enumerable.Range(1, QuestionJson.MaxBatchAnswers + 1).Select(x => Input(1, x, A, 0)).ToList();
+            Assert.That(ExamWorkflowService.ValidFinalAnswerBatch(tooMany), Is.False);
+            Assert.That(ExamWorkflowService.ValidFinalAnswerBatch(new[] { Input(1, 1, A, 0), Input(1, 1, B, 0) }), Is.False);
+            Assert.That(ExamWorkflowService.ValidFinalAnswerBatch(new[] { Input(1, 1, A, 0), null }), Is.False);
+        }
+
+        [TestCase(QuestionType.SingleChoice, "{\"selectedId\":null}")]
+        [TestCase(QuestionType.MultipleChoice, "{\"selectedIds\":[\"A\",null]}")]
+        [TestCase(QuestionType.MultipleChoice, "{\"selectedIds\":[\"A\",\"a\"]}")]
+        [TestCase(QuestionType.TrueFalseCluster, "{\"answers\":{\"a\":null}}")]
+        [TestCase(QuestionType.TrueFalseCluster, "{\"answers\":{\"a\":1}}")]
+        [TestCase(QuestionType.FillInBlankDragDrop, "{\"filledBlanks\":{\"1\":null}}")]
+        [TestCase(QuestionType.Matching, "{\"pairs\":{\"a\":null}}")]
+        [TestCase(QuestionType.Ordering, "{\"order\":[\"a\",\"a\",\"b\"]}")]
+        public void InvalidKeysReturnGradeFailureNotExceptionOrFabricatedScore(QuestionType type, string key)
+        {
+            var result = new QuestionStrategyFactory().GetStrategy(type).Grade(key, A, 1m, QuestionScoringRule.AllOrNothing);
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Data, Is.Null);
+        }
+
+        [Test]
+        public void AuthoringRejectsNullDuplicateAndUnknownOptionIds()
+        {
+            var strategy = new QuestionStrategyFactory().GetStrategy(QuestionType.SingleChoice);
+            Assert.That(strategy.ValidatePayload(Options, A).IsSuccess, Is.True);
+            Assert.That(strategy.ValidatePayload(Options, "{\"selectedId\":\"missing\"}").IsSuccess, Is.False);
+            Assert.That(strategy.ValidatePayload(Options.Replace("{\"id\":\"B\",\"text\":\"Đáp án B\"}", "null"), A).IsSuccess, Is.False);
+            Assert.That(strategy.ValidatePayload(Options.Replace("\"id\":\"B\"", "\"id\":\"a\""), A).IsSuccess, Is.False);
+            var tf = new QuestionStrategyFactory().GetStrategy(QuestionType.TrueFalseCluster);
+            string statements = "{\"statements\":[{\"id\":\"a\",\"content\":\"1\"},{\"id\":\"b\",\"content\":\"2\"},{\"id\":\"c\",\"content\":\"3\"},{\"id\":\"d\",\"content\":\"4\"}]}";
+            Assert.That(tf.ValidatePayload(statements, "{\"answers\":{\"a\":true,\"b\":false,\"c\":true,\"d\":false}}").IsSuccess, Is.True);
+            Assert.That(tf.ValidatePayload(statements, "{\"answers\":{\"a\":true,\"b\":false,\"c\":true,\"d\":false,\"extra\":true}}").IsSuccess, Is.False);
+            Assert.That(QuestionJson.KeyMatchesOptions(QuestionType.SingleChoice, Options, "{\"selectedId\":\"unknown\"}"), Is.False);
+        }
+
+        [Test]
+        public void InvalidPinnedGradeFailsExplicitlyWithoutChangingScore()
+        {
+            var answer = new ExamAttemptAnswer { QuestionId = 1, QuestionTypeAtStart = QuestionType.SingleChoice,
+                OptionsJsonAtStart = Options, AnswerKeyJsonAtStart = "{\"selectedId\":\"missing\"}",
+                StudentAnswerJson = A, MaxScoreAtStart = 1m, EarnedScore = .5m, IsCorrect = true };
+            Assert.Throws<ExamWorkflowService.InvalidQuestionGradeException>(() =>
+                ExamWorkflowService.GradeAnswer(answer, null, false, new QuestionStrategyFactory()));
+            Assert.That(answer.EarnedScore, Is.EqualTo(.5m));
+            Assert.That(answer.IsCorrect, Is.True);
+        }
+
+        [Test]
+        public async Task HostileAutosaveAndFinalBatchPreserveSqlAckAndTimeoutReconciles()
+        {
+            string cs = PrivateSql();
+            var fixture = await CreateFixture(cs);
+            using (var db = Context(cs))
+            {
+                var save = await Service(db, fixture.Student).SaveSingleAnswerAsync(Input(fixture.Attempt, fixture.First, A, 0));
+                Assert.That(save.IsSuccess, Is.True, save.Message);
+                Assert.That(save.Data, Is.EqualTo("1"));
+            }
+            foreach (string bad in new[] { null, "not json", "{\"selectedId\":null}", "{\"selectedId\":\"A\",\"selectedId\":\"B\"}",
+                "{\"answers\":{\"a\":true}}", "{\"selectedId\":\"" + new string('x', QuestionJson.MaxAnswerLength) + "\"}" })
+            {
+                using (var db = Context(cs))
+                {
+                    var result = await Service(db, fixture.Student).SaveSingleAnswerAsync(Input(fixture.Attempt, fixture.First, bad, 1));
+                    Assert.That(result.IsSuccess, Is.False);
+                }
+                AssertDraft(cs, fixture);
+            }
+            using (var db = Context(cs))
+            {
+                // Exact replay of the last ACK is still recognised.
+                var retry = await Service(db, fixture.Student).SaveSingleAnswerAsync(Input(fixture.Attempt, fixture.First, A, 0));
+                Assert.That(retry.IsSuccess, Is.True);
+                Assert.That(retry.Data, Is.EqualTo("1"));
+            }
+            foreach (var invalid in new[]
+            {
+                new List<SaveAnswerInputModel> { Input(fixture.Attempt, fixture.First, B, 1), Input(fixture.Attempt, fixture.Second, "null", 0) },
+                new List<SaveAnswerInputModel> { Input(fixture.Attempt, fixture.First, B, 1), Input(fixture.Attempt, fixture.Second, "{\"answers\":{\"a\":true}}", 0) },
+                new List<SaveAnswerInputModel> { Input(fixture.Attempt, fixture.First, B, 1), Input(fixture.Attempt, fixture.First, A, 1) }
+            })
+            {
+                using (var db = Context(cs))
+                {
+                    var result = await Service(db, fixture.Student).SubmitAndGradeExamAsync(new SubmitExamInputModel
+                    { AttemptId = fixture.Attempt, FinalAnswers = invalid });
+                    Assert.That(result.IsSuccess, Is.False);
+                }
+                AssertDraft(cs, fixture);
+            }
+            using (var db = Context(cs))
+            {
+                var attempt = db.ExamAttempts.Single(a => a.Id == fixture.Attempt);
+                attempt.ExpiresAt = DateTime.Now.AddSeconds(-2);
+                await db.SaveChangesAsync();
+            }
+            using (var db = Context(cs))
+            {
+                var result = await Service(db, fixture.Student).SubmitAndGradeExamAsync(new SubmitExamInputModel
+                {
+                    AttemptId = fixture.Attempt,
+                    IsTimeoutAutoSubmit = true,
+                    FinalAnswers = new List<SaveAnswerInputModel> { Input(fixture.Attempt, fixture.First, B, 1), Input(fixture.Attempt, fixture.First, A, 1) }
+                });
+                Assert.That(result.IsSuccess, Is.True, result.Message);
+            }
+            using (var db = Context(cs))
+            {
+                var attempt = db.ExamAttempts.Include(a => a.Answers).Single(a => a.Id == fixture.Attempt);
+                Assert.That(attempt.Status, Is.EqualTo(ExamAttemptStatus.TimeoutSubmitted));
+                Assert.That(attempt.Answers.Single(a => a.QuestionId == fixture.First).StudentAnswerJson, Is.EqualTo(A));
+                Assert.That(attempt.Answers.Single(a => a.QuestionId == fixture.First).AnswerRevision, Is.EqualTo(1));
+                Assert.That(attempt.TotalScore, Is.EqualTo(1m));
+            }
+        }
+
+        [Test]
+        public async Task InvalidHistoricalPinnedKeyBlocksSqlGradeBeforeAnyFinalAnswerMutation()
+        {
+            string cs = PrivateSql();
+            var fixture = await CreateFixture(cs);
+            using (var db = Context(cs))
+            {
+                var save = await Service(db, fixture.Student).SaveSingleAnswerAsync(Input(fixture.Attempt, fixture.First, A, 0));
+                Assert.That(save.IsSuccess, Is.True, save.Message);
+            }
+            using (var db = Context(cs))
+            {
+                var invalid = db.ExamAttemptAnswers.Single(a => a.AttemptId == fixture.Attempt && a.QuestionId == fixture.Second);
+                invalid.AnswerKeyJsonAtStart = "{\"selectedId\":null}";
+                await db.SaveChangesAsync();
+            }
+            using (var db = Context(cs))
+            {
+                var result = await Service(db, fixture.Student).SubmitAndGradeExamAsync(new SubmitExamInputModel
+                {
+                    AttemptId = fixture.Attempt,
+                    FinalAnswers = new List<SaveAnswerInputModel> { Input(fixture.Attempt, fixture.First, B, 1) }
+                });
+                Assert.That(result.IsSuccess, Is.False);
+                Assert.That(result.Message, Is.EqualTo(ExamWorkflowService.InvalidStoredKeyMessage));
+            }
+            AssertDraft(cs, fixture);
+        }
+
+        [Test]
+        public async Task ExpiredCorruptPinnedKeyDoesNotPreventHealthySqlSweep()
+        {
+            string cs = PrivateSql();
+            var invalid = await CreateFixture(cs);
+            var healthy = await CreateFixture(cs);
+            foreach (var fixture in new[] { invalid, healthy })
+            {
+                using (var db = Context(cs))
+                {
+                    var result = await Service(db, fixture.Student).SaveSingleAnswerAsync(Input(fixture.Attempt, fixture.First, A, 0));
+                    Assert.That(result.IsSuccess, Is.True, result.Message);
+                }
+            }
+            using (var db = Context(cs))
+            {
+                db.ExamAttempts.Single(a => a.Id == invalid.Attempt).ExpiresAt = DateTime.Now.AddMinutes(-2);
+                db.ExamAttempts.Single(a => a.Id == healthy.Attempt).ExpiresAt = DateTime.Now.AddMinutes(-1);
+                db.ExamAttemptAnswers.Single(a => a.AttemptId == invalid.Attempt && a.QuestionId == invalid.Second).AnswerKeyJsonAtStart = "{\"selectedId\":null}";
+                await db.SaveChangesAsync();
+            }
+            using (var db = Context(cs))
+            {
+                await Service(db, invalid.Student).FinalizeExpiredAttemptsAsync(new UserSessionModel { Role = UserRole.Admin });
+            }
+            AssertDraft(cs, invalid);
+            using (var db = Context(cs))
+            {
+                var attempt = db.ExamAttempts.Include(a => a.Answers).Single(a => a.Id == healthy.Attempt);
+                Assert.That(attempt.Status, Is.EqualTo(ExamAttemptStatus.TimeoutSubmitted));
+                Assert.That(attempt.TotalScore, Is.EqualTo(1m));
+                Assert.That(attempt.Answers.Single(a => a.QuestionId == healthy.First).AnswerRevision, Is.EqualTo(1));
+            }
+        }
+
+        [Test]
+        public void ReadOnlyInventoryUsesExactValidatorAndDoesNotRepairMalformedQuestion()
+        {
+            var fixtureSql = new SqlConnectionStringBuilder(PrivateSql()) { InitialCatalog = "ITExam_KeyInventory_" + Guid.NewGuid().ToString("N") };
+            string previousSql = Environment.GetEnvironmentVariable("ITEXAM_KEY_INVENTORY_SQL");
+            string previousCatalog = Environment.GetEnvironmentVariable("ITEXAM_KEY_INVENTORY_CATALOG");
+            try
+            {
+                new DbMigrator(new Configuration { TargetDatabase = new DbConnectionInfo(fixtureSql.ConnectionString, "System.Data.SqlClient") }).Update();
+                Environment.SetEnvironmentVariable("ITEXAM_KEY_INVENTORY_SQL", fixtureSql.ConnectionString);
+                Environment.SetEnvironmentVariable("ITEXAM_KEY_INVENTORY_CATALOG", fixtureSql.InitialCatalog);
+                Assert.That(QuestionKeyInventory.Run(), Is.Zero, "Seeded valid key inventory");
+                int id;
+                using (var db = Context(fixtureSql.ConnectionString))
+                {
+                    var q = db.Questions.First(x => x.QuestionType == QuestionType.SingleChoice);
+                    id = q.Id;
+                    q.AnswerKeyJson = "{\"selectedId\":null}";
+                    db.SaveChanges();
+                }
+                Assert.That(QuestionKeyInventory.Run(), Is.EqualTo(2), "Malformed current key blocks gate");
+                using (var db = Context(fixtureSql.ConnectionString))
+                    Assert.That(db.Questions.Single(q => q.Id == id).AnswerKeyJson, Is.EqualTo("{\"selectedId\":null}"));
+                Environment.SetEnvironmentVariable("ITEXAM_KEY_INVENTORY_CATALOG", "ITExam_KeyInventory_wrong_marker");
+                Assert.That(QuestionKeyInventory.Run(), Is.EqualTo(1), "Wrong expected catalog fails before connection");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("ITEXAM_KEY_INVENTORY_SQL", previousSql);
+                Environment.SetEnvironmentVariable("ITEXAM_KEY_INVENTORY_CATALOG", previousCatalog);
+            }
+        }
+
+        private static SaveAnswerInputModel Input(int attempt, int question, string payload, long revision) => new SaveAnswerInputModel
+        {
+            AttemptId = attempt, QuestionId = question, StudentAnswerJson = payload, ExpectedAnswerRevision = revision
+        };
+
+        private static string PrivateSql()
+        {
+            string configured = Environment.GetEnvironmentVariable("ITEXAM_ATTEMPT_TEST_SQL");
+            if (string.IsNullOrWhiteSpace(configured))
+                Assert.Ignore("Set ITEXAM_ATTEMPT_TEST_SQL for fresh private LocalDB SQL fixture.");
+            var sql = new SqlConnectionStringBuilder(configured);
+            Assert.That(sql.DataSource, Is.EqualTo(@"(localdb)\ITExam_CI").IgnoreCase);
+            Assert.That(sql.IntegratedSecurity, Is.True);
+            Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_AttemptRace_"));
+            Assert.That(sql.FailoverPartner, Is.Empty);
+            Assert.That(sql.AttachDBFilename, Is.Empty);
+            Assert.That(System.Web.Hosting.HostingEnvironment.IsHosted, Is.False);
+            new DbMigrator(new Configuration { TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient") }).Update();
+            return sql.ConnectionString;
+        }
+
+        private sealed class Fixture { public UserSessionModel Student; public int Attempt, First, Second; }
+        private static async Task<Fixture> CreateFixture(string cs)
+        {
+            var fixture = new Fixture();
+            int examId;
+            using (var db = Context(cs))
+            {
+                var user = db.Users.Single(u => u.Username == "hs_khoi6");
+                fixture.Student = new UserSessionModel { UserId = user.Id, Role = UserRole.Student, Grade = GradeLevel.Grade6,
+                    SchoolId = user.SchoolId, ClassId = user.ClassId };
+                Func<Question> create = () => new Question { SchoolId = user.SchoolId, CreatedByUserId = user.Id,
+                    Grade = GradeLevel.Grade6, QuestionType = QuestionType.SingleChoice, ContentHtml = "<p>QA</p>",
+                    OptionsJson = Options, AnswerKeyJson = A, IsActive = true };
+                Question first = create(), second = create();
+                var exam = new Exam { Title = "Security QA " + Guid.NewGuid().ToString("N"), Grade = GradeLevel.Grade6,
+                    IsPublished = true, MaxAttempts = 1, DurationMinutes = 30, SchoolId = user.SchoolId,
+                    CreatedByUserId = user.Id, AllowStudentViewResult = true, EnableFocusMonitoring = false };
+                exam.ExamQuestions.Add(new ExamQuestion { Question = first, Score = 1m, OrderIndex = 1 });
+                exam.ExamQuestions.Add(new ExamQuestion { Question = second, Score = 1m, OrderIndex = 2 });
+                db.Exams.Add(exam);
+                await db.SaveChangesAsync();
+                examId = exam.Id; fixture.First = first.Id; fixture.Second = second.Id;
+            }
+            using (var db = Context(cs))
+            {
+                var start = await Service(db, fixture.Student).StartOrResumeAttemptAsync(examId);
+                Assert.That(start.IsSuccess, Is.True, start.Message);
+                fixture.Attempt = start.Data.AttemptId;
+            }
+            return fixture;
+        }
+
+        private static void AssertDraft(string cs, Fixture fixture)
+        {
+            using (var db = Context(cs))
+            {
+                var attempt = db.ExamAttempts.Include(a => a.Answers).Single(a => a.Id == fixture.Attempt);
+                var first = attempt.Answers.Single(a => a.QuestionId == fixture.First);
+                var second = attempt.Answers.Single(a => a.QuestionId == fixture.Second);
+                Assert.That(attempt.Status, Is.EqualTo(ExamAttemptStatus.Doing));
+                Assert.That(first.StudentAnswerJson, Is.EqualTo(A));
+                Assert.That(first.AnswerRevision, Is.EqualTo(1));
+                Assert.That(second.StudentAnswerJson, Is.Null);
+                Assert.That(second.AnswerRevision, Is.Zero);
+                Assert.That(attempt.TotalScore, Is.Zero);
+            }
+        }
+
+        private static ItExamDbContext Context(string cs)
+        {
+            var db = new ItExamDbContext(); db.Database.Connection.ConnectionString = cs; return db;
+        }
+
+        private static ExamWorkflowService Service(ItExamDbContext db, UserSessionModel student) =>
+            new ExamWorkflowService(db, new StudentAuth(student), new QuestionStrategyFactory());
+
+        private sealed class StudentAuth : IAuthVerificationService
+        {
+            private readonly UserSessionModel _student;
+            internal StudentAuth(UserSessionModel student) { _student = student; }
+            public Task<model_Result<UserSessionModel>> VerifyActiveSessionAsync(bool forceDbCheck = false, bool requireCompletedProfile = true) =>
+                Task.FromResult(model_Result<UserSessionModel>.Success(_student));
+        }
+    }
+}

@@ -400,38 +400,8 @@ namespace itexam_v2.Services.Lessons
             return eval;
         }
 
-        /// <summary>
-        /// Loại bỏ thẻ script/iframe/event handler và URL javascript: trước khi hiển thị hướng dẫn thực hành trên trang bài học.
-        /// </summary>
-        public static string SanitizePracticeHtml(string html)
-        {
-            if (string.IsNullOrWhiteSpace(html)) return string.Empty;
-
-            string cleaned = System.Text.RegularExpressions.Regex.Replace(
-                html,
-                @"<\s*(script|style|iframe|object|embed|svg|form|meta|base|link)\b[^>]*>[\s\S]*?<\s*/\s*\1\s*>",
-                string.Empty,
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-
-            cleaned = System.Text.RegularExpressions.Regex.Replace(
-                cleaned,
-                @"<\s*(script|style|iframe|object|embed|svg|form|meta|base|link)\b[^>]*/?\s*>",
-                string.Empty,
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-
-            cleaned = System.Text.RegularExpressions.Regex.Replace(
-                cleaned,
-                @"\s+on[a-z0-9_-]+\s*=\s*(?:""[^""]*""|'[^']*'|[^\s>]+)",
-                string.Empty,
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-
-            cleaned = System.Text.RegularExpressions.Regex.Replace(
-                cleaned,
-                @"(href|src|xlink:href|formaction)\s*=\s*([""']?)\s*(?:javascript\s*:|vbscript\s*:|data\s*:(?!image/(?:png|jpe?g|gif|webp);base64,))[^""'\s>]*",
-                "$1=$2#",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-
-            return cleaned;
-        }
+        /// <summary>Ordinary rich-text instructions share the same parsed allowlist as exam and lesson content.</summary>
+        public static string SanitizePracticeHtml(string html) =>
+            itexam_v2.Helpers.Security.RichTextHtml.Sanitize(html);
     }
 }

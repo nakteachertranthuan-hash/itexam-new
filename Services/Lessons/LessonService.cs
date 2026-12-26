@@ -599,7 +599,9 @@ namespace itexam_v2.Services.Lessons
                 case LessonContentType.RichText:
                     if (string.IsNullOrWhiteSpace(model.ContentHtml))
                         return model_Result<int>.Fail("Nội dung bài học không được để trống.");
-                    contentHtml = model.ContentHtml;
+                    if (!itexam_v2.Helpers.Security.RichTextHtml.TrySanitize(model.ContentHtml, out contentHtml) ||
+                        string.IsNullOrWhiteSpace(contentHtml))
+                        return model_Result<int>.Fail("Nội dung HTML quá lớn hoặc không hợp lệ.");
                     break;
                 case LessonContentType.InteractiveHtml:
                     var latest = entity == null ? null : await LatestPackage(entity.Id)

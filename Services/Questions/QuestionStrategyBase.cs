@@ -22,14 +22,15 @@ namespace itexam_v2.Services.Questions
         protected bool TryDeserialize<T>(string json, out T result) where T : class
         {
             result = null;
-            if (string.IsNullOrWhiteSpace(json))
+            if (!QuestionJson.TryReadObject(json, QuestionJson.MaxOptionsLength, out var parsed))
             {
                 return false;
             }
 
             try
             {
-                result = JsonConvert.DeserializeObject<T>(json);
+                result = parsed.ToObject<T>(JsonSerializer.Create(new JsonSerializerSettings
+                { TypeNameHandling = TypeNameHandling.None, MetadataPropertyHandling = MetadataPropertyHandling.Ignore, DateParseHandling = DateParseHandling.None, MaxDepth = 8 }));
                 return result != null;
             }
             catch

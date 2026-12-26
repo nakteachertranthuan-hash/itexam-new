@@ -253,6 +253,10 @@ namespace itexam_v2.Services.Exams
 
                         if (orderedExamQuestions.Count == 0)
                             return model_Result<ExamPaperViewModel>.Fail("Không còn câu hỏi khả dụng theo ma trận của đề kiểm tra.");
+                        if (orderedExamQuestions.Any(eq => !QuestionJson.KeyMatchesOptions(eq.Question.QuestionType,
+                            eq.Question.OptionsJson, eq.Question.AnswerKeyJson)))
+                            return model_Result<ExamPaperViewModel>.Fail(InvalidStoredKeyMessage);
+
 
                         if (practiceQuestionIds.Count > 0)
                         {
@@ -540,6 +544,8 @@ SET @inserted += @@ROWCOUNT;
                     return isFlag ? "Đã hết thời gian làm bài." : "Đã hết thời gian làm bài. Câu trả lời chưa được lưu.";
                 case AnswerWriteOutcome.MissingQuestion:
                     return "Câu hỏi không thuộc đề kiểm tra này.";
+                case AnswerWriteOutcome.InvalidPayload:
+                    return "Dữ liệu câu trả lời không hợp lệ. Bản nháp đã lưu không thay đổi.";
                 case AnswerWriteOutcome.Conflict:
                     return "Đáp án đã thay đổi ở phiên khác. Bản nháp được giữ lại; hãy tải lại trang và kiểm tra đáp án trước khi sửa tiếp.";
                 default:
@@ -620,6 +626,11 @@ SET @inserted += @@ROWCOUNT;
                 .Where(eq => eq.Question != null && eq.Question.IsActive)
                 .ToList();
 
+            if (!ValidPreviewAnswers(activeQuestions, input.Answers))
+                return model_Result<TeacherPreviewGradeResultViewModel>.Fail("Dữ liệu chấm thử không hợp lệ.");
+            if (activeQuestions.Any(eq => !QuestionJson.KeyMatchesOptions(eq.Question.QuestionType,
+                eq.Question.OptionsJson, eq.Question.AnswerKeyJson)))
+                return model_Result<TeacherPreviewGradeResultViewModel>.Fail(InvalidStoredKeyMessage);
             var graded = GradePreviewQuestions(exam.Id, activeQuestions, input.Answers, _questionStrategyFactory);
             return model_Result<TeacherPreviewGradeResultViewModel>.Success(graded, "Đã chấm thử trong bộ nhớ (không lưu lượt thi).");
         }
@@ -684,18 +695,26 @@ SET @inserted += @@ROWCOUNT;
                                 .Where(eq => eq.ExamId == attempt.ExamId)
                                 .ToListAsync();
 
+                        // A malformed historical key is not a wrong student answer. Fail before mutating drafts
+                        // or computing a zero score. Existing submitted results are never automatically regraded.
+                        EnsureGradableKeys(attempt, examQuestions);
                         if (AcceptsAnswers(attempt, now) && input.FinalAnswers != null)
                         {
                             var answerLookup = attempt.Answers.ToDictionary(a => a.QuestionId, a => a);
-                            var seenQuestions = new HashSet<int>();
+                            var liveTypes = examQuestions.Where(eq => eq.Question != null)
+                                .ToDictionary(eq => eq.QuestionId, eq => eq.Question.QuestionType);
+                            bool validBatch = ValidFinalAnswerBatch(input.FinalAnswers);
+                            if (!validBatch && !hasExpired)
+                                return model_Result<ExamSubmissionReceipt>.Fail("Dữ liệu câu trả lời gửi kèm không hợp lệ. Bản nháp đã lưu không thay đổi.");
+                            // On timeout, discard a structurally invalid batch in its entirety; grade the
+                            // last committed answers. A bad/stale client must not prevent the timed receipt.
                             bool conflict = false;
-                            foreach (var finalAns in input.FinalAnswers)
+                            foreach (var finalAns in validBatch ? input.FinalAnswers : Enumerable.Empty<SaveAnswerInputModel>())
                             {
                                 if (finalAns?.QuestionId is int questionId &&
                                     finalAns.AttemptId == attempt.Id &&
-                                    seenQuestions.Add(questionId) &&
                                     answerLookup.TryGetValue(questionId, out ExamAttemptAnswer dbAns) &&
-                                    !string.IsNullOrWhiteSpace(finalAns.StudentAnswerJson) &&
+                                    FinalAnswerMatchesQuestion(dbAns, finalAns, liveTypes) &&
                                     TryApplyFinalAnswer(dbAns, finalAns, now))
                                     continue;
 
@@ -726,7 +745,7 @@ SET @inserted += @@ROWCOUNT;
                             }
                         }
 
-                        queuedCapture = await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, hasExpired, now);
+                        queuedCapture = await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, hasExpired, now, keysChecked: true);
                         finalizedNow = true;
                     }
 
@@ -739,6 +758,11 @@ SET @inserted += @@ROWCOUNT;
                             .Select(a => a.MaxScoreAtStart).ToListAsync();
                     receipt = BuildSubmissionReceipt(attempt, maxScores, attempt.Exam.AllowStudentViewResult);
                     transaction.Commit();
+                }
+                catch (InvalidQuestionGradeException)
+                {
+                    transaction.Rollback();
+                    return model_Result<ExamSubmissionReceipt>.Fail(InvalidStoredKeyMessage);
                 }
                 catch (Exception ex)
                 {
@@ -1607,6 +1631,33 @@ SET @inserted += @@ROWCOUNT;
         private static bool ValidAnswerRevision(long? revision) =>
             revision.HasValue && revision.Value >= 0 && revision.Value < long.MaxValue;
 
+        internal static bool ValidFinalAnswerBatch(IList<SaveAnswerInputModel> answers)
+        {
+            if (answers == null) return true;
+            if (answers.Count > QuestionJson.MaxBatchAnswers) return false;
+            int total = 0;
+            var seen = new HashSet<int>();
+            foreach (var answer in answers)
+            {
+                if (answer?.QuestionId == null || answer.QuestionId.Value <= 0 ||
+                    !answer.AttemptId.HasValue || answer.AttemptId.Value <= 0 || !seen.Add(answer.QuestionId.Value) ||
+                    !QuestionJson.TryReadStudentAnswer(answer.StudentAnswerJson, out _))
+                    return false;
+                total += answer.StudentAnswerJson.Length;
+                if (total > QuestionJson.MaxBatchCharacters) return false;
+            }
+            return true;
+        }
+
+        internal static bool FinalAnswerMatchesQuestion(ExamAttemptAnswer answer, SaveAnswerInputModel input,
+            IDictionary<int, QuestionType> liveTypes)
+        {
+            if (answer == null || input == null) return false;
+            var type = answer.QuestionTypeAtStart;
+            if (!type.HasValue && liveTypes.TryGetValue(answer.QuestionId, out var current)) type = current;
+            return type.HasValue && QuestionJson.ValidStudentAnswerFor(input.StudentAnswerJson, type.Value);
+        }
+
         // Called only while submission owns the same attempt lock as autosave.
         // A newer DB answer is never replaced just because a client submits a stale draft.
         internal static bool TryApplyFinalAnswer(ExamAttemptAnswer answer, SaveAnswerInputModel input, DateTime now)
@@ -1826,12 +1877,44 @@ SET @inserted += @@ROWCOUNT;
             return queuedCapture;
         }
 
+        internal const string InvalidStoredKeyMessage =
+            "Dữ liệu đáp án gốc của đề cần giáo viên kiểm tra. Hệ thống không tự chấm sai; bản nháp đã lưu vẫn được giữ.";
+
+        internal sealed class InvalidQuestionGradeException : Exception
+        {
+            internal InvalidQuestionGradeException(int questionId)
+                : base(InvalidStoredKeyMessage)
+            {
+                Trace.TraceWarning("Exam grading blocked: invalid stored key/schema for question {0}.", questionId);
+            }
+        }
+
+        private static void EnsureGradableKeys(ExamAttempt attempt, IList<ExamQuestion> examQuestions)
+        {
+            var lookup = examQuestions.ToDictionary(eq => eq.QuestionId, eq => eq.Question);
+            foreach (var answer in attempt.Answers)
+            {
+                // Read only the pinned columns, not the lazy Question navigation property. This
+                // preserves the fully-pinned fast path and avoids one database query per answer.
+                if (answer.QuestionTypeAtStart.HasValue)
+                {
+                    if (!QuestionJson.KeyMatchesOptions(answer.QuestionTypeAtStart.Value, answer.OptionsJsonAtStart, answer.AnswerKeyJsonAtStart))
+                        throw new InvalidQuestionGradeException(answer.QuestionId);
+                }
+                else if (lookup.TryGetValue(answer.QuestionId, out var current) && current != null &&
+                    !QuestionJson.KeyMatchesOptions(current.QuestionType, current.OptionsJson, current.AnswerKeyJson))
+                    throw new InvalidQuestionGradeException(answer.QuestionId);
+            }
+        }
+
         private async Task<bool> GradeAndFinalizeAttemptInternalAsync(
             ExamAttempt attempt,
             IList<ExamQuestion> examQuestions,
             bool isTimeout,
-            DateTime submittedAt)
+            DateTime submittedAt, bool keysChecked = false)
         {
+            // Preflight all questions before changing any tracked grades; the sweep reuses the EF context.
+            if (!keysChecked) EnsureGradableKeys(attempt, examQuestions);
             var questionLookup = examQuestions.ToDictionary(eq => eq.QuestionId, eq => eq);
             var answerIds = attempt.Answers.Select(a => a.QuestionId).ToList();
             var practiceAnswerIds = new HashSet<int>(await _db.Questions.AsNoTracking()
@@ -1842,7 +1925,7 @@ SET @inserted += @@ROWCOUNT;
             foreach (var studentAns in attempt.Answers)
             {
                 questionLookup.TryGetValue(studentAns.QuestionId, out ExamQuestion eq);
-                totalEarned += GradeAnswer(studentAns, eq, practiceAnswerIds.Contains(studentAns.QuestionId), _questionStrategyFactory);
+                totalEarned += GradeAnswer(studentAns, eq, practiceAnswerIds.Contains(studentAns.QuestionId), _questionStrategyFactory, keyChecked: true);
             }
 
             attempt.TotalScore = totalEarned;
@@ -1942,7 +2025,7 @@ SET @inserted += @@ROWCOUNT;
         /// Chấm một câu theo phiên bản đã chốt; lượt cũ chưa chốt chấm theo câu đang nằm trong đề như trước.
         /// </summary>
         internal static decimal GradeAnswer(ExamAttemptAnswer studentAns, ExamQuestion currentExamQuestion, bool isPracticeQuestion,
-            IQuestionStrategyFactory strategyFactory)
+            IQuestionStrategyFactory strategyFactory, bool keyChecked = false)
         {
             Question question;
             decimal maxScore;
@@ -1967,6 +2050,8 @@ SET @inserted += @@ROWCOUNT;
                 return 0m;
             }
 
+            if (!keyChecked && !QuestionJson.KeyMatchesOptions(question.QuestionType, question.OptionsJson, question.AnswerKeyJson))
+                throw new InvalidQuestionGradeException(studentAns.QuestionId);
             IQuestionStrategy strategy = strategyFactory.GetStrategy(question.QuestionType);
             var gradeOutcome = strategy.Grade(question.AnswerKeyJson, studentAns.StudentAnswerJson, maxScore, question.ScoringRule);
 
@@ -1978,9 +2063,8 @@ SET @inserted += @@ROWCOUNT;
                 return gradeOutcome.Data.EarnedScore;
             }
 
-            studentAns.IsCorrect = false;
-            studentAns.EarnedScore = 0m;
-            return 0m;
+            // A failed grading strategy is a key/system issue, not a wrong answer.
+            throw new InvalidQuestionGradeException(studentAns.QuestionId);
         }
 
         internal static ExamPaperViewModel BuildExamPaperViewModel(
@@ -2101,6 +2185,25 @@ SET @inserted += @@ROWCOUNT;
             return paper;
         }
 
+        internal static bool ValidPreviewAnswers(IList<ExamQuestion> questions, IList<TeacherPreviewAnswerItem> answers)
+        {
+            if (answers == null) return true;
+            if (answers.Count > QuestionJson.MaxBatchAnswers) return false;
+            var types = questions.Where(eq => eq.Question != null).ToDictionary(eq => eq.QuestionId, eq => eq.Question.QuestionType);
+            int total = 0;
+            var seen = new HashSet<int>();
+            foreach (var item in answers)
+            {
+                if (item == null || !seen.Add(item.QuestionId) || !types.TryGetValue(item.QuestionId, out var type))
+                    return false;
+                if (string.IsNullOrEmpty(item.StudentAnswerJson)) continue; // unanswered in preview only
+                if (!QuestionJson.ValidStudentAnswerFor(item.StudentAnswerJson, type)) return false;
+                total += item.StudentAnswerJson.Length;
+                if (total > QuestionJson.MaxBatchCharacters) return false;
+            }
+            return true;
+        }
+
         internal static TeacherPreviewGradeResultViewModel GradePreviewQuestions(
             int examId,
             IList<ExamQuestion> examQuestions,
@@ -2149,7 +2252,7 @@ SET @inserted += @@ROWCOUNT;
                     RequiresManualGrading = requiresManual,
                     EarnedScore = earned,
                     MaxScore = eq.Score,
-                    ExplanationHtml = q.ExplanationHtml
+                    ExplanationHtml = itexam_v2.Helpers.Security.RichTextHtml.Sanitize(q.ExplanationHtml)
                 });
             }
 

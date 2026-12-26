@@ -173,7 +173,7 @@
                     </div>
                     <div class="card-body">
                         <div class="question-stem mb-3" id="stem-@q.QuestionId">
-                            @Html.Raw(q.ContentHtml)
+                            @Html.Raw(itexam_v2.Helpers.Security.RichTextHtml.Sanitize(q.ContentHtml))
                         </div>
 
                         <div class="question-interactive-area mb-3" id="interactive-@q.QuestionId"></div>

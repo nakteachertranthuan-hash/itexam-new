@@ -17,13 +17,16 @@ namespace itexam_v2.Services.Questions.Strategies
 
         public model_Result<bool> ValidatePayload(string optionsJson, string answerKeyJson)
         {
+            if (!QuestionJson.ValidAuthoringOptions(SupportedType, optionsJson) ||
+                !QuestionJson.KeyMatchesOptions(SupportedType, optionsJson, answerKeyJson))
+                return model_Result<bool>.Fail("Cấu trúc phương án hoặc đáp án đúng không hợp lệ.");
             if (!TryDeserialize(optionsJson, out TrueFalseOptionsPayload options) || options.Statements == null)
                 return model_Result<bool>.Fail("Cấu trúc danh sách nhận định Đúng/Sai không hợp lệ.");
 
             if (options.Statements.Count < 4)
                 return model_Result<bool>.Fail("Câu hỏi Đúng/Sai phải có tối thiểu 4 nhận định.");
 
-            if (!TryDeserialize(answerKeyJson, out TrueFalseAnswerPayload key) || key.Answers == null)
+            if (!QuestionJson.ValidKey(answerKeyJson, SupportedType) || !TryDeserialize(answerKeyJson, out TrueFalseAnswerPayload key) || key.Answers == null)
                 return model_Result<bool>.Fail("Cấu trúc đáp án Đúng/Sai không hợp lệ.");
 
             foreach (var stmt in options.Statements)
@@ -53,12 +56,12 @@ namespace itexam_v2.Services.Questions.Strategies
             decimal maxScore,
             QuestionScoringRule scoringRule)
         {
-            if (!TryDeserialize(answerKeyJson, out TrueFalseAnswerPayload key) || key.Answers == null || key.Answers.Count == 0)
+            if (!QuestionJson.ValidKey(answerKeyJson, SupportedType) || !TryDeserialize(answerKeyJson, out TrueFalseAnswerPayload key) || key.Answers == null || key.Answers.Count == 0)
                 return model_Result<QuestionGradeResult>.Fail("Dữ liệu đáp án gốc Đúng/Sai bị lỗi.");
 
             var result = new QuestionGradeResult { TotalSubItems = key.Answers.Count };
 
-            if (!TryDeserialize(studentAnswerJson, out TrueFalseAnswerPayload student) || student.Answers == null)
+            if (!QuestionJson.ValidStudentAnswerFor(studentAnswerJson, SupportedType) || !TryDeserialize(studentAnswerJson, out TrueFalseAnswerPayload student) || student.Answers == null)
                 return model_Result<QuestionGradeResult>.Success(result);
 
             int correctCount = 0;
@@ -87,6 +90,9 @@ namespace itexam_v2.Services.Questions.Strategies
 
         public model_Result<bool> ValidatePayload(string optionsJson, string answerKeyJson)
         {
+            if (!QuestionJson.ValidAuthoringOptions(SupportedType, optionsJson) ||
+                !QuestionJson.KeyMatchesOptions(SupportedType, optionsJson, answerKeyJson))
+                return model_Result<bool>.Fail("Cấu trúc phương án hoặc đáp án đúng không hợp lệ.");
             if (!TryDeserialize(optionsJson, out FillInBlankOptionsPayload options) ||
                 options.BlankKeys == null || options.WordBank == null)
                 return model_Result<bool>.Fail("Cấu trúc câu hỏi điền từ không hợp lệ.");
@@ -94,7 +100,7 @@ namespace itexam_v2.Services.Questions.Strategies
             if (options.BlankKeys.Count == 0)
                 return model_Result<bool>.Fail("Câu hỏi điền từ phải có ít nhất 1 vị trí trống.");
 
-            if (!TryDeserialize(answerKeyJson, out FillInBlankAnswerPayload key) || key.FilledBlanks == null)
+            if (!QuestionJson.ValidKey(answerKeyJson, SupportedType) || !TryDeserialize(answerKeyJson, out FillInBlankAnswerPayload key) || key.FilledBlanks == null)
                 return model_Result<bool>.Fail("Cấu trúc đáp án điền từ không hợp lệ.");
 
             var wordBankSet = new HashSet<string>(options.WordBank.Select(w => w.Trim()), StringComparer.OrdinalIgnoreCase);
@@ -127,12 +133,12 @@ namespace itexam_v2.Services.Questions.Strategies
             decimal maxScore,
             QuestionScoringRule scoringRule)
         {
-            if (!TryDeserialize(answerKeyJson, out FillInBlankAnswerPayload key) || key.FilledBlanks == null || key.FilledBlanks.Count == 0)
+            if (!QuestionJson.ValidKey(answerKeyJson, SupportedType) || !TryDeserialize(answerKeyJson, out FillInBlankAnswerPayload key) || key.FilledBlanks == null || key.FilledBlanks.Count == 0)
                 return model_Result<QuestionGradeResult>.Fail("Dữ liệu đáp án gốc câu điền từ bị lỗi.");
 
             var result = new QuestionGradeResult { TotalSubItems = key.FilledBlanks.Count };
 
-            if (!TryDeserialize(studentAnswerJson, out FillInBlankAnswerPayload student) || student.FilledBlanks == null)
+            if (!QuestionJson.ValidStudentAnswerFor(studentAnswerJson, SupportedType) || !TryDeserialize(studentAnswerJson, out FillInBlankAnswerPayload student) || student.FilledBlanks == null)
                 return model_Result<QuestionGradeResult>.Success(result);
 
             int correctCount = 0;
@@ -163,6 +169,9 @@ namespace itexam_v2.Services.Questions.Strategies
 
         public model_Result<bool> ValidatePayload(string optionsJson, string answerKeyJson)
         {
+            if (!QuestionJson.ValidAuthoringOptions(SupportedType, optionsJson) ||
+                !QuestionJson.KeyMatchesOptions(SupportedType, optionsJson, answerKeyJson))
+                return model_Result<bool>.Fail("Cấu trúc phương án hoặc đáp án đúng không hợp lệ.");
             if (!TryDeserialize(optionsJson, out MatchingOptionsPayload options) ||
                 options.LeftColumn == null || options.RightColumn == null)
                 return model_Result<bool>.Fail("Cấu trúc 2 cột ghép nối không hợp lệ.");
@@ -170,7 +179,7 @@ namespace itexam_v2.Services.Questions.Strategies
             if (options.LeftColumn.Count < 2 || options.RightColumn.Count < options.LeftColumn.Count)
                 return model_Result<bool>.Fail("Câu hỏi ghép nối phải có tối thiểu 2 cặp và số lượng cột phải không nhỏ hơn cột trái.");
 
-            if (!TryDeserialize(answerKeyJson, out MatchingAnswerPayload key) || key.Pairs == null)
+            if (!QuestionJson.ValidKey(answerKeyJson, SupportedType) || !TryDeserialize(answerKeyJson, out MatchingAnswerPayload key) || key.Pairs == null)
                 return model_Result<bool>.Fail("Cấu trúc đáp án ghép nối không hợp lệ.");
 
             var rightIds = new HashSet<string>(options.RightColumn.Select(r => r.Id), StringComparer.OrdinalIgnoreCase);
@@ -208,12 +217,12 @@ namespace itexam_v2.Services.Questions.Strategies
             decimal maxScore,
             QuestionScoringRule scoringRule)
         {
-            if (!TryDeserialize(answerKeyJson, out MatchingAnswerPayload key) || key.Pairs == null || key.Pairs.Count == 0)
+            if (!QuestionJson.ValidKey(answerKeyJson, SupportedType) || !TryDeserialize(answerKeyJson, out MatchingAnswerPayload key) || key.Pairs == null || key.Pairs.Count == 0)
                 return model_Result<QuestionGradeResult>.Fail("Dữ liệu đáp án gốc câu ghép nối bị lỗi.");
 
             var result = new QuestionGradeResult { TotalSubItems = key.Pairs.Count };
 
-            if (!TryDeserialize(studentAnswerJson, out MatchingAnswerPayload student) || student.Pairs == null)
+            if (!QuestionJson.ValidStudentAnswerFor(studentAnswerJson, SupportedType) || !TryDeserialize(studentAnswerJson, out MatchingAnswerPayload student) || student.Pairs == null)
                 return model_Result<QuestionGradeResult>.Success(result);
 
             int correctCount = 0;
@@ -247,6 +256,9 @@ namespace itexam_v2.Services.Questions.Strategies
 
         public model_Result<bool> ValidatePayload(string optionsJson, string answerKeyJson)
         {
+            if (!QuestionJson.ValidAuthoringOptions(SupportedType, optionsJson) ||
+                !QuestionJson.KeyMatchesOptions(SupportedType, optionsJson, answerKeyJson))
+                return model_Result<bool>.Fail("Cấu trúc phương án hoặc đáp án đúng không hợp lệ.");
             if (!TryDeserialize(optionsJson, out OrderingOptionsPayload options) || options.Items == null)
                 return model_Result<bool>.Fail("Cấu trúc danh sách bước sắp xếp không hợp lệ.");
 
@@ -267,7 +279,7 @@ namespace itexam_v2.Services.Questions.Strategies
                     return model_Result<bool>.Fail($"Bước \"{item.Content.Trim()}\" bị trùng nội dung với bước khác.");
             }
 
-            if (!TryDeserialize(answerKeyJson, out OrderingAnswerPayload key) || key.Order == null)
+            if (!QuestionJson.ValidKey(answerKeyJson, SupportedType) || !TryDeserialize(answerKeyJson, out OrderingAnswerPayload key) || key.Order == null)
                 return model_Result<bool>.Fail("Cấu trúc đáp án sắp xếp thứ tự không hợp lệ.");
 
             if (!key.Order.SequenceEqual(options.Items.Select(i => i.Id), StringComparer.Ordinal))
@@ -294,13 +306,13 @@ namespace itexam_v2.Services.Questions.Strategies
             decimal maxScore,
             QuestionScoringRule scoringRule)
         {
-            if (!TryDeserialize(answerKeyJson, out OrderingAnswerPayload key) || key.Order == null || key.Order.Count == 0)
+            if (!QuestionJson.ValidKey(answerKeyJson, SupportedType) || !TryDeserialize(answerKeyJson, out OrderingAnswerPayload key) || key.Order == null || key.Order.Count == 0)
                 return model_Result<QuestionGradeResult>.Fail("Dữ liệu đáp án gốc câu sắp xếp bị lỗi.");
 
             var result = new QuestionGradeResult { TotalSubItems = key.Order.Count };
 
             // Chưa thao tác hoặc thứ tự không phải hoán vị đầy đủ của các bước thì xem như chưa trả lời
-            if (!TryDeserialize(studentAnswerJson, out OrderingAnswerPayload student) || student.Order == null ||
+            if (!QuestionJson.ValidStudentAnswerFor(studentAnswerJson, SupportedType) || !TryDeserialize(studentAnswerJson, out OrderingAnswerPayload student) || student.Order == null ||
                 student.Order.Count != key.Order.Count ||
                 !new HashSet<string>(student.Order, StringComparer.Ordinal).SetEquals(key.Order))
                 return model_Result<QuestionGradeResult>.Success(result);

@@ -122,7 +122,7 @@
             else
             {
                 <div class="card-body p-4 p-md-5 lesson-html-body">
-                    @Html.Raw(Model.ContentHtml)
+                    @Html.Raw(itexam_v2.Helpers.Security.RichTextHtml.Sanitize(Model.ContentHtml))
                 </div>
             }
         </div>
@@ -147,7 +147,7 @@
                 <div class="card-body p-4">
                     @if (!string.IsNullOrWhiteSpace(Model.PracticeInstructionsHtml))
                     {
-                        <div class="lesson-html-body mb-3">@Html.Raw(Model.PracticeInstructionsHtml)</div>
+                        <div class="lesson-html-body mb-3">@Html.Raw(itexam_v2.Helpers.Security.RichTextHtml.Sanitize(Model.PracticeInstructionsHtml))</div>
                     }
                     @if (Model.HasPracticeInstructionFile)
                     {
