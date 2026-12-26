@@ -72,6 +72,7 @@ namespace itexam_v2.Tests
             const string snapshot = "202612261545000_AddWrongPracticeSnapshotIdentity";
             const string closure = "202612261555000_AddPracticeClosureIntents";
             const string import = "202612261605000_AddDurableStudentImportJobs";
+            const string grade = "202612261615000_AddPracticeGradeIntents";
             var migrator = new DbMigrator(new Configuration
             {
                 TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
@@ -80,8 +81,8 @@ namespace itexam_v2.Tests
             const string legacyPayload = "{\"selectedId\":\"A\"}";
             int legacyExamId, legacyAnswerId, legacyArtifactId, legacyProgressId;
             var ordered = migrator.GetLocalMigrations().ToArray();
-            Assert.That(ordered.Length, Is.EqualTo(49));
-            Assert.That(ordered.Skip(41), Is.EqualTo(new[] { latest, throttle, publication, drawing, journal, snapshot, closure, import }));
+            Assert.That(ordered.Length, Is.EqualTo(50));
+            Assert.That(ordered.Skip(41), Is.EqualTo(new[] { latest, throttle, publication, drawing, journal, snapshot, closure, import, grade }));
             Assert.That(((IMigrationMetadata)new AddPracticeDrawingUploadOutbox()).Target,
                 Is.EqualTo(((IMigrationMetadata)new AddSubmittedViewerVerification()).Target), "Raw 45 must preserve model44.");
             Assert.That(((IMigrationMetadata)new AddPracticeWriterIntentJournal()).Target,
@@ -90,6 +91,8 @@ namespace itexam_v2.Tests
                 Is.EqualTo(((IMigrationMetadata)new AddWrongPracticeSnapshotIdentity()).Target), "Raw48 must preserve model47.");
             Assert.That(((IMigrationMetadata)new AddDurableStudentImportJobs()).Target,
                 Is.EqualTo(((IMigrationMetadata)new AddPracticeClosureIntents()).Target), "Raw49 must preserve model48.");
+            Assert.That(((IMigrationMetadata)new AddPracticeGradeIntents()).Target,
+                Is.EqualTo(((IMigrationMetadata)new AddDurableStudentImportJobs()).Target), "Raw50 must preserve model49.");
             migrator.Update();
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             // Rehearse the subsequent rollback/upgrade chain at SQL Server 2016 compatibility.
@@ -102,6 +105,9 @@ namespace itexam_v2.Tests
                     command.ExecuteNonQuery();
                 }
             }
+            AssertExactMigrationStage(sql.ConnectionString, 50, grade, true, 4, true, true);
+            AssertGradeSchemaAndRollback(sql.ConnectionString, migrator, import, grade);
+            migrator.Update(import);
             AssertExactMigrationStage(sql.ConnectionString, 49, import, true, 4, true, true);
             AssertImportLedgerSchemaAndRollback(sql.ConnectionString, migrator, closure, import);
             migrator.Update(closure);
@@ -111,10 +117,10 @@ namespace itexam_v2.Tests
             migrator.Update(journal);
             AssertExactMigrationStage(sql.ConnectionString, 46, journal, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, false);
-            AssertWriterRollbackRequiresReconciliation(sql.ConnectionString, migrator, drawing, journal, snapshot, closure, import);
+            AssertWriterRollbackRequiresReconciliation(sql.ConnectionString, migrator, drawing, journal, snapshot, closure, import, grade);
             migrator.Update(drawing);
             AssertExactMigrationStage(sql.ConnectionString, 45, drawing, true, 4, true);
-            AssertDrawingRollbackRequiresDrain(sql.ConnectionString, migrator, publication, drawing, journal, snapshot, closure, import);
+            AssertDrawingRollbackRequiresDrain(sql.ConnectionString, migrator, publication, drawing, journal, snapshot, closure, import, grade);
             migrator.Update(journal);
             AssertExactMigrationStage(sql.ConnectionString, 46, journal, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, false);
@@ -125,6 +131,9 @@ namespace itexam_v2.Tests
             AssertExactMigrationStage(sql.ConnectionString, 48, closure, true, 4, true, true);
             migrator.Update(import);
             AssertExactMigrationStage(sql.ConnectionString, 49, import, true, 4, true, true);
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { grade }));
+            migrator.Update(grade);
+            AssertExactMigrationStage(sql.ConnectionString, 50, grade, true, 4, true, true);
             using (var db = OpenContext(sql.ConnectionString))
             {
                 Assert.That(db.Database.CompatibleWithModel(true), Is.True, "Latest EF model must match migration history.");
@@ -204,12 +213,15 @@ namespace itexam_v2.Tests
             migrator.Update(snapshot);
             AssertExactMigrationStage(sql.ConnectionString, 47, snapshot, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, true);
-            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { closure, import }));
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { closure, import, grade }));
             migrator.Update(closure);
             AssertExactMigrationStage(sql.ConnectionString, 48, closure, true, 4, true, true);
-            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { import }));
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { import, grade }));
             migrator.Update(import);
             AssertExactMigrationStage(sql.ConnectionString, 49, import, true, 4, true, true);
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { grade }));
+            migrator.Update(grade);
+            AssertExactMigrationStage(sql.ConnectionString, 50, grade, true, 4, true, true);
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             using (var db = OpenContext(sql.ConnectionString))
             {
@@ -259,6 +271,9 @@ namespace itexam_v2.Tests
             AssertExactMigrationStage(sql.ConnectionString, 48, closure, true, 4, true, true);
             migrator.Update(import);
             AssertExactMigrationStage(sql.ConnectionString, 49, import, true, 4, true, true);
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { grade }));
+            migrator.Update(grade);
+            AssertExactMigrationStage(sql.ConnectionString, 50, grade, true, 4, true, true);
             using (var db = OpenContext(sql.ConnectionString))
             {
                 Assert.That(db.Database.CompatibleWithModel(true), Is.True);
@@ -291,6 +306,258 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
             // contexts. A synthetic failing first row must not prevent a later healthy row, and
             // two independent finalizers of the same remaining row produce exactly one result.
             await AssertIndependentExpiryWorkerAsync(sql.ConnectionString, legacyExamId, newExamId);
+        }
+
+        // Raw schema50 is dormant: no grade runtime/UI/workers. Positive future
+        // shapes are exercised only in rollback-only private SQL transaction with
+        // the explicit activation barriers temporarily dropped. All current 48
+        // receipts and the original single active fence must survive 49→50→49.
+        private static void AssertGradeSchemaAndRollback(string cs, DbMigrator migrator, string import, string grade)
+        {
+            migrator.Update(import);
+            AssertExactMigrationStage(cs, 49, import, true, 4, true, true);
+            int topicId, practiceId, pauseId, studentId, teacherId, schoolId, subjectId, classId;
+            Guid oldPause=Guid.NewGuid(), oldSubmit=Guid.NewGuid(), gradeRemote=Guid.NewGuid(), gradeSql=Guid.NewGuid();
+            Guid pauseGeneration=Guid.NewGuid(), submitGeneration=Guid.NewGuid();
+            DateTime utc=new DateTime(2026,12,26,4,0,0,DateTimeKind.Utc);
+            DateTime legacyAt=new DateTime(2026,12,24,11,0,0,DateTimeKind.Unspecified);
+            const decimal priorScore=3.25m;
+            const string priorFeedback="  prior điểm thử  ";
+            string pauseFile="synthetic-grade-pause-"+pauseGeneration.ToString("N");
+            string submittedFile="synthetic-grade-submit-"+submitGeneration.ToString("N");
+            using (var db=OpenContext(cs))
+            {
+                var student=db.Users.Include(u=>u.SchoolClass).Single(u=>u.Username=="hs_khoi6");
+                var teacher=db.Users.Single(u=>u.Username=="gv_tinhoc");
+                studentId=student.Id;teacherId=teacher.Id;schoolId=student.SchoolId.Value;classId=student.ClassId.Value;
+                subjectId=db.Subjects.First(s=>s.IsActive).Id;
+                var topic=new PracticeTopic { Title="QA raw grade revision schema", SchoolId=schoolId, SubjectId=subjectId,
+                    Grade=student.SchoolClass.Grade, AppType=WorkspaceAppType.GoogleDocs, IsPublished=true, CreatedByUserId=teacherId };
+                db.PracticeTopics.Add(topic);db.SaveChanges();topicId=topic.Id;
+                StudentPractice Row(string file, Guid generation, PracticeStatus status, WorkspaceAccessMode access) =>
+                    new StudentPractice { TopicId=topicId, StudentId=studentId,ClassId=classId, PracticeTitle="QA schema50 synthetic",
+                        AppType=WorkspaceAppType.GoogleDocs, StorageVersion=PracticeStorageVersions.V2, CloudFileId=file,
+                        FileUrl="https://example.invalid/edit",EmbedUrl="https://example.invalid/embed",PermissionId="u:link:synthetic",
+                        WorkspaceOpenId=generation,Status=status,AccessMode=access,Score=priorScore,TeacherFeedback=priorFeedback,
+                        GradedAt=legacyAt,GradedByUserId=teacherId,ClosedOrSubmittedAt=legacyAt,
+                        EditExpiresAt=access==WorkspaceAccessMode.AnyoneCanEdit?legacyAt.AddMinutes(45):(DateTime?)null };
+                var submitted=Row(submittedFile,submitGeneration,PracticeStatus.Graded,WorkspaceAccessMode.AnyoneViewOnly);
+                var pause=Row(pauseFile,pauseGeneration,PracticeStatus.InProgress,WorkspaceAccessMode.AnyoneCanEdit);
+                db.StudentPractices.AddRange(new[]{submitted,pause});db.SaveChanges();practiceId=submitted.Id;pauseId=pause.Id;
+            }
+
+            const string pauseInsert=@"INSERT dbo.PracticeClosureIntents(RequestId,PracticeId,StudentId,SchoolId,TopicId,SubjectId,ClassId,
+AppType,StorageVersion,OpenGeneration,CloudFileId,PermissionId,ExpectedStatus,ExpectedAccessMode,
+ActorId,ActorRole,ActorSchoolId,ActorClassId,RequestedSubmit,Operation,CreatedAtUtc,AvailableAtUtc)
+VALUES(@pause,@pauseId,@student,@school,@topic,@subject,@class,1,2,@pauseGeneration,@pauseFile,N'u:link:synthetic',1,1,
+@student,3,@school,@class,0,1,@utc,@utc)";
+            const string submitInsert=@"INSERT dbo.PracticeClosureIntents(RequestId,PracticeId,StudentId,SchoolId,TopicId,SubjectId,ClassId,
+AppType,StorageVersion,OpenGeneration,CloudFileId,PermissionId,ExpectedStatus,ExpectedAccessMode,
+ActorId,ActorRole,ActorSchoolId,RequestedSubmit,Operation,State,CreatedAtUtc,ObservedAtUtc,VerifiedAtUtc,AppliedAtUtc,CompletedAtUtc,Indeterminate)
+VALUES(@submit,@practice,@student,@school,@topic,@subject,@class,1,2,@submitGeneration,@submitFile,N'u:link:synthetic',1,1,
+@teacher,2,@school,1,2,1,@utc,@utc,@utc,@utc,@utc,1)";
+            const string gradeInsert=@"INSERT dbo.PracticeClosureIntents(RequestId,PracticeId,StudentId,SchoolId,TopicId,SubjectId,ClassId,
+AppType,StorageVersion,OpenGeneration,CloudFileId,PermissionId,ExpectedStatus,ExpectedAccessMode,ExpectedGradedAt,
+RequestedSubmit,ActorId,ActorRole,ActorSchoolId,Operation,State,CreatedAtUtc,AvailableAtUtc,
+RequiresRemote,ExpectedGradeRevision,RequestedScore,RequestedFeedback,ExpectedScore,ExpectedFeedback,ExpectedGradedByUserId)
+VALUES(@remote,@pauseId,@student,@school,@topic,@subject,@class,1,2,@pauseGeneration,@pauseFile,N'u:link:synthetic',1,1,@legacyAt,
+0,@teacher,2,@school,3,0,@utc,@utc,1,0,8.26,N'new grade',@oldScore,@oldFeedback,@teacher)";
+            const string sqlGradeInsert=@"INSERT dbo.PracticeClosureIntents(RequestId,PracticeId,StudentId,SchoolId,TopicId,SubjectId,ClassId,
+AppType,StorageVersion,OpenGeneration,CloudFileId,PermissionId,ExpectedStatus,ExpectedAccessMode,ExpectedGradedAt,
+RequestedSubmit,ActorId,ActorRole,ActorSchoolId,Operation,State,CreatedAtUtc,AppliedAtUtc,CompletedAtUtc,
+RequiresRemote,ExpectedGradeRevision,AppliedGradeRevision,RequestedScore,RequestedFeedback,ExpectedScore,ExpectedFeedback,ExpectedGradedByUserId)
+VALUES(@sqlGrade,@pauseId,@student,@school,@topic,@subject,@class,1,2,@pauseGeneration,@pauseFile,N'u:link:synthetic',4,2,@legacyAt,
+0,@teacher,2,@school,3,1,@utc,@utc,@utc,0,1,2,NULL,NULL,8.26,N'new grade',@teacher)";
+            void Bind(SqlCommand c)
+            {
+                c.Parameters.AddWithValue("@pause",oldPause);c.Parameters.AddWithValue("@submit",oldSubmit);
+                c.Parameters.AddWithValue("@remote",gradeRemote);c.Parameters.AddWithValue("@sqlGrade",gradeSql);
+                c.Parameters.AddWithValue("@practice",practiceId);c.Parameters.AddWithValue("@pauseId",pauseId);
+                c.Parameters.AddWithValue("@student",studentId);c.Parameters.AddWithValue("@teacher",teacherId);
+                c.Parameters.AddWithValue("@school",schoolId);c.Parameters.AddWithValue("@topic",topicId);
+                c.Parameters.AddWithValue("@subject",subjectId);c.Parameters.AddWithValue("@class",classId);
+                c.Parameters.AddWithValue("@pauseGeneration",pauseGeneration);c.Parameters.AddWithValue("@submitGeneration",submitGeneration);
+                c.Parameters.AddWithValue("@pauseFile",pauseFile);c.Parameters.AddWithValue("@submitFile",submittedFile);
+                c.Parameters.Add("@utc",SqlDbType.DateTime2).Value=utc;
+                c.Parameters.Add("@legacyAt",SqlDbType.DateTime).Value=legacyAt;
+                var score=c.Parameters.Add("@oldScore",SqlDbType.Decimal);score.Precision=4;score.Scale=2;score.Value=priorScore;
+                c.Parameters.Add("@oldFeedback",SqlDbType.NVarChar,1000).Value=priorFeedback;
+            }
+            using(var conn=new SqlConnection(cs))
+            {
+                conn.Open();using(var command=conn.CreateCommand())
+                {
+                    Bind(command);command.CommandText=pauseInsert;Assert.That(command.ExecuteNonQuery(),Is.EqualTo(1));
+                    command.CommandText=submitInsert;Assert.That(command.ExecuteNonQuery(),Is.EqualTo(1));
+                }
+            }
+            migrator.Update(grade);
+            AssertExactMigrationStage(cs,50,grade,true,4,true,true);
+
+            void AssertOldReceiptAndGrade(bool has50)
+            {
+                using(var db=OpenContext(cs))
+                {
+                    Assert.That(db.Database.CompatibleWithModel(true),Is.True,"Raw50 keeps EF model unchanged.");
+                    var prior=db.StudentPractices.AsNoTracking().Single(p=>p.Id==practiceId);
+                    Assert.That(prior.Score,Is.EqualTo(priorScore));
+                    Assert.That(prior.TeacherFeedback,Is.EqualTo(priorFeedback),"Do not trim historical grade text.");
+                    Assert.That(prior.GradedAt,Is.EqualTo(legacyAt));Assert.That(prior.GradedByUserId,Is.EqualTo(teacherId));
+                    Assert.That(prior.Status,Is.EqualTo(PracticeStatus.Graded));
+                    // The existing 48 runtime's SELECT * projection must still map old
+                    // receipts correctly with extra raw columns; no worker invoked.
+                    var pause=db.Database.SqlQuery<PracticeClosureIntent.Intent>("SELECT * FROM dbo.PracticeClosureIntents WHERE RequestId=@p0",oldPause).Single();
+                    var submit=db.Database.SqlQuery<PracticeClosureIntent.Intent>("SELECT * FROM dbo.PracticeClosureIntents WHERE RequestId=@p0",oldSubmit).Single();
+                    Assert.That(pause.Operation,Is.EqualTo((byte)PracticeClosureOperation.Pause));Assert.That(pause.State,Is.Zero);
+                    Assert.That(pause.OpenGeneration,Is.EqualTo(pauseGeneration));Assert.That(pause.CompletedAtUtc,Is.Null);
+                    Assert.That(submit.Operation,Is.EqualTo((byte)PracticeClosureOperation.Submit));
+                    Assert.That(submit.State,Is.EqualTo((byte)PracticeClosureState.Applied));
+                    Assert.That(submit.Indeterminate,Is.True);Assert.That(submit.AppliedAtUtc,Is.EqualTo(utc));
+                    Assert.That(PracticeClosureIntent.Result(submit).IsSuccess,Is.True);
+                    if(has50)
+                    {
+                        Assert.That(db.Database.SqlQuery<long>("SELECT GradeRevision FROM dbo.StudentPractices WHERE Id=@p0",practiceId).Single(),Is.Zero);
+                        Assert.That(db.Database.SqlQuery<long>("SELECT GradeRevision FROM dbo.StudentPractices WHERE Id=@p0",pauseId).Single(),Is.Zero);
+                        Assert.That(db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeClosureIntents WHERE RequestId IN(@p0,@p1)
+AND RequiresRemote=1 AND ExpectedGradeRevision IS NULL AND AppliedGradeRevision IS NULL
+AND RequestedScore IS NULL AND RequestedFeedback IS NULL AND ExpectedScore IS NULL AND ExpectedFeedback IS NULL AND ExpectedGradedByUserId IS NULL",oldPause,oldSubmit).Single(),Is.EqualTo(2));
+                    }
+                }
+            }
+            AssertOldReceiptAndGrade(true);
+
+            using(var conn=new SqlConnection(cs))
+            {
+                conn.Open();using(var command=conn.CreateCommand())
+                {
+                    Bind(command);
+                    int Run(string text){command.CommandText=text;return command.ExecuteNonQuery();}
+                    object Scalar(string text){command.CommandText=text;return command.ExecuteScalar();}
+                    void Reject(string text,params int[] numbers)
+                    {
+                        var error=Assert.Throws<SqlException>(()=>Run(text));
+                        Assert.That(numbers.Contains(error.Number),Is.True,"Expected native SQL rejection.");
+                    }
+                    void Dormant()
+                    {
+                        Assert.That(Scalar(@"SELECT COUNT(*) FROM sys.check_constraints
+WHERE name IN ('CK_ClosureIntent_Operation','CK_ClosureIntent_GradeDormant','CK_StudentPractice_GradeRevisionDormant')
+AND is_disabled=0 AND is_not_trusted=0"),Is.EqualTo(3),"All activation barriers present, enabled and trusted.");
+                        Assert.That(Scalar("SELECT COUNT(*) FROM dbo.PracticeClosureIntents WHERE Operation=3"),Is.Zero);
+                        Assert.That(Scalar(@"SELECT COUNT(*) FROM sys.indexes WHERE object_id=OBJECT_ID('dbo.PracticeClosureIntents')
+AND name='UX_ClosureIntent_ActivePractice' AND is_unique=1 AND has_filter=1 AND is_disabled=0"),Is.EqualTo(1));
+                        Assert.That(Scalar(@"SELECT COUNT(*) FROM sys.columns WHERE object_id=OBJECT_ID('dbo.StudentPractices') AND name='GradeRevision'
+AND system_type_id=127 AND is_nullable=0 AND default_object_id<>0"),Is.EqualTo(1));
+                        Assert.That(Scalar(@"SELECT COUNT(*) FROM sys.columns WHERE object_id=OBJECT_ID('dbo.PracticeClosureIntents')
+AND name IN('RequestedScore','ExpectedScore') AND system_type_id=106 AND precision=4 AND scale=2 AND is_nullable=1"),Is.EqualTo(2));
+                        Assert.That(Scalar(@"SELECT COUNT(*) FROM sys.columns WHERE object_id=OBJECT_ID('dbo.PracticeClosureIntents')
+AND name IN('RequestedFeedback','ExpectedFeedback') AND system_type_id=231 AND max_length=2000 AND is_nullable=1
+AND collation_name='Latin1_General_100_BIN2'"),Is.EqualTo(2));
+                    }
+                    Dormant();
+                    // Reject before unique-index contention: use different target identity.
+                    Reject(gradeInsert.Replace("@pauseId,@student","@practice,@student"),547);
+                    Reject("UPDATE dbo.StudentPractices SET GradeRevision=1 WHERE Id=@practice",547);
+                    Reject("UPDATE dbo.PracticeClosureIntents SET RequiresRemote=0 WHERE RequestId=@submit",547);
+                    Reject("UPDATE dbo.PracticeClosureIntents SET RequestedFeedback=N'wrong operation' WHERE RequestId=@pause",547);
+                    Reject(pauseInsert.Replace("@pause,@pauseId","NEWID(),@pauseId"),2601,2627);
+                    Run("SET XACT_ABORT OFF");
+                    // Never commit the temporary unlock. Native SQL checks exercise
+                    // the future typed shape only; actual rollout is separate.
+                    using(var tx=conn.BeginTransaction())
+                    {
+                        command.Transaction=tx;
+                        Run("ALTER TABLE dbo.PracticeClosureIntents DROP CONSTRAINT CK_ClosureIntent_Operation,CK_ClosureIntent_GradeDormant");
+                        Run("ALTER TABLE dbo.StudentPractices DROP CONSTRAINT CK_StudentPractice_GradeRevisionDormant");
+                        Reject(gradeInsert,2601,2627); // same active PracticeId as old pause; common fence
+                        Assert.That(Run("DELETE dbo.PracticeClosureIntents WHERE RequestId=@pause"),Is.EqualTo(1));
+                        Assert.That(Run(gradeInsert),Is.EqualTo(1));
+                        Reject(pauseInsert,2601,2627); // reverse direction: active Grade blocks old Pause
+                        Reject("UPDATE dbo.PracticeClosureIntents SET ActorRole=1 WHERE RequestId=@remote",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET ActorSchoolId=NULL WHERE RequestId=@remote",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET ActorSchoolId=SchoolId+1 WHERE RequestId=@remote",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET RequestedSubmit=1 WHERE RequestId=@remote",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET RequestId='00000000-0000-0000-0000-000000000000' WHERE RequestId=@remote",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET OpenGeneration='00000000-0000-0000-0000-000000000000' WHERE RequestId=@remote",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET RequestedScore=10.01 WHERE RequestId=@remote",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET RequestedScore=-0.01 WHERE RequestId=@remote",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET RequestedFeedback=N'  padded ' WHERE RequestId=@remote",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET RequestedFeedback=REPLICATE(N'x',1001) WHERE RequestId=@remote",8152,2628);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET ExpectedGradeRevision=NULL WHERE RequestId=@remote",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET ExpectedGradeRevision=9223372036854775807 WHERE RequestId=@remote",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET RequiresRemote=0 WHERE RequestId=@remote",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET CloudFileId=NULL WHERE RequestId=@remote",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET PermissionId=N'legacy' WHERE RequestId=@remote",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET AppType=4 WHERE RequestId=@remote",547);
+                        Assert.That(Scalar("SELECT ExpectedFeedback FROM dbo.PracticeClosureIntents WHERE RequestId=@remote"),Is.EqualTo(priorFeedback));
+                        Assert.That(Scalar("SELECT DATALENGTH(ExpectedFeedback) FROM dbo.PracticeClosureIntents WHERE RequestId=@remote"),Is.EqualTo(priorFeedback.Length*2));
+                        Assert.That(Scalar("SELECT RequestedScore FROM dbo.PracticeClosureIntents WHERE RequestId=@remote"),Is.EqualTo(8.26m));
+                        Reject(@"UPDATE dbo.PracticeClosureIntents SET State=1,AppliedAtUtc=@utc,CompletedAtUtc=@utc,AvailableAtUtc=NULL,
+AppliedGradeRevision=1 WHERE RequestId=@remote",547);
+                        Reject(@"UPDATE dbo.PracticeClosureIntents SET State=1,AppliedAtUtc=@utc,CompletedAtUtc=@utc,AvailableAtUtc=NULL,
+AppliedGradeRevision=2,AttemptStartedAtUtc=@utc,Attempts=1,ObservedAtUtc=@utc,VerifiedAtUtc=@utc WHERE RequestId=@remote",547);
+                        Assert.That(Run(@"UPDATE dbo.PracticeClosureIntents SET State=1,AppliedAtUtc=@utc,CompletedAtUtc=@utc,AvailableAtUtc=NULL,
+AppliedGradeRevision=1,AttemptStartedAtUtc=@utc,Attempts=1,ObservedAtUtc=@utc,VerifiedAtUtc=@utc,Indeterminate=1 WHERE RequestId=@remote"),Is.EqualTo(1));
+                        // Shape permits verified monotonic closure-only indeterminate ACK;
+                        // future runtime must independently prove no unresolved writer.
+                        Assert.That(Scalar("SELECT COUNT(*) FROM dbo.PracticeClosureIntents WHERE RequestId=@remote AND Indeterminate=1 AND AppliedGradeRevision=1"),Is.EqualTo(1));
+                        Reject(AddPracticeGradeIntents.RollbackGuardSql,51024);
+                        Assert.That(Scalar("SELECT XACT_STATE()"),Is.EqualTo(1));
+                        Reject("UPDATE dbo.StudentPractices SET GradeRevision=-1 WHERE Id=@pauseId",547);
+                        // Native atomic revision+receipt shape, NOT grade runtime. This
+                        // whole transaction is rolled back, so no actual grade is activated.
+                        Assert.That(Run(@"UPDATE dbo.StudentPractices SET GradeRevision=GradeRevision+1,Score=8.26,TeacherFeedback=N'new grade',
+GradedAt=@legacyAt,GradedByUserId=@teacher,Status=4,AccessMode=2,EditExpiresAt=NULL
+WHERE Id=@pauseId AND GradeRevision=0"),Is.EqualTo(1));
+                        Assert.That(Run("UPDATE dbo.StudentPractices SET GradeRevision=GradeRevision+1 WHERE Id=@pauseId AND GradeRevision=0"),Is.Zero);
+                        Assert.That(Run(sqlGradeInsert),Is.EqualTo(1));
+                        Assert.That(Run(@"UPDATE dbo.StudentPractices SET GradeRevision=GradeRevision+1,Score=NULL,TeacherFeedback=NULL
+WHERE Id=@pauseId AND GradeRevision=1"),Is.EqualTo(1));
+                        Assert.That(Scalar(@"SELECT COUNT(*) FROM dbo.PracticeClosureIntents WHERE RequestId=@sqlGrade AND RequiresRemote=0
+AND State=1 AND RequestedScore IS NULL AND RequestedFeedback IS NULL AND AppliedGradeRevision=2
+AND ObservedAtUtc IS NULL AND VerifiedAtUtc IS NULL AND AttemptStartedAtUtc IS NULL AND Attempts=0"),Is.EqualTo(1));
+                        Reject("UPDATE dbo.PracticeClosureIntents SET ObservedAtUtc=@utc WHERE RequestId=@sqlGrade",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET VerifiedAtUtc=@utc WHERE RequestId=@sqlGrade",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET Attempts=1 WHERE RequestId=@sqlGrade",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET Indeterminate=1 WHERE RequestId=@sqlGrade",547);
+                        Reject("UPDATE dbo.PracticeClosureIntents SET AppliedGradeRevision=NULL WHERE RequestId=@sqlGrade",547);
+                        Assert.That(Run("DELETE dbo.PracticeClosureIntents WHERE RequestId IN(@remote,@sqlGrade) AND Operation=3"),Is.EqualTo(2));
+                        Reject(AddPracticeGradeIntents.RollbackGuardSql,51024); // nonzero revision alone prevents evidence loss
+                        Assert.That(Scalar("SELECT XACT_STATE()"),Is.EqualTo(1));
+                        tx.Rollback();command.Transaction=null;
+                    }
+                    Dormant();
+                    Assert.That(Scalar("SELECT GradeRevision FROM dbo.StudentPractices WHERE Id=@pauseId"),Is.EqualTo(0L));
+                    Assert.That(Scalar("SELECT Score FROM dbo.StudentPractices WHERE Id=@pauseId"),Is.EqualTo(priorScore));
+                    Assert.That(Scalar("SELECT TeacherFeedback FROM dbo.StudentPractices WHERE Id=@pauseId"),Is.EqualTo(priorFeedback));
+                    Reject(gradeInsert.Replace("@pauseId,@student","@practice,@student"),547);
+                    Reject("UPDATE dbo.StudentPractices SET GradeRevision=1 WHERE Id=@practice",547);
+                }
+            }
+            AssertOldReceiptAndGrade(true);
+            // Actual native migration Down50 succeeds with old active Pause and sticky
+            // terminal Submit intact, because only dormant grade columns are removed.
+            migrator.Update(import);
+            AssertExactMigrationStage(cs,49,import,true,4,true,true);
+            AssertOldReceiptAndGrade(false);
+            migrator.Update(grade);
+            AssertExactMigrationStage(cs,50,grade,true,4,true,true);
+            AssertOldReceiptAndGrade(true);
+            using(var db=OpenContext(cs))
+            {
+                // Old EF insert still omits raw50 revision, SQL default produces zero.
+                var legacyInsert=new StudentPractice{StudentId=studentId,ClassId=classId,PracticeTitle="QA old EF insert",
+                    AppType=WorkspaceAppType.GoogleDocs,CloudFileId="",FileUrl="",EmbedUrl="",
+                    AccessMode=WorkspaceAccessMode.AnyoneCanEdit,Status=PracticeStatus.InProgress};
+                db.StudentPractices.Add(legacyInsert);db.SaveChanges();
+                Assert.That(db.Database.SqlQuery<long>("SELECT GradeRevision FROM dbo.StudentPractices WHERE Id=@p0",legacyInsert.Id).Single(),Is.Zero);
+                db.StudentPractices.Remove(legacyInsert);db.SaveChanges();
+                // Only exact disposable test identities; production never deletes active/sticky receipts.
+                Assert.That(db.Database.ExecuteSqlCommand("DELETE dbo.PracticeClosureIntents WHERE RequestId IN(@p0,@p1)",oldPause,oldSubmit),Is.EqualTo(2));
+                db.StudentPractices.Remove(db.StudentPractices.Find(practiceId));db.StudentPractices.Remove(db.StudentPractices.Find(pauseId));db.SaveChanges();
+                db.PracticeTopics.Remove(db.PracticeTopics.Find(topicId));db.SaveChanges();
+            }
+            TestContext.WriteLine("Private schema50: dormant grade activation barriers trusted; Pause/Submit receipts and exact old grade preserved, shared active fence, typed remote/SQL-only proof and revision CAS rehearsed rollback-only, Down guard exact native SQL; no grade activated.");
         }
 
         // Phase-one schema proof only. Opaque synthetic byte arrays do not prove encryption;
@@ -672,6 +939,8 @@ SELECT COUNT_BIG(*), MAX(MigrationId),
 , CASE WHEN OBJECT_ID(N'dbo.PracticeWriterIntents',N'U') IS NULL THEN 0 ELSE 1 END
 , (SELECT COUNT(*) FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.PracticeWriterIntents',N'U') AND TYPE_NAME(user_type_id)=N'datetime2' AND scale=7
     AND name IN(N'CreatedAtUtc',N'ObservedAtUtc',N'AppliedAtUtc',N'CompletedAtUtc',N'VerifiedAtUtc',N'AvailableAtUtc',N'RecoveryLeaseUntilUtc'))
+, CASE WHEN COL_LENGTH(N'dbo.StudentPractices',N'GradeRevision') IS NULL THEN 0 ELSE 1 END
+, CASE WHEN COL_LENGTH(N'dbo.PracticeClosureIntents',N'RequiresRemote') IS NULL THEN 0 ELSE 1 END
 FROM dbo.__MigrationHistory;";
                     using (var reader = command.ExecuteReader())
                     {
@@ -687,6 +956,8 @@ FROM dbo.__MigrationHistory;";
                         Assert.That(reader.GetInt32(8), Is.Zero, "Never introduce a new host-local receipt column.");
                         Assert.That(reader.GetInt32(9), Is.EqualTo(hasJournal ? 1 : 0));
                         Assert.That(reader.GetInt32(10), Is.EqualTo(hasJournal ? 7 : 0), "Journal uses seven UTC datetime2(7) timestamps.");
+                        Assert.That(reader.GetInt32(11), Is.EqualTo(count == 50 ? 1 : 0), "Grade revision column only exists on exact50.");
+                        Assert.That(reader.GetInt32(12), Is.EqualTo(count == 50 ? 1 : 0), "Grade proof mode only exists on exact50.");
                         Assert.That(reader.Read(), Is.False);
                     }
                 }
