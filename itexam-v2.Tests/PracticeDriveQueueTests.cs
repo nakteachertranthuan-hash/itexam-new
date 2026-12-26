@@ -23,6 +23,7 @@ using itexam_v2.Models.Cloud;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services;
 using itexam_v2.Services.CloudStorage;
+using itexam_v2.Services.Dashboard;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Practices;
@@ -254,6 +255,8 @@ namespace itexam_v2.Tests
                 await AssertGoogleWriterCutoffAsync(connectionString);
                 await AssertDurablePracticeClosuresAsync(connectionString);
                 await AssertPracticeClosureFaultsAsync(connectionString);
+                if (Environment.GetEnvironmentVariable("ITEXAM_CHARACTERIZE_LEGACY_GRADE_BULK") == "1")
+                    await CharacterizeLegacyGradeBulkTransactionsAsync(connectionString);
 
                 // A QA-like expired practice with a stored Drive reference and no queued work:
                 // the isolated sweep must not create a job, access Drive, or alter the row.
@@ -1267,6 +1270,176 @@ ObservedPermissionId=N'u:link:synthetic',ObservedAtUtc=SYSUTCDATETIME(),AppliedA
                     await db.SaveChangesAsync();
                 }
                 TestContext.WriteLine("Private SQL closure fault case PASS: "+scenario);
+            }
+        }
+
+        // Insert into existing PracticeDriveQueueTests class. Diagnostic ONLY.
+        // Call from the existing guarded private LocalDB composite fixture, after migration48,
+        // behind opt-in ITEXAM_CHARACTERIZE_LEGACY_GRADE_BULK=1. Do not include in normal future
+        // green regression when grade/bulk is fixed; replacement must assert writes SUCCEED.
+        // Add using itexam_v2.Services.Dashboard;
+        // All objects below are disposable synthetic fixture rows in the exact marked database.
+        private static async Task CharacterizeLegacyGradeBulkTransactionsAsync(string cs)
+        {
+            string suffix=Guid.NewGuid().ToString("N").Substring(0,10);
+            int schoolId, classId, teacherId, topicId, assignmentId, aId, bId, studentAId, studentBId, schoolAdminId, systemAdminId, subjectId;
+            UserSessionModel teacher, schoolAdmin, systemAdmin;
+            using(var db=OpenContext(cs))
+            {
+                schoolId=(await db.Schools.FirstAsync(s=>s.IsActive)).Id;
+                subjectId=(await db.Subjects.FirstAsync(s=>s.IsActive)).Id;
+                var cls=new SchoolClass { SchoolId=schoolId, ClassName="QA-"+suffix, Grade=GradeLevel.Grade6, SchoolYear="2026-2027", IsActive=true };
+                db.Classes.Add(cls); await db.SaveChangesAsync(); classId=cls.Id;
+                var t=new AppUser { Username="qa-g-"+suffix, Email="qa-g-"+suffix+"@example.invalid", FullName="QA teacher", Role=UserRole.Teacher, SchoolId=schoolId, SubjectId=subjectId, IsActive=true, SecurityStamp=Guid.NewGuid().ToString("N") };
+                var a=new AppUser { Username="qa-a-"+suffix, Email="qa-a-"+suffix+"@example.invalid", FullName="QA student A", Role=UserRole.Student, SchoolId=schoolId, ClassId=classId, IsActive=true, SecurityStamp=Guid.NewGuid().ToString("N") };
+                var b=new AppUser { Username="qa-b-"+suffix, Email="qa-b-"+suffix+"@example.invalid", FullName="QA student B", Role=UserRole.Student, SchoolId=schoolId, ClassId=classId, IsActive=true, SecurityStamp=Guid.NewGuid().ToString("N") };
+                var sa=new AppUser { Username="qa-sa-"+suffix, Email="qa-sa-"+suffix+"@example.invalid", FullName="QA school admin", Role=UserRole.Admin, SchoolId=schoolId, IsActive=true, SecurityStamp=Guid.NewGuid().ToString("N") };
+                var ga=new AppUser { Username="qa-ga-"+suffix, Email="qa-ga-"+suffix+"@example.invalid", FullName="QA system admin", Role=UserRole.Admin, SchoolId=null, IsActive=true, SecurityStamp=Guid.NewGuid().ToString("N") };
+                db.Users.AddRange(new[]{t,a,b,sa,ga}); await db.SaveChangesAsync(); teacherId=t.Id; studentAId=a.Id; studentBId=b.Id; schoolAdminId=sa.Id; systemAdminId=ga.Id;
+                var assign=new TeacherClassAssignment { TeacherId=teacherId, ClassId=classId, SubjectId=subjectId, SchoolYear=cls.SchoolYear, IsActive=true };
+                db.TeacherClassAssignments.Add(assign); await db.SaveChangesAsync(); assignmentId=assign.Id;
+                teacher=new UserSessionModel { UserId=teacherId,Role=UserRole.Teacher,SchoolId=schoolId,SubjectId=subjectId,FullName=t.FullName };
+                // Effective source denies admins even if outer endpoint allows the Role enum.
+                schoolAdmin=new UserSessionModel{UserId=schoolAdminId,Role=UserRole.Admin,SchoolId=schoolId};
+                systemAdmin=new UserSessionModel{UserId=systemAdminId,Role=UserRole.Admin,SchoolId=null};
+                var topic=new PracticeTopic { Title="QA grade/bulk lock characterization", SchoolId=schoolId, SubjectId=subjectId,
+                    Grade=cls.Grade, AppType=WorkspaceAppType.GoogleDocs, IsPublished=true, CreatedByUserId=teacherId };
+                db.PracticeTopics.Add(topic); await db.SaveChangesAsync(); topicId=topic.Id;
+                StudentPractice Row(int student,string file) => new StudentPractice { TopicId=topicId, StudentId=student,ClassId=classId,
+                    PracticeTitle="QA lock", AppType=WorkspaceAppType.GoogleDocs, CloudFileId=file, FileUrl="https://example.invalid/edit", EmbedUrl="https://example.invalid/embed", PermissionId="u:link:synthetic",
+                    WorkspaceOpenId=Guid.NewGuid(),StorageVersion=PracticeStorageVersions.V2,AccessMode=WorkspaceAccessMode.AnyoneCanEdit,
+                    Status=PracticeStatus.InProgress,EditExpiresAt=DateTime.Now.AddHours(12),Score=2m,TeacherFeedback="prior" };
+                var pa=Row(studentAId,"synthetic-qa-a-"+suffix); var pb=Row(studentBId,"synthetic-qa-b-"+suffix);
+                db.StudentPractices.AddRange(new[]{pa,pb}); await db.SaveChangesAsync(); aId=pa.Id; bId=pb.Id;
+            }
+            // Expect only SQL timeout -2 in the baseline (no real Drive). A different provider or
+            // constraint failure does not count as proof of blocking.
+            async Task ExpectBlocked(int id)
+            {
+                using(var independent=OpenContext(cs))
+                {
+                    independent.Database.CommandTimeout=1;
+                    Exception failure=null;
+                    try { await independent.Database.ExecuteSqlCommandAsync("UPDATE dbo.StudentPractices SET PracticeTitle=N'QA independent probe' WHERE Id=@p0",id); }
+                    catch(Exception ex) { failure=ex; }
+                    while(failure!=null && !(failure is SqlException)) failure=failure.InnerException;
+                    Assert.That((failure as SqlException)?.Number,Is.EqualTo(-2),"Legacy row UPDLOCK spans fake Drive call; this assertion must be inverted after split.");
+                }
+            }
+            try
+            {
+                var drive=new QueueDrive();
+                drive.WriterFiles.Add("synthetic-qa-a-"+suffix); drive.WriterFiles.Add("synthetic-qa-b-"+suffix);
+                foreach(var unauthorized in new[]{schoolAdmin,systemAdmin,
+                    new UserSessionModel{UserId=teacherId,Role=UserRole.Teacher,SchoolId=schoolId+9000,SubjectId=subjectId}})
+                {
+                    using(var db=OpenContext(cs))
+                    {
+                        Assert.That((await new PracticeWorkspaceService(db,drive).GradePracticeAsync(aId,"8.25","new",unauthorized)).IsSuccess,Is.False);
+                        Assert.That((await new DashboardService(db,new DrawingAuth(unauthorized),drive).LockOpenPracticesByClassAndTopicAsync(classId,topicId,unauthorized)).IsSuccess,Is.False);
+                    }
+                }
+                using(var db=OpenContext(cs))
+                {
+                    var assignment=await db.TeacherClassAssignments.FindAsync(assignmentId); assignment.IsActive=false; await db.SaveChangesAsync();
+                    Assert.That((await new PracticeWorkspaceService(db,drive).GradePracticeAsync(aId,"8.25","new",teacher)).IsSuccess,Is.False);
+                    Assert.That((await new DashboardService(db,new DrawingAuth(teacher),drive).LockOpenPracticesByClassAndTopicAsync(classId,topicId,teacher)).IsSuccess,Is.False);
+                    assignment.IsActive=true; await db.SaveChangesAsync();
+                    Assert.That((await new DashboardService(db,new DrawingAuth(teacher),drive).LockOpenPracticesByClassAndTopicAsync(classId+9000,topicId,teacher)).IsSuccess,Is.False);
+                }
+                int alienSubject;
+                using(var db=OpenContext(cs))
+                {
+                    var subject=new Subject { SubjectCode="qa-other-"+suffix,SubjectName="QA unassigned subject",IsActive=true };
+                    db.Subjects.Add(subject);await db.SaveChangesAsync(); alienSubject=subject.Id;
+                    await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeTopics SET SubjectId=@p1 WHERE Id=@p0",topicId,alienSubject);
+                }
+                try
+                {
+                    using(var db=OpenContext(cs))
+                    {
+                        Assert.That((await new PracticeWorkspaceService(db,drive).GradePracticeAsync(aId,"8.25","new",teacher)).IsSuccess,Is.False);
+                        Assert.That((await new DashboardService(db,new DrawingAuth(teacher),drive).LockOpenPracticesByClassAndTopicAsync(classId,topicId,teacher)).IsSuccess,Is.False);
+                    }
+                }
+                finally
+                {
+                    using(var db=OpenContext(cs))
+                    {
+                        await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeTopics SET SubjectId=@p1 WHERE Id=@p0",topicId,subjectId);
+                        db.Subjects.Remove(await db.Subjects.FindAsync(alienSubject));await db.SaveChangesAsync();
+                    }
+                }
+                Assert.That(drive.Published,Is.Empty);
+                drive.OnPublication=async()=>{await ExpectBlocked(aId); throw new IOException("synthetic lost grade closure response");};
+                using(var db=OpenContext(cs))
+                {
+                    // Current GradePracticeAsync has no provider catch; rollback disposes the tx.
+                    IOException lost=null;
+                    try { await new PracticeWorkspaceService(db,drive).GradePracticeAsync(aId,"8.25","new grade",teacher); }
+                    catch(IOException ex) { lost=ex; }
+                    Assert.That(lost,Is.Not.Null,"Expected synthetic lost reply, not an unrelated failure.");
+                }
+                using(var db=OpenContext(cs))
+                {
+                    var row=await db.StudentPractices.AsNoTracking().SingleAsync(p=>p.Id==aId);
+                    Assert.That(row.Status,Is.EqualTo(PracticeStatus.InProgress)); Assert.That(row.Score,Is.EqualTo(2m));
+                    Assert.That(row.TeacherFeedback,Is.EqualTo("prior")); Assert.That(row.GradedAt,Is.Null);
+                    Assert.That(drive.WriterFiles.Contains("synthetic-qa-a-"+suffix),Is.False,"Remote effect survived rollback");
+                }
+                // Bulk locks even a later row before the first remote begins. Lost response on
+                // second means first applied/second retry despite both fake files actually locked.
+                int call=0; int collectedId=Math.Min(aId,bId), retryId=Math.Max(aId,bId);
+                drive.OnPublication=async()=>{
+                    call++;
+                    if(call==1){await ExpectBlocked(aId); await ExpectBlocked(bId);}
+                    else throw new IOException("synthetic lost collection reply");
+                };
+                using(var db=OpenContext(cs))
+                {
+                    var result=await new DashboardService(db,new DrawingAuth(teacher),drive).LockOpenPracticesByClassAndTopicAsync(classId,topicId,teacher);
+                    Assert.That(result.IsSuccess,Is.True,result.Message);
+                    Assert.That(result.Data.CollectedCount,Is.EqualTo(1)); Assert.That(result.Data.NeedsRetryCount,Is.EqualTo(1));
+                    Assert.That(result.Data.FailedPractices.Single().PracticeId,Is.EqualTo(retryId)); Assert.That(result.Data.FailedPractices.Single().SaveFailed,Is.False);
+                }
+                using(var db=OpenContext(cs))
+                {
+                    Assert.That((await db.StudentPractices.FindAsync(collectedId)).Status,Is.EqualTo(PracticeStatus.Submitted));
+                    var b=await db.StudentPractices.FindAsync(retryId); Assert.That(b.Status,Is.EqualTo(PracticeStatus.InProgress)); Assert.That(b.Score,Is.EqualTo(2m));
+                    Assert.That(drive.WriterFiles.Contains("synthetic-qa-b-"+suffix),Is.False);
+                }
+                drive.OnPublication=null;
+                using(var db=OpenContext(cs))
+                {
+                    // Existing LockExpiredPracticesAsync is explicit lock-all despite its name.
+                    Assert.That((await db.StudentPractices.FindAsync(retryId)).EditExpiresAt,Is.GreaterThan(DateTime.Now));
+                    var result=await new DashboardService(db,new DrawingAuth(teacher),drive).LockExpiredPracticesAsync();
+                    Assert.That(result.IsSuccess,Is.True,result.Message); Assert.That(result.Data,Is.EqualTo(1));
+                }
+                using(var db=OpenContext(cs))
+                {
+                    Assert.That((await db.StudentPractices.FindAsync(retryId)).Status,Is.EqualTo(PracticeStatus.Submitted));
+                    drive.Published.Clear();
+                    var applied=await new PracticeWorkspaceService(db,drive).GradePracticeAsync(collectedId,"8.255","  new grade  ",teacher);
+                    Assert.That(applied.IsSuccess,Is.True,applied.Message);
+                    var graded=await db.StudentPractices.FindAsync(collectedId);
+                    Assert.That(graded.Status,Is.EqualTo(PracticeStatus.Graded)); Assert.That(graded.Score,Is.EqualTo(8.26m));
+                    Assert.That(graded.TeacherFeedback,Is.EqualTo("new grade")); Assert.That(drive.Published,Is.Empty,"Already-closed SQL-only path");
+                }
+                TestContext.WriteLine("Legacy grade/bulk characterization: same/other row blocked during fake Drive, remote lost-reply survives SQL rollback, bulk partial, future-deadline lock-all and SQL-only closed grade.");
+            }
+            finally
+            {
+                // Delete only fixture-owned exact IDs, in dependency order. No real data or keys.
+                using(var db=OpenContext(cs))
+                {
+                    foreach(var row in await db.StudentPractices.Where(p=>p.Id==aId||p.Id==bId).ToListAsync())db.StudentPractices.Remove(row);
+                    await db.SaveChangesAsync();
+                    db.PracticeTopics.Remove(await db.PracticeTopics.FindAsync(topicId));
+                    db.TeacherClassAssignments.Remove(await db.TeacherClassAssignments.FindAsync(assignmentId));await db.SaveChangesAsync();
+                    foreach(var row in await db.Users.Where(u=>u.Id==teacherId||u.Id==studentAId||u.Id==studentBId||u.Id==schoolAdminId||u.Id==systemAdminId).ToListAsync())db.Users.Remove(row);
+                    await db.SaveChangesAsync();db.Classes.Remove(await db.Classes.FindAsync(classId));await db.SaveChangesAsync();
+                }
             }
         }
 
