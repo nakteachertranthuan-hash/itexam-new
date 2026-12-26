@@ -812,7 +812,7 @@ SET @inserted += @@ROWCOUNT;
             // after the preliminary receipt query.
             if (currentUser.IsStudent && !attempt.AllowStudentViewResult)
                 return model_Result<ExamAttemptResultViewModel>.Success(BuildAttemptResult(attempt, currentUser, null));
-            var artifacts = await ArtifactSummaries(attempt.Result.AttemptId).ToListAsync();
+            var artifacts = await ArtifactSummariesAsync(attempt.Result.AttemptId);
             var result = BuildAttemptResult(attempt, currentUser, artifacts);
             if (includeFocusEvents && result.FocusMonitoringEnabled)
             {
@@ -1239,8 +1239,7 @@ SET @inserted += @@ROWCOUNT;
                 if (attempt.VoidedAtUtc.HasValue)
                     return model_Result<decimal>.Fail(AttemptVoided);
                 var answer = attempt.Answers.FirstOrDefault(a => a.QuestionId == input.QuestionId);
-                var artifact = await ArtifactSummaries(attempt.Id)
-                    .FirstOrDefaultAsync(a => a.QuestionId == input.QuestionId);
+                var artifact = (await ArtifactSummariesAsync(attempt.Id, input.QuestionId.Value)).SingleOrDefault();
                 string gradeError = TryApplyPracticeGrade(attempt, answer, artifact, input, currentUser.UserId, _clock.LegacyLocalNow());
                 if (gradeError != null)
                     return model_Result<decimal>.Fail(gradeError);
@@ -1634,11 +1633,37 @@ SET @inserted += @@ROWCOUNT;
             return true;
         }
 
-        private IQueryable<ExamPracticeArtifactSummary> ArtifactSummaries(int attemptId)
+        // The caller must already have authorized the attempt. These SQL predicates
+        // also reject inconsistent legacy artifact ownership; never read a wrong-owner
+        // CloudFileId, document link or stored content into a result DTO.
+        internal static IQueryable<ExamPracticeArtifact> MatchingArtifactOwners(IQueryable<ExamPracticeArtifact> artifacts) =>
+            artifacts.Where(a => a.Attempt.Exam.SchoolId.HasValue &&
+                a.SchoolId == a.Attempt.Exam.SchoolId.Value && a.StudentId == a.Attempt.StudentId);
+
+        internal static IQueryable<ExamPracticeArtifact> MismatchedArtifactOwners(IQueryable<ExamPracticeArtifact> artifacts) =>
+            artifacts.Where(a => !a.Attempt.Exam.SchoolId.HasValue ||
+                a.SchoolId != a.Attempt.Exam.SchoolId.Value || a.StudentId != a.Attempt.StudentId);
+
+        internal static ExamPracticeArtifactSummary BlockedArtifactScope(int questionId) =>
+            new ExamPracticeArtifactSummary
+            {
+                QuestionId = questionId,
+                ScopeMismatch = true,
+                CaptureError = "Chưa thể xác minh phạm vi bài làm. Vui lòng liên hệ quản trị viên."
+            };
+
+        private async Task<List<ExamPracticeArtifactSummary>> ArtifactSummariesAsync(int attemptId, int? questionId = null)
         {
-            return _db.ExamPracticeArtifacts.AsNoTracking()
-                .Where(a => a.AttemptId == attemptId)
-                .Select(ArtifactSummary);
+            var artifacts = _db.ExamPracticeArtifacts.AsNoTracking().Where(a => a.AttemptId == attemptId);
+            if (questionId.HasValue)
+                artifacts = artifacts.Where(a => a.QuestionId == questionId.Value);
+            var matching = await MatchingArtifactOwners(artifacts).Select(ArtifactSummary).ToListAsync();
+            var summaries = matching.ToDictionary(a => a.QuestionId);
+            // Load only question keys for mismatches. A blocked placeholder cannot be
+            // mistaken for "no artifact" (which may legitimately allow manual grading).
+            foreach (int invalidQuestionId in await MismatchedArtifactOwners(artifacts).Select(a => a.QuestionId).ToListAsync())
+                summaries[invalidQuestionId] = BlockedArtifactScope(invalidQuestionId);
+            return summaries.Values.ToList();
         }
 
         internal static readonly System.Linq.Expressions.Expression<Func<ExamPracticeArtifact, ExamPracticeArtifactSummary>> ArtifactSummary =

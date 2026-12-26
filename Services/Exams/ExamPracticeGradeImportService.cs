@@ -363,39 +363,43 @@ namespace itexam_v2.Services.Exams
             _examService = examService ?? throw new ArgumentNullException(nameof(examService));
         }
 
+        private IQueryable<TeacherClassAssignment> GradeAssignments(UserSessionModel teacher) =>
+            AccessScopeService.TeachingAssignments(_db.TeacherClassAssignments.AsNoTracking(), teacher,
+                new AccessScopeService(_db).GetEffectiveTeacherSubjectId(teacher), includeArchivedClasses: true);
+
         public async Task<model_Result<ExamResultsExportFile>> BuildTemplateAsync(
             int examId, int? classId, UserSessionModel currentUser)
         {
             if (!ExamWorkflowService.CanGradePractice(currentUser))
                 return model_Result<ExamResultsExportFile>.Fail("Chỉ giáo viên phụ trách lớp và môn của bài kiểm tra mới được tải tệp mẫu chấm điểm.");
 
+            if (classId.HasValue && classId.Value <= 0)
+                return model_Result<ExamResultsExportFile>.Fail("Bạn không có quyền tải tệp mẫu cho lớp học này.");
+            var assignments = GradeAssignments(currentUser);
+            if (classId.HasValue)
+                assignments = assignments.Where(a => a.ClassId == classId.Value);
+            // Do not read an exam title or a class label before the exact school's active
+            // subject/class assignment is authorized (including the existing archived policy).
             var exam = await AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), currentUser)
-                .Where(e => e.Id == examId)
+                .Where(e => e.Id == examId && assignments.Any(a => a.SubjectId == e.SubjectId))
                 .Select(e => new { e.Id, e.Title, e.SubjectId })
                 .FirstOrDefaultAsync();
             if (exam == null)
-                return model_Result<ExamResultsExportFile>.Fail("Bạn không có quyền truy cập đề kiểm tra này.");
+                return model_Result<ExamResultsExportFile>.Fail("Bạn không có quyền tải tệp mẫu cho đề kiểm tra hoặc lớp học này.");
 
             string scopeLabel = "Tất cả lớp được phân công";
             var baseQuery = ExamWorkflowService.FinalizedResultAttempts(_db.ExamAttempts.AsNoTracking())
                 .Where(a => a.ExamId == examId && !a.VoidedAtUtc.HasValue);
 
-            if (classId.HasValue && classId.Value > 0)
+            if (classId.HasValue)
             {
                 int targetClassId = classId.Value;
-                bool canAccessClass = await _db.TeacherClassAssignments.AsNoTracking()
-                    .AnyAsync(a => a.TeacherId == currentUser.UserId &&
-                        a.ClassId == targetClassId &&
-                        a.SubjectId == exam.SubjectId);
-                if (!canAccessClass)
+                var assignment = await assignments.Where(a => a.SubjectId == exam.SubjectId)
+                    .Select(a => new { ClassName = a.SchoolClass.ClassName }).FirstOrDefaultAsync();
+                if (assignment == null)
                     return model_Result<ExamResultsExportFile>.Fail("Bạn không có quyền tải tệp mẫu cho lớp học này.");
-
-                string className = await _db.Classes.AsNoTracking()
-                    .Where(c => c.Id == targetClassId)
-                    .Select(c => c.ClassName)
-                    .FirstOrDefaultAsync();
-                if (!string.IsNullOrWhiteSpace(className))
-                    scopeLabel = "Lớp " + className;
+                if (!string.IsNullOrWhiteSpace(assignment.ClassName))
+                    scopeLabel = "Lớp " + assignment.ClassName;
                 baseQuery = baseQuery.Where(a => a.ClassId == targetClassId || (!a.ClassId.HasValue && a.Student.ClassId == targetClassId));
             }
 
@@ -520,32 +524,7 @@ namespace itexam_v2.Services.Exams
                     ? new Dictionary<int, ExamAttempt>()
                     : (await scoped.Include(a => a.Answers).ToListAsync()).ToDictionary(a => a.Id);
 
-                var artifactRows = await _db.ExamPracticeArtifacts.AsNoTracking()
-                    .Where(a => targetAttemptIds.Contains(a.AttemptId))
-                    .Select(a => new
-                    {
-                        a.AttemptId,
-                        Summary = new ExamPracticeArtifactSummary
-                        {
-                            QuestionId = a.QuestionId,
-                            AppType = a.AppType,
-                            CloudFileId = a.CloudFileId,
-                            HasDriveFile = a.CloudFileId != null,
-                            HasPrivateDriveFile = a.CloudFileId != null && a.PermissionId != null &&
-                                a.PermissionId.StartsWith(StudentPractice.PrivatePermissionPrefix),
-                            HasContent = a.Content != null || a.DrawingFileId != null,
-                            ContentType = a.ContentType,
-                            CapturedAt = a.CapturedAt,
-                            DriveLockedAt = a.DriveLockedAt,
-                            DriveVerifiedAtUtc = a.DriveVerifiedAtUtc,
-                            CaptureError = a.CaptureError == null || a.CaptureError == "" ? a.CaptureError :
-                    (a.CaptureError.StartsWith("Tệp bị sửa lúc ") || a.CaptureError.StartsWith("Tệp có chỉnh sửa của "))
-                        ? SafeErrors.LateCaptureNotice : SafeErrors.CaptureFailureNotice
-                        }
-                    })
-                    .ToListAsync();
-
-                var artifactsByKey = artifactRows.ToDictionary(x => (x.AttemptId, x.Summary.QuestionId), x => x.Summary);
+                var artifactsByKey = await LoadAuthorizedArtifactsAsync(attemptsById.Keys);
 
                 foreach (var row in validRows)
                 {
@@ -611,12 +590,13 @@ namespace itexam_v2.Services.Exams
             if (!ExamWorkflowService.CanGradePractice(currentUser))
                 return model_Result<EvaluatedImport>.Fail("Chỉ giáo viên phụ trách lớp và môn của bài kiểm tra mới được nhập điểm thực hành.");
 
+            var assignments = GradeAssignments(currentUser);
             var exam = await AccessScopeService.ExamsInScope(_db.Exams.AsNoTracking(), currentUser)
-                .Where(e => e.Id == examId)
+                .Where(e => e.Id == examId && assignments.Any(a => a.SubjectId == e.SubjectId))
                 .Select(e => new { e.Id, e.Title })
                 .FirstOrDefaultAsync();
             if (exam == null)
-                return model_Result<EvaluatedImport>.Fail("Bạn không có quyền truy cập đề kiểm tra này.");
+                return model_Result<EvaluatedImport>.Fail("Bạn không có quyền nhập điểm của đề kiểm tra này.");
 
             var parsedResult = ExamPracticeGradeWorkbook.ParseWorkbook(fileStream);
             if (!parsedResult.IsSuccess)
@@ -624,7 +604,7 @@ namespace itexam_v2.Services.Exams
 
             var parsedRows = parsedResult.Data;
             var candidateAttemptIds = parsedRows
-                .Where(r => r.AttemptId.HasValue)
+                .Where(r => r.ExamId == examId && r.AttemptId.HasValue)
                 .Select(r => r.AttemptId.Value)
                 .Distinct()
                 .ToList();
@@ -632,7 +612,7 @@ namespace itexam_v2.Services.Exams
             var scopedQuery = candidateAttemptIds.Count == 0
                 ? null
                 : await _examService.StaffReviewableAttemptsAsync(
-                    _db.ExamAttempts.AsNoTracking().Where(a => candidateAttemptIds.Contains(a.Id)), currentUser);
+                    _db.ExamAttempts.AsNoTracking().Where(a => a.ExamId == examId && candidateAttemptIds.Contains(a.Id)), currentUser);
 
             var attemptsById = scopedQuery == null
                 ? new Dictionary<int, LoadedAttempt>()
@@ -662,10 +642,39 @@ namespace itexam_v2.Services.Exams
                     .ToListAsync())
                     .ToDictionary(a => a.AttemptId);
 
-            var artifactRows = candidateAttemptIds.Count == 0
-                ? new List<LoadedArtifact>()
-                : await _db.ExamPracticeArtifacts.AsNoTracking()
-                    .Where(a => candidateAttemptIds.Contains(a.AttemptId))
+            var artifactsByKey = await LoadAuthorizedArtifactsAsync(attemptsById.Keys);
+            var previewRows = EvaluateParsedRows(exam.Id, parsedRows, attemptsById, artifactsByKey);
+
+            var preview = new PracticeGradeImportPreviewResult
+            {
+                ExamId = exam.Id,
+                ExamTitle = exam.Title,
+                TotalRows = previewRows.Count,
+                ValidCount = previewRows.Count(r => r.Status == "Valid" || r.Status == "Overwrite"),
+                OverwriteCount = previewRows.Count(r => r.Status == "Overwrite"),
+                SkippedCount = previewRows.Count(r => r.Status == "Skipped"),
+                ErrorCount = previewRows.Count(r => r.Status == "Error"),
+                Rows = previewRows
+            };
+
+            return model_Result<EvaluatedImport>.Success(new EvaluatedImport { Preview = preview });
+        }
+
+        // Candidate IDs originate in an untrusted workbook. Load file metadata only
+        // after actual attempt authorization, and only when artifact owner matches it.
+        private async Task<Dictionary<(int AttemptId, int QuestionId), ExamPracticeArtifactSummary>> LoadAuthorizedArtifactsAsync(
+            IEnumerable<int> authorizedAttemptIds)
+        {
+            var ids = authorizedAttemptIds.Distinct().ToArray();
+            var result = new Dictionary<(int, int), ExamPracticeArtifactSummary>();
+            if (ids.Length == 0) return result;
+
+            // Split batches to keep SQL parameter growth bounded for a large workbook.
+            for (int offset = 0; offset < ids.Length; offset += 500)
+            {
+                var batch = ids.Skip(offset).Take(500).ToArray();
+                var artifacts = _db.ExamPracticeArtifacts.AsNoTracking().Where(a => batch.Contains(a.AttemptId));
+                var matching = await ExamWorkflowService.MatchingArtifactOwners(artifacts)
                     .Select(a => new LoadedArtifact
                     {
                         AttemptId = a.AttemptId,
@@ -683,28 +692,19 @@ namespace itexam_v2.Services.Exams
                             DriveLockedAt = a.DriveLockedAt,
                             DriveVerifiedAtUtc = a.DriveVerifiedAtUtc,
                             CaptureError = a.CaptureError == null || a.CaptureError == "" ? a.CaptureError :
-                    (a.CaptureError.StartsWith("Tệp bị sửa lúc ") || a.CaptureError.StartsWith("Tệp có chỉnh sửa của "))
-                        ? SafeErrors.LateCaptureNotice : SafeErrors.CaptureFailureNotice
+                                (a.CaptureError.StartsWith("Tệp bị sửa lúc ") || a.CaptureError.StartsWith("Tệp có chỉnh sửa của "))
+                                    ? SafeErrors.LateCaptureNotice : SafeErrors.CaptureFailureNotice
                         }
                     })
                     .ToListAsync();
-
-            var artifactsByKey = artifactRows.ToDictionary(x => (x.AttemptId, x.Summary.QuestionId), x => x.Summary);
-            var previewRows = EvaluateParsedRows(exam.Id, parsedRows, attemptsById, artifactsByKey);
-
-            var preview = new PracticeGradeImportPreviewResult
-            {
-                ExamId = exam.Id,
-                ExamTitle = exam.Title,
-                TotalRows = previewRows.Count,
-                ValidCount = previewRows.Count(r => r.Status == "Valid" || r.Status == "Overwrite"),
-                OverwriteCount = previewRows.Count(r => r.Status == "Overwrite"),
-                SkippedCount = previewRows.Count(r => r.Status == "Skipped"),
-                ErrorCount = previewRows.Count(r => r.Status == "Error"),
-                Rows = previewRows
-            };
-
-            return model_Result<EvaluatedImport>.Success(new EvaluatedImport { Preview = preview });
+                foreach (var row in matching)
+                    result[(row.AttemptId, row.Summary.QuestionId)] = row.Summary;
+                var mismatched = await ExamWorkflowService.MismatchedArtifactOwners(artifacts)
+                    .Select(a => new { a.AttemptId, a.QuestionId }).ToListAsync();
+                foreach (var row in mismatched)
+                    result[(row.AttemptId, row.QuestionId)] = ExamWorkflowService.BlockedArtifactScope(row.QuestionId);
+            }
+            return result;
         }
 
         internal sealed class LoadedAttempt
@@ -761,7 +761,8 @@ namespace itexam_v2.Services.Exams
                 {
                     previewRow.Status = "Skipped";
                     previewRow.Message = "Trống điểm (bỏ qua)";
-                    if (row.AttemptId.HasValue && attemptsById.TryGetValue(row.AttemptId.Value, out var skipAttempt))
+                    if (row.ExamId == expectedExamId && row.AttemptId.HasValue &&
+                        attemptsById.TryGetValue(row.AttemptId.Value, out var skipAttempt) && skipAttempt.ExamId == expectedExamId)
                     {
                         previewRow.StudentName = skipAttempt.StudentName;
                         previewRow.ClassName = skipAttempt.ClassName;
