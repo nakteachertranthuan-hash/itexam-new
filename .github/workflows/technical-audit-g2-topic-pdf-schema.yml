@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
           ref: ${{ github.sha }}
       - name: Verify exact isolated schema51 source and pinned migrations
         shell: powershell
@@ -30,7 +30,10 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Unexpected integration source commit.' }
           if ((& git status --porcelain --untracked-files=no)) { throw 'Tracked checkout must be clean.' }
 
-          if ((& git rev-parse HEAD^).Trim() -cne '03f7ac7df1c34fa97c06729fcb2ff76aafd52d3f') { throw 'Wrong exact schema51 base.' }
+          if ((& git rev-parse HEAD^).Trim() -cne '90e71ea24b9924bf69abe776994aef3ad544f802' -or
+              (& git rev-parse HEAD^^).Trim() -cne '03f7ac7df1c34fa97c06729fcb2ff76aafd52d3f') { throw 'Wrong exact schema51 ancestry.' }
+          $childChanged = @(& git diff-tree --no-commit-id --name-only -r HEAD)
+          if ($LASTEXITCODE -ne 0 -or $childChanged.Count -ne 1 -or $childChanged[0] -cne '.github/workflows/technical-audit-g2-topic-pdf-schema.yml') { throw 'Correction must only change the focused workflow.' }
           $reviewedPaths = @(
             'Migrations/202612261625000_AddPracticeTopicPdfIntents.cs',
             'Migrations/202612261625000_AddPracticeTopicPdfIntents.Designer.cs',
@@ -41,7 +44,7 @@ jobs:
             'Migrations/202612261625000_AddPracticeTopicPdfIntents.resx',
             '.github/workflows/technical-audit-g2-topic-pdf-schema.yml'
           )
-          $changed = @(& git diff-tree --no-commit-id --name-only -r HEAD)
+          $changed = @(& git diff-tree --no-commit-id --name-only -r HEAD^)
           if ($LASTEXITCODE -ne 0 -or @(Compare-Object ($reviewedPaths | Sort-Object) ($changed | Sort-Object) -CaseSensitive).Count -ne 0) { throw 'Unexpected schema51 source paths.' }
           $pins = @{
             'Migrations/202612260815000_AddLocalLoginThrottle.cs' = '9087464bac2a723dd1d16340941ba12b48e150b7'
@@ -200,7 +203,7 @@ jobs:
           $expected = 'ITExam_Migration_${{ github.run_id }}_${{ github.run_attempt }}'
           if ($cs.DataSource -cne '(localdb)\ITExam_CI' -or -not $cs.IntegratedSecurity -or $cs.InitialCatalog -cne $expected -or
               $cs.AttachDBFilename -or $cs.FailoverPartner) { throw 'Unexpected exact private migration catalog.' }
-          $cs.InitialCatalog = 'master'
+          $cs['Initial Catalog'] = 'master'
           $c = [System.Data.SqlClient.SqlConnection]::new($cs.ConnectionString)
           try {
             $c.Open()
