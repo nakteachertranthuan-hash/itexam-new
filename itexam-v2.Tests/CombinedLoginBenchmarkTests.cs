@@ -282,7 +282,9 @@ namespace itexam_v2.Tests
             public int ReturnedUserId;
             public int? ReturnedSchoolId;
             public string Category;
-            public double Milliseconds, InitialQueueMilliseconds;
+            public double Milliseconds, InitialQueueMilliseconds, WorkQueueMilliseconds, DerivationMilliseconds;
+            public PasswordWorkAdmission WorkOutcome;
+            public bool ProofStarted;
         }
 
         private static async Task<Sample[]> Measure(string cs, string peer, Request[] requests, string label)
@@ -307,9 +309,13 @@ namespace itexam_v2.Tests
                                 var session = new TestSession();
                                 var service = new AccountOrchestratorService(db, session,
                                     new AuthProviderFactory(), new AuthVerificationService(db, session));
+                                var attempt = new LoginDeviceAttempt { IpAddress = request.Peer ?? peer };
                                 var result = await service.SignInLocalAsync(new LoginViewModel
-                                { UsernameOrEmail = request.Identifier, Password = request.Password },
-                                    new LoginDeviceAttempt { IpAddress = request.Peer ?? peer });
+                                { UsernameOrEmail = request.Identifier, Password = request.Password }, attempt);
+                                sample.WorkOutcome = attempt.PasswordWorkOutcome;
+                                sample.ProofStarted = attempt.PasswordProofStarted;
+                                sample.WorkQueueMilliseconds = attempt.PasswordWorkQueueMilliseconds;
+                                sample.DerivationMilliseconds = attempt.PasswordWorkDerivationMilliseconds;
                                 sample.Admitted = result.IsSuccess;
                                 sample.ReturnedUserId = result.Data?.UserId ?? 0;
                                 sample.ReturnedSchoolId = result.Data?.SchoolId;
@@ -339,12 +345,18 @@ namespace itexam_v2.Tests
                         var times = kind.Select(x => x.Milliseconds).OrderBy(x => x).ToArray();
                         var queue = kind.Select(x=>x.InitialQueueMilliseconds).OrderBy(x=>x).ToArray();
                         var service = kind.Select(x=>Math.Max(0,x.Milliseconds-x.InitialQueueMilliseconds)).OrderBy(x=>x).ToArray();
+                        var workQueue = kind.Where(x=>x.WorkOutcome!=PasswordWorkAdmission.NotStarted)
+                            .Select(x=>x.WorkQueueMilliseconds).OrderBy(x=>x).ToArray();
+                        var derivation = kind.Where(x=>x.ProofStarted).Select(x=>x.DerivationMilliseconds).OrderBy(x=>x).ToArray();
                         TestContext.Progress.WriteLine(label + " " + kind.Key + " n=" + times.Length +
                             " p50-ms=" + Percentile(times, 0.5).ToString("F1") +
                             " p95-ms=" + Percentile(times, 0.95).ToString("F1") +
                             " p99-ms=" + Percentile(times, 0.99).ToString("F1") +
                             " initial-scheduler-queue-p95-ms=" + Percentile(queue,0.95).ToString("F1") +
                             " service-after-initial-queue-p95-ms=" + Percentile(service,0.95).ToString("F1") +
+                            " KDF-queue-p95-ms=" + (workQueue.Length==0?"none":Percentile(workQueue,0.95).ToString("F1")) +
+                            " KDF-derive-p95-ms=" + (derivation.Length==0?"none":Percentile(derivation,0.95).ToString("F1")) +
+                            " resource-outcomes=" + string.Join(",",kind.GroupBy(x=>x.WorkOutcome).Select(x=>x.Key+":"+x.Count())) +
                             " categories=" + string.Join(",", kind.GroupBy(x => x.Category).Select(x => x.Key + ":" + x.Count())));
                     }
                     TestContext.Progress.WriteLine(label + " batch-ms=" + batchMs.ToString("F1") +
@@ -352,7 +364,10 @@ namespace itexam_v2.Tests
                         " requests-per-second=" + (samples.Length*1000d/Math.Max(1,batchMs)).ToString("F2") +
                         " approximate-process-cpu-ms=" + (long)(process.TotalProcessorTime-cpuStart).TotalMilliseconds +
                         " SQL commands=" + counter.Commands + " SQL errors=" + counter.Errors +
-                        " lock/deadlock/timeout errors=" + counter.LockErrors);
+                        " lock/deadlock/timeout errors=" + counter.LockErrors +
+                        " KDF-active-limit=" + LocalLoginPasswordWorkGate.Shared.ActiveLimit +
+                        " KDF-outstanding-after=" + LocalLoginPasswordWorkGate.Shared.Outstanding);
+                    Assert.That(LocalLoginPasswordWorkGate.Shared.Outstanding,Is.Zero,"No leaked KDF gate permit/waiter");
                     // Aggregate stage labels and SQL numeric codes only. Reader
                     // duration covers command execution to reader creation, not
                     // subsequent client materialization/transaction continuation.

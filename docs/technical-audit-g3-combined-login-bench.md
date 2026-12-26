@@ -101,3 +101,55 @@ Rebenchmark uses exact independently reviewed G1 server-batch runtime/test sourc
 `476d205a030bec216e08ac231601f7b39a7a5238`, CI 51927992086 PASS.
 No quota, cap, timeout or migration changes. Only required System.Transactions
 framework references merged; benchmark branch workflow guard retained.
+
+
+## Server-side transaction rebench result and isolated CPU gate candidate
+
+Exact server-batch combined head `027185880029267c4270bbba072d1b4389fa65af`,
+run [51928614088](https://github.com/nakteachertranthuan-hash/itexam-new/actions/runs/51928614088):
+1056/1057 tests passed; the remaining combined login burst failed. At 30
+legitimate same-peer users, 30/30 admitted, p95 2,585 ms, no SQL error.
+At 100, 95/100 admitted, p95 7,666 ms, CPU 30.296 seconds over 7.830 seconds
+batch (~four cores busy), only 18.7 ms initial scheduler queue p95. Five
+reserve and twelve release SQL51020 errors remained (reserve command p95
+4,213 ms, release 3,698 ms). This improves earlier 38/100 admissions and
+73 SQL errors but is not release-safe. 150/mixed/cooldown not run.
+
+New isolated CPU resource gate candidate (parent authorized, no deployment):
+after autonomous durability reservation and before any synchronous KDF
+(including dummy or legacy top-up/new hash proposal), asynchronously acquire
+a process-local CPU permit. At most two active proofs (one on <=2 reported
+processors), at most 300 outstanding active+waiting, maximum wait 60 seconds
+**and never longer than the earliest returned reservation expiry** (short
+burst anchored window often makes effective wait <=30 seconds). Immediately
+recheck UTC expiry/cancellation before proof. No SQL or remote call while
+holding the permit; dispose it before user-row transaction or reservation
+release. No Task.Run, no changed rate quota or SQL lock timeout, no security
+cache or multi-process authorization assumption. Multi-process CPU capacity
+and SQL/app UTC synchronization need target review.
+
+Explicit unused-reservation release is separate from verified proof release,
+using the existing same-generation SQL decrement exactly once. Overload,
+timeout, cancellation or expiry before any proof refunds only its own
+unused generation, not previous failures. Any actual KDF start followed by
+wrong/stale/cancelled proof remains charged; verified exact locked proof
+uses the existing G1 release path. No retry after uncertain decrement.
+Client disconnect token is used on supported IIS; unsupported providers
+fall back to the finite resource/expiry wait. Lease owns exactly one permit,
+double disposal is safe, queue full/cancel/timeout do not leak outstanding
+slots. Known true-proof denials continue existing G1 semantics; this is a
+resource guard, not a complete denied-proof budget policy.
+
+Mandatory tests characterize queue full, timeout, expiry, cancellation,
+double dispose and no permit leaks. Actual private SQL test confirms gate
+denial/cancel/timeout refund leaves a prior real wrong proof charged,
+no account/hash/session mutation, then correct proof upgrade and admission.
+Benchmark reports initial scheduler queue, actual KDF admission wait,
+derivation, total login p50/p95/p99, admitted/request throughput, CPU and
+stage SQL numeric errors, no addresses/identifiers; stop at first legitimate
+denial or SQL error. A 150-user expiry/resource-denial failure is evidence
+to evaluate pre-reserve bounded admission or throughput, not to lengthen
+security windows to force success. The 60-second absolute bound is not a
+customer SLA. Native writer remains HOLD until all combined/full IIS,
+target native/trust and proxy topology, denied-proof pressure and release
+review gates are met.

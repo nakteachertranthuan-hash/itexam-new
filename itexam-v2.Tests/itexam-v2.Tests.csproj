@@ -101,6 +101,7 @@
     <Compile Include="PresenceCommandTests.cs" />
     <Compile Include="SecurityAuditG1Tests.cs" />
     <Compile Include="CombinedLoginBenchmarkTests.cs" />
+    <Compile Include="LocalLoginPasswordWorkGateTests.cs" />
     <Compile Include="ClassCapacityTests.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="WorkspaceStyleTests.cs" />
