@@ -324,7 +324,7 @@ namespace itexam_v2.Tests
         [Test]
         public void ConcurrentImportOnlyReusesTheSameWorkbookDestinationAndSession()
         {
-            var owner = new UserSessionModel { UserId = 1, Role = UserRole.Admin };
+            var owner = new UserSessionModel { UserId = 1, Role = UserRole.Admin, SecurityStamp = "synthetic-stamp-1" };
             var upload = new AdminUserImportUpload(new byte[] { 1, 2 }, 10, "2026-2027");
             var job = new AdminUserImportJob(owner, "session-1", upload);
             var duplicate = job.HandleConcurrentStart(owner, "session-1",
@@ -343,12 +343,15 @@ namespace itexam_v2.Tests
                 Assert.That(refused.Data, Is.EqualTo(Guid.Empty));
             }
             Assert.That(job.HandleConcurrentStart(owner, "session-2", upload).IsSuccess, Is.False);
+            owner.SecurityStamp = "synthetic-stamp-2";
+            Assert.That(job.HandleConcurrentStart(owner, "session-1", upload).IsSuccess, Is.False,
+                "A new authenticated session must not attach to old upload data even if ASP.NET reuses its session ID.");
         }
 
         [Test]
         public void ImportProgressKeepsPartialResultsWithinTheOwnersSessionAndSchool()
         {
-            var owner = new UserSessionModel { UserId = 1, Role = UserRole.Admin, SchoolId = 10 };
+            var owner = new UserSessionModel { UserId = 1, Role = UserRole.Admin, SchoolId = 10, SecurityStamp = "synthetic-stamp-1" };
             var job = new AdminUserImportJob(owner, "session-1");
             Assert.That(typeof(AdminManageController).GetMethod("ImportUsersProgress").IsDefined(typeof(HttpGetAttribute), true), Is.True);
             Assert.That(Roles(typeof(AdminManageController)), Is.EqualTo(new[] { UserRole.Admin }));
@@ -357,6 +360,16 @@ namespace itexam_v2.Tests
             Assert.That(job.IsOwnedBy(new UserSessionModel { UserId = 2, Role = UserRole.Admin, SchoolId = 10 }, "session-1"), Is.False);
             owner.SchoolId = 11;
             Assert.That(job.IsOwnedBy(owner, "session-1"), Is.False);
+            owner.SchoolId = 10;
+            owner.SecurityStamp = "synthetic-stamp-2";
+            Assert.That(job.IsOwnedBy(owner, "session-1"), Is.False);
+            owner.SecurityStamp = null;
+            Assert.That(job.IsOwnedBy(owner, "session-1"), Is.False);
+            owner.SecurityStamp = "synthetic-stamp-1";
+            owner.Role = UserRole.Teacher;
+            Assert.That(job.IsOwnedBy(owner, "session-1"), Is.False);
+            owner.Role = UserRole.Admin;
+            Assert.That(job.IsOwnedBy(owner, "session-1"), Is.True);
 
             job.Report(1, 3, 1, 0);
             var snapshot = job.Progress;

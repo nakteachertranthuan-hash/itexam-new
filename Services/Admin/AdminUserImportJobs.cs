@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Data.Entity;
 using System.Linq;
 using System.Runtime.Caching;
 using System.Security.Cryptography;
@@ -21,7 +22,12 @@ namespace itexam_v2.Services.Admin
         internal static model_Result<Guid> Start(byte[] file, string fileName, int? schoolId, string schoolYear,
             UserSessionModel owner, string sessionId)
         {
-            var scope = new UserSessionModel { UserId = owner.UserId, Role = owner.Role, SchoolId = owner.SchoolId };
+            if (owner == null || !owner.IsAdmin || owner.UserId <= 0 ||
+                string.IsNullOrWhiteSpace(owner.SecurityStamp) || string.IsNullOrWhiteSpace(sessionId))
+                return model_Result<Guid>.Fail("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+
+            var scope = new UserSessionModel
+            { UserId = owner.UserId, Role = owner.Role, SchoolId = owner.SchoolId, SecurityStamp = owner.SecurityStamp };
             var upload = new AdminUserImportUpload(file, AdminUserImportService.ResolveSchoolId(scope, schoolId), schoolYear);
             var job = new AdminUserImportJob(scope, sessionId, upload);
             string key = Key(scope.UserId);
@@ -60,8 +66,19 @@ namespace itexam_v2.Services.Admin
                 using (var db = new ItExamDbContext())
                 using (var stream = new MemoryStream(file, writable: false))
                 {
-                    result = await new AdminUserImportService(db).ExecuteAsync(stream, fileName, schoolId, schoolYear,
-                        owner, job.Report, stopping);
+                    // Reject a queued job whose owner has been revoked or whose
+                    // role/school changed before execution. Batch-level fencing
+                    // and durable recovery require a separate transactional job store.
+                    var currentOwner = await db.Users.AsNoTracking().Where(u => u.Id == owner.UserId)
+                        .Select(u => new { u.IsActive, u.Role, u.SchoolId, u.SecurityStamp })
+                        .SingleOrDefaultAsync(stopping);
+                    if (currentOwner == null || !currentOwner.IsActive || currentOwner.Role != owner.Role ||
+                        currentOwner.SchoolId != owner.SchoolId ||
+                        !string.Equals(currentOwner.SecurityStamp, owner.SecurityStamp, StringComparison.Ordinal))
+                        result = model_Result<AdminImportResultViewModel>.Fail("Phiên yêu cầu nhập không còn hiệu lực.");
+                    else
+                        result = await new AdminUserImportService(db).ExecuteAsync(stream, fileName, schoolId, schoolYear,
+                            owner, job.Report, stopping);
                 }
             }
             catch (Exception ex)
@@ -113,6 +130,7 @@ namespace itexam_v2.Services.Admin
         private readonly int _userId;
         private readonly int? _schoolId;
         private readonly string _sessionId;
+        private readonly string _securityStamp;
         private readonly AdminUserImportUpload _upload;
         private AdminUserImportProgress _progress = new AdminUserImportProgress();
 
@@ -121,6 +139,7 @@ namespace itexam_v2.Services.Admin
             _userId = owner.UserId;
             _schoolId = owner.SchoolId;
             _sessionId = sessionId;
+            _securityStamp = owner.SecurityStamp;
             _upload = upload;
         }
 
@@ -131,7 +150,9 @@ namespace itexam_v2.Services.Admin
         internal bool IsOwnedBy(UserSessionModel user, string sessionId)
         {
             return user != null && user.IsAdmin && user.UserId == _userId && user.SchoolId == _schoolId &&
-                string.Equals(_sessionId, sessionId, StringComparison.Ordinal);
+                !string.IsNullOrWhiteSpace(_sessionId) && !string.IsNullOrWhiteSpace(_securityStamp) &&
+                string.Equals(_sessionId, sessionId, StringComparison.Ordinal) &&
+                string.Equals(_securityStamp, user.SecurityStamp, StringComparison.Ordinal);
         }
 
         internal model_Result<Guid> HandleConcurrentStart(UserSessionModel owner, string sessionId, AdminUserImportUpload upload)
