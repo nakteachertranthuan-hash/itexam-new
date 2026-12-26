@@ -103,6 +103,7 @@
     <Compile Include="ActiveExamAttemptTests.cs" />
     <Compile Include="PresenceCommandTests.cs" />
     <Compile Include="SecurityAuditG1Tests.cs" />
+    <Compile Include="CurrentPasswordLoginBenchmarkTests.cs" />
     <Compile Include="Auth01ExportScopeTests.cs" />
     <Compile Include="ClassCapacityTests.cs" />
     <Compile Include="Program.cs" />
