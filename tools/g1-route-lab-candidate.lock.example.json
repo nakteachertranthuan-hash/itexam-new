@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "approved": false,
+  "repository": "nakteachertranthuan-hash/itexam-new",
+  "repository_id": 1471092931,
+  "lab_ref": "refs/heads/refactor/technical-audit-g1-route-lab",
+  "candidate": {
+    "source_commit": "UNSET_REVIEW_REQUIRED",
+    "source_tree": "UNSET_REVIEW_REQUIRED",
+    "head_branch": "UNSET_REVIEW_REQUIRED",
+    "run_id": 0,
+    "run_attempt": 0,
+    "test_count": 0,
+    "test_passed": 0,
+    "nunit": {
+      "id": 0,
+      "name": "itexam-next-integrated-nunit-results",
+      "zip_sha256": "UNSET",
+      "zip_bytes": 0,
+      "xml_sha256": "UNSET",
+      "xml_bytes": 0
+    }
+  },
+  "runtime": {
+    "id": 0,
+    "name": "itexam-qa-overlay-g1",
+    "zip_sha256": "UNSET",
+    "zip_bytes": 0,
+    "manifest_sha256": "UNSET",
+    "manifest_bytes": 0,
+    "dll_sha256": "UNSET",
+    "dll_bytes": 0,
+    "files_count": 0,
+    "overlay_count": 0,
+    "total_bytes": 0,
+    "review_paths": []
+  },
+  "schema": {
+    "id": 0,
+    "name": "itexam-g1-static-schema",
+    "zip_sha256": "UNSET",
+    "zip_bytes": 0,
+    "manifest_sha256": "UNSET",
+    "manifest_bytes": 0,
+    "sql_sha256": "UNSET",
+    "sql_bytes": 0,
+    "ids_sha256": "UNSET",
+    "ids_bytes": 0,
+    "migration_ids": [],
+    "generator_sha256": "UNSET",
+    "generator_blob_sha": "UNSET"
+  },
+  "supplements": [],
+  "k6_exe_sha256": "UNSET"
+}

@@ -1,0 +1,43 @@
+name: ITExam G1+ route lab offline guard verification
+on:
+  push:
+    branches:
+      - refactor/technical-audit-g1-route-lab
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/refactor/technical-audit-g1-route-lab'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Parse PowerShell and run only offline pure guards
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($path in @('tools/G1RouteLabPins.ps1','tools/Get-G1RouteLabPinnedArtifacts.ps1',
+              'tools/New-G1RouteRuntimeOverlay.ps1','tools/New-G1RouteStaticSchema.ps1','tools/Invoke-G1RouteLab.ps1',
+              'tools/Invoke-CiRouteSecurityProbe.ps1','tools/Test-G1RouteLabPins.ps1')) {
+            $tokens = $null; $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path),[ref]$tokens,[ref]$errors)
+            if ($errors.Count -ne 0) { $errors | ForEach-Object { Write-Error $_ }; throw "Parse refused: $path" }
+          }
+          & .\tools\Test-G1RouteLabPins.ps1
+          node loadtest/test_route_security_scope.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($path in @('loadtest/route-security-probe.js','loadtest/exam.js','loadtest/g1-route-positive-extras.js')) {
+            Get-Content -Raw $path | node --input-type=module --check
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          python -B loadtest/test_g1_route_ci_sql.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B loadtest/test_g1_route_reconcile.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -c "import ast,pathlib; [ast.parse(pathlib.Path(p).read_text(encoding='utf-8')) for p in ['loadtest/g1_route_ci_sql_proof.py','loadtest/g1_route_seed.py','loadtest/g1_route_reconcile.py']]"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $source = Get-Content -Raw tools/G1RouteSchemaScripts.cs
+          if ($source -match '\.(Update|Seed)\s*\(') { throw 'Static schema source invokes a mutator.' }
+          Write-Host 'PASS offline guards and syntax only. No artifact token, live workflow, network request, IIS, SQL, or runtime activation.'

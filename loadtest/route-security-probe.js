@@ -64,6 +64,9 @@ function invalidForm(path, label, fields) {
 export default function () {
     const start = '/Exam/StartExam';
     const read = '/Exam/TakeExam/' + scope.examId;
+    const legacyTeacher = request('GET', '/TeacherExam/FilterExams?Keyword=' + dummy, 'unauth-teacher-query');
+    ok(legacyTeacher.status === 302 && String(legacyTeacher.headers.Location || '').includes('/Account/Login') &&
+        !String(legacyTeacher.headers.Location || '').includes(dummy) && noReferrer(legacyTeacher), 'unauth teacher search drops legacy query');
     const denied = request('POST', start, 'unauth-command', { id: scope.examId, accessCode: room }, ajax, [401]);
     ok(denied.status === 401 && clean(denied), 'unauthenticated AJAX command -> true 401');
 
@@ -117,5 +120,36 @@ export default function () {
     } finally {
         const loggedOut = request('POST', '/Account/Logout', 'logout', { __RequestVerificationToken: session });
         ok(loggedOut.status === 302 && clean(loggedOut), 'synthetic session logout');
+    }
+
+    // Separate synthetic teacher's safe read/search and wrong-verb/CSRF defenses.
+    // The authorized search response intentionally contains the synthetic room code;
+    // it is inspected only in memory, never written to console/log evidence.
+    const teacherLogin = token(request('GET', '/Account/Login', 'teacher-login-page'), '#login');
+    const teacherSigned = request('POST', '/Account/Login', 'teacher-login', {
+        UsernameOrEmail: scope.prefix + '_creator', Password: __ENV.LOADTEST_PASSWORD,
+        ReturnUrl: '/TeacherExam', __RequestVerificationToken: teacherLogin
+    });
+    ok(redirectTo(teacherSigned, '/TeacherExam'), 'synthetic teacher login');
+    const teacherToken = token(request('GET', '/TeacherExam', 'teacher-catalog'), '#teacher-antiforgery-form');
+    try {
+        wrongVerb('/TeacherExam/FilterExams?Keyword=' + dummy, 'teacher-search');
+        wrongVerb('/Exam/OpenOriginalPractice?attemptId=0&questionId=0', 'teacher-grant');
+        invalidForm('/TeacherExam/FilterExams', 'teacher-search-csrf', { Keyword: room });
+        invalidForm('/Exam/OpenOriginalPractice', 'teacher-grant-csrf', { attemptId: 0, questionId: 0 });
+        const deniedQuery = request('POST', '/TeacherExam/FilterExams?Keyword=' + dummy, 'teacher-query-rejected',
+            { Keyword: room, __RequestVerificationToken: teacherToken }, ajax, [400]);
+        ok(deniedQuery.status === 400 && clean(deniedQuery) && noReferrer(deniedQuery), 'teacher query filter rejected');
+        const search = request('POST', '/TeacherExam/FilterExams', 'teacher-form-search',
+            { Keyword: room, Grade: '6', IsPublished: 'true', __RequestVerificationToken: teacherToken }, ajax);
+        let data = null;
+        try { data = search.json(); } catch (_) {}
+        ok(search.status === 200 && !!data && data.IsSuccess === true && Array.isArray(data.Data) &&
+            data.Data.some(row => row.Id === scope.examId && row.AccessCode === room) &&
+            !JSON.stringify(search.headers || {}).includes(room) && noReferrer(search),
+            'teacher form-only code search authorized and no query/referrer disclosure');
+    } finally {
+        ok(request('POST', '/Account/Logout', 'teacher-logout', { __RequestVerificationToken: teacherToken }).status === 302,
+            'synthetic teacher logout');
     }
 }
