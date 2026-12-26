@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 5
           ref: ${{ github.sha }}
       - name: Verify exact isolated integration source and pinned migration
         shell: powershell
@@ -33,21 +33,28 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot verify tracked checkout.' }
           $parents = ((& git rev-list --parents -n 1 HEAD).Trim() -split '\s+')
           if ($LASTEXITCODE -ne 0 -or $parents.Count -ne 2 -or
-              $parents[0] -cne $actual -or $parents[1] -cne 'e9cb965c91d04d0eb0900358104aab0d9e6c9f4c') { throw 'Exact compiled transport sole parent required.' }
+              $parents[0] -cne $actual -or $parents[1] -cne '38793f953d15452835f6154157ff8c9b8a5edf07') { throw 'Exact tested transport sole parent required.' }
           $grandparents = ((& git rev-list --parents -n 1 HEAD^).Trim() -split '\s+')
           if ($LASTEXITCODE -ne 0 -or $grandparents.Count -ne 2 -or
-              $grandparents[0] -cne $parents[1] -or $grandparents[1] -cne '509305503ea80432305103f277d2eb2eba77ab18') { throw 'Exact initial transport grandparent required.' }
+              $grandparents[0] -cne $parents[1] -or $grandparents[1] -cne 'e9cb965c91d04d0eb0900358104aab0d9e6c9f4c') { throw 'Exact compiled transport grandparent required.' }
           $greatGrandparents = ((& git rev-list --parents -n 1 HEAD^^).Trim() -split '\s+')
           if ($LASTEXITCODE -ne 0 -or $greatGrandparents.Count -ne 2 -or
-              $greatGrandparents[0] -cne $grandparents[1] -or $greatGrandparents[1] -cne '0f3f35bf1806ea79f8a60b2de473694cd1fa0fee') { throw 'Exact green primitive great-grandparent required.' }
-          $imageOnly = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^ HEAD)
+              $greatGrandparents[0] -cne $grandparents[1] -or $greatGrandparents[1] -cne '509305503ea80432305103f277d2eb2eba77ab18') { throw 'Exact initial transport great-grandparent required.' }
+          $baseParents = ((& git rev-list --parents -n 1 HEAD^^^).Trim() -split '\s+')
+          if ($LASTEXITCODE -ne 0 -or $baseParents.Count -ne 2 -or
+              $baseParents[0] -cne $greatGrandparents[1] -or $baseParents[1] -cne '0f3f35bf1806ea79f8a60b2de473694cd1fa0fee') { throw 'Exact green primitive baseline required.' }
+          $decoderOnly = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^ HEAD)
+          if ($LASTEXITCODE -ne 0 -or $decoderOnly.Count -ne 2 -or
+              -not ($decoderOnly -ccontains "M`t.github/workflows/technical-audit-g2-grade-transport.yml") -or
+              -not ($decoderOnly -ccontains "M`tServices/Practices/PracticeGradeTransport.cs")) { throw 'Only exact decoder catch and workflow guard allowed.' }
+          $imageOnly = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^^ HEAD^)
           if ($LASTEXITCODE -ne 0 -or $imageOnly.Count -ne 1 -or
-              -not ($imageOnly -ccontains "M`t.github/workflows/technical-audit-g2-grade-transport.yml")) { throw 'Only exact alternate hosted image workflow change allowed.' }
-          $correction = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^^ HEAD^)
+              -not ($imageOnly -ccontains "M`t.github/workflows/technical-audit-g2-grade-transport.yml")) { throw 'Only exact prior alternate hosted image workflow change allowed.' }
+          $correction = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^^^ HEAD^^)
           if ($LASTEXITCODE -ne 0 -or $correction.Count -ne 2 -or
               -not ($correction -ccontains "M`t.github/workflows/technical-audit-g2-grade-transport.yml") -or
               -not ($correction -ccontains "M`tControllers/PracticeController.cs")) { throw 'Only exact prior controller namespace compile correction and guard allowed.' }
-          $changed = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^^^ HEAD)
+          $changed = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^^^^ HEAD)
           if ($LASTEXITCODE -ne 0) { throw 'Cannot verify exact transport delta.' }
           $expected = @(
             "A`t.github/workflows/technical-audit-g2-grade-transport.yml"
@@ -68,7 +75,7 @@ jobs:
             'itexam-v2.Tests/PracticeGradeTransportTests.cs' = '08d6a562885f8afb3f60431b240c9edce2f1eca1'
             'docs/technical-audit-g2-grade-transport.md' = '74822a516a83d773f5b52fa34fb44a413e494af0'
             'Services/Practices/PracticeWorkspaceService.cs' = '3ade5478e994d67b77607de073d6d845ac63f876'
-            'Services/Practices/PracticeGradeTransport.cs' = '5d6dcc1ede4a16b23763225754b1b0b8dc4487c4'
+            'Services/Practices/PracticeGradeTransport.cs' = '72b5a807c7d998316fc09edb7cdb18241fa288cc'
             'Controllers/PracticeController.cs' = 'c2dfdcd8af1f3bab656964cc3811afde580f990d'
             'AppSettings.example.config' = 'f6374c68666ec508966483cdc43375d384893fbb'
             'Migrations/202612260815000_AddLocalLoginThrottle.cs' = '9087464bac2a723dd1d16340941ba12b48e150b7'

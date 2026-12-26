@@ -208,7 +208,7 @@ SELECT CASE
         // MachineKey can be unavailable/misconfigured on a node. No token/key
         // material, config error detail, exception message or fallback is exposed.
         private static bool IsTicketError(Exception ex) => ex is ArgumentException||ex is FormatException||
-            ex is CryptographicException||ex is IOException||ex is OverflowException||
+            ex is CryptographicException||ex is IOException||ex is InvalidDataException||ex is OverflowException||
             ex is ConfigurationErrorsException||ex is HttpException||ex is InvalidOperationException||
             ex is NotSupportedException||ex is System.Security.SecurityException||ex is TypeInitializationException;
         private static bool Valid(PracticeGradeTicket t)
