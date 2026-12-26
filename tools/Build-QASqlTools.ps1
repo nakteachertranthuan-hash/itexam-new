@@ -120,6 +120,17 @@ foreach ($path in @('full-schema-REVIEW-ONLY.sql','phase1-incremental-REVIEW-ONL
  if ($raw -match '(?im)^\s*(USE\s+|CREATE\s+DATABASE|DROP\s+DATABASE|ALTER\s+DATABASE)|xp_cmdshell|sp_execute_external_script|OPENROWSET\s*\(|OPENQUERY\s*\(') { throw "Server-level/external command detected in generated $path." }
  if ($raw -match '(?i)\b(STRING_AGG|TRANSLATE|CONCAT_WS|TRIM)\s*\(|CREATE\s+OR\s+ALTER') { throw "SQL 2016 compatibility review required: $path." }
 }
+# Test the exact review-only QA guard on another freshly-created private fixture.
+$guarded=Join-Path $root 'docs\guarded-40-to-42-REVIEW-ONLY.sql'
+$guardTest=Join-Path $PSScriptRoot 'TestQaGuardedMigration.cs'
+$guardTestExe=Join-Path $work 'TestQaGuardedMigration.exe'
+if ((Get-FileHash -LiteralPath $guarded -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'f8e111786965eb06aeed1832a226723fb261a31e9815871668898d3a350585e1') { throw 'Guarded migration review file hash changed.' }
+& $csc /nologo /target:exe /optimize+ "/out:$guardTestExe" /reference:System.Data.dll "/reference:$(Join-Path $work 'EntityFramework.dll')" $guardTest
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $guardTestExe)) { throw 'Guarded fixture build failed.' }
+Copy-Item -LiteralPath ($genExe+'.config') -Destination ($guardTestExe+'.config')
+& $guardTestExe $guarded
+if ($LASTEXITCODE -ne 0) { throw 'Guarded 40-to-42 fixture validation failed.' }
+Copy-Item -LiteralPath $guarded,$guardTest -Destination $output
 Copy-Item -LiteralPath $diag,$sql,$gen -Destination $output
 Copy-Item -LiteralPath (Join-Path $root 'docs\qa-sql-tools.md') -Destination $output
 Get-ChildItem -LiteralPath $output -File | Sort-Object Name | ForEach-Object {
