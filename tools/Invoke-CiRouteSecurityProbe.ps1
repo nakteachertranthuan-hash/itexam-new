@@ -144,7 +144,8 @@ $private=$null;$probeProcess=$null;$updated=$false;$code=$null;$stage='scope'
 $oldEnv=@{}
 $envNames=@('TARGET_URL','STAGING_HOSTS','QA_PREFIX','STUDENTS','EXAM_ID','TOPIC_ID','MODE','LOGIN_WINDOW_SECONDS',
  'WORK_SECONDS','SAVE_EVERY_SECONDS','LOADTEST_ROOM_CODE','ROUTE_PROBE_SCOPE_FILE','ROUTE_PROBE_RUNTIME_SHA',
- 'ROUTE_PROBE_MANIFEST_SHA256','ROUTE_PROBE_DLL_SHA256','K6_NO_USAGE_REPORT','K6_INSECURE_SKIP_TLS_VERIFY')
+ 'ROUTE_PROBE_MANIFEST_SHA256','ROUTE_PROBE_DLL_SHA256','K6_NO_USAGE_REPORT','K6_INSECURE_SKIP_TLS_VERIFY',
+ 'ROUTE_PROBE_EXAM_PHASE','ROUTE_PROBE_ATTEMPT_ID','ROUTE_PROBE_QA','ROUTE_PROBE_QB','ROUTE_PROBE_QC')
 function SetProbeEnv([string]$name,[string]$value){[Environment]::SetEnvironmentVariable($name,$value,'Process')}
 function RunProbe([string]$script,[string]$label){
  $console=Join-Path $private ($label+'-console.log')
@@ -265,9 +266,52 @@ AND (@lesson=0 OR EXISTS (SELECT 1 FROM dbo.Lessons l WHERE l.Id=@lesson AND l.S
  $after=DomainDigest
  Need ($before -ceq $after) 'Denied requests changed domain SQL digest.'
  Write-Host 'PASS denied HTTP methods / authentication / CSRF / query filters: unchanged scoped SQL digest.'
- $stage='protected positive exam'
- RunProbe (Join-Path $repo 'loadtest\exam.js') 'positive'
+ $stage='protected positive exam / CAS prepare'
+ $examScript=Join-Path $repo 'loadtest\g1-route-exam-cas.js'
+ SetProbeEnv 'ROUTE_PROBE_EXAM_PHASE' 'prepare'
+ RunProbe $examScript 'cas-prepare'
  Need ([int](Scalar 'SELECT COUNT(*) FROM dbo.ExamAttempts WHERE ExamId=@exam AND StudentId=@student' $params) -eq 1) 'Expected one protected exam attempt.'
+ $attemptId=[int](Scalar 'SELECT Id FROM dbo.ExamAttempts WHERE ExamId=@exam AND StudentId=@student AND Status=1 AND SubmitTime IS NULL' $params)
+ Need ($attemptId -gt 0) 'Expected active protected attempt.'
+ $questionIds=@()
+ $qcmd=Command 'SELECT TOP (3) QuestionId FROM dbo.ExamQuestions WHERE ExamId=@exam ORDER BY QuestionId' $params
+ try{$reader=$qcmd.ExecuteReader();try{while($reader.Read()){$questionIds+=$reader.GetInt32(0)}}finally{$reader.Dispose()}}finally{$qcmd.Dispose()}
+ Need ($questionIds.Count -eq 3) 'Expected three exact scoped CAS question IDs.'
+ $casParams=@{'@attempt'=$attemptId;'@qa'=$questionIds[0];'@qb'=$questionIds[1];'@qc'=$questionIds[2]}
+ Need ([int](Scalar @'
+SELECT COUNT(*) FROM dbo.ExamAttemptAnswers
+WHERE AttemptId=@attempt AND
+((QuestionId IN (@qa,@qb) AND AnswerRevision=1 AND StudentAnswerJson=N'{"selectedId":"A"}')
+ OR (QuestionId=@qc AND AnswerRevision=0 AND StudentAnswerJson IS NULL))
+'@ $casParams) -eq 3) 'CAS prepare SQL unexpected: missing two committed A revision 1 / fresh sibling.'
+ SetProbeEnv 'ROUTE_PROBE_ATTEMPT_ID' ([string]$attemptId)
+ SetProbeEnv 'ROUTE_PROBE_QA' ([string]$questionIds[0])
+ SetProbeEnv 'ROUTE_PROBE_QB' ([string]$questionIds[1])
+ SetProbeEnv 'ROUTE_PROBE_QC' ([string]$questionIds[2])
+ $stage='stale different-byte manual batch rejected / full SQL rollback'
+ $staleBefore=DomainDigest
+ SetProbeEnv 'ROUTE_PROBE_EXAM_PHASE' 'stale'
+ RunProbe $examScript 'cas-stale'
+ $staleAfter=DomainDigest
+ Need ($staleBefore -ceq $staleAfter) 'Stale manual final-answer batch changed domain SQL digest.'
+ $stage='lost ACK exact replay + valid newer revision + fresh sibling submit'
+ SetProbeEnv 'ROUTE_PROBE_EXAM_PHASE' 'confirm'
+ RunProbe $examScript 'cas-confirm'
+ Need ([int](Scalar @'
+SELECT COUNT(*) FROM dbo.ExamAttemptAnswers
+WHERE AttemptId=@attempt AND
+((QuestionId IN (@qa,@qc) AND AnswerRevision=1 AND StudentAnswerJson=N'{"selectedId":"A"}')
+ OR (QuestionId=@qb AND AnswerRevision=2 AND StudentAnswerJson=N'{"selectedId":"B"}'))
+'@ $casParams) -eq 3) 'Lost ACK exact replay / buffered newer answer / fresh sibling revision mismatch.'
+ $stage='repeated submit receipt idempotence / SQL digest'
+ $receiptBefore=DomainDigest
+ SetProbeEnv 'ROUTE_PROBE_EXAM_PHASE' 'receipt'
+ RunProbe $examScript 'cas-receipt'
+ $receiptAfter=DomainDigest
+ Need ($receiptBefore -ceq $receiptAfter) 'Repeated receipt changed submitted domain SQL digest.'
+ @((Get-Content -LiteralPath (Join-Path $private 'cas-prepare-console.log'))+
+   (Get-Content -LiteralPath (Join-Path $private 'cas-confirm-console.log'))) |
+  Set-Content -LiteralPath (Join-Path $private 'positive-console.log') -Encoding UTF8
  $stage='explicit positive draw.io and lesson routes'
  RunProbe (Join-Path $repo 'loadtest\g1-route-positive-extras.js') 'extras'
  Need ([int](Scalar "SELECT COUNT(*) FROM dbo.StudentPractices WHERE TopicId=@topic AND StudentId=@student AND AppType=4 AND Status=1 AND AccessMode=2 AND WorkspaceOpenId IS NOT NULL AND NULLIF(CloudFileId,'') IS NULL AND PermissionId IS NULL" $params) -eq 1) 'Expected one draw.io practice with explicit close and same open token.'
@@ -315,12 +359,12 @@ AND (@lesson=0 OR EXISTS (SELECT 1 FROM dbo.Lessons l WHERE l.Id=@lesson AND l.S
  $updated=$false
  Need ([int](Scalar 'SELECT CASE WHEN AccessCode IS NULL THEN 1 ELSE 0 END FROM dbo.Exams WHERE Id=@exam' @{'@exam'=$ExamId}) -eq 1) 'Synthetic room cleanup was not verified.'
  New-Item -ItemType Directory -Path $evidenceDir|Out-Null
- foreach($name in @('negative-summary.json','positive-summary.json','positive-console.log','extras-summary.json')){
+ foreach($name in @('negative-summary.json','cas-prepare-summary.json','cas-stale-summary.json','cas-confirm-summary.json','cas-receipt-summary.json','positive-console.log','extras-summary.json')){
   Copy-Item -LiteralPath (Join-Path $private $name) -Destination $evidenceDir
  }
  [ordered]@{sourceSha=$ApprovedRuntimeSha;harnessSha=$ApprovedHarnessSha;manifestSha256=$ApprovedManifestSha256;
   fixturePrefix=$Prefix;negativeExit=0;positiveExit=0;beforeDomainDigest=$before;afterDenialsDomainDigest=$after;
-  domainDigestEqual=$true;protectedCodeAbsentFromScopedLogs=$true;fixtureCodeRestored=$true;metricLogCount=$metricFiles.Count;teacherProbe=$true;drawioPositive=$true;lessonPositive=($LessonId -gt 0);
+  domainDigestEqual=$true;staleManualBatchSqlUnchanged=$true;staleManualBefore=$staleBefore;staleManualAfter=$staleAfter;lostAckExactReplayVerified=$true;newerAnswerAndFreshSiblingVerified=$true;receiptReplaySqlUnchanged=$true;receiptBefore=$receiptBefore;receiptAfter=$receiptAfter;protectedCodeAbsentFromScopedLogs=$true;fixtureCodeRestored=$true;metricLogCount=$metricFiles.Count;teacherProbe=$true;drawioPositive=$true;lessonPositive=($LessonId -gt 0);
   ackReconciliation='CALLER MUST RUN reconcile.py against positive-console.log before declaring PASS';lessonProbe=($LessonId -gt 0)
  }|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $evidenceDir 'route-probe.json') -Encoding UTF8
  Write-Host 'Route HTTP/digest/log probe passed; positive ACK SQL reconciliation and teardown remain mandatory in the caller.'

@@ -751,7 +751,7 @@ try{
  $reconcileText=PythonProcess $script:clientLogin $script:clientPassword @('-B',(Join-Path $repo 'loadtest\g1_route_reconcile.py'),'--database',$db,'--port',[string]$sqlPort,'--prefix',$fixture.QA_PREFIX,'--exam-id',[string]$fixture.examId,'--students','1','--mode','exam','--evidence',$evidence)
  $reconcile=$reconcileText|ConvertFrom-Json
  Need ($reconcile.result -ceq 'PASS' -and $reconcile.fixture -ceq $fixture.QA_PREFIX -and $reconcile.students -eq 1 -and
-       [int]$reconcile.acknowledgements -gt 0 -and [int]$reconcile.latest_answers_verified -gt 0 -and
+       [int]$reconcile.acknowledgements -eq 4 -and [int]$reconcile.latest_answers_verified -eq 3 -and
        $reconcile.duplicate_attempts -eq 0 -and $reconcile.mismatched_acknowledged_answers -eq 0) 'Positive protected exam ACK/receipt SQL reconciliation failed.'
  $reconcileText|Set-Content -LiteralPath (Join-Path $report 'route-security\sql-reconcile.json') -Encoding UTF8
  Assert-ITExamCandidateDll;VerifyNetworkIsolation

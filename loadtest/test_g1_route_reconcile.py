@@ -45,6 +45,30 @@ class ReconciliationTest(unittest.TestCase):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
                 reconcile_rows(self.last, self.receipts, self.attempts, rows, {2, 3})
 
+    def test_lost_ack_exact_replay_newer_answer_and_fresh_sibling(self):
+        events = [
+            ACK,
+            line("ACK", questionId="3", revision="1", selectedId="A"),
+            line("ACK", questionId="3", revision="2", selectedId="B"),
+            line("ACK", questionId="4", revision="1", selectedId="A"),
+            RECEIPT,
+        ]
+        latest, receipts, count = parse_evidence(events, PREFIX, 7, 1)
+        self.assertEqual(count, 4)
+        self.assertEqual(len(latest), 3)
+        rows = [(NAME, 9, 2, 1, '{"selectedId":"A"}'),
+                (NAME, 9, 3, 2, '{"selectedId":"B"}'),
+                (NAME, 9, 4, 1, '{"selectedId":"A"}'),
+                (NAME, 9, 5, 0, None)]
+        reconcile_rows(latest, receipts, self.attempts, rows, {2, 3, 4, 5})
+        for wrong in (
+            [(NAME, 9, 2, 2, '{"selectedId":"A"}')] + rows[1:],  # lost ACK double-write
+            rows[:1] + [(NAME, 9, 3, 1, '{"selectedId":"A"}')] + rows[2:],  # missing newer B
+            rows[:2] + [(NAME, 9, 4, 0, None)] + rows[3:],  # missing sibling
+        ):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                reconcile_rows(latest, receipts, self.attempts, wrong, {2, 3, 4, 5})
+
     def test_duplicate_or_unsubmitted_attempt_fails(self):
         for attempts in ([], self.attempts + self.attempts, [(NAME, 9, 1, None, None)],
                          [(NAME, 10, 2, "submitted", None)], [(NAME, 9, 2, "submitted", "voided")]):
