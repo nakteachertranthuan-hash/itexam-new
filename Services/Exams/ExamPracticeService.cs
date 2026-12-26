@@ -287,7 +287,7 @@ namespace itexam_v2.Services.Exams
             }
             return receipt?.Applied == true
                 ? model_Result<ExamPracticeWorkspaceViewModel>.Success(
-                    Workspace(questionId, WorkspaceAppType.DrawIO, ExamPracticeRules.DrawIoEmbedUrl, receipt.AppliedAtLocal), "Đã nộp ảnh sơ đồ.")
+                    Workspace(questionId, WorkspaceAppType.DrawIO, ExamPracticeRules.DrawIoEmbedUrl, receipt.AppliedAtLegacyLocal), "Đã nộp ảnh sơ đồ.")
                 : model_Result<ExamPracticeWorkspaceViewModel>.Fail(receipt?.Rejected == true
                     ? PracticeDrawingUploadOutbox.RejectedMessage : PracticeDrawingUploadOutbox.PendingMessage);
         }

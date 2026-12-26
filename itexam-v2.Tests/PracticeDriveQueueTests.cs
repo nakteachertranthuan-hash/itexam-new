@@ -706,9 +706,14 @@ namespace itexam_v2.Tests
                 Assert.That(await db.Database.SqlQuery<int>(
                     "SELECT CASE WHEN Payload IS NULL AND TerminalState=1 THEN 1 ELSE 0 END FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0",
                     request).SingleAsync(), Is.EqualTo(1));
+                var utcReceipt = await db.Database.SqlQuery<DateTime>(@"SELECT AppliedAtUtc FROM dbo.PracticeDrawingUploadIntents
+WHERE RequestId=@p0", request).SingleAsync();
+                Assert.That(DateTime.SpecifyKind(utcReceipt, DateTimeKind.Utc), Is.InRange(DateTime.UtcNow.AddMinutes(-2), DateTime.UtcNow.AddSeconds(2)));
                 int calls = drive.DrawingStoreCalls;
                 Assert.That((await new PracticeWorkspaceService(db, drive, folderStore: folderStore).UploadDrawingAsync(practiceId, png, student, request)).IsSuccess, Is.True);
                 Assert.That(drive.DrawingStoreCalls, Is.EqualTo(calls), "Duplicate HTTP retry reads durable ACK, no remote mutation.");
+                Assert.That(await db.Database.SqlQuery<DateTime>("SELECT AppliedAtUtc FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0",
+                    request).SingleAsync(), Is.EqualTo(utcReceipt), "Retry must not replace the original UTC ACK instant.");
             }
             await PracticeDrawingUploadOutbox.ProcessNextAsync(open, drive, drive, folders, request, CancellationToken.None);
             Assert.That(drive.DrawingDeleted, Is.Empty, "Legacy prior image lacks an exact scoped request marker; retain it.");
@@ -751,7 +756,22 @@ namespace itexam_v2.Tests
                 var artifact = db.ExamPracticeArtifacts.Single(a => a.AttemptId == attemptId && a.QuestionId == questionId);
                 acceptedStage = artifact.DrawingFileId;
                 Assert.That(acceptedStage, Is.Not.EqualTo("old-exam"));
-                Assert.That(db.ExamAttemptAnswers.Single(a => a.AttemptId == attemptId && a.QuestionId == questionId).AnswerRevision, Is.EqualTo(1L));
+                var acknowledgedAnswer = db.ExamAttemptAnswers.Single(a => a.AttemptId == attemptId && a.QuestionId == questionId);
+                Assert.That(acknowledgedAnswer.AnswerRevision, Is.EqualTo(1L));
+                var utcReceipt = await db.Database.SqlQuery<DateTime>("SELECT AppliedAtUtc FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0",
+                    acceptedExamRequest).SingleAsync();
+                var legacyLocal = DateTime.SpecifyKind(utcReceipt, DateTimeKind.Utc).ToLocalTime();
+                // Existing SQL datetime values round to ~3.33 ms. The unchanged legacy basis
+                // must derive from the same sampled instant, never an independently sampled now.
+                Assert.That(Math.Abs((artifact.CapturedAt.Value - legacyLocal).TotalMilliseconds), Is.LessThan(4));
+                Assert.That(Math.Abs((artifact.UpdatedAt - legacyLocal).TotalMilliseconds), Is.LessThan(4));
+                Assert.That(Math.Abs((acknowledgedAnswer.UpdatedAt - legacyLocal).TotalMilliseconds), Is.LessThan(4));
+                var service = new ExamPracticeService(db, new DrawingAuth(student), drive, folderStore: folderStore, storageVersion: () => PracticeStorageVersions.V2);
+                var replay = await service.UploadDrawingAsync(attemptId, questionId, png, acceptedExamRequest);
+                Assert.That(replay.IsSuccess, Is.True);
+                Assert.That(replay.Data.UploadedAt, Is.EqualTo(legacyLocal), "Legacy DTO derives from persisted UTC receipt.");
+                Assert.That(await db.Database.SqlQuery<DateTime>("SELECT AppliedAtUtc FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0",
+                    acceptedExamRequest).SingleAsync(), Is.EqualTo(utcReceipt));
             }
             await PracticeDrawingUploadOutbox.ProcessNextAsync(open, drive, drive, folders, acceptedExamRequest, CancellationToken.None);
             Assert.That(drive.DrawingDeleted, Does.Not.Contain("old-exam"), "Unverified legacy prior image is retained.");

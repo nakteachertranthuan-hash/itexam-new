@@ -34,7 +34,7 @@ CREATE TABLE dbo.PracticeDrawingUploadIntents (
     LeaseToken uniqueidentifier NULL,
     Attempts int NOT NULL CONSTRAINT DF_DrawingUpload_Attempts DEFAULT 0,
     CompletedAtUtc datetime2 NULL,
-    AppliedAtLocal datetime NULL,
+    AppliedAtUtc datetime2 NULL,
     ErrorCode nvarchar(64) NULL,
     CleanupFileId nvarchar(128) NULL,
     CleanupRequestId uniqueidentifier NULL,
@@ -44,9 +44,9 @@ CREATE TABLE dbo.PracticeDrawingUploadIntents (
     CONSTRAINT CK_DrawingUpload_Payload CHECK (PayloadLength>0 AND PayloadLength<=5242880 AND
         ((TerminalState=0 AND Payload IS NOT NULL AND DATALENGTH(Payload)=PayloadLength) OR
         (TerminalState IN (1,2) AND Payload IS NULL))),
-    CONSTRAINT CK_DrawingUpload_Outcome CHECK ((TerminalState=0 AND CompletedAtUtc IS NULL AND AppliedAtLocal IS NULL) OR
-        (TerminalState=1 AND CompletedAtUtc IS NOT NULL AND AppliedAtLocal IS NOT NULL AND StageFileId IS NOT NULL) OR
-        (TerminalState=2 AND CompletedAtUtc IS NOT NULL AND AppliedAtLocal IS NULL))
+    CONSTRAINT CK_DrawingUpload_Outcome CHECK ((TerminalState=0 AND CompletedAtUtc IS NULL AND AppliedAtUtc IS NULL) OR
+        (TerminalState=1 AND CompletedAtUtc IS NOT NULL AND AppliedAtUtc IS NOT NULL AND StageFileId IS NOT NULL) OR
+        (TerminalState=2 AND CompletedAtUtc IS NOT NULL AND AppliedAtUtc IS NULL))
 );
 CREATE UNIQUE INDEX UX_DrawingUpload_ActiveStudent ON dbo.PracticeDrawingUploadIntents(StudentId) WHERE TerminalState=0;
 CREATE UNIQUE INDEX UX_DrawingUpload_AllocatedId ON dbo.PracticeDrawingUploadIntents(StageFileId) WHERE StageFileId IS NOT NULL;

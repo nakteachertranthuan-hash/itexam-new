@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using System.Web.Hosting;
 using itexam_v2.Common.Enums;
 using itexam_v2.Data;
+using itexam_v2.Helpers;
 using itexam_v2.Models.Entities;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Exams;
@@ -47,8 +48,10 @@ namespace itexam_v2.Services.Practices
             public int StudentId { get; set; }
             public string PayloadSha256 { get; set; }
             public byte TerminalState { get; set; }
-            public DateTime? AppliedAtLocal { get; set; }
+            public DateTime? AppliedAtUtc { get; set; }
             public string ErrorCode { get; set; }
+            public DateTime? AppliedAtLegacyLocal => AppliedAtUtc.HasValue
+                ? DateTime.SpecifyKind(AppliedAtUtc.Value, DateTimeKind.Utc).ToLocalTime() : (DateTime?)null;
             public bool Applied => TerminalState == 1;
             public bool Rejected => TerminalState == 2;
         }
@@ -79,7 +82,7 @@ namespace itexam_v2.Services.Practices
             public Guid? LeaseToken { get; set; }
             public int Attempts { get; set; }
             public DateTime? CompletedAtUtc { get; set; }
-            public DateTime? AppliedAtLocal { get; set; }
+            public DateTime? AppliedAtUtc { get; set; }
             public string ErrorCode { get; set; }
             public string CleanupFileId { get; set; }
             public Guid? CleanupRequestId { get; set; }
@@ -124,7 +127,7 @@ AND TargetKind=@kind AND TargetId=@target AND QuestionId=@question AND StudentId
             int questionId, int studentId, string sha256)
         {
             var receipt = await db.Database.SqlQuery<Receipt>(@"
-SELECT RequestId,TargetKind,TargetId,QuestionId,StudentId,PayloadSha256,TerminalState,AppliedAtLocal,ErrorCode
+SELECT RequestId,TargetKind,TargetId,QuestionId,StudentId,PayloadSha256,TerminalState,AppliedAtUtc,ErrorCode
 FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@id", Key(requestId)).SingleOrDefaultAsync();
             if (receipt == null) return null;
             if (receipt.TargetKind != kind || receipt.TargetId != targetId || receipt.QuestionId != questionId ||
@@ -385,19 +388,20 @@ WHERE RequestId=@id AND TerminalState=0 AND StageFileId IS NULL AND LeaseToken=@
         private static Task<bool> CurrentPracticeGradeAsync(ItExamDbContext db, Intent row, GradeLevel grade, CancellationToken token) =>
             db.Users.AsNoTracking().AnyAsync(u => u.Id == row.StudentId && u.SchoolClass != null && u.SchoolClass.Grade == grade, token);
 
-        internal static bool PracticeMatches(StudentPractice p, Intent row) =>
+        internal static bool PracticeMatches(StudentPractice p, Intent row, DateTime? legacyNow = null) =>
             p != null && p.StudentId == row.StudentId && (!p.ClassId.HasValue || p.ClassId == row.ClassId) &&
             p.Topic?.IsPublished == true && p.Topic.SchoolId == row.SchoolId && p.AppType == WorkspaceAppType.DrawIO &&
             p.StorageVersion == PracticeStorageVersions.V2 && p.Status == PracticeStatus.InProgress &&
             p.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && p.WorkspaceOpenId == row.ExpectedOpenId &&
-            p.EditExpiresAt == row.ExpectedExpiresAt && !(p.EditExpiresAt <= DateTime.Now) &&
+            p.EditExpiresAt == row.ExpectedExpiresAt && !(p.EditExpiresAt <= (legacyNow ?? SystemClock.Instance.LegacyLocalNow())) &&
             string.Equals(p.DrawingFileId, row.ExpectedFileId, StringComparison.Ordinal);
 
-        internal static bool ExamMatches(ExamAttempt a, ExamAttemptAnswer answer, ExamPracticeArtifact artifact, Intent row)
+        internal static bool ExamMatches(ExamAttempt a, ExamAttemptAnswer answer, ExamPracticeArtifact artifact, Intent row,
+            DateTime? legacyNow = null)
         {
             var question = ExamWorkflowService.PinnedQuestion(answer);
             return a != null && a.StudentId == row.StudentId && a.Exam?.SchoolId == row.SchoolId &&
-                a.ExpiresAt == row.ExpectedExpiresAt && ExamWorkflowService.AcceptsAnswers(a, DateTime.Now) &&
+                a.ExpiresAt == row.ExpectedExpiresAt && ExamWorkflowService.AcceptsAnswers(a, legacyNow ?? SystemClock.Instance.LegacyLocalNow()) &&
                 answer != null && answer.AnswerRevision == row.ExpectedAnswerRevision &&
                 question != null && ExamPracticeRules.IsPractice(question.QuestionType) &&
                 CloudPracticeQuestionHelper.TryReadOptions(question.OptionsJson, out var options) && options.AppType == WorkspaceAppType.DrawIO &&
@@ -413,15 +417,19 @@ WHERE RequestId=@id AND TerminalState=0 AND StageFileId IS NULL AND LeaseToken=@
             using (var db = openDb())
             using (var transaction = db.Database.BeginTransaction(IsolationLevel.RepeatableRead))
             {
-                DateTime now;
+                DateTime nowUtc, legacyNow;
                 bool valid;
                 if (row.TargetKind == PracticeKind)
                 {
                     await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, row.TargetId);
                     var practice = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == row.TargetId, stopping);
-                    valid = practice?.Topic != null && await CurrentStudentAsync(db, row, stopping) &&
-                        await CurrentPracticeGradeAsync(db, row, practice.Topic.Grade, stopping) && PracticeMatches(practice, row);
-                    now = DateTime.Now;
+                    bool scopeValid = practice?.Topic != null && await CurrentStudentAsync(db, row, stopping) &&
+                        await CurrentPracticeGradeAsync(db, row, practice.Topic.Grade, stopping);
+                    // Sample once after the target lock and authorization checks. New receipt
+                    // stores UTC; existing SQL datetime business values retain legacy basis.
+                    nowUtc = SystemClock.Instance.UtcNow;
+                    legacyNow = nowUtc.ToLocalTime();
+                    valid = scopeValid && PracticeMatches(practice, row, legacyNow);
                     if (valid) practice.DrawingFileId = row.StageFileId;
                 }
                 else
@@ -432,35 +440,37 @@ WHERE RequestId=@id AND TerminalState=0 AND StageFileId IS NULL AND LeaseToken=@
                         .SingleOrDefaultAsync(a => a.AttemptId == row.TargetId && a.QuestionId == row.QuestionId, stopping);
                     var artifact = await db.ExamPracticeArtifacts.SingleOrDefaultAsync(a =>
                         a.AttemptId == row.TargetId && a.QuestionId == row.QuestionId, stopping);
-                    valid = await CurrentStudentAsync(db, row, stopping) && ExamMatches(attempt, answer, artifact, row);
-                    now = DateTime.Now;
+                    bool scopeValid = await CurrentStudentAsync(db, row, stopping);
+                    nowUtc = SystemClock.Instance.UtcNow;
+                    legacyNow = nowUtc.ToLocalTime();
+                    valid = scopeValid && ExamMatches(attempt, answer, artifact, row, legacyNow);
                     if (valid)
                     {
                         if (artifact == null)
                         {
                             artifact = new ExamPracticeArtifact { AttemptId = row.TargetId, QuestionId = row.QuestionId,
                                 SchoolId = row.SchoolId, StudentId = row.StudentId, AppType = WorkspaceAppType.DrawIO,
-                                StorageVersion = PracticeStorageVersions.V2, CreatedAt = now };
+                                StorageVersion = PracticeStorageVersions.V2, CreatedAt = legacyNow };
                             db.ExamPracticeArtifacts.Add(artifact);
                         }
                         artifact.DrawingFileId = row.StageFileId;
                         artifact.Content = null;
                         artifact.ContentType = "image/png";
-                        artifact.CapturedAt = now;
+                        artifact.CapturedAt = legacyNow;
                         artifact.CaptureError = null;
-                        artifact.UpdatedAt = now;
-                        ExamPracticeService.MarkAnswer(answer, "uploaded", now);
+                        artifact.UpdatedAt = legacyNow;
+                        ExamPracticeService.MarkAnswer(answer, "uploaded", legacyNow);
                     }
                 }
                 if (valid) await db.SaveChangesAsync(stopping);
-                int updated = await FinishAsync(db, row, token, valid, now, valid ? null : "target-changed", stopping);
+                int updated = await FinishAsync(db, row, token, valid, nowUtc, valid ? null : "target-changed", stopping);
                 if (updated != 1) throw new DriveMutationLeaseLostException(); // rolls back pointer/answer
                 transaction.Commit();
             }
         }
 
         private static async Task<int> FinishAsync(ItExamDbContext db, Intent row, Guid token, bool applied,
-            DateTime now, string error, CancellationToken stopping)
+            DateTime nowUtc, string error, CancellationToken stopping)
         {
             var cleanup = applied ? row.ExpectedFileId : row.StageFileId;
             PriorMarker marker = null;
@@ -478,11 +488,11 @@ WHERE RequestId=@id AND TerminalState=0 AND StageFileId IS NULL AND LeaseToken=@
             }
             return await db.Database.ExecuteSqlCommandAsync(@"
 UPDATE dbo.PracticeDrawingUploadIntents SET TerminalState=@state,Payload=NULL,CompletedAtUtc=SYSUTCDATETIME(),
- AppliedAtLocal=@applied,ErrorCode=@error,CleanupFileId=@cleanup,CleanupRequestId=@cleanupRequest,CleanupSha256=@cleanupHash,
+ AppliedAtUtc=@applied,ErrorCode=@error,CleanupFileId=@cleanup,CleanupRequestId=@cleanupRequest,CleanupSha256=@cleanupHash,
  AvailableAtUtc=CASE WHEN @cleanup IS NULL THEN NULL WHEN @state=2 THEN DATEADD(minute,15,SYSUTCDATETIME()) ELSE SYSUTCDATETIME() END,
  LeaseToken=NULL,LeaseUntilUtc=NULL
 WHERE RequestId=@id AND TerminalState=0 AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();", stopping,
-                Arg("@state", applied ? 1 : 2), new SqlParameter("@applied", SqlDbType.DateTime) { Value = applied ? (object)now : DBNull.Value },
+                Arg("@state", applied ? 1 : 2), new SqlParameter("@applied", SqlDbType.DateTime2) { Scale = 7, Value = applied ? (object)nowUtc : DBNull.Value },
                 Arg("@error", error), new SqlParameter("@cleanup", SqlDbType.NVarChar, 128) { Value = (object)cleanup ?? DBNull.Value },
                 new SqlParameter("@cleanupRequest", SqlDbType.UniqueIdentifier) { Value = (object)marker?.RequestId ?? DBNull.Value },
                 new SqlParameter("@cleanupHash", SqlDbType.Char, 64) { Value = (object)marker?.PayloadSha256 ?? DBNull.Value },
@@ -492,7 +502,7 @@ WHERE RequestId=@id AND TerminalState=0 AND LeaseToken=@token AND LeaseUntilUtc>
         private static async Task FinishRejectedAsync(Func<ItExamDbContext> openDb, Intent row, Guid token, string code, CancellationToken stopping)
         {
             using (var db = openDb())
-                if (await FinishAsync(db, row, token, false, DateTime.Now, code, stopping) != 1)
+                if (await FinishAsync(db, row, token, false, SystemClock.Instance.UtcNow, code, stopping) != 1)
                     throw new DriveMutationLeaseLostException();
         }
 
