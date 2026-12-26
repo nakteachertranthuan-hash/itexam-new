@@ -221,6 +221,7 @@
                                 <div class="input-group">
                                     <input type="number"
                                            id="review-practice-score"
+                                           disabled
                                            class="form-control fw-bold text-primary fs-5"
                                            min="0"
                                            max="10"
@@ -236,6 +237,7 @@
                                     Lời nhận xét của Giáo viên
                                 </label>
                                 <textarea id="review-teacher-feedback"
+                                          disabled
                                           class="form-control flex-grow-1"
                                           rows="7"
                                           maxlength="1000"
@@ -254,10 +256,13 @@
 
                             <button type="button"
                                     id="btn-save-review-grade"
+                                    disabled
                                     class="btn btn-primary w-100 fw-bold py-2 d-flex align-items-center justify-content-center gap-2">
                                 <span class="iconify" data-icon="mdi:content-save-check-outline" data-width="20"></span>
                                 <span>Lưu điểm &amp; Nhận xét</span>
                             </button>
+                            <button type="button" id="btn-status-review-grade" class="btn btn-outline-primary mt-2 w-100 d-none">Kiểm tra trạng thái</button>
+                            <button type="button" id="btn-reload-review-grade" class="btn btn-outline-secondary mt-2 w-100 d-none">Tải lại điểm hiện tại</button>
                         </div>
                     </div>
                 </div>
@@ -269,6 +274,7 @@
 @if (isTeacherOrAdmin)
 {
     @section scripts {
+        <script src="@Url.Content("~/Scripts/workspace-grade-intent.js")?v=20261226-grade-1"></script>
         <script>
         window.addEventListener('load', async function () {
             const frame = document.getElementById('original-preview-frame');
@@ -301,7 +307,54 @@
         });
 
         (function ($) {
+            const $gradeButton = $('#btn-save-review-grade');
+            const $gradeScore = $('#review-practice-score');
+            const $gradeFeedback = $('#review-teacher-feedback');
+            const $gradeStatus = $('#review-grade-status');
+            const $statusButton = $('#btn-status-review-grade');
+            const $reloadButton = $('#btn-reload-review-grade');
+            const legacyHtml = $gradeButton.html(), legacyStatus = $gradeStatus.html();
+            const gradeUrls = {
+                context: '@Url.Action("GradeContext", "Practice")',
+                accept: '@Url.Action("GradePracticeIntent", "Practice")',
+                status: '@Url.Action("GradeReceipt", "Practice")'
+            };
+            const gradeClient = window.itexamWorkspaceGrade.create(@Model.Id, {
+                isCurrent: () => true,
+                send(kind, data) {
+                    return $.ajax({ url: gradeUrls[kind], type: 'POST', data: Object.assign({}, data, {
+                        __RequestVerificationToken: $('#review-antiforgery-form input[name="__RequestVerificationToken"]').val()
+                    }) });
+                },
+                render(view) {
+                    $gradeScore.prop('disabled', !view.canEdit);
+                    $gradeFeedback.prop('disabled', !view.canEdit);
+                    $gradeButton.prop('disabled', !view.canSave);
+                    $statusButton.toggleClass('d-none', !view.canStatus).prop('disabled', !view.canStatus);
+                    $reloadButton.toggleClass('d-none', !view.canReload).prop('disabled', !view.canReload);
+                    if (view.values) { $gradeScore.val(view.values.score); $gradeFeedback.val(view.values.feedback); }
+                    if (view.mode === 'legacy') {
+                        $gradeButton.html(legacyHtml); $gradeStatus.html(legacyStatus);
+                    } else {
+                        $gradeButton.text(view.busy ? 'Đang xử lý...' : view.frozen ? 'Thử lại đúng yêu cầu' : 'Lưu điểm & Nhận xét');
+                        $gradeStatus.text(view.message || '');
+                    }
+                },
+                applied(receipt) {
+                    if (window.Swal) Swal.fire({ icon: 'success', title: 'Đã xác nhận lưu đánh giá',
+                        text: receipt.message, timer: 1600, showConfirmButton: false });
+                    // Exact historical ACK is never used to overwrite current values.
+                    gradeClient.reload();
+                }
+            });
+            $statusButton.on('click', () => gradeClient.status());
+            $reloadButton.on('click', () => gradeClient.reload());
+            gradeClient.start();
             $('#btn-save-review-grade').on('click', function () {
+                if (!gradeClient.isLegacy()) {
+                    gradeClient.save($gradeScore.val(), $gradeFeedback.val());
+                    return;
+                }
                 const $btn = $(this);
                 const originalHtml = $btn.html();
                 const token = $('#review-antiforgery-form input[name="__RequestVerificationToken"]').val();

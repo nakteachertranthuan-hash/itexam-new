@@ -489,6 +489,8 @@
                         Bài tiếp theo &rarr;
                     </button>
                     <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Hủy</button>
+                    <button type="button" id="btn-status-modal-grade" class="btn btn-outline-primary d-none">Kiểm tra trạng thái</button>
+                    <button type="button" id="btn-reload-modal-grade" class="btn btn-outline-secondary d-none">Tải lại điểm hiện tại</button>
                     <button type="button" id="btn-submit-modal-grade" class="btn btn-primary fw-bold px-3">
                         Lưu điểm &amp; Nhận xét
                     </button>
@@ -532,6 +534,7 @@
 </div>
 @section scripts {
     <script src="@Url.Content("~/Scripts/practice-grade-import.js")"></script>
+    <script src="@Url.Content("~/Scripts/workspace-grade-intent.js")?v=20261226-grade-1"></script>
     <script src="@Url.Content("~/Scripts/activation-codes.js")"></script>
     <script src="@Url.Content("~/Scripts/teacher-class-rail.js")?v=20261216-1"></script>
     <script>
@@ -553,6 +556,74 @@
         const currentDashboardUrl = '@Url.Action("Index", "TeacherDashboard")';
         let currentExamScoreSort = 'none';
         let quickGradeTarget = null;
+        // Keep only unresolved exact requests in memory when switching modal targets.
+        // No token or requested values are added to expired-form/session storage.
+        const workspaceGradeClients = new Map();
+        const workspaceGradeUrls = {
+            context: '@Url.Action("GradeContext", "Practice")',
+            accept: '@Url.Action("GradePracticeIntent", "Practice")',
+            status: '@Url.Action("GradeReceipt", "Practice")'
+        };
+        function forgetSettledWorkspaceGrade(target) {
+            if (target && !target.isExam && target.workspaceGrade && workspaceGradeClients.get(target.id) === target.workspaceGrade &&
+                !target.workspaceGrade.needsRetention())
+                workspaceGradeClients.delete(target.id);
+        }
+        function openWorkspaceGradeClient(target, draft, $saveButton) {
+            const $score = $('#modal-grade-score-input'), $feedback = $('#modal-grade-feedback-input');
+            const $status = $('#btn-status-modal-grade'), $reload = $('#btn-reload-modal-grade');
+            $score.prop('disabled', true);$feedback.prop('disabled', true);$saveButton.prop('disabled', true);
+            const adapter = {
+                isCurrent: () => quickGradeTarget === target,
+                send(kind, data) {
+                    return $.ajax({ url: workspaceGradeUrls[kind], type: 'POST', data: Object.assign({}, data, {
+                        __RequestVerificationToken: $('#teacher-dash-token-form input[name="__RequestVerificationToken"]').val()
+                    }) });
+                },
+                render(view) {
+                    $score.prop('disabled', !view.canEdit);$feedback.prop('disabled', !view.canEdit);
+                    $saveButton.prop('disabled', !view.canSave).text(view.busy ? 'Đang xử lý...' :
+                        view.frozen ? 'Thử lại đúng yêu cầu' : 'Lưu điểm & Nhận xét');
+                    $status.toggleClass('d-none', !view.canStatus).prop('disabled', !view.canStatus);
+                    $reload.toggleClass('d-none', !view.canReload).prop('disabled', !view.canReload);
+                    if (view.values) { $score.val(view.values.score);$feedback.val(view.values.feedback); }
+                    if (view.mode === 'legacy') {
+                        $score.val(draft ? draft.score : (target.student.Score ?? ''));
+                        $feedback.val(draft ? draft.feedback : (target.student.TeacherFeedback || ''));
+                    }
+                    setQuickGradeMessage(view.message || null);
+                },
+                applied(receipt) {
+                    // Do not use historical receipt values to overwrite current roster.
+                    workspaceGradeClients.delete(target.id);
+                    if (quickGradeTarget === target) bootstrap.Modal.getOrCreateInstance(document.getElementById('quickGradeModal')).hide();
+                    if (currentPracticeRosterData.some(x => x.PracticeId === target.id))
+                        loadClassPracticeRoster($('#practice-filter-class').val(), $('#practice-filter-topic').val());
+                    Swal.fire({ icon: 'success', text: receipt.message, timer: 1500, showConfirmButton: false });
+                }
+            };
+            let client = workspaceGradeClients.get(target.id);
+            if (client && !client.needsRetention()) { workspaceGradeClients.delete(target.id);client = null; }
+            if (client) {
+                target.workspaceGrade = client; client.attach(adapter);
+                return Promise.resolve(true);
+            }
+            // Bounded in-memory pending collection. Never evict an unresolved exact nonce.
+            for (const [id, item] of workspaceGradeClients) if (!item.needsRetention()) workspaceGradeClients.delete(id);
+            if (workspaceGradeClients.size >= 128) {
+                setQuickGradeMessage('Có nhiều yêu cầu chưa xác nhận. Hãy đối soát các yêu cầu đang chờ hoặc tải lại trang.');
+                return Promise.resolve(false);
+            }
+            client = window.itexamWorkspaceGrade.create(target.id, adapter);
+            workspaceGradeClients.set(target.id, client);target.workspaceGrade = client;
+            return client.start();
+        }
+        $('#btn-status-modal-grade').on('click', function () {
+            if (quickGradeTarget && !quickGradeTarget.isExam) quickGradeTarget.workspaceGrade?.status();
+        });
+        $('#btn-reload-modal-grade').on('click', function () {
+            if (quickGradeTarget && !quickGradeTarget.isExam) quickGradeTarget.workspaceGrade?.reload();
+        });
 
         // Lưu trữ danh sách sĩ số lớp vừa tải về để lọc nhanh theo Trạng thái (Đã nộp / Đang làm / Chưa làm)
         let currentExamRosterData = [];
@@ -2075,7 +2146,9 @@
 
         function openQuickGrade(target, draft) {
             if (!Number.isInteger(target.id) || target.id < 0 || !window.bootstrap) return;
+            forgetSettledWorkspaceGrade(quickGradeTarget);
             quickGradeTarget = target;
+            $('#btn-status-modal-grade, #btn-reload-modal-grade').addClass('d-none').prop('disabled', true);
             const student = target.student;
             $('#modal-grade-heading').text(target.isExam ? 'Chấm điểm phần thực hành' : 'Chấm điểm Bài thực hành');
             $('#modal-grade-student-name').text(student.StudentName + ' (' + student.ClassName + ')');
@@ -2116,8 +2189,11 @@
                 setQuickGradeMessage(null);
                 $('#modal-grade-score-label').text('Điểm số (0 – 10, để trống nếu chỉ nhận xét)');
                 $('#modal-grade-max').text('/ 10');
-                $('#modal-grade-score-input').val(draft ? draft.score : (student.Score ?? ''));
-                $('#modal-grade-feedback-input').val(draft ? draft.feedback : (student.TeacherFeedback || ''));
+                // Active mode must refresh exact current values before editing; legacy draft
+                // restoration is unchanged only when server proves legacy mode.
+                $('#modal-grade-score-input').val('');
+                $('#modal-grade-feedback-input').val('');
+                request = openWorkspaceGradeClient(target, draft, $saveButton);
             }
 
             bootstrap.Modal.getOrCreateInstance(document.getElementById('quickGradeModal')).show();
@@ -2129,6 +2205,7 @@
                 const target = quickGradeTarget;
                 if (!target) return null;
                 const isExam = target.isExam;
+                if (!isExam && !target.workspaceGrade?.isLegacy()) return null; // no typed score/feedback/token persistence
                 return {
                     id: target.id,
                     isExam,
@@ -2171,6 +2248,7 @@
                 event.preventDefault();
                 return;
             }
+            forgetSettledWorkspaceGrade(quickGradeTarget);
             quickGradeTarget = null;
         });
 
@@ -2204,6 +2282,11 @@
             if (!target || $btn.prop('disabled')) return;
             if (target.isExam) {
                 saveExamPracticeGrades(target, $btn, false);
+                return;
+            }
+
+            if (!target.workspaceGrade?.isLegacy()) {
+                target.workspaceGrade?.save($('#modal-grade-score-input').val(), $('#modal-grade-feedback-input').val());
                 return;
             }
 

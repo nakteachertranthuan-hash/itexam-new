@@ -811,6 +811,7 @@
     <Content Include="Views\Account\LoginTransfer.cshtml" />
     <Content Include="Scripts\login-owner-alerts.js" />
     <Content Include="Scripts\expired-form-recovery.js" />
+    <Content Include="Scripts\workspace-grade-intent.js" />
     <Content Include="Scripts\matching-question.js" />
     <Content Include="Scripts\fill-blank-text.js" />
     <Content Include="Scripts\requiredJS\jquery.signalR-2.4.3.min.js" />
