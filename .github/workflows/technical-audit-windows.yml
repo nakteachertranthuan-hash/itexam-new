@@ -2,7 +2,7 @@ name: ITExam Windows audit verification
 on:
   push:
     branches:
-      - qa/technical-audit-g3-combined-login-cpu-gate
+      - qa/technical-audit-g3-combined-login-monotonic
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/qa/technical-audit-g3-combined-login-cpu-gate' && github.event_name == 'push'
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/qa/technical-audit-g3-combined-login-monotonic' && github.event_name == 'push'
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
