@@ -30,6 +30,7 @@ namespace itexam_v2
             app.MapSignalR(new HubConfiguration { EnableJavaScriptProxies = false });
             ExamPracticeCaptureWorker.Start();
             PracticeDriveQueueWorker.Start();
+            ExamExpiryBackgroundWorker.Start();
         }
     }
 }

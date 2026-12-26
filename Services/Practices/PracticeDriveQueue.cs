@@ -256,15 +256,29 @@ OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserte
             ApplyResult apply = null;
             string error = null;
             bool permanent = false;
+            using (var operation = CancellationTokenSource.CreateLinkedTokenSource(stopping))
             using (var renewing = CancellationTokenSource.CreateLinkedTokenSource(stopping))
+            using (var fence = new DriveMutationLease(ct => RenewLeaseOnceAsync(claim.Id, token, ct), operation.Token))
             {
-                Task heartbeat = RenewLeaseAsync(claim.Id, token, renewing.Token);
+                Task heartbeat = RenewLeaseAsync(claim.Id, token, renewing.Token, operation);
                 try
                 {
-                    apply = await RunAsync(storage, folderStore, claim, token, stopping);
+                    await DriveMutationLease.CheckAsync(true, operation.Token);
+                    apply = await RunAsync(storage, folderStore, claim, token, operation.Token);
+                    await DriveMutationLease.CheckAsync(true, operation.Token);
                 }
                 catch (LeaseLostException)
                 {
+                    return true;
+                }
+                catch (DriveMutationLeaseLostException)
+                {
+                    await ReconcileStaleReopenAsync(claim, stopping);
+                    return true;
+                }
+                catch (OperationCanceledException) when (operation.IsCancellationRequested && !stopping.IsCancellationRequested)
+                {
+                    await ReconcileStaleReopenAsync(claim, stopping);
                     return true;
                 }
                 catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
@@ -283,6 +297,69 @@ OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserte
 
             await CompleteAsync(claim, token, apply, error, permanent, stopping);
             return true;
+        }
+
+        // If a writer-grant reply arrives after lease loss, the remote effect may have committed.
+        // Do not use its result. Re-arm closure on a target already closed/reassigned, fencing any
+        // older lock completion. This is compensation, not a claim of atomicity across SQL/Drive.
+        private static async Task ReconcileStaleReopenAsync(Claim claim, CancellationToken stopping)
+        {
+            if (claim.JobKind != PracticeDriveJobKind.ReopenExamFile && claim.JobKind != PracticeDriveJobKind.ReopenPracticeFile)
+                return;
+            try
+            {
+                using (var db = OpenDb())
+                using (var transaction = db.Database.BeginTransaction())
+                {
+                    if (claim.JobKind == PracticeDriveJobKind.ReopenExamFile)
+                    {
+                        var attemptId = await db.ExamPracticeArtifacts.AsNoTracking().Where(a => a.Id == claim.TargetId)
+                            .Select(a => (int?)a.AttemptId).SingleOrDefaultAsync(stopping);
+                        if (!attemptId.HasValue) return;
+                        await ExamPracticeCaptureOutbox.LockAttemptAsync(db, attemptId.Value, stopping);
+                        var artifact = await db.ExamPracticeArtifacts.Include(a => a.Attempt.Exam)
+                            .SingleOrDefaultAsync(a => a.Id == claim.TargetId, stopping);
+                        if (artifact == null || (CanReopenExam(artifact, DateTime.Now) &&
+                            await ExamStudentStillAuthorizedAsync(db, artifact, stopping))) return;
+
+                        artifact.EditUrl = null;
+                        artifact.DriveLockedAt = null;
+                        artifact.SubmittedViewerVerifiedAtUtc = null;
+                        artifact.SubmittedViewerError = "Quyền chỉnh sửa cần được xác minh lại.";
+                        bool capture = ExamPracticeCaptureOutbox.IsSubmitted(artifact.Attempt.Status) && !artifact.Attempt.VoidedAtUtc.HasValue;
+                        await ExamPracticeCaptureOutbox.RearmAfterStaleGrantAsync(db, artifact, capture, stopping);
+                        await db.SaveChangesAsync(stopping);
+                        transaction.Commit();
+                        ExamPracticeCaptureWorker.Wake();
+                        return;
+                    }
+
+                    await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, claim.TargetId);
+                    var practice = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == claim.TargetId, stopping);
+                    if (practice == null || practice.Topic == null) return;
+                    if (CanResumePractice(practice, DateTime.Now) && practice.Topic.IsPublished &&
+                        await PracticeStudentStillAuthorizedAsync(db, practice, stopping)) return;
+                    if (practice.Status == PracticeStatus.InProgress && !(practice.EditExpiresAt <= DateTime.Now))
+                        PracticeWorkspaceService.MarkPracticeClosed(practice, DateTime.Now, submitted: false);
+                    var job = await FindForUpdateAsync(db, PracticeDriveJobKind.LockPracticeFile, practice.Id);
+                    if (job == null)
+                        await EnqueueAsync(db, PracticeDriveJobKind.LockPracticeFile, practice.Id);
+                    else
+                    {
+                        job.LeaseToken = null;
+                        job.LeaseUntilUtc = null;
+                        Rearm(job, DateTime.UtcNow);
+                    }
+                    await db.SaveChangesAsync(stopping);
+                    transaction.Commit();
+                    PracticeDriveQueueWorker.Wake();
+                }
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                Trace.TraceWarning("Stale Drive reopen reconciliation deferred: jobId={0}; exception={1}", claim.Id, ex.GetType().Name);
+            }
         }
 
         private static Task<ApplyResult> RunAsync(IPracticeFileStorage storage, IPracticeFolderStore folderStore, Claim claim,
@@ -617,20 +694,27 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
             practice?.AccessMode == WorkspaceAccessMode.AnyoneViewOnly &&
             (practice.Status == PracticeStatus.Submitted || practice.Status == PracticeStatus.Reviewed || practice.Status == PracticeStatus.Graded);
 
-        private static async Task RenewLeaseAsync(int jobId, Guid token, CancellationToken stopping)
+        private static async Task<bool> RenewLeaseOnceAsync(int jobId, Guid token, CancellationToken stopping)
+        {
+            using (var db = OpenDb())
+            {
+                return await db.Database.ExecuteSqlCommandAsync(@"
+UPDATE dbo.PracticeDriveJobs SET LeaseUntilUtc=DATEADD(second, @p2, SYSUTCDATETIME())
+WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", stopping, jobId, token, LeaseSeconds) == 1;
+            }
+        }
+
+        private static async Task RenewLeaseAsync(int jobId, Guid token, CancellationToken stopping, CancellationTokenSource operation)
         {
             try
             {
                 while (!stopping.IsCancellationRequested)
                 {
                     await Task.Delay(TimeSpan.FromSeconds(LeaseSeconds / 4), stopping);
-                    using (var db = OpenDb())
+                    if (!await RenewLeaseOnceAsync(jobId, token, stopping))
                     {
-                        int updated = await db.Database.ExecuteSqlCommandAsync(@"
-UPDATE dbo.PracticeDriveJobs SET LeaseUntilUtc=DATEADD(second, @p2, SYSUTCDATETIME())
-WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", stopping, jobId, token, LeaseSeconds);
-                        if (updated != 1)
-                            return;
+                        operation.Cancel();
+                        return;
                     }
                 }
             }
@@ -639,6 +723,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", stopping
             }
             catch (Exception ex)
             {
+                operation.Cancel();
                 Trace.TraceWarning("Practice Drive lease renewal failed: jobId={0}; exception={1}", jobId, ex.GetType().Name);
             }
         }

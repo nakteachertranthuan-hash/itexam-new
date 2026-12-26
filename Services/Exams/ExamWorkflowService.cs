@@ -888,11 +888,8 @@ SET @inserted += @@ROWCOUNT;
             if (currentUser == null || !currentUser.IsTeacher || !currentUser.SchoolId.HasValue)
                 return model_Result<PracticalGradingQueueViewModel>.Fail("Bạn không có quyền chấm bài thực hành.");
 
-            if (examId.HasValue)
-                await FinalizeExpiredAttemptsForExamAsync(examId.Value, currentUser);
-            else
-                await FinalizeExpiredAttemptsAsync(currentUser);
-
+            // Read-only grading dashboard/ZIP GETs. The independent expiry worker finalizes
+            // abandoned attempts; explicit grade-import POSTs retain their scoped fallback.
             int schoolId = currentUser.SchoolId.Value;
             var assignments = AccessScopeService.TeachingAssignments(_db.TeacherClassAssignments.AsNoTracking(),
                 currentUser, _accessScope.GetEffectiveTeacherSubjectId(currentUser), includeArchivedClasses: true);
@@ -1244,7 +1241,8 @@ SET @inserted += @@ROWCOUNT;
                 if (artifact == null)
                     return model_Result<bool>.Fail("Không tìm thấy tệp Google Drive cần xác minh lại.");
 
-                if (artifact.DriveLockedAt.HasValue && artifact.DriveVerifiedAtUtc.HasValue && string.IsNullOrWhiteSpace(artifact.CaptureError))
+                if (ExamPracticeCaptureWorker.HasCaptureEvidence(artifact) && artifact.SubmittedViewerVerifiedAtUtc.HasValue &&
+                    string.IsNullOrWhiteSpace(artifact.SubmittedViewerError))
                     return model_Result<bool>.Success(true);
 
                 await ExamPracticeCaptureOutbox.EnqueueAsync(_db, artifact, attempt.SubmitTime, attempt.ExpiresAt,
@@ -1451,11 +1449,17 @@ SET @inserted += @@ROWCOUNT;
                 stopping.ThrowIfCancellationRequested();
                 try
                 {
-                    if (!await FinalizeExpiredAttemptAsync(id))
+                    if (!await FinalizeExpiredAttemptAsync(id, stopping))
                         continue;
                 }
-                catch (Exception)
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested) { throw; }
+                catch (Exception ex)
                 {
+                    // Transaction disposed without commit. Do not let accepted/tracked entities
+                    // from that failed attempt bleed into a later SaveChanges on the scoped request.
+                    foreach (var entry in _db.ChangeTracker.Entries().ToList())
+                        entry.State = EntityState.Detached;
+                    Trace.TraceWarning("Scoped expiry deferred: attemptId={0}; exception={1}", id, ex.GetType().Name);
                     continue;
                 }
                 finalized++;
@@ -1463,18 +1467,33 @@ SET @inserted += @@ROWCOUNT;
             return finalized;
         }
 
-        private async Task<bool> FinalizeExpiredAttemptAsync(int attemptId)
+        internal static bool HasResolvedExpirySchool(ExamAttempt attempt)
         {
+            int? schoolId = attempt?.Exam?.SchoolId;
+            if (!schoolId.HasValue || attempt.Student == null || attempt.Student.Id != attempt.StudentId)
+                return false;
+            // Historical class snapshot is authoritative across a later student transfer; a legacy
+            // attempt without one may be finalized only if the current school resolves consistently.
+            return attempt.ClassId.HasValue
+                ? attempt.SchoolClass != null && attempt.SchoolClass.Id == attempt.ClassId.Value && attempt.SchoolClass.SchoolId == schoolId.Value
+                : attempt.Student.SchoolId == schoolId;
+        }
+
+        internal async Task<bool> FinalizeExpiredAttemptAsync(int attemptId, CancellationToken stopping = default)
+        {
+            if (QaIsolation.Enabled) return false;
             using (var transaction = _db.Database.BeginTransaction())
             {
                 await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", attemptId)
-                    .ToListAsync();
-                var attempt = await _db.ExamAttempts.FirstOrDefaultAsync(a => a.Id == attemptId);
-                if (attempt == null || !CanSweepExpired(attempt, _clock.LegacyLocalNow()))
+                    .ToListAsync(stopping);
+                var attempt = await _db.ExamAttempts.Include(a => a.Exam).Include(a => a.Student).Include(a => a.SchoolClass)
+                    .FirstOrDefaultAsync(a => a.Id == attemptId, stopping);
+                if (attempt == null || attempt.VoidedAtUtc.HasValue || !HasResolvedExpirySchool(attempt) ||
+                    !CanSweepExpired(attempt, _clock.LegacyLocalNow()))
                     return false;
-                await _db.Entry(attempt).Collection(a => a.Answers).LoadAsync();
+                await _db.Entry(attempt).Collection(a => a.Answers).LoadAsync(stopping);
                 var examQuestions = await _db.ExamQuestions.Include(eq => eq.Question).AsNoTracking()
-                    .Where(eq => eq.ExamId == attempt.ExamId).ToListAsync();
+                    .Where(eq => eq.ExamId == attempt.ExamId).ToListAsync(stopping);
                 bool queuedCapture = await GradeAndFinalizeAttemptInternalAsync(attempt, examQuestions, true, attempt.ExpiresAt);
                 transaction.Commit();
                 if (queuedCapture)
@@ -1723,6 +1742,8 @@ SET @inserted += @@ROWCOUNT;
                 CapturedAt = a.CapturedAt,
                 DriveLockedAt = a.DriveLockedAt,
                 DriveVerifiedAtUtc = a.DriveVerifiedAtUtc,
+                SubmittedViewerVerifiedAtUtc = a.SubmittedViewerVerifiedAtUtc,
+                SubmittedViewerError = a.SubmittedViewerError,
                 CaptureError = a.CaptureError == null || a.CaptureError == "" ? a.CaptureError :
                     (a.CaptureError.StartsWith("Tệp bị sửa lúc ") || a.CaptureError.StartsWith("Tệp có chỉnh sửa của "))
                         ? SafeErrors.LateCaptureNotice : SafeErrors.CaptureFailureNotice

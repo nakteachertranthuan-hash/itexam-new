@@ -429,6 +429,10 @@
     <Compile Include="Migrations\202612260815000_AddLocalLoginThrottle.Designer.cs">
       <DependentUpon>202612260815000_AddLocalLoginThrottle.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202612261515000_AddSubmittedViewerVerification.cs" />
+    <Compile Include="Migrations\202612261515000_AddSubmittedViewerVerification.Designer.cs">
+      <DependentUpon>202612261515000_AddSubmittedViewerVerification.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\202612240243030_AddExamFocusMonitoring.Designer.cs">
       <DependentUpon>202612240243030_AddExamFocusMonitoring.cs</DependentUpon>
     </Compile>
@@ -957,6 +961,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612240243030_AddExamFocusMonitoring.resx">
       <DependentUpon>202612240243030_AddExamFocusMonitoring.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612261515000_AddSubmittedViewerVerification.resx">
+      <DependentUpon>202612261515000_AddSubmittedViewerVerification.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612250000000_AddExamResultPolicyAndAnswerRevision.resx">
       <DependentUpon>202612250000000_AddExamResultPolicyAndAnswerRevision.cs</DependentUpon>

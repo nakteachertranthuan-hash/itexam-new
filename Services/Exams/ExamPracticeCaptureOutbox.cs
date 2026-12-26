@@ -42,7 +42,12 @@ namespace itexam_v2.Services.Exams
             await db.Database.SqlQuery<int>("SELECT ArtifactId FROM dbo.ExamPracticeCaptureJobs WITH (UPDLOCK) WHERE ArtifactId = @p0", artifact.Id)
                 .ToListAsync();
             var job = await db.ExamPracticeCaptureJobs.FindAsync(artifact.Id);
-            if (job != null && ((!capture || job.CaptureRequested) && (!retryFailed || !job.FailedAtUtc.HasValue)))
+            bool publicationRetry = capture && retryFailed &&
+                ((artifact.DriveVerificationCutoff.HasValue && ExamPracticeCaptureWorker.HasCaptureEvidence(artifact)) ||
+                 (artifact.AppType == WorkspaceAppType.DrawIO && artifact.CapturedAt.HasValue &&
+                  !string.IsNullOrWhiteSpace(artifact.DrawingFileId))) && !artifact.SubmittedViewerVerifiedAtUtc.HasValue;
+            if (job != null && ((!capture || job.CaptureRequested) &&
+                (!retryFailed || (!job.FailedAtUtc.HasValue && !(publicationRetry && !job.AvailableAtUtc.HasValue && !job.LeaseToken.HasValue)))))
                 return false;
 
             if (job == null)
@@ -54,21 +59,56 @@ namespace itexam_v2.Services.Exams
             if (capture && artifact.AppType != WorkspaceAppType.DrawIO)
             {
                 artifact.DriveVerificationCutoff = CaptureCutoff(artifact, submitTime, expiresAt, useLegacyCutoff);
-                artifact.DriveVerifiedAtUtc = null;
-                artifact.DriveVerifiedModifiedUtc = null;
-                artifact.DriveVerifiedRevisionId = null;
+                if (!publicationRetry)
+                {
+                    artifact.DriveVerifiedAtUtc = null;
+                    artifact.DriveVerifiedModifiedUtc = null;
+                    artifact.DriveVerifiedRevisionId = null;
+                }
+            }
+            if (capture)
+            {
+                artifact.SubmittedViewerVerifiedAtUtc = null;
+                artifact.SubmittedViewerError = null;
             }
 
             job.CaptureRequested = capture;
             if (!job.LeaseToken.HasValue || job.LeaseUntilUtc <= DateTime.UtcNow)
             {
                 job.Attempts = 0;
+                job.PublicationAttempts = 0;
+                job.PublicationOnly = publicationRetry;
                 job.AvailableAtUtc = DateTime.UtcNow;
                 job.LeaseToken = null;
                 job.LeaseUntilUtc = null;
             }
             job.FailedAtUtc = null;
             return true;
+        }
+
+        internal static async Task RearmAfterStaleGrantAsync(ItExamDbContext db, ExamPracticeArtifact artifact,
+            bool capture, CancellationToken stopping)
+        {
+            QaIsolation.ThrowIfEnabled();
+            await db.Database.SqlQuery<int>("SELECT ArtifactId FROM dbo.ExamPracticeCaptureJobs WITH (UPDLOCK, HOLDLOCK) WHERE ArtifactId=@p0",
+                artifact.Id).ToListAsync(stopping);
+            var job = await db.ExamPracticeCaptureJobs.FindAsync(stopping, artifact.Id);
+            if (job == null)
+            {
+                job = new ExamPracticeCaptureJob { ArtifactId = artifact.Id, Artifact = artifact };
+                db.ExamPracticeCaptureJobs.Add(job);
+            }
+            job.CaptureRequested = capture;
+            job.Attempts = 0;
+            job.PublicationAttempts = 0;
+            job.PublicationOnly = false;
+            job.AvailableAtUtc = DateTime.UtcNow;
+            job.FailedAtUtc = null;
+            // Fence any completion whose readback predated the possible stale grant.
+            job.LeaseToken = null;
+            job.LeaseUntilUtc = null;
+            if (capture)
+                artifact.DriveVerificationCutoff = CaptureCutoff(artifact, artifact.Attempt.SubmitTime, artifact.Attempt.ExpiresAt, useLegacyCutoff: true);
         }
 
         internal static async Task SweepAsync(CancellationToken stopping)

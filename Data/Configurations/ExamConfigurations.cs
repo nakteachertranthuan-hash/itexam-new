@@ -195,6 +195,8 @@ namespace itexam_v2.Data.Configurations
             Property(x => x.PermissionId).HasMaxLength(200);
             Property(x => x.EditUrl).HasMaxLength(1000);
             Property(x => x.DriveVerifiedRevisionId).HasMaxLength(200);
+            Property(x => x.SubmittedViewerVerifiedAtUtc).HasColumnType("datetime2");
+            Property(x => x.SubmittedViewerError).HasMaxLength(500);
             Property(x => x.Content).IsMaxLength();
             Property(x => x.ContentType).HasMaxLength(100);
             Property(x => x.CaptureError).HasMaxLength(500);

@@ -14,6 +14,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Google;
 using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
 using itexam_v2.Data;
 using itexam_v2.Migrations;
 using itexam_v2.Models.Cloud;
@@ -213,6 +214,8 @@ namespace itexam_v2.Tests
             PracticeDriveQueue.OpenDb = () => OpenContext(connectionString);
             try
             {
+                await AssertConcurrentStudentTopicStartsAsync(connectionString);
+
                 // A QA-like expired practice with a stored Drive reference and no queued work:
                 // the isolated sweep must not create a job, access Drive, or alter the row.
                 int isolatedPracticeId;
@@ -445,10 +448,116 @@ namespace itexam_v2.Tests
                 Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.True);
                 Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.True, "The stale lock must queue a new viewer grant.");
                 Assert.That(drive.Published, Is.EqualTo(new[] { fileId, fileId }));
+
+                // Force a stale reopen after the fake remote grant returns. The old owner may not
+                // mark the closed practice editable; compensation schedules a fresh close/readback.
+                using (var db = OpenContext(connectionString))
+                {
+                    var practice = await db.StudentPractices.SingleAsync(p => p.Id == practiceId);
+                    practice.Status = PracticeStatus.InProgress;
+                    practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
+                    practice.EditExpiresAt = null;
+                    practice.ClosedOrSubmittedAt = null;
+                    await db.SaveChangesAsync();
+                    using (var tx = db.Database.BeginTransaction())
+                    {
+                        await PracticeDriveQueue.EnqueueAsync(db, PracticeDriveJobKind.ReopenPracticeFile, practiceId);
+                        await db.SaveChangesAsync();
+                        tx.Commit();
+                    }
+                }
+                int beforeStaleOpen = drive.OpenCalls;
+                drive.OnLock = null;
+                drive.OnOpen = async () =>
+                {
+                    using (var db = OpenContext(connectionString))
+                    {
+                        var job = await db.PracticeDriveJobs.SingleAsync(j =>
+                            j.Kind == PracticeDriveJobKind.ReopenPracticeFile && j.TargetId == practiceId);
+                        job.LeaseToken = Guid.NewGuid();
+                        job.LeaseUntilUtc = DateTime.UtcNow.AddSeconds(-1);
+                        job.AvailableAtUtc = DateTime.UtcNow.AddSeconds(-1);
+                        var practice = await db.StudentPractices.SingleAsync(p => p.Id == practiceId);
+                        PracticeWorkspaceService.MarkPracticeClosed(practice, DateTime.Now, submitted: true);
+                        await db.SaveChangesAsync();
+                    }
+                };
+                Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.True);
+                using (var db = OpenContext(connectionString))
+                {
+                    var closed = db.StudentPractices.Single(p => p.Id == practiceId);
+                    Assert.That(closed.Status, Is.EqualTo(PracticeStatus.Submitted));
+                    Assert.That(closed.AccessMode, Is.EqualTo(WorkspaceAccessMode.AnyoneViewOnly));
+                    Assert.That(db.PracticeDriveJobs.Any(j => j.TargetId == practiceId && j.Kind == PracticeDriveJobKind.LockPracticeFile), Is.True);
+                }
+                drive.OnOpen = null;
+                Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.True, "Successor consumes the stale reopening job.");
+                Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.True, "Fresh closing job republishes verified reader.");
+                Assert.That(drive.OpenCalls, Is.EqualTo(beforeStaleOpen + 1));
+                using (var db = OpenContext(connectionString))
+                    Assert.That(db.PracticeDriveJobs.Any(j => j.TargetId == practiceId), Is.False);
             }
             finally
             {
                 PracticeDriveQueue.OpenDb = previousOpen;
+            }
+        }
+
+        private static async Task AssertConcurrentStudentTopicStartsAsync(string cs)
+        {
+            int topicId, studentId;
+            UserSessionModel studentSession;
+            using (var db = OpenContext(cs))
+            {
+                var student = db.Users.Include(u => u.SchoolClass).Single(u => u.Username == "hs_khoi6");
+                studentId = student.Id;
+                studentSession = new UserSessionModel { UserId = student.Id, Role = UserRole.Student,
+                    SchoolId = student.SchoolId, ClassId = student.ClassId, Grade = student.SchoolClass.Grade, FullName = "QA fixture" };
+                var topic = new PracticeTopic { Title = "G2-start-lock-fixture", Grade = student.SchoolClass.Grade,
+                    SchoolId = student.SchoolId, AppType = WorkspaceAppType.GoogleDocs, IsPublished = true, CreatedByUserId = student.Id };
+                db.PracticeTopics.Add(topic);
+                await db.SaveChangesAsync();
+                topicId = topic.Id;
+            }
+
+            string resource = "ITExam.Practice.StudentTopic." + studentId + "." + topicId;
+            using (var first = OpenContext(cs))
+            using (var second = OpenContext(cs))
+            using (var firstTx = first.Database.BeginTransaction())
+            using (var secondTx = second.Database.BeginTransaction())
+            {
+                Assert.That(await PracticeWorkspaceService.AcquireStudentTopicLockAsync(first, studentId, topicId), Is.True);
+                Assert.That(await second.Database.SqlQuery<int>("SELECT APPLOCK_TEST('public',@p0,'Exclusive','Transaction')", resource).SingleAsync(), Is.Zero);
+                firstTx.Rollback();
+                Assert.That(await PracticeWorkspaceService.AcquireStudentTopicLockAsync(second, studentId, topicId), Is.True);
+                secondTx.Commit();
+            }
+
+            var fake = new QueueDrive();
+            foreach (int concurrency in new[] { 2, 10, 30 })
+            {
+                var calls = Enumerable.Range(0, concurrency).Select(async _ =>
+                {
+                    using (var db = OpenContext(cs))
+                        return await new PracticeWorkspaceService(db, fake, storageVersion: () => PracticeStorageVersions.V1)
+                            .StartOrResumePracticeAsync(topicId, studentSession);
+                });
+                var results = await Task.WhenAll(calls);
+                Assert.That(results.All(r => r.IsSuccess), Is.True, "All concurrent clients resume the same practice.");
+                Assert.That(results.Select(r => r.Data.Id).Distinct().Count(), Is.EqualTo(1));
+            }
+            using (var db = OpenContext(cs))
+            {
+                var rows = await db.StudentPractices.Where(p => p.StudentId == studentId && p.TopicId == topicId).ToListAsync();
+                Assert.That(rows.Count, Is.EqualTo(1));
+                int createdPracticeId = rows[0].Id;
+                var job = await db.PracticeDriveJobs.SingleAsync(j => j.TargetId == createdPracticeId && j.Kind == PracticeDriveJobKind.CreatePracticeFile);
+                Assert.That(fake.CreateCalls, Is.Zero);
+                // Synthetic test cleanup only, not a business-data deduplication migration.
+                db.PracticeDriveJobs.Remove(job);
+                db.StudentPractices.Remove(rows[0]);
+                db.PracticeTopics.Remove(await db.PracticeTopics.FindAsync(topicId));
+                await db.SaveChangesAsync();
             }
         }
 

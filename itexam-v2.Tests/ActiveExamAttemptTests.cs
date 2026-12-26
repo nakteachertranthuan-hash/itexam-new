@@ -48,7 +48,7 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public void ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback()
+        public async Task ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback()
         {
             var configured = Environment.GetEnvironmentVariable("ITEXAM_MIGRATION_TEST_SQL");
             if (string.IsNullOrWhiteSpace(configured))
@@ -63,15 +63,31 @@ namespace itexam_v2.Tests
 
             const string previous = "202612240243030_AddExamFocusMonitoring";
             const string latest = "202612250000000_AddExamResultPolicyAndAnswerRevision";
+            const string throttle = "202612260815000_AddLocalLoginThrottle";
+            const string publication = "202612261515000_AddSubmittedViewerVerification";
             var migrator = new DbMigrator(new Configuration
             {
                 TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
             });
 
             const string legacyPayload = "{\"selectedId\":\"A\"}";
-            int legacyExamId, legacyAnswerId;
+            int legacyExamId, legacyAnswerId, legacyArtifactId;
+            var ordered = migrator.GetLocalMigrations().ToArray();
+            Assert.That(ordered.Length, Is.EqualTo(44));
+            Assert.That(ordered.Skip(41), Is.EqualTo(new[] { latest, throttle, publication }));
             migrator.Update();
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
+            // Rehearse the subsequent rollback/upgrade chain at SQL Server 2016 compatibility.
+            using (var conn = new SqlConnection(sql.ConnectionString))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    command.CommandText = "ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 130";
+                    command.ExecuteNonQuery();
+                }
+            }
+            AssertExactMigrationStage(sql.ConnectionString, 44, publication, true, 4);
             using (var db = OpenContext(sql.ConnectionString))
             {
                 Assert.That(db.Database.CompatibleWithModel(true), Is.True, "Latest EF model must match migration history.");
@@ -95,6 +111,16 @@ namespace itexam_v2.Tests
                 db.SaveChanges();
                 legacyAnswerId = answer.Id;
                 Assert.That(db.ExamAttemptAnswers.Single(a => a.Id == legacyAnswerId).AnswerRevision, Is.EqualTo(7L));
+                var artifact = new ExamPracticeArtifact { AttemptId = attempt.Id, QuestionId = questionId,
+                    StudentId = student.Id, SchoolId = exam.SchoolId ?? student.SchoolId.Value, AppType = WorkspaceAppType.GoogleDocs,
+                    CapturedAt = DateTime.Now, DriveVerifiedAtUtc = DateTime.UtcNow, DriveLockedAt = DateTime.Now,
+                    SubmittedViewerVerifiedAtUtc = DateTime.UtcNow, SubmittedViewerError = "synthetic publication state" };
+                db.ExamPracticeArtifacts.Add(artifact);
+                db.SaveChanges();
+                legacyArtifactId = artifact.Id;
+                db.ExamPracticeCaptureJobs.Add(new ExamPracticeCaptureJob
+                    { ArtifactId = artifact.Id, CaptureRequested = true, PublicationAttempts = 3, PublicationOnly = true });
+                db.SaveChanges();
             }
             migrator.Update(previous);
             using (var conn = new SqlConnection(sql.ConnectionString))
@@ -108,6 +134,24 @@ namespace itexam_v2.Tests
             }
 
             migrator.Update(latest);
+            using (var conn = new SqlConnection(sql.ConnectionString))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    command.CommandText = "SELECT CASE WHEN COL_LENGTH('dbo.ExamPracticeArtifacts','SubmittedViewerVerifiedAtUtc') IS NULL AND COL_LENGTH('dbo.ExamPracticeArtifacts','SubmittedViewerError') IS NULL AND COL_LENGTH('dbo.ExamPracticeCaptureJobs','PublicationAttempts') IS NULL AND COL_LENGTH('dbo.ExamPracticeCaptureJobs','PublicationOnly') IS NULL THEN 1 ELSE 0 END";
+                    Assert.That(command.ExecuteScalar(), Is.EqualTo(1));
+                }
+            }
+            // Historical Phase 1 replay remains pinned to schema 42. Raw migration 43
+            // must precede model migration 44; check exact native metadata at each boundary
+            // before opening a DbContext compiled for the current model.
+            AssertExactMigrationStage(sql.ConnectionString, 42, latest, false, 0);
+            migrator.Update(throttle);
+            AssertExactMigrationStage(sql.ConnectionString, 43, throttle, true, 0);
+            migrator.Update(publication);
+            AssertExactMigrationStage(sql.ConnectionString, 44, publication, true, 4);
+            Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             using (var db = OpenContext(sql.ConnectionString))
             {
                 Assert.That(db.Database.CompatibleWithModel(true), Is.True);
@@ -120,6 +164,15 @@ namespace itexam_v2.Tests
                 Assert.That(migrated.EarnedScore, Is.EqualTo(1m));
                 Assert.That(db.ExamAttemptAnswers.All(a => a.AnswerRevision == 0), Is.True);
                 Assert.That(new Exam().AllowStudentViewResult, Is.False);
+                var migratedArtifact = db.ExamPracticeArtifacts.Single(a => a.Id == legacyArtifactId);
+                Assert.That(migratedArtifact.CapturedAt, Is.Not.Null);
+                Assert.That(migratedArtifact.DriveVerifiedAtUtc, Is.Not.Null);
+                Assert.That(migratedArtifact.SubmittedViewerVerifiedAtUtc, Is.Null);
+                Assert.That(migratedArtifact.SubmittedViewerError, Is.Null);
+                var migratedJob = db.ExamPracticeCaptureJobs.Single(j => j.ArtifactId == legacyArtifactId);
+                Assert.That(migratedJob.CaptureRequested, Is.True);
+                Assert.That(migratedJob.PublicationAttempts, Is.Zero);
+                Assert.That(migratedJob.PublicationOnly, Is.False);
             }
             int newExamId;
             using (var conn = new SqlConnection(sql.ConnectionString))
@@ -138,8 +191,112 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
             {
                 Assert.That(db.Exams.Single(e => e.Id == newExamId).AllowStudentViewResult, Is.False);
             }
-            migrator.Update(); // Restore all newer operational migrations after the 40->42 rollback exercise.
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
+            // No teacher request: the independent worker processes expired attempts with fresh
+            // contexts. A synthetic failing first row must not prevent a later healthy row, and
+            // two independent finalizers of the same remaining row produce exactly one result.
+            await AssertIndependentExpiryWorkerAsync(sql.ConnectionString, legacyExamId, newExamId);
+        }
+
+        private static void AssertExactMigrationStage(string cs, int count, string latest,
+            bool hasThrottle, int publicationColumns)
+        {
+            using (var conn = new SqlConnection(cs))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    command.CommandText = @"
+SELECT COUNT_BIG(*), MAX(MigrationId),
+    SUM(CASE WHEN ContextKey=N'itexam_v2.Migrations.Configuration' THEN 1 ELSE 0 END),
+    CASE WHEN OBJECT_ID(N'dbo.LocalLoginThrottleBuckets',N'U') IS NULL THEN 0 ELSE 1 END,
+    CASE WHEN COL_LENGTH(N'dbo.ExamPracticeArtifacts',N'SubmittedViewerVerifiedAtUtc') IS NULL THEN 0 ELSE 1 END +
+    CASE WHEN COL_LENGTH(N'dbo.ExamPracticeArtifacts',N'SubmittedViewerError') IS NULL THEN 0 ELSE 1 END +
+    CASE WHEN COL_LENGTH(N'dbo.ExamPracticeCaptureJobs',N'PublicationAttempts') IS NULL THEN 0 ELSE 1 END +
+    CASE WHEN COL_LENGTH(N'dbo.ExamPracticeCaptureJobs',N'PublicationOnly') IS NULL THEN 0 ELSE 1 END
+, (SELECT CAST(compatibility_level AS int) FROM sys.databases WHERE database_id=DB_ID())
+FROM dbo.__MigrationHistory;";
+                    using (var reader = command.ExecuteReader())
+                    {
+                        Assert.That(reader.Read(), Is.True);
+                        Assert.That(reader.GetInt64(0), Is.EqualTo((long)count));
+                        Assert.That(reader.GetString(1), Is.EqualTo(latest));
+                        Assert.That(reader.GetInt32(2), Is.EqualTo(count));
+                        Assert.That(reader.GetInt32(3), Is.EqualTo(hasThrottle ? 1 : 0));
+                        Assert.That(reader.GetInt32(4), Is.EqualTo(publicationColumns));
+                        Assert.That(reader.GetInt32(5), Is.EqualTo(130));
+                        Assert.That(reader.Read(), Is.False);
+                    }
+                }
+            }
+            TestContext.Progress.WriteLine("Integrated private SQL migration stage: " + count +
+                "; raw throttle=" + hasThrottle + "; publication columns=" + publicationColumns);
+        }
+
+        private static async Task AssertIndependentExpiryWorkerAsync(string cs, int examA, int examB)
+        {
+            int first, second;
+            DateTime now = DateTime.Now, expires = now.AddMinutes(-1);
+            using (var db = OpenContext(cs))
+            {
+                var student = db.Users.Single(u => u.Username == "hs_khoi6");
+                var exam1 = db.Exams.Single(e => e.Id == examA);
+                var exam2 = db.Exams.Single(e => e.Id == examB);
+                exam1.SchoolId = student.SchoolId;
+                exam2.SchoolId = student.SchoolId;
+                var a = new ExamAttempt { ExamId = examA, StudentId = student.Id, ClassId = student.ClassId,
+                    Status = ExamAttemptStatus.Doing, ExpiresAt = expires, StartTime = expires.AddMinutes(-5) };
+                var b = new ExamAttempt { ExamId = examB, StudentId = student.Id, ClassId = student.ClassId,
+                    Status = ExamAttemptStatus.Doing, ExpiresAt = expires, StartTime = expires.AddMinutes(-5) };
+                db.ExamAttempts.Add(a);
+                db.ExamAttempts.Add(b);
+                await db.SaveChangesAsync();
+                first = a.Id; second = b.Id;
+            }
+            int openings = 0;
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            var cursor = await ExamExpiryBackgroundWorker.SweepBatchAsync(() =>
+            {
+                if (++openings == 2) throw new InvalidOperationException("synthetic poisoned work item");
+                return OpenContext(cs);
+            }, 0, now, CancellationToken.None);
+            Assert.That(cursor, Is.EqualTo(second));
+            using (var db = OpenContext(cs))
+            {
+                Assert.That(db.ExamAttempts.Single(a => a.Id == first).Status, Is.EqualTo(ExamAttemptStatus.Doing));
+                var healthy = db.ExamAttempts.Single(a => a.Id == second);
+                Assert.That(healthy.Status, Is.EqualTo(ExamAttemptStatus.TimeoutSubmitted));
+                Assert.That((healthy.SubmitTime.Value - expires).Duration(), Is.LessThan(TimeSpan.FromMilliseconds(5)));
+            }
+            TestContext.Progress.WriteLine("G2 isolated expiry batch (one poisoned + one healthy) elapsed ms: " + elapsed.ElapsedMilliseconds);
+            Assert.That(await ExamExpiryBackgroundWorker.SweepBatchAsync(() => OpenContext(cs), cursor, now, CancellationToken.None), Is.Zero);
+            async Task<bool> FinalizeOne()
+            {
+                using (var db = OpenContext(cs))
+                {
+                    var service = new ExamWorkflowService(db,
+                        new AuthVerificationService(db, new itexam_v2.Helpers.Session.SessionHelper()), new QuestionStrategyFactory());
+                    return await service.FinalizeExpiredAttemptAsync(first, CancellationToken.None);
+                }
+            }
+            var finalized = await Task.WhenAll(FinalizeOne(), FinalizeOne());
+            Assert.That(finalized.Count(x => x), Is.EqualTo(1));
+            using (var db = OpenContext(cs))
+            {
+                Assert.That(db.ExamAttempts.Single(a => a.Id == first).Status, Is.EqualTo(ExamAttemptStatus.TimeoutSubmitted));
+                var schoolless = db.Exams.Single(e => e.Id == examB);
+                schoolless.SchoolId = null;
+                var student = db.Users.Single(u => u.Username == "hs_khoi6");
+                var unresolved = new ExamAttempt { ExamId = examB, StudentId = student.Id, ClassId = student.ClassId,
+                    Status = ExamAttemptStatus.Doing, ExpiresAt = expires };
+                db.ExamAttempts.Add(unresolved);
+                await db.SaveChangesAsync();
+                var service = new ExamWorkflowService(db,
+                    new AuthVerificationService(db, new itexam_v2.Helpers.Session.SessionHelper()), new QuestionStrategyFactory());
+                Assert.That(await service.FinalizeExpiredAttemptAsync(unresolved.Id, CancellationToken.None), Is.False);
+                Assert.That(unresolved.Status, Is.EqualTo(ExamAttemptStatus.Doing));
+                Assert.That(unresolved.SubmitTime, Is.Null);
+            }
         }
 
         [Test]

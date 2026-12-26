@@ -249,6 +249,9 @@ namespace itexam_v2.Models.Entities
         public DateTime? DriveVerifiedAtUtc { get; set; }
         public DateTime? DriveVerifiedModifiedUtc { get; set; }
         public string DriveVerifiedRevisionId { get; set; }
+        // Capture and submitted viewer publication are independent. Null means not yet verified.
+        public DateTime? SubmittedViewerVerifiedAtUtc { get; set; }
+        public string SubmittedViewerError { get; set; }
 
         public byte[] Content { get; set; }
         public string ContentType { get; set; }
@@ -273,6 +276,8 @@ namespace itexam_v2.Models.Entities
         public int ArtifactId { get; set; }
         public bool CaptureRequested { get; set; }
         public int Attempts { get; set; }
+        public int PublicationAttempts { get; set; }
+        public bool PublicationOnly { get; set; }
         public DateTime? AvailableAtUtc { get; set; }
         public DateTime? LeaseUntilUtc { get; set; }
         public Guid? LeaseToken { get; set; }

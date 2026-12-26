@@ -94,4 +94,103 @@ namespace itexam_v2.Services.Exams
             }
         }
     }
+    /// <summary>
+    /// System-owned bounded expiry maintenance. It has no user-facing route or authorization bypass:
+    /// an attempt is rechecked under its existing SQL row lock before finalizing. Fresh contexts
+    /// isolate grading/SQL failures, and the cursor advances even on corrupt attempts.
+    /// No promise of exact-time processing while the IIS application pool is asleep.
+    /// </summary>
+    internal sealed class ExamExpiryBackgroundWorker : IRegisteredObject
+    {
+        internal const int BatchSize = 50;
+        private static int _started;
+        private static int _running;
+        private static int _cursor;
+        private readonly Timer _timer;
+
+        private ExamExpiryBackgroundWorker()
+        {
+            _timer = new Timer(_ => Wake(), null, Timeout.Infinite, Timeout.Infinite);
+            HostingEnvironment.RegisterObject(this);
+            _timer.Change(TimeSpan.Zero, TimeSpan.FromSeconds(15));
+        }
+
+        internal static void Start()
+        {
+            if (!QaIsolation.Enabled && HostingEnvironment.IsHosted && Interlocked.Exchange(ref _started, 1) == 0)
+                _ = new ExamExpiryBackgroundWorker();
+        }
+
+        public void Stop(bool immediate)
+        {
+            _timer.Dispose();
+            HostingEnvironment.UnregisterObject(this);
+        }
+
+        private static void Wake()
+        {
+            if (QaIsolation.Enabled || !HostingEnvironment.IsHosted || Interlocked.Exchange(ref _running, 1) != 0)
+                return;
+            try { HostingEnvironment.QueueBackgroundWorkItem(RunAsync); }
+            catch (Exception ex)
+            {
+                Interlocked.Exchange(ref _running, 0);
+                Trace.TraceWarning("Exam expiry wake failed: {0}", ex.GetType().Name);
+            }
+        }
+
+        private static async Task RunAsync(CancellationToken stopping)
+        {
+            try
+            {
+                if (!QaIsolation.Enabled)
+                    _cursor = await SweepBatchAsync(() => new ItExamDbContext(), _cursor, DateTime.Now, stopping);
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
+            catch (Exception ex) { Trace.TraceWarning("Exam expiry worker failed: {0}", ex.GetType().Name); }
+            finally { Interlocked.Exchange(ref _running, 0); }
+        }
+
+        internal static IQueryable<int> CandidateIds(IQueryable<itexam_v2.Models.Entities.ExamAttempt> attempts,
+            int afterId, DateTime now)
+        {
+            DateTime graceEnded = ExamWorkflowService.ExpirySweepCutoff(now);
+            return attempts.Where(a => a.Id > afterId && a.Status == ExamAttemptStatus.Doing && a.VoidedAtUtc == null &&
+                a.Exam != null && a.Exam.SchoolId.HasValue && a.ExpiresAt < graceEnded).OrderBy(a => a.Id).Select(a => a.Id).Take(BatchSize);
+        }
+
+        internal static async Task<int> SweepBatchAsync(Func<ItExamDbContext> openDb, int afterId, DateTime now,
+            CancellationToken stopping)
+        {
+            if (QaIsolation.Enabled) return afterId;
+            int[] ids;
+            using (var db = openDb())
+                ids = await CandidateIds(db.ExamAttempts.AsNoTracking(), afterId, now).ToArrayAsync(stopping);
+            if (ids.Length == 0) return 0; // rotate to the beginning, including any earlier failed rows
+            var elapsed = Stopwatch.StartNew();
+            foreach (int id in ids)
+            {
+                stopping.ThrowIfCancellationRequested();
+                // A failed or malformed attempt must not starve healthier later rows forever.
+                afterId = id;
+                try
+                {
+                    using (var db = openDb())
+                    {
+                        var service = new ExamWorkflowService(db, new AuthVerificationService(db, new SessionHelper()),
+                            new QuestionStrategyFactory());
+                        await service.FinalizeExpiredAttemptAsync(id, stopping);
+                    }
+                }
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    Trace.TraceWarning("Exam expiry deferred: attemptId={0}; exception={1}", id, ex.GetType().Name);
+                }
+                if (elapsed.Elapsed >= TimeSpan.FromSeconds(10))
+                    break;
+            }
+            return afterId;
+        }
+    }
 }

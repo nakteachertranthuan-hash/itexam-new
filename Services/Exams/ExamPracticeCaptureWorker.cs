@@ -100,6 +100,7 @@ namespace itexam_v2.Services.Exams
             public int ArtifactId { get; set; }
             public int Attempts { get; set; }
             public bool CaptureRequested { get; set; }
+            public bool PublicationOnly { get; set; }
         }
 
         internal static async Task<bool> ProcessNextAsync(IPracticeFileStorage storage, CancellationToken stopping)
@@ -121,7 +122,7 @@ namespace itexam_v2.Services.Exams
 )
 UPDATE next_job SET Attempts=CASE WHEN Attempts < @p2 THEN Attempts+1 ELSE @p2 END,
     LeaseToken=@p0, LeaseUntilUtc=DATEADD(second, @p1, SYSUTCDATETIME())
-OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", token, LeaseSeconds, MaxAttempts + 1)
+OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested, inserted.PublicationOnly;", token, LeaseSeconds, MaxAttempts + 1)
                     .SingleOrDefaultAsync(stopping);
                 if (claim == null)
                     return false;
@@ -134,13 +135,26 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", toke
             bool capture = claim.CaptureRequested && claim.Attempts <= MaxAttempts;
             if (claim.Attempts <= MaxAttempts || !artifact.DriveLockedAt.HasValue)
             {
+                using (var operation = CancellationTokenSource.CreateLinkedTokenSource(stopping))
                 using (var renewing = CancellationTokenSource.CreateLinkedTokenSource(stopping))
+                using (var fence = new DriveMutationLease(ct => RenewLeaseOnceAsync(claim.ArtifactId, token, ct), operation.Token))
                 {
-                    Task heartbeat = RenewLeaseAsync(claim.ArtifactId, token, renewing.Token);
+                    Task heartbeat = RenewLeaseAsync(claim.ArtifactId, token, renewing.Token, operation);
                     try
                     {
+                        await DriveMutationLease.CheckAsync(true, operation.Token);
                         error = await ProcessDriveAsync(storage, artifact, capture,
-                            PracticeStorageSettings.AutoCapturePracticePdf, stopping, submitted: claim.CaptureRequested);
+                            PracticeStorageSettings.AutoCapturePracticePdf, operation.Token, submitted: claim.CaptureRequested,
+                            publicationOnly: claim.PublicationOnly && claim.CaptureRequested);
+                        await DriveMutationLease.CheckAsync(true, operation.Token);
+                    }
+                    catch (DriveMutationLeaseLostException)
+                    {
+                        return true;
+                    }
+                    catch (OperationCanceledException) when (operation.IsCancellationRequested && !stopping.IsCancellationRequested)
+                    {
+                        return true;
                     }
                     catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
                     {
@@ -161,7 +175,7 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", toke
         }
 
         internal static async Task<string> ProcessDriveAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact,
-            bool capture, bool archivePdf, CancellationToken stopping, bool submitted = false)
+            bool capture, bool archivePdf, CancellationToken stopping, bool submitted = false, bool publicationOnly = false)
         {
             await DriveSlots.WaitAsync(stopping);
             try
@@ -172,17 +186,47 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", toke
                         await ExamPracticeService.TryPublishSubmittedArtifactAsync(storage, artifact);
                     return null;
                 }
-                if (!artifact.DriveLockedAt.HasValue)
+                bool wasLocked = artifact.DriveLockedAt.HasValue;
+                if (!wasLocked)
                     await ExamPracticeService.LockDriveArtifactAsync(storage, artifact);
                 if (!capture)
                     return null;
 
-                var verification = await storage.VerifyPracticeFileAsync(artifact.CloudFileId, artifact.DriveVerificationCutoff.Value);
-                ExamPracticeService.StoreDriveVerification(artifact, verification);
-                if (artifact.CaptureError != null)
-                    return artifact.CaptureError;
-
-                artifact.CapturedAt = artifact.CapturedAt ?? DateTime.Now;
+                // After capture was committed, retries for reader publication must not discard or
+                // overwrite the capture timestamp/revision. Only first capture (or explicit recheck)
+                // verifies/stores the evidence. Publication will still re-read the remote ACL.
+                if (publicationOnly && wasLocked && artifact.DriveVerificationCutoff.HasValue && HasCaptureEvidence(artifact))
+                {
+                    // Independently verify the *same* revision/modified timestamp against the persisted
+                    // cutoff, but never replace verified capture evidence just to publish a reader.
+                    try
+                    {
+                        var current = await storage.VerifyPracticeFileAsync(artifact.CloudFileId, artifact.DriveVerificationCutoff.Value);
+                        if (current.Error != null || !current.ModifiedUtc.HasValue ||
+                            current.ModifiedUtc != artifact.DriveVerifiedModifiedUtc ||
+                            !string.Equals(current.RevisionId, artifact.DriveVerifiedRevisionId, StringComparison.Ordinal))
+                        {
+                            artifact.SubmittedViewerVerifiedAtUtc = null;
+                            artifact.SubmittedViewerError = "Tệp Google Drive không còn khớp với phiên bản bài đã xác minh.";
+                            return null;
+                        }
+                    }
+                    catch (Exception ex) when (!(ex is OperationCanceledException))
+                    {
+                        artifact.SubmittedViewerVerifiedAtUtc = null;
+                        artifact.SubmittedViewerError = DriveBusyException.IsBusy(ex) ?
+                            DriveBusyException.UserMessage : "Chưa thể xác minh lại phiên bản để cấp quyền chỉ xem.";
+                        return null;
+                    }
+                }
+                else
+                {
+                    var verification = await storage.VerifyPracticeFileAsync(artifact.CloudFileId, artifact.DriveVerificationCutoff.Value);
+                    ExamPracticeService.StoreDriveVerification(artifact, verification);
+                    if (artifact.CaptureError != null)
+                        return artifact.CaptureError;
+                    artifact.CapturedAt = artifact.CapturedAt ?? DateTime.Now;
+                }
                 await ExamPracticeService.TryPublishSubmittedArtifactAsync(storage, artifact);
                 if (archivePdf && !(artifact.Content?.Length > 0 &&
                     string.Equals(artifact.ContentType, "application/pdf", StringComparison.OrdinalIgnoreCase)))
@@ -195,20 +239,27 @@ OUTPUT inserted.ArtifactId, inserted.Attempts, inserted.CaptureRequested;", toke
             }
         }
 
-        private static async Task RenewLeaseAsync(int artifactId, Guid token, CancellationToken stopping)
+        private static async Task<bool> RenewLeaseOnceAsync(int artifactId, Guid token, CancellationToken stopping)
+        {
+            using (var db = new ItExamDbContext())
+            {
+                return await db.Database.ExecuteSqlCommandAsync(@"
+UPDATE dbo.ExamPracticeCaptureJobs SET LeaseUntilUtc=DATEADD(second, @p2, SYSUTCDATETIME())
+WHERE ArtifactId=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", stopping, artifactId, token, LeaseSeconds) == 1;
+            }
+        }
+
+        private static async Task RenewLeaseAsync(int artifactId, Guid token, CancellationToken stopping, CancellationTokenSource operation)
         {
             try
             {
                 while (!stopping.IsCancellationRequested)
                 {
                     await Task.Delay(TimeSpan.FromSeconds(LeaseSeconds / 4), stopping);
-                    using (var db = new ItExamDbContext())
+                    if (!await RenewLeaseOnceAsync(artifactId, token, stopping))
                     {
-                        int updated = await db.Database.ExecuteSqlCommandAsync(@"
-UPDATE dbo.ExamPracticeCaptureJobs SET LeaseUntilUtc=DATEADD(second, @p2, SYSUTCDATETIME())
-WHERE ArtifactId=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", stopping, artifactId, token, LeaseSeconds);
-                        if (updated != 1)
-                            return;
+                        operation.Cancel();
+                        return;
                     }
                 }
             }
@@ -217,6 +268,7 @@ WHERE ArtifactId=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", 
             }
             catch (Exception ex)
             {
+                operation.Cancel();
                 Trace.TraceWarning("Exam Drive lease renewal failed: artifactId={0}; exception={1}", artifactId, ex.GetType().Name);
             }
         }
@@ -253,6 +305,8 @@ WHERE ArtifactId=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", 
                     (error == null && claim.CaptureRequested && claim.Attempts > MaxAttempts))
                 {
                     job.Attempts = 0;
+                    job.PublicationAttempts = 0;
+                    job.PublicationOnly = false;
                     job.AvailableAtUtc = now;
                     if (artifact.DriveLockedAt.HasValue)
                         job.FailedAtUtc = null;
@@ -270,6 +324,15 @@ WHERE ArtifactId=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", 
                         artifact.DriveVerifiedRevisionId = result.DriveVerifiedRevisionId;
                         artifact.Content = result.Content;
                         artifact.ContentType = result.ContentType;
+                        artifact.SubmittedViewerVerifiedAtUtc = result.SubmittedViewerVerifiedAtUtc;
+                        artifact.SubmittedViewerError = result.SubmittedViewerError;
+                        if (result.SubmittedViewerError != null)
+                            failed = SchedulePublicationFailure(job, now);
+                        else
+                        {
+                            job.PublicationAttempts = 0;
+                            job.PublicationOnly = false;
+                        }
                     }
                 }
                 else
@@ -281,7 +344,33 @@ WHERE ArtifactId=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", 
                 transaction.Commit();
             }
             if (failed)
-                Trace.TraceError("Exam Drive capture exhausted retries: attemptId={0}; artifactId={1}", result.AttemptId, claim.ArtifactId);
+                Trace.TraceError("Exam Drive {0} exhausted retries: attemptId={1}; artifactId={2}",
+                    result.SubmittedViewerError != null && error == null ? "publication" : "capture",
+                    result.AttemptId, claim.ArtifactId);
+        }
+
+        internal static bool HasCaptureEvidence(ExamPracticeArtifact artifact) =>
+            artifact.DriveLockedAt.HasValue && artifact.CapturedAt.HasValue && artifact.DriveVerifiedAtUtc.HasValue &&
+            string.IsNullOrWhiteSpace(artifact.CaptureError);
+
+        internal static bool SchedulePublicationFailure(ExamPracticeCaptureJob job, DateTime now)
+        {
+            // Reset capture budget for the independently retried publication, preserving verified
+            // content. A failed publication has its own bounded attempts and never sets CaptureError.
+            job.Attempts = 0;
+            job.PublicationOnly = true;
+            if (job.PublicationAttempts < MaxAttempts)
+                job.PublicationAttempts++;
+            if (job.PublicationAttempts < MaxAttempts)
+            {
+                job.AvailableAtUtc = now.Add(RetryDelay(job.PublicationAttempts));
+                job.FailedAtUtc = null;
+                return false;
+            }
+            bool firstFailure = !job.FailedAtUtc.HasValue;
+            job.AvailableAtUtc = null;
+            job.FailedAtUtc = job.FailedAtUtc ?? now;
+            return firstFailure;
         }
 
         internal static bool ScheduleFailure(ExamPracticeCaptureJob job, ExamPracticeArtifact artifact,
@@ -300,6 +389,7 @@ WHERE ArtifactId=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", 
             artifact.DriveVerifiedAtUtc = null;
             artifact.DriveVerifiedModifiedUtc = null;
             artifact.DriveVerifiedRevisionId = null;
+            artifact.SubmittedViewerVerifiedAtUtc = null;
             return firstFailure;
         }
 

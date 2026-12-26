@@ -30,10 +30,13 @@ jobs:
             'Migrations/202612260815000_AddLocalLoginThrottle.cs' = '9087464bac2a723dd1d16340941ba12b48e150b7'
             'Migrations/202612260815000_AddLocalLoginThrottle.Designer.cs' = '42a86d37631c07139be09c303431d58595db6b20'
             'Migrations/202612260815000_AddLocalLoginThrottle.resx' = '266d20e6c59105a688734d5a085b691f40a24363'
+            'Migrations/202612261515000_AddSubmittedViewerVerification.cs' = 'f08fa35f930d520ade636abde8d059a8c97c3609'
+            'Migrations/202612261515000_AddSubmittedViewerVerification.Designer.cs' = '1c508c2a882d7f176a05fe8e81a37cf3a42dd4b0'
+            'Migrations/202612261515000_AddSubmittedViewerVerification.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
           }
           foreach ($path in $pins.Keys) {
             $blob = (& git rev-parse ("HEAD:" + $path)).Trim()
-            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43 pin changed.' }
+            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43/44 pin changed.' }
           }
       - uses: microsoft/setup-msbuild@v2
       - name: Prepare disposable configuration
@@ -179,6 +182,33 @@ jobs:
             if ($cases.Count -ne $requiredGroups[$prefix] -or @($cases | Where-Object { $_.result -ne 'Passed' }).Count -ne 0) {
               throw "Mandatory integrated G1 case group missing/failed: $prefix"
             }
+          }
+          $g2Cases = @(
+            'ItExam.Tests.ExamPracticeTests.ExpiryScopeHoldsUnresolvedSchoolAndRespectsHistoricalClass',
+            'ItExam.Tests.ExamPracticeTests.IndependentExpiryCursorAdvancesBeyondABatchOfPermanentlyInvalidRows',
+            'ItExam.Tests.PracticalGradingQueueTests.QueueDoesNotFinalizeAttemptsFromReadOnlyGet',
+            'itexam_v2.Tests.PracticeDriveTests.CreateOnceNeverDeletesPotentiallyEditedDuplicate',
+            'itexam_v2.Tests.PracticeDriveTests.CreateOnceRecoversLostReplyByPersistedRequestKey',
+            'itexam_v2.Tests.PracticeDriveTests.FailedOwnerRestrictionStillAttemptsKnownPublicWriterDowngrade',
+            'itexam_v2.Tests.PracticeDriveTests.GoogleViewerOptionsRequireAnExistingDirectUnlistedReader("{\"id\":\"link\",\"type\":\"anyone\",\"role\":\"reader\",\"allowFileDiscovery\":false,\"permissionDetails\":[{\"inherited\":true,\"role\":\"reader\"}]}",False,False)',
+            'itexam_v2.Tests.PracticeDriveTests.InheritedWriterPreventsPauseAndSubmittedPublication',
+            'itexam_v2.Tests.PracticeDriveTests.LeaseLossBeforeMutationDoesNotSendAnyDriveWrite',
+            'itexam_v2.Tests.PracticeDriveTests.LegacySharedDriveRepairDoesNotPublishAnInheritedOrganizer',
+            'itexam_v2.Tests.PracticeDriveTests.ReaderCreateLostReplyReconcilesWithoutCreatingADuplicate',
+            'itexam_v2.Tests.PracticeDriveTests.ReaderPublicationRepairsDiscoverableLinkAndPreservesInheritedReader',
+            'itexam_v2.Tests.PracticeDriveTests.ReopenRecoversLostNamedGrantReplyOnlyForVerifiedIdentity',
+            'itexam_v2.Tests.PracticeDriveTests.SubmittedDrawingContainsKnownPublicWriterDespiteInheritedCommenter',
+            'itexam_v2.Tests.PracticeDriveTests.SubmittedReadbackRejectsEffectivePrivilegeOnLaterPermissionPage("commenter")',
+            'itexam_v2.Tests.PracticeDriveTests.SubmittedReadbackRejectsEffectivePrivilegeOnLaterPermissionPage("writer")',
+            'itexam_v2.Tests.PracticeDriveTests.SuccessfulPatchIsNotProofOfOwnerContentRestriction(False)',
+            'itexam_v2.Tests.PracticeDriveTests.SuccessfulPatchIsNotProofOfOwnerContentRestriction(True)',
+            'itexam_v2.Tests.PracticeDriveTests.SuccessfulRemoteGrantAfterLeaseLossIsNotAcknowledged',
+            'itexam_v2.Tests.PracticeStorageV2Tests.Outbox_PublicationFailureRetainsCaptureAndRetriesWithIndependentBudget',
+            'itexam_v2.Tests.PracticeStorageV2Tests.Outbox_PublicationRetryNeverPublishesChangedVerifiedRevision'
+          )
+          foreach ($fullName in $g2Cases) {
+            $node = $report.SelectSingleNode("//test-case[@fullname='$fullName']")
+            if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory integrated G2 case missing/failed: $fullName" }
           }
       - name: Publish NUnit results
         if: always()

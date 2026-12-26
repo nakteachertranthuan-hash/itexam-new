@@ -264,6 +264,8 @@ namespace itexam_v2.Models.Exams
         public DateTime? CapturedAt { get; set; }
         public DateTime? DriveLockedAt { get; set; }
         public DateTime? DriveVerifiedAtUtc { get; set; }
+        public DateTime? SubmittedViewerVerifiedAtUtc { get; set; }
+        public string SubmittedViewerError { get; set; }
         public string CaptureError { get; set; }
 
         public bool HasPdfSnapshot => AppType != WorkspaceAppType.DrawIO && HasContent;
@@ -276,7 +278,8 @@ namespace itexam_v2.Models.Exams
         {
             get
             {
-                if (!HasVerifiedOriginal || string.IsNullOrWhiteSpace(CloudFileId))
+                if (!HasVerifiedOriginal || !SubmittedViewerVerifiedAtUtc.HasValue ||
+                    !string.IsNullOrWhiteSpace(SubmittedViewerError) || string.IsNullOrWhiteSpace(CloudFileId))
                     return null;
                 switch (AppType)
                 {

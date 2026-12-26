@@ -437,6 +437,72 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task Outbox_PublicationFailureRetainsCaptureAndRetriesWithIndependentBudget()
+        {
+            var cutoff = DateTime.Now;
+            var drive = new FakeDrive { ModifiedUtc = cutoff.AddSeconds(-1).ToUniversalTime(), PublicationUnavailable = true };
+            var artifact = new ExamPracticeArtifact
+            {
+                AppType = WorkspaceAppType.GoogleDocs, CloudFileId = "doc", PermissionId = "u:student", EditUrl = "editable",
+                DriveVerificationCutoff = cutoff
+            };
+            Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, false, CancellationToken.None), Is.Null);
+            var captured = artifact.CapturedAt;
+            var verified = artifact.DriveVerifiedAtUtc;
+            var revision = artifact.DriveVerifiedRevisionId;
+            Assert.That(verified, Is.Not.Null);
+            Assert.That(artifact.CaptureError, Is.Null);
+            Assert.That(artifact.SubmittedViewerError, Is.Not.Null);
+            Assert.That(artifact.SubmittedViewerVerifiedAtUtc, Is.Null);
+            Assert.That(ExamWorkflowService.ArtifactSummary.Compile()(artifact).OriginalViewUrl, Is.Null);
+            Assert.That(ExamWorkflowService.ArtifactSummary.Compile()(artifact).BlocksGrading, Is.False);
+
+            var job = new ExamPracticeCaptureJob { Attempts = 4 };
+            var now = DateTime.UtcNow;
+            for (int i = 1; i <= ExamPracticeCaptureWorker.MaxAttempts; i++)
+            {
+                Assert.That(ExamPracticeCaptureWorker.SchedulePublicationFailure(job, now), Is.EqualTo(i == ExamPracticeCaptureWorker.MaxAttempts));
+                Assert.That(job.PublicationAttempts, Is.EqualTo(i));
+                Assert.That(job.Attempts, Is.Zero);
+                Assert.That(job.PublicationOnly, Is.True);
+            }
+            Assert.That(job.AvailableAtUtc, Is.Null);
+            Assert.That(job.FailedAtUtc, Is.EqualTo(now));
+            drive.PublicationUnavailable = false;
+            Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, false, CancellationToken.None,
+                publicationOnly: true), Is.Null);
+            Assert.That(drive.VerificationCalls, Is.EqualTo(2), "Publication retry rechecks the same stored version without replacing capture evidence.");
+            Assert.That(artifact.CapturedAt, Is.EqualTo(captured));
+            Assert.That(artifact.DriveVerifiedAtUtc, Is.EqualTo(verified));
+            Assert.That(artifact.DriveVerifiedRevisionId, Is.EqualTo(revision));
+            Assert.That(artifact.SubmittedViewerVerifiedAtUtc, Is.Not.Null);
+            Assert.That(artifact.SubmittedViewerError, Is.Null);
+            Assert.That(ExamWorkflowService.ArtifactSummary.Compile()(artifact).OriginalViewUrl, Does.Contain("/doc/view"));
+        }
+
+        [Test]
+        public async Task Outbox_PublicationRetryNeverPublishesChangedVerifiedRevision()
+        {
+            var cutoff = DateTime.Now;
+            var drive = new FakeDrive { ModifiedUtc = cutoff.AddSeconds(-2).ToUniversalTime(), PublicationUnavailable = true };
+            var artifact = new ExamPracticeArtifact { AppType = WorkspaceAppType.GoogleDocs, CloudFileId = "doc",
+                PermissionId = "u:student", DriveVerificationCutoff = cutoff };
+            await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, false, CancellationToken.None);
+            var verified = artifact.DriveVerifiedAtUtc;
+            var modified = artifact.DriveVerifiedModifiedUtc;
+            drive.PublicationUnavailable = false;
+            drive.ModifiedUtc = cutoff.AddSeconds(-1).ToUniversalTime(); // on time, but a different version
+            Assert.That(await ExamPracticeCaptureWorker.ProcessDriveAsync(drive, artifact, true, false,
+                CancellationToken.None, publicationOnly: true), Is.Null);
+            Assert.That(drive.SubmittedViewerCalls, Is.EqualTo(1), "Do not publish a changed version.");
+            Assert.That(artifact.SubmittedViewerVerifiedAtUtc, Is.Null);
+            Assert.That(artifact.SubmittedViewerError, Is.Not.Null);
+            Assert.That(artifact.DriveVerifiedAtUtc, Is.EqualTo(verified));
+            Assert.That(artifact.DriveVerifiedModifiedUtc, Is.EqualTo(modified));
+            Assert.That(artifact.CaptureError, Is.Null);
+        }
+
+        [Test]
         public void Outbox_DoesNotClaimLockedWhenDriveFailsAndRetryBackoffIsBounded()
         {
             var drive = new FakeDrive();
@@ -772,10 +838,12 @@ namespace itexam_v2.Tests
                 return Task.CompletedTask;
             }
             public int SubmittedViewerCalls { get; private set; }
+            public bool PublicationUnavailable { get; set; }
 
             public Task SetSubmittedPracticeViewerAsync(string fileId, string permissionId, WorkspaceAppType appType, bool allowPrivateDrawing = false)
             {
                 SubmittedViewerCalls++;
+                if (PublicationUnavailable) throw Api(HttpStatusCode.Forbidden);
                 return Task.CompletedTask;
             }
             public Task<string> GrantPracticeViewerAsync(string cloudFileId, string studentPermissionId, string teacherEmail, DateTime? cutoffLocal = null, DateTime? expiresAtUtc = null)
