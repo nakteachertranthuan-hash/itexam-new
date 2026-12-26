@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 4
+          fetch-depth: 5
           ref: ${{ github.sha }}
       - name: Verify exact isolated PDF adapter source and pinned schema51
         shell: powershell
@@ -30,13 +30,16 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Unexpected integration source commit.' }
           if ((& git status --porcelain --untracked-files=no)) { throw 'Tracked checkout must be clean.' }
 
-          if ((& git rev-parse HEAD^).Trim() -cne '379aa2d95c28238522784ab96694bf5db862cced' -or
-              (& git rev-parse HEAD^^).Trim() -cne '0b52de8950292bf0ba67dbb34e9d5b18512fc8b1' -or
-              (& git rev-parse HEAD^^^).Trim() -cne 'd103038f3b3347b112649d412e692cf348c19c40') { throw 'Wrong exact adapter allocation correction ancestry.' }
+          if ((& git rev-parse HEAD^).Trim() -cne 'ab6f801b3d112d2f3a4a2af63bcbe3d923530f5d' -or
+              (& git rev-parse HEAD^^).Trim() -cne '379aa2d95c28238522784ab96694bf5db862cced' -or
+              (& git rev-parse HEAD^^^).Trim() -cne '0b52de8950292bf0ba67dbb34e9d5b18512fc8b1' -or
+              (& git rev-parse HEAD^^^^).Trim() -cne 'd103038f3b3347b112649d412e692cf348c19c40') { throw 'Wrong exact reviewed adapter ancestry.' }
           $childChanged = @(& git diff-tree --no-commit-id --name-only -r HEAD)
-          $childAllowed = @('.github/workflows/technical-audit-g2-topic-pdf-adapter.yml','Services/CloudStorage/GoogleTopicPdfStaging.cs','itexam-v2.Tests/GoogleTopicPdfStagingTests.cs')
-          if ($LASTEXITCODE -ne 0 -or @(Compare-Object ($childAllowed | Sort-Object) ($childChanged | Sort-Object) -CaseSensitive).Count -ne 0) { throw 'Unexpected allocation correction paths.' }
-          $diagChanged = @(& git diff-tree --no-commit-id --name-only -r HEAD^)
+          if ($LASTEXITCODE -ne 0 -or $childChanged.Count -ne 1 -or $childChanged[0] -cne '.github/workflows/technical-audit-g2-topic-pdf-adapter.yml') { throw 'Full focused restoration is workflow-only.' }
+          $allocationChanged = @(& git diff-tree --no-commit-id --name-only -r HEAD^)
+          $allocationAllowed = @('.github/workflows/technical-audit-g2-topic-pdf-adapter.yml','Services/CloudStorage/GoogleTopicPdfStaging.cs','itexam-v2.Tests/GoogleTopicPdfStagingTests.cs')
+          if ($LASTEXITCODE -ne 0 -or @(Compare-Object ($allocationAllowed | Sort-Object) ($allocationChanged | Sort-Object) -CaseSensitive).Count -ne 0) { throw 'Unexpected allocation correction paths.' }
+          $diagChanged = @(& git diff-tree --no-commit-id --name-only -r HEAD^^)
           $diagAllowed = @('.github/workflows/technical-audit-g2-topic-pdf-adapter.yml','itexam-v2.Tests/GoogleTopicPdfStagingTests.cs')
           if ($LASTEXITCODE -ne 0 -or @(Compare-Object ($diagAllowed | Sort-Object) ($diagChanged | Sort-Object) -CaseSensitive).Count -ne 0) { throw 'Unexpected preceding diagnostic paths.' }
           $reviewedPaths = @(
@@ -49,7 +52,7 @@ jobs:
             'docs/technical-audit-g2-topic-pdf-adapter.md',
             '.github/workflows/technical-audit-g2-topic-pdf-adapter.yml'
           )
-          $changed = @(& git diff-tree --no-commit-id --name-only -r HEAD^^)
+          $changed = @(& git diff-tree --no-commit-id --name-only -r HEAD^^^)
           if ($LASTEXITCODE -ne 0 -or @(Compare-Object ($reviewedPaths | Sort-Object) ($changed | Sort-Object) -CaseSensitive).Count -ne 0) { throw 'Unexpected adapter source paths.' }
           $pins = @{
             'Migrations/202612260815000_AddLocalLoginThrottle.cs' = '9087464bac2a723dd1d16340941ba12b48e150b7'
@@ -207,27 +210,56 @@ jobs:
           if (-not $syntheticMachineKey.StartsWith('<machineKey ')) { throw 'Missing generated synthetic test key.' }
           $cfg = $cfg.Replace('__SYNTHETIC_MACHINE_KEY__',$syntheticMachineKey)
           Set-Content -Path 'itexam-v2.Tests/bin/Release/itexam-v2.Tests.exe.config' -Value $cfg -Encoding UTF8
-      - name: Focused exact offline SDK diagnostic only
+      - name: Focused exact native migration, fake PDF primitive and offline SDK adapter verification
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          & .\itexam-v2.Tests\bin\Release\itexam-v2.Tests.exe '--test=itexam_v2.Tests.GoogleTopicPdfStagingTests.OfflineExactTopicPdfSdkCreateReadbackScopeAndNoResubmission' --result=TestResult.xml --labels=On
+          $cs = [System.Data.SqlClient.SqlConnectionStringBuilder]::new($env:ITEXAM_MIGRATION_TEST_SQL)
+          $expected = 'ITExam_Migration_${{ github.run_id }}_${{ github.run_attempt }}'
+          if ($cs.DataSource -cne '(localdb)\ITExam_CI' -or -not $cs.IntegratedSecurity -or $cs.InitialCatalog -cne $expected -or
+              $cs.AttachDBFilename -or $cs.FailoverPartner) { throw 'Unexpected exact private migration catalog.' }
+          $cs['Initial Catalog'] = 'master'
+          $c = [System.Data.SqlClient.SqlConnection]::new($cs.ConnectionString)
+          try {
+            $c.Open()
+            $cmd = $c.CreateCommand()
+            try {
+              $cmd.CommandText = "SELECT CASE WHEN CONVERT(int,SERVERPROPERTY('IsLocalDB'))=1 AND DB_ID(@name) IS NULL THEN 1 ELSE 0 END"
+              [void]$cmd.Parameters.AddWithValue('@name',$expected)
+              if ([int]$cmd.ExecuteScalar() -ne 1) { throw 'Migration test requires fresh private LocalDB catalog.' }
+            } finally { $cmd.Dispose() }
+          } finally { $c.Dispose() }
+          & .\itexam-v2.Tests\bin\Release\itexam-v2.Tests.exe '--test=itexam_v2.Tests.ActiveExamAttemptTests.ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback,itexam_v2.Tests.PracticeTopicPdfPrimitiveTests.DormantTopicPdfPrimitiveExactPrivateSqlFakeRemoteAndCleanup,itexam_v2.Tests.GoogleTopicPdfStagingTests.OfflineExactTopicPdfSdkCreateReadbackScopeAndNoResubmission' --result=TestResult.xml --labels=On
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [xml]$report = Get-Content TestResult.xml
           $root = $report.'test-run'
-          if ($root.total -ne '1' -or $root.passed -ne '1' -or $root.failed -ne '0' -or $root.skipped -ne '0' -or
-              $root.inconclusive -ne '0' -or $root.warnings -ne '0') { throw 'Exact offline SDK diagnostic fixture did not pass.' }
+          if ($root.total -ne '3' -or $root.passed -ne '3' -or $root.failed -ne '0' -or $root.skipped -ne '0' -or
+              $root.inconclusive -ne '0' -or $root.warnings -ne '0') { throw 'Mandatory focused native, primitive and SDK adapter fixtures were not exact clean passes.' }
+          $native = $report.SelectSingleNode("//test-case[@name='ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback']/output")
+          if (-not $native -or -not $native.InnerText.Contains('Private schema50: dormant grade activation barriers trusted') -or
+              -not $native.InnerText.Contains('Private schema51: exact rowversion old EF and') -or
+              -not $native.InnerText.Contains('Private schema51 concurrent distinct-topic cap race: one commit, one denied, exact 32 rows/counters and owned catalog dropped.')) {
+            throw 'Mandatory exact ordered schema, native caps, rollback and concurrent cleanup evidence missing.'
+          }
+          $primitive = $report.SelectSingleNode("//test-case[@name='DormantTopicPdfPrimitiveExactPrivateSqlFakeRemoteAndCleanup']/output")
+          if (-not $primitive -or -not $primitive.InnerText.Contains('Private PDF folder lookup exact stable keys, missing/root/case/trailing and reverse alias refused') -or
+              -not $primitive.InnerText.Contains('Private PDF primitive remote 5s: independent unrelated and same-topic SQL writes') -or
+              -not $primitive.InnerText.Contains('Private PDF primitive fault matrix: 403/429/409/500/timeout/lost/negative lookup') -or
+              -not $primitive.InnerText.Contains('Private PDF primitive: exact scope/nonce/revision, sticky late lease and revoked assignment, injected atomic pointer/receipt rollback') -or
+              -not $primitive.InnerText.Contains('Private PDF primitive exact owned disposable catalog dropped; no activation marker or real provider.')) {
+            throw 'Mandatory exact fake primitive scope, remote timing, fault/replay/rollback or owned catalog cleanup evidence missing.'
+          }
           $adapter = $report.SelectSingleNode("//test-case[@name='OfflineExactTopicPdfSdkCreateReadbackScopeAndNoResubmission']/output")
           if (-not $adapter -or -not $adapter.InnerText.Contains('Offline PDF SDK: exact generated binary ID, one resumable init and same-session chunks') -or
               -not $adapter.InnerText.Contains('403/409/429/5xx/loss no resubmission; no actual HTTP, credentials, provision, update/delete/ACL write.')) {
             throw 'Mandatory offline SDK adapter request/fault/no-network evidence missing.'
           }
-          Write-Host 'Only offline SDK diagnostic executed; no native or combined verification claimed.'
+          Write-Host 'Focused dormant schema, primitive and offline SDK fixtures passed. Not combined verification or auth benchmark clearance.'
       - name: Publish focused native result
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: itexam-topic-pdf-adapter-offline-diagnostic-results
+          name: itexam-topic-pdf-adapter-focused-results
           path: TestResult.xml
           if-no-files-found: ignore
           retention-days: 7
