@@ -355,8 +355,8 @@ WHERE JobId=@p0 AND RequestKey=@p1 AND ObservedAtUtc IS NULL AND CompletedAtUtc 
                     Assert.That(practice.FileUrl, Is.EqualTo("https://docs.google.com/edit/" + fileId));
                     Assert.That(db.PracticeDriveJobs.Any(j => j.TargetId == practiceId), Is.False);
                     Assert.That(await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeWriterIntents
-WHERE TargetKind=1 AND TargetId=@p0 AND ObservedAtUtc IS NOT NULL AND CompletedAtUtc IS NOT NULL", practiceId)
-                        .SingleAsync(), Is.EqualTo(1), "Known acknowledged retry is separate from the original indeterminate generation.");
+WHERE TargetKind=1 AND TargetId=@p0 AND ObservedAtUtc IS NOT NULL AND AppliedAtUtc IS NOT NULL AND CompletedAtUtc IS NULL", practiceId)
+                        .SingleAsync(), Is.EqualTo(1), "Known acknowledged retry remains journaled until verified closure, separately from original uncertainty.");
                     Assert.That(await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeWriterIntents
 WHERE TargetKind=1 AND TargetId=@p0 AND ObservedAtUtc IS NULL AND CompletedAtUtc IS NULL", practiceId)
                         .SingleAsync(), Is.EqualTo(1), "Successful later retry may not erase the original lost effect.");
@@ -517,9 +517,24 @@ WHERE TargetKind=1 AND TargetId=@p0 AND ObservedAtUtc IS NULL AND CompletedAtUtc
 
                 // A fresh process has no in-memory old callback and no original queue job.
                 // Only the journal persists the unknown remote effect.
-                Guid dirty;
+                Guid dirty, knownApplied;
                 using (var db = OpenContext(connectionString))
                 {
+                    knownApplied = await db.Database.SqlQuery<Guid>(@"SELECT TOP(1) GenerationId FROM dbo.PracticeWriterIntents
+WHERE TargetKind=1 AND TargetId=@p0 AND AppliedAtUtc IS NOT NULL AND CompletedAtUtc IS NULL ORDER BY CreatedAtUtc", practiceId).SingleAsync();
+                    // Verify closure of a known applied writer before retiring it; other due
+                    // generations retain their own records.
+                    await db.Database.ExecuteSqlCommandAsync(@"UPDATE dbo.PracticeWriterIntents
+SET AvailableAtUtc=DATEADD(minute,30,SYSUTCDATETIME()) WHERE GenerationId<>@p0 AND CompletedAtUtc IS NULL", knownApplied);
+                    await db.Database.ExecuteSqlCommandAsync(@"UPDATE dbo.PracticeWriterIntents SET AvailableAtUtc=SYSUTCDATETIME()
+WHERE GenerationId=@p0", knownApplied);
+                }
+                Assert.That(await PracticeWriterIntentJournal.ProcessRecoveryAsync(drive, stopping), Is.True);
+                using (var db = OpenContext(connectionString))
+                {
+                    Assert.That(await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeWriterIntents
+WHERE GenerationId=@p0 AND AppliedAtUtc IS NOT NULL AND VerifiedAtUtc IS NOT NULL AND CompletedAtUtc IS NOT NULL", knownApplied)
+                        .SingleAsync(), Is.EqualTo(1), "Observed ACK alone cannot retire an active writer; verified closure can.");
                     dirty = await db.Database.SqlQuery<Guid>(@"SELECT GenerationId FROM dbo.PracticeWriterIntents
 WHERE TargetKind=1 AND TargetId=@p0 AND ObservedAtUtc IS NULL AND CompletedAtUtc IS NULL", practiceId).SingleAsync();
                     // Select the exact synthetic generation for this late-effect scenario;

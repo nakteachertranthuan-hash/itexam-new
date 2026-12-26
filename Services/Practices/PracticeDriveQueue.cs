@@ -851,7 +851,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", claim.Id
 
                 await db.SaveChangesAsync(stopping);
                 if (error == null && apply != null)
-                    await PracticeWriterIntentJournal.ConsumeOpenAsync(db, claim.WriterGeneration, stopping);
+                    await PracticeWriterIntentJournal.RecordOpenAckAsync(db, claim.WriterGeneration, stopping);
                 transaction.Commit();
             }
             if (failed)

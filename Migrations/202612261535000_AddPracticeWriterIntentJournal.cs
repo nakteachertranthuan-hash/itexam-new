@@ -24,6 +24,7 @@ CREATE TABLE dbo.PracticeWriterIntents (
     ObservedFileId nvarchar(128) NULL,
     ObservedPermissionId nvarchar(256) NULL,
     ObservedAtUtc datetime2 NULL,
+    AppliedAtUtc datetime2 NULL,
     CompletedAtUtc datetime2 NULL,
     VerifiedAtUtc datetime2 NULL,
     AvailableAtUtc datetime2 NULL,
@@ -38,8 +39,8 @@ CREATE TABLE dbo.PracticeWriterIntents (
          (RequestKey IS NULL AND ExpectedFileId IS NOT NULL))),
     CONSTRAINT CK_PracticeWriter_Observation CHECK ((ObservedAtUtc IS NULL AND ObservedFileId IS NULL AND ObservedPermissionId IS NULL)
         OR (ObservedAtUtc IS NOT NULL AND ObservedFileId IS NOT NULL AND ObservedPermissionId IS NOT NULL)),
-    CONSTRAINT CK_PracticeWriter_Completion CHECK (CompletedAtUtc IS NULL OR
-        (ObservedAtUtc IS NOT NULL AND RecoveryUncertain=0))
+    CONSTRAINT CK_PracticeWriter_Completion CHECK ((AppliedAtUtc IS NULL OR ObservedAtUtc IS NOT NULL) AND
+        (CompletedAtUtc IS NULL OR (ObservedAtUtc IS NOT NULL AND VerifiedAtUtc IS NOT NULL AND RecoveryUncertain=0)))
 );
 CREATE INDEX IX_PracticeWriter_Target ON dbo.PracticeWriterIntents(TargetKind,TargetId,CompletedAtUtc);
 CREATE INDEX IX_PracticeWriter_Due ON dbo.PracticeWriterIntents(CompletedAtUtc,AvailableAtUtc,RecoveryLeaseUntilUtc);

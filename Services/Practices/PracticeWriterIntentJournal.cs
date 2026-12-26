@@ -52,6 +52,7 @@ namespace itexam_v2.Services.Practices
             public string ObservedFileId { get; set; }
             public string ObservedPermissionId { get; set; }
             public DateTime? ObservedAtUtc { get; set; }
+            public DateTime? AppliedAtUtc { get; set; }
             public DateTime? CompletedAtUtc { get; set; }
             public DateTime? VerifiedAtUtc { get; set; }
             public DateTime? AvailableAtUtc { get; set; }
@@ -173,16 +174,16 @@ AND (ExpectedFileId IS NULL OR ExpectedFileId COLLATE Latin1_General_100_BIN2=@f
             }
         }
 
-        // Called only after the exact lease-owned SQL apply has saved its file/permission.
-        // A known successful grant is consumed only when the target is still legitimately open.
-        // Otherwise let recovery prove containment, not mere presence of a file pointer.
-        internal static Task<int> ConsumeOpenAsync(ItExamDbContext db, Guid? generation, CancellationToken stopping)
+        // Called only after exact lease-owned SQL apply has saved the known file/permission.
+        // The grant ACK is not closure proof: retain even observed, successfully applied
+        // generations until independent known-scope lock/readback verifies containment.
+        internal static Task<int> RecordOpenAckAsync(ItExamDbContext db, Guid? generation, CancellationToken stopping)
         {
             if (!generation.HasValue) return Task.FromResult(0);
             return db.Database.ExecuteSqlCommandAsync(@"
-UPDATE j SET CompletedAtUtc=SYSUTCDATETIME(),AvailableAtUtc=NULL
+UPDATE j SET AppliedAtUtc=SYSUTCDATETIME(),AvailableAtUtc=DATEADD(second,@delay,SYSUTCDATETIME())
 FROM dbo.PracticeWriterIntents j
-WHERE j.GenerationId=@generation AND j.ObservedAtUtc IS NOT NULL AND j.CompletedAtUtc IS NULL
+WHERE j.GenerationId=@generation AND j.ObservedAtUtc IS NOT NULL AND j.AppliedAtUtc IS NULL AND j.CompletedAtUtc IS NULL
 AND j.RecoveryLeaseToken IS NULL AND j.RecoveryUncertain=0 AND (
  (j.TargetKind=1 AND EXISTS (SELECT 1 FROM dbo.StudentPractices p JOIN dbo.PracticeTopics t ON t.Id=p.TopicId
  WHERE p.Id=j.TargetId AND p.StudentId=j.StudentId AND t.SchoolId=j.SchoolId AND p.AppType=j.AppType
@@ -197,7 +198,7 @@ AND j.RecoveryLeaseToken IS NULL AND j.RecoveryUncertain=0 AND (
  AND a.EditUrl IS NOT NULL AND a.DriveLockedAt IS NULL AND e.Status=@doing AND e.VoidedAtUtc IS NULL AND e.ExpiresAt>@localNow))
 );", stopping, Arg("@generation", generation.Value), Arg("@inProgress", (int)PracticeStatus.InProgress),
                 Arg("@edit", (int)WorkspaceAccessMode.AnyoneCanEdit), Arg("@doing", (int)ExamAttemptStatus.Doing),
-                Arg("@localNow", DateTime.Now));
+                Arg("@localNow", DateTime.Now), Arg("@delay", RescanSeconds));
         }
 
         private static async Task<Intent> ClaimRecoveryAsync(Guid token, CancellationToken stopping)
@@ -248,8 +249,8 @@ AND NOT EXISTS(SELECT 1 FROM dbo.PracticeDriveJobs w WITH (READCOMMITTEDLOCK) WH
                 // No mutation of a file referenced by another target, even if an exact marker exists.
                 bool otherPractice = await db.StudentPractices.AsNoTracking().AnyAsync(p => p.CloudFileId == fileId &&
                     (row.TargetKind != PracticeKind || p.Id != row.TargetId), stopping);
-                bool otherExam = await db.ExamPracticeArtifacts.AsNoTracking().AnyAsync(a => a.CloudFileId == fileId &&
-                    (row.TargetKind != ExamKind || a.Id != row.TargetId), stopping);
+                bool otherExam = await db.ExamPracticeArtifacts.AsNoTracking().AnyAsync(candidate => candidate.CloudFileId == fileId &&
+                    (row.TargetKind != ExamKind || candidate.Id != row.TargetId), stopping);
                 if (otherPractice || otherExam) return TargetState.ScopeMismatch;
                 if (row.TargetKind == PracticeKind)
                 {
