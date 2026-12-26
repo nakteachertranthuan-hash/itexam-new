@@ -2,7 +2,7 @@ name: ITExam Windows audit verification
 on:
   push:
     branches:
-      - refactor/technical-audit-g1-input
+      - refactor/technical-audit-g1-display-projection
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    if: github.ref == 'refs/heads/refactor/technical-audit-g1-input'
+    if: github.ref == 'refs/heads/refactor/technical-audit-g1-display-projection'
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -134,7 +134,7 @@ jobs:
               [int]$report.'test-run'.passed -le 0 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
             throw 'NUnit did not pass every test (including skipped/inconclusive cases)'
           }
-          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded','HostileAutosaveAndFinalBatchPreserveSqlAckAndTimeoutReconciles','InvalidHistoricalPinnedKeyBlocksSqlGradeBeforeAnyFinalAnswerMutation','ExpiredCorruptPinnedKeyDoesNotPreventHealthySqlSweep','ReadOnlyInventoryUsesExactValidatorAndDoesNotRepairMalformedQuestion','RichTextPreservesVietnameseMathTablesFormattingAndRasterImages','MissingLinkCurrentPracticeKeepsExistingManualGradingFallback','UnicodeSurrogatePairsArePreservedButMalformedUnicodeRejected','ExportSyntheticBrowserCorpus','HistoricalAckCompatibilityPreservesSqlBytesAndAmbiguousAckHolds')) {
+          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded','HostileAutosaveAndFinalBatchPreserveSqlAckAndTimeoutReconciles','InvalidHistoricalPinnedKeyBlocksSqlGradeBeforeAnyFinalAnswerMutation','ExpiredCorruptPinnedKeyDoesNotPreventHealthySqlSweep','ReadOnlyInventoryUsesExactValidatorAndDoesNotRepairMalformedQuestion','RichTextPreservesVietnameseMathTablesFormattingAndRasterImages','MissingLinkCurrentPracticeKeepsExistingManualGradingFallback','UnicodeSurrogatePairsArePreservedButMalformedUnicodeRejected','ExportSyntheticBrowserCorpus','HistoricalAckCompatibilityPreservesSqlBytesAndAmbiguousAckHolds','LegacyOptionMetadataNeverLeaksThroughActiveAndResultPolicySql','InvalidDisplayShapeFailsClosedAndOrderingNeverReturnsRawFallback')) {
             $node = $report.SelectSingleNode("//test-case[@name='$test']")
             if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory SQL test did not pass: $test" }
           }
