@@ -111,3 +111,21 @@ Offline tests: `node loadtest/test_login_staging.mjs`,
 `python -B loadtest/test_login_scope.py` (includes exact SQL-auth branch/credential/file/hash/ordered IDs guards,
 pinned k6 legacy `Rate.value` summary format and newer nested format). These do not execute
 IIS or SQL. Actual HTTP evidence remains pending approved harness pins.
+
+Cohort distinction follow-up (offline tools only; not activation): require
+explicit `--cohort alternating|current|legacy` on seed/reconcile and exact
+`LOGIN_COHORT` in k6 env. Mixed hostile workload is only alternating
+30-student cohort; valid workloads may be all-current or all-legacy
+30/100/150. Fresh current-password fixtures represent returning-user
+password cost without an existing active device session; no hidden repeated
+login against active real sessions. Generate each synthetic salt outside
+SQL and retain only an ordered aggregate SHA256 of synthetic password hash
+strings per initial cohort, never print individual password/stamp/hash/ID.
+After real POST/local redirect and protected Exam GET with same Forms+SQL
+session, scoped SQL reconciliation verifies exact synthetic identities,
+all current hashes/stamps distinct, original current cohort aggregate
+unchanged, legacy cohort changed to current factor, all expected counts
+and zero exam/answer/transfer changes. Report aggregate upgrade and
+unchanged count plus p50/p95/p99 POST/protected-flow latency, distinct from
+exam submit SLA. Offline Python guard/vector/summary tests six PASS, Node
+guard plus k6 module syntax PASS. No runtime lock/config/hosting activation.

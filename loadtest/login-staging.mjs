@@ -19,15 +19,17 @@ export function loginFixtureConfig(env) {
     }
     const prefix = String(env.QA_PREFIX || '');
     const mode = String(env.LOGIN_MODE || '');
+    const cohort = String(env.LOGIN_COHORT || '');
     const students = Number(env.STUDENTS);
     const barrier = Number(env.LOGIN_WINDOW_SECONDS || 30);
     const password = env.LOADTEST_PASSWORD;
     if (!/^lt_lg_[a-z0-9]{3,12}$/.test(prefix) || !['valid', 'mixed'].includes(mode) ||
-        ![30, 100, 150].includes(students) || (mode === 'mixed' && students !== 30) ||
+        !['alternating','current','legacy'].includes(cohort) ||
+        ![30, 100, 150].includes(students) || (mode === 'mixed' && (students !== 30 || cohort !== 'alternating')) ||
         !Number.isInteger(barrier) || barrier < 15 || barrier > 90 ||
         typeof password !== 'string' || password.length < 12 || password.length > 128) {
         throw new Error('Invalid dedicated synthetic login lab configuration.');
     }
-    return Object.freeze({base, prefix, mode, students, barrier, password,
+    return Object.freeze({base, prefix, mode, cohort, students, barrier, password,
         vus: students + (mode === 'mixed' ? 24 : 0)});
 }

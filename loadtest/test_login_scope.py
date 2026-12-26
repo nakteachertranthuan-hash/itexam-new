@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from login_ci_sql import EXPECTED, MIGRATION_PREFIX, connection_string, reviewed_ids
 
-from login_scope import validate, bucket_keys
+from login_scope import validate, bucket_keys, legacy_indices, aggregate_hash_digest
 from seed_login import password_hash
 from reconcile_login import check_summary
 
@@ -14,14 +14,15 @@ from reconcile_login import check_summary
 class LoginLabTest(unittest.TestCase):
     def args(self, **updates):
         return argparse.Namespace(**({**dict(database="ITExam_LoadTest_CI", port=15433,
-            runtime_sha="a" * 40, run="fixture30", students=30, mode="valid"), **updates}))
+            runtime_sha="a" * 40, run="fixture30", students=30, mode="valid", cohort="alternating"), **updates}))
 
     def test_exact_scope(self):
         self.assertEqual(validate(self.args()), "lt_lg_fixture30")
         self.assertEqual(validate(self.args(mode="mixed")), "lt_lg_fixture30")
         for change in (dict(database="nhtuymh5_itexam_new"), dict(database="ITExam_LoadTest_other"),
                        dict(port=1433), dict(runtime_sha="unverified"), dict(run="prod/"),
-                       dict(students=31), dict(mode="exam"), dict(mode="mixed", students=150)):
+                       dict(students=31), dict(mode="exam"), dict(mode="mixed", students=150),
+                       dict(cohort="unknown"), dict(mode="mixed", cohort="legacy")):
             with self.assertRaises(ValueError):
                 validate(self.args(**change))
 
@@ -64,6 +65,15 @@ class LoginLabTest(unittest.TestCase):
                 reviewed_ids(write(MIGRATION_PREFIX[:-1])) # missing G1 migration
             with self.assertRaises(ValueError):
                 reviewed_ids({**write(MIGRATION_PREFIX),"ITEXAM_G3_IDS_FILE":str(Path(temp)/"wrong.txt")})
+
+    def test_cohort_hash_aggregate_contains_no_individual_credentials(self):
+        self.assertEqual(legacy_indices(30,"current"),())
+        self.assertEqual(len(legacy_indices(30,"legacy")),30)
+        self.assertEqual(legacy_indices(5,"alternating"),(0,2,4))
+        self.assertEqual(aggregate_hash_digest(["synthetic-a","synthetic-b"]),
+                         hashlib.sha256(b"synthetic-a\nsynthetic-b\n").hexdigest())
+        self.assertNotEqual(aggregate_hash_digest(["synthetic-a","synthetic-b"]),
+                            aggregate_hash_digest(["synthetic-b","synthetic-a"]))
 
     def test_bucket_digest_and_synthetic_hash_format(self):
         self.assertEqual(bucket_keys(7, "ALIAS"), bucket_keys(7, "other"))

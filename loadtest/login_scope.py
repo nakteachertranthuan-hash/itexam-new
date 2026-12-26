@@ -18,6 +18,7 @@ def arguments(description):
     cli.add_argument("--run", required=True)
     cli.add_argument("--students", required=True, type=int)
     cli.add_argument("--mode", required=True, choices=("valid", "mixed"))
+    cli.add_argument("--cohort", required=True, choices=("alternating", "current", "legacy"))
     return cli
 
 
@@ -26,9 +27,23 @@ def validate(args):
             not re.fullmatch(r"[0-9a-f]{40}", args.runtime_sha) or
             not re.fullmatch(r"[a-z0-9]{3,12}", args.run) or
             args.students not in (30, 100, 150) or args.mode not in ("valid", "mixed") or
-            (args.mode == "mixed" and args.students != 30)):
+            args.cohort not in ("alternating", "current", "legacy") or
+            (args.mode == "mixed" and (args.students != 30 or args.cohort != "alternating"))):
         raise ValueError("Refusing non-private login fixture scope.")
     return "lt_lg_" + args.run
+
+
+def legacy_indices(students, cohort):
+    if cohort == "legacy": return tuple(range(students))
+    if cohort == "current": return ()
+    if cohort == "alternating": return tuple(range(0, students, 2))
+    raise ValueError("Invalid login cohort.")
+
+
+def aggregate_hash_digest(hashes):
+    # Ordered aggregate of independently salted *synthetic* fixture hashes,
+    # never a raw password, identifier, hash, salt or individual fingerprint.
+    return hashlib.sha256(("\n".join(hashes)+"\n").encode("ascii")).hexdigest()
 
 
 def bucket_keys(user_id, identifier):
