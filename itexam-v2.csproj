@@ -434,6 +434,14 @@
     <Compile Include="Migrations\202612261515000_AddSubmittedViewerVerification.Designer.cs">
       <DependentUpon>202612261515000_AddSubmittedViewerVerification.cs</DependentUpon>
     </Compile>
+    <Compile Include="Migrations\202612261525000_AddPracticeDrawingUploadOutbox.cs" />
+    <Compile Include="Migrations\202612261525000_AddPracticeDrawingUploadOutbox.Designer.cs">
+      <DependentUpon>202612261525000_AddPracticeDrawingUploadOutbox.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Migrations\202612261535000_AddPracticeWriterIntentJournal.cs" />
+    <Compile Include="Migrations\202612261535000_AddPracticeWriterIntentJournal.Designer.cs">
+      <DependentUpon>202612261535000_AddPracticeWriterIntentJournal.cs</DependentUpon>
+    </Compile>
     <Compile Include="Migrations\202612261545000_AddWrongPracticeSnapshotIdentity.cs" />
     <Compile Include="Migrations\202612261545000_AddWrongPracticeSnapshotIdentity.Designer.cs">
       <DependentUpon>202612261545000_AddWrongPracticeSnapshotIdentity.cs</DependentUpon>
@@ -970,6 +978,12 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612261515000_AddSubmittedViewerVerification.resx">
       <DependentUpon>202612261515000_AddSubmittedViewerVerification.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612261525000_AddPracticeDrawingUploadOutbox.resx">
+      <DependentUpon>202612261525000_AddPracticeDrawingUploadOutbox.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612261535000_AddPracticeWriterIntentJournal.resx">
+      <DependentUpon>202612261535000_AddPracticeWriterIntentJournal.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612261545000_AddWrongPracticeSnapshotIdentity.resx">
       <DependentUpon>202612261545000_AddWrongPracticeSnapshotIdentity.cs</DependentUpon>
