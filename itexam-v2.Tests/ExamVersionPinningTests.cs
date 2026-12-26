@@ -21,6 +21,25 @@ namespace ItExam.Tests
         private static readonly DateTime Now = new DateTime(2026, 12, 3, 8, 0, 0);
 
         [Test]
+        public void CompletePinnedPracticeRequiresActualPinnedOptionsAndRubricNotJustManualType()
+        {
+            var q=new Question {Id=123,QuestionType=QuestionType.CloudPractice,
+                ContentHtml="<p>QA practice</p>",OptionsJson="{\"appType\":1,\"templateFileId\":null}",
+                AnswerKeyJson="{\"rubric\":\"Synthetic\"}"};
+            var answer=ExamWorkflowService.NewPinnedAnswer(1,new ExamQuestion {QuestionId=q.Id,Question=q,Score=3m},DateTime.Now);
+            Assert.That(ExamWorkflowService.HasCompletePinnedPaper(new[]{answer}),Is.True);
+            answer.OptionsJsonAtStart=null;
+            Assert.That(ExamWorkflowService.HasCompletePinnedPaper(new[]{answer}),Is.False);
+            answer.OptionsJsonAtStart="{\"appType\":999,\"templateFileId\":null}";
+            Assert.That(ExamWorkflowService.HasCompletePinnedPaper(new[]{answer}),Is.False);
+            answer.OptionsJsonAtStart=q.OptionsJson;
+            answer.AnswerKeyJsonAtStart=null;
+            Assert.That(ExamWorkflowService.HasCompletePinnedPaper(new[]{answer}),Is.False);
+            answer.AnswerKeyJsonAtStart=q.AnswerKeyJson;
+            Assert.That(ExamWorkflowService.HasCompletePinnedPaper(new[]{answer}),Is.True);
+        }
+
+        [Test]
         public void PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum()
         {
             var ordinary = ExamWorkflowService.NewPinnedAnswer(10, ExamQuestionV1(), Now);

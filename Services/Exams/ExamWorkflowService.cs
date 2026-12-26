@@ -20,6 +20,7 @@ using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Questions;
+using itexam_v2.Services.Questions.Strategies;
 using Newtonsoft.Json;
 
 namespace itexam_v2.Services.Exams
@@ -196,17 +197,18 @@ namespace itexam_v2.Services.Exams
                 .OrderBy(eq => eq.OrderIndex)
                 .ToList();
 
-            if (activeQuestions.Count == 0)
-            {
-                return model_Result<ExamPaperViewModel>.Fail("Đề kiểm tra này chưa có câu hỏi nào.");
-            }
-
             DateTime now = _clock.LegacyLocalNow();
 
             var activeAttempt = await FindActiveAttemptAsync(examId, student.UserId);
 
             if (activeAttempt != null)
             {
+                // A teacher may retire the final live question after this pupil
+                // started. Resume the original immutable paper, never fabricate a
+                // missing legacy question from the empty current pool.
+                if (activeQuestions.Count == 0 && !HasCompletePinnedPaper(activeAttempt.Answers))
+                    return model_Result<ExamPaperViewModel>.Fail("Bài làm lịch sử chưa có đầy đủ câu hỏi đã chốt. Hãy liên hệ giáo viên để xác minh.");
+
                 if (readOnly)
                 {
                     // Expiry finalization is a write and is only requested by POST or the worker.
@@ -217,6 +219,9 @@ namespace itexam_v2.Services.Exams
                 }
                 return await ResumeAttemptAsync(exam, activeAttempt, activeQuestions);
             }
+
+            if (activeQuestions.Count == 0)
+                return model_Result<ExamPaperViewModel>.Fail("Đề kiểm tra này chưa có câu hỏi nào.");
 
             if (resumeOnly || readOnly)
             {
@@ -243,6 +248,8 @@ namespace itexam_v2.Services.Exams
 
             var attempts = _db.ExamAttempts.Where(a => a.ExamId == examId && a.StudentId == student.UserId);
             var orderedExamQuestions = BuildAttemptQuestionList(exam, activeQuestions);
+            if (orderedExamQuestions == null)
+                return model_Result<ExamPaperViewModel>.Fail("Ma trận đề kiểm tra lịch sử không hợp lệ. Hãy liên hệ giáo viên để xác minh.");
             var practiceQuestionIds = orderedExamQuestions.Where(eq => ExamPracticeRules.IsPractice(eq.Question.QuestionType))
                 .Select(eq => eq.QuestionId).ToList();
             var isolationLevel = practiceQuestionIds.Count > 0 ? IsolationLevel.RepeatableRead : IsolationLevel.ReadCommitted;
@@ -605,6 +612,8 @@ SET @inserted += @@ROWCOUNT;
             }
 
             var selectedQuestions = BuildAttemptQuestionList(exam, activeQuestions);
+            if (selectedQuestions == null)
+                return model_Result<ExamPaperViewModel>.Fail("Ma trận đề kiểm tra lịch sử không hợp lệ. Hãy xác minh ma trận trước khi xem thử.");
             var paper = BuildPreviewExamPaperViewModel(exam, selectedQuestions, _questionStrategyFactory, _clock.LegacyLocalNow());
             return model_Result<ExamPaperViewModel>.Success(paper, "Đang mở chế độ xem thử đề kiểm tra.");
         }
@@ -641,6 +650,8 @@ SET @inserted += @@ROWCOUNT;
                 .Where(eq => eq.Question != null && eq.Question.IsActive)
                 .ToList();
 
+            if (!ExamQuestionMatrix.TryParse(exam.QuestionMatrixJson, out _))
+                return model_Result<TeacherPreviewGradeResultViewModel>.Fail("Ma trận đề kiểm tra lịch sử không hợp lệ. Hãy xác minh ma trận trước khi chấm thử.");
             if (!ValidPreviewAnswers(activeQuestions, input.Answers))
                 return model_Result<TeacherPreviewGradeResultViewModel>.Fail("Dữ liệu chấm thử không hợp lệ.");
             if (activeQuestions.Any(eq => !QuestionJson.KeyMatchesOptions(eq.Question.QuestionType,
@@ -2066,6 +2077,22 @@ SET @inserted += @@ROWCOUNT;
             return answer != null && answer.QuestionTypeAtStart.HasValue;
         }
 
+        internal static bool HasCompletePinnedPaper(ICollection<ExamAttemptAnswer> answers)
+        {
+            return answers != null && answers.Count > 0 && answers.All(answer =>
+                HasPinnedQuestion(answer) && answer.MaxScoreAtStart.HasValue &&
+                answer.ScoringRuleAtStart.HasValue &&
+                Enum.IsDefined(typeof(QuestionType), answer.QuestionTypeAtStart.Value) &&
+                Enum.IsDefined(typeof(QuestionScoringRule), answer.ScoringRuleAtStart.Value) &&
+                !string.IsNullOrWhiteSpace(answer.ContentHtmlAtStart) &&
+                (answer.QuestionTypeAtStart.Value == QuestionType.CloudPractice
+                    ? QuestionJson.ValidPracticeKey(answer.AnswerKeyJsonAtStart) &&
+                      QuestionJson.ValidAuthoringOptions(QuestionType.CloudPractice, answer.OptionsJsonAtStart) &&
+                      CloudPracticeQuestionHelper.TryReadOptions(answer.OptionsJsonAtStart, out _)
+                    : QuestionJson.KeyMatchesOptions(answer.QuestionTypeAtStart.Value,
+                        answer.OptionsJsonAtStart, answer.AnswerKeyJsonAtStart)));
+        }
+
         internal static bool CanGradeOrdinarySubmissionFromPinnedAnswers(ICollection<ExamAttemptAnswer> answers)
         {
             return answers != null && answers.Count > 0 &&
@@ -2349,7 +2376,11 @@ SET @inserted += @@ROWCOUNT;
 
         internal static List<ExamQuestion> BuildAttemptQuestionList(Exam exam, IList<ExamQuestion> activeQuestions)
         {
-            if (!ExamQuestionMatrix.TryParse(exam.QuestionMatrixJson, out var counts) || counts == null)
+            // Null/blank means intentionally use the full pool. A malformed
+            // nonempty stored matrix is not permission to invent a full-pool exam.
+            if (!ExamQuestionMatrix.TryParse(exam.QuestionMatrixJson, out var counts))
+                return null;
+            if (counts == null)
             {
                 var fullPool = activeQuestions.ToList();
                 if (exam.ShuffleQuestions)
