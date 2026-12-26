@@ -478,6 +478,39 @@ namespace itexam_v2.Tests
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        [NonParallelizable]
+        public async Task ExamWriterWindowDeniesNewGrantAndQuotaRetryAfterCutoff(bool retryCrossesCutoff)
+        {
+            const string key = "synthetic-cutoff";
+            var http = new FakeDriveHandler();
+            string file = PrivateFile("workspace").TrimEnd('}') + @",""appProperties"":{""itexamRequest"":""" + key + @"""}}";
+            http.Expect("GET", "/files", @"{""files"":[" + file + "]}");
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner));
+            if (retryCrossesCutoff)
+                http.Expect("POST", "/files/workspace/permissions", DriveError(429, "rateLimitExceeded"),
+                    status: (HttpStatusCode)429);
+            int checks = 0;
+            var previousDelay = DriveRetry.Delay;
+            DriveRetry.Delay = _ => Task.CompletedTask;
+            try
+            {
+                using (var slots = new SemaphoreSlim(1, 1))
+                using (var drive = NewThrottledDrive(http, slots))
+                using (var window = new PracticeWriterGrantWindow(_ => Task.FromResult(retryCrossesCutoff && ++checks == 1)))
+                {
+                    var result = await new GoogleDriveStorageProvider(() => drive).CreatePracticeFileOnceAsync(key, null,
+                        "synthetic", CloudNativeDocType.Document, null);
+                    Assert.That(result.File.CloudFileId, Is.EqualTo("workspace"), "Known owner copy returned for SQL closure.");
+                    Assert.That(result.PermissionId, Is.EqualTo("u:link:"));
+                    if (retryCrossesCutoff) Assert.That(checks, Is.EqualTo(2));
+                    http.AssertDone(); // zero new POST after cutoff (including the retry)
+                }
+            }
+            finally { DriveRetry.Delay = previousDelay; }
+        }
+
         [Test]
         public void CreateOnceNeverDeletesPotentiallyEditedDuplicate()
         {

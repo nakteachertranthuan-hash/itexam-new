@@ -127,6 +127,20 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void GoogleWriterWindowIsStrictWhileAnswerTransportGraceIsUnchanged()
+        {
+            var cutoff = new DateTime(2026, 12, 26, 8, 0, 0);
+            var attempt = new ExamAttempt { Status = ExamAttemptStatus.Doing, ExpiresAt = cutoff };
+            Assert.That(PracticeDriveQueue.CanIssueExamWriter(attempt, cutoff.AddTicks(-1)), Is.True);
+            Assert.That(PracticeDriveQueue.CanIssueExamWriter(attempt, cutoff), Is.False);
+            Assert.That(PracticeDriveQueue.CanIssueExamWriter(attempt, cutoff.AddSeconds(1)), Is.False);
+            Assert.That(ExamWorkflowService.AcceptsAnswers(attempt, cutoff), Is.True);
+            Assert.That(ExamWorkflowService.AcceptsAnswers(attempt, cutoff.AddSeconds(30)), Is.True);
+            attempt.VoidedAtUtc = DateTime.UtcNow;
+            Assert.That(PracticeDriveQueue.CanIssueExamWriter(attempt, cutoff.AddTicks(-1)), Is.False);
+        }
+
+        [Test]
         public void ReopenJobCompletionIsDistinctFromPendingOrFailure()
         {
             var job = new PracticeDriveJob { Kind = PracticeDriveJobKind.ReopenPracticeFile, AvailableAtUtc = Now };
@@ -219,6 +233,7 @@ namespace itexam_v2.Tests
                 await AssertConcurrentStudentTopicStartsAsync(connectionString);
                 await AssertDurableDrawingUploadsAsync(connectionString);
                 await AssertCaptureScopeHoldsAsync(connectionString);
+                await AssertGoogleWriterCutoffAsync(connectionString);
 
                 // A QA-like expired practice with a stored Drive reference and no queued work:
                 // the isolated sweep must not create a job, access Drive, or alter the row.
@@ -756,6 +771,140 @@ WHERE GenerationId=@p0 AND RecoveryUncertain=1 AND CompletedAtUtc IS NULL", dirt
             finally { ExamPracticeCaptureWorker.OpenDb = previousOpen; }
         }
 
+        private static async Task AssertGoogleWriterCutoffAsync(string cs)
+        {
+            // This fixture runs only inside the guarded disposable SQL catalog. Fake Drive
+            // delays/loses a writer response while an independent SQL update crosses cutoff.
+            var drive = new QueueDrive();
+            var seeded = new List<(int Artifact, int Attempt, int Exam, int Question)>();
+            async Task<(int Artifact, int Attempt, int Exam, int Question)> SeedAsync(string tag, bool expired)
+            {
+                using (var db = OpenContext(cs))
+                {
+                    var student = db.Users.Include(u => u.SchoolClass).Single(u => u.Username == "hs_khoi6");
+                    var exam = new Exam { Title = tag, SchoolId = student.SchoolId, Grade = student.SchoolClass.Grade,
+                        CreatedByUserId = student.Id, IsPublished = true, MaxAttempts = 1 };
+                    var question = new Question { Grade = student.SchoolClass.Grade, SchoolId = student.SchoolId,
+                        CreatedByUserId = student.Id, QuestionType = QuestionType.CloudPractice, ContentHtml = "<p>QA cutoff</p>",
+                        OptionsJson = "{\"appType\":1}", AnswerKeyJson = "{\"rubric\":\"QA\"}" };
+                    db.Exams.Add(exam);
+                    db.Questions.Add(question);
+                    await db.SaveChangesAsync();
+                    var attempt = new ExamAttempt { ExamId = exam.Id, StudentId = student.Id, ClassId = student.ClassId,
+                        Status = ExamAttemptStatus.Doing, ExpiresAt = expired ? DateTime.Now.AddSeconds(-1) : DateTime.Now.AddMinutes(2) };
+                    db.ExamAttempts.Add(attempt);
+                    await db.SaveChangesAsync();
+                    var artifact = new ExamPracticeArtifact { AttemptId = attempt.Id, QuestionId = question.Id,
+                        SchoolId = student.SchoolId.Value, StudentId = student.Id, AppType = WorkspaceAppType.GoogleDocs,
+                        StorageVersion = PracticeStorageVersions.V1 };
+                    db.ExamPracticeArtifacts.Add(artifact);
+                    await db.SaveChangesAsync();
+                    using (var tx = db.Database.BeginTransaction())
+                    {
+                        await PracticeDriveQueue.EnqueueAsync(db, PracticeDriveJobKind.CreateExamFile, artifact.Id, fileName: tag);
+                        await db.SaveChangesAsync();
+                        tx.Commit();
+                    }
+                    var item = (artifact.Id, attempt.Id, exam.Id, question.Id);
+                    seeded.Add(item);
+                    return item;
+                }
+            }
+            async Task ExpireAsync(int attemptId)
+            {
+                using (var db = OpenContext(cs))
+                {
+                    var attempt = db.ExamAttempts.Find(attemptId);
+                    attempt.ExpiresAt = DateTime.Now.AddSeconds(-1);
+                    await db.SaveChangesAsync();
+                }
+            }
+            var previousCaptureOpen = ExamPracticeCaptureWorker.OpenDb;
+            ExamPracticeCaptureWorker.OpenDb = () => OpenContext(cs);
+            try
+            {
+                var alreadyExpired = await SeedAsync("QA Google writer already expired inside answer grace", true);
+                Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, CancellationToken.None), Is.True);
+                Assert.That(drive.CreateCalls, Is.Zero, "Queued writer cannot start after the actual cutoff.");
+                using (var db = OpenContext(cs))
+                {
+                    Assert.That(db.ExamPracticeArtifacts.Find(alreadyExpired.Artifact).CloudFileId, Is.Null);
+                    Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.PracticeWriterIntents WHERE TargetKind=2 AND TargetId=@p0",
+                        alreadyExpired.Artifact).SingleAsync(), Is.Zero);
+                }
+
+                var lateReply = await SeedAsync("QA Google writer returns late", false);
+                drive.OnCreate = () => ExpireAsync(lateReply.Attempt);
+                Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, CancellationToken.None), Is.True);
+                string lateFile;
+                Guid observedGeneration;
+                using (var db = OpenContext(cs))
+                {
+                    var artifact = db.ExamPracticeArtifacts.Find(lateReply.Artifact);
+                    lateFile = artifact.CloudFileId;
+                    Assert.That(lateFile, Is.Not.Null.And.Not.Empty, "Known same scoped owner file persists for closure.");
+                    Assert.That(artifact.EditUrl, Is.Null, "Late reply inside answer grace must not expose Google editor.");
+                    Assert.That(db.ExamPracticeCaptureJobs.Find(artifact.Id).CaptureRequested, Is.False,
+                        "Doing but past cutoff: durable lock-only, not fabricated capture.");
+                    observedGeneration = await db.Database.SqlQuery<Guid>(@"SELECT GenerationId FROM dbo.PracticeWriterIntents
+WHERE TargetKind=2 AND TargetId=@p0 AND ObservedAtUtc IS NOT NULL AND AppliedAtUtc IS NULL AND CompletedAtUtc IS NULL",
+                        lateReply.Artifact).SingleAsync();
+                }
+                Assert.That(await ExamPracticeCaptureWorker.ProcessNextAsync(drive, CancellationToken.None), Is.True);
+                Assert.That(drive.WriterFiles.Contains(lateFile), Is.False);
+                Assert.That(drive.Published, Is.Empty);
+                using (var db = OpenContext(cs))
+                    await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeWriterIntents SET AvailableAtUtc=SYSUTCDATETIME() WHERE GenerationId=@p0",
+                        observedGeneration);
+                Assert.That(await PracticeWriterIntentJournal.ProcessRecoveryAsync(drive, CancellationToken.None), Is.True);
+
+                var lostReply = await SeedAsync("QA Google writer lost at cutoff", false);
+                drive.FailAfterCreate = true;
+                drive.OnCreate = () => ExpireAsync(lostReply.Attempt);
+                Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, CancellationToken.None), Is.True);
+                Guid dirty;
+                string unknownFile;
+                using (var db = OpenContext(cs))
+                {
+                    var job = db.PracticeDriveJobs.Single(j => j.Kind == PracticeDriveJobKind.CreateExamFile && j.TargetId == lostReply.Artifact);
+                    unknownFile = drive.Files[job.DriveRequestKey];
+                    dirty = await db.Database.SqlQuery<Guid>(@"SELECT GenerationId FROM dbo.PracticeWriterIntents
+WHERE TargetKind=2 AND TargetId=@p0 AND ObservedAtUtc IS NULL AND AppliedAtUtc IS NULL AND CompletedAtUtc IS NULL", lostReply.Artifact).SingleAsync();
+                    job.AvailableAtUtc = DateTime.UtcNow;
+                    await db.SaveChangesAsync();
+                }
+                int calls = drive.CreateCalls;
+                Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, CancellationToken.None), Is.True);
+                Assert.That(drive.CreateCalls, Is.EqualTo(calls), "Lost reply retry cannot grant writer after actual cutoff.");
+                using (var db = OpenContext(cs))
+                    await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeWriterIntents SET AvailableAtUtc=SYSUTCDATETIME() WHERE GenerationId=@p0", dirty);
+                Assert.That(await PracticeWriterIntentJournal.ProcessRecoveryAsync(drive, CancellationToken.None), Is.True);
+                Assert.That(drive.WriterFiles.Contains(unknownFile), Is.False);
+                Assert.That(drive.RecoveryCalls.Last().PreserveReader, Is.False, "Unbound exact marker is orphan containment, never publication.");
+                using (var db = OpenContext(cs))
+                {
+                    Assert.That(await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeWriterIntents
+WHERE GenerationId=@p0 AND ObservedAtUtc IS NULL AND VerifiedAtUtc IS NOT NULL AND CompletedAtUtc IS NULL", dirty).SingleAsync(), Is.EqualTo(1));
+                    // Keep indeterminate journal evidence; only defer this synthetic orphan so
+                    // later standalone journal scenarios select their exact target.
+                    await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeWriterIntents SET AvailableAtUtc=DATEADD(minute,30,SYSUTCDATETIME()) WHERE GenerationId=@p0", dirty);
+                    var artifactIds = seeded.Select(x => x.Artifact).ToList();
+                    var attemptIds = seeded.Select(x => x.Attempt).ToList();
+                    var examIds = seeded.Select(x => x.Exam).ToList();
+                    var questionIds = seeded.Select(x => x.Question).ToList();
+                    db.ExamPracticeCaptureJobs.RemoveRange(db.ExamPracticeCaptureJobs.Where(j => artifactIds.Contains(j.ArtifactId)));
+                    db.ExamPracticeArtifacts.RemoveRange(db.ExamPracticeArtifacts.Where(a => artifactIds.Contains(a.Id)));
+                    await db.SaveChangesAsync();
+                    db.ExamAttempts.RemoveRange(db.ExamAttempts.Where(a => attemptIds.Contains(a.Id)));
+                    await db.SaveChangesAsync();
+                    db.Exams.RemoveRange(db.Exams.Where(e => examIds.Contains(e.Id)));
+                    db.Questions.RemoveRange(db.Questions.Where(q => questionIds.Contains(q.Id)));
+                    await db.SaveChangesAsync();
+                }
+            }
+            finally { ExamPracticeCaptureWorker.OpenDb = previousCaptureOpen; }
+        }
+
         private static async Task AssertConcurrentStudentTopicStartsAsync(string cs)
         {
             int topicId, studentId;
@@ -1125,6 +1274,7 @@ FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", id).SingleAsync();
         private sealed class QueueDrive : IPracticeFileStorage, IPracticeDrawingStagingStorage, IPracticeWriterRecoveryStorage
         {
             public bool FailAfterCreate { get; set; }
+            public Func<Task> OnCreate { get; set; }
             public int CreateCalls { get; private set; }
             public readonly Dictionary<string, string> Files = new Dictionary<string, string>();
             public readonly List<string> Templates = new List<string>();
@@ -1201,6 +1351,7 @@ FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", id).SingleAsync();
                     Files.Add(requestKey, fileId);
                 }
                 WriterFiles.Add(fileId);
+                if (OnCreate != null) await OnCreate();
                 if (FailAfterCreate)
                 {
                     FailAfterCreate = false;

@@ -662,7 +662,12 @@ namespace itexam_v2.Services.CloudStorage
                 throw new InvalidOperationException("Tệp thực hành có quyền chia sẻ không hợp lệ.");
             }
 
-            var permissionId = await OpenPracticeGrantsAsync(drive, file.Id, students.FirstOrDefault(), link, studentEmail);
+            // A file can finish creation after the strict exam cutoff. It is still the
+            // exact owned marker; return it for SQL closure without creating a new writer.
+            // Any ambiguous provider/cleanup error still throws and leaves journal dirty.
+            string permissionId;
+            try { permissionId = await OpenPracticeGrantsAsync(drive, file.Id, students.FirstOrDefault(), link, studentEmail); }
+            catch (WriterWindowClosedException) { permissionId = StudentPractice.LinkPermissionPrefix + students.FirstOrDefault()?.Id; }
             return (MapToCloudMetadata(file), permissionId);
         }
 
@@ -864,17 +869,26 @@ namespace itexam_v2.Services.CloudStorage
                 throw new InvalidOperationException("Tệp thực hành có quyền chia sẻ không hợp lệ.");
             }
 
-            if (file.ContentRestrictions?.Any(restriction => restriction.ReadOnly__ == true) == true)
+            try
             {
-                var clear = drive.Files.Update(new Google.Apis.Drive.v3.Data.File
+                if (file.ContentRestrictions?.Any(restriction => restriction.ReadOnly__ == true) == true)
                 {
-                    ContentRestrictions = new[] { new ContentRestriction { ReadOnly__ = false } }
-                }, cloudFileId);
-                clear.Fields = "id";
-                await DriveRetry.ExecuteAsync(clear, "files.update");
-            }
+                    var clear = drive.Files.Update(new Google.Apis.Drive.v3.Data.File
+                    {
+                        ContentRestrictions = new[] { new ContentRestriction { ReadOnly__ = false } }
+                    }, cloudFileId);
+                    clear.Fields = "id";
+                    await DriveRetry.ExecuteAsync(clear, "files.update", writerGrant: true);
+                }
 
-            return await OpenPracticeGrantsAsync(drive, cloudFileId, student, link, studentEmail);
+                return await OpenPracticeGrantsAsync(drive, cloudFileId, student, link, studentEmail);
+            }
+            catch (WriterWindowClosedException)
+            {
+                // No new enabling request after cutoff. Preserve the known marker so the
+                // already-issued/known direct grants can be contained by the closure worker.
+                return UsesLinkPermission(permissionId) ? StudentPractice.LinkPermissionPrefix + student?.Id : permissionId;
+            }
         }
 
         private static bool UsesLinkPermission(string permissionId) =>
@@ -908,7 +922,7 @@ namespace itexam_v2.Services.CloudStorage
                     }, fileId);
                     namedGrant.SendNotificationEmail = false;
                     namedGrant.Fields = "id";
-                    student = await DriveRetry.ExecuteAsync(namedGrant, "permissions.create");
+                    student = await DriveRetry.ExecuteAsync(namedGrant, "permissions.create", writerGrant: true);
                     createdStudentId = student?.Id;
                     if (string.IsNullOrWhiteSpace(createdStudentId))
                         throw new InvalidOperationException("Không lưu được quyền chỉnh sửa tệp thực hành.");
@@ -916,7 +930,7 @@ namespace itexam_v2.Services.CloudStorage
                 else if (student != null && student.Role != "writer")
                 {
                     await DriveRetry.ExecuteAsync(drive.Permissions.Update(new Permission { Role = "writer" }, fileId, student.Id),
-                        "permissions.update");
+                        "permissions.update", writerGrant: true);
                 }
 
                 string marker = StudentPractice.LinkPermissionPrefix + student?.Id;
@@ -930,7 +944,7 @@ namespace itexam_v2.Services.CloudStorage
                         Type = "anyone",
                         Role = "writer",
                         AllowFileDiscovery = false
-                    }, fileId), "permissions.create");
+                    }, fileId), "permissions.create", writerGrant: true);
                 }
                 return marker;
             }

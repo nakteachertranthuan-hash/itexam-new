@@ -116,11 +116,15 @@ namespace itexam_v2.Services.Practices
             PracticeWorkspaceService.ReopenBlockReason(practice) == null &&
             !(practice.EditExpiresAt <= now);
 
+        // Google writer access ends at the actual exam cutoff. The 30-second answer
+        // transport grace remains solely for existing ordinary/drawing answer acknowledgements.
+        internal static bool CanIssueExamWriter(ExamAttempt attempt, DateTime now) =>
+            attempt != null && attempt.Status == ExamAttemptStatus.Doing && !attempt.VoidedAtUtc.HasValue &&
+            attempt.ExpiresAt > now;
+
         internal static bool CanReopenExam(ExamPracticeArtifact artifact, DateTime now) =>
             artifact != null && artifact.AppType != WorkspaceAppType.DrawIO && artifact.CloudFileId != null &&
-            artifact.EditUrl != null && !artifact.DriveLockedAt.HasValue && artifact.Attempt != null &&
-            artifact.Attempt.Status == ExamAttemptStatus.Doing && !artifact.Attempt.VoidedAtUtc.HasValue &&
-            artifact.Attempt.ExpiresAt > now;
+            artifact.EditUrl != null && !artifact.DriveLockedAt.HasValue && CanIssueExamWriter(artifact.Attempt, now);
 
         internal static async Task CancelPendingAsync(ItExamDbContext db, PracticeDriveJobKind kind, int targetId)
         {
@@ -495,8 +499,12 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
                 await recoveryStore.ResolveWriterIntentFileAsync(requestKey, null, artifact.AppType, stopping);
             if (!await PracticeWriterIntentJournal.BeginAsync(claim, token, artifact.StudentId, artifact.SchoolId,
                 artifact.AppType, requestKey, null, null, stopping, existingFileId)) return null;
-            var (file, permissionId) = await storage.CreatePracticeFileOnceAsync(requestKey, claim.TemplateFileId, claim.FileName,
-                ExamPracticeRules.DocTypeFor(artifact.AppType), claim.StudentEmail, folderId);
+            CloudFileMetadata file;
+            string permissionId;
+            using (var window = new PracticeWriterGrantWindow(ct =>
+                PracticeWriterIntentJournal.ExamWriterWindowStillOpenAsync(claim, token, artifact.AttemptId, ct)))
+                (file, permissionId) = await storage.CreatePracticeFileOnceAsync(requestKey, claim.TemplateFileId, claim.FileName,
+                    ExamPracticeRules.DocTypeFor(artifact.AppType), claim.StudentEmail, folderId);
             await PracticeWriterIntentJournal.ObserveAsync(claim, file.CloudFileId, permissionId, stopping);
 
             return async (db, ct) =>
@@ -524,7 +532,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
         {
             QaIsolation.ThrowIfEnabled();
             var attempt = artifact.Attempt;
-            bool open = authorized && ExamWorkflowService.AcceptsAnswers(attempt, now);
+            bool open = authorized && CanIssueExamWriter(attempt, now);
             artifact.CloudFileId = file.CloudFileId;
             artifact.PermissionId = permissionId;
             artifact.EditUrl = open ? file.EmbedEditUrl ?? file.WebViewLink : null;
@@ -663,7 +671,9 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
             if (allowed && await PracticeWriterIntentJournal.BeginAsync(claim, token, artifact.StudentId, artifact.SchoolId,
                 artifact.AppType, null, artifact.CloudFileId, artifact.PermissionId, stopping))
             {
-                permissionId = await storage.OpenPracticeFileAsync(artifact.CloudFileId, artifact.PermissionId, claim.StudentEmail);
+                using (var window = new PracticeWriterGrantWindow(ct =>
+                    PracticeWriterIntentJournal.ExamWriterWindowStillOpenAsync(claim, token, artifact.AttemptId, ct)))
+                    permissionId = await storage.OpenPracticeFileAsync(artifact.CloudFileId, artifact.PermissionId, claim.StudentEmail);
                 await PracticeWriterIntentJournal.ObserveAsync(claim, artifact.CloudFileId, permissionId, stopping);
             }
 

@@ -24,6 +24,36 @@ namespace itexam_v2.Services.Practices
             string knownPermissionId, string studentEmailHash, bool preserveSubmittedReader, CancellationToken token);
     }
 
+    internal sealed class WriterWindowClosedException : InvalidOperationException
+    {
+        internal WriterWindowClosedException() : base("Đã hết thời gian mở quyền chỉnh sửa bài thi.") { }
+    }
+
+    // Scope only an exam writer sequence, not closure/readers/cleanup. DriveRetry invokes
+    // this gate before EACH actual enabling request including quota backoff retries.
+    internal sealed class PracticeWriterGrantWindow : IDisposable
+    {
+        private static readonly AsyncLocal<PracticeWriterGrantWindow> Ambient = new AsyncLocal<PracticeWriterGrantWindow>();
+        private readonly PracticeWriterGrantWindow previous;
+        private readonly Func<CancellationToken, Task<bool>> allowed;
+
+        internal PracticeWriterGrantWindow(Func<CancellationToken, Task<bool>> allowed)
+        {
+            this.allowed = allowed;
+            previous = Ambient.Value;
+            Ambient.Value = this;
+        }
+
+        internal static async Task CheckAsync(CancellationToken token)
+        {
+            var current = Ambient.Value;
+            if (current != null && !await current.allowed(token))
+                throw new WriterWindowClosedException();
+        }
+
+        public void Dispose() { Ambient.Value = previous; }
+    }
+
     internal sealed class WriterRecoveryPendingException : Exception
     {
         internal WriterRecoveryPendingException() : base("Quyền chỉnh sửa đang chờ xác minh; hãy thử lại sau.") { }
@@ -104,7 +134,7 @@ namespace itexam_v2.Services.Practices
                         current.Attempt.StudentId != studentId || current.Attempt.Exam.SchoolId != schoolId || current.AppType != appType ||
                         !ExamWorkflowService.HasResolvedExpirySchool(current.Attempt) ||
                         !await PracticeDriveQueue.ExamStudentStillAuthorizedAsync(db, current, stopping) ||
-                        (create ? !string.IsNullOrEmpty(current.CloudFileId) || !ExamWorkflowService.AcceptsAnswers(current.Attempt, DateTime.Now) :
+                        (create ? !string.IsNullOrEmpty(current.CloudFileId) || !PracticeDriveQueue.CanIssueExamWriter(current.Attempt, DateTime.Now) :
                             !PracticeDriveQueue.CanReopenExam(current, DateTime.Now) ||
                             !string.Equals(current.CloudFileId, expectedFileId, StringComparison.Ordinal))) return false;
                 }
@@ -160,6 +190,26 @@ WHERE EXISTS (SELECT 1 FROM dbo.PracticeDriveJobs WITH (UPDLOCK) WHERE Id=@job A
                 claim.WriterScopeSchoolId = schoolId;
                 claim.WriterExpectedFileId = expectedFileId;
                 return true;
+            }
+        }
+
+        internal static async Task<bool> ExamWriterWindowStillOpenAsync(PracticeDriveQueue.Claim claim, Guid generation,
+            int attemptId, CancellationToken stopping)
+        {
+            using (var db = PracticeDriveQueue.OpenDb())
+            {
+                DateTime utc = DateTime.UtcNow;
+                DateTime local = utc.ToLocalTime();
+                return await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeDriveJobs
+WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc>SYSUTCDATETIME()", claim.Id, generation).SingleAsync(stopping) == 1 &&
+                    await db.ExamPracticeArtifacts.AsNoTracking().AnyAsync(a => a.Id == claim.TargetId &&
+                        a.AttemptId == attemptId && a.StudentId == claim.WriterScopeStudentId && a.SchoolId == claim.WriterScopeSchoolId &&
+                        a.Attempt.StudentId == claim.WriterScopeStudentId && a.Attempt.Exam.SchoolId == claim.WriterScopeSchoolId &&
+                        a.Attempt.Status == ExamAttemptStatus.Doing && a.Attempt.VoidedAtUtc == null &&
+                        a.Attempt.ExpiresAt > local && a.Attempt.Student.IsActive && a.Attempt.Student.Role == UserRole.Student &&
+                        a.Attempt.Student.SchoolId == claim.WriterScopeSchoolId &&
+                        (!a.Attempt.ClassId.HasValue || a.Attempt.SchoolClass.SchoolId == claim.WriterScopeSchoolId) &&
+                        (claim.WriterExpectedFileId == null ? a.CloudFileId == null : a.CloudFileId == claim.WriterExpectedFileId), stopping);
             }
         }
 
