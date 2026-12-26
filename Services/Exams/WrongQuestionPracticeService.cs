@@ -131,6 +131,10 @@ namespace itexam_v2.Services.Exams
             }
 
             Question question = latestWrong.Question;
+            if (!QuestionJson.ValidStudentAnswerFor(input.StudentAnswerJson, question.QuestionType))
+                return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail("Dữ liệu câu trả lời ôn tập không hợp lệ.");
+            if (!QuestionJson.KeyMatchesOptions(question.QuestionType, question.OptionsJson, question.AnswerKeyJson))
+                return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail("Dữ liệu đáp án gốc cần giáo viên kiểm tra.");
             DateTime lastWrongUtc = ToUtcSafe(latestWrong.Attempt.SubmitTime ?? latestWrong.Attempt.StartTime);
 
             IQuestionStrategy strategy = _questionStrategyFactory.GetStrategy(question.QuestionType);
@@ -169,7 +173,7 @@ namespace itexam_v2.Services.Exams
                     IsMastered = progress.IsMastered,
                     PracticeAttempts = progress.PracticeAttempts,
                     CorrectPracticeCount = progress.CorrectPracticeCount,
-                    ExplanationHtml = question.ExplanationHtml
+                    ExplanationHtml = itexam_v2.Helpers.Security.RichTextHtml.Sanitize(question.ExplanationHtml)
                 },
                 isCorrect
                     ? "Chính xác! Câu hỏi đã được đánh dấu là đã nắm vững (không ảnh hưởng điểm kiểm tra chính thức)."

@@ -7,10 +7,11 @@ using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
 using itexam_v2.Helpers;
+using itexam_v2.Services.Questions;
 
 namespace itexam_v2.Services.Exams
 {
-    internal enum AnswerWriteOutcome { NotFound, Saved, SchoolUnavailable, Submitted, Expired, MissingQuestion, Conflict }
+    internal enum AnswerWriteOutcome { NotFound, Saved, SchoolUnavailable, Submitted, Expired, MissingQuestion, Conflict, InvalidPayload }
 
     internal sealed class AnswerWriteResult
     {
@@ -38,6 +39,10 @@ namespace itexam_v2.Services.Exams
             if (!student.IsStudent)
                 return new AnswerWriteResult();
 
+            QuestionType? payloadType = null;
+            if (!isFlagged.HasValue && !QuestionJson.TryReadStudentAnswer(answerJson, out payloadType))
+                return new AnswerWriteResult { OutcomeCode = (int)AnswerWriteOutcome.InvalidPayload };
+
             using (LoadMetrics.MeasureTransaction())
             using (var transaction = _db.Database.BeginTransaction())
             {
@@ -52,7 +57,10 @@ namespace itexam_v2.Services.Exams
                 var revisionPredicate = isFlagged.HasValue ? "" : " AND answer.AnswerRevision = @expectedRevision";
                 // Compare bytes/length rather than a case-insensitive SQL collation. A lost ACK can be
                 // retried without a second write only when the exact previous update is still current.
-                var retryPredicate = isFlagged.HasValue ? "1 = 0" : @"answer.AnswerRevision - 1 = @expectedRevision
+                // Validate supplied schema against the pinned question in this same SQL command.
+                // Legacy attempts may use the current question; no separate read/TOCTOU round trip.
+                var payloadPredicate = "(@payloadType IS NULL OR COALESCE(answer.QuestionTypeAtStart, payloadQuestion.QuestionType) = @payloadType)";
+                var retryPredicate = isFlagged.HasValue ? "1 = 0" : payloadPredicate + @" AND answer.AnswerRevision - 1 = @expectedRevision
                     AND ((answer.StudentAnswerJson IS NULL AND @answerJson IS NULL) OR
                     (DATALENGTH(answer.StudentAnswerJson) = DATALENGTH(@answerJson) AND
                      CONVERT(varbinary(max), answer.StudentAnswerJson) = CONVERT(varbinary(max), @answerJson)))";
@@ -67,9 +75,11 @@ OUTPUT inserted.AnswerRevision INTO @written
 FROM dbo.ExamAttemptAnswers AS answer
 JOIN dbo.ExamAttempts AS attempt ON attempt.Id = answer.AttemptId
 JOIN dbo.Exams AS exam ON exam.Id = attempt.ExamId
+LEFT JOIN dbo.Questions AS payloadQuestion ON payloadQuestion.Id = answer.QuestionId AND answer.QuestionTypeAtStart IS NULL
 WHERE attempt.Id = @attemptId AND attempt.StudentId = @studentId
   AND exam.SchoolId = @schoolId AND attempt.Status = @doing
-  AND CONVERT(datetime2(3), attempt.ExpiresAt) >= @cutoff AND answer.QuestionId = @questionId{revisionPredicate};
+  AND CONVERT(datetime2(3), attempt.ExpiresAt) >= @cutoff AND answer.QuestionId = @questionId
+  AND {payloadPredicate}{revisionPredicate};
 
 IF EXISTS (SELECT 1 FROM @written)
     SELECT {(int)AnswerWriteOutcome.Saved} AS OutcomeCode, AnswerRevision FROM @written;
@@ -80,6 +90,8 @@ ELSE
              WHEN attempt.Status <> @doing THEN {(int)AnswerWriteOutcome.Submitted}
              WHEN CONVERT(datetime2(3), attempt.ExpiresAt) < @cutoff THEN {(int)AnswerWriteOutcome.Expired}
              WHEN answer.Id IS NULL THEN {(int)AnswerWriteOutcome.MissingQuestion}
+             WHEN @payloadType IS NOT NULL AND (COALESCE(answer.QuestionTypeAtStart, payloadQuestion.QuestionType) IS NULL
+                 OR COALESCE(answer.QuestionTypeAtStart, payloadQuestion.QuestionType) <> @payloadType) THEN {(int)AnswerWriteOutcome.InvalidPayload}
              WHEN {retryPredicate} THEN {(int)AnswerWriteOutcome.Saved}
              ELSE {(int)AnswerWriteOutcome.Conflict}
            END AS OutcomeCode,
@@ -87,6 +99,7 @@ ELSE
     FROM dbo.ExamAttempts AS attempt
     JOIN dbo.Exams AS exam ON exam.Id = attempt.ExamId
     LEFT JOIN dbo.ExamAttemptAnswers AS answer ON answer.AttemptId = attempt.Id AND answer.QuestionId = @questionId
+    LEFT JOIN dbo.Questions AS payloadQuestion ON payloadQuestion.Id = answer.QuestionId AND answer.QuestionTypeAtStart IS NULL
     WHERE attempt.Id = @attemptId AND attempt.StudentId = @studentId;",
                     new SqlParameter("@attemptId", attemptId),
                     new SqlParameter("@studentId", student.UserId),
@@ -96,6 +109,7 @@ ELSE
                     new SqlParameter("@questionId", questionId),
                     new SqlParameter("@now", SqlDbType.DateTime) { Value = now },
                     new SqlParameter("@expectedRevision", SqlDbType.BigInt) { Value = (object)expectedRevision ?? DBNull.Value },
+                    new SqlParameter("@payloadType", SqlDbType.Int) { Value = payloadType.HasValue ? (object)(int)payloadType.Value : DBNull.Value },
                     writeParameter).SingleOrDefaultAsync();
 
                 transaction.Commit();

@@ -1,6 +1,7 @@
 using System;
 using System.Text.RegularExpressions;
 using itexam_v2.Common.Enums;
+using itexam_v2.Services.Questions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -18,18 +19,10 @@ namespace itexam_v2.Helpers
         public static string FormatJson(QuestionType questionType, string optionsJson)
         {
             bool isTrueFalse = questionType == QuestionType.TrueFalseCluster;
-            if (!isTrueFalse && questionType != QuestionType.SingleChoice && questionType != QuestionType.MultipleChoice)
-                return optionsJson ?? "{}";
-
-            JObject payload;
-            try
-            {
-                payload = JsonConvert.DeserializeObject<JObject>(optionsJson ?? "{}", ScriptJsonSettings);
-            }
-            catch (JsonException)
-            {
+            if (!QuestionJson.TryReadObject(optionsJson, QuestionJson.MaxOptionsLength, out var payload))
                 return "{}";
-            }
+            if (!isTrueFalse && questionType != QuestionType.SingleChoice && questionType != QuestionType.MultipleChoice)
+                return JsonConvert.SerializeObject(payload, ScriptJsonSettings);
 
             var items = payload?[isTrueFalse ? "statements" : "options"] as JArray;
             if (items != null)
@@ -40,10 +33,10 @@ namespace itexam_v2.Helpers
                     if (!(items[i] is JObject item))
                         continue;
 
-                    string text = item.Value<string>(textProperty)
-                        ?? (isTrueFalse ? item.Value<string>("text") : null) ?? string.Empty;
+                    string text = TextValue(item[textProperty])
+                        ?? (isTrueFalse ? TextValue(item["text"]) : null) ?? string.Empty;
                     var match = EmbeddedLabel.Match(text);
-                    if (match.Success && string.Equals(match.Groups[1].Value, item.Value<string>("id"), StringComparison.OrdinalIgnoreCase))
+                    if (match.Success && string.Equals(match.Groups[1].Value, TextValue(item["id"]), StringComparison.OrdinalIgnoreCase))
                         text = text.Substring(match.Length);
 
                     item[textProperty] = PositionLabel(i, isTrueFalse ? 'a' : 'A') + (isTrueFalse ? ") " : ". ") + text;
@@ -52,6 +45,22 @@ namespace itexam_v2.Helpers
 
             return JsonConvert.SerializeObject(payload ?? new JObject(), ScriptJsonSettings);
         }
+
+        public static string FormatObjectJson(string raw, bool nullWhenInvalid = false)
+        {
+            return QuestionJson.TryReadObject(raw, QuestionJson.MaxOptionsLength, out var parsed)
+                ? JsonConvert.SerializeObject(parsed, ScriptJsonSettings)
+                : nullWhenInvalid ? "null" : "{}";
+        }
+
+        public static string FormatStoredStudentAnswerJson(QuestionType type, string raw, out bool needsReview)
+        {
+            var status = QuestionJson.ReadStoredAnswer(raw, type, out var safe);
+            needsReview = status == QuestionJson.StoredAnswerKind.Ambiguous;
+            return FormatObjectJson(safe, true);
+        }
+
+        private static string TextValue(JToken token) => token?.Type == JTokenType.String ? (string)token : null;
 
         private static string PositionLabel(int index, char firstLetter)
         {

@@ -108,6 +108,7 @@ namespace itexam_v2.Models.Exams
         /// <summary>
         /// Chuỗi JSON biểu diễn câu trả lời của học sinh theo đúng định dạng từng loại câu hỏi.
         /// </summary>
+        [AllowHtml] // Strict bounded JSON schema and escaped output are enforced by the service.
         public string StudentAnswerJson { get; set; }
 
         // Required for writes; optional on the model so timeout submission can preserve stored answers
@@ -163,6 +164,7 @@ namespace itexam_v2.Models.Exams
     public class TeacherPreviewAnswerItem
     {
         public int QuestionId { get; set; }
+        [AllowHtml] // Strict bounded JSON schema and escaped output are enforced by the service.
         public string StudentAnswerJson { get; set; }
     }
 
@@ -588,6 +590,7 @@ namespace itexam_v2.Models.Exams
         public int QuestionId { get; set; }
 
         [Required(ErrorMessage = "Vui lòng chọn câu trả lời trước khi kiểm tra.")]
+        [AllowHtml] // Strict bounded JSON schema and escaped output are enforced by the service.
         public string StudentAnswerJson { get; set; }
     }
 

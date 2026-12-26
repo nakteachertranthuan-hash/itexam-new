@@ -11,6 +11,8 @@ using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
+using itexam_v2.Helpers;
+using itexam_v2.Helpers.Security;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.QuestionPayloads;
 using itexam_v2.Models.Teacher;
@@ -338,6 +340,7 @@ namespace itexam_v2.Services.Exams
             {
                 item.QuestionTypeName = GetQuestionTypeFriendlyName(item.QuestionType);
                 item.Summary = FormatQuestionSummary(item.Summary);
+                item.ContentHtml = RichTextHtml.Sanitize(item.ContentHtml);
             }
 
             return model_Result<QuestionBankPageViewModel>.Success(new QuestionBankPageViewModel
@@ -452,6 +455,16 @@ namespace itexam_v2.Services.Exams
                 return model_Result<int>.Fail("Câu sắp xếp thứ tự chỉ hỗ trợ \"Đúng hết mới có điểm\" hoặc \"Chia đều từng vị trí\".");
             }
 
+            if (!RichTextHtml.TrySanitize(model.ContentHtml, out string cleanContent) ||
+                string.IsNullOrWhiteSpace(cleanContent) ||
+                !RichTextHtml.TrySanitize(model.ExplanationHtml, out string cleanExplanation))
+                return model_Result<int>.Fail("Nội dung HTML quá lớn hoặc không hợp lệ.");
+            if (!QuestionJson.ValidAuthoringOptions(model.QuestionType, model.OptionsJson) ||
+                (model.QuestionType == QuestionType.CloudPractice
+                    ? !QuestionJson.ValidPracticeKey(model.AnswerKeyJson)
+                    : !QuestionJson.ValidKey(model.AnswerKeyJson, model.QuestionType)))
+                return model_Result<int>.Fail("Cấu trúc phương án hoặc đáp án đúng không hợp lệ.");
+
             IQuestionStrategy strategy = _questionStrategyFactory.GetStrategy(model.QuestionType);
             string optionsJson = OptionsForQuestionSave(model, templateFile != null);
             var payloadValidation = strategy.ValidatePayload(optionsJson, model.AnswerKeyJson);
@@ -509,7 +522,11 @@ namespace itexam_v2.Services.Exams
                     if (changesOrderingGrading)
                     {
                         workflow = new ExamWorkflowService(_db, _authVerificationService, _questionStrategyFactory, _accessScope, _practiceService);
-                        queuedCapture = await workflow.FinalizeAbandonedAttemptsAsync(entity.Id, DateTime.Now);
+                        try { queuedCapture = await workflow.FinalizeAbandonedAttemptsAsync(entity.Id, DateTime.Now); }
+                        catch (ExamWorkflowService.InvalidQuestionGradeException ex)
+                        {
+                            return model_Result<int>.Fail(ex.Message);
+                        }
                     }
 
                     if (changesOrderingGrading &&
@@ -546,10 +563,10 @@ namespace itexam_v2.Services.Exams
                     entity.QuestionType = model.QuestionType;
                     entity.Difficulty = model.Difficulty;
                     entity.ScoringRule = model.ScoringRule;
-                    entity.ContentHtml = model.ContentHtml.Trim();
+                    entity.ContentHtml = cleanContent.Trim();
                     entity.OptionsJson = optionsJson.Trim();
                     entity.AnswerKeyJson = model.AnswerKeyJson.Trim();
-                    entity.ExplanationHtml = model.ExplanationHtml?.Trim();
+                    entity.ExplanationHtml = string.IsNullOrWhiteSpace(cleanExplanation) ? null : cleanExplanation.Trim();
                     entity.UpdatedAt = DateTime.Now;
                     if (changesTemplate) entity.UploadedTemplateName = null;
 
@@ -601,10 +618,10 @@ namespace itexam_v2.Services.Exams
                     QuestionType = model.QuestionType,
                     Difficulty = model.Difficulty,
                     ScoringRule = model.ScoringRule,
-                    ContentHtml = model.ContentHtml.Trim(),
+                    ContentHtml = cleanContent.Trim(),
                     OptionsJson = optionsJson.Trim(),
                     AnswerKeyJson = model.AnswerKeyJson.Trim(),
-                    ExplanationHtml = model.ExplanationHtml?.Trim(),
+                    ExplanationHtml = string.IsNullOrWhiteSpace(cleanExplanation) ? null : cleanExplanation.Trim(),
                     IsActive = true,
                     SchoolId = schoolId,
                     SubjectId = subjectId,
@@ -1203,7 +1220,7 @@ namespace itexam_v2.Services.Exams
                         Grade = eq.Question.Grade,
                         QuestionType = eq.Question.QuestionType,
                         QuestionTypeName = GetQuestionTypeFriendlyName(eq.Question.QuestionType),
-                        ContentHtml = eq.Question.ContentHtml,
+                        ContentHtml = RichTextHtml.Sanitize(eq.Question.ContentHtml),
                         Score = eq.Score,
                         OrderIndex = eq.OrderIndex
                     })
@@ -1361,12 +1378,12 @@ namespace itexam_v2.Services.Exams
                 QuestionType = question.QuestionType,
                 Difficulty = question.Difficulty,
                 ScoringRule = question.ScoringRule,
-                ContentHtml = question.ContentHtml,
-                OptionsJson = question.OptionsJson,
+                ContentHtml = RichTextHtml.Sanitize(question.ContentHtml),
+                OptionsJson = ExamOptionDisplay.FormatObjectJson(question.OptionsJson),
                 TemplateFileName = question.UploadedTemplateName,
                 TemplateRevision = TemplateRevision(ReadPracticeOptions(question.QuestionType, question.OptionsJson)?.TemplateFileId),
-                AnswerKeyJson = question.AnswerKeyJson,
-                ExplanationHtml = question.ExplanationHtml
+                AnswerKeyJson = ExamOptionDisplay.FormatObjectJson(question.AnswerKeyJson),
+                ExplanationHtml = RichTextHtml.Sanitize(question.ExplanationHtml)
             });
         }
     }

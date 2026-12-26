@@ -334,7 +334,7 @@
                         <div class="card-body">
                             <!-- Đề bài câu hỏi -->
                             <div class="question-stem mb-3" id="review-stem-@item.QuestionId">
-                                @Html.Raw(item.ContentHtml)
+                                @Html.Raw(itexam_v2.Helpers.Security.RichTextHtml.Sanitize(item.ContentHtml))
                             </div>
 
                             <!-- Vùng hiển thị đối chiếu Đáp án của Học sinh và Đáp án đúng -->
@@ -537,7 +537,7 @@
                                         <span>Giải thích đáp án:</span>
                                     </div>
                                     <div class="small text-dark mb-0">
-                                        @Html.Raw(item.ExplanationHtml)
+                                        @Html.Raw(itexam_v2.Helpers.Security.RichTextHtml.Sanitize(item.ExplanationHtml))
                                     </div>
                                 </div>
                             }
@@ -547,9 +547,14 @@
                             @Html.Raw(ExamOptionDisplay.FormatJson(item.QuestionType, item.OptionsJson))
                             </script>
                             <script type="application/json" id="rev-key-@item.QuestionId">
-                            @Html.Raw(item.AnswerKeyJson ?? "{}")
+                            @Html.Raw(ExamOptionDisplay.FormatObjectJson(item.AnswerKeyJson))
                             </script>
-                            <div hidden id="rev-student-@item.QuestionId">@item.StudentAnswerJson</div>
+                            @{ bool needsHistoricalAnswerReview; string safeHistoricalAnswer = ExamOptionDisplay.FormatStoredStudentAnswerJson(item.QuestionType, item.StudentAnswerJson, out needsHistoricalAnswerReview); }
+                            @if (needsHistoricalAnswerReview)
+                            {
+                                <div class="alert alert-warning small mt-2">Dữ liệu trả lời lịch sử không tái hiện được an toàn. Điểm đã chấm không bị thay đổi.</div>
+                            }
+                            <div hidden id="rev-student-@item.QuestionId">@safeHistoricalAnswer</div>
                         </div>
                     </div>
                 }
@@ -635,7 +640,7 @@
                                 }
                                 else
                                 {
-                                    <a href="javascript:void(0);" onclick="closeOrGoBack('@backUrl');" class="btn btn-secondary">
+                                    <a href="@backUrl" data-back-url="@backUrl" onclick="closeOrGoBack(this.getAttribute('data-back-url')); return false;" class="btn btn-secondary">
                                         Đóng / Quay lại
                                     </a>
                                 }
@@ -662,6 +667,7 @@
     </div>
 </main>
 @section scripts {
+    <script src="@Url.Content("~/Scripts/fill-blank-text.js")"></script>
     @if (isStudent)
     {
         <script>
@@ -722,7 +728,7 @@
                 }).always(function () { $btn.prop('disabled', false); });
             });
 
-            const nextPracticeUrl = @Html.Raw(Newtonsoft.Json.JsonConvert.SerializeObject(nextPracticeUrl));
+            const nextPracticeUrl = @Html.Raw(Newtonsoft.Json.JsonConvert.SerializeObject(nextPracticeUrl, new Newtonsoft.Json.JsonSerializerSettings { StringEscapeHandling = Newtonsoft.Json.StringEscapeHandling.EscapeHtml }));
 
             function submitPracticeGradeForm($form, goNextAfterSave) {
                 const $buttons = $form.find('button').prop('disabled', true);
@@ -1065,11 +1071,12 @@
                 const studentBlanks = (student && student.filledBlanks) ? student.filledBlanks : {};
 
                 // Làm nổi bật vị trí {{1}}, {{2}} trên câu dẫn
-                let stemHtml = $stem.html();
-                stemHtml = stemHtml.replace(/\{\{(\w+)\}\}/g, function (match, bKey) {
-                    return '<span class="badge bg-primary mx-1">Ô trống (' + bKey + ')</span>';
+                window.itexamBlankText.replace($stem[0], blankKeys, function (bKey, doc) {
+                    const badge = doc.createElement('span');
+                    badge.className = 'badge bg-primary mx-1';
+                    badge.textContent = 'Ô trống (' + bKey + ')';
+                    return badge;
                 });
-                $stem.html(stemHtml);
 
                 const $table = $('<table class="table table-bordered align-middle mb-0"></table>');
                 $table.append('<thead class="table-light"><tr><th style="width:120px;">Vị trí</th><th>Từ của bạn điền</th><th>Đáp án đúng</th><th class="text-center" style="width:100px;">Kết quả</th></tr></thead>');

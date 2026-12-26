@@ -261,6 +261,7 @@
     <Compile Include="Helpers\Clock.cs" />
     <Compile Include="Helpers\WorkspaceStyle.cs" />
     <Compile Include="Helpers\Security\AccountActivation.cs" />
+    <Compile Include="Helpers\Security\RichTextHtml.cs" />
     <Compile Include="Helpers\Security\PasswordHasherHelper.cs" />
     <Compile Include="Helpers\Session\SessionHelper.cs" />
     <Compile Include="Helpers\Session\SessionIdlePolicy.cs" />
@@ -519,6 +520,7 @@
     <Compile Include="Services\Practices\PracticeTemplateFiles.cs" />
     <Compile Include="Services\Questions\IQuestionStrategy.cs" />
     <Compile Include="Services\Questions\QuestionStrategyBase.cs" />
+    <Compile Include="Services\Questions\QuestionJson.cs" />
     <Compile Include="Services\Questions\QuestionStrategyFactory.cs" />
     <Compile Include="Services\Questions\QuestionWordImport.cs" />
     <Compile Include="Services\Questions\QuestionWordImportService.cs" />
@@ -771,6 +773,7 @@
     <Content Include="Scripts\login-owner-alerts.js" />
     <Content Include="Scripts\expired-form-recovery.js" />
     <Content Include="Scripts\matching-question.js" />
+    <Content Include="Scripts\fill-blank-text.js" />
     <Content Include="Scripts\requiredJS\jquery.signalR-2.4.3.min.js" />
     <Content Include="Scripts\requiredJS\jquery.signalR-LICENSE.txt" />
     <Content Include="Views\Exam\TakeExam.cshtml" />

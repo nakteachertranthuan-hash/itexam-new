@@ -499,7 +499,7 @@
     const studentActivationPassword = '@itexam_v2.Services.Admin.ActivationReissueService.StudentActivationPassword';
     const canReissue = @(Model.IsSuperAdmin ? "false" : "true");
     const roleStudent = @((int)UserRole.Student);
-    const currentSchoolYear = @Html.Raw(Json.Encode((string)Model.CurrentSchoolYear));
+    const currentSchoolYear = @Html.Raw(Newtonsoft.Json.JsonConvert.SerializeObject((string)Model.CurrentSchoolYear, new Newtonsoft.Json.JsonSerializerSettings { StringEscapeHandling = Newtonsoft.Json.StringEscapeHandling.EscapeHtml }));
     const currentYearStart = Number(currentSchoolYear.split('-')[0]);
     const schoolYears = [];
     for (let year = Math.min(2026, currentYearStart); year <= currentYearStart + 1; year++) {

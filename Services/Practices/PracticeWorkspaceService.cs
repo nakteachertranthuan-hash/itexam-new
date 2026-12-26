@@ -1051,7 +1051,7 @@ namespace itexam_v2.Services.Practices
                 AppType = topic.AppType,
                 Title = topic.Title,
                 DefaultDurationMinutes = topic.DefaultDurationMinutes,
-                InstructionsHtml = topic.InstructionsHtml,
+                InstructionsHtml = itexam_v2.Helpers.Security.RichTextHtml.Sanitize(topic.InstructionsHtml),
                 InstructionFileName = topic.InstructionFileName,
                 TemplateFileName = topic.UploadedTemplateName ?? topic.TemplateFileId,
                 SchoolId = topic.SchoolId,
@@ -1098,6 +1098,9 @@ namespace itexam_v2.Services.Practices
                 return model_Result<int>.Fail("Vui lòng chọn ứng dụng thực hành hợp lệ.");
             }
 
+            if (!itexam_v2.Helpers.Security.RichTextHtml.TrySanitize(model.InstructionsHtml, out string cleanInstructions))
+                return model_Result<int>.Fail("Nội dung hướng dẫn quá lớn hoặc không hợp lệ.");
+            model.InstructionsHtml = model.InstructionsHtml == null ? null : cleanInstructions;
             string cleanTitle = model.Title.Trim();
             int duration = (model.DefaultDurationMinutes < 5 || model.DefaultDurationMinutes > 180)
                 ? 45

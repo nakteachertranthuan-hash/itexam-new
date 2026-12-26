@@ -103,7 +103,7 @@
                 <div class="small text-dark mb-3">
                     @if (Model.Topic != null && !string.IsNullOrWhiteSpace(Model.Topic.InstructionsHtml))
                     {
-                        @Html.Raw(Model.Topic.InstructionsHtml)
+                        @Html.Raw(itexam_v2.Helpers.Security.RichTextHtml.Sanitize(Model.Topic.InstructionsHtml))
                     }
                     else if (Model.Topic == null || string.IsNullOrWhiteSpace(Model.Topic.InstructionFileId))
                     {

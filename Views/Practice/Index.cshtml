@@ -75,7 +75,7 @@
                                 <h5 class="card-title fw-bold mb-2">@topic.Title</h5>
 
                                 <div class="text-muted small mb-3 flex-grow-1">
-                                    @Html.Raw(topic.InstructionsHtml)
+                                    @Html.Raw(itexam_v2.Helpers.Security.RichTextHtml.Sanitize(topic.InstructionsHtml))
                                     @if (!string.IsNullOrWhiteSpace(topic.InstructionFileId))
                                     {
                                         <div class="mt-2">
