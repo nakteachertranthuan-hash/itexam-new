@@ -2,7 +2,7 @@ name: ITExam Windows audit verification
 on:
   push:
     branches:
-      - refactor/technical-audit-g3-perf-next
+      - refactor/technical-audit-g3-index-lab
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    if: github.ref == 'refs/heads/refactor/technical-audit-g3-perf-next' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/refactor/technical-audit-g3-index-lab' && github.event_name == 'push'
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -121,31 +121,19 @@ jobs:
           </configuration>
           '@
           Set-Content -Path 'itexam-v2.Tests/bin/Release/itexam-v2.Tests.exe.config' -Value $cfg -Encoding UTF8
-      - name: Run NUnit regression and SQL integration tests
+      - name: Run focused synthetic identity index and inventory experiment
         shell: powershell
         run: |
-          & .\itexam-v2.Tests\bin\Release\itexam-v2.Tests.exe --result=TestResult.xml --labels=On
+          & .\itexam-v2.Tests\bin\Release\itexam-v2.Tests.exe --test=itexam_v2.Tests.IdentityIndexLabTests.ComputedLowerIndexExperimentAndGuardedInventoryOnPrivateClone --result=TestResult.xml --labels=On
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           [xml]$report = Get-Content TestResult.xml
           if ([int]$report.'test-run'.failed -ne 0 -or [int]$report.'test-run'.skipped -ne 0 -or [int]$report.'test-run'.inconclusive -ne 0 -or
               [int]$report.'test-run'.passed -le 0 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
             throw 'NUnit did not pass every test (including skipped/inconclusive cases)'
           }
-          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded','SyncAuthorizationAndAsyncServiceHaveEquivalentSqlAndRevocationRules','AdmittedLocalLoginAtomicallyUpgradesLegacyHashAndRejectsRacingPasswordReset','PasswordPolicyUpgradesLegacyOnlyAfterCorrectProofAndKeepsOldReaderCompatible','PasswordPolicyMeasuresCurrentKdfCostOnThisRunner','IdentityLookupPlanMeasuresSyntheticReadsBeforeAnyIndexChange','ConcurrentImportOnlyReusesTheSameWorkbookDestinationAndSession','ImportProgressKeepsPartialResultsWithinTheOwnersSessionAndSchool')) {
-            $node = $report.SelectSingleNode("//test-case[@name='$test']")
-            if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory SQL test did not pass: $test" }
-          }
-          $pinnedSubmitCases = @(
-            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("pinned-removed",False,False)',
-            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("pinned-timeout",True,False)',
-            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("legacy-type",False,True)',
-            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("legacy-max",True,True)',
-            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("mixed",False,True)'
-          )
-          foreach ($fullName in $pinnedSubmitCases) {
-            $node = $report.SelectSingleNode("//test-case[@fullname='$fullName']")
-            if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory pinned-submit SQL case did not pass: $fullName" }
-          }
+          if ([int]$report.'test-run'.total -ne 1) { throw 'Focused lab must run exactly one synthetic SQL test' }
+          $node = $report.SelectSingleNode("//test-case[@name='ComputedLowerIndexExperimentAndGuardedInventoryOnPrivateClone']")
+          if (-not $node -or $node.result -ne 'Passed') { throw 'Required computed-index experiment did not pass' }
       - name: Publish NUnit results
         if: always()
         uses: actions/upload-artifact@v4
