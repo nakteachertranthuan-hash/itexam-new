@@ -5,6 +5,7 @@ using itexam_v2.Filters;
 using itexam_v2.Helpers.Session;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Practices;
+using itexam_v2.Services;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Exams;
@@ -86,6 +87,79 @@ namespace itexam_v2.Controllers
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _practiceService.GradePracticeAsync(practiceId, score, teacherFeedback, currentUser);
             return Json(result);
+        }
+
+        // Manual Workspace Grade v1: all three endpoints POST/CSRF and fresh
+        // session + scoped teacher authority. No receipt/opaque token in URL.
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public async Task<JsonResult> GradeContext(int practiceId)
+        {
+            Response.Cache.SetNoStore();Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            var actor=await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck:true,requireCompletedProfile:true);
+            if(!actor.IsSuccess)return Json(model_Result<object>.SessionFail(actor.VerifyStatus,actor.Message));
+            var mode=await PracticeGradeActivation.ModeAsync(_db);
+            if(mode==GradeAdmissionMode.Legacy)return Json(model_Result<object>.Success(new {Mode="Legacy"}));
+            if(mode!=GradeAdmissionMode.Enabled&&mode!=GradeAdmissionMode.Paused)
+                return Json(model_Result<object>.Fail(PracticeGradeTransport.Unavailable));
+            try
+            {
+                var admission=await PracticeGradeIntent.ReadAdmissionAsync(PracticeDrawingUploadOutbox.OpenLike(_db),practiceId,actor.Data);
+                return Json(admission==null?model_Result<object>.Fail(PracticeGradePolicy.ScopeMessage):
+                    model_Result<object>.Success(PracticeGradeTransport.ContextData(admission,mode)));
+            }
+            catch(Exception ex)
+            {
+                SafeErrors.Report(ex,"Practice.GradeContext");
+                return Json(model_Result<object>.Fail(PracticeGradeTransport.Unavailable));
+            }
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public async Task<JsonResult> GradePracticeIntent(int practiceId,Guid requestId,string contextToken,string score,string teacherFeedback)
+        {
+            Response.Cache.SetNoStore();Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            var actor=await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck:true,requireCompletedProfile:true);
+            if(!actor.IsSuccess)return Json(model_Result<object>.SessionFail(actor.VerifyStatus,actor.Message));
+            var mode=await PracticeGradeActivation.ModeAsync(_db);
+            if((mode!=GradeAdmissionMode.Enabled&&mode!=GradeAdmissionMode.Paused)||
+                (score?.Length??0)>128||(teacherFeedback?.Length??0)>2048||
+                !PracticeGradeToken.TryRead(contextToken,actor.Data,practiceId,requestId,out var ticket))
+                return Json(model_Result<object>.Fail(PracticeGradeTransport.Unavailable));
+            var receipt=await PracticeGradeIntent.AcceptAsync(PracticeDrawingUploadOutbox.OpenLike(_db),ticket.Context,
+                ticket.Nonce,score,teacherFeedback,actor.Data,admissionExpiresUtc:ticket.ExpiresAtUtc,
+                allowNew:ticket.Admission&&mode==GradeAdmissionMode.Enabled,requireRuntimeGate:true,admissionIssuedUtc:ticket.IssuedAtUtc);
+            return Json(receipt.IsSuccess?model_Result<object>.Success(PracticeGradeTransport.ReceiptData(receipt),receipt.Message):
+                model_Result<object>.Fail(receipt.Message,PracticeGradeTransport.ReceiptData(receipt)));
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public async Task<JsonResult> GradeReceipt(int practiceId,Guid requestId,string contextToken)
+        {
+            Response.Cache.SetNoStore();Response.Cache.SetCacheability(HttpCacheability.NoCache);
+            var actor=await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck:true,requireCompletedProfile:true);
+            if(!actor.IsSuccess)return Json(model_Result<object>.SessionFail(actor.VerifyStatus,actor.Message));
+            var mode=await PracticeGradeActivation.ModeAsync(_db);
+            if((mode!=GradeAdmissionMode.Enabled&&mode!=GradeAdmissionMode.Paused)||
+                !PracticeGradeToken.TryRead(contextToken,actor.Data,practiceId,requestId,out var ticket))
+                return Json(model_Result<object>.Fail(PracticeGradeTransport.Unavailable));
+            try
+            {
+                var receipt=await PracticeGradeIntent.ReadReceiptAsync(PracticeDrawingUploadOutbox.OpenLike(_db),ticket,actor.Data);
+                if(receipt==null)return Json(model_Result<object>.Fail(PracticeGradePolicy.ScopeMessage));
+                return Json(receipt.IsSuccess?model_Result<object>.Success(PracticeGradeTransport.ReceiptData(receipt),receipt.Message):
+                    model_Result<object>.Fail(receipt.Message,PracticeGradeTransport.ReceiptData(receipt)));
+            }
+            catch(Exception ex)
+            {
+                SafeErrors.Report(ex,"Practice.GradeReceipt");
+                return Json(model_Result<object>.Fail(PracticeGradeTransport.Unavailable));
+            }
         }
 
         [HttpPost]

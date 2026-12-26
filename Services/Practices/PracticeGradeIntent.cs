@@ -36,6 +36,7 @@ namespace itexam_v2.Services.Practices
         internal PracticeGradeReceiptStatus Status { get; set; }
         internal bool IsSuccess => Status==PracticeGradeReceiptStatus.Applied;
         internal bool DefinitiveNoIntent { get; set; }
+        internal bool ReloadRequired { get; set; }
         internal Guid RequestId { get; set; }
         internal int PracticeId { get; set; }
         // Canonical decimal strings: do not round a SQL bigint through JS Number.
@@ -148,9 +149,81 @@ SELECT CASE WHEN COL_LENGTH(N'dbo.StudentPractices',N'GradeRevision') IS NOT NUL
             using(var db=open())
             {
                 if(!await ActivationAllowedAsync(db,stopping))return null;
+                using(var tx=db.Database.BeginTransaction(IsolationLevel.Serializable))
+                {
+                    await PracticeWorkspaceService.LockPracticeForUpdateAsync(db,id);
+                    var item=await Items(db).AsNoTracking().SingleOrDefaultAsync(p=>p.Id==id,stopping);
+                    if(!await AuthorizedAsync(db,item,actor.UserId,actor.SchoolId,actor.ClassId,stopping))return null;
+                    var result=new PracticeGradeContext(PracticeGradeSnapshot.From(item,await RevisionAsync(db,id,stopping)),actor.UserId,actor.SchoolId,actor.ClassId);
+                    tx.Commit();return result;
+                }
+            }
+        }
+
+        // Current values and token source are one locked, authorized snapshot.
+        // Recover only the original exact Grade actor; other active intents are a generic fence.
+        internal static async Task<PracticeGradeAdmission> ReadAdmissionAsync(Func<ItExamDbContext> open,int id,
+            UserSessionModel actor,CancellationToken stopping=default)
+        {
+            if(actor?.Role!=UserRole.Teacher||id<=0)return null;
+            using(var db=open())
+            using(var tx=db.Database.BeginTransaction(IsolationLevel.Serializable))
+            {
+                if(!await ActivationAllowedAsync(db,stopping))return null;
+                await PracticeWorkspaceService.LockPracticeForUpdateAsync(db,id);
                 var item=await Items(db).AsNoTracking().SingleOrDefaultAsync(p=>p.Id==id,stopping);
                 if(!await AuthorizedAsync(db,item,actor.UserId,actor.SchoolId,actor.ClassId,stopping))return null;
-                return new PracticeGradeContext(PracticeGradeSnapshot.From(item,await RevisionAsync(db,id,stopping)),actor.UserId,actor.SchoolId,actor.ClassId);
+                var result=new PracticeGradeAdmission{Current=new PracticeGradeContext(
+                    PracticeGradeSnapshot.From(item,await RevisionAsync(db,id,stopping)),actor.UserId,actor.SchoolId,actor.ClassId)};
+                var row=await db.Database.SqlQuery<Intent>(@"SELECT * FROM dbo.PracticeClosureIntents WITH (UPDLOCK)
+WHERE PracticeId=@p0 AND Operation=3 AND CompletedAtUtc IS NULL",id).SingleOrDefaultAsync(stopping);
+                if(row!=null&&row.ExpectedGradeRevision.HasValue&&row.ActorRole==(int)UserRole.Teacher&&
+                    row.ActorId==actor.UserId&&row.ActorSchoolId==actor.SchoolId&&row.ActorClassId==actor.ClassId&&
+                    SameTargetScope(row,item))
+                {
+                    result.Recovery=new PracticeGradeContext(row.GradeSnapshot,row.ActorId,row.ActorSchoolId,row.ActorClassId);
+                    result.Receipt=Response(row);result.Requested=row.Value;
+                }
+                else result.OtherActive=await PracticeClosureIntent.HasActiveAsync(db,id,stopping);
+                result.IssuedAtUtc=DateTime.SpecifyKind(await db.Database.SqlQuery<DateTime>("SELECT SYSUTCDATETIME()").SingleAsync(stopping),DateTimeKind.Utc);
+                tx.Commit();return result;
+            }
+        }
+
+        // Read-only, scope and nonce-bound. No rearm or Drive on status.
+        // No receipt after expiry may also mean aged-out completed receipt; never claim
+        // the historical request did not apply. The client must reload current values.
+        internal static async Task<PracticeGradeReceipt> ReadReceiptAsync(Func<ItExamDbContext> open,PracticeGradeTicket ticket,
+            UserSessionModel actor,CancellationToken stopping=default)
+        {
+            var expected=ticket?.Context;
+            if(expected?.Snapshot?.Closure==null||!expected.MatchesActor(actor))return null;
+            using(var db=open())
+            using(var tx=db.Database.BeginTransaction(IsolationLevel.Serializable))
+            {
+                if(!await ActivationAllowedAsync(db,stopping))return null;
+                int id=expected.Snapshot.Closure.PracticeId;
+                // UPDLOCK serializes with acceptance before classifying missing/expired.
+                await PracticeWorkspaceService.LockPracticeForUpdateAsync(db,id);
+                var item=await Items(db).AsNoTracking().SingleOrDefaultAsync(p=>p.Id==id,stopping);
+                if(!await AuthorizedAsync(db,item,actor.UserId,actor.SchoolId,actor.ClassId,stopping))return null;
+                var row=await ReadAsync(db,ticket.Nonce,stopping);
+                if(row!=null)
+                {
+                    if(!row.ExpectedGradeRevision.HasValue||row.ActorRole!=(int)UserRole.Teacher||
+                        row.ActorId!=actor.UserId||row.ActorSchoolId!=actor.SchoolId||row.ActorClassId!=actor.ClassId||
+                        !row.GradeSnapshot.SameAs(expected.Snapshot)||!SameTargetScope(row,item))return null;
+                    var result=Response(row);tx.Commit();return result;
+                }
+                if(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.PracticeClosureIntents WHERE RequestId=@id",
+                    GuidArg("@id",ticket.Nonce)).SingleAsync(stopping)!=0)return null;
+                var utc=await db.Database.SqlQuery<DateTime>("SELECT SYSUTCDATETIME()").SingleAsync(stopping);
+                bool expired=!ticket.Admission||utc>=ticket.ExpiresAtUtc;
+                var missing=Reply(ticket.Nonce,expected,expired?PracticeGradeReceiptStatus.Rejected:PracticeGradeReceiptStatus.Pending,
+                    expired?"Yêu cầu không còn biên nhận. Hãy tải lại điểm hiện tại.":PracticeGradePolicy.PendingMessage);
+                // This is a safe instruction to reload, not a statement about old history.
+                missing.ReloadRequired=expired;
+                tx.Commit();return missing;
             }
         }
 
@@ -261,10 +334,10 @@ VALUES(@id,@practice,@student,@school,@topic,@subject,@class,@app,@storage,@open
         }
 
         internal static async Task<PracticeGradeReceipt> AcceptAsync(Func<ItExamDbContext> open,PracticeGradeContext expected,Guid nonce,
-            string scoreRaw,string feedbackRaw,UserSessionModel actor,CancellationToken stopping=default)
+            string scoreRaw,string feedbackRaw,UserSessionModel actor,CancellationToken stopping=default,
+            DateTime? admissionExpiresUtc=null,bool allowNew=true,bool requireRuntimeGate=false,DateTime? admissionIssuedUtc=null)
         {
-            if(!PracticeGradePolicy.TryNormalize(scoreRaw,feedbackRaw,out var value,out string validation))
-                return Reply(nonce,expected,PracticeGradeReceiptStatus.Rejected,validation);
+            bool validValue=PracticeGradePolicy.TryNormalize(scoreRaw,feedbackRaw,out var value,out string validation);
             if(expected?.Snapshot?.Closure==null||nonce==Guid.Empty||!expected.MatchesActor(actor)||
                 !PracticeGradePolicy.TryNextRevision(expected.Snapshot.Revision,out long next))
                 return Reply(nonce,expected,PracticeGradeReceiptStatus.Rejected,PracticeGradePolicy.ScopeMessage);
@@ -282,10 +355,17 @@ VALUES(@id,@practice,@student,@school,@topic,@subject,@class,@app,@storage,@open
                         var current=await Items(db).SingleOrDefaultAsync(p=>p.Id==id,stopping);
                         if(!await AuthorizedAsync(db,current,actor.UserId,actor.SchoolId,actor.ClassId,stopping))
                             return Reply(nonce,expected,PracticeGradeReceiptStatus.Rejected,PracticeGradePolicy.ScopeMessage);
+                        if(requireRuntimeGate)
+                        {
+                            var mode=await PracticeGradeActivation.ModeAsync(db,stopping);
+                            if(mode!=GradeAdmissionMode.Enabled&&mode!=GradeAdmissionMode.Paused)
+                                return Reply(nonce,expected,PracticeGradeReceiptStatus.Rejected,PracticeGradeTransport.Unavailable);
+                            allowNew=allowNew&&mode==GradeAdmissionMode.Enabled;
+                        }
                         var existing=await ReadAsync(db,nonce,stopping);
                         if(existing!=null)
                         {
-                            if(!SameRequest(existing,expected,value,current))
+                            if(!validValue||!SameRequest(existing,expected,value,current))
                                 return Reply(nonce,expected,PracticeGradeReceiptStatus.Rejected,PracticeGradePolicy.StaleMessage);
                             // Exact historical receipt can be returned but never applied
                             // to a new revision/generation. Pending stale stays fenced.
@@ -305,6 +385,23 @@ WHERE RequestId=@id AND Operation=3 AND State=2 AND CompletedAtUtc IS NULL AND L
                             GuidArg("@id",nonce)).SingleAsync(stopping)!=0)
                             return Reply(nonce,expected,PracticeGradeReceiptStatus.Rejected,PracticeGradePolicy.StaleMessage);
 
+                        if(!validValue)return Reply(nonce,expected,PracticeGradeReceiptStatus.Rejected,validation,true);
+                        // Existing exact receipt lookup precedes admission expiry; after
+                        // taking the same target lock use SQL UTC, not pre-request app time.
+                        bool admissionValid=allowNew;
+                        if(admissionValid&&(requireRuntimeGate||admissionIssuedUtc.HasValue||admissionExpiresUtc.HasValue))
+                        {
+                            var sqlUtc=await db.Database.SqlQuery<DateTime>("SELECT SYSUTCDATETIME()").SingleAsync(stopping);
+                            admissionValid=admissionIssuedUtc.HasValue&&admissionExpiresUtc.HasValue&&
+                                admissionIssuedUtc.Value.Kind==DateTimeKind.Utc&&admissionExpiresUtc.Value.Kind==DateTimeKind.Utc&&
+                                admissionExpiresUtc.Value-admissionIssuedUtc.Value==TimeSpan.FromMinutes(30)&&
+                                admissionIssuedUtc.Value<=sqlUtc&&sqlUtc<admissionExpiresUtc.Value;
+                        }
+                        if(!admissionValid)
+                        {
+                            var denied=Reply(nonce,expected,PracticeGradeReceiptStatus.Rejected,PracticeGradeTransport.Unavailable);
+                            denied.ReloadRequired=true;return denied;
+                        }
                         long revision=await RevisionAsync(db,id,stopping);
                         var plan=PracticeGradePolicy.Evaluate(current,true,expected.Snapshot.Matches(current,revision),
                             await PracticeClosureIntent.HasActiveAsync(db,id,stopping),
