@@ -77,10 +77,10 @@ namespace itexam_v2.Services.Auth
             var rejected = RejectMissingSession(currentSession);
             if (rejected != null) return rejected;
 
-            AppUser dbUser = null;
+            VerifiedUserProfile dbUser = null;
             if (reloadProfile)
             {
-                dbUser = ProfileUsers().FirstOrDefault(u => u.Id == currentSession.UserId);
+                dbUser = ProfileUsers(currentSession.UserId).FirstOrDefault();
                 rejected = ValidateLoadedUser(currentSession, dbUser);
                 if (rejected != null) return rejected;
             }
@@ -99,10 +99,10 @@ namespace itexam_v2.Services.Auth
             var rejected = RejectMissingSession(currentSession);
             if (rejected != null) return rejected;
 
-            AppUser dbUser = null;
+            VerifiedUserProfile dbUser = null;
             if (reloadProfile)
             {
-                dbUser = await ProfileUsers().FirstOrDefaultAsync(u => u.Id == currentSession.UserId).ConfigureAwait(false);
+                dbUser = await ProfileUsers(currentSession.UserId).FirstOrDefaultAsync().ConfigureAwait(false);
                 rejected = ValidateLoadedUser(currentSession, dbUser);
                 if (rejected != null) return rejected;
             }
@@ -115,10 +115,44 @@ namespace itexam_v2.Services.Auth
             return CompleteVerification(currentSession, dbUser, requireCompletedProfile);
         }
 
-        private IQueryable<AppUser> ProfileUsers() => _db.Users
-            .Include(u => u.School)
-            .Include(u => u.SchoolClass)
-            .AsNoTracking();
+        // Only fields used by session/authorization are projected. Avoid
+        // materializing passwords, activation codes and unrelated entity fields
+        // on each force-verified request; keep the same single SQL lookup.
+        private IQueryable<VerifiedUserProfile> ProfileUsers(int userId) => _db.Users.AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => new VerifiedUserProfile
+            {
+                IsActive = u.IsActive,
+                SecurityStamp = u.SecurityStamp,
+                Role = u.Role,
+                FullName = u.FullName,
+                Email = u.Email,
+                SchoolId = u.SchoolId,
+                SchoolName = u.School.SchoolName,
+                ClassId = u.ClassId,
+                ClassName = u.SchoolClass.ClassName,
+                Grade = (GradeLevel?)u.SchoolClass.Grade,
+                HasClass = u.SchoolClass != null,
+                SubjectId = u.SubjectId,
+                AvatarKey = u.AvatarKey
+            });
+
+        private sealed class VerifiedUserProfile
+        {
+            public bool IsActive { get; set; }
+            public string SecurityStamp { get; set; }
+            public UserRole Role { get; set; }
+            public string FullName { get; set; }
+            public string Email { get; set; }
+            public int? SchoolId { get; set; }
+            public string SchoolName { get; set; }
+            public int? ClassId { get; set; }
+            public string ClassName { get; set; }
+            public GradeLevel? Grade { get; set; }
+            public bool HasClass { get; set; }
+            public int? SubjectId { get; set; }
+            public string AvatarKey { get; set; }
+        }
 
         private static model_Result<UserSessionModel> RejectMissingSession(UserSessionModel currentSession)
         {
@@ -129,7 +163,7 @@ namespace itexam_v2.Services.Auth
                 "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
         }
 
-        private static model_Result<UserSessionModel> ValidateLoadedUser(UserSessionModel currentSession, AppUser dbUser)
+        private static model_Result<UserSessionModel> ValidateLoadedUser(UserSessionModel currentSession, VerifiedUserProfile dbUser)
         {
             if (dbUser == null || !dbUser.IsActive)
             {
@@ -158,7 +192,7 @@ namespace itexam_v2.Services.Auth
         }
 
         private static model_Result<UserSessionModel> CompleteVerification(
-            UserSessionModel currentSession, AppUser dbUser, bool requireCompletedProfile)
+            UserSessionModel currentSession, VerifiedUserProfile dbUser, bool requireCompletedProfile)
         {
             // Null means the profile was not scheduled for reload; Touch still
             // verified the current user, role, stamp and idle cutoff in SQL.
@@ -167,14 +201,14 @@ namespace itexam_v2.Services.Auth
                 currentSession.FullName = dbUser.FullName;
                 currentSession.Email = dbUser.Email;
                 currentSession.SchoolId = dbUser.SchoolId;
-                currentSession.SchoolName = dbUser.School?.SchoolName;
+                currentSession.SchoolName = dbUser.SchoolName;
                 currentSession.ClassId = dbUser.ClassId;
-                currentSession.ClassName = dbUser.SchoolClass?.ClassName;
-                currentSession.Grade = dbUser.SchoolClass?.Grade;
+                currentSession.ClassName = dbUser.ClassName;
+                currentSession.Grade = dbUser.Grade;
                 currentSession.SubjectId = dbUser.SubjectId;
                 currentSession.AvatarKey = dbUser.AvatarKey;
                 currentSession.IsProfileCompleted = (dbUser.Role != UserRole.Student) ||
-                    (dbUser.SchoolId.HasValue && dbUser.ClassId.HasValue && dbUser.SchoolClass != null);
+                    (dbUser.SchoolId.HasValue && dbUser.ClassId.HasValue && dbUser.HasClass);
                 currentSession.LastVerifiedAt = DateTime.Now;
             }
 

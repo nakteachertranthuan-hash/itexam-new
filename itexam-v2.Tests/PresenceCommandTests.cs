@@ -161,6 +161,8 @@ namespace itexam_v2.Tests
                                 ? await service.VerifyActiveSessionAsync(force, require)
                                 : service.VerifyActiveSession(force, require);
                             Assert.That(counter.AllAsyncFlagsAre(useAsync), Is.True, scenario + " EF command mode");
+                            if (scenario == "valid" || scenario.StartsWith("incomplete"))
+                                Assert.That(counter.ContainsCredentialColumns, Is.False, "session profile lookup must not select credential columns");
                             results.Add(result.IsSuccess + "|" + result.VerifyStatus + "|" + result.Message + "|" +
                                 (session.Current == null ? "cleared" : session.Current.IsProfileCompleted.ToString()) +
                                 "|" + counter.Count + "|" + counter.Writes);
@@ -719,6 +721,9 @@ namespace itexam_v2.Tests
         {
             private readonly List<string> _commands = new List<string>();
             private readonly List<bool> _asyncFlags = new List<bool>();
+            public bool ContainsCredentialColumns => _commands.Any(sql =>
+                sql.IndexOf("PasswordHash", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                sql.IndexOf("ActivationCodeHash", StringComparison.OrdinalIgnoreCase) >= 0);
             public int Count => _commands.Count;
             public int Writes => _commands.Count(sql => sql.IndexOf("UPDATE ", StringComparison.OrdinalIgnoreCase) >= 0);
             public bool AllAsyncFlagsAre(bool mode) => _asyncFlags.Count > 0 && _asyncFlags.All(flag => flag == mode);
