@@ -1156,11 +1156,14 @@
                         // Expiry snapshot contains the user's last pre-expiry choice. It may
                         // use a newly acknowledged revision from an earlier autosave.
                         if (expirySubmission) {
-                            expirySubmission.answers.forEach(function (answer) {
-                                if (answer.QuestionId === questionId &&
-                                    answer.ExpectedAnswerRevision === entry.baseVersion) {
-                                    answer.ExpectedAnswerRevision = res.Data;
-                                }
+                            expirySubmission.answers = expirySubmission.answers.filter(function (answer) {
+                                if (answer.QuestionId !== questionId ||
+                                    answer.ExpectedAnswerRevision !== entry.baseVersion) return true;
+                                // Exact ACK means this frozen answer is already durable; do not write
+                                // it again with the new revision. Rebase only a newer frozen choice.
+                                if (answer.StudentAnswerJson === entry.json) return false;
+                                answer.ExpectedAnswerRevision = res.Data;
+                                return true;
                             });
                         }
                     } else if (latest) {
