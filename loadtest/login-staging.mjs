@@ -11,7 +11,7 @@ const EXPECTED = Object.freeze({
     GITHUB_REF: 'refs/heads/refactor/technical-audit-g3-current-login-lab', GITHUB_EVENT_NAME: 'push',
 });
 
-export function loginFixtureConfig(env) {
+function exactPrivateLoginLab(env) {
     // Exact minimal options only. Prevent external proxies, debug/body logging,
     // cloud/metrics output, config or other K6_* environment overrides (any case).
     // The separately reviewed runner must also enforce exact CLI arguments and
@@ -39,6 +39,11 @@ export function loginFixtureConfig(env) {
         String(env.STAGING_HOSTS || '').trim().toLowerCase() !== 'itexam-load.staging.example') {
         throw new Error('Login lab requires the exact reserved loopback IIS alias.');
     }
+    return base;
+}
+
+export function loginFixtureConfig(env) {
+    const base=exactPrivateLoginLab(env);
     const prefix = String(env.QA_PREFIX || '');
     const mode = String(env.LOGIN_MODE || '');
     const cohort = String(env.LOGIN_COHORT || '');
@@ -73,4 +78,24 @@ export function provedLoopbackResponse(response) {
 export function exactSyntheticBrowserIdentity(count,text,username) {
     return count===1 && /^lt_lg_[a-z0-9]{3,12}_s[0-9]{3}$/.test(username || '') &&
         normalized(text)==='QA login '+username;
+}
+
+
+export function teacherSpotConfig(env) {
+    const base=exactPrivateLoginLab(env);
+    const prefix=String(env.QA_PREFIX||'');
+    const password=env.LOADTEST_PASSWORD;
+    if(!/^lt_lg_[a-z0-9]{3,12}$/.test(prefix) || env.LOGIN_MODE!=='teacher-spot' ||
+        env.LOGIN_COHORT!=='current10k' || String(env.STUDENTS)!=='1' ||
+        typeof password!=='string' || password.length<12 || password.length>128)
+        throw new Error('Invalid separate synthetic teacher spot-check configuration.');
+    return Object.freeze({base,prefix,password,username:prefix+'_t',
+        expectedName:'QA teacher '+prefix+'_t',expectedClass:'QA-T-'+prefix,
+        host:LOGIN_HOST,remoteIp:LOGIN_IP,remotePort:LOGIN_PORT});
+}
+
+export function exactTeacherDashboardIdentity(count,name,username,assignedClasses,expectedClass) {
+    return count===1 && /^lt_lg_[a-z0-9]{3,12}_t$/.test(username||'') &&
+        normalized(name)==='QA teacher '+username && Array.isArray(assignedClasses) &&
+        assignedClasses.length===1 && assignedClasses[0]===expectedClass;
 }

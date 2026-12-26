@@ -9,6 +9,7 @@ from login_ci_sql import EXPECTED, MIGRATION_PREFIX, connection_string, reviewed
 from login_scope import validate, bucket_keys, aggregate_hash_digest, synthetic_display_name
 from seed_login import password_hash
 from reconcile_login import check_summary
+from teacher_login_spot import teacher_prefix, check_teacher_summary
 
 
 class LoginLabTest(unittest.TestCase):
@@ -25,6 +26,17 @@ class LoginLabTest(unittest.TestCase):
                        dict(cohort="unknown"), dict(mode="mixed", cohort="legacy")):
             with self.assertRaises(ValueError):
                 validate(self.args(**change))
+
+    def test_separate_teacher_exact_scope_and_single_sample(self):
+        self.assertEqual(teacher_prefix(self.args()),"lt_lg_fixture30")
+        with self.assertRaises(ValueError): teacher_prefix(self.args(port=1433))
+        with self.assertRaises(ValueError): teacher_prefix(self.args(run="prod/"))
+        m={"teacher_spot_failure":{"value":0},"teacher_spot_ready_count":{"count":1},"iterations":{"count":1}}
+        for n in ("teacher_login_post_wall_ms","teacher_login_post_http_ms","teacher_dashboard_get_http_ms",
+                  "teacher_dashboard_ready_wall_ms","teacher_login_flow_wall_ms"): m[n]={"med":123}
+        self.assertEqual(check_teacher_summary({"metrics":m})["teacher_dashboard_ready_wall_ms"],123)
+        m["teacher_spot_ready_count"]["count"]=2
+        with self.assertRaises(RuntimeError): check_teacher_summary({"metrics":m})
 
     def test_reviewed_sql_auth_no_fallback_or_widening(self):
         env = {**EXPECTED, "ITEXAM_CI_SQL_AUTH":"1", "ITEXAM_CI_SQL_LOGIN":"ITExamLabClient",

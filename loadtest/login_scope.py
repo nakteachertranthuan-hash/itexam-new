@@ -55,6 +55,14 @@ def bucket_keys(user_id, identifier):
 
 def connect(args):
     validate(args)
+    return connect_exact_runtime(args)
+
+
+def connect_exact_runtime(args):
+    # Exact transport/catalog/runtime proof shared by separately validated
+    # student and one-teacher fixture modes; no role/fixture-scope widening.
+    if args.database!=CATALOG or args.port!=PORT or not re.fullmatch(r"[0-9a-f]{40}",args.runtime_sha):
+        raise ValueError("Refusing non-private exact login runtime.")
     if args.runtime_sha != os.getenv("ITEXAM_G3_RUNTIME_SHA", ""):
         raise RuntimeError("Approved runtime source does not match requested fixture.")
     # Exact reviewed private SQL-auth helper checks GitHub-hosted branch/ref,

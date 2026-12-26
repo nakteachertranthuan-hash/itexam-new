@@ -40,3 +40,23 @@ production domain. No actual reviewed lock, run workflow or activation in
 this tool-only branch; proceed only after final measured current-cost
 caps5 runtime and approved target lab. High-cost SEC08 branch deferred.
 Offline Python guard/vector/summary tests and Node guard/syntax verified.
+
+Separate teacher spot check tool (not part of student ramp): one synthetic
+teacher at same approved private source/SQL/loopback/TLS with one assigned
+class and an unassigned decoy in own fake school, fake subject, no real
+students/exams/Drive/Google data or calls, current 10k hash and Google
+prompt marked handled. `teacher_login_spot.py seed` and `reconcile`
+require exact scoped catalog/source/manifest and fresh run; run before
+hostile mixed tier with zero shared network/burst. k6
+`teacher-login-spot.js` requires mode teacher-spot, cohort current10k,
+STUDENTS=1, exact private host/env/firewall/cert guard. Valid local POST
+redirect /TeacherDashboard only, protected server HTML teacher nav exact
+fake identity, logout/dashboard CSRF, teacher page markup and only its
+assigned class option, decoy excluded. SQL exact role/school/subject/
+one assignment, active stamp/session, unchanged raw hash aggregate,
+zero bucket/exam/answer/transfer changes. Report separate POST wall and
+HTTP time, dashboard GET and server-ready wall, full flow as **one
+sample**, not a p95 or client visual/spinner timing. k6 HTTP does not
+execute browser JS or load external resources; real teacher UI-ready/
+spinner performance requires a separate approved browser proof on same
+isolated harness. Python seven offline tests, Node scope/syntax PASS.

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { loginFixtureConfig, exactGenericLoginDenial, provedLoopbackResponse, GENERIC_LOGIN_DENIAL, exactSyntheticBrowserIdentity } from './login-staging.mjs';
+import { loginFixtureConfig, exactGenericLoginDenial, provedLoopbackResponse, GENERIC_LOGIN_DENIAL, exactSyntheticBrowserIdentity, teacherSpotConfig, exactTeacherDashboardIdentity } from './login-staging.mjs';
 const good = {GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'github-hosted',LAB_RUNNER_ENV:'github-hosted',
     RUNNER_OS:'Windows',GITHUB_REPOSITORY:'nakteachertranthuan-hash/itexam-new',
     GITHUB_REF:'refs/heads/refactor/technical-audit-g3-current-login-lab',GITHUB_EVENT_NAME:'push',
@@ -45,4 +45,12 @@ assert.equal(exactSyntheticBrowserIdentity(1,'QA login lt_lg_test30_s001','lt_lg
 assert.equal(exactSyntheticBrowserIdentity(1,'QA login lt_lg_test30_s002','lt_lg_test30_s001'),false);
 assert.equal(exactSyntheticBrowserIdentity(2,'QA login lt_lg_test30_s001','lt_lg_test30_s001'),false);
 assert.equal(exactSyntheticBrowserIdentity(1,'QA login real_user','real_user'),false);
-console.log('PASS exact private target/environment/TLS peer, cohort, strict generic denial and per-browser synthetic identity guards.');
+const teacher={...good,LOGIN_MODE:'teacher-spot',LOGIN_COHORT:'current10k',STUDENTS:'1'};
+assert.equal(teacherSpotConfig(teacher).username,'lt_lg_test30_t');
+assert.throws(()=>teacherSpotConfig({...teacher,STUDENTS:'30'}));
+assert.throws(()=>teacherSpotConfig({...teacher,LOGIN_MODE:'valid'}));
+assert.throws(()=>teacherSpotConfig({...teacher,HTTPS_PROXY:'http://proxy.example'}));
+assert.equal(exactTeacherDashboardIdentity(1,'QA teacher lt_lg_test30_t','lt_lg_test30_t',['QA-T-lt_lg_test30'],'QA-T-lt_lg_test30'),true);
+assert.equal(exactTeacherDashboardIdentity(1,'QA teacher lt_lg_test30_t','lt_lg_test30_t',['QA-T-lt_lg_test30','QA-X-lt_lg_test30'],'QA-T-lt_lg_test30'),false);
+assert.equal(exactTeacherDashboardIdentity(1,'QA teacher lt_lg_other_t','lt_lg_test30_t',['QA-T-lt_lg_test30'],'QA-T-lt_lg_test30'),false);
+console.log('PASS exact private target/environment/TLS peer, cohort, strict generic denial and student/teacher identity/scope guards.');
