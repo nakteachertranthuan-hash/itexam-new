@@ -13,7 +13,7 @@ internal static class QaMigrationScripts {
     static int Main(string[] args) {
         try {
             if(Environment.GetEnvironmentVariable("GITHUB_ACTIONS")!="true"||
-                Environment.GetEnvironmentVariable("GITHUB_REF")!="refs/heads/lab/itexam-ci-sql-auth"||
+                Environment.GetEnvironmentVariable("GITHUB_REF")!="refs/heads/lab/itexam-ci-login-diagnostic"||
                 args.Length!=1||!Path.IsPathRooted(args[0]))throw new InvalidOperationException("CI-only generator.");
             string output=Path.GetFullPath(args[0]);string temp=Path.GetFullPath(Environment.GetEnvironmentVariable("RUNNER_TEMP")).TrimEnd('\\')+"\\";
             if(!output.StartsWith(temp,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Unsafe output directory.");

@@ -1,0 +1,36 @@
+name: ITExam isolated single-user login diagnostic
+on:
+  push:
+    branches:
+      - lab/itexam-ci-login-diagnostic
+    paths:
+      - '.github/workflows/itexam-ci-login-diagnostic.yml'
+      - 'tools/Invoke-CiIisLoginDiagnostic.ps1'
+permissions:
+  contents: read
+concurrency:
+  group: itexam-single-user-login-diagnostic
+  cancel-in-progress: false
+jobs:
+  diagnostic:
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/lab/itexam-ci-login-diagnostic'
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Isolated one-student HTTP login and EF existence diagnostic
+        env:
+          LAB_RUNNER_ENV: ${{ runner.environment }}
+        shell: powershell
+        run: |
+          & .\tools\Invoke-CiIisLoginDiagnostic.ps1
+      - name: Upload opaque evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: itexam-login-diagnostic-opaque-evidence
+          path: ${{ runner.temp }}/itexam-iis-load-lab/report
+          if-no-files-found: ignore
+          retention-days: 3
