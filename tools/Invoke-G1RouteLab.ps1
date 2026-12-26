@@ -379,22 +379,32 @@ function Cleanup-ITExamG1Step([string]$name,[scriptblock]$action){
  try{& $action;Mark ('PASS cleanup '+$name);return $true}
  catch{$script:cleanupFailures.Add($name);Mark ('FAIL cleanup '+$name+'; details suppressed.');return $false}
 }
+# Pure cleanup policy is also evaluated by offline tests; no live resources there.
+function Assert-ITExamG1CleanupRelease([bool]$iisGone,[bool]$sqlStopped){
+ if(-not $iisGone -or -not $sqlStopped){throw 'Retain owned isolation and supporting files until exact worker/site/pool removal and SQL stop are verified.'}
+}
+function Get-ITExamG1TrackedWorkerKey($worker){
+ if($null -eq $worker -or [int]$worker.id -le 0 -or [long]$worker.ticks -le 0){throw 'Invalid tracked worker identity.'}
+ return ('{0}:{1}' -f [int]$worker.id,[long]$worker.ticks)
+}
 function Remove-ITExamG1OwnedIis{
+ $tracked=@{}
+ if($runtimeWorker){$tracked[(Get-ITExamG1TrackedWorkerKey $runtimeWorker)]=$runtimeWorker}
  if($script:createdSite){
-  $state=ReadOwnedIisState;$tracked=@{}
+  $state=ReadOwnedIisState
   foreach($id in @($state.ids)){
    $worker=ReadVerifiedOwnedWorker $id
-   if($worker){$tracked[[string]$worker.id]=$worker}
+   if($worker){$tracked[(Get-ITExamG1TrackedWorkerKey $worker)]=$worker}
   }
-  if($runtimeWorker){$tracked[[string]$runtimeWorker.id]=$runtimeWorker}
   if($state.site -eq 'Started'){Stop-WebSite -Name $pool}
   if($state.pool -eq 'Started'){Stop-WebAppPool -Name $pool}
   $stopped=$false
-  for($i=0;$i -lt 120;$i++){
+  $deadline=[DateTime]::UtcNow.AddSeconds($state.shutdown+5)
+  while([DateTime]::UtcNow -le $deadline){
    $after=ReadOwnedIisState
    foreach($id in @($after.ids)){
     $worker=ReadVerifiedOwnedWorker $id
-    if($worker){$tracked[[string]$worker.id]=$worker}
+    if($worker){$tracked[(Get-ITExamG1TrackedWorkerKey $worker)]=$worker}
    }
    if($after.site -ceq 'Stopped' -and $after.pool -ceq 'Stopped' -and @($after.ids).Count -eq 0 -and
       (TrackedOwnedWorkersExited $tracked)){$stopped=$true;break}
@@ -405,13 +415,34 @@ function Remove-ITExamG1OwnedIis{
   $script:createdSite=$false
  }
  if($script:createdPool){
+  # Even an incomplete startup with no owned site must prove no pool worker before removal.
+  $manager=[Microsoft.Web.Administration.ServerManager]::new()
+  try{
+   $owned=$manager.ApplicationPools[$pool]
+   Need ($null -ne $owned -and $owned.Name -ceq $pool) 'Owned pool identity unverified.'
+   $ids=@($manager.WorkerProcesses|Where-Object{$_.AppPoolName -ceq $pool}|ForEach-Object{[int]$_.ProcessId})
+   Need ($ids.Count -eq 0) 'Incomplete owned pool still has a worker; retain isolation.'
+  }finally{$manager.Dispose()}
   if((Get-WebAppPoolState -Name $pool).Value -eq 'Started'){Stop-WebAppPool -Name $pool}
   Remove-WebAppPool -Name $pool
   $script:createdPool=$false
  }
  if(Get-Module WebAdministration){
-  Need (-not (Test-Path "IIS:\Sites\$pool") -and -not (Test-Path "IIS:\AppPools\$pool")) 'Owned IIS resources remain.'
- }
+  $manager=[Microsoft.Web.Administration.ServerManager]::new()
+  try{
+   Need ($null -eq $manager.Sites[$pool] -and $null -eq $manager.ApplicationPools[$pool] -and
+         @($manager.WorkerProcesses|Where-Object{$_.AppPoolName -ceq $pool}).Count -eq 0 -and
+         (TrackedOwnedWorkersExited $tracked)) 'Owned IIS objects/workers remained after removal.'
+  }finally{$manager.Dispose()}
+ }else{Need (-not $script:createdSite -and -not $script:createdPool -and $tracked.Count -eq 0) 'IIS cleanup identity unavailable.'}
+}
+function Test-ITExamG1OwnedSqlStopped{
+ if(-not $script:sqlInstallAttempted){return $true}
+ $svc=Get-CimInstance Win32_Service -Filter 'Name=''MSSQL$SQLEXPRESS''' -ErrorAction Stop
+ if(-not $script:createdSql){return ($null -eq $svc)}
+ if($null -eq $svc -or $svc.Name -cne 'MSSQL$SQLEXPRESS' -or $instance -cne 'MSSQL16.SQLEXPRESS' -or $service -cne 'MSSQL$SQLEXPRESS'){return $false}
+ $reg=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction Stop).SQLEXPRESS
+ return ($reg -ceq $instance -and $svc.State -ceq 'Stopped' -and [int]$svc.ProcessId -eq 0)
 }
 function Remove-ITExamG1OwnedSql([bool]$iisGone){
  if(-not $script:createdSql){
@@ -466,7 +497,8 @@ function Remove-ITExamG1OwnedSql([bool]$iisGone){
   Need ((Get-Service -Name $service).Status -eq 'Stopped') 'Owned SQL service failed to stop.'
  }
 }
-function Remove-ITExamG1OwnedFirewall{
+function Remove-ITExamG1OwnedFirewall([bool]$iisGone,[bool]$sqlStopped){
+ Assert-ITExamG1CleanupRelease $iisGone $sqlStopped
  foreach($name in @($script:guardedPrograms.Keys)){
   $found=Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue
   if($found){
@@ -477,7 +509,8 @@ function Remove-ITExamG1OwnedFirewall{
   Need (-not (Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue)) 'Owned firewall rule remains.'
  }
 }
-function Remove-ITExamG1OwnedHostCert{
+function Remove-ITExamG1OwnedHostCert([bool]$iisGone,[bool]$sqlStopped){
+ Assert-ITExamG1CleanupRelease $iisGone $sqlStopped
  if($script:hostsTouched){
   Need ((Get-FileHash -LiteralPath $hosts -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $script:hostsAfterHash) 'Hosts changed outside owned edit; refuse overwrite.'
   [IO.File]::WriteAllBytes($hosts,$script:hostsBefore)
@@ -491,7 +524,8 @@ function Remove-ITExamG1OwnedHostCert{
   }
  }
 }
-function Remove-ITExamG1PrivateFiles{
+function Remove-ITExamG1PrivateFiles([bool]$iisGone,[bool]$sqlStopped){
+ Assert-ITExamG1CleanupRelease $iisGone $sqlStopped
  foreach($item in @(Get-ChildItem -LiteralPath $lab -Force|Where-Object{$_.FullName -ine $report})){
   Need ($item.FullName.StartsWith($lab.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)) 'Owned lab file boundary changed.'
   Remove-Item -LiteralPath $item.FullName -Recurse -Force
@@ -765,12 +799,14 @@ try{
  [Environment]::SetEnvironmentVariable('ITEXAM_ROUTE_CLIENT_SQL_PASSWORD',$null,'Process')
  $iisGone=Cleanup-ITExamG1Step 'site/pool/owned worker' {Remove-ITExamG1OwnedIis}
  $sqlGone=Cleanup-ITExamG1Step 'marked DB/scoped logins/SQL service' {Remove-ITExamG1OwnedSql $iisGone}
- $firewallGone=Cleanup-ITExamG1Step 'owned firewall rules' {Remove-ITExamG1OwnedFirewall}
- $hostGone=Cleanup-ITExamG1Step 'owned hosts edit/certificate' {Remove-ITExamG1OwnedHostCert}
- $privateGone=Cleanup-ITExamG1Step 'owned private site/downloads/materialized files' {Remove-ITExamG1PrivateFiles}
+ $sqlStopped=Cleanup-ITExamG1Step 'exact owned SQL service stopped' {Need (Test-ITExamG1OwnedSqlStopped) 'Owned SQL service stop identity unverified.'}
+ # Preserve egress deny and supporting files until both independent shutdown proofs pass.
+ $firewallGone=Cleanup-ITExamG1Step 'owned firewall rules' {Remove-ITExamG1OwnedFirewall $iisGone $sqlStopped}
+ $hostGone=Cleanup-ITExamG1Step 'owned hosts edit/certificate' {Remove-ITExamG1OwnedHostCert $iisGone $sqlStopped}
+ $privateGone=Cleanup-ITExamG1Step 'owned private site/downloads/materialized files' {Remove-ITExamG1PrivateFiles $iisGone $sqlStopped}
  $reportSafe=Cleanup-ITExamG1Step 'report secret scan' {Protect-ITExamG1Report}
  $script:clientPassword=$null;$script:webPassword=$null;$script:fixturePassword=$null
- [ordered]@{sitePoolWorkerRemoved=$iisGone;databaseLoginsServiceRemoved=$sqlGone;firewallRestored=$firewallGone;
+ [ordered]@{sitePoolWorkerRemoved=$iisGone;databaseLoginsServiceRemoved=$sqlGone;exactSqlServiceStopped=$sqlStopped;firewallRestored=$firewallGone;
   hostsCertificateRestored=$hostGone;privateFilesRemoved=$privateGone;reportSafe=$reportSafe;
   allPassed=($script:cleanupFailures.Count -eq 0);failureLabels=@($script:cleanupFailures)
  }|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $report 'cleanup.json') -Encoding UTF8

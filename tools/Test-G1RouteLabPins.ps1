@@ -103,3 +103,48 @@ $example=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'g1-route-lab-candida
 Reject-G1Fixture 'example is intentionally refused' {Assert-ITExamG1LockShape $example}
 if(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'g1-route-lab-candidate.lock.json')){throw 'Offline tooling branch must not contain a live approved lock.'}
 Write-Host 'PASS G1 pure guard fixtures: exact ordered IDs, lock, artifact size/path/link/collision and SQL safety; no live setup.'
+
+# Parse only function AST definitions; do not source or run the live harness.
+$tokens=$null;$errors=$null
+$labAst=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Invoke-G1RouteLab.ps1'),[ref]$tokens,[ref]$errors)
+if($errors.Count -ne 0){throw 'Live lab parse failed.'}
+$testNames=@('Assert-ITExamG1CleanupRelease','Get-ITExamG1TrackedWorkerKey','TrackedOwnedWorkersExited','Remove-ITExamG1OwnedFirewall','Remove-ITExamG1OwnedHostCert','Remove-ITExamG1PrivateFiles')
+foreach($name in $testNames){
+ $matches=@($labAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
+ if($matches.Count -ne 1){throw 'Expected one reviewed cleanup test function.'}
+ . ([scriptblock]::Create($matches[0].Extent.Text))
+}
+Assert-ITExamG1CleanupRelease $true $true
+foreach($name in @('Remove-ITExamG1OwnedFirewall','Remove-ITExamG1OwnedHostCert','Remove-ITExamG1PrivateFiles')){
+ # Neither action is permitted if either independently verified shutdown is missing.
+ foreach($pair in @('01','10','00')){
+  $refused=$false
+  try{& $name ($pair[0] -eq '1') ($pair[1] -eq '1')}
+  catch{
+   if($_.Exception.Message -cne 'Retain owned isolation and supporting files until exact worker/site/pool removal and SQL stop are verified.'){throw}
+   $refused=$true
+  }
+  if(-not $refused){throw 'Unsafe cleanup release accepted.'}
+ }
+}
+$a=[pscustomobject]@{id=1234;ticks=100};$b=[pscustomobject]@{id=1234;ticks=200}
+$ak=Get-ITExamG1TrackedWorkerKey $a;$bk=Get-ITExamG1TrackedWorkerKey $b
+if($ak -ceq $bk){throw 'PID reuse erased tracked identity.'}
+$tracked=@{};$tracked[$ak]=$a;$tracked[$bk]=$b
+# Pure process identity mock: never call real Get-Process/Stop-Process or CIM.
+$script:fakeProcessTicks=200
+function ReadExactOsProcess([int]$workerId){
+ if($workerId -ne 1234){throw 'Unexpected process mock access.'}
+ if($script:fakeProcessTicks -eq 0){return $null}
+ return [pscustomobject]@{ticks=$script:fakeProcessTicks}
+}
+if(TrackedOwnedWorkersExited $tracked){throw 'Old PID reused by still-tracked worker was treated as exited.'}
+$script:fakeProcessTicks=300
+if(-not (TrackedOwnedWorkersExited $tracked)){throw 'Unrelated reused PID was mistaken for tracked worker.'}
+$script:fakeProcessTicks=0
+if(-not (TrackedOwnedWorkersExited $tracked)){throw 'Absent tracked identities were not accepted.'}
+foreach($name in @('Remove-ITExamG1OwnedIis','Remove-ITExamG1OwnedSql','Remove-ITExamG1OwnedFirewall','Remove-ITExamG1OwnedHostCert','Remove-ITExamG1PrivateFiles','TrackedOwnedWorkersExited')){
+ $f=@($labAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
+ if($f.Count -ne 1 -or $f[0].Extent.Text -match '(?i)\bStop-Process\b|\btaskkill\b|\.Kill\s*\('){throw 'Cleanup may not kill any OS PID.'}
+}
+Write-Host 'PASS offline fail-closed shutdown policy, PID reuse identity and no cleanup process-kill guards.'
