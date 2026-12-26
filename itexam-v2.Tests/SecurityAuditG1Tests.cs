@@ -3,9 +3,12 @@ using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
+using System.Data.Entity.Infrastructure.Interception;
 using System.Data.Entity.Migrations;
 using System.Data.Entity.Migrations.Infrastructure;
 using System.Data.SqlClient;
+using System.Data.Common;
+using System.Threading;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
@@ -96,6 +99,14 @@ namespace itexam_v2.Tests
         [Test]
         public void LocalLoginKeyNormalizationDoesNotTrustForwardedLists()
         {
+            Assert.That(LocalLoginThrottle.AccountLimit, Is.EqualTo(5));
+            Assert.That(LocalLoginThrottle.PairLimit, Is.EqualTo(5));
+            Assert.That(LocalLoginThrottle.WindowSeconds, Is.EqualTo(300));
+            Assert.That(LocalLoginThrottle.SuspiciousPairLimit, Is.EqualTo(2));
+            Assert.That(LocalLoginThrottle.NetworkSuspicionThreshold, Is.EqualTo(300));
+            Assert.That(LocalLoginThrottle.NetworkBurstLimit, Is.EqualTo(300));
+            Assert.That(LocalLoginThrottle.SuspiciousBurstLimit, Is.EqualTo(15));
+            Assert.That(LocalLoginThrottle.BurstSeconds, Is.EqualTo(30));
             Assert.That(LocalLoginThrottle.CanonicalPeer("::ffff:192.0.2.1"), Is.EqualTo("192.0.2.1"));
             Assert.That(LocalLoginThrottle.CanonicalPeer("2001:db8:abcd:12::1234"),
                 Is.EqualTo(LocalLoginThrottle.CanonicalPeer("2001:db8:abcd:12::5678")));
@@ -109,6 +120,315 @@ namespace itexam_v2.Tests
                 key.Length == 64 && key.All(Uri.IsHexDigit)), Is.True);
             Assert.That(((IMigrationMetadata)new AddLocalLoginThrottle()).Target,
                 Is.EqualTo(((IMigrationMetadata)new AddExamResultPolicyAndAnswerRevision()).Target));
+        }
+
+        [Test]
+        public async Task ThrottleSqlBatchCommitsBeforeResultAndDoesNotOwnCallerTransaction()
+        {
+            string cs = LocalConnection("_ServerBatch");
+            Migrator(cs).Update();
+            const int user = 99301;
+            const string peer = "198.51.100.77";
+            var keys = LocalLoginThrottle.BucketKeys(user, "fixture", peer);
+            var rows = new List<LocalLoginThrottle.Reservation>();
+            using (var connection = new SqlConnection(cs))
+            {
+                await connection.OpenAsync();
+                using (var settings = new SqlCommand("SET XACT_ABORT OFF; SET NOCOUNT OFF; SET LOCK_TIMEOUT 1777;", connection))
+                    await settings.ExecuteNonQueryAsync();
+                using (var reserve = new SqlCommand(LocalLoginThrottle.ReserveSql, connection))
+                {
+                    reserve.CommandTimeout = 15;
+                    reserve.Parameters.AddRange(LocalLoginThrottle.ReserveParameters(user, "fixture", peer));
+                    // Leave the reader open and do not consume any reservation result rows.
+                    // A separate connection must already be able to obtain every app lock.
+                    using (var reader = await reserve.ExecuteReaderAsync(System.Data.CommandBehavior.SequentialAccess))
+                    {
+                        using (var independent = new SqlConnection(cs))
+                        {
+                            independent.Open();
+                            using (var tx = independent.BeginTransaction())
+                            {
+                                foreach (var key in new[] { keys[2], keys[3], keys[0], keys[1] })
+                                    Assert.That(AcquireThrottleAppLock(independent, tx, key), Is.GreaterThanOrEqualTo(0));
+                                tx.Rollback();
+                            }
+                        }
+                        while (await reader.ReadAsync())
+                            rows.Add(new LocalLoginThrottle.Reservation
+                            {
+                                BucketKey = reader.GetString(0), ExpiresAtUtc = reader.GetDateTime(1), LockOrder = reader.GetInt32(2)
+                            });
+                    }
+                }
+                Assert.That(rows.Select(r => r.LockOrder), Is.EqualTo(new[] { 0, 1, 2, 3 }));
+                Assert.That(rows.Select(r => r.BucketKey), Is.EqualTo(new[] { keys[2], keys[3], keys[0], keys[1] }));
+                AssertBatchSessionState(connection, new[] { 0, 0, 0, 0, 1777, 0 }, "reserve after reader");
+
+                // Hold the third lock (account) independently. Both reserve and release
+                // must roll back earlier acquired network+burst locks on timeout, restore
+                // settings, and neither add nor remove a reservation under partial locks.
+                using (var blocker = new SqlConnection(cs))
+                {
+                    blocker.Open();
+                    using (var blockingTransaction = blocker.BeginTransaction())
+                    {
+                        Assert.That(AcquireThrottleAppLock(blocker, blockingTransaction, keys[0]), Is.GreaterThanOrEqualTo(0));
+                        using (var failedReserve = new SqlCommand(LocalLoginThrottle.ReserveSql, connection))
+                        {
+                            failedReserve.CommandTimeout = 15;
+                            failedReserve.Parameters.AddRange(LocalLoginThrottle.ReserveParameters(user, "fixture", peer));
+                            var error = Assert.ThrowsAsync<SqlException>(async () =>
+                            {
+                                using (var reader = await failedReserve.ExecuteReaderAsync())
+                                    await reader.ReadAsync();
+                            });
+                            Assert.That(error.Number, Is.EqualTo(51020));
+                        }
+                        AssertBatchSessionState(connection, new[] { 0, 0, 0, 0, 1777, 0 }, "failed reserve rollback");
+                        using (var failedRelease = new SqlCommand(LocalLoginThrottle.ReleaseSql, connection))
+                        {
+                            failedRelease.CommandTimeout = 15;
+                            failedRelease.Parameters.AddRange(LocalLoginThrottle.ReleaseParameters(rows));
+                            var error = Assert.ThrowsAsync<SqlException>(async () => { await failedRelease.ExecuteNonQueryAsync(); });
+                            Assert.That(error.Number, Is.EqualTo(51020));
+                        }
+                        AssertBatchSessionState(connection, new[] { 0, 0, 0, 0, 1777, 0 }, "failed release rollback");
+                        using (var independent = new SqlConnection(cs))
+                        {
+                            independent.Open();
+                            using (var tx = independent.BeginTransaction())
+                            {
+                                Assert.That(AcquireThrottleAppLock(independent, tx, keys[2]), Is.GreaterThanOrEqualTo(0));
+                                Assert.That(AcquireThrottleAppLock(independent, tx, keys[3]), Is.GreaterThanOrEqualTo(0));
+                                tx.Rollback();
+                            }
+                        }
+                        // A genuine SqlClient command timeout sends attention before the
+                        // SQL app-lock timeout. TRY/CATCH cannot handle attention: XACT_ABORT
+                        // is what prevents an abandoned transaction and retained app locks.
+                        foreach (bool releasing in new[] { false, true })
+                        using (var attention = new SqlConnection(cs))
+                        {
+                            attention.Open();
+                            using (var settings = new SqlCommand("SET XACT_ABORT OFF; SET NOCOUNT OFF;", attention))
+                                settings.ExecuteNonQuery();
+                            using (var canceled = new SqlCommand(releasing ? LocalLoginThrottle.ReleaseSql : LocalLoginThrottle.ReserveSql, attention))
+                            {
+                                canceled.CommandTimeout = 1;
+                                canceled.Parameters.AddRange(releasing ? LocalLoginThrottle.ReleaseParameters(rows) :
+                                    LocalLoginThrottle.ReserveParameters(user, "fixture", peer));
+                                var error = Assert.ThrowsAsync<SqlException>(async () =>
+                                {
+                                    if (releasing) await canceled.ExecuteNonQueryAsync();
+                                    else using (var reader = await canceled.ExecuteReaderAsync()) await reader.ReadAsync();
+                                });
+                                Assert.That(error.Number, Is.EqualTo(-2));
+                            }
+                            var afterAttention = BatchSessionState(attention);
+                            TestContext.WriteLine("Throttle attention {0}: tran,xact,abort,nocount,locktimeout,implicit={1}",
+                                releasing ? "release" : "reserve", string.Join(",", afterAttention));
+                            Assert.That(afterAttention[0], Is.Zero, "attention transaction count");
+                            Assert.That(afterAttention[1], Is.InRange(0, 1), "attention committability");
+                            AssertNoIdleUserTransaction(attention, releasing ? "release attention" : "reserve attention");
+                            // Do not assume session SET restoration after attention. The
+                            // application's owned EF connection is closed/reset before reuse.
+                            using (var independent = new SqlConnection(cs))
+                            {
+                                independent.Open();
+                                using (var tx = independent.BeginTransaction())
+                                {
+                                    Assert.That(AcquireThrottleAppLock(independent, tx, keys[2]), Is.GreaterThanOrEqualTo(0));
+                                    Assert.That(AcquireThrottleAppLock(independent, tx, keys[3]), Is.GreaterThanOrEqualTo(0));
+                                    tx.Rollback();
+                                }
+                            }
+                            attention.Close();
+                        }
+                        blockingTransaction.Rollback();
+                    }
+                }
+                using (var db = Open(cs))
+                    foreach (string key in keys)
+                        Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", key).SingleAsync(), Is.EqualTo(1));
+                using (var release = new SqlCommand(LocalLoginThrottle.ReleaseSql, connection))
+                {
+                    release.CommandTimeout = 15;
+                    release.Parameters.AddRange(LocalLoginThrottle.ReleaseParameters(rows));
+                    await release.ExecuteNonQueryAsync();
+                }
+                AssertBatchSessionState(connection, new[] { 0, 0, 0, 0, 1777, 0 }, "verified release");
+                using (var db = Open(cs))
+                    foreach (string key in keys)
+                        Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", key).SingleAsync(), Is.Zero);
+
+                // The SQL guard must reject caller-owned transactions WITHOUT dooming,
+                // committing, rolling back or changing their XACT_ABORT setting.
+                using (var settings = new SqlCommand("SET XACT_ABORT ON;", connection))
+                    await settings.ExecuteNonQueryAsync();
+                using (var caller = connection.BeginTransaction())
+                {
+                    AssertBatchSessionState(connection, new[] { 1, 1, 1, 0, 1777, 0 }, "caller transaction before guards", caller);
+                    using (var command = new SqlCommand(LocalLoginThrottle.ReserveSql, connection, caller))
+                    {
+                        command.Parameters.AddRange(LocalLoginThrottle.ReserveParameters(99302, "guarded", peer));
+                        Assert.ThrowsAsync<SqlException>(async () =>
+                        {
+                            using (var reader = await command.ExecuteReaderAsync()) await reader.ReadAsync();
+                        });
+                    }
+                    using (var command = new SqlCommand(LocalLoginThrottle.ReleaseSql, connection, caller))
+                    {
+                        command.Parameters.AddRange(LocalLoginThrottle.ReleaseParameters(rows));
+                        Assert.ThrowsAsync<SqlException>(async () => { await command.ExecuteNonQueryAsync(); });
+                    }
+                    AssertBatchSessionState(connection, new[] { 1, 1, 1, 0, 1777, 0 }, "caller transaction after guards", caller);
+                    caller.Rollback();
+                }
+                AssertBatchSessionState(connection, new[] { 0, 0, 1, 0, 1777, 0 }, "caller rollback");
+
+                // Explicit EF transactions are rejected locally, without touching their state.
+                using (var db = Open(cs))
+                using (var transaction = db.Database.BeginTransaction())
+                {
+                    var limiter = new LocalLoginThrottle(db);
+                    Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                    {
+                        await limiter.TryReserveAsync(99303, "guarded-ef", peer);
+                    });
+                    Assert.That(await db.Database.SqlQuery<int>("SELECT @@TRANCOUNT").SingleAsync(), Is.EqualTo(1));
+                    transaction.Rollback();
+                }
+
+                // Reject an explicitly caller-open EF session too, without changing its
+                // settings or closing it even when no transaction was begun.
+                using (var db = Open(cs))
+                {
+                    db.Database.Connection.Open();
+                    await db.Database.ExecuteSqlCommandAsync(TransactionalBehavior.DoNotEnsureTransaction,
+                        "SET XACT_ABORT ON; SET NOCOUNT ON; SET LOCK_TIMEOUT 1888;");
+                    var limiter = new LocalLoginThrottle(db);
+                    Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                    {
+                        await limiter.TryReserveAsync(99305, "guarded-open", peer);
+                    });
+                    await limiter.ReleaseVerifiedAsync(rows);
+                    Assert.That(db.Database.Connection.State, Is.EqualTo(System.Data.ConnectionState.Open));
+                    AssertBatchSessionState((SqlConnection)db.Database.Connection,
+                        new[] { 0, 0, 1, 1, 1888, 0 }, "caller-open preserved");
+                    db.Database.Connection.Close();
+                }
+
+                // A genuine .NET ambient TransactionScope is rejected before EF opens or
+                // enlists its connection, regardless of the SQL connection's Enlist option.
+                using (var scope = new System.Transactions.TransactionScope(
+                    System.Transactions.TransactionScopeOption.Required,
+                    System.Transactions.TransactionScopeAsyncFlowOption.Enabled))
+                using (var db = Open(cs))
+                {
+                    var ambient = System.Transactions.Transaction.Current;
+                    Assert.That(ambient, Is.Not.Null);
+                    var limiter = new LocalLoginThrottle(db);
+                    Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                    {
+                        await limiter.TryReserveAsync(99306, "guarded-ambient", peer);
+                    });
+                    await limiter.ReleaseVerifiedAsync(rows);
+                    Assert.That(db.Database.Connection.State, Is.EqualTo(System.Data.ConnectionState.Closed));
+                    Assert.That(System.Transactions.Transaction.Current, Is.EqualTo(ambient));
+                    Assert.That(ambient.TransactionInformation.Status, Is.EqualTo(System.Transactions.TransactionStatus.Active));
+                    scope.Complete();
+                }
+
+                // Implicit transactions ON would cause nested transaction behavior.
+                // Reject before changing settings even if no transaction has started yet.
+                using (var command = new SqlCommand("SET IMPLICIT_TRANSACTIONS ON;", connection))
+                    await command.ExecuteNonQueryAsync();
+                using (var command = new SqlCommand(LocalLoginThrottle.ReserveSql, connection))
+                {
+                    command.Parameters.AddRange(LocalLoginThrottle.ReserveParameters(99304, "guarded-implicit", peer));
+                    Assert.ThrowsAsync<SqlException>(async () =>
+                    {
+                        using (var reader = await command.ExecuteReaderAsync()) await reader.ReadAsync();
+                    });
+                }
+                AssertBatchSessionState(connection, new[] { 0, 0, 1, 0, 1777, 1 }, "implicit mode guard");
+                using (var command = new SqlCommand("SET IMPLICIT_TRANSACTIONS OFF; SET XACT_ABORT OFF;", connection))
+                    await command.ExecuteNonQueryAsync();
+            }
+
+            using (var db = Open(cs))
+                foreach (int deniedId in new[] { 99302, 99303, 99304, 99305, 99306 })
+                {
+                    string accountKey = LocalLoginThrottle.BucketKeys(deniedId, "", peer)[0];
+                    Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", accountKey).SingleAsync(), Is.Zero);
+                }
+        }
+
+        private static int AcquireThrottleAppLock(SqlConnection connection, SqlTransaction tx, string key)
+        {
+            using (var command = new SqlCommand(@"DECLARE @result int;
+                EXEC @result=sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=0;
+                SELECT @result;", connection, tx))
+            {
+                command.Parameters.AddWithValue("@resource", "ITExam.LocalLogin." + key);
+                return Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+            }
+        }
+
+        private static void AssertBatchSessionState(SqlConnection connection, int[] expected, string stage, SqlTransaction tx = null)
+        {
+            int[] state = BatchSessionState(connection, tx);
+            TestContext.WriteLine("Batch state {0}: tran,xact,abort,nocount,locktimeout,implicit={1}", stage, string.Join(",", state));
+            Assert.That(state[0], Is.EqualTo(expected[0]), stage + " transaction count");
+            Assert.That(state.Skip(2), Is.EqualTo(expected.Skip(2)), stage + " original session options");
+            if (expected[0] > 0)
+                Assert.That(state[1], Is.EqualTo(expected[1]), stage + " caller committability");
+            else
+            {
+                // XACT_STATE() can report a committable diagnostic statement transaction
+                // after a prior error while @@TRANCOUNT is zero. Do not merely accept it:
+                // prove this target session has zero USER transactions while independently
+                // observed at idle, without running another diagnostic statement on it.
+                Assert.That(state[1], Is.InRange(0, 1), stage + " no doomed transaction");
+                AssertNoIdleUserTransaction(connection, stage);
+            }
+        }
+
+        private static void AssertNoIdleUserTransaction(SqlConnection target, string stage)
+        {
+            int spid;
+            using (var session = new SqlCommand("SELECT @@SPID;", target))
+                spid = Convert.ToInt32(session.ExecuteScalar(), CultureInfo.InvariantCulture);
+            // LocalDB guarded fixture runs as its owner. Inspect target from another
+            // connection while target has no active command; no production DMV permission required.
+            using (var observer = new SqlConnection(target.ConnectionString))
+            {
+                observer.Open();
+                using (var command = new SqlCommand(@"SELECT COUNT(*) FROM sys.dm_tran_session_transactions
+                    WHERE session_id=@id AND is_user_transaction=1;", observer))
+                {
+                    command.Parameters.AddWithValue("@id", spid);
+                    Assert.That(Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture), Is.Zero,
+                        stage + " idle target has no user transaction");
+                }
+            }
+        }
+
+        private static int[] BatchSessionState(SqlConnection connection, SqlTransaction tx = null)
+        {
+            using (var command = new SqlCommand(@"DECLARE @tran int, @xact int;
+                SET @tran=@@TRANCOUNT; SET @xact=XACT_STATE();
+                SELECT @tran, @xact,
+                CASE WHEN (@@OPTIONS & 16384)=16384 THEN 1 ELSE 0 END,
+                CASE WHEN (@@OPTIONS & 512)=512 THEN 1 ELSE 0 END,
+                @@LOCK_TIMEOUT,
+                CASE WHEN (@@OPTIONS & 2)=2 THEN 1 ELSE 0 END;", connection, tx))
+            using (var reader = command.ExecuteReader())
+            {
+                Assert.That(reader.Read(), Is.True);
+                return Enumerable.Range(0, 6).Select(i => Convert.ToInt32(reader.GetValue(i), CultureInfo.InvariantCulture)).ToArray();
+            }
         }
 
         [Test]
@@ -175,7 +495,9 @@ namespace itexam_v2.Tests
             // the same order. Overlap independent processes; every returned proof releases
             // exactly one reservation, and each admitted retry adds exactly one new count.
             var overlap = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var releases = successfulReservations.Skip(1).Take(4).Select(async reservation =>
+            // Keep one genuinely outstanding older reservation for the stale
+            // generation release test below (cap now exactly five).
+            var releases = successfulReservations.Skip(1).Take(LocalLoginThrottle.PairLimit-2).Select(async reservation =>
             {
                 using (var db = Open(cs))
                 {
@@ -252,6 +574,15 @@ namespace itexam_v2.Tests
                     LocalLoginThrottle.SuspiciousBurstLimit, burstKey);
                 Assert.That(await limiter.TryReserveAsync(99001, "fresh-account", schoolPeer), Is.Null);
                 Assert.That(await limiter.TryReserveAsync(0, "another-unknown", schoolPeer), Is.Null);
+                // An independent school/transport peer is not collateral damage.
+                const string secondSchoolPeer = "203.0.113.41";
+                var independentKnown = await limiter.TryReserveAsync(99002, "second-school", secondSchoolPeer);
+                var independentUnknown = await limiter.TryReserveAsync(0, "unknown-other-peer", secondSchoolPeer);
+                Assert.That(independentKnown, Is.Not.Null);
+                Assert.That(independentUnknown, Is.Not.Null);
+                await limiter.ReleaseVerifiedAsync(independentKnown);
+                // The hostile school's burst remains saturated, unaffected by another school's proof.
+                Assert.That(await limiter.TryReserveAsync(99003, "fresh-account", schoolPeer), Is.Null);
                 // Expire only the short work window; long suspicion remains active.
                 await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.LocalLoginThrottleBuckets SET ExpiresAtUtc=DATEADD(second,-1,SYSUTCDATETIME()) WHERE BucketKey=@p0", burstKey);
                 Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0 AND ExpiresAtUtc>SYSUTCDATETIME()", networkKey).SingleAsync(),
@@ -383,6 +714,49 @@ namespace itexam_v2.Tests
                 Assert.That(await db.Users.Where(u => u.Id == userId).Select(u => u.ActiveSessionStamp).SingleAsync(), Is.EqualTo(originalStamp));
             }
 
+            // A hostile peer cannot consume another school's short work slots, and
+            // blocked correct and unknown credentials at the hostile peer have the same
+            // generic message. No account-dependent bypass of a saturated burst.
+            const string hostilePeer = "192.0.2.75";
+            const string secondSchoolPeer = "192.0.2.76";
+            var hostileKeys = LocalLoginThrottle.BucketKeys(0, "", hostilePeer);
+            int secondSchoolUserId;
+            using (var db = Open(cs))
+            {
+                var another = new School { SchoolCode = "AUDIT-THROTTLE-S2", SchoolName = "Synthetic independent school" };
+                db.Schools.Add(another);
+                await db.SaveChangesAsync();
+                var cls = new SchoolClass { SchoolId = another.Id, ClassName = "Synthetic S2 class", SchoolYear = "2026-2027", Grade = GradeLevel.Grade6 };
+                db.Classes.Add(cls);
+                await db.SaveChangesAsync();
+                var second = NewStudent(cls, "audit-proof-second-school");
+                second.PasswordHash = PasswordHasherHelper.HashPassword(secret);
+                db.Users.Add(second);
+                await db.SaveChangesAsync();
+                secondSchoolUserId = second.Id;
+                await db.Database.ExecuteSqlCommandAsync(@"INSERT dbo.LocalLoginThrottleBuckets VALUES
+                    (@p0,DATEADD(minute,5,SYSUTCDATETIME()),@p1),(@p2,DATEADD(second,30,SYSUTCDATETIME()),@p3)",
+                    hostileKeys[2], LocalLoginThrottle.NetworkSuspicionThreshold, hostileKeys[3], LocalLoginThrottle.SuspiciousBurstLimit);
+            }
+            var hostileKnown = await SignIn(cs, "audit-proof-second-school", secret, hostilePeer);
+            var hostileUnknown = await SignIn(cs, "no-such-hostile-fixture", "invalid-password", hostilePeer);
+            Assert.That(hostileKnown.IsSuccess, Is.False);
+            Assert.That(hostileUnknown.IsSuccess, Is.False);
+            Assert.That(hostileKnown.Message, Is.EqualTo(hostileUnknown.Message).And.EqualTo(LocalLoginThrottle.InvalidCredentials));
+            using (var db = Open(cs))
+                Assert.That(await db.Users.Where(u => u.Id == secondSchoolUserId).Select(u => u.ActiveSessionStamp).SingleAsync(), Is.Null);
+            var independentSchool = await SignIn(cs, "audit-proof-second-school", secret, secondSchoolPeer);
+            Assert.That(independentSchool.IsSuccess, Is.True, independentSchool.Message);
+            using (var db = Open(cs))
+            {
+                foreach (string key in LocalLoginThrottle.BucketKeys(secondSchoolUserId, "audit-proof-second-school", secondSchoolPeer))
+                    Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", key).SingleAsync(), Is.Zero);
+                Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", hostileKeys[2]).SingleAsync(),
+                    Is.EqualTo(LocalLoginThrottle.NetworkSuspicionThreshold));
+                Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", hostileKeys[3]).SingleAsync(),
+                    Is.EqualTo(LocalLoginThrottle.SuspiciousBurstLimit));
+            }
+
             // Simulate an unavailable operational table without rolling back any later model
             // migration. Rename only in this fresh private DB; restore it even on assertion failure.
             SqlExecute(cs, "EXEC sys.sp_rename N'dbo.LocalLoginThrottleBuckets', N'LocalLoginThrottleBuckets_FixtureUnavailable'");
@@ -399,6 +773,149 @@ namespace itexam_v2.Tests
                 SqlExecute(cs, "EXEC sys.sp_rename N'dbo.LocalLoginThrottleBuckets_FixtureUnavailable', N'LocalLoginThrottleBuckets'");
             }
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
+        }
+
+        [Test]
+        public async Task ExactlyFiveFailedCanonicalProofsAcrossAliasesAndPeersBlockUntilExistingWindowExpires()
+        {
+            string cs=LocalConnection("_CapFive");
+            Migrator(cs).Update();
+            string secret=Guid.NewGuid().ToString("N");
+            string incorrect=Guid.NewGuid().ToString("N");
+            const string targetName="audit-capfive-target", healthyName="audit-capfive-healthy", missingName="audit-capfive-unknown";
+            string[] peers={"192.0.2.110","192.0.2.111","192.0.2.112","192.0.2.113"};
+            int targetId,healthyId;
+            string targetHash,healthyHash;
+            using(var db=Open(cs))
+            {
+                var cls=await db.Classes.FirstAsync();
+                var target=NewStudent(cls,targetName);
+                var healthy=NewStudent(cls,healthyName);
+                target.PasswordHash=PasswordHasherHelper.HashPassword(secret);
+                healthy.PasswordHash=PasswordHasherHelper.HashPassword(secret);
+                targetHash=target.PasswordHash;
+                healthyHash=healthy.PasswordHash;
+                Assert.That(targetHash,Does.StartWith("10000."));
+                Assert.That(healthyHash,Does.StartWith("10000."));
+                db.Users.Add(target);
+                db.Users.Add(healthy);
+                await db.SaveChangesAsync();
+                targetId=target.Id; healthyId=healthy.Id;
+            }
+
+            string account=LocalLoginThrottle.BucketKeys(targetId,targetName,peers[0])[0];
+            DateTime firstExpiry=default(DateTime);
+            var locks=new LoginUserLockCounter();
+            DbInterception.Add(locks);
+            try
+            {
+                for(int i=0;i<5;i++)
+                {
+                    string alias=i%2==0?" "+targetName.ToUpperInvariant()+" ":targetName+"@example.test";
+                    var wrong=await SignIn(cs,alias,incorrect,peers[i%3]);
+                    Assert.That(wrong.IsSuccess,Is.False);
+                    Assert.That(wrong.Message,Is.EqualTo(LocalLoginThrottle.InvalidCredentials));
+                    using(var db=Open(cs))
+                    {
+                        Assert.That(await ReadCapCount(db,account),Is.EqualTo(i+1),"every one of the first five wrong proofs is admitted");
+                        var expiry=await db.Database.SqlQuery<DateTime>("SELECT ExpiresAtUtc FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0",account).SingleAsync();
+                        if(i==0)
+                        {
+                            firstExpiry=expiry;
+                            int remaining=await db.Database.SqlQuery<int>("SELECT DATEDIFF(second,SYSUTCDATETIME(),ExpiresAtUtc) FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0",account).SingleAsync();
+                            Assert.That(remaining,Is.InRange(295,300),"actual SQL expiry anchored to the 5-minute window");
+                        }
+                        else Assert.That(expiry,Is.EqualTo(firstExpiry),"failed proof must not extend the existing fixed window");
+                    }
+                }
+                // Sixth is a correct proof submitted from a fresh network and alternate
+                // alias. Account-wide cap must stop it before the user row lock/KDF.
+                var sixth=await SignIn(cs,targetName+"@example.test",secret,peers[3]);
+                Assert.That(sixth.IsSuccess,Is.False);
+                Assert.That(sixth.Message,Is.EqualTo(LocalLoginThrottle.InvalidCredentials));
+                Assert.That(locks.Count,Is.EqualTo(5),"sixth account admission did not reach the user row lock/password proof");
+                using(var db=Open(cs))
+                {
+                    Assert.That(await ReadCapCount(db,account),Is.EqualTo(5));
+                    Assert.That(await db.Database.SqlQuery<DateTime>("SELECT ExpiresAtUtc FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0",account).SingleAsync(),Is.EqualTo(firstExpiry));
+                    foreach(string key in LocalLoginThrottle.BucketKeys(targetId,targetName,peers[3]).Skip(1))
+                        Assert.That(await ReadCapCount(db,key),Is.Zero,"blocked account cannot consume a fresh peer's slots");
+                    var user=await db.Users.AsNoTracking().SingleAsync(u=>u.Id==targetId);
+                    Assert.That(user.ActiveSessionStamp,Is.Null);
+                    Assert.That(user.PasswordHash,Is.EqualTo(targetHash));
+                }
+            }
+            finally { DbInterception.Remove(locks); }
+
+            // Unknown canonical identifier gets the same generic text and five account-
+            // wide charges across peers. It cannot reveal existence or consume a sixth.
+            string unknownAccount=LocalLoginThrottle.BucketKeys(0,missingName,peers[0])[0];
+            for(int i=0;i<6;i++)
+            {
+                string alias=i%2==0?" "+missingName.ToUpperInvariant()+" ":missingName;
+                var unknown=await SignIn(cs,alias,incorrect,peers[i==5?3:i%3]);
+                Assert.That(unknown.IsSuccess,Is.False);
+                Assert.That(unknown.Message,Is.EqualTo(LocalLoginThrottle.InvalidCredentials));
+                using(var db=Open(cs))
+                    Assert.That(await ReadCapCount(db,unknownAccount),Is.EqualTo(Math.Min(i+1,5)));
+            }
+            using(var db=Open(cs))
+            {
+                Assert.That(await db.Users.AnyAsync(u=>u.Username==missingName),Is.False);
+                foreach(string key in LocalLoginThrottle.BucketKeys(0,missingName,peers[3]).Skip(1))
+                    Assert.That(await ReadCapCount(db,key),Is.Zero);
+            }
+
+            string[] sharedKeys=LocalLoginThrottle.BucketKeys(0,"",peers[0]).Skip(2).ToArray();
+            int[] sharedBefore;
+            using(var db=Open(cs))
+                sharedBefore=new[]{await ReadCapCount(db,sharedKeys[0]),await ReadCapCount(db,sharedKeys[1])};
+            var sameSchool=await SignIn(cs,healthyName,secret,peers[0]);
+            Assert.That(sameSchool.IsSuccess,Is.True,"targeted account blocking must not lock healthy pupil sharing NAT");
+            using(var db=Open(cs))
+            {
+                Assert.That(await ReadCapCount(db,account),Is.EqualTo(5));
+                Assert.That(await ReadCapCount(db,unknownAccount),Is.EqualTo(5));
+                foreach(var key in LocalLoginThrottle.BucketKeys(healthyId,healthyName,peers[0]).Take(2))
+                    Assert.That(await ReadCapCount(db,key),Is.Zero);
+                Assert.That(new[]{await ReadCapCount(db,sharedKeys[0]),await ReadCapCount(db,sharedKeys[1])},Is.EqualTo(sharedBefore));
+                var healthy=await db.Users.AsNoTracking().SingleAsync(u=>u.Id==healthyId);
+                Assert.That(healthy.PasswordHash,Is.EqualTo(healthyHash));
+                Assert.That(healthy.ActiveSessionStamp,Is.EqualTo(healthy.SecurityStamp));
+
+                // Only simulate expiry of this synthetic target's old account/pair
+                // generations; preserve all other failures and shared network counters.
+                foreach(string key in peers.Take(3).SelectMany(p=>LocalLoginThrottle.BucketKeys(targetId,targetName,p).Take(2)).Distinct())
+                    Assert.That(await db.Database.ExecuteSqlCommandAsync(@"UPDATE dbo.LocalLoginThrottleBuckets
+                        SET ExpiresAtUtc=DATEADD(second,-1,SYSUTCDATETIME()) WHERE BucketKey=@p0",key),Is.EqualTo(1));
+            }
+            var afterCooldown=await SignIn(cs,targetName+"@example.test",secret,peers[0]);
+            Assert.That(afterCooldown.IsSuccess,Is.True,"correct password works after cooldown, without forced reset");
+            using(var db=Open(cs))
+            {
+                Assert.That(await ReadCapCount(db,account),Is.Zero);
+                Assert.That(await ReadCapCount(db,LocalLoginThrottle.BucketKeys(targetId,targetName,peers[0])[1]),Is.Zero);
+                Assert.That(await ReadCapCount(db,unknownAccount),Is.EqualTo(5),"successful proof cannot clear unrelated failures");
+                Assert.That(new[]{await ReadCapCount(db,sharedKeys[0]),await ReadCapCount(db,sharedKeys[1])},Is.EqualTo(sharedBefore));
+                var target=await db.Users.AsNoTracking().SingleAsync(u=>u.Id==targetId);
+                Assert.That(target.PasswordHash,Is.EqualTo(targetHash),"no forced password change/rehash");
+                Assert.That(target.ActiveSessionStamp,Is.EqualTo(target.SecurityStamp));
+            }
+            TestContext.WriteLine("Cap-five actual SQL: five known failures across aliases+peers, sixth correct denied before proof; unknown 5/6 generic; same-NAT valid and correct after old window expiry; unchanged 10k hash and unrelated charges.");
+        }
+
+        private static async Task<int> ReadCapCount(ItExamDbContext db,string key) =>
+            await db.Database.SqlQuery<int>("SELECT COALESCE((SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0),0)",key).SingleAsync();
+
+        private sealed class LoginUserLockCounter:DbCommandInterceptor
+        {
+            private int _count;
+            internal int Count=>Volatile.Read(ref _count);
+            public override void ReaderExecuting(DbCommand command,DbCommandInterceptionContext<DbDataReader> context)
+            {
+                if(command.CommandText.IndexOf("dbo.Users WITH (UPDLOCK, ROWLOCK)",StringComparison.OrdinalIgnoreCase)>=0)
+                    Interlocked.Increment(ref _count);
+            }
         }
 
         private static async Task<model_Result<UserSessionModel>> SignIn(string cs, string name, string password, string peer)
