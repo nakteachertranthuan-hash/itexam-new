@@ -1,0 +1,39 @@
+# One synthetic IIS native-URL capability test, no app or database.
+name: ITExam native IIS original-target capability
+on:
+  push:
+    branches:
+      - lab/qa-native-url-capability-20261226
+    paths:
+      - '.github/workflows/itexam-qa-native-url-capability.yml'
+      - 'tools/Invoke-CiQaNativeUrlCapability.ps1'
+      - 'tools/qa_native_url_capability_probe.py'
+permissions:
+  contents: read
+concurrency:
+  group: itexam-qa-native-url-capability
+  cancel-in-progress: false
+jobs:
+  capability:
+    if: github.repository_id == '1471092931' && github.ref == 'refs/heads/lab/qa-native-url-capability-20261226'
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Synthetic loopback IIS raw-target capability probe
+        env:
+          LAB_RUNNER_ENV: ${{ runner.environment }}
+        shell: powershell
+        run: |
+          & .\tools\Invoke-CiQaNativeUrlCapability.ps1
+      - name: Upload boolean stage evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: itexam-native-url-capability-stage-evidence
+          path: ${{ runner.temp }}/qa-native-url-capability/report/stages.txt
+          if-no-files-found: ignore
+          retention-days: 3
