@@ -1,8 +1,8 @@
-name: ITExam next integrated Windows verification
+name: ITExam isolated lesson quiz revision verification
 on:
   push:
     branches:
-      - refactor/technical-audit-next-integrated
+      - qa/exam05-lesson-quiz-version-20261226
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    if: github.ref == 'refs/heads/refactor/technical-audit-next-integrated'
+    if: github.ref == 'refs/heads/qa/exam05-lesson-quiz-version-20261226'
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -23,7 +23,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:GITHUB_REF -cne 'refs/heads/refactor/technical-audit-next-integrated') { throw 'Integration branch only.' }
+          if ($env:GITHUB_REF -cne 'refs/heads/qa/exam05-lesson-quiz-version-20261226') { throw 'Integration branch only.' }
           $actual = (& git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Unexpected integration source commit.' }
           if ((& git status --porcelain --untracked-files=no)) { throw 'Tracked checkout must be clean.' }
@@ -178,7 +178,7 @@ jobs:
               [int]$report.'test-run'.passed -le 0 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
             throw 'NUnit did not pass every test (including skipped/inconclusive cases)'
           }
-          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded','LocalLoginThrottleMigrationAndDistributedAdmissionAreAtomic','LocalPasswordEntryPointThrottlesAliasesReleasesCorrectProofAndFailsClosedWithoutTable','SqlAuthorizationMatrixAppliesSchoolClassSubjectOwnerAndHistoricalScope','StateChangingNavigationActionsRequirePostRoleAndCsrf','RoomCodeFailuresAreScopedToStudentAndExamAndExpire','LessonReadDoesNotRecordVisitButExplicitStudyDoes','HostileAutosaveAndFinalBatchPreserveSqlAckAndTimeoutReconciles','InvalidHistoricalPinnedKeyBlocksSqlGradeBeforeAnyFinalAnswerMutation','ExpiredCorruptPinnedKeyDoesNotPreventHealthySqlSweep','ReadOnlyInventoryUsesExactValidatorAndDoesNotRepairMalformedQuestion','RichTextPreservesVietnameseMathTablesFormattingAndRasterImages','MissingLinkCurrentPracticeKeepsExistingManualGradingFallback','UnicodeSurrogatePairsArePreservedButMalformedUnicodeRejected','ExportSyntheticBrowserCorpus','HistoricalAckCompatibilityPreservesSqlBytesAndAmbiguousAckHolds','ExportScopeMatrixUsesAuthorizedClassSubjectAndArtifactOwnership','ArtifactScopeAndSubmittedViewerPublicationAreIndependentGates','InvalidDisplayShapeFailsClosedAndOrderingNeverReturnsRawFallback','LegacyOptionMetadataNeverLeaksThroughActiveAndResultPolicySql','ExamRequestGraphUsesOneCallerContextAndSeparateRequestDependencies','ReceiptPolicyKeepsScoresAndReviewDataWithheldWithoutReadingMaximums','ReceiptPolicyKeepsKnownUnknownAndEmptyMaximumsDistinct','LegacyGraceStopsAtFirstTickAfterInclusiveBoundary','VerifiedUtcInstantKeepsUtcAndDisplaysVietnamWithoutUsingHostLocalZone','ReleasedHistoricalReviewNeverRevealsReusedHiddenQuestionRevision','ResultProjectionWithholdsUnpinnedContentOnlyForStudentAndRedactsPracticeKeysForBoth','LessonQuizMalformedAuthoringAndStudentSubmissionNeverMutateStoredQuizOrAttempts','KnownUtcNoteDatetime2AndMvcWirePreserveInstantWithoutHostLocalShift')) {
+          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded','LocalLoginThrottleMigrationAndDistributedAdmissionAreAtomic','LocalPasswordEntryPointThrottlesAliasesReleasesCorrectProofAndFailsClosedWithoutTable','SqlAuthorizationMatrixAppliesSchoolClassSubjectOwnerAndHistoricalScope','StateChangingNavigationActionsRequirePostRoleAndCsrf','RoomCodeFailuresAreScopedToStudentAndExamAndExpire','LessonReadDoesNotRecordVisitButExplicitStudyDoes','HostileAutosaveAndFinalBatchPreserveSqlAckAndTimeoutReconciles','InvalidHistoricalPinnedKeyBlocksSqlGradeBeforeAnyFinalAnswerMutation','ExpiredCorruptPinnedKeyDoesNotPreventHealthySqlSweep','ReadOnlyInventoryUsesExactValidatorAndDoesNotRepairMalformedQuestion','RichTextPreservesVietnameseMathTablesFormattingAndRasterImages','MissingLinkCurrentPracticeKeepsExistingManualGradingFallback','UnicodeSurrogatePairsArePreservedButMalformedUnicodeRejected','ExportSyntheticBrowserCorpus','HistoricalAckCompatibilityPreservesSqlBytesAndAmbiguousAckHolds','ExportScopeMatrixUsesAuthorizedClassSubjectAndArtifactOwnership','ArtifactScopeAndSubmittedViewerPublicationAreIndependentGates','InvalidDisplayShapeFailsClosedAndOrderingNeverReturnsRawFallback','LegacyOptionMetadataNeverLeaksThroughActiveAndResultPolicySql','ExamRequestGraphUsesOneCallerContextAndSeparateRequestDependencies','ReceiptPolicyKeepsScoresAndReviewDataWithheldWithoutReadingMaximums','ReceiptPolicyKeepsKnownUnknownAndEmptyMaximumsDistinct','LegacyGraceStopsAtFirstTickAfterInclusiveBoundary','VerifiedUtcInstantKeepsUtcAndDisplaysVietnamWithoutUsingHostLocalZone','ReleasedHistoricalReviewNeverRevealsReusedHiddenQuestionRevision','ResultProjectionWithholdsUnpinnedContentOnlyForStudentAndRedactsPracticeKeysForBoth','LessonQuizMalformedAuthoringAndStudentSubmissionNeverMutateStoredQuizOrAttempts','LessonQuizVersionBindsExactRevisionAndConcurrentTeacherEditBeforeSqlGrade','KnownUtcNoteDatetime2AndMvcWirePreserveInstantWithoutHostLocalShift')) {
             $node = $report.SelectSingleNode("//test-case[@name='$test']")
             if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory SQL test did not pass: $test" }
           }
