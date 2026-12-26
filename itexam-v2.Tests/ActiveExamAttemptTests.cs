@@ -1432,8 +1432,8 @@ AND NOT EXISTS(SELECT 1 FROM sys.foreign_key_columns f WHERE f.parent_object_id=
             var student=new UserSessionModel {Role=UserRole.Student,Grade=GradeLevel.Grade6};
             const string quiz="[{\"Id\":\"q1\",\"QuestionType\":1,\"Content\":\"Version A\",\"Options\":[{\"Id\":\"A\",\"Text\":\"a\"},{\"Id\":\"B\",\"Text\":\"b\"}],\"CorrectOptionIds\":[\"A\"]}]";
             const string title="Synthetic quiz revision";
-            Func<int?,string,decimal,itexam_v2.Models.Lessons.LessonUpsertViewModel> model=(id,json,pass)=>new itexam_v2.Models.Lessons.LessonUpsertViewModel
-            {Id=id,Title=title,ContentHtml="<p>Synthetic</p>",ContentType=LessonContentType.RichText,Grade=GradeLevel.Grade6,
+            Func<int?,string,decimal,itexam_v2.Models.Lessons.LessonUpsertViewModel> model=(lessonKey,json,pass)=>new itexam_v2.Models.Lessons.LessonUpsertViewModel
+            {Id=lessonKey,Title=title,ContentHtml="<p>Synthetic</p>",ContentType=LessonContentType.RichText,Grade=GradeLevel.Grade6,
                 SubjectId=1,IsPublished=true,QuizQuestionsJson=json,QuizPassScore=pass};
             int id, secondId;
             using(var db=OpenContext(cs))
