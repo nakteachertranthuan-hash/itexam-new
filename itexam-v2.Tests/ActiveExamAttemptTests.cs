@@ -1287,6 +1287,139 @@ AND NOT EXISTS(SELECT 1 FROM sys.foreign_key_columns f WHERE f.parent_object_id=
         }
 
         [Test]
+        public async Task LessonQuizMalformedAuthoringAndStudentSubmissionNeverMutateStoredQuizOrAttempts()
+        {
+            string cs = RouteSqlFixture();
+            var teacher = new UserSessionModel { Role=UserRole.Teacher };
+            var student = new UserSessionModel { Role=UserRole.Student, Grade=GradeLevel.Grade6 };
+            const string valid = "[{\"Id\":\"q1\",\"QuestionType\":1,\"Content\":\"Tiếng Việt <code>😀\",\"Options\":[{\"Id\":\"A\",\"Text\":\"Một\"},{\"Id\":\"B\",\"Text\":\"Hai\"},{\"Id\":\"C\",\"Text\":\"\"}],\"CorrectOptionIds\":[\"B\"],\"Explanation\":\"Giải thích <literal>\"}]";
+            const string legacy = "[{'id':'old','questionType':'SingleChoice','content':'Old literal','options':[{'id':'X','text':'x'},{'id':'Y','text':'y'}],'correctOptionIds':['Y'],'legacyLabel':'keep'}]";
+            const string title = "Synthetic lesson quiz boundary";
+            int lessonId, legacyId;
+            using(var db=OpenContext(cs))
+            {
+                var t=db.Users.Single(u=>u.Username=="gv_tinhoc");
+                var st=db.Users.Single(u=>u.Username=="hs_khoi6");
+                teacher.UserId=t.Id; teacher.SchoolId=t.SchoolId;
+                student.UserId=st.Id; student.SchoolId=st.SchoolId; student.ClassId=st.ClassId;
+                var service=new LessonService(db,new StudentAuth(teacher));
+                var created=await service.SaveLessonByTeacherAsync(new itexam_v2.Models.Lessons.LessonUpsertViewModel
+                {
+                    Title=title, ContentHtml="<p>Original lesson</p>", Grade=GradeLevel.Grade6,
+                    ContentType=LessonContentType.RichText, SubjectId=1, IsPublished=true,
+                    QuizQuestionsJson=valid
+                });
+                Assert.That(created.IsSuccess, Is.True, created.Message);
+                lessonId=created.Data;
+                var historical=new Lesson
+                {
+                    Title="Synthetic old quiz", ContentHtml="<p>Old lesson</p>", Grade=GradeLevel.Grade6,
+                    ContentType=LessonContentType.RichText, SchoolId=teacher.SchoolId, SubjectId=1,
+                    CreatedByUserId=teacher.UserId, IsPublished=true, QuizQuestionsJson=legacy
+                };
+                db.Lessons.Add(historical); await db.SaveChangesAsync(); legacyId=historical.Id;
+            }
+
+            string original;
+            int passedId, unansweredId, legacyPassedId;
+            using(var db=OpenContext(cs))
+            {
+                original=db.Lessons.AsNoTracking().Single(l=>l.Id==lessonId).QuizQuestionsJson;
+                var service=new LessonService(db,new StudentAuth(student));
+                var passed=await service.SubmitLessonQuizAsync(new LessonQuizSubmitRequest
+                {
+                    LessonId=lessonId, Answers=new System.Collections.Generic.List<LessonQuizAnswerInput>
+                    {new LessonQuizAnswerInput {QuestionId="q1",SelectedOptionIds=new System.Collections.Generic.List<string>{"B"}}}
+                });
+                Assert.That(passed.IsSuccess, Is.True, passed.Message); Assert.That(passed.Data.Score,Is.EqualTo(10m)); passedId=passed.Data.AttemptId;
+                var unanswered=await service.SubmitLessonQuizAsync(new LessonQuizSubmitRequest
+                {
+                    LessonId=lessonId, Answers=new System.Collections.Generic.List<LessonQuizAnswerInput>
+                    {new LessonQuizAnswerInput {QuestionId="q1",SelectedOptionIds=null}}
+                });
+                Assert.That(unanswered.IsSuccess,Is.True,unanswered.Message); Assert.That(unanswered.Data.Score,Is.Zero);
+                unansweredId=unanswered.Data.AttemptId;
+                var prior=await service.SubmitLessonQuizAsync(new LessonQuizSubmitRequest
+                {
+                    LessonId=legacyId, Answers=new System.Collections.Generic.List<LessonQuizAnswerInput>
+                    {new LessonQuizAnswerInput {QuestionId="old",SelectedOptionIds=new System.Collections.Generic.List<string>{"Y"}}}
+                });
+                Assert.That(prior.IsSuccess,Is.True,prior.Message); Assert.That(prior.Data.Score,Is.EqualTo(10m)); legacyPassedId=prior.Data.AttemptId;
+                Assert.That(db.Lessons.AsNoTracking().Single(l=>l.Id==legacyId).QuizQuestionsJson,Is.EqualTo(legacy));
+            }
+
+            using(var db=OpenContext(cs))
+            {
+                var service=new LessonService(db,new StudentAuth(teacher));
+                foreach(var invalid in new[] { "null", valid.Replace("\"QuestionType\":1","\"QuestionType\":1,\"questiontype\":2"),
+                    valid.Replace("\"QuestionType\":1","\"QuestionType\":\"1\""), valid.Replace("\"CorrectOptionIds\":[\"B\"]","\"CorrectOptionIds\":[\"UNKNOWN\"]"),
+                    valid+new string(' ',LessonLearningPath.MaxQuizJsonLength) })
+                {
+                    var result=await service.SaveLessonByTeacherAsync(new itexam_v2.Models.Lessons.LessonUpsertViewModel
+                    {Id=lessonId, Title="Should not replace title",ContentHtml="<p>Should not replace body</p>",Grade=GradeLevel.Grade6,
+                        ContentType=LessonContentType.RichText, SubjectId=1, QuizQuestionsJson=invalid});
+                    Assert.That(result.IsSuccess,Is.False);
+                }
+                var unchanged=db.Lessons.AsNoTracking().Single(l=>l.Id==lessonId);
+                Assert.That(unchanged.Title,Is.EqualTo(title)); Assert.That(unchanged.ContentHtml,Is.EqualTo("<p>Original lesson</p>"));
+                Assert.That(unchanged.QuizQuestionsJson,Is.EqualTo(original));
+                Assert.That(db.StudentLessonQuizAttempts.Count(a=>a.LessonId==lessonId),Is.EqualTo(2));
+            }
+
+            using(var db=OpenContext(cs))
+            {
+                var service=new LessonService(db,new StudentAuth(student));
+                Func<string,string[],LessonQuizAnswerInput> ans=(id,options)=>new LessonQuizAnswerInput
+                {QuestionId=id,SelectedOptionIds=options.ToList()};
+                foreach(var bad in new[]
+                {
+                    new[]{ans("unknown",new[]{"A"})},
+                    new[]{ans("q1",new[]{"unknown"})},
+                    new[]{ans("q1",new[]{"A","B"})},
+                    new[]{ans("q1",new[]{"B","b"})},
+                    new[]{ans("q1",new[]{"A"}),ans("Q1",new[]{"B"})},
+                    new[]{ans(new string('q',129),new[]{"A"})},
+                    Enumerable.Range(1,51).Select(i=>ans("q"+i,new[]{"A"})).ToArray()
+                })
+                {
+                    var denied=await service.SubmitLessonQuizAsync(new LessonQuizSubmitRequest {LessonId=lessonId,Answers=bad.ToList()});
+                    Assert.That(denied.IsSuccess,Is.False);
+                }
+                Assert.That(db.StudentLessonQuizAttempts.Count(a=>a.LessonId==lessonId),Is.EqualTo(2));
+                Assert.That(db.StudentLessonQuizAttempts.Single(a=>a.Id==passedId).Score,Is.EqualTo(10m));
+                Assert.That(db.StudentLessonQuizAttempts.Single(a=>a.Id==unansweredId).Score,Is.Zero);
+
+                // Deliberately seed ambiguous historic data in private SQL only. Old grade history
+                // must survive failed read/grade/teacher edit rather than being silently reset.
+                var historic=db.Lessons.Single(l=>l.Id==legacyId);
+                historic.QuizQuestionsJson=legacy.Replace("['Y']","[]"); await db.SaveChangesAsync();
+            }
+            using(var db=OpenContext(cs))
+            {
+                string badHistory=legacy.Replace("['Y']","[]");
+                var studentService=new LessonService(db,new StudentAuth(student));
+                var detail=await studentService.GetLessonDetailAsync(legacyId,student);
+                Assert.That(detail.IsSuccess,Is.True,detail.Message);
+                Assert.That(detail.Data.QuizUnavailable,Is.True);
+                Assert.That(detail.Data.QuizQuestions,Is.Empty);
+                Assert.That(detail.Data.BestQuizScore,Is.EqualTo(10m));
+                Assert.That((await studentService.SubmitLessonQuizAsync(new LessonQuizSubmitRequest {LessonId=legacyId})).IsSuccess,Is.False);
+                var teacherService=new LessonService(db,new StudentAuth(teacher));
+                foreach(var attemptedRepair in new[] { "", valid })
+                {
+                    var refused=await teacherService.SaveLessonByTeacherAsync(new itexam_v2.Models.Lessons.LessonUpsertViewModel
+                    {Id=legacyId,Title="Must retain history",ContentHtml="<p>new</p>",Grade=GradeLevel.Grade6,
+                        ContentType=LessonContentType.RichText, SubjectId=1, QuizQuestionsJson=attemptedRepair});
+                    Assert.That(refused.IsSuccess,Is.False);
+                }
+                Assert.That(db.Lessons.AsNoTracking().Single(l=>l.Id==legacyId).QuizQuestionsJson,Is.EqualTo(badHistory));
+                Assert.That(db.StudentLessonQuizAttempts.Count(a=>a.LessonId==legacyId),Is.EqualTo(1));
+                Assert.That(db.StudentLessonQuizAttempts.Single(a=>a.Id==legacyPassedId).Score,Is.EqualTo(10m));
+                TestContext.WriteLine("EXAM05 private lesson quiz strict authoring/student submissions no mutation, legacy literal play unchanged, malformed historical quiz hold preserves prior score/bytes.");
+            }
+        }
+
+        [Test]
         public async Task LessonReadDoesNotRecordVisitButExplicitStudyDoes()
         {
             string connectionString = RouteSqlFixture();

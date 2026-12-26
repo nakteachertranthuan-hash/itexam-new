@@ -59,6 +59,32 @@ namespace itexam_v2.Services.Questions
             }
         }
 
+        // Lesson quiz root arrays use the same bounded lexical and tree validation as exam
+        // answer objects, without changing the existing object reader or grading contracts.
+        internal static bool TryReadArray(string json, int maximumLength, bool strict, out JArray result)
+        {
+            result = null;
+            if (string.IsNullOrWhiteSpace(json) || json.Length > maximumLength ||
+                (strict && !new StrictJsonSyntax(json).IsArray())) return false;
+            try
+            {
+                using (var reader = new JsonTextReader(new StringReader(json))
+                { DateParseHandling = DateParseHandling.None, MaxDepth = 8 })
+                {
+                    var parsed = JArray.Load(reader, new JsonLoadSettings
+                    {
+                        DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error,
+                        CommentHandling = strict ? CommentHandling.Load : CommentHandling.Ignore
+                    });
+                    int nodes = 0;
+                    if (reader.Read() || !ValidTree(parsed, ref nodes)) return false;
+                    result = parsed;
+                    return true;
+                }
+            }
+            catch (JsonException) { return false; }
+        }
+
         // Json.NET accepts comments, single quotes, unquoted property names and trailing commas.
         // This bounded, allocation-free lexical/structural check rejects those extensions before loading.
         private sealed class StrictJsonSyntax
@@ -86,6 +112,14 @@ namespace itexam_v2.Services.Questions
                 Space();
                 return _at == _text.Length;
             }
+            internal bool IsArray()
+            {
+                Space();
+                if (Peek != '[' || !Value(0)) return false;
+                Space();
+                return _at == _text.Length;
+            }
+
             private bool Value(int depth)
             {
                 Space();

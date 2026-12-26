@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using itexam_v2.Common.Enums;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using itexam_v2.Services.Questions;
 
 namespace itexam_v2.Services.Lessons
 {
@@ -89,18 +91,100 @@ namespace itexam_v2.Services.Lessons
         public const int MaxOptionsPerQuestion = 6;
         public const decimal DefaultPassScore = 6.5m;
 
-        public static List<LessonQuizQuestion> ParseQuizJson(string json)
+        internal const int MaxQuizJsonLength = 512 * 1024;
+        internal const int MaxStoredQuizJsonLength = 1024 * 1024;
+        internal const int MaxQuizTextLength = 8192;
+        private static readonly HashSet<string> QuestionFields = new HashSet<string>(
+            new[] { "Id", "QuestionType", "Content", "Options", "CorrectOptionIds", "Explanation" },
+            StringComparer.OrdinalIgnoreCase);
+        private static readonly HashSet<string> OptionFields = new HashSet<string>(
+            new[] { "Id", "Text" }, StringComparer.OrdinalIgnoreCase);
+
+        public static List<LessonQuizQuestion> ParseQuizJson(string json) =>
+            TryParseStoredQuiz(json, out var questions) ? questions : new List<LessonQuizQuestion>();
+
+        // Read-only compatibility. Never rewrite historical quiz bytes/IDs or recompute old
+        // grades. Old Json.NET syntax/casing and numeric/enum names for Q1/Q2 are readable if
+        // shape and reference meaning are unambiguous; malformed history is unavailable.
+        public static bool TryParseStoredQuiz(string json, out List<LessonQuizQuestion> questions)
         {
-            if (string.IsNullOrWhiteSpace(json)) return new List<LessonQuizQuestion>();
-            try
+            questions = new List<LessonQuizQuestion>();
+            if (json != null && json.Length > MaxStoredQuizJsonLength) return false;
+            if (string.IsNullOrWhiteSpace(json) || string.Equals(json.Trim(), "null", StringComparison.Ordinal))
+                return true;
+            if (!TryReadQuiz(json, strict: false, out var parsed))
+                return false;
+            var questionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var q in parsed)
             {
-                return JsonConvert.DeserializeObject<List<LessonQuizQuestion>>(json)
-                    ?? new List<LessonQuizQuestion>();
+                if (!QuestionJson.SafeId(q.Id) || q.Id != q.Id.Trim() || !questionIds.Add(q.Id) ||
+                    !ValidateQuestionFields(q, allowBlankOptions: false, out _)) return false;
             }
-            catch
+            questions = parsed;
+            return true;
+        }
+
+        private static JToken Field(JObject value, string name) => value.GetValue(name, StringComparison.OrdinalIgnoreCase);
+
+        private static bool StringField(JToken token, out string value, bool optional = false)
+        {
+            value = null;
+            if (token == null || token.Type == JTokenType.Null) return optional;
+            if (token.Type != JTokenType.String) return false;
+            value = (string)token;
+            return value.Length <= MaxQuizTextLength;
+        }
+
+        private static bool TryQuestionType(JToken token, bool strict, out QuestionType type)
+        {
+            type = QuestionType.SingleChoice;
+            if (token == null) return !strict; // previous DTO default for historical reads
+            if (token.Type != JTokenType.Integer && (strict || token.Type != JTokenType.String)) return false;
+            string value = token.Type == JTokenType.String ? (string)token : token.ToString(Formatting.None);
+            if (value == "1" || (!strict && string.Equals(value, "SingleChoice", StringComparison.OrdinalIgnoreCase)))
+                return true;
+            if (value == "2" || (!strict && string.Equals(value, "MultipleChoice", StringComparison.OrdinalIgnoreCase)))
             {
-                return new List<LessonQuizQuestion>();
+                type = QuestionType.MultipleChoice;
+                return true;
             }
+            return false;
+        }
+
+        private static bool TryReadQuiz(string raw, bool strict, out List<LessonQuizQuestion> questions)
+        {
+            questions = new List<LessonQuizQuestion>();
+            if (!QuestionJson.TryReadArray(raw, strict ? MaxQuizJsonLength : MaxStoredQuizJsonLength, strict, out var array) ||
+                array.Count > MaxQuizQuestions) return false;
+            foreach (var token in array)
+            {
+                if (!(token is JObject item) ||
+                    (strict && item.Properties().Any(p => !QuestionFields.Contains(p.Name))) ||
+                    !StringField(Field(item, "Id"), out var id, optional: true) ||
+                    !TryQuestionType(Field(item, "QuestionType"), strict, out var type) ||
+                    !StringField(Field(item, "Content"), out var content) ||
+                    !StringField(Field(item, "Explanation"), out var explanation, optional: true) ||
+                    !(Field(item, "Options") is JArray options) || options.Count > MaxOptionsPerQuestion ||
+                    !(Field(item, "CorrectOptionIds") is JArray key) || key.Count > MaxOptionsPerQuestion)
+                    return false;
+                var q = new LessonQuizQuestion { Id = id, QuestionType = type, Content = content, Explanation = explanation };
+                foreach (var option in options)
+                {
+                    if (!(option is JObject obj) ||
+                        (strict && obj.Properties().Any(p => !OptionFields.Contains(p.Name))) ||
+                        !StringField(Field(obj, "Id"), out var optionId) ||
+                        !StringField(Field(obj, "Text"), out var optionText))
+                        return false;
+                    q.Options.Add(new LessonQuizOption { Id = optionId, Text = optionText });
+                }
+                foreach (var correct in key)
+                {
+                    if (!StringField(correct, out var correctId)) return false;
+                    q.CorrectOptionIds.Add(correctId);
+                }
+                questions.Add(q);
+            }
+            return true;
         }
 
         public static bool ValidateAndNormalizeQuiz(
@@ -112,37 +196,84 @@ namespace itexam_v2.Services.Lessons
             normalizedJson = null;
             normalizedQuestions = new List<LessonQuizQuestion>();
             error = null;
-
-            if (string.IsNullOrWhiteSpace(rawJson))
+            // The UI posts an empty string to deliberately remove a valid quiz, not a JSON null.
+            if (rawJson == null) return true;
+            if (rawJson.Length > MaxQuizJsonLength)
             {
-                return true;
-            }
-
-            List<LessonQuizQuestion> parsed;
-            try
-            {
-                parsed = JsonConvert.DeserializeObject<List<LessonQuizQuestion>>(rawJson);
-            }
-            catch
-            {
-                error = "Dữ liệu JSON câu hỏi kiểm tra của bài học không hợp lệ.";
+                error = "Dữ liệu câu hỏi kiểm tra vượt quá 512 Ki ký tự. Hãy rút gọn nội dung.";
                 return false;
             }
-
-            if (parsed == null || parsed.Count == 0)
+            if (string.IsNullOrWhiteSpace(rawJson)) return true;
+            if (!TryReadQuiz(rawJson, strict: true, out var parsed))
             {
-                return true;
-            }
-
-            if (!ValidateAndNormalizeQuiz(parsed, out normalizedQuestions, out error))
-            {
+                error = "JSON câu hỏi kiểm tra không hợp lệ hoặc vượt giới hạn. Mỗi bài tối đa 50 câu, mỗi câu tối đa 6 phương án; hãy kiểm tra kiểu dữ liệu và trường trùng.";
                 return false;
             }
-
-            normalizedJson = normalizedQuestions.Count > 0
-                ? JsonConvert.SerializeObject(normalizedQuestions)
-                : null;
+            if (!ValidateAndNormalizeQuiz(parsed, out normalizedQuestions, out error)) return false;
+            normalizedJson = normalizedQuestions.Count > 0 ? JsonConvert.SerializeObject(normalizedQuestions) : null;
+            if (normalizedJson != null && normalizedJson.Length > MaxQuizJsonLength)
+            {
+                normalizedJson = null;
+                normalizedQuestions.Clear();
+                error = "Dữ liệu câu hỏi kiểm tra vượt quá 512 Ki ký tự. Hãy rút gọn nội dung.";
+                return false;
+            }
             return true;
+        }
+
+        private static bool ValidateQuestionFields(LessonQuizQuestion q, bool allowBlankOptions, out string error)
+        {
+            error = null;
+            if (q == null || (q.QuestionType != QuestionType.SingleChoice && q.QuestionType != QuestionType.MultipleChoice))
+                error = "chỉ hỗ trợ loại 1 lựa chọn ({Q1}) hoặc nhiều lựa chọn ({Q2}).";
+            else if (string.IsNullOrWhiteSpace(q.Content) || q.Content.Length > MaxQuizTextLength ||
+                (q.Explanation != null && q.Explanation.Length > MaxQuizTextLength))
+                error = "nội dung câu hỏi không được trống; nội dung và giải thích tối đa 8192 ký tự mỗi trường.";
+            else if (q.Options == null || q.Options.Count < MinOptionsPerQuestion || q.Options.Count > MaxOptionsPerQuestion ||
+                q.CorrectOptionIds == null || q.CorrectOptionIds.Count > MaxOptionsPerQuestion)
+                error = "cần từ 2 đến 6 phương án và tối đa 6 đáp án được chọn.";
+            if (error != null) return false;
+
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var nonblankIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var option in q.Options)
+            {
+                if (option == null || !QuestionJson.SafeId(option.Id) || !ids.Add(option.Id.Trim()) ||
+                    option.Text == null || option.Text.Length > MaxQuizTextLength)
+                {
+                    error = "phương án có mã trùng hoặc không hợp lệ; nội dung tối đa 8192 ký tự.";
+                    return false;
+                }
+                if (!string.IsNullOrWhiteSpace(option.Text))
+                    nonblankIds.Add(option.Id.Trim());
+                else if (!allowBlankOptions)
+                {
+                    error = "phương án lịch sử trống.";
+                    return false;
+                }
+            }
+            if (nonblankIds.Count < MinOptionsPerQuestion)
+            {
+                error = "cần ít nhất 2 phương án có nội dung.";
+                return false;
+            }
+
+            var correctIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var correct in q.CorrectOptionIds)
+            {
+                if (!QuestionJson.SafeId(correct) || !nonblankIds.Contains(correct.Trim()) ||
+                    !correctIds.Add(correct.Trim()))
+                {
+                    error = "đáp án đúng bị trùng, không tồn tại hoặc là phương án trống.";
+                    return false;
+                }
+            }
+
+            if (q.QuestionType == QuestionType.SingleChoice && correctIds.Count != 1)
+                error = "{Q1} phải có đúng 1 đáp án đúng.";
+            if (q.QuestionType == QuestionType.MultipleChoice && correctIds.Count < 2)
+                error = "{Q2} phải có ít nhất 2 đáp án đúng.";
+            return error == null;
         }
 
         public static bool ValidateAndNormalizeQuiz(
@@ -164,75 +295,32 @@ namespace itexam_v2.Services.Lessons
                 return false;
             }
 
+            var questionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < questions.Count; i++)
             {
                 int qNum = i + 1;
                 var q = questions[i];
-                if (q == null)
+                if (q == null || (q.Id != null && (!QuestionJson.SafeId(q.Id) || !questionIds.Add(q.Id.Trim()))))
                 {
-                    error = $"Câu hỏi số {qNum} bị trống.";
+                    error = $"Câu hỏi số {qNum}: mã câu hỏi trùng hoặc không hợp lệ.";
                     return false;
                 }
-
-                if (q.QuestionType != QuestionType.SingleChoice && q.QuestionType != QuestionType.MultipleChoice)
+                if (!ValidateQuestionFields(q, allowBlankOptions: true, out var fieldError))
                 {
-                    error = $"Câu hỏi số {qNum}: bài kiểm tra trong bài học chỉ hỗ trợ loại 1 lựa chọn ({{Q1}}) hoặc nhiều lựa chọn ({{Q2}}).";
+                    error = $"Câu hỏi số {qNum}: {fieldError}";
                     return false;
                 }
-
-                string content = (q.Content ?? string.Empty).Trim();
-                if (string.IsNullOrWhiteSpace(content))
-                {
-                    error = $"Câu hỏi số {qNum} chưa nhập nội dung câu hỏi.";
-                    return false;
-                }
-
-                var rawOptions = q.Options ?? new List<LessonQuizOption>();
+                string content = q.Content.Trim();
                 var cleanOptions = new List<LessonQuizOption>();
                 var oldToNewId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-                for (int j = 0; j < rawOptions.Count; j++)
+                foreach (var option in q.Options)
                 {
-                    var opt = rawOptions[j];
-                    string optText = (opt?.Text ?? string.Empty).Trim();
-                    if (string.IsNullOrWhiteSpace(optText)) continue;
-
+                    if (string.IsNullOrWhiteSpace(option.Text)) continue;
                     string newId = ((char)('A' + cleanOptions.Count)).ToString();
-                    string oldId = !string.IsNullOrWhiteSpace(opt?.Id) ? opt.Id.Trim() : newId;
-                    oldToNewId[oldId] = newId;
-                    cleanOptions.Add(new LessonQuizOption { Id = newId, Text = optText });
+                    oldToNewId.Add(option.Id.Trim(), newId);
+                    cleanOptions.Add(new LessonQuizOption { Id = newId, Text = option.Text.Trim() });
                 }
-
-                if (cleanOptions.Count < MinOptionsPerQuestion || cleanOptions.Count > MaxOptionsPerQuestion)
-                {
-                    error = $"Câu hỏi số {qNum} cần từ {MinOptionsPerQuestion} đến {MaxOptionsPerQuestion} phương án trả lời.";
-                    return false;
-                }
-
-                var validOptionIds = new HashSet<string>(cleanOptions.Select(o => o.Id), StringComparer.OrdinalIgnoreCase);
-                var normalizedCorrect = new List<string>();
-                foreach (var cid in (q.CorrectOptionIds ?? new List<string>()))
-                {
-                    if (string.IsNullOrWhiteSpace(cid)) continue;
-                    string key = cid.Trim();
-                    if (!oldToNewId.TryGetValue(key, out var mapped)) continue;
-                    if (validOptionIds.Contains(mapped) && !normalizedCorrect.Contains(mapped, StringComparer.OrdinalIgnoreCase))
-                    {
-                        normalizedCorrect.Add(mapped);
-                    }
-                }
-
-                if (q.QuestionType == QuestionType.SingleChoice && normalizedCorrect.Count != 1)
-                {
-                    error = $"Câu hỏi số {qNum} ({{Q1}} - 1 lựa chọn) phải có đúng 1 đáp án đúng.";
-                    return false;
-                }
-
-                if (q.QuestionType == QuestionType.MultipleChoice && normalizedCorrect.Count < 2)
-                {
-                    error = $"Câu hỏi số {qNum} ({{Q2}} - nhiều lựa chọn) phải có ít nhất 2 đáp án đúng.";
-                    return false;
-                }
+                var normalizedCorrect = q.CorrectOptionIds.Select(cid => oldToNewId[cid.Trim()]).ToList();
 
                 normalized.Add(new LessonQuizQuestion
                 {
@@ -261,6 +349,31 @@ namespace itexam_v2.Services.Lessons
                     .Select(o => new LessonQuizOption { Id = o.Id, Text = o.Text })
                     .ToList()
             }).ToList();
+        }
+
+        internal static bool ValidSubmittedQuizAnswers(IReadOnlyList<LessonQuizQuestion> questions,
+            IReadOnlyList<LessonQuizAnswerInput> submitted)
+        {
+            if (submitted == null) return true; // wholly unanswered remains valid
+            if (submitted.Count > MaxQuizQuestions) return false;
+            var map = questions.ToDictionary(q => q.Id, StringComparer.OrdinalIgnoreCase);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var answer in submitted)
+            {
+                if (answer == null || !QuestionJson.SafeId(answer.QuestionId) ||
+                    !seen.Add(answer.QuestionId.Trim()) || !map.TryGetValue(answer.QuestionId.Trim(), out var question))
+                    return false;
+                var ids = answer.SelectedOptionIds;
+                if (ids == null) continue; // form binder may omit unchecked choices
+                if (ids.Count > MaxOptionsPerQuestion || (question.QuestionType == QuestionType.SingleChoice && ids.Count > 1))
+                    return false;
+                var optionIds = new HashSet<string>(question.Options.Select(o => o.Id.Trim()), StringComparer.OrdinalIgnoreCase);
+                var seenOptions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var id in ids)
+                    if (!QuestionJson.SafeId(id) || !seenOptions.Add(id.Trim()) || !optionIds.Contains(id.Trim()))
+                        return false;
+            }
+            return true;
         }
 
         public static LessonQuizGradeResult GradeQuiz(

@@ -253,6 +253,8 @@ namespace itexam_v2.Controllers
         [ValidateAntiForgeryToken]
         public async Task<JsonResult> SubmitLessonQuiz(LessonQuizSubmitRequest request)
         {
+            if (!ModelState.IsValid)
+                return Json(model_Result<LessonQuizGradeResult>.Fail("Dữ liệu nộp bài kiểm tra không hợp lệ."));
             var result = await _lessonService.SubmitLessonQuizAsync(request);
             return Json(result);
         }

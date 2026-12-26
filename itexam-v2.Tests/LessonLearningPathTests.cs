@@ -183,6 +183,93 @@ namespace itexam_v2.Tests
             Assert.That(err2, Does.Contain("{Q2}"));
         }
 
+        private const string ValidQuizJson = "[{\"Id\":\"original\",\"QuestionType\":1,\"Content\":\"Tiếng Việt: <code>😀\",\"Options\":[{\"Id\":\"A\",\"Text\":\"Một\"},{\"Id\":\"B\",\"Text\":\"\"},{\"Id\":\"C\",\"Text\":\"Hai\"}],\"CorrectOptionIds\":[\"C\"],\"Explanation\":null}]";
+
+        [Test]
+        public void StrictQuizAuthoringPreservesLiteralTextAndBlankOptionPlaceholder()
+        {
+            Assert.That(LessonLearningPath.ValidateAndNormalizeQuiz(ValidQuizJson, out var normalized, out var questions, out var error), Is.True, error);
+            Assert.That(questions.Count, Is.EqualTo(1));
+            Assert.That(questions[0].Content, Is.EqualTo("Tiếng Việt: <code>😀"));
+            Assert.That(questions[0].Id, Is.EqualTo("q1"));
+            Assert.That(questions[0].Options.Select(o=>o.Text), Is.EqualTo(new[] {"Một","Hai"}));
+            Assert.That(questions[0].CorrectOptionIds, Is.EqualTo(new[] {"B"}));
+            Assert.That(LessonLearningPath.TryParseStoredQuiz(normalized, out var stored), Is.True);
+            Assert.That(LessonLearningPath.GradeQuiz(stored,new[] {new LessonQuizAnswerInput { QuestionId="q1", SelectedOptionIds=new List<string>{"B"} }}).Score, Is.EqualTo(10m));
+            Assert.That(LessonLearningPath.ValidateAndNormalizeQuiz("[]",out var empty,out _,out _),Is.True);
+            Assert.That(empty,Is.Null);
+        }
+
+        [TestCase("null")]
+        [TestCase("{}")]
+        [TestCase("[null]")]
+        [TestCase("[{\"QuestionType\":1,\"QuestionType\":2}]")]
+        [TestCase("[{\"QuestionType\":1,\"questiontype\":2}]")]
+        [TestCase("[{\"__proto__\":{},\"QuestionType\":1}]")]
+        [TestCase("[{\"QuestionType\":1,\"Content\":{\"value\":\"text\"}}]")]
+        [TestCase("[{\"QuestionType\":1,\"Content\":\"x\"},]")]
+        [TestCase("[{'QuestionType':1}]")]
+        [TestCase("[/*legacy*/]")]
+        [TestCase("[[[[[[[[[[0]]]]]]]]]]")]
+        public void StrictQuizAuthoringRejectsMalformedRootExtensionsAndAmbiguity(string raw)
+        {
+            Assert.That(LessonLearningPath.ValidateAndNormalizeQuiz(raw,out var normalized,out _,out var error),Is.False);
+            Assert.That(normalized,Is.Null);
+            Assert.That(error,Is.Not.Empty);
+        }
+
+        [Test]
+        public void StrictQuizAuthoringRejectsCoercionDuplicateUnknownAndBlankKeyReferences()
+        {
+            foreach(var raw in new[]
+            {
+                ValidQuizJson.Replace("\"QuestionType\":1","\"QuestionType\":\"1\""),
+                ValidQuizJson.Replace("\"QuestionType\":1","\"QuestionType\":1.0"),
+                ValidQuizJson.Replace("\"QuestionType\":1","\"QuestionType\":true"),
+                ValidQuizJson.Replace("\"QuestionType\":1","\"QuestionType\":1,\"unknown\":1"),
+                ValidQuizJson.Replace("\"Id\":\"C\"","\"Id\":\"a\""),
+                ValidQuizJson.Replace("\"CorrectOptionIds\":[\"C\"]","\"CorrectOptionIds\":[\"C\",\"c\"]"),
+                ValidQuizJson.Replace("\"CorrectOptionIds\":[\"C\"]","\"CorrectOptionIds\":[\"D\"]"),
+                ValidQuizJson.Replace("\"CorrectOptionIds\":[\"C\"]","\"CorrectOptionIds\":[\"B\"]"),
+                ValidQuizJson.Replace("\"Text\":\"Một\"","\"Text\":1"),
+                ValidQuizJson.Replace("\"Text\":\"Một\"","\"Text\":null"),
+                ValidQuizJson.Replace("\"Id\":\"A\"","\"Id\":\"A\",\"meta\":true"),
+                ValidQuizJson.Replace("\"Content\":\"Tiếng Việt: <code>😀\"","\"Content\":\"\\uD800\""),
+                ValidQuizJson.Substring(0,ValidQuizJson.Length-1)+","+ValidQuizJson.Substring(1)
+            })
+                Assert.That(LessonLearningPath.ValidateAndNormalizeQuiz(raw, out _, out _, out _), Is.False);
+        }
+
+        [Test]
+        public void QuizAuthoringLimitsRawCharactersDepthQuestionsOptionsAndStringsAtBoundaries()
+        {
+            var exact=ValidQuizJson+new string(' ',LessonLearningPath.MaxQuizJsonLength-ValidQuizJson.Length);
+            Assert.That(LessonLearningPath.ValidateAndNormalizeQuiz(exact,out _,out _,out _),Is.True);
+            Assert.That(LessonLearningPath.ValidateAndNormalizeQuiz(exact+" ",out _,out _,out _),Is.False);
+            string Build(int questions,int options,int textLength) => Newtonsoft.Json.JsonConvert.SerializeObject(
+                Enumerable.Range(1,questions).Select(i=>new { Id="q"+i, QuestionType=1, Content=new string('x',textLength),
+                    Options=Enumerable.Range(1,options).Select(j=>new {Id="o"+j, Text="Text"+j}), CorrectOptionIds=new[]{"o1"} }));
+            Assert.That(LessonLearningPath.ValidateAndNormalizeQuiz(Build(50,6,10),out _,out _,out _),Is.True);
+            Assert.That(LessonLearningPath.ValidateAndNormalizeQuiz(Build(51,6,10),out _,out _,out _),Is.False);
+            Assert.That(LessonLearningPath.ValidateAndNormalizeQuiz(Build(1,7,10),out _,out _,out _),Is.False);
+            Assert.That(LessonLearningPath.ValidateAndNormalizeQuiz(Build(1,6,8192),out _,out _,out _),Is.True);
+            Assert.That(LessonLearningPath.ValidateAndNormalizeQuiz(Build(1,6,8193),out _,out _,out _),Is.False);
+        }
+
+        [Test]
+        public void StoredQuizLegacySyntaxAndIdsReadWithoutRewritingOrInventingScore()
+        {
+            const string legacy="[{ 'id':'old-quiz', 'questionType':'SingleChoice', 'content':'Older text', 'options':[{'id':'X','text':'one'},{'id':'Y','text':'two'}], 'correctOptionIds':['Y'], 'legacyLabel':'unchanged' }]";
+            Assert.That(LessonLearningPath.TryParseStoredQuiz(legacy,out var questions),Is.True);
+            Assert.That(questions.Single().Id,Is.EqualTo("old-quiz"));
+            Assert.That(questions.Single().CorrectOptionIds,Is.EqualTo(new[]{"Y"}));
+            _ = LessonLearningPath.GradeQuiz(questions,new[]{new LessonQuizAnswerInput{QuestionId="old-quiz",SelectedOptionIds=new List<string>{"Y"}}});
+            Assert.That(LessonLearningPath.GradeQuiz(questions,new[]{new LessonQuizAnswerInput{QuestionId="old-quiz",SelectedOptionIds=new List<string>{"Y"}}}).Score,Is.EqualTo(10m));
+            Assert.That(LessonLearningPath.TryParseStoredQuiz(legacy.Replace("['Y']","[]"),out _),Is.False);
+            Assert.That(LessonLearningPath.TryParseStoredQuiz(legacy.Replace("'id':'Y'","'id':'X'"),out _),Is.False);
+            Assert.That(LessonLearningPath.TryParseStoredQuiz(legacy.Replace("'questionType':'SingleChoice'","'questionType':'SingleChoice','QuestionType':2"),out _),Is.False);
+        }
+
         [Test]
         public void GradeQuiz_ScoresQ1AndQ2AndFlagsWeakContentBelowPassScore()
         {

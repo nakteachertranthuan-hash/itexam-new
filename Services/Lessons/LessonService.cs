@@ -197,7 +197,7 @@ namespace itexam_v2.Services.Lessons
                     continue;
                 }
 
-                var quizQuestions = LessonLearningPath.ParseQuizJson(l.QuizQuestionsJson);
+                bool quizUnavailable = !LessonLearningPath.TryParseStoredQuiz(l.QuizQuestionsJson, out var quizQuestions);
                 bool hasPractice = l.PracticeTopicId.HasValue
                     && pt != null
                     && pt.IsPublished
@@ -244,6 +244,7 @@ namespace itexam_v2.Services.Lessons
                     StudentPracticeStatus = sp != null ? (PracticeStatus?)sp.Status : null,
                     StudentPracticeScore = sp?.Score,
                     QuizQuestionCount = quizQuestions.Count,
+                    QuizUnavailable = quizUnavailable,
                     QuizPassScore = passScore,
                     QuizAttemptsCount = attemptsCount,
                     BestQuizScore = bestScore,
@@ -335,7 +336,7 @@ namespace itexam_v2.Services.Lessons
             int? prevId = currentIndex > 0 ? (int?)siblingIds[currentIndex - 1] : null;
             int? nextId = (currentIndex >= 0 && currentIndex < siblingIds.Count - 1) ? (int?)siblingIds[currentIndex + 1] : null;
 
-            var quizQuestions = LessonLearningPath.ParseQuizJson(lesson.QuizQuestionsJson);
+            bool quizUnavailable = !LessonLearningPath.TryParseStoredQuiz(lesson.QuizQuestionsJson, out var quizQuestions);
             decimal passScore = lesson.QuizPassScore > 0m ? lesson.QuizPassScore : LessonLearningPath.DefaultPassScore;
             bool hasPractice = lesson.PracticeTopicId.HasValue
                 && lesson.PracticeTopic != null
@@ -425,6 +426,7 @@ namespace itexam_v2.Services.Lessons
                 StudentPracticeScore = studentPracticeScore,
                 QuizPassScore = passScore,
                 QuizQuestions = LessonLearningPath.ToStudentQuestions(quizQuestions),
+                QuizUnavailable = quizUnavailable,
                 QuizAttemptsCount = quizAttemptsCount,
                 BestQuizScore = bestQuizScore,
                 LatestQuizScore = latestQuizScore,
@@ -504,7 +506,8 @@ namespace itexam_v2.Services.Lessons
         // =====================================================================
         public async Task<model_Result<LessonQuizGradeResult>> SubmitLessonQuizAsync(LessonQuizSubmitRequest request)
         {
-            if (request == null || request.LessonId <= 0)
+            if (request == null || request.LessonId <= 0 ||
+                (request.Answers != null && request.Answers.Count > LessonLearningPath.MaxQuizQuestions))
             {
                 return model_Result<LessonQuizGradeResult>.Fail("Dữ liệu nộp bài kiểm tra không hợp lệ.");
             }
@@ -529,12 +532,15 @@ namespace itexam_v2.Services.Lessons
                 return model_Result<LessonQuizGradeResult>.Fail("Bài học không tồn tại hoặc không thuộc khối lớp của bạn.");
             }
 
-            var questions = LessonLearningPath.ParseQuizJson(lesson.QuizQuestionsJson);
+            if (!LessonLearningPath.TryParseStoredQuiz(lesson.QuizQuestionsJson, out var questions))
+                return model_Result<LessonQuizGradeResult>.Fail("Câu hỏi kiểm tra lịch sử cần giáo viên xác minh; chưa chấm hoặc ghi kết quả.");
             if (questions.Count == 0)
             {
                 return model_Result<LessonQuizGradeResult>.Fail("Bài học này chưa có câu hỏi kiểm tra.");
             }
 
+            if (!LessonLearningPath.ValidSubmittedQuizAnswers(questions, request.Answers))
+                return model_Result<LessonQuizGradeResult>.Fail("Câu trả lời có mã câu hỏi hoặc phương án trùng/không hợp lệ. Hãy tải lại bài học.");
             decimal passScore = lesson.QuizPassScore > 0m ? lesson.QuizPassScore : LessonLearningPath.DefaultPassScore;
             var graded = LessonLearningPath.GradeQuiz(questions, request.Answers, passScore);
 
@@ -593,6 +599,12 @@ namespace itexam_v2.Services.Lessons
                 if (entity == null)
                     return model_Result<int>.Fail("Không tìm thấy bài học cần chỉnh sửa.");
             }
+
+            // A malformed historical quiz cannot be safely reconstructed by the UI.
+            // Do not interpret its empty editor or any replacement as an instruction to
+            // clear the old quiz and delete its previous attempts; require separate review.
+            if (entity != null && !LessonLearningPath.TryParseStoredQuiz(entity.QuizQuestionsJson, out _))
+                return model_Result<int>.Fail("Câu hỏi kiểm tra lịch sử cần giáo viên xác minh riêng. Bài học và kết quả cũ chưa thay đổi.");
 
             int subjectId = entity?.SubjectId ?? model.SubjectId ?? scope.GetEffectiveTeacherSubjectId(currentUser);
             if (entity == null && !subjects.Contains(subjectId))

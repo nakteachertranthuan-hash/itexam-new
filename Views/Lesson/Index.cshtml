@@ -154,10 +154,10 @@
                         ? "Lý thuyết: Đã xong"
                         : (item.Status == LearningStatus.Learning ? "Lý thuyết: Đang học" : "Lý thuyết: Chưa học");
 
-                    string targetAnchor = item.RecommendedStep == "quiz"
+                    string targetAnchor = item.QuizUnavailable || item.RecommendedStep == "quiz"
                         ? "#step-quiz"
                         : (item.RecommendedStep == "practice" ? "#step-practice" : "#step-theory");
-                    string ctaClass = item.NeedsReview
+                    string ctaClass = item.QuizUnavailable || item.NeedsReview
                         ? "btn-warning"
                         : (item.Status == LearningStatus.Completed && (!item.QuizQuestionCount.Equals(0) ? item.QuizPassed : true) ? "btn-outline-success" : "btn-primary");
 
@@ -201,6 +201,10 @@
                                                     ? $"Kiểm tra: {item.BestQuizScore.Value:0.##}/10"
                                                     : $"Kiểm tra: {item.QuizQuestionCount} câu";
                                                 <span class="badge @qBadge">3. @qText</span>
+                                            }
+                                            else if (item.QuizUnavailable)
+                                            {
+                                                <span class="badge bg-warning text-dark">Kiểm tra cần xác minh@(item.BestQuizScore.HasValue ? $" · Điểm cũ {item.BestQuizScore.Value:0.##}/10" : "")</span>
                                             }
                                         </div>
 
