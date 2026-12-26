@@ -762,6 +762,166 @@ namespace itexam_v2.Tests
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
         }
 
+        [Test]
+        public async Task CorrectProofTerminalDenialsReleaseAllBucketsAndMayCreateTransferRows()
+        {
+            string cs = LocalConnection("_DeniedProof");
+            Migrator(cs).Update();
+            string secret = Guid.NewGuid().ToString("N");
+            string activationCode = AccountActivation.GenerateCode();
+            string activatedPassword = Guid.NewGuid().ToString("N");
+            const string sharedPeer = "192.0.2.90";
+            const string differentSchoolPeer = "198.51.100.90";
+            const int repeatedDenials = LocalLoginThrottle.AccountLimit + 1;
+            int disabledId, inactiveId, transferId, wrongId, healthyId, independentId;
+            using (var db = Open(cs))
+            {
+                var cls = await db.Classes.FirstAsync();
+                var disabled = NewStudent(cls, "audit-denial-disabled");
+                disabled.IsActive = false;
+                var inactive = NewStudent(cls, "audit-denial-unactivated");
+                inactive.ActivationCodeHash = AccountActivation.HashCode(activationCode);
+                var transfer = NewStudent(cls, "audit-denial-transfer");
+                var wrong = NewStudent(cls, "audit-denial-wrong");
+                var healthy = NewStudent(cls, "audit-denial-healthy");
+                var independentSchool = new School { SchoolCode = "AUDIT-PROOF-DENIAL-S2", SchoolName = "Synthetic independent school" };
+                db.Schools.Add(independentSchool);
+                await db.SaveChangesAsync();
+                var secondClass = NewClass(independentSchool.Id, "Synthetic independent class");
+                db.Classes.Add(secondClass);
+                await db.SaveChangesAsync();
+                var independent = NewStudent(secondClass, "audit-denial-independent");
+                foreach (var user in new[] { disabled, inactive, transfer, wrong, healthy, independent })
+                {
+                    user.PasswordHash = PasswordHasherHelper.HashPassword(secret);
+                    db.Users.Add(user);
+                }
+                await db.SaveChangesAsync();
+                disabledId=disabled.Id; inactiveId=inactive.Id; transferId=transfer.Id;
+                wrongId=wrong.Id; healthyId=healthy.Id; independentId=independent.Id;
+            }
+            // Claim the original transfer-device session; later repeated correct proofs
+            // must not revoke it or grant a second session before approval.
+            var first = await SignIn(cs, "audit-denial-transfer", secret, sharedPeer);
+            Assert.That(first.IsSuccess, Is.True);
+            string originalSession;
+            using (var db = Open(cs))
+                originalSession = await db.Users.Where(u => u.Id == transferId).Select(u => u.ActiveSessionStamp).SingleAsync();
+
+            var denialCases = new[]
+            {
+                new { Category="disabled", UserId=disabledId, Name="audit-denial-disabled", Message="Tài khoản của bạn đã bị khóa. Vui lòng liên hệ Giáo viên hoặc Quản trị viên." },
+                new { Category="unactivated", UserId=inactiveId, Name="audit-denial-unactivated", Message=AccountActivation.NotActivatedMessage },
+                new { Category="device-transfer", UserId=transferId, Name="audit-denial-transfer", Message=LoginDeviceGuardService.BlockedMessage }
+            };
+            foreach (var denial in denialCases)
+            {
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                TimeSpan cpuBefore = System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime;
+                for (int i = 0; i < repeatedDenials; i++)
+                {
+                    // Alternate aliases to prove canonical account scope. This synthetic
+                    // check records no identifiers, credentials, hashes or transfer tokens.
+                    string alias = i % 2 == 0 ? denial.Name : denial.Name + "@example.test";
+                    var result = await SignIn(cs, alias, secret, sharedPeer);
+                    Assert.That(result.IsSuccess, Is.False, denial.Category);
+                    Assert.That(result.Message, Is.EqualTo(denial.Message), denial.Category);
+                }
+                timer.Stop();
+                double cpuMs = (System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime - cpuBefore).TotalMilliseconds;
+                int[] counts = await DeniedProofBucketCounts(cs, denial.UserId, denial.Name, sharedPeer);
+                Assert.That(counts, Is.EqualTo(new[] { 0, 0, 0, 0 }), denial.Category);
+                TestContext.WriteLine("Proof-denial {0}: terminal={1}, account/pair/network/burst={2}, elapsed-ms={3}, test-process-cpu-ms={4:F0}",
+                    denial.Category, repeatedDenials, string.Join(",", counts), timer.ElapsedMilliseconds, cpuMs);
+            }
+            using (var db = Open(cs))
+            {
+                Assert.That(await db.Users.Where(u => u.Id == disabledId || u.Id == inactiveId)
+                    .CountAsync(u => u.ActiveSessionStamp != null), Is.Zero);
+                Assert.That(await db.Users.Where(u => u.Id == transferId).Select(u => u.ActiveSessionStamp).SingleAsync(), Is.EqualTo(originalSession));
+                var transfers = await db.LoginTransferRequests.Where(r => r.UserId == transferId)
+                    .Select(r => r.Status).ToListAsync();
+                Assert.That(transfers.Count, Is.EqualTo(repeatedDenials));
+                Assert.That(transfers.Count(x => x == LoginTransferStatus.Pending), Is.EqualTo(1));
+                Assert.That(transfers.Count(x => x == LoginTransferStatus.Expired), Is.EqualTo(repeatedDenials - 1));
+                TestContext.WriteLine("Proof-denial transfer rows: total={0}, pending=1, superseded={1}, original-session-preserved=true",
+                    transfers.Count, repeatedDenials - 1);
+            }
+
+            // Correct proof completion releases work, but wrong and unknown requests are
+            // charged the same and stop at the existing pair ceiling. The messages stay
+            // identical even after the ceiling prevents any further actual password work.
+            foreach (var invalid in new[] { new { Kind="known-wrong", UserId=wrongId, Name="audit-denial-wrong" },
+                new { Kind="unknown", UserId=0, Name="audit-denial-unknown" } })
+            {
+                string wrongPassword = Guid.NewGuid().ToString("N");
+                var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+                TimeSpan cpuBefore = System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime;
+                for (int i = 0; i < LocalLoginThrottle.PairLimit + 1; i++)
+                {
+                    string alias = invalid.UserId != 0 && i % 2 != 0 ? invalid.Name + "@example.test" : invalid.Name;
+                    var result = await SignIn(cs, alias, wrongPassword, sharedPeer);
+                    Assert.That(result.IsSuccess, Is.False);
+                    Assert.That(result.Message, Is.EqualTo(LocalLoginThrottle.InvalidCredentials));
+                }
+                stopwatch.Stop();
+                double cpuMs = (System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime - cpuBefore).TotalMilliseconds;
+                int[] counts = await DeniedProofBucketCounts(cs, invalid.UserId, invalid.Name, sharedPeer);
+                Assert.That(counts.Take(2), Is.EqualTo(new[] { LocalLoginThrottle.PairLimit, LocalLoginThrottle.PairLimit }));
+                TestContext.WriteLine("Proof-control {0}: attempts={1}, account/pair/network/burst={2}, elapsed-ms={3}, test-process-cpu-ms={4:F0}",
+                    invalid.Kind, LocalLoginThrottle.PairLimit + 1, string.Join(",", counts), stopwatch.ElapsedMilliseconds, cpuMs);
+            }
+            var healthy = await SignIn(cs, "audit-denial-healthy", secret, sharedPeer);
+            var independent = await SignIn(cs, "audit-denial-independent", secret, differentSchoolPeer);
+            Assert.That(healthy.IsSuccess, Is.True);
+            Assert.That(independent.IsSuccess, Is.True);
+            Assert.That((await DeniedProofBucketCounts(cs, healthyId, "audit-denial-healthy", sharedPeer)).Take(2), Is.EqualTo(new[] { 0, 0 }));
+            Assert.That(await DeniedProofBucketCounts(cs, independentId, "audit-denial-independent", differentSchoolPeer), Is.EqualTo(new[] { 0, 0, 0, 0 }));
+
+            // Current legitimate recovery behavior: activation endpoint with new random
+            // password unlocks sign-in immediately; an account re-enabled by authorized
+            // admin likewise. Existing transfer approval and consumption state machine
+            // can finish without another password proof; use the real domain routines
+            // directly to avoid any external notifications from a test.
+            using (var db = Open(cs))
+            {
+                var session = new TestSession();
+                var activation = await new AccountOrchestratorService(db, session, new AuthProviderFactory(), new AuthVerificationService(db, session))
+                    .ActivateImportedAccountAsync(new ActivateAccountViewModel
+                    { Username = "audit-denial-unactivated", ActivationCode = activationCode, NewPassword = activatedPassword, ConfirmPassword = activatedPassword });
+                Assert.That(activation.IsSuccess, Is.True);
+                var reenabled = await db.Users.SingleAsync(u => u.Id == disabledId);
+                reenabled.IsActive = true;
+                await db.SaveChangesAsync();
+            }
+            Assert.That((await SignIn(cs, "audit-denial-unactivated", activatedPassword, sharedPeer)).IsSuccess, Is.True);
+            Assert.That((await SignIn(cs, "audit-denial-disabled", secret, sharedPeer)).IsSuccess, Is.True);
+            using (var db = Open(cs))
+            using (var transaction = db.Database.BeginTransaction())
+            {
+                var owner = await new LoginDeviceGuardService(db).LockUserAsync(transferId);
+                var pending = await db.LoginTransferRequests.SingleAsync(r => r.UserId == transferId && r.Status == LoginTransferStatus.Pending);
+                DateTime now = DateTime.UtcNow;
+                Assert.That(LoginDeviceGuardService.TryDecide(pending, owner, now, true, owner.Id), Is.True);
+                Assert.That(LoginDeviceGuardService.TryConsume(pending, owner, now), Is.True);
+                Assert.That(owner.ActiveSessionStamp, Is.Not.EqualTo(originalSession));
+                await db.SaveChangesAsync();
+                transaction.Commit();
+            }
+            TestContext.WriteLine("Proof-recovery: second school success=true, same-NAT healthy=true, activation sign-in=true, reenable sign-in=true, domain transfer consume=true");
+        }
+
+        private static async Task<int[]> DeniedProofBucketCounts(string cs, int userId, string name, string peer)
+        {
+            using (var db = Open(cs))
+            {
+                var counts = new List<int>();
+                foreach (var key in LocalLoginThrottle.BucketKeys(userId, name, peer))
+                    counts.Add(await db.Database.SqlQuery<int>("SELECT COALESCE((SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0),0)", key).SingleAsync());
+                return counts.ToArray();
+            }
+        }
+
         private static async Task<model_Result<UserSessionModel>> SignIn(string cs, string name, string password, string peer)
         {
             using (var db = Open(cs))
