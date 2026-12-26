@@ -279,7 +279,7 @@ SELECT CASE WHEN EXISTS (
  function Assert-ITExamG1DigestRow([long]$count,[string]$kind,[long]$jsonRows,[string]$digest){
   Need ($count -ge 0 -and $jsonRows -eq $count -and $digest -cmatch '^[0-9A-Fa-f]{64}$') 'Digest scalar/count mismatch.'
   if($count -eq 0){
-   Need ($kind -cin @('null','empty','empty-array') -and $digest.ToLowerInvariant() -ceq '5ee9173b1b564e61afd2359a897c180b5ea83875a91a28537df4202aad4b3aa7'}) 'Empty domain JSON is not canonical.'
+   Need ($kind -cin @('null','empty','empty-array') -and $digest.ToLowerInvariant() -ceq '5ee9173b1b564e61afd2359a897c180b5ea83875a91a28537df4202aad4b3aa7') 'Empty domain JSON is not canonical.'
   }else{Need ($kind -ceq 'nonempty-array') 'Nonempty domain JSON is not an array.'}
  }
  function Read-ITExamG1DomainDigest([string]$orderedQuery,[hashtable]$parameters){
