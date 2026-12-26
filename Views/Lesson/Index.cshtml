@@ -241,6 +241,7 @@
     </div>
 </main>
 @section scripts {
+    <script src="@Url.Content("~/Scripts/lesson-note-time.js")"></script>
     <script>
     (function ($) {
         const studyStartUrl = '@Url.Action("StudyStart", "Lesson")';
@@ -250,11 +251,7 @@
         }
 
         function formatNoteDate(raw) {
-            if (!raw) return '';
-            const m = /\/Date\((\d+)\)\//.exec(String(raw));
-            const dt = m ? new Date(parseInt(m[1], 10)) : new Date(raw);
-            if (isNaN(dt.getTime())) return '';
-            return dt.toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+            return window.itexamLessonNoteTime.format(raw);
         }
 
         function searchGlobalNotes(showAll) {
@@ -296,7 +293,7 @@
                                     '<span class="fw-bold text-dark">' + escapeHtml(n.Title) + '</span>' +
                                 '</div>' +
                                 '<div class="small text-secondary" style="white-space: pre-wrap;">' + escapeHtml(n.Content) + '</div>' +
-                                '<div class="small text-muted mt-1" style="font-size: 0.78rem;">Cập nhật: ' + escapeHtml(formatNoteDate(n.UpdatedAtUtc)) + '</div>' +
+                                '<div class="small text-muted mt-1" style="font-size: 0.78rem;">Cập nhật: ' + escapeHtml(formatNoteDate(n.UpdatedAtIsoUtc || n.UpdatedAtUtc)) + '</div>' +
                             '</div>' +
                             (Number.isInteger(lessonId) && lessonId > 0 && token
                                 ? '<form method="post" action="' + escapeHtml(studyStartUrl) + '">' +

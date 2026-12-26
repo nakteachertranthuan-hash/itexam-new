@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading.Tasks;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
+using itexam_v2.Helpers;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Lessons;
 
@@ -36,10 +37,12 @@ namespace itexam_v2.Services.Lessons
         internal const int MaxContentLength = 2000;
 
         private readonly ItExamDbContext _db;
+        private readonly IClock _clock;
 
-        public StudentLessonNoteService(ItExamDbContext db)
+        public StudentLessonNoteService(ItExamDbContext db, IClock clock = null)
         {
             _db = db ?? throw new ArgumentNullException(nameof(db));
+            _clock = clock ?? SystemClock.Instance;
         }
 
         public async Task<model_Result<StudentLessonNoteListViewModel>> GetNotesAsync(
@@ -81,6 +84,7 @@ namespace itexam_v2.Services.Lessons
                                   }).ToListAsync();
 
             var filtered = FilterNotesByKeyword(rawNotes, query);
+            foreach (var note in filtered) MapKnownUtcNoteTimestamps(note);
 
             return model_Result<StudentLessonNoteListViewModel>.Success(new StudentLessonNoteListViewModel
             {
@@ -114,7 +118,7 @@ namespace itexam_v2.Services.Lessons
             }
 
             int studentId = currentUser.UserId;
-            DateTime nowUtc = DateTime.UtcNow;
+            DateTime nowUtc = VerifiedUtcInstant.FromClock(_clock);
             StudentLessonNote note;
 
             if (input.Id.HasValue && input.Id.Value > 0)
@@ -154,7 +158,7 @@ namespace itexam_v2.Services.Lessons
 
             await _db.SaveChangesAsync();
 
-            return model_Result<StudentLessonNoteItemViewModel>.Success(new StudentLessonNoteItemViewModel
+            return model_Result<StudentLessonNoteItemViewModel>.Success(MapKnownUtcNoteTimestamps(new StudentLessonNoteItemViewModel
             {
                 Id = note.Id,
                 LessonId = lesson.Id,
@@ -164,7 +168,27 @@ namespace itexam_v2.Services.Lessons
                 Content = note.Content,
                 CreatedAtUtc = note.CreatedAtUtc,
                 UpdatedAtUtc = note.UpdatedAtUtc
-            }, "Đã lưu ghi chú bài học.");
+            }), "Đã lưu ghi chú bài học.");
+        }
+
+        // Provenance-specific mapping: StudentLessonNotes.CreatedAtUtc/UpdatedAtUtc
+        // were introduced as UTC-only datetime2 columns; all app writers use UTC.
+        // SQL materialization loses Kind. Restore it here for wire/display only; never
+        // mutate entities or apply this rule to unsuffixed/legacy timestamps.
+        private static StudentLessonNoteItemViewModel MapKnownUtcNoteTimestamps(StudentLessonNoteItemViewModel note)
+        {
+            note.CreatedAtUtc = KnownNoteUtc(note.CreatedAtUtc);
+            note.UpdatedAtUtc = KnownNoteUtc(note.UpdatedAtUtc);
+            note.CreatedAtIsoUtc = note.CreatedAtUtc.ToString("O", CultureInfo.InvariantCulture);
+            note.UpdatedAtIsoUtc = note.UpdatedAtUtc.ToString("O", CultureInfo.InvariantCulture);
+            return note;
+        }
+
+        private static DateTime KnownNoteUtc(DateTime value)
+        {
+            if (value.Kind == DateTimeKind.Local)
+                throw new ArgumentException("Note timestamp writer must use UTC.", nameof(value));
+            return value.Kind == DateTimeKind.Utc ? value : DateTime.SpecifyKind(value, DateTimeKind.Utc);
         }
 
         public async Task<model_Result<bool>> DeleteNoteAsync(int noteId, UserSessionModel currentUser)

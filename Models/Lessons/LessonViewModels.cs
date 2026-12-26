@@ -226,6 +226,10 @@ namespace itexam_v2.Models.Lessons
         public string Content { get; set; }
         public DateTime CreatedAtUtc { get; set; }
         public DateTime UpdatedAtUtc { get; set; }
+        // Canonical explicit instant for new UI. Retain original UTC DateTime properties
+        // for existing MVC JSON consumers (now correctly tagged at the note mapper).
+        public string CreatedAtIsoUtc { get; set; }
+        public string UpdatedAtIsoUtc { get; set; }
     }
 
     public class StudentLessonNoteListViewModel

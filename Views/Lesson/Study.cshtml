@@ -427,6 +427,7 @@
 </div>
 
 @section scripts {
+    <script src="@Url.Content("~/Scripts/lesson-note-time.js")"></script>
     @if (isInteractive)
     {
         <script src="@Url.Content("~/Scripts/lesson-interactive-viewer.js?v=6")"></script>
@@ -584,11 +585,7 @@
         }
 
         function formatNoteTime(raw) {
-            if (!raw) return '';
-            const m = /\/Date\((\d+)\)\//.exec(String(raw));
-            const dt = m ? new Date(parseInt(m[1], 10)) : new Date(raw);
-            if (isNaN(dt.getTime())) return '';
-            return dt.toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+            return window.itexamLessonNoteTime.format(raw);
         }
 
         function resetNoteForm() {
@@ -638,7 +635,7 @@
                                 '</div>' +
                             '</div>' +
                             '<div class="small text-secondary mb-2" style="white-space: pre-wrap;">' + escapeNoteHtml(n.Content) + '</div>' +
-                            '<div class="small text-muted" style="font-size: 0.78rem;">Cập nhật: ' + escapeNoteHtml(formatNoteTime(n.UpdatedAtUtc)) + '</div>' +
+                            '<div class="small text-muted" style="font-size: 0.78rem;">Cập nhật: ' + escapeNoteHtml(formatNoteTime(n.UpdatedAtIsoUtc || n.UpdatedAtUtc)) + '</div>' +
                         '</div>';
                     });
                     $list.html(html);
