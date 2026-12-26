@@ -45,6 +45,9 @@ namespace itexam_v2.Tests
             {
                 cn.Open();
                 Assert.That(Scalar(cn, "SELECT DB_NAME()"), Is.EqualTo(sql.InitialCatalog));
+                TestContext.Progress.WriteLine("Local clone transport=" + Convert.ToString(Scalar(cn,
+                    "SELECT CONNECTIONPROPERTY('net_transport')")) + ", IsLocalDB=" +
+                    Convert.ToString(Scalar(cn, "SELECT SERVERPROPERTY('IsLocalDB')")));
                 Assert.That(Scalar(cn, "SELECT COUNT(*) FROM dbo.Users WHERE Username LIKE 'Lab.G3.%'"), Is.EqualTo(0));
                 Execute(cn, "ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 130;");
                 Execute(cn, @"INSERT dbo.Users (Username,Email,FullName,Role,SecurityStamp,IsActive,CreatedAt,GoogleLinkPromptHandled)

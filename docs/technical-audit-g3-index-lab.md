@@ -29,7 +29,7 @@ to a private restored clone specifically named `ITExam_IdentityAudit_<suffix>`.
 Do not run on shared hosting. Independently verify exact local SQL server,
 catalog, original principal, set a unique `ITExam.IdentityAudit.Clone` session
 context marker on that same connection, replace the four placeholders, then
-run. The default fails closed. Guards require loopback or shared-memory
+run. The default fails closed. Guards require loopback, shared-memory, or SQL-verified LocalDB named-pipe
 transport and expected name/server/principal/marker. The script has no data
 writes, DDL or migration; its only dynamic statement is an aggregate SELECT
 using a validated column collation. It returns only collation/compatibility,

@@ -29,11 +29,15 @@ IF ISNULL(CONVERT(nvarchar(128), SESSION_CONTEXT(N'ITExam.IdentityAudit.Clone'))
         COLLATE Latin1_General_100_BIN2 <> @ExpectedToken COLLATE Latin1_General_100_BIN2
     OR LEN(@ExpectedToken) < 16
     THROW 51074, 'Identity inventory clone session marker mismatch.', 1;
-IF UPPER(ISNULL(CONVERT(nvarchar(128), CONNECTIONPROPERTY('net_transport')), N'')) <> N'SHARED MEMORY'
-    AND NOT (UPPER(ISNULL(CONVERT(nvarchar(128), CONNECTIONPROPERTY('net_transport')), N'')) = N'TCP'
+DECLARE @Transport nvarchar(128) = UPPER(ISNULL(CONVERT(nvarchar(128), CONNECTIONPROPERTY('net_transport')),N''));
+-- LocalDB uses a local named pipe; allow that transport only when SQL itself
+-- reports IsLocalDB=1. Regular SQL Server named pipes are not accepted.
+IF @Transport <> N'SHARED MEMORY'
+    AND NOT (@Transport = N'TCP'
         AND ISNULL(CONVERT(nvarchar(128), CONNECTIONPROPERTY('client_net_address')), N'')
             IN (N'127.0.0.1', N'::1', N'::ffff:127.0.0.1'))
-    THROW 51075, 'Identity inventory requires local shared-memory or loopback connection.', 1;
+    AND NOT (@Transport = N'NAMED PIPE' AND CONVERT(int,ISNULL(SERVERPROPERTY('IsLocalDB'),0)) = 1)
+    THROW 51075, 'Identity inventory requires local LocalDB pipe, shared-memory or loopback connection.', 1;
 IF OBJECT_ID(N'dbo.Users', N'U') IS NULL OR COL_LENGTH(N'dbo.Users', N'Username') IS NULL
     OR COL_LENGTH(N'dbo.Users', N'Email') IS NULL
     THROW 51076, 'Identity inventory schema does not match the Users identity table.', 1;
