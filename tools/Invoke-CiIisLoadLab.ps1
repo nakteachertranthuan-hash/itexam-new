@@ -357,8 +357,8 @@ try{
  if((Get-WebAppPoolState -Name $pool).Value -eq 'Started'){Stop-WebAppPool -Name $pool}
  $stage='create two local non-admin Windows SAM identities and session schema'
  $script:python=(Get-Command python.exe -ErrorAction Stop).Source
- $script:localClient=NewLabIdentity 'ITExamLabClient' 'Disposable synthetic SQL seed/reconciliation client'
- $script:localWeb=NewLabIdentity 'ITExamLabWeb' 'Disposable synthetic IIS application worker'
+ $script:localClient=NewLabIdentity 'ITExamLabClient' 'ITExam synthetic SQL client'
+ $script:localWeb=NewLabIdentity 'ITExamLabWeb' 'ITExam synthetic IIS worker'
  SecureWebIdentity
  if((Get-WebAppPoolState -Name $pool).Value -eq 'Started'){Stop-WebAppPool -Name $pool}
  CreateLocalProofTool
