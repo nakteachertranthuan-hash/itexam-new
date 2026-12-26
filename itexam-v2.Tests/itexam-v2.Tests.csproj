@@ -101,6 +101,7 @@
     <Compile Include="PracticeClosurePolicyTests.cs" />
     <Compile Include="PracticeGradePolicyTests.cs" />
     <Compile Include="PracticeGradePrimitiveTests.cs" />
+    <Compile Include="PracticeTopicPdfPrimitiveTests.cs" />
     <Compile Include="PracticeGradeTransportTests.cs" />
     <Compile Include="QaIsolationTests.cs" />
     <Compile Include="MigrationSeedTests.cs" />
