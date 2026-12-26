@@ -1,6 +1,6 @@
 # Disposable GitHub-hosted Windows load lab. No production/hosting/Drive access.
 $ErrorActionPreference='Stop'
-if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-ci-load-pinned-ef' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable GitHub-hosted experimental branch only.'}
+if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-ci-load-probe-verified' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable GitHub-hosted experimental branch only.'}
 if(-not [string]::IsNullOrEmpty($env:CI_SCHEMA_TOKEN)){throw 'Pinned artifact token must not be present in full lab step.'}
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if((& git -C $repo rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'Checkout mismatch.'}
@@ -121,8 +121,15 @@ function PythonProcess([string]$login,[string]$pw,[string[]]$values,[bool]$seed=
   $stdout=$child.StandardOutput.ReadToEndAsync();$stderr=$child.StandardError.ReadToEndAsync()
   if(-not $child.WaitForExit(120000)){try{$child.Kill()}catch{};throw 'Scoped Python process exceeded 120-second bound.'}
   $script:detail='scoped child completion/output'
-  $out=$stdout.GetAwaiter().GetResult();[void]$stderr.GetAwaiter().GetResult()
-  if($child.ExitCode -ne 0){throw "Scoped SQL client process failed (exit=$($child.ExitCode)); sensitive output suppressed."}
+  $out=$stdout.GetAwaiter().GetResult();$err=$stderr.GetAwaiter().GetResult()
+  if($child.ExitCode -ne 0){
+   $safe=$err.Trim()
+   # Never emit arbitrary child stdout/stderr. Only exact fixed code/phase + SQLSTATE/native number.
+   if($safe -cmatch '\ACI_GATE_FAIL code=(INVALID_ARGS|SQL_SCOPE|SCHEMA_COLUMNS|SCHEMA_TYPES|STAMP_COLLATION|MIGRATION_IDS|SQL_RESULT_SHAPE|ACTIVE_SESSION|PERSISTED_SESSION|DOING_ATTEMPT|ATTEMPT_COUNT|ANSWER_COUNT|ACK_REVISION|ACK_PAYLOAD|SQL_ERROR|UNEXPECTED) phase=(args|scope|schema_metadata|migration_ids|recycle_counts|ack_answer) sqlstate=([A-Z0-9]{5}|UNKNOWN) sqlnumber=(-?[0-9]{1,10}|UNKNOWN)\z'){
+    Mark "Validated opaque gate diagnostic: $safe"
+   }else{Mark "Scoped child exit=$($child.ExitCode); no validated opaque gate diagnostic."}
+   throw 'Scoped SQL client process failed; sensitive output suppressed.'
+  }
   Need (-not $out.Contains($pw.Substring(4))) 'Unexpected credential in client output.'
   $script:detail='scoped child completed'
   return $out.Trim()
@@ -134,9 +141,9 @@ function SqlProof([string]$phase){
   $out=PythonProcess $login $pw @('-B',(Join-Path $repo 'loadtest\ci_sql_probe.py'))
   $script:detail='verify scoped SQL proof JSON'
   $r=$out|ConvertFrom-Json
-  Need ($r.result -ceq 'PASS' -and $r.login -ceq $login -and $r.catalog -ceq $db -and $r.host -ceq '127.0.0.1' -and $r.auth -ceq 'SQL' -and $r.marker -ceq 'isolated-staging' -and $r.nonAdmin -eq $true -and $r.zeroExternalRows -eq $true -and $r.migrationCount -eq 42 -and $r.migrationIdsMatch -eq $true) 'Scoped SQL proof mismatch.'
+  Need ($r.result -ceq 'PASS' -and $r.login -ceq $login -and $r.catalog -ceq $db -and $r.host -ceq '127.0.0.1' -and $r.auth -ceq 'SQL' -and $r.marker -ceq 'isolated-staging' -and $r.nonAdmin -eq $true -and $r.zeroExternalRows -eq $true -and $r.migrationCount -eq 42 -and $r.migrationIdsMatch -eq $true -and $r.schemaColumnsMatch -eq $true -and $r.stampCollationMatch -eq $true) 'Scoped SQL proof mismatch.'
   $out|Set-Content -LiteralPath (Join-Path $report "$phase-$login-proof.json") -Encoding UTF8
-  Mark "PASS $phase $login SQL login, exact catalog, loopback, marker, 42 pinned migration IDs, non-admin, zero Drive rows."
+  Mark "PASS $phase $login SQL login, exact catalog, loopback, marker, 42 pinned migration IDs, schema metadata/stamp collation, non-admin, zero Drive rows."
   $script:detail='scoped SQL proof completed'
  }
 }
@@ -264,7 +271,7 @@ function VerifyRecycle1AckSession($fixture,[string]$line){
  Need ($ack.prefix -ceq 'lt_recycle1' -and $ack.username -ceq 'lt_recycle1_s001' -and [int]$ack.examId -eq [int]$fixture.examId -and [string]$ack.attemptId -cmatch '^[1-9][0-9]{0,9}$' -and [string]$ack.questionId -cmatch '^[1-9][0-9]{0,9}$' -and [string]$ack.revision -cmatch '^[1-9][0-9]{0,18}$' -and $ack.selectedId -cin @('A','B')) 'Unexpected first ACK scope.'
  $out=PythonProcess $script:clientLogin $script:clientPassword @('-B',(Join-Path $repo 'loadtest\ci_sql_probe.py'),'--recycle1',[string]$fixture.examId,[string]$ack.attemptId,[string]$ack.questionId,[string]$ack.revision,[string]$ack.selectedId)
  $gate=$out|ConvertFrom-Json
- Need ($gate.result -ceq 'PASS' -and $gate.login -ceq $script:clientLogin -and $gate.catalog -ceq $db -and $gate.host -ceq '127.0.0.1' -and $gate.auth -ceq 'SQL' -and $gate.marker -ceq 'isolated-staging' -and $gate.nonAdmin -eq $true -and $gate.zeroExternalRows -eq $true -and $gate.migrationCount -eq 42 -and $gate.migrationIdsMatch -eq $true -and $gate.recycle1SessionProof -eq $true -and $gate.activeFixtureSession -eq $true -and $gate.persistedSessionRows -ge 1 -and $gate.uniqueDoingAttempt -eq $true -and $gate.exactAckInSql -eq $true) 'Single-user positive login/session/ACK SQL gate rejected.'
+ Need ($gate.result -ceq 'PASS' -and $gate.login -ceq $script:clientLogin -and $gate.catalog -ceq $db -and $gate.host -ceq '127.0.0.1' -and $gate.auth -ceq 'SQL' -and $gate.marker -ceq 'isolated-staging' -and $gate.nonAdmin -eq $true -and $gate.zeroExternalRows -eq $true -and $gate.migrationCount -eq 42 -and $gate.migrationIdsMatch -eq $true -and $gate.schemaColumnsMatch -eq $true -and $gate.stampCollationMatch -eq $true -and $gate.recycle1SessionProof -eq $true -and $gate.activeFixtureSession -eq $true -and $gate.persistedSessionRows -ge 1 -and $gate.uniqueDoingAttempt -eq $true -and $gate.exactAckInSql -eq $true) 'Single-user positive login/session/ACK SQL gate rejected.'
  $out|Set-Content -LiteralPath (Join-Path $report 'recycle1-pre-recycle-gate.json') -Encoding UTF8
  Mark 'PASS one synthetic student login/protected Exam/first ACK + active SQL session + persisted session row + exact acknowledged answer; authorized own pool recycle.'
 }

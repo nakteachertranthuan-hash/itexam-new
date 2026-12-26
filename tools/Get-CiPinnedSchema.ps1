@@ -1,6 +1,6 @@
 # Only static, pinned public CI SQL bytes. No execution, no database access.
 $ErrorActionPreference='Stop'
-if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-ci-load-pinned-ef' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable pinned schema diagnostic branch only.'}
+if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-ci-load-probe-verified' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable pinned schema diagnostic branch only.'}
 $stage='source pin';$api=$null;$download=$null
 $source='d25f2f37d031e92011a71a38c785360e9e640c34'
 $zipHash='313cf7770cbc306eee7fc8fce8143432280912e689684344ca114a920fb61350'
