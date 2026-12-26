@@ -107,6 +107,9 @@ export default function (schedule) {
         const finishAt = schedule.startAt + duration * 1000;
         if (mode === 'practice') {
             const started = Date.now();
+            const opened = post('/Practice/OpenWorkspace', 'practice-start', logout, { topicId }, false, readinessTimeout(finishAt - Date.now()));
+            ok(opened.status === 302 && (opened.headers.Location === '/Practice/Workspace?topicId=' + topicId ||
+                opened.headers.Location === base + '/Practice/Workspace?topicId=' + topicId), 'practice start redirect');
             const state = waitForPracticeWorkspace({
                 ...pollClock, deadline: finishAt, readWorkspace: readPracticeWorkspace, readStatus: readPracticeStatus,
             });
@@ -114,7 +117,10 @@ export default function (schedule) {
             driveReady.add(Date.now() - started, { mode });
             return;
         }
-        const page = get('/Exam/TakeExam/' + examId, 'exam-start');
+        const opened = post('/Exam/StartExam', 'exam-start', logout, { id: examId }, false);
+        ok(opened.status === 302 && (opened.headers.Location === '/Exam/TakeExam/' + examId ||
+            opened.headers.Location === base + '/Exam/TakeExam/' + examId), 'exam start redirect');
+        const page = get('/Exam/TakeExam/' + examId, 'exam-read');
         const token = tokenFrom(page, '#exam-antiforgery-form');
         const attempt = page.html().find('#questions-container').attr('data-session-exam-attempt');
         ok(typeof attempt === 'string' && /^\d+$/.test(attempt), 'attempt id');

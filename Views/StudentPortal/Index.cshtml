@@ -30,10 +30,12 @@
                         <span class="text-muted small ms-1">(Hạn thu bài: @(Model.ActiveExamExpiresAt?.ToString("HH:mm:ss")))</span>
                     </div>
                 </div>
-                <a href="@Url.Action("TakeExam", "Exam", new { id = Model.ActiveExamId.Value, resumeOnly = true })"
-                   class="btn btn-sm btn-danger fw-bold px-3">
-                    Tiếp tục làm bài ngay
-                </a>
+                <form method="post" action="@Url.Action("StartExam", "Exam")">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="id" value="@Model.ActiveExamId.Value" />
+                    <input type="hidden" name="resumeOnly" value="true" />
+                    <button type="submit" class="btn btn-sm btn-danger fw-bold px-3">Tiếp tục làm bài ngay</button>
+                </form>
             </div>
         }
 

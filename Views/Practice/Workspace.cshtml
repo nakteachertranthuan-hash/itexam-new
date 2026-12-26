@@ -220,9 +220,12 @@
                             const $notice = $('<div class="alert alert-danger m-3"></div>').text(loadFailedMessage);
                             $notice.append(' ', $('<button type="button" class="btn btn-sm btn-danger ms-2">Tải lại trang</button>')
                                 .on('click', function () {
-                                    // Trang mới tự mở lại quyền sửa; bỏ lệnh khóa của pagehide để nó không đến sau và khóa lại bài.
+                                    // Explicit POST reopens; never use a GET to renew permissions.
                                     isSessionClosedExplicitly = true;
-                                    window.location.reload();
+                                    const form = $('<form>', { method: 'post', action: '@Url.Action("OpenWorkspace", "Practice")' });
+                                    form.append($('<input>', { type: 'hidden', name: '__RequestVerificationToken', value: getAntiForgeryToken() }));
+                                    form.append($('<input>', { type: 'hidden', name: 'topicId', value: '@Model.TopicId' }));
+                                    form.appendTo(document.body)[0].submit();
                                 }));
                             $(frame).replaceWith($notice);
                             setStatus(loadFailedStatus, 'text-danger');

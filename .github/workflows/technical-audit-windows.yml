@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - refactor/technical-audit-phase-1
+      - refactor/technical-audit-g1-routes
   workflow_dispatch:
 permissions:
   contents: read
@@ -145,6 +146,14 @@ jobs:
           foreach ($fullName in $pinnedSubmitCases) {
             $node = $report.SelectSingleNode("//test-case[@fullname='$fullName']")
             if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory pinned-submit SQL case did not pass: $fullName" }
+          }
+          $workspaceRouteCases = @($report.SelectNodes("//test-case[starts-with(@name,'WorkspaceReadDoesNotCreateReopenOrChangeQueue(')]"))
+          if ($workspaceRouteCases.Count -ne 2 -or @($workspaceRouteCases | Where-Object { $_.result -ne 'Passed' }).Count -ne 0) {
+            throw "Both workspace read-only SQL cases must pass"
+          }
+          foreach ($test in @('StateChangingNavigationActionsRequirePostRoleAndCsrf','RoomCodeFailuresAreScopedToStudentAndExamAndExpire')) {
+            $case = $report.SelectSingleNode("//test-case[@name='$test']")
+            if (-not $case -or $case.result -ne 'Passed') { throw "Mandatory route test did not pass: $test" }
           }
       - name: Publish NUnit results
         if: always()

@@ -187,11 +187,14 @@
                         }
                         else
                         {
-                            <a href="@Url.Action("Workspace", "Practice", new { topicId = Model.PracticeTopicId.Value })"
-                               class="btn btn-success fw-semibold d-inline-flex align-items-center gap-1">
-                                <span>Mở bài tập thực hành</span>
-                                <span class="iconify" data-icon="mdi:open-in-new" data-width="18"></span>
-                            </a>
+                            <form method="post" action="@Url.Action("OpenWorkspace", "Practice")" class="d-inline-block">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="topicId" value="@Model.PracticeTopicId.Value" />
+                                <button type="submit" class="btn btn-success fw-semibold d-inline-flex align-items-center gap-1">
+                                    <span>Mở bài tập thực hành</span>
+                                    <span class="iconify" data-icon="mdi:open-in-new" data-width="18"></span>
+                                </button>
+                            </form>
                         }
                     </div>
                 </div>

@@ -87,9 +87,10 @@ namespace itexam_v2.Controllers
             return Json(result);
         }
 
-        [HttpGet]
+        [HttpPost]
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
-        public async Task<ActionResult> Workspace(int topicId)
+        [ValidateAntiForgeryToken]
+        public async Task<ActionResult> OpenWorkspace(int topicId)
         {
             var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: true);
             if (!verifySession.IsSuccess)
@@ -104,10 +105,25 @@ namespace itexam_v2.Controllers
                 return RedirectToAction("Index");
             }
 
-            if (result.Data.IsPreparingFile || result.Message == PracticeDriveQueue.PreparingMessage)
+            Response.Cache.SetNoStore();
+            return RedirectToAction(nameof(Workspace), new { topicId });
+        }
+
+        [HttpGet]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        public async Task<ActionResult> Workspace(int topicId)
+        {
+            Response.Cache.SetNoStore();
+            var currentUser = _sessionHelper.GetCurrentSession();
+            var result = await _practiceService.GetOpenedWorkspaceAsync(topicId, currentUser);
+            if (!result.IsSuccess)
             {
-                return View("WorkspacePreparing", result.Data);
+                TempData["ErrorMessage"] = result.Message;
+                return RedirectToAction("Index");
             }
+
+            if (result.Data.IsPreparingFile || result.Message == PracticeDriveQueue.PreparingMessage)
+                return View("WorkspacePreparing", result.Data);
 
             ViewBag.HasDrawing = result.Data.AppType == WorkspaceAppType.DrawIO && await _practiceService.HasDrawingAsync(result.Data.Id);
             return View(result.Data);

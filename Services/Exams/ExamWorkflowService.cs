@@ -59,6 +59,7 @@ namespace itexam_v2.Services.Exams
         private readonly IQuestionStrategyFactory _questionStrategyFactory;
         private readonly IAccessScopeService _accessScope;
         private readonly IExamPracticeService _practiceService;
+        private static readonly RoomCodeAttemptLimiter RoomCodes = new RoomCodeAttemptLimiter();
 
         [ThreadStatic]
         private static Random _localRandom;
@@ -157,7 +158,13 @@ namespace itexam_v2.Services.Exams
                 .Distinct();
         }
 
-        public async Task<model_Result<ExamPaperViewModel>> StartOrResumeAttemptAsync(int examId, string accessCode = null, bool resumeOnly = false)
+        public Task<model_Result<ExamPaperViewModel>> StartOrResumeAttemptAsync(int examId, string accessCode = null, bool resumeOnly = false) =>
+            LoadAttemptAsync(examId, accessCode, resumeOnly, readOnly: false);
+
+        public Task<model_Result<ExamPaperViewModel>> ReadExistingAttemptAsync(int examId) =>
+            LoadAttemptAsync(examId, null, resumeOnly: true, readOnly: true);
+
+        private async Task<model_Result<ExamPaperViewModel>> LoadAttemptAsync(int examId, string accessCode, bool resumeOnly, bool readOnly)
         {
             var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: true);
             if (!verifySession.IsSuccess)
@@ -200,10 +207,18 @@ namespace itexam_v2.Services.Exams
 
             if (activeAttempt != null)
             {
+                if (readOnly)
+                {
+                    // Expiry finalization is a write and is only requested by POST or the worker.
+                    if (!AcceptsAnswers(activeAttempt, now))
+                        return model_Result<ExamPaperViewModel>.Fail("Bài đã hết giờ. Vui lòng mở danh sách để xác nhận xem kết quả.");
+                    return model_Result<ExamPaperViewModel>.Success(
+                        BuildExamPaperViewModel(exam, activeAttempt, activeQuestions, _questionStrategyFactory, now));
+                }
                 return await ResumeAttemptAsync(exam, activeAttempt, activeQuestions);
             }
 
-            if (resumeOnly)
+            if (resumeOnly || readOnly)
             {
                 var latestResult = await StudentFinalizedAttempts(_db.ExamAttempts.AsNoTracking(), student)
                     .Where(a => a.ExamId == examId)
@@ -216,14 +231,12 @@ namespace itexam_v2.Services.Exams
 
             if (!string.IsNullOrWhiteSpace(exam.AccessCode))
             {
-                string expectedCode = exam.AccessCode.Trim();
-                string providedCode = (accessCode ?? string.Empty).Trim();
-
-                if (!string.Equals(expectedCode, providedCode, StringComparison.OrdinalIgnoreCase))
-                {
+                var check = RoomCodes.Check(student.UserId, examId, exam.AccessCode, accessCode, _clock.UtcNow);
+                if (check == RoomCodeAttemptLimiter.Decision.Throttled)
+                    return model_Result<ExamPaperViewModel>.Fail("Bạn đã nhập mã quá nhiều lần. Vui lòng thử lại sau 5 phút.");
+                if (check != RoomCodeAttemptLimiter.Decision.Allowed)
                     return model_Result<ExamPaperViewModel>.Fail(
                         "Mã kỳ kiểm tra không chính xác hoặc chưa được nhập. Vui lòng hỏi giáo viên để lấy mã vào phòng thi.");
-                }
             }
 
             var attempts = _db.ExamAttempts.Where(a => a.ExamId == examId && a.StudentId == student.UserId);
@@ -2194,6 +2207,61 @@ SET @inserted += @@ROWCOUNT;
         }
 
         #endregion
+    }
+
+    /// <summary>
+    /// Bounded per authenticated student/exam room-code throttle. This process-local
+    /// guard intentionally does not share a school/NAT IP budget. It is not a durable
+    /// cross-IIS-worker limiter; use a SQL-backed guard before multi-instance rollout.
+    /// No submitted code is retained in the cache or returned in failures.
+    /// </summary>
+    internal sealed class RoomCodeAttemptLimiter
+    {
+        internal enum Decision { Allowed, Incorrect, Throttled }
+        internal const int MaxFailures = 8;
+        internal static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
+        private const int MaxBuckets = 10000;
+        private readonly object _gate = new object();
+        private readonly Dictionary<Tuple<int, int>, Bucket> _buckets = new Dictionary<Tuple<int, int>, Bucket>();
+        private sealed class Bucket { internal int Failures; internal DateTime UntilUtc; }
+
+        internal Decision Check(int studentId, int examId, string expected, string provided, DateTime utcNow)
+        {
+            // Empty/unprotected exams have no room-code gate.
+            if (string.IsNullOrWhiteSpace(expected)) return Decision.Allowed;
+            var key = Tuple.Create(studentId, examId);
+            lock (_gate)
+            {
+                _buckets.TryGetValue(key, out var bucket);
+                if (bucket != null && utcNow >= bucket.UntilUtc)
+                {
+                    _buckets.Remove(key);
+                    bucket = null;
+                }
+                if (bucket != null && bucket.Failures >= MaxFailures) return Decision.Throttled;
+                bool matches = provided != null && provided.Length <= 256 &&
+                    string.Equals(expected.Trim(), provided.Trim(), StringComparison.OrdinalIgnoreCase);
+                if (matches)
+                {
+                    _buckets.Remove(key);
+                    return Decision.Allowed;
+                }
+
+                if (bucket == null)
+                {
+                    if (_buckets.Count >= MaxBuckets)
+                    {
+                        foreach (var expired in _buckets.Where(pair => pair.Value.UntilUtc <= utcNow).Select(pair => pair.Key).ToList())
+                            _buckets.Remove(expired);
+                        if (_buckets.Count >= MaxBuckets) return Decision.Throttled;
+                    }
+                    bucket = new Bucket { UntilUtc = utcNow.Add(Window) };
+                    _buckets.Add(key, bucket);
+                }
+                bucket.Failures++;
+                return Decision.Incorrect;
+            }
+        }
     }
 
 }

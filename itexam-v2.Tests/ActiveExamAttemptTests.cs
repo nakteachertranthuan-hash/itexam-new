@@ -10,6 +10,11 @@ using System.Data.SqlClient;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web.Mvc;
+using itexam_v2.Controllers;
+using itexam_v2.Filters;
+using itexam_v2.Services.CloudStorage;
+using itexam_v2.Services.Practices;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
@@ -179,6 +184,15 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
                 examId = exam.Id;
             }
 
+            // GET's service path must never create an attempt, even for a known room.
+            using (var db = OpenContext(connectionString))
+            {
+                var service = Service(db, student);
+                Assert.That((await service.ReadExistingAttemptAsync(examId)).IsSuccess, Is.False);
+                Assert.That((await service.StartOrResumeAttemptAsync(examId, "incorrect")).IsSuccess, Is.False);
+                Assert.That(db.ExamAttempts.Count(a => a.ExamId == examId), Is.Zero);
+            }
+
             using (var first = OpenContext(connectionString))
             using (var second = OpenContext(connectionString))
             using (var barrier = new InitialAttemptReadBarrier(first, second))
@@ -287,9 +301,26 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
             using (var db = OpenContext(connectionString))
             {
                 var first = db.ExamAttempts.Include(a => a.Answers).Single(a => a.ExamId == examId);
-                var resumed = await Service(db, student).StartOrResumeAttemptAsync(examId, resumeOnly: true);
+                var service = Service(db, student);
+                var read = await service.ReadExistingAttemptAsync(examId);
+                Assert.That(read.IsSuccess, Is.True, read.Message);
+                Assert.That(read.Data.AttemptId, Is.EqualTo(first.Id));
+                var resumed = await service.StartOrResumeAttemptAsync(examId, resumeOnly: true);
                 Assert.That(resumed.IsSuccess, Is.True, resumed.Message);
                 Assert.That(resumed.Data.AttemptId, Is.EqualTo(first.Id));
+
+                // An expired read cannot grade/submit; an explicit resume command or expiry worker must do it.
+                first.ExpiresAt = DateTime.Now.AddMinutes(-2);
+                await db.SaveChangesAsync();
+                Assert.That((await service.ReadExistingAttemptAsync(examId)).IsSuccess, Is.False);
+                using (var verification = OpenContext(connectionString))
+                {
+                    var unchanged = verification.ExamAttempts.Include(a => a.Answers).Single(a => a.Id == first.Id);
+                    Assert.That(unchanged.Status, Is.EqualTo(ExamAttemptStatus.Doing));
+                    Assert.That(unchanged.SubmitTime.HasValue, Is.False);
+                    Assert.That(unchanged.Answers.Single().AnswerRevision, Is.EqualTo(1L));
+                    Assert.That(unchanged.Answers.Single().StudentAnswerJson, Is.EqualTo(committed));
+                }
                 first.Status = ExamAttemptStatus.Submitted;
                 first.SubmitTime = DateTime.Now;
                 first.Answers.Single().EarnedScore = 0.125m;
@@ -302,6 +333,12 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
                     Assert.That(scored.Answers.Single().EarnedScore, Is.EqualTo(0.125m));
                     Assert.That(scored.TotalScore, Is.EqualTo(0.125m));
                 }
+
+                var finalizedRead = await service.ReadExistingAttemptAsync(examId);
+                Assert.That(finalizedRead.IsSuccess, Is.True);
+                Assert.That(finalizedRead.Data.IsFinalized, Is.True);
+                Assert.That(finalizedRead.Data.AttemptId, Is.EqualTo(first.Id));
+                Assert.That(db.ExamAttempts.Count(a => a.ExamId == examId), Is.EqualTo(1));
 
                 var retake = await Service(db, student).StartOrResumeAttemptAsync(examId, "fixture");
                 Assert.That(retake.IsSuccess, Is.True, retake.Message);
@@ -480,6 +517,141 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
                     Assert.That(attempt.Answers.Single(a => a.QuestionId == cloudId.Value).RequiresManualGrading, Is.True);
                     Assert.That(db.ExamPracticeCaptureJobs.Single(j => j.ArtifactId == artifact.Id).CaptureRequested, Is.True);
                 }
+            }
+        }
+
+
+        [Test]
+        public void StateChangingNavigationActionsRequirePostRoleAndCsrf()
+        {
+            foreach (var entry in new[]
+            {
+                Tuple.Create(typeof(ExamController), nameof(ExamController.StartExam)),
+                Tuple.Create(typeof(PracticeController), nameof(PracticeController.OpenWorkspace)),
+                Tuple.Create(typeof(ExamController), nameof(ExamController.OpenOriginalPractice))
+            })
+            {
+                var method = entry.Item1.GetMethod(entry.Item2);
+                Assert.That(method.IsDefined(typeof(HttpPostAttribute), true), Is.True, entry.Item2);
+                Assert.That(method.IsDefined(typeof(HttpGetAttribute), true), Is.False, entry.Item2);
+                Assert.That(method.IsDefined(typeof(ValidateAntiForgeryTokenAttribute), true), Is.True, entry.Item2);
+                Assert.That(method.IsDefined(typeof(CustomAuthAttribute), true), Is.True, entry.Item2);
+            }
+            var readExam = typeof(ExamController).GetMethod(nameof(ExamController.TakeExam));
+            Assert.That(readExam.IsDefined(typeof(HttpGetAttribute), true), Is.True);
+            Assert.That(readExam.GetParameters().Select(parameter => parameter.Name), Is.EqualTo(new[] { "id" }));
+            Assert.That(typeof(PracticeController).GetMethod(nameof(PracticeController.Workspace))
+                .IsDefined(typeof(HttpGetAttribute), true), Is.True);
+            Assert.That(typeof(ExamController).GetMethod(nameof(ExamController.StartExam)).GetParameters()
+                .Any(parameter => string.Equals(parameter.Name, "accessCode", StringComparison.OrdinalIgnoreCase)), Is.False);
+        }
+
+        [Test]
+        public void RoomCodeFailuresAreScopedToStudentAndExamAndExpire()
+        {
+            var limiter = new RoomCodeAttemptLimiter();
+            var now = new DateTime(2026, 12, 26, 8, 0, 0, DateTimeKind.Utc);
+            var decisions = Enumerable.Range(0, RoomCodeAttemptLimiter.MaxFailures + 12).AsParallel()
+                .Select(_ => limiter.Check(1, 10, "Room", "wrong", now)).ToArray();
+            Assert.That(decisions.Count(d => d == RoomCodeAttemptLimiter.Decision.Incorrect),
+                Is.EqualTo(RoomCodeAttemptLimiter.MaxFailures));
+            Assert.That(decisions.Count(d => d == RoomCodeAttemptLimiter.Decision.Throttled), Is.EqualTo(12));
+            Assert.That(limiter.Check(1, 10, "Room", "Room", now), Is.EqualTo(RoomCodeAttemptLimiter.Decision.Throttled));
+            Assert.That(limiter.Check(2, 10, "Room", " room ", now), Is.EqualTo(RoomCodeAttemptLimiter.Decision.Allowed));
+            Assert.That(limiter.Check(1, 11, "Room", "ROOM", now), Is.EqualTo(RoomCodeAttemptLimiter.Decision.Allowed));
+            Assert.That(limiter.Check(1, 10, "Room", "Room", now.Add(RoomCodeAttemptLimiter.Window)),
+                Is.EqualTo(RoomCodeAttemptLimiter.Decision.Allowed));
+            Assert.That(limiter.Check(1, 10, "Room", new string('x', 4096), now.Add(RoomCodeAttemptLimiter.Window)),
+                Is.EqualTo(RoomCodeAttemptLimiter.Decision.Incorrect));
+        }
+
+        [TestCase(WorkspaceAppType.DrawIO)]
+        [TestCase(WorkspaceAppType.GoogleDocs)]
+        public async Task WorkspaceReadDoesNotCreateReopenOrChangeQueue(WorkspaceAppType app)
+        {
+            var configured = Environment.GetEnvironmentVariable("ITEXAM_ATTEMPT_TEST_SQL");
+            if (string.IsNullOrWhiteSpace(configured))
+                Assert.Ignore("Set ITEXAM_ATTEMPT_TEST_SQL for a fresh private LocalDB database.");
+            var sql = new SqlConnectionStringBuilder(configured);
+            Assert.That(sql.DataSource, Is.EqualTo(@"(localdb)\ITExam_CI").IgnoreCase);
+            Assert.That(sql.IntegratedSecurity, Is.True);
+            Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_AttemptRace_"));
+            Assert.That(sql.AttachDBFilename, Is.Empty);
+            Assert.That(sql.FailoverPartner, Is.Empty);
+            Assert.That(System.Web.Hosting.HostingEnvironment.IsHosted, Is.False, "Synthetic Drive jobs must never wake a hosted worker.");
+            new DbMigrator(new Configuration { TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient") }).Update();
+
+            var student = new UserSessionModel { Role = UserRole.Student, Grade = GradeLevel.Grade6 };
+            int topicId, practiceId;
+            using (var db = OpenContext(sql.ConnectionString))
+            {
+                var account = db.Users.Single(u => u.Username == "hs_khoi6");
+                student.UserId = account.Id;
+                student.SchoolId = account.SchoolId;
+                student.ClassId = account.ClassId;
+                var topic = new PracticeTopic
+                {
+                    Title = "Synthetic route " + Guid.NewGuid().ToString("N"), AppType = app,
+                    SchoolId = account.SchoolId, CreatedByUserId = account.Id, Grade = GradeLevel.Grade6, IsPublished = true
+                };
+                db.PracticeTopics.Add(topic);
+                await db.SaveChangesAsync();
+                topicId = topic.Id;
+            }
+            // Any accidental remote access fails before a Drive client can be created.
+            var storage = new GoogleDriveStorageProvider(() => throw new InvalidOperationException("No remote Drive in this test."));
+            using (var db = OpenContext(sql.ConnectionString))
+            {
+                var service = new PracticeWorkspaceService(db, storage);
+                var before = await service.GetOpenedWorkspaceAsync(topicId, student);
+                Assert.That(before.IsSuccess, Is.False);
+                Assert.That(db.StudentPractices.Count(p => p.TopicId == topicId), Is.Zero);
+
+                var opened = await service.StartOrResumePracticeAsync(topicId, student);
+                Assert.That(opened.IsSuccess, Is.True, opened.Message);
+                practiceId = opened.Data.Id;
+            }
+            using (var db = OpenContext(sql.ConnectionString))
+            {
+                var stored = db.StudentPractices.AsNoTracking().Single(p => p.Id == practiceId);
+                var jobs = db.PracticeDriveJobs.AsNoTracking().Where(j => j.TargetId == practiceId &&
+                    (j.Kind == PracticeDriveJobKind.CreatePracticeFile || j.Kind == PracticeDriveJobKind.ReopenPracticeFile)).ToList();
+                var service = new PracticeWorkspaceService(db, storage);
+                for (int i = 0; i < 3; i++)
+                {
+                    var read = await service.GetOpenedWorkspaceAsync(topicId, student);
+                    Assert.That(read.IsSuccess, Is.True, read.Message);
+                    Assert.That(read.Data.Id, Is.EqualTo(practiceId));
+                    Assert.That(read.Data.WorkspaceOpenId, Is.EqualTo(stored.WorkspaceOpenId));
+                    Assert.That(read.Data.EditExpiresAt, Is.EqualTo(stored.EditExpiresAt));
+                }
+                var after = db.StudentPractices.AsNoTracking().Single(p => p.Id == practiceId);
+                Assert.That(after.WorkspaceOpenId, Is.EqualTo(stored.WorkspaceOpenId));
+                Assert.That(after.EditExpiresAt, Is.EqualTo(stored.EditExpiresAt));
+                Assert.That(after.AccessMode, Is.EqualTo(stored.AccessMode));
+                Assert.That(db.StudentPractices.Count(p => p.TopicId == topicId), Is.EqualTo(1));
+                var afterJobs = db.PracticeDriveJobs.AsNoTracking().Where(j => j.TargetId == practiceId &&
+                    (j.Kind == PracticeDriveJobKind.CreatePracticeFile || j.Kind == PracticeDriveJobKind.ReopenPracticeFile)).ToList();
+                Assert.That(afterJobs.Select(j => j.Id), Is.EquivalentTo(jobs.Select(j => j.Id)));
+                foreach (var job in jobs)
+                {
+                    var unchanged = afterJobs.Single(j => j.Id == job.Id);
+                    Assert.That(unchanged.AvailableAtUtc, Is.EqualTo(job.AvailableAtUtc));
+                    Assert.That(unchanged.LeaseToken, Is.EqualTo(job.LeaseToken));
+                    Assert.That(unchanged.Attempts, Is.EqualTo(job.Attempts));
+                }
+            }
+            using (var db = OpenContext(sql.ConnectionString))
+            {
+                var practice = db.StudentPractices.Single(p => p.Id == practiceId);
+                practice.Status = PracticeStatus.Submitted;
+                practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
+                await db.SaveChangesAsync();
+                var service = new PracticeWorkspaceService(db, storage);
+                Assert.That((await service.GetOpenedWorkspaceAsync(topicId, student)).IsSuccess, Is.False);
+                var unchanged = db.StudentPractices.AsNoTracking().Single(p => p.Id == practiceId);
+                Assert.That(unchanged.Status, Is.EqualTo(PracticeStatus.Submitted));
+                Assert.That(unchanged.AccessMode, Is.EqualTo(WorkspaceAccessMode.AnyoneViewOnly));
             }
         }
 

@@ -110,6 +110,14 @@ namespace itexam_v2.Filters
 
             filterContext.HttpContext.Items.Remove(VerifiedSessionKey);
 
+            // Legacy room-code query strings must not propagate through login/profile
+            // redirects or the Referer header, including for unauthenticated requests.
+            if (IsExamRoomNavigation(filterContext.ActionDescriptor))
+            {
+                filterContext.HttpContext.Response.Cache.SetNoStore();
+                filterContext.HttpContext.Response.AppendHeader("Referrer-Policy", "no-referrer");
+            }
+
             // 1. Cho phép bỏ qua nếu Action/Controller có gắn [AllowAnonymous]
             if (filterContext.ActionDescriptor.IsDefined(typeof(AllowAnonymousAttribute), true) ||
                 filterContext.ActionDescriptor.ControllerDescriptor.IsDefined(typeof(AllowAnonymousAttribute), true))
@@ -164,6 +172,11 @@ namespace itexam_v2.Filters
             filterContext.HttpContext.Items[VerifiedSessionKey] = currentSession;
         }
 
+        private static bool IsExamRoomNavigation(ActionDescriptor action) =>
+            action.ControllerDescriptor.ControllerType == typeof(ExamController) &&
+            (string.Equals(action.ActionName, nameof(ExamController.TakeExam), StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(action.ActionName, nameof(ExamController.StartExam), StringComparison.OrdinalIgnoreCase));
+
         private static void HandleUnauthenticatedRequest(AuthorizationContext filterContext, string message)
         {
             if (filterContext.HttpContext.Request.IsAjaxRequest())
@@ -177,7 +190,17 @@ namespace itexam_v2.Filters
                 return;
             }
 
-            string returnUrl = filterContext.HttpContext.Request.RawUrl;
+            // Login is a GET: never forward a POST-only command or a legacy room-code URL.
+            var action = filterContext.ActionDescriptor;
+            var controller = action.ControllerDescriptor.ControllerType;
+            var urlHelper = new UrlHelper(filterContext.RequestContext);
+            string returnUrl =
+                IsExamRoomNavigation(action) ? urlHelper.Action("Index", "Exam") :
+                controller == typeof(PracticeController) && action.ActionName == nameof(PracticeController.OpenWorkspace) ?
+                    urlHelper.Action("Index", "Practice") :
+                controller == typeof(ExamController) && action.ActionName == nameof(ExamController.OpenOriginalPractice) ?
+                    urlHelper.Action("Index", "TeacherDashboard") :
+                filterContext.HttpContext.Request.RawUrl;
             filterContext.Result = new RedirectToRouteResult(new RouteValueDictionary
             {
                 { "controller", "Account" },

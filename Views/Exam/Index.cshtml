@@ -223,16 +223,24 @@
                                 <div class="mt-auto">
                                     @if (exam.HasActiveAttempt)
                                     {
-                                        <a href="@Url.Action("TakeExam", "Exam", new { id = exam.ExamId, resumeOnly = true })"
-                                           class="btn btn-warning w-100 fw-bold d-flex align-items-center justify-content-center gap-1">
-                                            <span class="iconify" data-icon="mdi:play-speed" data-width="20"></span>
-                                            <span>Tiếp tục làm bài ngay</span>
-                                        </a>
+                                        <form method="post" action="@Url.Action("StartExam", "Exam")">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="id" value="@exam.ExamId" />
+                                            <input type="hidden" name="resumeOnly" value="true" />
+                                            <button type="submit" class="btn btn-warning w-100 fw-bold d-flex align-items-center justify-content-center gap-1">
+                                                <span class="iconify" data-icon="mdi:play-speed" data-width="20"></span>
+                                                <span>Tiếp tục làm bài ngay</span>
+                                            </button>
+                                        </form>
                                     }
                                     else if (exam.HasExpiredAttempt)
                                     {
-                                        <a href="@Url.Action("TakeExam", "Exam", new { id = exam.ExamId, resumeOnly = true })"
-                                           class="btn btn-outline-primary w-100 fw-semibold">Xem kết quả bài đã hết giờ</a>
+                                        <form method="post" action="@Url.Action("StartExam", "Exam")">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="id" value="@exam.ExamId" />
+                                            <input type="hidden" name="resumeOnly" value="true" />
+                                            <button type="submit" class="btn btn-outline-primary w-100 fw-semibold">Xem kết quả bài đã hết giờ</button>
+                                        </form>
                                     }
                                     else if (isOutOfAttempts)
                                     {
@@ -279,7 +287,8 @@
     <!-- 4. Hộp thoại Xác nhận Quy chế & Nhập Mã kỳ kiểm tra -->
     <div class="modal fade" id="confirmStartExamModal" tabindex="-1" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered">
-            <form class="modal-content border-0 shadow" method="get" action="@Url.Action("TakeExam", "Exam")">
+            <form id="start-exam-form" class="modal-content border-0 shadow" method="post" action="@Url.Action("StartExam", "Exam")">
+                @Html.AntiForgeryToken()
                 <input type="hidden" name="id" id="modal-exam-id-input" value="" />
 
                 <div class="modal-header bg-primary text-white">
@@ -318,7 +327,7 @@
                                id="modal-access-code-input"
                                class="form-control fw-bold text-uppercase"
                                placeholder="Nhập mã vào phòng thi..."
-                               autocomplete="off" />
+                               autocomplete="off" maxlength="50" />
                     </div>
 
                     <div class="alert alert-info small mb-0">
@@ -338,7 +347,7 @@
 @section scripts {
     <script>
     (function ($) {
-        const takeExamBaseUrl = '@Url.Action("TakeExam", "Exam")';
+        const requestedRetake = @Html.Raw(Json.Encode((int?)ViewBag.RetakeExamId));
         let currentFilter = 'all';
 
         // 1. Lọc danh sách đề thi theo trạng thái và từ khóa tìm kiếm trên giao diện
@@ -417,6 +426,12 @@
                 bootstrap.Modal.getOrCreateInstance(modalEl).show(this);
             }
         });
+        // A retake from Result still requires explicit confirmation (and room code if needed).
+        if (requestedRetake) {
+            $('.btn-open-start-modal').filter(function () {
+                return Number($(this).data('exam-id')) === requestedRetake;
+            }).first().trigger('click');
+        }
     })(jQuery);
     </script>
 }
