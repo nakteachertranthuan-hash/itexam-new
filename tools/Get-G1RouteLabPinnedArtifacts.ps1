@@ -7,7 +7,7 @@ $ErrorActionPreference='Stop'
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 try{$lock=Read-ITExamG1ApprovedLock $repo $ApprovedLockSha256}
 catch{[Environment]::SetEnvironmentVariable('CI_G1_ARTIFACT_TOKEN',$null,'Process');throw 'Reviewed G1 lock absent or refused.'}
-$stage='source pin';$api=$null;$publicDownload=$null;$root=$null;$createdRoot=$false
+$stage='source pin';$api=$null;$publicDownload=$null;$root=$null;$createdRoot=$false;$script:supplementReason='none'
 function Read-ITExamG1Bounded([IO.Stream]$stream,[long]$limit){
  Assert-ITExamG1Condition ($limit -gt 0 -and $limit -le 104857600) 'Bounded artifact read cap invalid.'
  $memory=New-Object IO.MemoryStream
@@ -24,6 +24,66 @@ function Read-ITExamG1ZipEntry($entry,[long]$exactBytes){
  Assert-ITExamG1ZipEntryShape $entry $exactBytes
  $stream=$entry.Open()
  try{return ,([byte[]](Read-ITExamG1Bounded $stream $exactBytes))}finally{$stream.Dispose()}
+}
+# Read the exact raw Git object via a private binary child pipe. No PowerShell
+# text pipeline, Git archive, checkout filter, normalization, or remote fetch.
+function Read-ITExamG1RawGitBlob([string]$gitRepo,[string]$blob,[long]$expectedBytes,[string]$expectedSha256){
+ $script:supplementReason='blob-identity'
+ Assert-ITExamG1Hex $blob 40
+ Assert-ITExamG1Hex $expectedSha256 64
+ Assert-ITExamG1Condition ($expectedBytes -gt 0 -and $expectedBytes -le 4194304) 'Raw blob byte bound invalid.'
+ $script:supplementReason='raw-git-start'
+ Assert-ITExamG1Condition ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable('CI_G1_ARTIFACT_TOKEN','Process'))) 'Artifact token must be cleared before raw blob recovery.'
+ $git=(Get-Command git.exe -CommandType Application -ErrorAction Stop).Source
+ Assert-ITExamG1Condition (-not [string]::IsNullOrEmpty($git) -and (Test-Path -LiteralPath $git -PathType Leaf)) 'Git binary unavailable.'
+ $psi=[Diagnostics.ProcessStartInfo]::new()
+ $psi.FileName=$git;$psi.WorkingDirectory=$gitRepo;$psi.Arguments=('cat-file blob '+$blob)
+ $psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
+ $psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true
+ $process=$null;$memory=New-Object IO.MemoryStream
+ try{
+  $process=[Diagnostics.Process]::Start($psi)
+  Assert-ITExamG1Condition ($null -ne $process) 'Private raw Git child unavailable.'
+  # Git error text is never displayed. Bound the child lifetime and raw bytes.
+  $stderr=$process.StandardError.ReadToEndAsync()
+  $stream=$process.StandardOutput.BaseStream;$buffer=New-Object byte[] 65536
+  $deadline=[DateTime]::UtcNow.AddSeconds(15)
+  while($true){
+   $script:supplementReason='raw-stream-read'
+   $remaining=[int][Math]::Max(1.0,($deadline-[DateTime]::UtcNow).TotalMilliseconds)
+   Assert-ITExamG1Condition ([DateTime]::UtcNow -lt $deadline) 'Raw Git read timed out.'
+   $task=$stream.ReadAsync($buffer,0,$buffer.Length)
+   Assert-ITExamG1Condition ($task.Wait($remaining)) 'Raw Git stream timed out.'
+   $n=$task.Result;if($n -eq 0){break}
+   $script:supplementReason='raw-byte-limit'
+   Assert-ITExamG1Condition ($memory.Length+$n -le $expectedBytes) 'Raw Git output exceeded exact byte pin.'
+   $memory.Write($buffer,0,$n)
+  }
+  $script:supplementReason='raw-exit'
+  $remaining=[int][Math]::Max(1.0,($deadline-[DateTime]::UtcNow).TotalMilliseconds)
+  Assert-ITExamG1Condition ($process.WaitForExit($remaining) -and $process.ExitCode -eq 0 -and $stderr.Wait($remaining)) 'Raw Git child failed or timed out.'
+  [byte[]]$bytes=$memory.ToArray()
+  $script:supplementReason='raw-length'
+  Assert-ITExamG1Condition ($bytes.Length -eq $expectedBytes) 'Raw Git byte count mismatch.'
+  $script:supplementReason='raw-sha256'
+  Assert-ITExamG1Condition ((Get-ITExamG1Sha256 $bytes) -ceq $expectedSha256) 'Raw Git SHA256 mismatch.'
+  $script:supplementReason='raw-git-sha1'
+  [byte[]]$header=[Text.Encoding]::ASCII.GetBytes(('blob '+$bytes.Length.ToString([Globalization.CultureInfo]::InvariantCulture)+[char]0))
+  $object=New-Object byte[] ($header.Length+$bytes.Length)
+  [Array]::Copy($header,0,$object,0,$header.Length);[Array]::Copy($bytes,0,$object,$header.Length,$bytes.Length)
+  $sha1=[Security.Cryptography.SHA1]::Create()
+  try{$actualBlob=[BitConverter]::ToString($sha1.ComputeHash($object)).Replace('-','').ToLowerInvariant()}finally{$sha1.Dispose()}
+  Assert-ITExamG1Condition ($actualBlob -ceq $blob) 'Raw Git blob object hash mismatch.'
+  $script:supplementReason='none'
+  return ,$bytes
+ }finally{
+  $memory.Dispose()
+  if($process){
+   # Only this exact private cat-file child handle, never any IIS/SQL worker PID.
+   if(-not $process.HasExited){$process.Kill();[void]$process.WaitForExit(5000)}
+   $process.Dispose()
+  }
+ }
 }
 function Text-ITExamG1Bytes([byte[]]$bytes){return [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xFEFF)}
 function Get-ITExamG1ApiJson([string]$uri){
@@ -218,27 +278,31 @@ try{
   $runtimeZip.Dispose();$runtimeMemory.Dispose();$schemaZip.Dispose();$schemaMemory.Dispose()
   $runtimeArchive=$null;$schemaArchive=$null
  }
- $stage='materialize only three exact source config/static blobs'
- # Git archive may apply checkout EOL conversion on Windows (core.autocrlf=true).
- # Disable that conversion only for this archive command; never normalize bytes,
- # change repository config, or read supplementary config from the lab checkout.
- # Exact source Git blob, archive entry size and SHA256 checks remain mandatory.
- $sourceZip=Join-Path $root 'supplement-static.zip'
- & git -C $repo -c core.autocrlf=false archive --format=zip ('--output='+$sourceZip) $source -- Web.config Views/Web.config Resources/logo.png
- Assert-ITExamG1Condition ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $sourceZip -PathType Leaf)) 'Exact config/static archive failed.'
- Add-Type -AssemblyName System.IO.Compression.FileSystem
- $suppZip=[IO.Compression.ZipFile]::OpenRead($sourceZip)
- try{
-  $actual=@($suppZip.Entries|Where-Object{-not $_.FullName.EndsWith('/')}|ForEach-Object{$_.FullName})
-  Assert-ITExamG1Condition ($actual.Count -eq 3 -and @($actual|Where-Object{$_ -cnotin @($lock.supplements.path)}).Count -eq 0) 'Supplementary archive set mismatch.'
-  foreach($entry in @($lock.supplements)){
-   [byte[]]$bytes=Read-ITExamG1ZipEntry ($suppZip.GetEntry([string]$entry.path)) ([long]$entry.bytes)
-   Assert-ITExamG1Condition ((Get-ITExamG1Sha256 $bytes) -ceq $entry.sha256) 'Exact supplementary source SHA mismatch.'
-   $target=Join-Path $suppRoot ([string]$entry.path).Replace('/','\')
-   New-Item -ItemType Directory -Path (Split-Path $target -Parent) -Force|Out-Null
-   [IO.File]::WriteAllBytes($target,$bytes)
-  }
- }finally{$suppZip.Dispose();Remove-Item -LiteralPath $sourceZip -Force}
+ $stage='supplement exact three-path whitelist'
+ $script:supplementReason='supplement-whitelist'
+ $labels=[ordered]@{'Web.config'='root-web-config';'Views/Web.config'='views-web-config';'Resources/logo.png'='static-logo'}
+ Assert-ITExamG1Condition (@($lock.supplements).Count -eq 3 -and @($lock.supplements.path|Sort-Object -Unique).Count -eq 3 -and @($lock.supplements.path|Where-Object{$_ -cnotin @($labels.Keys)}).Count -eq 0) 'Supplementary raw path whitelist mismatch.'
+ $suppPrefix=[IO.Path]::GetFullPath($suppRoot).TrimEnd('\')+'\'
+ foreach($entry in @($lock.supplements)){
+  $path=[string]$entry.path
+  $stage='supplement '+$labels[$path]
+  $script:supplementReason='source-blob-pin'
+  $sourceBlob=(& git -C $repo rev-parse ($source+':'+$path)).Trim()
+  Assert-ITExamG1Condition ($LASTEXITCODE -eq 0 -and $sourceBlob -ceq $entry.git_blob_sha) 'Exact source commit/path blob mismatch.'
+  [byte[]]$bytes=Read-ITExamG1RawGitBlob $repo $sourceBlob ([long]$entry.bytes) ([string]$entry.sha256)
+  $script:supplementReason='target-boundary'
+  $target=[IO.Path]::GetFullPath((Join-Path $suppRoot ($path.Replace('/','\'))))
+  Assert-ITExamG1Condition ($target.StartsWith($suppPrefix,[StringComparison]::OrdinalIgnoreCase) -and -not (Test-Path -LiteralPath $target)) 'Supplement target path refused.'
+  $parent=Split-Path $target -Parent
+  New-Item -ItemType Directory -Path $parent -Force|Out-Null
+  Assert-ITExamG1Condition (-not ((Get-Item -LiteralPath $parent).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Supplement parent link refused.'
+  $script:supplementReason='target-write'
+  [IO.File]::WriteAllBytes($target,$bytes)
+  $script:supplementReason='target-verify'
+  Assert-ITExamG1Condition ((Get-Item -LiteralPath $target).Length -eq [long]$entry.bytes -and (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $entry.sha256) 'Supplement write verification mismatch.'
+  $script:supplementReason='none'
+  Write-Host ('PASS exact raw supplement '+$labels[$path]+' (Git blob, length and SHA256).')
+ }
  [ordered]@{approved_lock_sha256=$ApprovedLockSha256;source_commit=$source;source_tree=$tree;run_id=$lock.candidate.run_id;
   runtime_zip_sha256=$lock.runtime.zip_sha256;dll_sha256=$lock.runtime.dll_sha256;sql_sha256=$lock.schema.sql_sha256;
   migration_count=@($lock.schema.migration_ids).Count;verified=$true;executed_runtime=$false;executed_sql=$false
@@ -246,7 +310,9 @@ try{
  Write-Host 'PASS exact candidate and static SQL materialized; review-only files/executables not extracted, no SQL/runtime execution.'
 }
 catch{
- Write-Host ('G1 pin materialization STOP stage='+$stage+' type='+$_.Exception.GetType().Name)
+ $safeReasons=@('none','blob-identity','raw-git-start','raw-stream-read','raw-byte-limit','raw-exit','raw-length','raw-sha256','raw-git-sha1','supplement-whitelist','source-blob-pin','target-boundary','target-write','target-verify')
+ $reason=if($script:supplementReason -cin $safeReasons){$script:supplementReason}else{'none'}
+ Write-Host ('G1 pin materialization STOP stage='+$stage+' reason='+$reason+' type='+$_.Exception.GetType().Name)
  if($createdRoot -and $root -and (Test-Path -LiteralPath $root)){Remove-Item -LiteralPath $root -Recurse -Force}
  throw 'Pinned G1 materialization stopped; sensitive details suppressed.'
 }finally{

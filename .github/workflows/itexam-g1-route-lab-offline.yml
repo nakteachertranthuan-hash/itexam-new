@@ -29,10 +29,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/refactor/technical-audit-g1-route-lab') { throw 'One exact disposable hosted lab run only.' }
           $head=(& git rev-parse HEAD).Trim();$parent=(& git rev-parse HEAD^).Trim()
-          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $parent -cne '0bcbf56e2a7f5f0da73d86665f931fc112b58d08') { throw 'Exact reviewed lab tooling parent mismatch.' }
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $parent -cne 'b42b939cb381c8fbe610ea590697d50a30ff7279') { throw 'Exact reviewed lab tooling parent mismatch.' }
           $delta=@(& git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)
           $expected=@('tools/Get-G1RouteLabPinnedArtifacts.ps1','.github/workflows/itexam-g1-route-lab-offline.yml')
-          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count -or @($delta | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Expected exact two-path supplementary archive EOL correction only.' }
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count -or @($delta | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Expected exact two-path raw supplementary blob correction only.' }
           & git diff --quiet HEAD --
           if ($LASTEXITCODE -ne 0) { throw 'Tracked lab source modified.' }
           # Do not normalize or rewrite any checkout bytes. The exact path EOL attribute
@@ -70,6 +70,47 @@ jobs:
             }
             & (Join-Path $offline 'Test-G1RouteLabPins.ps1')
           }finally{Remove-Item -LiteralPath $offline -Recurse -Force}
+          # Parse/extract only the reviewed raw Git child helper; never source the
+          # full materializer before the artifact-token step. Offline local object
+          # fixture covers arbitrary binary, CRLF/LF, exact hash and size failures.
+          $tokens=$null;$errors=$null
+          $materializerAst=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD 'tools/Get-G1RouteLabPinnedArtifacts.ps1'),[ref]$tokens,[ref]$errors)
+          if($errors.Count -ne 0){throw 'Raw Git helper source parse refused.'}
+          $helper=@($materializerAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Read-ITExamG1RawGitBlob'},$true))
+          if($helper.Count -ne 1){throw 'Expected exactly one raw Git helper.'}
+          . ([scriptblock]::Create($helper[0].Extent.Text))
+          $rawFixture=Join-Path $env:RUNNER_TEMP 'itexam-g1-raw-git-blob-fixture'
+          if(Test-Path -LiteralPath $rawFixture){throw 'Raw Git fixture root must be fresh.'}
+          New-Item -ItemType Directory -Path $rawFixture|Out-Null
+          try{
+            & git -C $rawFixture init -q
+            if($LASTEXITCODE -ne 0){throw 'Offline Git fixture init failed.'}
+            & git -C $rawFixture config core.autocrlf true
+            if($LASTEXITCODE -ne 0){throw 'Offline Git fixture local config failed.'}
+            $cases=[ordered]@{binary=[byte[]]@(0,1,2,13,10,10,255,128,65,0,66);mixedNewlines=[byte[]]@(65,13,10,66,10,67,13,68)}
+            foreach($case in @($cases.Keys)){
+              [byte[]]$inputBytes=$cases[$case]
+              $rawFile=Join-Path $rawFixture 'bytes.bin'
+              [IO.File]::WriteAllBytes($rawFile,$inputBytes)
+              $objectId=(& git -C $rawFixture hash-object -w --no-filters -- $rawFile).Trim()
+              if($LASTEXITCODE -ne 0){throw 'Offline exact raw Git fixture object failed.'}
+              $hash=Get-ITExamG1Sha256 $inputBytes
+              [byte[]]$actual=Read-ITExamG1RawGitBlob $rawFixture $objectId $inputBytes.Length $hash
+              if($actual.Length -ne $inputBytes.Length -or (Get-ITExamG1Sha256 $actual) -cne $hash){throw 'Offline raw Git fixture bytes mismatch.'}
+              foreach($variant in @('small','large','hash')){
+                $n=[long]$inputBytes.Length;$h=$hash
+                if($variant -ceq 'small'){$n--}elseif($variant -ceq 'large'){$n++}else{$h='0'*64}
+                $refused=$false
+                try{[void](Read-ITExamG1RawGitBlob $rawFixture $objectId $n $h)}catch{
+                  $expectedReason=if($variant -ceq 'small'){'raw-byte-limit'}elseif($variant -ceq 'large'){'raw-length'}else{'raw-sha256'}
+                  if($script:supplementReason -cne $expectedReason){throw 'Offline raw Git rejection reason mismatch.'}
+                  $refused=$true
+                }
+                if(-not $refused){throw 'Offline wrong raw Git pin was accepted.'}
+              }
+            }
+            Write-Host 'PASS offline raw Git binary and mixed newline cases, exact length/SHA rejection, no normalization.'
+          }finally{Remove-Item -LiteralPath $rawFixture -Recurse -Force}
           node loadtest/test_route_security_scope.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           foreach ($path in @('loadtest/route-security-probe.js','loadtest/g1-route-exam-cas.js','loadtest/g1-route-positive-extras.js')) {
