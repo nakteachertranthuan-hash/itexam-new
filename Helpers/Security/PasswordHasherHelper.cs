@@ -1,5 +1,9 @@
 ﻿using System;
 using System.Globalization;
+using System.Runtime.InteropServices;
+using System.Security;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
 using System.Security.Cryptography;
 
 namespace itexam_v2.Helpers.Security
@@ -26,12 +30,15 @@ namespace itexam_v2.Helpers.Security
             if (iterations < 1 || iterations > MaximumIterations)
                 throw new ArgumentOutOfRangeException(nameof(iterations));
 
-            using (var algorithm = new Rfc2898DeriveBytes(password, SaltSize, iterations, HashAlgorithmName.SHA256))
+            var salt = new byte[SaltSize];
+            using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(salt);
+            byte[] key = DeriveKey(password, salt, iterations);
+            try
             {
-                string key = Convert.ToBase64String(algorithm.GetBytes(KeySize));
-                string salt = Convert.ToBase64String(algorithm.Salt);
-                return iterations.ToString(CultureInfo.InvariantCulture) + "." + salt + "." + key;
+                return iterations.ToString(CultureInfo.InvariantCulture) + "." +
+                    Convert.ToBase64String(salt) + "." + Convert.ToBase64String(key);
             }
+            finally { Array.Clear(key, 0, key.Length); }
         }
 
         public static bool VerifyPassword(string password, string storedHash)
@@ -100,14 +107,107 @@ namespace itexam_v2.Helpers.Security
 
         private static bool VerifyParsed(string password, int iterations, byte[] salt, byte[] expectedKey)
         {
-            using (var algorithm = new Rfc2898DeriveBytes(password, salt, iterations, HashAlgorithmName.SHA256))
-                return FixedTimeEquals(algorithm.GetBytes(KeySize), expectedKey);
+            byte[] key = DeriveKey(password, salt, iterations);
+            try { return FixedTimeEquals(key, expectedKey); }
+            finally { Array.Clear(key, 0, key.Length); }
         }
 
         private static void ConsumeDummyWork(string password, int iterations)
         {
-            using (var algorithm = new Rfc2898DeriveBytes(password, DummySalt, iterations, HashAlgorithmName.SHA256))
-                algorithm.GetBytes(KeySize);
+            byte[] key = DeriveKey(password, DummySalt, iterations);
+            Array.Clear(key, 0, key.Length);
+        }
+
+        private static byte[] DeriveKey(string password, byte[] salt, int iterations)
+        {
+            // Same RFC 2898 algorithm, cost, UTF-8 password bytes and output
+            // length. Prefer the OS provider on full-trust Windows. If unmanaged
+            // calls are unavailable/denied, use the managed BCL at the same work
+            // factor (slower, never silently weaken the password policy).
+            if (TryDeriveWindowsKey(password, salt, iterations, out byte[] key)) return key;
+            using (var algorithm = new Rfc2898DeriveBytes(password, salt, iterations, HashAlgorithmName.SHA256))
+                return algorithm.GetBytes(KeySize);
+        }
+
+        // Internal so Windows CI can assert native execution rather than
+        // accidentally benchmarking the managed fallback. No secret logging.
+        internal static bool TryDeriveWindowsKey(string password, byte[] salt, int iterations, out byte[] key)
+        {
+            key = null;
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT) return false;
+            try
+            {
+                return WindowsPbkdf2.TryDerive(password, salt, iterations, out key);
+            }
+            catch (DllNotFoundException) { return false; }
+            catch (EntryPointNotFoundException) { return false; }
+            catch (SecurityException) { return false; }
+            catch (MethodAccessException) { return false; }
+        }
+
+        private static class WindowsPbkdf2
+        {
+            private const uint HmacProviderFlag = 0x00000008;
+            private const int StatusNotSupported = unchecked((int)0xC00000BB);
+            private const int StatusNotFound = unchecked((int)0xC0000225);
+
+            internal static bool TryDerive(string password, byte[] salt, int iterations, out byte[] key)
+            {
+                key = null;
+                if (password == null || salt == null || salt.Length < 8 ||
+                    iterations < 1 || iterations > MaximumIterations)
+                    throw new ArgumentException("Invalid bounded PBKDF2 input.");
+
+                int status = BCryptOpenAlgorithmProvider(out SafeAlgorithmHandle handle, "SHA256",
+                    "Microsoft Primitive Provider", HmacProviderFlag);
+                using (handle)
+                {
+                    if (status == StatusNotSupported || status == StatusNotFound) return false;
+                    if (status != 0 || handle == null || handle.IsInvalid)
+                        throw new CryptographicException("Windows PBKDF2 provider unavailable.");
+
+                    byte[] passwordBytes = Encoding.UTF8.GetBytes(password);
+                    byte[] output = new byte[KeySize];
+                    try
+                    {
+                        status = BCryptDeriveKeyPBKDF2(handle, passwordBytes, (uint)passwordBytes.Length,
+                            salt, (uint)salt.Length, (ulong)iterations, output, (uint)output.Length, 0);
+                        if (status == StatusNotSupported) return false;
+                        if (status != 0) throw new CryptographicException("Windows PBKDF2 derivation failed.");
+                        key = output;
+                        output = null; // ownership transferred to caller, which clears it
+                        return true;
+                    }
+                    finally
+                    {
+                        Array.Clear(passwordBytes, 0, passwordBytes.Length);
+                        if (output != null) Array.Clear(output, 0, output.Length);
+                    }
+                }
+            }
+
+            // Restrict DLL resolution to the Windows system directory. Do not
+            // trust a DLL in the website or working directory.
+            [DllImport("bcrypt.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+            private static extern int BCryptOpenAlgorithmProvider(out SafeAlgorithmHandle phAlgorithm,
+                string pszAlgId, string pszImplementation, uint dwFlags);
+
+            [DllImport("bcrypt.dll", ExactSpelling = true)]
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+            private static extern int BCryptDeriveKeyPBKDF2(SafeAlgorithmHandle hPrf,
+                [In] byte[] pbPassword, uint cbPassword, [In] byte[] pbSalt, uint cbSalt,
+                ulong cIterations, [Out] byte[] pbDerivedKey, uint cbDerivedKey, uint dwFlags);
+
+            [DllImport("bcrypt.dll", ExactSpelling = true)]
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+            private static extern int BCryptCloseAlgorithmProvider(IntPtr hAlgorithm, uint dwFlags);
+
+            private sealed class SafeAlgorithmHandle : SafeHandleZeroOrMinusOneIsInvalid
+            {
+                public SafeAlgorithmHandle() : base(true) { }
+                protected override bool ReleaseHandle() => BCryptCloseAlgorithmProvider(handle, 0) == 0;
+            }
         }
 
         private static bool FixedTimeEquals(byte[] left, byte[] right)
