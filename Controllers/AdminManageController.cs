@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Web;
 using System.Threading.Tasks;
+using System.Threading;
 using System.Web.Mvc;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -209,15 +210,47 @@ namespace itexam_v2.Controllers
         }
 
         // --- 5. NHẬP TÀI KHOẢN TỪ EXCEL ---
+        private void ImportNoStore()
+        {
+            var response=Response;
+            if(response==null)return; // bare-controller fixture; actual HTTP responses remain no-store
+            response.Cache.SetCacheability(HttpCacheability.NoCache);
+            response.Cache.SetNoStore();
+            response.Headers["Referrer-Policy"]="no-referrer";
+            response.Headers["X-Content-Type-Options"]="nosniff";
+        }
+        private ImportLedgerAuthority ImportAuthority(int? schoolId,string schoolYear)
+            =>AdminImportDurableService.Authority(_sessionHelper.GetCurrentSession(),Session?.SessionID,schoolId,schoolYear);
+        private bool ExactImportPost(string protocol,string ticket=null,bool upload=false)
+        {
+            if(protocol!=AdminImportGate.Protocol||Request.QueryString.Count!=0)return false;
+            var p=Request.Form.GetValues("protocol");
+            if(p==null||p.Length!=1||p[0]!=AdminImportGate.Protocol)return false;
+            if(upload&&Request.Files.Count!=1)return false;
+            foreach(string key in new[]{"schoolId","schoolYear","id"})
+                if((Request.Form.GetValues(key)?.Length??0)>1)return false;
+            if(ticket==null&&Request.Form.GetValues("ticket")!=null)return false;
+            if(ticket!=null)
+            {
+                var v=Request.Form.GetValues("ticket");
+                if(v==null||v.Length!=1||v[0]!=ticket)return false;
+            }
+            return true;
+        }
         [HttpGet]
         public ActionResult ImportUsersModal()
         {
+            ImportNoStore();
+            var mode=AdminImportGate.ReadMode(_db);
+            ViewBag.AdminImportMode=mode==AdminImportMode.Legacy?"legacy-v2":mode==AdminImportMode.Enabled?
+                AdminImportGate.Protocol:mode==AdminImportMode.Paused?"durable-paused-v1":"blocked";
             return PartialView("_ImportUsersModal");
         }
 
         [HttpGet]
         public async Task<ActionResult> DownloadImportUsersTemplate(int? schoolId, string schoolYear)
         {
+            ImportNoStore();
             var result = await _importService.BuildTemplateAsync(schoolId, schoolYear, _sessionHelper.GetCurrentSession());
             if (!result.IsSuccess)
             {
@@ -230,29 +263,51 @@ namespace itexam_v2.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> PreviewImportUsers(HttpPostedFileBase file, int? schoolId, string schoolYear)
+        public async Task<JsonResult> PreviewImportUsers(HttpPostedFileBase file, int? schoolId, string schoolYear,string protocol=null)
         {
+            ImportNoStore();
             try
             {
+                var mode=AdminImportGate.ReadMode(_db);
+                if(mode==AdminImportMode.Enabled&&ExactImportPost(protocol,upload:true))
+                {
+                    var response=Json(await new AdminImportDurableService(_db).Preview(file?.InputStream,file?.FileName,
+                        ImportAuthority(schoolId,schoolYear),CancellationToken.None));
+                    response.MaxJsonLength=32*1024*1024;return response;
+                }
+                if(mode!=AdminImportMode.Legacy||!string.IsNullOrEmpty(protocol))
+                    return Json(model_Result<object>.Fail("Nhập tài khoản đang tạm dừng hoặc yêu cầu tải lại giao diện."));
                 var result = Json(await _importService.PreviewAsync(file?.InputStream, file?.FileName, schoolId, schoolYear, _sessionHelper.GetCurrentSession()));
                 result.MaxJsonLength = int.MaxValue;
                 return result;
             }
             catch (Exception ex)
             {
-                return Json(model_Result<AdminImportResultViewModel>.Fail(
-                    AdminUserImportService.DescribeFailure(ex, "kiểm tra tệp Excel")));
+                return Json(model_Result<object>.Fail(AdminUserImportService.DescribeFailure(ex, "kiểm tra tệp Excel")));
             }
         }
 
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<JsonResult> ExecuteImportUsers(HttpPostedFileBase file, int? schoolId, string schoolYear)
+        public async Task<JsonResult> ExecuteImportUsers(HttpPostedFileBase file, int? schoolId, string schoolYear,string protocol=null,string ticket=null)
         {
+            ImportNoStore();
             var owner = _sessionHelper.GetCurrentSession();
             var sessionId = Session?.SessionID;
             if (owner == null || string.IsNullOrEmpty(sessionId))
                 return Json(model_Result<Guid>.Fail("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."));
+            var mode=AdminImportGate.ReadMode(_db);
+            if(AdminImportGate.Readable(mode)&&!string.IsNullOrEmpty(ticket)&&ExactImportPost(protocol,ticket,true))
+            {
+                var admitted=await new AdminImportDurableService(_db).Start(file?.InputStream,file?.FileName,ticket,
+                    ImportAuthority(schoolId,schoolYear),CancellationToken.None);
+                if(admitted.IsSuccess)AdminStudentImportHostedWorker.ProbeOnStartupOrAdmission();
+                return Json(admitted);
+            }
+            // Even paused, an activated database must never return to the
+            // legacy cache/start path or accept an old no-ticket payload.
+            if(mode!=AdminImportMode.Legacy||!string.IsNullOrEmpty(protocol)||ticket!=null)
+                return Json(model_Result<Guid>.Fail("Nhập tài khoản đang tạm dừng hoặc yêu cầu tải lại giao diện."));
 
             if (file == null || file.ContentLength == 0)
                 return Json(model_Result<Guid>.Fail("Vui lòng chọn tệp Excel (.xlsx)."));
@@ -277,10 +332,18 @@ namespace itexam_v2.Controllers
         }
 
         [HttpGet]
-        public JsonResult ImportUsersProgress(Guid id)
+        public JsonResult ImportUsersProgress(Guid id,int? schoolId=null,string schoolYear=null,string protocol=null)
         {
-            Response.Cache.SetCacheability(HttpCacheability.NoCache);
-            Response.Cache.SetNoStore();
+            ImportNoStore();
+            var mode=AdminImportGate.ReadMode(_db);
+            if(AdminImportGate.Readable(mode)&&protocol==AdminImportGate.Protocol)
+            {
+                var p=new AdminImportDurableService(_db).Progress(id,ImportAuthority(schoolId,schoolYear));
+                return Json(p==null?model_Result<AdminImportDurableProgress>.Fail(AdminImportDurableService.Unavailable):
+                    model_Result<AdminImportDurableProgress>.Success(p),JsonRequestBehavior.AllowGet);
+            }
+            if(mode!=AdminImportMode.Legacy||!string.IsNullOrEmpty(protocol))
+                return Json(model_Result<object>.Fail("Yêu cầu tải lại giao diện nhập tài khoản."),JsonRequestBehavior.AllowGet);
             var progress = AdminUserImportJobs.Find(id, _sessionHelper.GetCurrentSession(), Session.SessionID);
             var result = Json(progress == null
                 ? model_Result<AdminUserImportProgress>.Fail("Không còn tìm thấy lượt nhập. Máy chủ có thể đã khởi động lại hoặc kết quả đã hết hạn. Hãy kiểm tra danh sách tài khoản trước khi thử lại.")
@@ -288,7 +351,44 @@ namespace itexam_v2.Controllers
             result.MaxJsonLength = int.MaxValue;
             return result;
         }
-    
+
+        [HttpGet]
+        public JsonResult ImportUsersCurrent(int? schoolId,string schoolYear,string protocol)
+        {
+            ImportNoStore();
+            if(protocol!=AdminImportGate.Protocol||!AdminImportGate.Readable(AdminImportGate.ReadMode(_db)))
+                return Json(model_Result<AdminImportDurableProgress>.Fail(AdminImportDurableService.Unavailable),JsonRequestBehavior.AllowGet);
+            var p=new AdminImportDurableService(_db).Progress(null,ImportAuthority(schoolId,schoolYear));
+            return Json(p==null?model_Result<AdminImportDurableProgress>.Fail("Không có lượt nhập được xác minh trong phạm vi này."):
+                model_Result<AdminImportDurableProgress>.Success(p),JsonRequestBehavior.AllowGet);
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public JsonResult CancelImportUsers(Guid id,int? schoolId,string schoolYear,string protocol)
+        {
+            ImportNoStore();
+            if(!ExactImportPost(protocol)||!new AdminImportDurableService(_db).Cancel(id,ImportAuthority(schoolId,schoolYear)))
+                return Json(model_Result<object>.Fail(AdminImportDurableService.Unavailable));
+            AdminStudentImportHostedWorker.ProbeOnStartupOrAdmission();
+            return Json(model_Result<object>.Success(null,"Yêu cầu dừng đã được tiếp nhận."));
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public ActionResult ImportUsersActivationWorkbook(Guid id,int? schoolId,string schoolYear,string protocol)
+        {
+            ImportNoStore();
+            byte[] workbook=ExactImportPost(protocol)?new AdminImportDurableService(_db).Download(id,ImportAuthority(schoolId,schoolYear)):null;
+            if(workbook==null)
+            {
+                Response.StatusCode=409;
+                Response.TrySkipIisCustomErrors=true;
+                return Content("Không thể tải mã kích hoạt. Hãy kiểm tra tiến độ hoặc đăng nhập lại.","text/plain");
+            }
+            return File(workbook,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","Ma_kich_hoat.xlsx");
+        }
+
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<JsonResult> ReissueActivationCodes(int[] userIds)

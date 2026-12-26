@@ -1,0 +1,375 @@
+name: ITExam default-off durable import server contract proof
+on:
+  push:
+    branches:
+      - refactor/technical-audit-scale02-import-server-contract-fixture
+permissions:
+  contents: read
+concurrency:
+  group: itexam-scale02-server-contract-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.event_name == 'push' && github.ref == 'refs/heads/refactor/technical-audit-scale02-import-server-contract-fixture'
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          ref: ${{ github.sha }}
+      - name: Verify exact isolated integration source and pinned migration
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or
+              $env:GITHUB_EVENT_NAME -cne 'push' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or
+              $env:GITHUB_REF -cne 'refs/heads/refactor/technical-audit-scale02-import-server-contract-fixture') { throw 'Exact repository hosted Windows candidate push only.' }
+          $actual = (& git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Unexpected integration source commit.' }
+          if ((& git status --porcelain --untracked-files=no)) { throw 'Tracked checkout must be clean.' }
+          $parentLine = (& git rev-list --parents -n 1 HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read exact candidate parent.' }
+          $parents = @($parentLine -split '\s+')
+          if ($parents.Count -ne 2 -or $parents[0] -cne $actual -or $parents[1] -cne 'ac6f9f8c2acaea9c014b2cb959bf157fb9a958fa') { throw 'Only the exact reviewed sole green parent is authorized.' }
+          [string[]]$expectedDelta = @(
+            "A`t.github/workflows/technical-audit-scale02-server-contract.yml",
+            "A`tServices/Admin/AdminImportGate.cs",
+            "A`tServices/Admin/AdminImportDurableService.cs",
+            "A`tServices/Admin/AdminStudentImportHostedWorker.cs",
+            "M`tServices/Admin/AdminStudentImportCanonicalBinding.cs",
+            "M`tServices/Admin/AdminStudentImportLedgerStore.cs",
+            "M`tServices/Admin/AdminStudentImportWorkbookPreparation.cs",
+            "M`tServices/Admin/AdminUserImportJobs.cs",
+            "M`tServices/Admin/AdminUserImportService.cs",
+            "M`tControllers/AdminManageController.cs",
+            "M`tGlobal.asax.cs",
+            "M`tAppSettings.example.config",
+            "M`titexam-v2.csproj",
+            "M`titexam-v2.Tests/itexam-v2.Tests.csproj",
+            "A`titexam-v2.Tests/AdminStudentImportServerContractTests.cs",
+            "A`tdocs/technical-audit-scale02-import-server-contract.md"
+          )
+          [string[]]$delta = @(& git -c core.quotepath=false diff-tree --no-commit-id --name-status --no-renames -r HEAD^ HEAD)
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expectedDelta.Count -or
+              @($delta | Sort-Object -Unique).Count -ne $expectedDelta.Count -or
+              @($delta | Where-Object { $_ -cnotin $expectedDelta }).Count -ne 0) { throw 'Exact reviewed sixteen-path default-off server delta differs.' }
+          $pins = @{
+            'docs/technical-audit-scale02-import-server-contract.md' = 'c9c05698660c5c63b2adc9b7fe616583dc3f9bf8'
+            'itexam-v2.Tests/AdminStudentImportServerContractTests.cs' = 'ab86a5c2eb46f817b42947c8b089f931edc37181'
+            'AppSettings.example.config' = '74c92301f715f3c2d01c2f9e886d31c86bccb80a'
+            'Global.asax.cs' = '4401a9f29f5db14e1e5b6c7f3d529d1dc833dbc0'
+            'Controllers/AdminManageController.cs' = '3b5eb1a34d1116b0f34494d7bf70845919385d4a'
+            'Services/Admin/AdminUserImportJobs.cs' = 'fb1da0ae5bbcbd01f416f3198bdbf5efc930a522'
+            'Services/Admin/AdminStudentImportHostedWorker.cs' = 'f189c7e3812cac648218bf924808d3bb2b2095e4'
+            'Services/Admin/AdminImportDurableService.cs' = '46a183500cfba07818b905a3d0f964acc577973a'
+            'Services/Admin/AdminImportGate.cs' = 'c0823ef61fd886d039bac85113fb7535e2bd7228'
+            'docs/technical-audit-scale02-import-dormant-wake.md' = 'ae03fd49ad6942480277ad5daf05e64d0101281b'
+            'itexam-v2.Tests/AdminStudentImportWakeTests.cs' = '49652768a9cb82e6cc1a9b372ed74656ed4933db'
+            'Services/Admin/AdminStudentImportWake.cs' = '18fff270ffc2a6f7bf3b3f872eeda86a349c7455'
+            'docs/technical-audit-scale02-import-process-handoff.md' = '28a3f8d68cade6aa24325454d0d00bd7dc02c526'
+            'itexam-v2.Tests/Program.cs' = '3c5f808135cc5969a3e013300bef31c2c2ed01e3'
+            'itexam-v2.Tests/AdminStudentImportProcessHandoffTests.cs' = '67970bd2ce3162c7468ddb9931341ae09aecfc4c'
+            'Migrations/202612260815000_AddLocalLoginThrottle.cs' = '9087464bac2a723dd1d16340941ba12b48e150b7'
+            'Migrations/202612260815000_AddLocalLoginThrottle.Designer.cs' = '42a86d37631c07139be09c303431d58595db6b20'
+            'Migrations/202612260815000_AddLocalLoginThrottle.resx' = '266d20e6c59105a688734d5a085b691f40a24363'
+            'Migrations/202612261515000_AddSubmittedViewerVerification.cs' = 'f08fa35f930d520ade636abde8d059a8c97c3609'
+            'Migrations/202612261515000_AddSubmittedViewerVerification.Designer.cs' = '1c508c2a882d7f176a05fe8e81a37cf3a42dd4b0'
+            'Migrations/202612261515000_AddSubmittedViewerVerification.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
+            'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.cs' = 'a5c545a27b66582d593723b3acbe7e326511ef06'
+            'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.Designer.cs' = '63f84e3e6bf0b7254680f28ce374a894abb5d270'
+            'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
+            'Migrations/202612261535000_AddPracticeWriterIntentJournal.cs' = '8d7beea9733e52bcdb66546377b04a6a776530de'
+            'Migrations/202612261535000_AddPracticeWriterIntentJournal.Designer.cs' = '7a1ebf15eff73b665640440853e137cb40737afb'
+            'Migrations/202612261535000_AddPracticeWriterIntentJournal.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
+            'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.cs' = 'de95bcabca13f43dd1fcf646d1e78a12402255fe'
+            'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.Designer.cs' = 'c2e248a975221fc78074292b32f314f1ab1ea552'
+            'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
+            'Migrations/202612261555000_AddPracticeClosureIntents.cs' = 'd7f4d465c9c1e9f870dd3083e2637bfcee05918c'
+            'Migrations/202612261555000_AddPracticeClosureIntents.Designer.cs' = '1b58f1f38fb47dfb82e2ab23a8e8821aa0d59d02'
+            'Migrations/202612261555000_AddPracticeClosureIntents.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
+            'Migrations/202612261605000_AddDurableStudentImportJobs.cs' = '78ade2df79697b9bc2429e808d0725b27b38aa93'
+            'Migrations/202612261605000_AddDurableStudentImportJobs.Designer.cs' = 'aab499e5ef96f4ef8cecbffde35b55f002c1e2b1'
+            'Migrations/202612261605000_AddDurableStudentImportJobs.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
+            'Services/Admin/AdminStudentImportCanonicalBinding.cs' = '5e0b03b5fafcf084efbe66d700a07b4cdd52c94d'
+            'Services/Admin/AdminStudentImportLedgerStore.cs' = 'b59e1159aceb2285bd334928c8617a84b05b527f'
+            'Services/Admin/AdminStudentImportBatchModels.cs' = '71e4ce52c097bc8d247de82eb46ea551abd5a2d8'
+            'Services/Admin/AdminStudentImportBatchStore.cs' = '82dd557981a27b5129d27a76f198b861b4d33336'
+            'Services/Admin/AdminStudentImportLifecycle.cs' = '4ede7041b1ca8cf9fde638e1499ed5645523980f'
+            'itexam-v2.Tests/AdminStudentImportLedgerTests.cs' = '5b17f747ed0c7dd7299aedb488b461d1c86846d9'
+            'itexam-v2.Tests/AdminStudentImportWorkbookPreparationTests.cs' = '9d773a944e90345b33c6ba3cef8d7b2633dda451'
+            'itexam-v2.Tests/AdminStudentImportBatchLifecycleTests.cs' = '59ea1740562c617099270121ac150122c3f15d13'
+            'itexam-v2.csproj' = '2e257dde5006d165df89f8eb5c2ab7a9e8ec1e42'
+            'itexam-v2.Tests/itexam-v2.Tests.csproj' = '0b858692304be4a66efae31d1ad9aece4ea84b22'
+            'docs/technical-audit-scale02-import-batch-lifecycle.md' = '45ec2122b6f1db9d9dc4b9401e2ae4553698740e'
+            'Services/Admin/AdminUserImport.cs' = '46fe661da2e513835cef466fb11f8e05db91b4a5'
+            'Services/Admin/AdminUserImportService.cs' = 'fe39d989012b6e0cb3acd221b58e6424a6b8c60e'
+            'Services/Admin/AdminStudentImportWorkbookPreparation.cs' = 'da05d90ff9543d1a99729553587550499d2ea40d'
+            'Services/Admin/AdminStudentImportEnvelopeProtector.cs' = '131e0dd21570f11e4d0ca423542a56225635085e'
+            'docs/technical-audit-scale02-import-workbook-parser.md' = '63074b148296a1e4b4d141a148d834afe05a0b4a'
+            'Helpers/Security/PasswordHasherHelper.cs' = 'bd368490d2f1ca42559d4169071a672af8c85b8c'
+            'Services/Auth/LocalLoginThrottle.cs' = 'e9735b04fe9d77fb3c4f88afd728df7b8fc6a4dc'
+            'Services/Auth/AccountOrchestratorService.cs' = '7e24b7d6cd65e756873a53a7bfc4f05feffc8fe1'
+          }
+          foreach ($path in $pins.Keys) {
+            $blob = (& git rev-parse ("HEAD:" + $path)).Trim()
+            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed source, migration or unchanged password-policy pin changed.' }
+          }
+      - uses: microsoft/setup-msbuild@v2
+      - name: Verify tracked private-file and secret-shape guard
+        shell: powershell
+        run: |
+          python -B tools/check_tracked_secrets.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/check_tracked_secrets.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify read-only QA config guard offline
+        shell: powershell
+        run: |
+          & .\tools\Test-QAConfig-ReadOnlyFixture.ps1
+      - name: Prepare disposable configuration
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item AppSettings.example.config AppSettings.config
+          $cs = 'Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_CI_Unused;Integrated Security=True;Connect Timeout=30'
+          Set-Content -Path App_Data/ITExamConfig/connectionStrings.config -Value "<connectionStrings><add name=`"ItExamDbConnection`" connectionString=`"$cs`" providerName=`"System.Data.SqlClient`" /></connectionStrings>" -Encoding UTF8
+          $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+          $validation = New-Object byte[] 64
+          $decryption = New-Object byte[] 32
+          $rng.GetBytes($validation)
+          $rng.GetBytes($decryption)
+          $rng.Dispose()
+          $vk = [BitConverter]::ToString($validation).Replace('-', '')
+          $dk = [BitConverter]::ToString($decryption).Replace('-', '')
+          Set-Content -Path App_Data/ITExamConfig/machineKey.config -Value "<machineKey validationKey=`"$vk`" decryptionKey=`"$dk`" validation=`"HMACSHA256`" decryption=`"AES`" />" -Encoding UTF8
+      - name: Verify load harness offline
+        shell: powershell
+        run: |
+          node loadtest/test_staging.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node loadtest/test_drive_poll.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content -Raw loadtest/exam.js | node --input-type=module --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test itexam-v2.Tests/FillBlankTextTests.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node itexam-v2.Tests/ExamDrawingUploadRetryTests.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node itexam-v2.Tests/PracticeClosureRetryTests.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B loadtest/test_reconcile.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Restore NuGet packages
+        run: nuget restore itexam-v2.sln -NonInteractive
+      - name: Build Release with Razor compilation
+        run: msbuild itexam-v2.sln /m /p:Configuration=Release /p:MvcBuildViews=true /verbosity:minimal
+      - name: Start private SQL Server LocalDB
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $localdb = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
+          if (-not $localdb) {
+            $localdb = Get-ChildItem "$env:ProgramFiles\Microsoft SQL Server" -Filter SqlLocalDB.exe -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          }
+          if (-not $localdb) { throw 'SQL Server LocalDB executable missing on runner' }
+          $exe = if ($localdb.Source) { $localdb.Source } else { $localdb.FullName }
+          # SqlLocalDB can print a startup failure yet return exit code 0.
+          # Verify a real SQL connection/query before letting NUnit run.
+          $ready = $false
+          $probeCs = 'Data Source=(localdb)\ITExam_CI;Initial Catalog=master;Integrated Security=True;Connect Timeout=10;Pooling=False'
+          for ($trial = 1; $trial -le 3 -and -not $ready; $trial++) {
+            Write-Host "Private LocalDB startup attempt $trial of 3"
+            if ($trial -gt 1) {
+              # This fixed-name instance exists only on the disposable hosted Windows runner.
+              & $exe stop ITExam_CI -k
+              & $exe delete ITExam_CI
+              Start-Sleep -Seconds 3
+            }
+            & $exe create ITExam_CI
+            $createExit = $LASTEXITCODE
+            & $exe start ITExam_CI
+            $startExit = $LASTEXITCODE
+            & $exe info ITExam_CI
+            Write-Host "SqlLocalDB create exit=$createExit; start exit=$startExit"
+            $probe = [System.Data.SqlClient.SqlConnection]::new($probeCs)
+            try {
+              $probe.Open()
+              $cmd = $probe.CreateCommand()
+              try {
+                $cmd.CommandTimeout = 10
+                $cmd.CommandText = "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128))"
+                $version = [string]$cmd.ExecuteScalar()
+                if ([string]::IsNullOrWhiteSpace($version)) { throw 'SQL Server returned no version' }
+                Write-Host "SQL health probe passed: LocalDB version $version"
+                $ready = $true
+              } finally { $cmd.Dispose() }
+            } catch {
+              Write-Warning "LocalDB SQL health probe failed: $($_.Exception.Message)"
+              $errorLog = Join-Path $env:LOCALAPPDATA 'Microsoft\Microsoft SQL Server Local DB\Instances\ITExam_CI\error.log'
+              if (Test-Path $errorLog) { Get-Content $errorLog -Tail 20 -ErrorAction Continue }
+              if ($trial -lt 3) { Start-Sleep -Seconds 5 }
+            } finally { $probe.Dispose() }
+          }
+          if (-not $ready) { throw 'Private LocalDB did not become SQL-ready after three attempts; NUnit must not run against an unavailable instance.' }
+          & $exe info ITExam_CI
+          $suffix = "${{ github.run_id }}_${{ github.run_attempt }}"
+          $prefix = 'Data Source=(localdb)\ITExam_CI;Integrated Security=True;Connect Timeout=30;Initial Catalog='
+          "ITEXAM_ATTEMPT_TEST_SQL=${prefix}ITExam_AttemptRace_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_DRIVE_QUEUE_TEST_SQL=${prefix}ITExam_DriveQueue_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_MIGRATION_TEST_SQL=${prefix}ITExam_Migration_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_USER_IMPORT_TEST_SQL=${prefix}ITExam_UserImport_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_CLASS_CAP_TEST_SQL=${prefix}ITExam_ClassCap_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_PRESENCE_TEST_SQL=${prefix}ITExam_Presence_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_SECURITY_TEST_SQL=${prefix}ITExam_Security_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          if (-not (Test-Path 'itexam-v2.Tests/bin/Release/EntityFramework.SqlServer.dll')) { throw 'EF SQL provider missing from regression output' }
+          # NUnitLite executable needs an EF provider and a safe named connection.
+          $cfg = @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <configSections>
+              <section name="entityFramework" type="System.Data.Entity.Internal.ConfigFile.EntityFrameworkSection, EntityFramework" requirePermission="false"/>
+            </configSections>
+            <connectionStrings>
+              <add name="ItExamDbConnection" connectionString="Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_CI_Unused;Integrated Security=True" providerName="System.Data.SqlClient"/>
+            </connectionStrings>
+            <entityFramework><providers><provider invariantName="System.Data.SqlClient" type="System.Data.Entity.SqlServer.SqlProviderServices, EntityFramework.SqlServer"/></providers></entityFramework>
+          </configuration>
+          '@
+          Set-Content -Path 'itexam-v2.Tests/bin/Release/itexam-v2.Tests.exe.config' -Value $cfg -Encoding UTF8
+          # Inject the same generated private CI key into the NUnitLite config.
+          # No key is hard-coded, echoed, uploaded or carried by any artifact.
+          $testCfgPath = (Resolve-Path 'itexam-v2.Tests/bin/Release/itexam-v2.Tests.exe.config').Path
+          [xml]$testCfg = Get-Content -LiteralPath $testCfgPath -Raw
+          [xml]$keyCfg = Get-Content -LiteralPath 'App_Data/ITExamConfig/machineKey.config' -Raw
+          $web = $testCfg.CreateElement('system.web')
+          [void]$web.AppendChild($testCfg.ImportNode($keyCfg.DocumentElement,$true))
+          [void]$testCfg.DocumentElement.AppendChild($web)
+          $testCfg.Save($testCfgPath)
+          Remove-Variable keyCfg,testCfg
+      - name: Run NUnit regression and SQL integration tests
+        shell: powershell
+        run: |
+          & .\itexam-v2.Tests\bin\Release\itexam-v2.Tests.exe --result=TestResult.xml --labels=On
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [xml]$report = Get-Content TestResult.xml
+          if ([int]$report.'test-run'.failed -ne 0 -or [int]$report.'test-run'.warnings -ne 0 -or [int]$report.'test-run'.skipped -ne 0 -or [int]$report.'test-run'.inconclusive -ne 0 -or
+              [int]$report.'test-run'.passed -le 0 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
+            throw 'NUnit did not pass every test (including skipped/inconclusive cases)'
+          }
+          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','DurableImportProtectorRequiresExplicitKeyAndBindsExactScope','DurableImportPreviewTicketBindsExactCanonicalRowsAndExpires','DurableWorkbookParserBindsRealSynthetic999Across29And1000MixedRows','DurableMixedBatchRollbackFallbackLeaseCancelAndRetentionAreExact','DurableBatchCommitsActualSynthetic999Across29AndMixed1000WithoutDuplicate','DurableImportSurvivesActualProcessExitAndKeyMismatchWithoutDuplicate','DurableWakeClaimsOneBatchAcrossIndependentWorkersAndReleasesExactContinuation','DurableWakeUnknownCommitObservesLedgerAndResumesOnlyAfterRealLeaseExpiry','DurableWakeStopsOnlyProvenScopeAndPreservesUncertainCipherAndFairness','DurableImportLatchRequiresMetadataAndBlocksLegacyWritesAtTransactionBoundary','DurableImportServerReplayAndReceiptReproveCurrentAccountScopeAndKey','DurableImportRoutesRequireAdminAndExplicitPostCsrfForSensitiveOperations','DurableImportLedgerAtomicallyCommitsReceiptAndEnforcesAdmissionBudget','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','SyncAuthorizationAndAsyncServiceHaveEquivalentSqlAndRevocationRules','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded','LocalLoginThrottleMigrationAndDistributedAdmissionAreAtomic','LocalPasswordEntryPointThrottlesAliasesReleasesCorrectProofAndFailsClosedWithoutTable','SqlAuthorizationMatrixAppliesSchoolClassSubjectOwnerAndHistoricalScope','StateChangingNavigationActionsRequirePostRoleAndCsrf','RoomCodeFailuresAreScopedToStudentAndExamAndExpire','LessonReadDoesNotRecordVisitButExplicitStudyDoes','HostileAutosaveAndFinalBatchPreserveSqlAckAndTimeoutReconciles','InvalidHistoricalPinnedKeyBlocksSqlGradeBeforeAnyFinalAnswerMutation','ExpiredCorruptPinnedKeyDoesNotPreventHealthySqlSweep','ReadOnlyInventoryUsesExactValidatorAndDoesNotRepairMalformedQuestion','RichTextPreservesVietnameseMathTablesFormattingAndRasterImages','MissingLinkCurrentPracticeKeepsExistingManualGradingFallback','UnicodeSurrogatePairsArePreservedButMalformedUnicodeRejected','ExportSyntheticBrowserCorpus','HistoricalAckCompatibilityPreservesSqlBytesAndAmbiguousAckHolds','ExportScopeMatrixUsesAuthorizedClassSubjectAndArtifactOwnership','ArtifactScopeAndSubmittedViewerPublicationAreIndependentGates','InvalidDisplayShapeFailsClosedAndOrderingNeverReturnsRawFallback','LegacyOptionMetadataNeverLeaksThroughActiveAndResultPolicySql','ExamRequestGraphUsesOneCallerContextAndSeparateRequestDependencies','ReceiptPolicyKeepsScoresAndReviewDataWithheldWithoutReadingMaximums','ReceiptPolicyKeepsKnownUnknownAndEmptyMaximumsDistinct','LegacyGraceStopsAtFirstTickAfterInclusiveBoundary','VerifiedUtcInstantKeepsUtcAndDisplaysVietnamWithoutUsingHostLocalZone','ReleasedHistoricalReviewNeverRevealsReusedHiddenQuestionRevision','ResultProjectionWithholdsUnpinnedContentOnlyForStudentAndRedactsPracticeKeysForBoth','LessonQuizMalformedAuthoringAndStudentSubmissionNeverMutateStoredQuizOrAttempts','LessonQuizVersionBindsExactRevisionAndConcurrentTeacherEditBeforeSqlGrade','MalformedStoredMatrixHoldsNewStartAndTeacherPreviewButKeepsPinnedAttempt','CompletePinnedPracticeRequiresActualPinnedOptionsAndRubricNotJustManualType','KnownUtcNoteDatetime2AndMvcWirePreserveInstantWithoutHostLocalShift','ExamUtcDisplayPrivateSqlRespectsHiddenReceiptAndArtifactScope','ThrottleSqlBatchCommitsBeforeResultAndDoesNotOwnCallerTransaction','ExactlyFiveFailedCanonicalProofsAcrossAliasesAndPeersBlockUntilExistingWindowExpires','ExistingPasswordSameNatBurstPreservesHashAndRateLimits')) {
+            $node = $report.SelectSingleNode("//test-case[@name='$test']")
+            if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory SQL test did not pass: $test" }
+          }
+          $pinnedSubmitCases = @(
+            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("pinned-removed",False,False)',
+            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("pinned-timeout",True,False)',
+            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("legacy-type",False,True)',
+            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("legacy-max",True,True)',
+            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("mixed",False,True)',
+            'itexam_v2.Tests.ActiveExamAttemptTests.EmptyLivePoolResumesOnlyCompletePinnedDoingAttemptWithoutLosingAcknowledgedAnswer("retired")',
+            'itexam_v2.Tests.ActiveExamAttemptTests.EmptyLivePoolResumesOnlyCompletePinnedDoingAttemptWithoutLosingAcknowledgedAnswer("removed")',
+            'itexam_v2.Tests.ActiveExamAttemptTests.EmptyLivePoolResumesOnlyCompletePinnedDoingAttemptWithoutLosingAcknowledgedAnswer("expired")',
+            'itexam_v2.Tests.ActiveExamAttemptTests.EmptyLivePoolResumesOnlyCompletePinnedDoingAttemptWithoutLosingAcknowledgedAnswer("legacy")',
+            'itexam_v2.Tests.ActiveExamAttemptTests.EmptyLivePoolResumesOnlyCompletePinnedDoingAttemptWithoutLosingAcknowledgedAnswer("incomplete")'
+          )
+          foreach ($fullName in $pinnedSubmitCases) {
+            $node = $report.SelectSingleNode("//test-case[@fullname='$fullName']")
+            if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory pinned-submit SQL case did not pass: $fullName" }
+          }
+          # All G1 parameterized cases and updated OTP contracts must be present, not just a green total.
+          $requiredGroups = @{
+            'itexam_v2.Tests.LessonLearningPathTests.' = 33
+            'itexam_v2.Tests.StudentLessonNoteTests.' = 6
+            'itexam_v2.Tests.SecurityAuditG1Tests.' = 13
+            'itexam_v2.Tests.PracticeClosurePolicyTests.' = 18
+            'itexam_v2.Tests.SecurityInputTests.' = 92
+            'itexam_v2.Tests.PasswordResetTests.DeviceTransferEmail_ReportsSafeErrorAndTrace(' = 5
+            'itexam_v2.Tests.ActiveExamAttemptTests.WorkspaceReadDoesNotCreateReopenOrChangeQueue(' = 2
+          }
+          foreach ($prefix in $requiredGroups.Keys) {
+            $cases = $report.SelectNodes("//test-case[starts-with(@fullname,'$prefix')]")
+            if ($cases.Count -ne $requiredGroups[$prefix] -or @($cases | Where-Object { $_.result -ne 'Passed' }).Count -ne 0) {
+              throw "Mandatory integrated G1 case group missing/failed: $prefix"
+            }
+          }
+          $g2Cases = @(
+            'ItExam.Tests.ExamTimePolicyTests.DriveVerificationVietnamDisplayUsesKnownUtcNotHostTime(Utc)',
+            'ItExam.Tests.ExamTimePolicyTests.DriveVerificationVietnamDisplayUsesKnownUtcNotHostTime(Unspecified)',
+            'ItExam.Tests.ExamTimePolicyTests.FocusEventDisplaysStoredUtcAlongsideVietnamWithoutChangingEvidence(Utc)',
+            'ItExam.Tests.ExamTimePolicyTests.FocusEventDisplaysStoredUtcAlongsideVietnamWithoutChangingEvidence(Unspecified)',
+            'itexam_v2.Tests.WrongQuestionPracticeTests.MasteryRequiresExactSnapshotIdentityEvenWhenTimestampsTie(null)',
+            'itexam_v2.Tests.WrongQuestionPracticeTests.MasteryRequiresExactSnapshotIdentityEvenWhenTimestampsTie(10)',
+            'itexam_v2.Tests.WrongQuestionPracticeTests.MasteryRequiresExactSnapshotIdentityEvenWhenTimestampsTie(11)',
+            'ItExam.Tests.ExamPracticeTests.CaptureScopeUsesHistoricalClassAndRejectsMissingOrMismatchedOwnership',
+            'itexam_v2.Tests.PracticeDriveQueueTests.GoogleWriterWindowIsStrictWhileAnswerTransportGraceIsUnchanged',
+            'itexam_v2.Tests.PracticeDriveQueueTests.WriterWindowSamplesClockAfterDelayedScopeQuery',
+            'itexam_v2.Tests.PracticeDriveTests.ExamWriterWindowDeniesNewGrantAndQuotaRetryAfterCutoff(False)',
+            'itexam_v2.Tests.PracticeDriveTests.ExamWriterWindowDeniesNewGrantAndQuotaRetryAfterCutoff(True)',
+            'itexam_v2.Tests.PracticeDriveTests.WriterRecoveryResolvesExactMarkerAndContainsOrphanOnlyKnownDirectGrants',
+            'itexam_v2.Tests.PracticeDriveTests.WriterRecoveryRejectsWrongMarkerOrOwnerWithoutMutation("other",True)',
+            'itexam_v2.Tests.PracticeDriveTests.WriterRecoveryRejectsWrongMarkerOrOwnerWithoutMutation("request-a",False)',
+            'itexam_v2.Tests.PracticeDriveTests.WriterRecoveryContainsPublicWriterDespiteUnknownInheritedRoleThenFailsClosed',
+            'itexam_v2.Tests.PracticeDriveTests.WriterRecoveryOwnerLock403StillAttemptsKnownLinkAndNeverClaimsProof',
+            'itexam_v2.Tests.PracticeDriveTests.DrawingPreallocatedIdRecovers409OnlyForMatchingOwnerHashAndRequest',
+            'itexam_v2.Tests.PracticeDriveTests.DrawingNeverUploadsIntoEffectivelySharedFolder',
+            'itexam_v2.Tests.PracticeDriveTests.DrawingPreviousParentMustBelongToVerifiedOwnerOnlyPng',
+            'itexam_v2.Tests.PracticeDriveTests.DrawingNeverOverwritesOrDeletesUnrelatedPreallocatedId("owner")',
+            'itexam_v2.Tests.PracticeDriveTests.DrawingNeverOverwritesOrDeletesUnrelatedPreallocatedId("hash")',
+            'itexam_v2.Tests.PracticeDriveTests.DrawingNeverOverwritesOrDeletesUnrelatedPreallocatedId("request")',
+            'itexam_v2.Tests.PracticeDriveTests.DrawingQueueBudgetRejectsAtExactRowActiveAndByteLimits',
+            'ItExam.Tests.ExamPracticeTests.ExpiryScopeHoldsUnresolvedSchoolAndRespectsHistoricalClass',
+            'ItExam.Tests.ExamPracticeTests.IndependentExpiryCursorAdvancesBeyondABatchOfPermanentlyInvalidRows',
+            'ItExam.Tests.PracticalGradingQueueTests.QueueDoesNotFinalizeAttemptsFromReadOnlyGet',
+            'itexam_v2.Tests.PracticeDriveTests.CreateOnceNeverDeletesPotentiallyEditedDuplicate',
+            'itexam_v2.Tests.PracticeDriveTests.CreateOnceRecoversLostReplyByPersistedRequestKey',
+            'itexam_v2.Tests.PracticeDriveTests.FailedOwnerRestrictionStillAttemptsKnownPublicWriterDowngrade',
+            'itexam_v2.Tests.PracticeDriveTests.GoogleViewerOptionsRequireAnExistingDirectUnlistedReader("{\"id\":\"link\",\"type\":\"anyone\",\"role\":\"reader\",\"allowFileDiscovery\":false,\"permissionDetails\":[{\"inherited\":true,\"role\":\"reader\"}]}",False,False)',
+            'itexam_v2.Tests.PracticeDriveTests.InheritedWriterPreventsPauseAndSubmittedPublication',
+            'itexam_v2.Tests.PracticeDriveTests.LeaseLossBeforeMutationDoesNotSendAnyDriveWrite',
+            'itexam_v2.Tests.PracticeDriveTests.LegacySharedDriveRepairDoesNotPublishAnInheritedOrganizer',
+            'itexam_v2.Tests.PracticeDriveTests.ReaderCreateLostReplyReconcilesWithoutCreatingADuplicate',
+            'itexam_v2.Tests.PracticeDriveTests.ReaderPublicationRepairsDiscoverableLinkAndPreservesInheritedReader',
+            'itexam_v2.Tests.PracticeDriveTests.ReopenRecoversLostNamedGrantReplyOnlyForVerifiedIdentity',
+            'itexam_v2.Tests.PracticeDriveTests.SubmittedDrawingContainsKnownPublicWriterDespiteInheritedCommenter',
+            'itexam_v2.Tests.PracticeDriveTests.SubmittedReadbackRejectsEffectivePrivilegeOnLaterPermissionPage("commenter")',
+            'itexam_v2.Tests.PracticeDriveTests.SubmittedReadbackRejectsEffectivePrivilegeOnLaterPermissionPage("writer")',
+            'itexam_v2.Tests.PracticeDriveTests.SuccessfulPatchIsNotProofOfOwnerContentRestriction(False)',
+            'itexam_v2.Tests.PracticeDriveTests.SuccessfulPatchIsNotProofOfOwnerContentRestriction(True)',
+            'itexam_v2.Tests.PracticeDriveTests.SuccessfulRemoteGrantAfterLeaseLossIsNotAcknowledged',
+            'itexam_v2.Tests.PracticeStorageV2Tests.Outbox_PublicationFailureRetainsCaptureAndRetriesWithIndependentBudget',
+            'itexam_v2.Tests.PracticeStorageV2Tests.Outbox_PublicationRetryNeverPublishesChangedVerifiedRevision'
+          )
+          foreach ($fullName in $g2Cases) {
+            $node = $report.SelectSingleNode("//test-case[@fullname='$fullName']")
+            if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory integrated G2 case missing/failed: $fullName" }
+          }
+      - name: Publish NUnit results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: itexam-scale02-server-contract-nunit-results
+          path: TestResult.xml
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Verify synthetic HTML5 browser corpus (no network)
+        shell: powershell
+        run: |
+          if (-not (Test-Path -LiteralPath 'g1-browser-corpus.json')) { throw 'Exact synthetic C# browser corpus missing.' }
+          node itexam-v2.Tests/FillBlankTextBrowserTests.js g1-browser-corpus.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node itexam-v2.Tests/ExamAnswerResilienceTests.js --browser
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath 'arch03-note-wire.json')) { throw 'Exact synthetic note MVC UTC wire corpus missing.' }
+          if (-not (Test-Path -LiteralPath 'arch03-exam-display.json')) { throw 'Exact synthetic exam UTC display corpus missing.' }
+          node itexam-v2.Tests/LessonNoteTimeBrowserTests.js arch03-note-wire.json --exam-corpus arch03-exam-display.json --browser
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Publish synthetic browser corpus (no real data)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: itexam-scale02-server-contract-g1-browser-corpus
+          path: g1-browser-corpus.json
+          if-no-files-found: ignore
+          retention-days: 7

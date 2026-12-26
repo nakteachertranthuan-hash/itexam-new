@@ -193,6 +193,69 @@ namespace itexam_v2.Services.Admin
         }
     }
 
+    // Additive private metadata inside the authenticated result cipher only.
+    // Older receipts still decode as AdminImportRowResult, but without this
+    // exact identity cannot release an activation code through the new route.
+    internal static class ImportResultIdentity
+    {
+        internal static byte[] Encode(AdminImportRowResult result,int school,int? cls,int? subject,UserRole role,string stamp)
+        {
+            var obj=Newtonsoft.Json.Linq.JObject.FromObject(result);
+            obj["ImportIdentityVersion"]=2;obj["ImportSchoolId"]=school;obj["ImportClassId"]=cls.HasValue?new Newtonsoft.Json.Linq.JValue(cls.Value):Newtonsoft.Json.Linq.JValue.CreateNull();
+            obj["ImportSubjectId"]=subject.HasValue?new Newtonsoft.Json.Linq.JValue(subject.Value):Newtonsoft.Json.Linq.JValue.CreateNull();
+            obj["ImportRole"]=(int)role;obj["ImportSecurityStamp"]=stamp;
+            return Encoding.UTF8.GetBytes(obj.ToString(Newtonsoft.Json.Formatting.None));
+        }
+        internal static bool Matches(Newtonsoft.Json.Linq.JObject obj,int school,int? cls,int? subject,int role,string stamp)
+        {
+            try
+            {
+                return (int?)obj["ImportIdentityVersion"]==2&&(int?)obj["ImportSchoolId"]==school&&
+                    obj.Property("ImportClassId")!=null&&(int?)obj["ImportClassId"]==cls&&
+                    obj.Property("ImportSubjectId")!=null&&(int?)obj["ImportSubjectId"]==subject&&
+                    (int?)obj["ImportRole"]==role&&!string.IsNullOrEmpty(stamp)&&
+                    string.Equals((string)obj["ImportSecurityStamp"],stamp,StringComparison.Ordinal);
+            }
+            catch(Exception){return false;}
+        }
+    }
+
+    internal sealed class ImportReplayTicket
+    {
+        internal Guid Nonce{get;private set;}
+        internal ImportLedgerAuthority Authority{get;private set;}
+        internal int Count{get;private set;}
+        internal DateTime IssuedUtc{get;private set;}
+        internal DateTime ExpiresUtc{get;private set;}
+        private byte[] _workbook;
+        internal byte[] WorkbookDigest=>(byte[])_workbook.Clone();
+        private ImportReplayTicket(){}
+        // This reduced check is ONLY for reading an existing authoritative
+        // nonce. A new admission still requires the full canonical row digest.
+        internal static bool TryRead(ImportLedgerAuthority a,byte[] ticket,byte[] exactWorkbook,DateTime now,out ImportReplayTicket replay)
+        {
+            replay=null;byte[] plain=null;
+            if(a?.IsValid!=true||exactWorkbook?.Length!=32||now.Kind!=DateTimeKind.Utc)return false;
+            try
+            {
+                if(!AdminStudentImportEnvelopeProtector.TryUnprotectPreview(a,ticket,out plain))return false;
+                using(var m=new MemoryStream(plain,false))using(var r=new BinaryReader(m,Encoding.UTF8,true))
+                {
+                    if(r.ReadInt32()!=1||r.ReadInt32()!=ImportCanonicalRow.ParserVersion)return false;
+                    Guid nonce=new Guid(r.ReadBytes(16));
+                    var issued=new DateTime(r.ReadInt64(),DateTimeKind.Utc);var expires=new DateTime(r.ReadInt64(),DateTimeKind.Utc);
+                    int count=r.ReadInt32();byte[] workbook=r.ReadBytes(32),canonical=r.ReadBytes(32);
+                    if(nonce==Guid.Empty||expires!=issued.AddMinutes(15)||now<issued||now>=expires||count<1||count>1000||
+                        !AdminStudentImportEnvelopeProtector.SameDigest(workbook,exactWorkbook)||canonical.Length!=32||m.Position!=m.Length)return false;
+                    replay=new ImportReplayTicket{Nonce=nonce,Authority=a,Count=count,_workbook=(byte[])workbook.Clone(),IssuedUtc=issued,ExpiresUtc=expires};
+                    return true;
+                }
+            }
+            catch(Exception){return false;}
+            finally{if(plain!=null)Array.Clear(plain,0,plain.Length);}
+        }
+    }
+
     internal sealed class PreparedImportAdmission
     {
         internal Guid JobId{get;private set;}
@@ -282,7 +345,8 @@ namespace itexam_v2.Services.Admin
                         if(!AdminStudentImportEnvelopeProtector.TryProtect(a.Scope(job,row.Ordinal,ImportEnvelopeKind.Input),bytes,out var cipher))return false;
                         // Estimate the actual protected result shape with a same-length
                         // ASCII placeholder only; invalid rows use their exact error text.
-                        byte[] estimate=Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(row.Receipt(row.IsError?null:"AAAAA-AAAAA")));
+                        byte[] estimate=row.IsError?Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(row.Receipt(null))):
+                            ImportResultIdentity.Encode(row.Receipt("AAAAA-AAAAA"),row.SchoolId,row.ClassId,row.SubjectId,row.Role,new string('0',32));
                         int resultReservation;
                         try
                         {
@@ -360,7 +424,7 @@ namespace itexam_v2.Services.Admin
                     ClassId=row.ClassId,SubjectId=row.SubjectId,Email=AdminUserImport.GenerateEmail(row.Role),
                     PasswordHash=defaultHash,ActivationCodeHash=AccountActivation.HashCode(code)};
                 var result=row.Receipt(code);
-                receipt=Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(result));
+                receipt=ImportResultIdentity.Encode(result,row.SchoolId,row.ClassId,row.SubjectId,row.Role,account.SecurityStamp);
                 if(!AdminStudentImportEnvelopeProtector.TryProtect(a.Scope(pending.JobId,pending.Ordinal,ImportEnvelopeKind.Result),receipt,out var cipher))return false;
                 prepared=new PreparedImportRow{JobId=pending.JobId,Lease=pending.Lease,Authority=a,Ordinal=pending.Ordinal,
                     _digest=pending.Digest,_receipt=cipher,_account=account};
