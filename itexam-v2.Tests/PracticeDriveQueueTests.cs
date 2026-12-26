@@ -671,6 +671,26 @@ namespace itexam_v2.Tests
                 Assert.That(await db.Database.SqlQuery<int>("SELECT CONVERT(int,DATALENGTH(Payload)) FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", request).SingleAsync(),
                     Is.EqualTo(png.Length));
                 await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeDrawingUploadIntents SET AvailableAtUtc=SYSUTCDATETIME() WHERE RequestId=@p0", request);
+                int attemptsBeforeCancel = await db.Database.SqlQuery<int>(
+                    "SELECT Attempts FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", request).SingleAsync();
+                using (var cancelled = new CancellationTokenSource())
+                {
+                    cancelled.Cancel();
+                    Assert.CatchAsync<OperationCanceledException>(async () =>
+                        await PracticeDrawingUploadOutbox.ProcessNextAsync(open, drive, drive, folders, request, cancelled.Token));
+                }
+                Assert.That(await db.Database.SqlQuery<int>(
+                    "SELECT Attempts FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", request).SingleAsync(),
+                    Is.EqualTo(attemptsBeforeCancel), "Cancellation before claim must preserve pending payload/lease.");
+            }
+            // Force a SERIALIZABLE pooled session in the same strict local fixture. The original
+            // inline claim hit SQL error 650 after enqueue; an explicit READ COMMITTED claim
+            // transaction must be independent of caller/previous connection isolation.
+            using (var seedSession = OpenContext(cs))
+            {
+                seedSession.Database.Connection.Open();
+                await seedSession.Database.ExecuteSqlCommandAsync(TransactionalBehavior.DoNotEnsureTransaction,
+                    "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;");
             }
             using (var db = OpenContext(cs))
             {

@@ -263,9 +263,15 @@ WHERE RequestId=@id AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();",
             IPracticeDrawingStagingStorage staging, PracticeFolderResolver folders, Guid? requestId, CancellationToken stopping)
         {
             if (QaIsolation.Enabled || staging == null) return false;
+            stopping.ThrowIfCancellationRequested();
             Guid token = Guid.NewGuid();
             Intent row;
             using (var db = openDb())
+            using (var claim = db.Database.BeginTransaction(IsolationLevel.ReadCommitted))
+            {
+                // A pooled session can retain SERIALIZABLE from enqueue (SQL error 650
+                // for READPAST). Explicitly set the short claim isolation before selecting,
+                // and commit the lease before any remote work.
                 row = await db.Database.SqlQuery<Intent>(@"
 ;WITH next_item AS (
  SELECT TOP(1) * FROM dbo.PracticeDrawingUploadIntents WITH (UPDLOCK,READPAST,READCOMMITTEDLOCK)
@@ -278,6 +284,8 @@ UPDATE next_item SET LeaseToken=@token,LeaseUntilUtc=DATEADD(second,@seconds,SYS
  Attempts=CASE WHEN TerminalState=0 AND Attempts<100 THEN Attempts+1 ELSE Attempts END,
  CleanupAttempts=CASE WHEN TerminalState<>0 AND CleanupAttempts<100 THEN CleanupAttempts+1 ELSE CleanupAttempts END
 OUTPUT inserted.*;", Key(requestId), Arg("@token", token), Arg("@seconds", LeaseSeconds)).SingleOrDefaultAsync(stopping);
+                claim.Commit();
+            }
             if (row == null) return false;
 
             using (var operation = CancellationTokenSource.CreateLinkedTokenSource(stopping))
