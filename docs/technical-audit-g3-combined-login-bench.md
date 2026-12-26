@@ -278,3 +278,35 @@ one actual proof maximum, no third reserve, no stale session/hash mutation
 or decrement of another generation. Full mixed and both all-current/all-
 legacy service cohort ramps report exact fresh retry count/clock and
 confirmed refund SQL command stages without identifiers or secrets.
+
+Independent strict refund follow-up test-only head
+f6c2f6abcece94c98c7c44f65cc589352232c217 CI51937024402 PASS; carry exact
+strict replaced-generation and post-COMMIT lost acknowledgement tests
+into final candidate. Also recheck original retry deadline immediately
+after user-row lock acquisition before verified-proof classification or
+domain mutation. Real independent SQL UPDLOCK fixture holds a started
+fresh proof waiting past original deadline; generic rejection, charge
+retained, no password/session/device mutation. No postcommit undo claim.
+
+Fresh rollover first exact head 6db209e4d7ec894f4e3c905d80bfeaeb36490a5a,
+CI51936438873 1074/1074 PASS no skips. Mixed alternating same-NAT
+30/100/150 all admitted p95 6.260/19.306/29.028s, no fresh retry needed.
+All-current30/100/150 all admitted p95 6.136/19.650/28.784s, zero fresh
+retry. All-legacy30/100/150 all admitted p95 6.303/20.336/29.762s;
+150 batch31.059s/p99 31.038s, two genuine old-expiry fresh normal
+reservations, 1060 SQL commands vs 1050 without retry, zero SQL and
+lock errors, all salts/hash upgrades exact. Outer queue p95 at 150
+mixed/current/legacy 28.214/27.950/28.940s, inner KDF queue 0.432/
+0.433/0.454s, no leaked permits. Mixed 30 valid admitted, wrong/unknown
+quota-denied generic, suspicious school30 admitted one wave, independent
+school30 admitted during 20 hostile, real short cooldown15.278s and
+long suspicion still present. Nine actual rollover edge cases PASS:
+correct/wrong/unknown/disabled exactly2 reserve/1 confirmed old refund/
+1 proof; alias/cancel/uncertain only1 old reserve and no proof; quota
+fresh normal reserve rejected before proof; second expiry no third
+reserve, unused second refund once. Independent strict f6c2 target
+29/29 verified, including actual normal replaced generation no-op
+and visible committed release followed by lost ack with no second
+decrement/proof. Exact under-lock deadline follow-up and full rebench
+still required. Latency/hosting/actual IIS and worker topology gates
+remain open; no deployment approval.

@@ -251,7 +251,8 @@ namespace itexam_v2.Services.Auth
                         // Password reset, concurrent upgrade, or alias reassignment
                         // invalidates the projected proof. Only the exact locked
                         // credential and aliases can release this reservation.
-                        if (cancellation.IsCancellationRequested || user == null ||
+                        if (cancellation.IsCancellationRequested ||
+                            (cycle==1 && overall.Elapsed>=_loginAdmissionGate.WaitLimit) || user == null ||
                             !string.Equals(user.PasswordHash, credential.PasswordHash, StringComparison.Ordinal) ||
                             !string.Equals(user.Username, credential.Username, StringComparison.Ordinal) ||
                             !string.Equals(user.Email, credential.Email, StringComparison.Ordinal) ||
