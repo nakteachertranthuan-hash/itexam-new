@@ -29,10 +29,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/refactor/technical-audit-g1-route-lab') { throw 'One exact disposable hosted lab run only.' }
           $head=(& git rev-parse HEAD).Trim();$parent=(& git rev-parse HEAD^).Trim()
-          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $parent -cne '7dc339a8eb6b7719c8a759d4cb3348b87a6d077f') { throw 'Exact reviewed lab tooling parent mismatch.' }
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $parent -cne '0bcbf56e2a7f5f0da73d86665f931fc112b58d08') { throw 'Exact reviewed lab tooling parent mismatch.' }
           $delta=@(& git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)
-          $expected=@('.gitattributes','.github/workflows/itexam-g1-route-lab-offline.yml')
-          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count -or @($delta | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Expected exact two-path lock EOL correction only.' }
+          $expected=@('tools/Get-G1RouteLabPinnedArtifacts.ps1','.github/workflows/itexam-g1-route-lab-offline.yml')
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count -or @($delta | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Expected exact two-path supplementary archive EOL correction only.' }
           & git diff --quiet HEAD --
           if ($LASTEXITCODE -ne 0) { throw 'Tracked lab source modified.' }
           # Do not normalize or rewrite any checkout bytes. The exact path EOL attribute

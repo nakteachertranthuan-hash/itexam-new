@@ -219,9 +219,12 @@ try{
   $runtimeArchive=$null;$schemaArchive=$null
  }
  $stage='materialize only three exact source config/static blobs'
- # git archive keeps binary bytes; do not read config from the lab checkout.
+ # Git archive may apply checkout EOL conversion on Windows (core.autocrlf=true).
+ # Disable that conversion only for this archive command; never normalize bytes,
+ # change repository config, or read supplementary config from the lab checkout.
+ # Exact source Git blob, archive entry size and SHA256 checks remain mandatory.
  $sourceZip=Join-Path $root 'supplement-static.zip'
- & git -C $repo archive --format=zip ('--output='+$sourceZip) $source -- Web.config Views/Web.config Resources/logo.png
+ & git -C $repo -c core.autocrlf=false archive --format=zip ('--output='+$sourceZip) $source -- Web.config Views/Web.config Resources/logo.png
  Assert-ITExamG1Condition ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $sourceZip -PathType Leaf)) 'Exact config/static archive failed.'
  Add-Type -AssemblyName System.IO.Compression.FileSystem
  $suppZip=[IO.Compression.ZipFile]::OpenRead($sourceZip)
