@@ -255,7 +255,8 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());";
             // Account entry points use an EF-managed connection. Do not modify or close a
             // caller-owned open session: hard client attention skips SQL TRY/CATCH and can
             // leave changed SET options until the owned connection is returned to the pool.
-            if (_db.Database.CurrentTransaction != null || _db.Database.Connection.State != ConnectionState.Closed)
+            if (System.Transactions.Transaction.Current != null ||
+                _db.Database.CurrentTransaction != null || _db.Database.Connection.State != ConnectionState.Closed)
                 throw new InvalidOperationException("Local login throttle requires an autonomous SQL batch.");
         }
 

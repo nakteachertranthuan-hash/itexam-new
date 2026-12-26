@@ -152,7 +152,7 @@ namespace itexam_v2.Tests
                 }
                 Assert.That(rows.Select(r => r.LockOrder), Is.EqualTo(new[] { 0, 1, 2, 3 }));
                 Assert.That(rows.Select(r => r.BucketKey), Is.EqualTo(new[] { keys[2], keys[3], keys[0], keys[1] }));
-                Assert.That(BatchSessionState(connection), Is.EqualTo(new[] { 0, 0, 0, 0, 1777, 0 }));
+                AssertBatchSessionState(connection, new[] { 0, 0, 0, 0, 1777, 0 }, "reserve after reader");
 
                 // Hold the third lock (account) independently. Both reserve and release
                 // must roll back earlier acquired network+burst locks on timeout, restore
@@ -174,7 +174,7 @@ namespace itexam_v2.Tests
                             });
                             Assert.That(error.Number, Is.EqualTo(51020));
                         }
-                        Assert.That(BatchSessionState(connection), Is.EqualTo(new[] { 0, 0, 0, 0, 1777, 0 }));
+                        AssertBatchSessionState(connection, new[] { 0, 0, 0, 0, 1777, 0 }, "failed reserve rollback");
                         using (var failedRelease = new SqlCommand(LocalLoginThrottle.ReleaseSql, connection))
                         {
                             failedRelease.CommandTimeout = 15;
@@ -182,7 +182,7 @@ namespace itexam_v2.Tests
                             var error = Assert.ThrowsAsync<SqlException>(async () => { await failedRelease.ExecuteNonQueryAsync(); });
                             Assert.That(error.Number, Is.EqualTo(51020));
                         }
-                        Assert.That(BatchSessionState(connection), Is.EqualTo(new[] { 0, 0, 0, 0, 1777, 0 }));
+                        AssertBatchSessionState(connection, new[] { 0, 0, 0, 0, 1777, 0 }, "failed release rollback");
                         using (var independent = new SqlConnection(cs))
                         {
                             independent.Open();
@@ -217,7 +217,9 @@ namespace itexam_v2.Tests
                             var afterAttention = BatchSessionState(attention);
                             TestContext.WriteLine("Throttle attention {0}: tran,xact,abort,nocount,locktimeout,implicit={1}",
                                 releasing ? "release" : "reserve", string.Join(",", afterAttention));
-                            Assert.That(afterAttention.Take(2), Is.EqualTo(new[] { 0, 0 }));
+                            Assert.That(afterAttention[0], Is.Zero, "attention transaction count");
+                            Assert.That(afterAttention[1], Is.InRange(0, 1), "attention committability");
+                            AssertNoIdleUserTransaction(attention, releasing ? "release attention" : "reserve attention");
                             // Do not assume session SET restoration after attention. The
                             // application's owned EF connection is closed/reset before reuse.
                             using (var independent = new SqlConnection(cs))
@@ -244,7 +246,7 @@ namespace itexam_v2.Tests
                     release.Parameters.AddRange(LocalLoginThrottle.ReleaseParameters(rows));
                     await release.ExecuteNonQueryAsync();
                 }
-                Assert.That(BatchSessionState(connection), Is.EqualTo(new[] { 0, 0, 0, 0, 1777, 0 }));
+                AssertBatchSessionState(connection, new[] { 0, 0, 0, 0, 1777, 0 }, "verified release");
                 using (var db = Open(cs))
                     foreach (string key in keys)
                         Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", key).SingleAsync(), Is.Zero);
@@ -255,7 +257,7 @@ namespace itexam_v2.Tests
                     await settings.ExecuteNonQueryAsync();
                 using (var caller = connection.BeginTransaction())
                 {
-                    Assert.That(BatchSessionState(connection, caller), Is.EqualTo(new[] { 1, 1, 1, 0, 1777, 0 }));
+                    AssertBatchSessionState(connection, new[] { 1, 1, 1, 0, 1777, 0 }, "caller transaction before guards", caller);
                     using (var command = new SqlCommand(LocalLoginThrottle.ReserveSql, connection, caller))
                     {
                         command.Parameters.AddRange(LocalLoginThrottle.ReserveParameters(99302, "guarded", peer));
@@ -269,10 +271,10 @@ namespace itexam_v2.Tests
                         command.Parameters.AddRange(LocalLoginThrottle.ReleaseParameters(rows));
                         Assert.ThrowsAsync<SqlException>(async () => { await command.ExecuteNonQueryAsync(); });
                     }
-                    Assert.That(BatchSessionState(connection, caller), Is.EqualTo(new[] { 1, 1, 1, 0, 1777, 0 }));
+                    AssertBatchSessionState(connection, new[] { 1, 1, 1, 0, 1777, 0 }, "caller transaction after guards", caller);
                     caller.Rollback();
                 }
-                Assert.That(BatchSessionState(connection), Is.EqualTo(new[] { 0, 0, 1, 0, 1777, 0 }));
+                AssertBatchSessionState(connection, new[] { 0, 0, 1, 0, 1777, 0 }, "caller rollback");
 
                 // Explicit EF transactions are rejected locally, without touching their state.
                 using (var db = Open(cs))
@@ -301,9 +303,30 @@ namespace itexam_v2.Tests
                     });
                     await limiter.ReleaseVerifiedAsync(rows);
                     Assert.That(db.Database.Connection.State, Is.EqualTo(System.Data.ConnectionState.Open));
-                    Assert.That(BatchSessionState((SqlConnection)db.Database.Connection),
-                        Is.EqualTo(new[] { 0, 0, 1, 1, 1888, 0 }));
+                    AssertBatchSessionState((SqlConnection)db.Database.Connection,
+                        new[] { 0, 0, 1, 1, 1888, 0 }, "caller-open preserved");
                     db.Database.Connection.Close();
+                }
+
+                // A genuine .NET ambient TransactionScope is rejected before EF opens or
+                // enlists its connection, regardless of the SQL connection's Enlist option.
+                using (var scope = new System.Transactions.TransactionScope(
+                    System.Transactions.TransactionScopeOption.Required,
+                    System.Transactions.TransactionScopeAsyncFlowOption.Enabled))
+                using (var db = Open(cs))
+                {
+                    var ambient = System.Transactions.Transaction.Current;
+                    Assert.That(ambient, Is.Not.Null);
+                    var limiter = new LocalLoginThrottle(db);
+                    Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                    {
+                        await limiter.TryReserveAsync(99306, "guarded-ambient", peer);
+                    });
+                    await limiter.ReleaseVerifiedAsync(rows);
+                    Assert.That(db.Database.Connection.State, Is.EqualTo(System.Data.ConnectionState.Closed));
+                    Assert.That(System.Transactions.Transaction.Current, Is.EqualTo(ambient));
+                    Assert.That(ambient.TransactionInformation.Status, Is.EqualTo(System.Transactions.TransactionStatus.Active));
+                    scope.Complete();
                 }
 
                 // Implicit transactions ON would cause nested transaction behavior.
@@ -318,13 +341,13 @@ namespace itexam_v2.Tests
                         using (var reader = await command.ExecuteReaderAsync()) await reader.ReadAsync();
                     });
                 }
-                Assert.That(BatchSessionState(connection), Is.EqualTo(new[] { 0, 0, 1, 0, 1777, 1 }));
+                AssertBatchSessionState(connection, new[] { 0, 0, 1, 0, 1777, 1 }, "implicit mode guard");
                 using (var command = new SqlCommand("SET IMPLICIT_TRANSACTIONS OFF; SET XACT_ABORT OFF;", connection))
                     await command.ExecuteNonQueryAsync();
             }
 
             using (var db = Open(cs))
-                foreach (int deniedId in new[] { 99302, 99303, 99304, 99305 })
+                foreach (int deniedId in new[] { 99302, 99303, 99304, 99305, 99306 })
                 {
                     string accountKey = LocalLoginThrottle.BucketKeys(deniedId, "", peer)[0];
                     Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", accountKey).SingleAsync(), Is.Zero);
@@ -342,9 +365,50 @@ namespace itexam_v2.Tests
             }
         }
 
+        private static void AssertBatchSessionState(SqlConnection connection, int[] expected, string stage, SqlTransaction tx = null)
+        {
+            int[] state = BatchSessionState(connection, tx);
+            TestContext.WriteLine("Batch state {0}: tran,xact,abort,nocount,locktimeout,implicit={1}", stage, string.Join(",", state));
+            Assert.That(state[0], Is.EqualTo(expected[0]), stage + " transaction count");
+            Assert.That(state.Skip(2), Is.EqualTo(expected.Skip(2)), stage + " original session options");
+            if (expected[0] > 0)
+                Assert.That(state[1], Is.EqualTo(expected[1]), stage + " caller committability");
+            else
+            {
+                // XACT_STATE() can report a committable diagnostic statement transaction
+                // after a prior error while @@TRANCOUNT is zero. Do not merely accept it:
+                // prove this target session has zero USER transactions while independently
+                // observed at idle, without running another diagnostic statement on it.
+                Assert.That(state[1], Is.InRange(0, 1), stage + " no doomed transaction");
+                AssertNoIdleUserTransaction(connection, stage);
+            }
+        }
+
+        private static void AssertNoIdleUserTransaction(SqlConnection target, string stage)
+        {
+            int spid;
+            using (var session = new SqlCommand("SELECT @@SPID;", target))
+                spid = Convert.ToInt32(session.ExecuteScalar(), CultureInfo.InvariantCulture);
+            // LocalDB guarded fixture runs as its owner. Inspect target from another
+            // connection while target has no active command; no production DMV permission required.
+            using (var observer = new SqlConnection(target.ConnectionString))
+            {
+                observer.Open();
+                using (var command = new SqlCommand(@"SELECT COUNT(*) FROM sys.dm_tran_session_transactions
+                    WHERE session_id=@id AND is_user_transaction=1;", observer))
+                {
+                    command.Parameters.AddWithValue("@id", spid);
+                    Assert.That(Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture), Is.Zero,
+                        stage + " idle target has no user transaction");
+                }
+            }
+        }
+
         private static int[] BatchSessionState(SqlConnection connection, SqlTransaction tx = null)
         {
-            using (var command = new SqlCommand(@"SELECT @@TRANCOUNT, XACT_STATE(),
+            using (var command = new SqlCommand(@"DECLARE @tran int, @xact int;
+                SET @tran=@@TRANCOUNT; SET @xact=XACT_STATE();
+                SELECT @tran, @xact,
                 CASE WHEN (@@OPTIONS & 16384)=16384 THEN 1 ELSE 0 END,
                 CASE WHEN (@@OPTIONS & 512)=512 THEN 1 ELSE 0 END,
                 @@LOCK_TIMEOUT,
