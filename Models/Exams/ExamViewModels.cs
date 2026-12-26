@@ -5,6 +5,7 @@ using System.Linq;
 using System.Web.Mvc;
 using System.Web.Routing;
 using itexam_v2.Common.Enums;
+using itexam_v2.Helpers;
 
 namespace itexam_v2.Models.Exams
 {
@@ -277,6 +278,12 @@ namespace itexam_v2.Models.Exams
             CapturedAt.HasValue && CaptureError == null;
         public bool HasVerifiedOriginal => !ScopeMismatch && HasPrivateDriveFile && DriveLockedAt.HasValue && DriveVerifiedAtUtc.HasValue &&
             string.IsNullOrWhiteSpace(CaptureError);
+
+        // DriveVerifiedAtUtc has an explicit UTC verification writer. The legacy
+        // DriveLockedAt/CapturedAt values are deliberately not converted.
+        public string DriveVerifiedAtVietnamText => HasVerifiedOriginal
+            ? VerifiedUtcInstant.FormatKnownUtcColumnForVietnam(DriveVerifiedAtUtc, "HH:mm:ss dd/MM/yyyy")
+            : null;
 
         public string OriginalViewUrl
         {

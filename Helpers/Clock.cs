@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 namespace itexam_v2.Helpers
 {
@@ -32,6 +33,22 @@ namespace itexam_v2.Helpers
             // Converting an explicitly known UTC instant avoids using the IIS server's zone.
             return TimeZoneInfo.ConvertTime(new DateTimeOffset(RequireUtc(utc)),
                 TimeZoneInfo.FindSystemTimeZoneById("SE Asia Standard Time"));
+        }
+
+        // Reader-only bridge for columns with an independently established UTC-only
+        // writer contract. SQL DateTime/datetime2 loses Kind; do not apply this to
+        // legacy timestamps, copied deadlines, or unknown history. A Local kind is
+        // unexpected and must not be silently relabeled.
+        internal static DateTime? FromKnownUtcColumn(DateTime? value)
+        {
+            if (!value.HasValue || value.Value.Kind == DateTimeKind.Local) return null;
+            return value.Value.Kind == DateTimeKind.Utc ? value.Value : DateTime.SpecifyKind(value.Value, DateTimeKind.Utc);
+        }
+
+        internal static string FormatKnownUtcColumnForVietnam(DateTime? value, string format)
+        {
+            var utc = FromKnownUtcColumn(value);
+            return utc.HasValue ? ToVietnamDisplay(utc.Value).ToString(format, CultureInfo.InvariantCulture) : null;
         }
 
         private static DateTime RequireUtc(DateTime value)

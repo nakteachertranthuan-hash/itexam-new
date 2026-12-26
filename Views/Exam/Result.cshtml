@@ -367,7 +367,17 @@
                                     {
                                         if (artifact.HasVerifiedOriginal && isTeacherOrAdmin)
                                         {
-                                            <div class="alert alert-success small py-1">Đã khóa quyền sửa và xác minh đúng giờ lúc @(DateTime.SpecifyKind(artifact.DriveVerifiedAtUtc.Value, DateTimeKind.Utc).ToLocalTime().ToString("HH:mm:ss dd/MM/yyyy")).</div>
+                                            <div class="alert alert-success small py-1">
+                                                Đã khóa quyền sửa và xác minh đúng giờ
+                                                @if (!string.IsNullOrWhiteSpace(artifact.DriveVerifiedAtVietnamText))
+                                                {
+                                                    <text>lúc @artifact.DriveVerifiedAtVietnamText (giờ Việt Nam).</text>
+                                                }
+                                                else
+                                                {
+                                                    <text>(thời điểm hiển thị không xác định).</text>
+                                                }
+                                            </div>
                                             if (!artifact.SubmittedViewerVerifiedAtUtc.HasValue)
                                             {
                                                 <div class="alert alert-warning small py-1">Quyền chỉ xem qua liên kết Drive chưa được xác minh. Bằng chứng nộp đúng giờ vẫn được giữ; có thể xem qua ITExam khi quyền truy cập được xác minh.</div>

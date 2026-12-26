@@ -2,6 +2,7 @@ using System;
 using itexam_v2.Common.Enums;
 using itexam_v2.Helpers;
 using itexam_v2.Models.Entities;
+using itexam_v2.Models.Exams;
 using itexam_v2.Services.Exams;
 using NUnit.Framework;
 
@@ -93,6 +94,31 @@ namespace ItExam.Tests
             Assert.That(local.DateTime, Is.EqualTo(new DateTime(2026, 12, 26, 3, 15, 0)));
             Assert.That(local.UtcDateTime, Is.EqualTo(utc));
             Assert.That(utc.Kind, Is.EqualTo(DateTimeKind.Utc));
+        }
+
+        [TestCase(DateTimeKind.Utc)]
+        [TestCase(DateTimeKind.Unspecified)]
+        public void DriveVerificationVietnamDisplayUsesKnownUtcNotHostTime(DateTimeKind kind)
+        {
+            var verified = new DateTime(2026,12,25,20,15,30,kind);
+            var legacyLock = new DateTime(2026,12,26,3,14,0,DateTimeKind.Unspecified);
+            var legacyCapture = legacyLock.AddSeconds(1);
+            var summary = new ExamPracticeArtifactSummary { AppType=WorkspaceAppType.GoogleDocs,
+                HasDriveFile=true, HasPrivateDriveFile=true, DriveLockedAt=legacyLock,
+                CapturedAt=legacyCapture, DriveVerifiedAtUtc=verified };
+            Assert.That(summary.HasVerifiedOriginal,Is.True);
+            Assert.That(summary.OriginalViewUrl,Is.Null,"Display does not grant direct Drive access.");
+            Assert.That(summary.DriveVerifiedAtVietnamText,Is.EqualTo("03:15:30 26/12/2026"));
+            Assert.That(summary.DriveVerifiedAtUtc.Value.Kind,Is.EqualTo(kind));
+            Assert.That(summary.DriveLockedAt.Value.Ticks,Is.EqualTo(legacyLock.Ticks));
+            Assert.That(summary.CapturedAt.Value.Ticks,Is.EqualTo(legacyCapture.Ticks));
+            summary.ScopeMismatch=true;
+            Assert.That(summary.DriveVerifiedAtVietnamText,Is.Null);
+            summary.ScopeMismatch=false;
+            summary.DriveVerifiedAtUtc=DateTime.SpecifyKind(verified,DateTimeKind.Local);
+            Assert.That(summary.DriveVerifiedAtVietnamText,Is.Null,"Unexpected typed local value must not be relabeled.");
+            summary.DriveVerifiedAtUtc=null;
+            Assert.That(summary.DriveVerifiedAtVietnamText,Is.Null);
         }
 
         [TestCase(DateTimeKind.Unspecified)]
