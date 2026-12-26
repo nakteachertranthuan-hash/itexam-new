@@ -2,7 +2,7 @@ name: ITExam next integrated Windows verification
 on:
   push:
     branches:
-      - qa/exam03-historical-disclosure-20261226
+      - qa/exam03-practice-snapshot-identity-20261226
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    if: github.ref == 'refs/heads/qa/exam03-historical-disclosure-20261226'
+    if: github.ref == 'refs/heads/qa/exam03-practice-snapshot-identity-20261226'
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -22,7 +22,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:GITHUB_REF -cne 'refs/heads/qa/exam03-historical-disclosure-20261226') { throw 'Integration branch only.' }
+          if ($env:GITHUB_REF -cne 'refs/heads/qa/exam03-practice-snapshot-identity-20261226') { throw 'Integration branch only.' }
           $actual = (& git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Unexpected integration source commit.' }
           if ((& git status --porcelain --untracked-files=no)) { throw 'Tracked checkout must be clean.' }
@@ -33,10 +33,19 @@ jobs:
             'Migrations/202612261515000_AddSubmittedViewerVerification.cs' = 'f08fa35f930d520ade636abde8d059a8c97c3609'
             'Migrations/202612261515000_AddSubmittedViewerVerification.Designer.cs' = '1c508c2a882d7f176a05fe8e81a37cf3a42dd4b0'
             'Migrations/202612261515000_AddSubmittedViewerVerification.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
+            'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.cs' = 'a5c545a27b66582d593723b3acbe7e326511ef06'
+            'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.Designer.cs' = '63f84e3e6bf0b7254680f28ce374a894abb5d270'
+            'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
+            'Migrations/202612261535000_AddPracticeWriterIntentJournal.cs' = '8d7beea9733e52bcdb66546377b04a6a776530de'
+            'Migrations/202612261535000_AddPracticeWriterIntentJournal.Designer.cs' = '7a1ebf15eff73b665640440853e137cb40737afb'
+            'Migrations/202612261535000_AddPracticeWriterIntentJournal.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
+            'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.cs' = 'de95bcabca13f43dd1fcf646d1e78a12402255fe'
+            'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.Designer.cs' = 'c2e248a975221fc78074292b32f314f1ab1ea552'
+            'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
           }
           foreach ($path in $pins.Keys) {
             $blob = (& git rev-parse ("HEAD:" + $path)).Trim()
-            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43/44 pin changed.' }
+            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43–47 pin changed.' }
           }
       - uses: microsoft/setup-msbuild@v2
       - name: Verify tracked private-file and secret-shape guard
