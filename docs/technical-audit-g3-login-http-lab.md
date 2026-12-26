@@ -1,0 +1,95 @@
+# Standalone synthetic HTTP login workload — pluggable lab contract
+
+This suite is benchmark tooling only. It must run inside the independently
+reviewed ephemeral GitHub-hosted full IIS / local SQL Express harness, with an
+explicit approved lock for the exact combined G1+CNG runtime source, static
+43-migration schema and verified materialized runtime. No deployment package
+or live Plesk/site/production access. Do not invoke against an unpinned runtime.
+
+## Harness prerequisites
+
+- Exact reserved HTTPS alias `https://itexam-load.staging.example:18443`,
+  hosts/binding to IPv4 loopback, valid trusted lab certificate. Verify firewall
+  isolation of external interfaces for owned IIS, SQL and client executables;
+  no real credentials, Drive/email/OAuth, proxies or cloud load exports.
+- Local SQL Express `tcp:127.0.0.1,15433`, catalog `ITExam_LoadTest_CI`,
+  metadata markers `ITExam.LoadTest=isolated-staging` and
+  `ITExam.RuntimeSourceSha=<exact 40-character lowercase source SHA>`.
+  Exact 43 migration history including
+  `202612260815000_AddLocalLoginThrottle`; SQL-backed ASP.NET session table;
+  private synthetic data only and zero Drive/workspace rows. Use separately
+  scoped non-admin Windows SQL client/web identities and existing scope proof.
+- Run seed/reconcile only under restricted `ITExamLabClient` identity via the
+  harness, environment `LAB_EXPECTED_NAME=<host>\ITExamLabClient`; SQL verifies
+  exact original/effective login, NTLM, loopback, markers, reader/writer and
+  no sysadmin/db_owner/db_ddladmin. Dedicated synthetic `LOADTEST_PASSWORD`
+  (12–128 chars) supplied through process environment, not command line/log.
+- Build and test exact runtime in its isolated workflow; no actual target
+  Windows trust/CNG availability is established by this lab. Keep native
+  writer HOLD until separately verified on approved target QA and rollback
+  review. This suite measures full MVC endpoint behavior, not just CNG.
+
+## Workload phase
+
+Use fresh private database/owned site for login workload. Valid tiers **30,
+100, 150** first, then mixed tier **30 valid + 12 known wrong + 12 unknown**.
+Each tier creates fresh fixture labels. Do not continue after lower tier
+failure. Retain only aggregate synthetic evidence and reconcile while owned
+site/SQL are still available. Do not replay a failed tier against used users.
+
+Copy `login_scope.py`, `seed_login.py`, `reconcile_login.py` into the restricted
+client tools directory under the reviewed harness. For each tier invoke
+`seed_login.py` using guarded parameters:
+
+```text
+--database ITExam_LoadTest_CI --port 15433 --runtime-sha <exact SHA>
+--run <fresh lowercase alphanumeric 3–12 chars> --students <30|100|150>
+--mode <valid|mixed>
+```
+
+Capture stdout as the fixture JSON (aggregate prefix/counts/runtime SHA/baseline
+only). Seeds use unique random salts, 50% legacy 10k and 50% current 600k
+PBKDF2-HMAC-SHA256, separate fake school/classes, no actual student identity.
+
+Set k6 environment:
+```text
+TARGET_URL=https://itexam-load.staging.example:18443
+STAGING_HOSTS=itexam-load.staging.example
+QA_PREFIX=<fixture QA_PREFIX>
+STUDENTS=<fixture STUDENTS>
+LOGIN_MODE=<fixture LOGIN_MODE>
+LOGIN_WINDOW_SECONDS=30
+K6_NO_USAGE_REPORT=true
+K6_INSECURE_SKIP_TLS_VERIFY=false
+```
+Run pinned k6 on `loadtest/login.js` with `--summary-export` to private report
+directory and `--summary-trend-stats=avg,min,med,max,p(90),p(95),p(99)`.
+No per-user logs, HTTP debug/body dumps, cloud metrics or secret arguments.
+
+Every VU fetches the actual MVC login form and anti-forgery token, reaches one
+common barrier, submits POST /Account/Login without automatic redirects.
+Valid login must redirect locally to /Exam, then same cookie jar GET /Exam
+must render status 200 with a valid logout CSRF form. Denied known/unknown/
+throttled attempt must render the identical generic denial and be redirected
+to login by the protected route. We do not logout before private SQL
+reconciliation; final owned lab shutdown/cleanup removes synthetic sessions.
+Measure login POST, end-to-end valid/denied and protected GET p50/p95/p99,
+exact success/denied counters, no invented production latency SLA.
+
+Run `reconcile_login.py` under the same restricted SQL client, with the same
+seed parameters and `--fixture <fixture JSON> --summary <k6 summary JSON>`.
+It checks exact expected metric counts/Rate values, uniquely admitted active
+stamps and 600k upgrades for all synthetic valid accounts, protected route
+proof and SQL session row increase, no successful leftover account/pair
+reservations; hostile mixed tier must preserve denied account/session state,
+consume exactly eight pair attempts per known/unknown identity and sixteen
+long network reservations. The short burst generation count is reported
+separately since a long run may cross its 30-second reset. The previous
+exam/answer/login-transfer row counts remain unchanged. No raw usernames,
+IDs, stamps, password hashes or credentials are printed.
+
+Offline tests: `node loadtest/test_login_staging.mjs`,
+`node --input-type=module --check < loadtest/login.js`,
+`python -B loadtest/test_login_scope.py` (parser includes pinned k6 legacy
+`Rate.value` summary format and newer nested format). These do not execute
+IIS or SQL. Actual HTTP evidence remains pending approved harness pins.
