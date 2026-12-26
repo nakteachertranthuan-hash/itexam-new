@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "approved": false,
+  "repository": "nakteachertranthuan-hash/itexam-new",
+  "repository_id": 1471092931,
+  "lab_ref": "refs/heads/refactor/technical-audit-g3-current-login-lab",
+  "candidate": {
+    "source_commit": "UNSET_LATEST_INTEGRATED_CAP5",
+    "source_tree": "UNSET",
+    "head_branch": "UNSET",
+    "run_id": 0,
+    "run_attempt": 0,
+    "test_count": 0,
+    "test_passed": 0,
+    "nunit": {
+      "id": 0,
+      "name": "UNSET_EXACT_INTEGRATED_NUNIT",
+      "zip_sha256": "UNSET",
+      "zip_bytes": 0,
+      "xml_sha256": "UNSET",
+      "xml_bytes": 0
+    }
+  },
+  "runtime": {
+    "id": 0,
+    "name": "UNSET_EXACT_LAB_OVERLAY",
+    "zip_sha256": "UNSET",
+    "zip_bytes": 0,
+    "manifest_sha256": "UNSET",
+    "manifest_bytes": 0,
+    "dll_sha256": "UNSET",
+    "dll_bytes": 0,
+    "files_count": 0,
+    "overlay_count": 0,
+    "total_bytes": 0,
+    "review_paths": []
+  },
+  "schema": {
+    "id": 0,
+    "name": "UNSET_EXACT_LAB_STATIC_SCHEMA",
+    "zip_sha256": "UNSET",
+    "zip_bytes": 0,
+    "manifest_sha256": "UNSET",
+    "manifest_bytes": 0,
+    "sql_sha256": "UNSET",
+    "sql_bytes": 0,
+    "ids_sha256": "UNSET",
+    "ids_bytes": 0,
+    "migration_ids": [],
+    "generator_sha256": "UNSET",
+    "generator_blob_sha": "UNSET"
+  },
+  "supplements": [],
+  "k6_exe_sha256": "UNSET",
+  "policy": {
+    "writer_iterations": 10000,
+    "auto_rehash": false,
+    "account_limit": 5,
+    "pair_limit": 5,
+    "window_seconds": 300,
+    "suspicious_pair_limit": 2,
+    "password_helper_blob_sha": "bd368490d2f1ca42559d4169071a672af8c85b8c",
+    "throttle_blob_sha": "UNSET_EXACT_INTEGRATED_REVIEW",
+    "orchestrator_blob_sha": "UNSET_EXACT_INTEGRATED_REVIEW"
+  }
+}
