@@ -839,7 +839,7 @@ SET @inserted += @@ROWCOUNT;
             }
 
             var attempt = await FinalizedResultAttempts(query)
-                .Select(AttemptResultProjection)
+                .Select(currentUser.IsStudent ? StudentAttemptResultProjection : AttemptResultProjection)
                 .FirstOrDefaultAsync();
 
             if (attempt == null)
@@ -1786,7 +1786,10 @@ SET @inserted += @@ROWCOUNT;
             public ExamQuestionReviewViewModel Review { get; set; }
         }
 
-        private static readonly Expression<Func<ExamAttempt, AttemptResultRow>> AttemptResultProjection = attempt =>
+        private static readonly Expression<Func<ExamAttempt, AttemptResultRow>> AttemptResultProjection = ResultProjection(allowLiveQuestion: true);
+        private static readonly Expression<Func<ExamAttempt, AttemptResultRow>> StudentAttemptResultProjection = ResultProjection(allowLiveQuestion: false);
+
+        private static Expression<Func<ExamAttempt, AttemptResultRow>> ResultProjection(bool allowLiveQuestion) => attempt =>
             new AttemptResultRow
             {
                 AllowStudentViewResult = attempt.Exam != null && attempt.Exam.AllowStudentViewResult,
@@ -1815,27 +1818,28 @@ SET @inserted += @@ROWCOUNT;
                 Answers = from ans in attempt.Answers
                           let pinned = ans.QuestionTypeAtStart.HasValue
                           let questionType = pinned ? ans.QuestionTypeAtStart.Value
-                              : ans.Question == null ? default(QuestionType) : ans.Question.QuestionType
+                              : !allowLiveQuestion || ans.Question == null ? default(QuestionType) : ans.Question.QuestionType
                           select new ResultAnswerRow
                           {
                               Id = ans.Id,
                               SchoolId = ans.Question == null ? null : ans.Question.SchoolId,
-                              HasQuestion = pinned || ans.Question != null,
+                              HasQuestion = !allowLiveQuestion || pinned || ans.Question != null,
                               Review = new ExamQuestionReviewViewModel
                               {
                                   QuestionId = ans.QuestionId,
                                   QuestionType = questionType,
-                                  ContentHtml = pinned ? ans.ContentHtmlAtStart : ans.Question == null ? null : ans.Question.ContentHtml,
+                                  HistoricalContentUnavailable = !allowLiveQuestion && !pinned,
+                                  ContentHtml = pinned ? ans.ContentHtmlAtStart : !allowLiveQuestion || ans.Question == null ? null : ans.Question.ContentHtml,
                                   OptionsJson = questionType == QuestionType.CloudPractice ? null
-                                      : pinned ? ans.OptionsJsonAtStart : ans.Question == null ? null : ans.Question.OptionsJson,
+                                      : pinned ? ans.OptionsJsonAtStart : !allowLiveQuestion || ans.Question == null ? null : ans.Question.OptionsJson,
                                   AnswerKeyJson = questionType == QuestionType.CloudPractice ? null
-                                      : pinned ? ans.AnswerKeyJsonAtStart : ans.Question == null ? null : ans.Question.AnswerKeyJson,
+                                      : pinned ? ans.AnswerKeyJsonAtStart : !allowLiveQuestion || ans.Question == null ? null : ans.Question.AnswerKeyJson,
                                   StudentAnswerJson = ans.StudentAnswerJson,
                                   IsCorrect = ans.IsCorrect,
                                   EarnedScore = ans.EarnedScore,
                                   MaxScore = ans.MaxScoreAtStart,
                                   ExplanationHtml = pinned ? ans.ExplanationHtmlAtStart
-                                      : ans.Question == null ? null : ans.Question.ExplanationHtml,
+                                      : !allowLiveQuestion || ans.Question == null ? null : ans.Question.ExplanationHtml,
                                   RequiresManualGrading = ans.RequiresManualGrading,
                                   IsManuallyGraded = ans.ManualGradedAt.HasValue,
                                   TeacherFeedback = ans.TeacherFeedback
@@ -1844,10 +1848,12 @@ SET @inserted += @@ROWCOUNT;
             };
 
         private static readonly Func<ExamAttempt, AttemptResultRow> ProjectAttemptResult = AttemptResultProjection.Compile();
+        private static readonly Func<ExamAttempt, AttemptResultRow> ProjectStudentAttemptResult = StudentAttemptResultProjection.Compile();
 
         internal static ExamAttemptResultViewModel BuildAttemptResult(ExamAttempt attempt, UserSessionModel currentUser = null,
             IList<ExamPracticeArtifactSummary> artifacts = null) =>
-            BuildAttemptResult(ProjectAttemptResult(attempt), currentUser, artifacts);
+            BuildAttemptResult(currentUser != null && currentUser.IsStudent
+                ? ProjectStudentAttemptResult(attempt) : ProjectAttemptResult(attempt), currentUser, artifacts);
 
         private static ExamAttemptResultViewModel BuildAttemptResult(AttemptResultRow attempt, UserSessionModel currentUser,
             IList<ExamPracticeArtifactSummary> artifacts)

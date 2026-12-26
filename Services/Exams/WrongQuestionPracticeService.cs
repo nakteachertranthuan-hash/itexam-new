@@ -45,6 +45,14 @@ namespace itexam_v2.Services.Exams
         internal class WrongAnswerProjection
         {
             public int QuestionId { get; set; }
+            // Only immutable released snapshot fields are selected by the SQL query.
+            public int AnswerId { get; set; }
+            public QuestionType? SnapshotType { get; set; }
+            public QuestionScoringRule? SnapshotRule { get; set; }
+            public string SnapshotContent { get; set; }
+            public string SnapshotOptions { get; set; }
+            public string SnapshotKey { get; set; }
+            public string SnapshotExplanation { get; set; }
             public Question Question { get; set; }
             public int ExamId { get; set; }
             public string ExamTitle { get; set; }
@@ -63,7 +71,49 @@ namespace itexam_v2.Services.Exams
                 && !a.IsCorrect
                 && a.Question != null
                 && a.Question.IsActive
-                && a.Question.QuestionType != QuestionType.CloudPractice);
+                && a.QuestionTypeAtStart.HasValue
+                && a.ScoringRuleAtStart.HasValue
+                && a.QuestionTypeAtStart != QuestionType.CloudPractice
+                && !a.RequiresManualGrading);
+        }
+
+        private static IQueryable<WrongAnswerProjection> ReleasedSnapshotRows(IQueryable<ExamAttemptAnswer> answers)
+        {
+            return answers.Select(a => new WrongAnswerProjection
+            {
+                AnswerId = a.Id,
+                QuestionId = a.QuestionId,
+                ExamId = a.Attempt.ExamId,
+                ExamTitle = a.Attempt.Exam.Title,
+                SubmittedAt = a.Attempt.SubmitTime ?? a.Attempt.StartTime,
+                SnapshotType = a.QuestionTypeAtStart,
+                SnapshotRule = a.ScoringRuleAtStart,
+                SnapshotContent = a.ContentHtmlAtStart,
+                SnapshotOptions = a.OptionsJsonAtStart,
+                SnapshotKey = a.AnswerKeyJsonAtStart,
+                SnapshotExplanation = a.ExplanationHtmlAtStart
+            });
+        }
+
+        private static IEnumerable<WrongAnswerProjection> ValidReleasedSnapshots(IEnumerable<WrongAnswerProjection> rows)
+        {
+            foreach (var row in rows)
+            {
+                if (!row.SnapshotType.HasValue || !row.SnapshotRule.HasValue ||
+                    !Enum.IsDefined(typeof(QuestionType), row.SnapshotType.Value) ||
+                    !Enum.IsDefined(typeof(QuestionScoringRule), row.SnapshotRule.Value) ||
+                    row.SnapshotType == QuestionType.CloudPractice ||
+                    !QuestionJson.KeyMatchesOptions(row.SnapshotType.Value, row.SnapshotOptions, row.SnapshotKey))
+                    continue;
+                row.Question = new Question
+                {
+                    Id = row.QuestionId, IsActive = true,
+                    QuestionType = row.SnapshotType.Value, ScoringRule = row.SnapshotRule.Value,
+                    ContentHtml = row.SnapshotContent, OptionsJson = row.SnapshotOptions,
+                    AnswerKeyJson = row.SnapshotKey, ExplanationHtml = row.SnapshotExplanation
+                };
+                yield return row;
+            }
         }
 
         public async Task<model_Result<WrongQuestionPracticePageViewModel>> GetWrongQuestionsAsync(
@@ -79,16 +129,10 @@ namespace itexam_v2.Services.Exams
             int studentId = student.UserId;
             int schoolId = student.SchoolId.Value;
 
-            var wrongRows = await PublishedWrongAnswers(_db.ExamAttemptAnswers.AsNoTracking(), studentId, schoolId)
-                .Select(a => new WrongAnswerProjection
-                {
-                    QuestionId = a.QuestionId,
-                    Question = a.Question,
-                    ExamId = a.Attempt.ExamId,
-                    ExamTitle = a.Attempt.Exam.Title,
-                    SubmittedAt = a.Attempt.SubmitTime ?? a.Attempt.StartTime
-                })
+            var candidates = await ReleasedSnapshotRows(
+                    PublishedWrongAnswers(_db.ExamAttemptAnswers.AsNoTracking(), studentId, schoolId))
                 .ToListAsync();
+            var wrongRows = ValidReleasedSnapshots(candidates).ToList();
 
             var progressRows = await _db.StudentWrongQuestionProgresses
                 .AsNoTracking()
@@ -117,17 +161,15 @@ namespace itexam_v2.Services.Exams
             int schoolId = student.SchoolId.Value;
 
             // Xác minh câu hỏi thực sự nằm trong tập câu làm sai của chính học sinh (chống dò câu hỏi trái phép)
-            var latestWrong = await PublishedWrongAnswers(_db.ExamAttemptAnswers.AsNoTracking(), studentId, schoolId)
-                .Include(a => a.Question)
-                .Include(a => a.Attempt)
-                .Include(a => a.Attempt.Exam)
-                .Where(a => a.QuestionId == input.QuestionId)
-                .OrderByDescending(a => a.Attempt.SubmitTime ?? a.Attempt.StartTime)
-                .FirstOrDefaultAsync();
+            var candidates = await ReleasedSnapshotRows(PublishedWrongAnswers(_db.ExamAttemptAnswers.AsNoTracking(), studentId, schoolId)
+                .Where(a => a.QuestionId == input.QuestionId))
+                .OrderByDescending(a => a.SubmittedAt).ThenByDescending(a => a.AnswerId)
+                .ToListAsync();
+            var latestWrong = ValidReleasedSnapshots(candidates).FirstOrDefault();
 
             if (latestWrong == null || latestWrong.Question == null)
             {
-                return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail("Câu hỏi không nằm trong danh sách câu làm sai của bạn.");
+                return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail("Câu hỏi ôn tập không khả dụng hoặc chưa được công bố.");
             }
 
             Question question = latestWrong.Question;
@@ -135,7 +177,7 @@ namespace itexam_v2.Services.Exams
                 return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail("Dữ liệu câu trả lời ôn tập không hợp lệ.");
             if (!QuestionJson.KeyMatchesOptions(question.QuestionType, question.OptionsJson, question.AnswerKeyJson))
                 return model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail("Dữ liệu đáp án gốc cần giáo viên kiểm tra.");
-            DateTime lastWrongUtc = ToUtcSafe(latestWrong.Attempt.SubmitTime ?? latestWrong.Attempt.StartTime);
+            DateTime lastWrongUtc = ToUtcSafe(latestWrong.SubmittedAt);
 
             IQuestionStrategy strategy = _questionStrategyFactory.GetStrategy(question.QuestionType);
             var gradeOutcome = strategy.Grade(question.AnswerKeyJson, input.StudentAnswerJson, 1m, question.ScoringRule);
@@ -221,7 +263,7 @@ namespace itexam_v2.Services.Exams
                 .GroupBy(r => r.QuestionId)
                 .Select(g =>
                 {
-                    var ordered = g.OrderByDescending(x => x.SubmittedAt).ToList();
+                    var ordered = g.OrderByDescending(x => x.SubmittedAt).ThenByDescending(x => x.AnswerId).ToList();
                     var latest = ordered[0];
                     progressMap.TryGetValue(g.Key, out StudentWrongQuestionProgress prog);
 

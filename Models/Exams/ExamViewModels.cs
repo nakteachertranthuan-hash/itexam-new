@@ -220,6 +220,7 @@ namespace itexam_v2.Models.Exams
     /// </summary>
     public class ExamQuestionReviewViewModel
     {
+        public bool HistoricalContentUnavailable { get; set; }
         public int QuestionId { get; set; }
         public int DisplayOrder { get; set; }
         public QuestionType QuestionType { get; set; }
