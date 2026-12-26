@@ -33,3 +33,5 @@ This document describes a proposed future contract, not implemented durable impo
 **Product decision:** retain existing 10,000-round PBKDF2 password writer/format, no automatic rehash or forced password change. SEC-08 deferred. Import durability does not change credential cost/format.
 
 **Latest login policy decision:** cap five failures per canonical account and pair in the existing five-minute temporary window across aliases/peers, correct proof releases only its own reservation, no whole-school NAT blanket lock, retain PBKDF2 10k/no rehash. Separate G1 reviewed implementation only; not part of this import fixture/runtime.
+
+Characterization harness correction: run 51940009812 independently proved actual child crash-after-commit/replay-no-code, process-local cache replacement, and owner revoke/cancel baseline; 1215/1216. Concurrent SQL children reached preparation but stdin signal was rejected; use an exact random-prefix Local OS event with bounded 30-second wait and both children READY before release. No app behavior or schema changed. Retain prior bootstrap failure and this barrier failure; only the final success proves all four cases.

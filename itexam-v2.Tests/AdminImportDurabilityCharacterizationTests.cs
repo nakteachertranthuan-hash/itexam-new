@@ -74,15 +74,18 @@ namespace itexam_v2.Tests
         {
             string cs = PrivateFixture();
             string prefix = "import-probe-" + Guid.NewGuid().ToString("N");
+            using (var release = new EventWaitHandle(false, EventResetMode.ManualReset,
+                AdminImportProcessProbe.ReleaseName(prefix), out bool createdNew))
             using (var first = Child.Start("concurrent", prefix, cs))
             using (var second = Child.Start("concurrent", prefix, cs))
             {
+                Assert.That(createdNew, Is.True, "Owned fresh synthetic local process release signal.");
                 var ready = await Task.WhenAll(first.ReadAsync(), second.ReadAsync());
                 Assert.That(ready.Select(x => x[0]), Is.EqualTo(new[] { "READY", "READY" }));
                 Assert.That(ready[0][1], Is.Not.EqualTo(ready[1][1]));
                 // Both independent processes parsed and validated the same workbook
                 // before either starts inserting. The SQL unique constraints arbitrate.
-                first.Go(); second.Go();
+                release.Set();
                 var done = await Task.WhenAll(first.ReadAsync(), second.ReadAsync());
                 Assert.That(done.Select(x => x[0]), Is.EqualTo(new[] { "DONE", "DONE" }));
                 Assert.That(done.Sum(x => int.Parse(x[2])), Is.EqualTo(2), "Exactly two accounts created in total.");
@@ -269,6 +272,7 @@ namespace itexam_v2.Tests
             db.Database.Connection.ConnectionString=cs;
             return db;
         }
+        internal static string ReleaseName(string prefix) => @"Local\ITExam-Synthetic-Import-" + prefix;
         internal static Stream Workbook(string prefix,string className,string year)
         {
             var template=AdminUserImport.BuildTemplate("Synthetic school",year,
@@ -333,7 +337,14 @@ namespace itexam_v2.Tests
                         (processed,total,created,errors)=>
                         {
                             if(mode=="concurrent" && processed==0)
-                            { Write("READY"); if(Console.ReadLine()!="go") throw new OperationCanceledException(); }
+                            {
+                                using (var release=EventWaitHandle.OpenExisting(ReleaseName(prefix)))
+                                {
+                                    Write("READY");
+                                    if(!release.WaitOne(TimeSpan.FromSeconds(30)))
+                                        throw new TimeoutException("Owned synthetic SQL process barrier.");
+                                }
+                            }
                             if(mode=="crash-after-commit" && processed==2 && created==2 && errors==0)
                                 Environment.Exit(23); // child-only crash after account commit and before job receipt
                         },CancellationToken.None);
