@@ -19,6 +19,17 @@ jobs:
         with:
           persist-credentials: false
       - uses: microsoft/setup-msbuild@v2
+      - name: Verify tracked private-file and secret-shape guard
+        shell: powershell
+        run: |
+          python -B tools/check_tracked_secrets.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/check_tracked_secrets.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify read-only QA config guard offline
+        shell: powershell
+        run: |
+          & .\tools\Test-QAConfig-ReadOnlyFixture.ps1
       - name: Prepare disposable configuration
         shell: powershell
         run: |
