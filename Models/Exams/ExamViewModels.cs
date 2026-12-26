@@ -267,11 +267,14 @@ namespace itexam_v2.Models.Exams
         public DateTime? SubmittedViewerVerifiedAtUtc { get; set; }
         public string SubmittedViewerError { get; set; }
         public string CaptureError { get; set; }
+        // A persisted artifact whose school/student disagrees with its attempt is never
+        // evidence for grading and must not reveal any file metadata.
+        public bool ScopeMismatch { get; set; }
 
-        public bool HasPdfSnapshot => AppType != WorkspaceAppType.DrawIO && HasContent;
-        public bool HasArchivedPdfPreview => HasPdfSnapshot && ContentType == "application/pdf" &&
+        public bool HasPdfSnapshot => !ScopeMismatch && AppType != WorkspaceAppType.DrawIO && HasContent;
+        public bool HasArchivedPdfPreview => !ScopeMismatch && HasPdfSnapshot && ContentType == "application/pdf" &&
             CapturedAt.HasValue && CaptureError == null;
-        public bool HasVerifiedOriginal => HasPrivateDriveFile && DriveLockedAt.HasValue && DriveVerifiedAtUtc.HasValue &&
+        public bool HasVerifiedOriginal => !ScopeMismatch && HasPrivateDriveFile && DriveLockedAt.HasValue && DriveVerifiedAtUtc.HasValue &&
             string.IsNullOrWhiteSpace(CaptureError);
 
         public string OriginalViewUrl
@@ -298,7 +301,7 @@ namespace itexam_v2.Models.Exams
         /// <summary>
         /// Ảnh PNG chỉ nhận trong giờ thi; bài Google Drive phải có tệp gốc riêng tư đã khóa và xác minh.
         /// </summary>
-        public bool IsVerifiedOnTime => string.IsNullOrWhiteSpace(CaptureError) &&
+        public bool IsVerifiedOnTime => !ScopeMismatch && string.IsNullOrWhiteSpace(CaptureError) &&
             (AppType == WorkspaceAppType.DrawIO
                 ? HasContent
                 : HasVerifiedOriginal);
@@ -306,7 +309,7 @@ namespace itexam_v2.Models.Exams
         /// <summary>
         /// Học sinh đã làm trên Drive nhưng chưa có bản đúng giờ đã xác minh: không được chấm, điểm giữ chờ xử lý sự cố.
         /// </summary>
-        public bool BlocksGrading => (HasDriveFile || HasPdfSnapshot) && !IsVerifiedOnTime;
+        public bool BlocksGrading => ScopeMismatch || ((HasDriveFile || HasPdfSnapshot) && !IsVerifiedOnTime);
     }
 
     public class ExamPracticeWorkspaceViewModel
