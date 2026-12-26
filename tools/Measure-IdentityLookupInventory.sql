@@ -62,12 +62,12 @@ FROM dbo.Users;
 
 -- 3/4. Existing LOWER predicate duplicate groups and member counts, never keys.
 SELECT COUNT_BIG(*) AS UsernameFoldDuplicateGroups,
-    COALESCE(SUM(RowCount), CONVERT(bigint,0)) AS UsernameFoldDuplicateRows
-FROM (SELECT COUNT_BIG(*) AS RowCount FROM dbo.Users WHERE Username IS NOT NULL
+    COALESCE(SUM(RowsInGroup), CONVERT(bigint,0)) AS UsernameFoldDuplicateRows
+FROM (SELECT COUNT_BIG(*) AS RowsInGroup FROM dbo.Users WHERE Username IS NOT NULL
       GROUP BY LOWER(Username) HAVING COUNT_BIG(*) > 1) AS duplicate_groups;
 SELECT COUNT_BIG(*) AS EmailFoldDuplicateGroups,
-    COALESCE(SUM(RowCount), CONVERT(bigint,0)) AS EmailFoldDuplicateRows
-FROM (SELECT COUNT_BIG(*) AS RowCount FROM dbo.Users WHERE Email IS NOT NULL
+    COALESCE(SUM(RowsInGroup), CONVERT(bigint,0)) AS EmailFoldDuplicateRows
+FROM (SELECT COUNT_BIG(*) AS RowsInGroup FROM dbo.Users WHERE Email IS NOT NULL
       GROUP BY LOWER(Email) HAVING COUNT_BIG(*) > 1) AS duplicate_groups;
 
 -- 5. Cross-namespace ambiguity under a shared exact column collation.
@@ -81,14 +81,14 @@ IF @UsernameCollation IS NOT NULL AND @EmailCollation IS NOT NULL
     AND @UsernameCollation COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^A-Za-z0-9_]%'
 BEGIN
     DECLARE @sql nvarchar(max) = N';WITH u AS (
-       SELECT LOWER(Username) COLLATE ' + @UsernameCollation + N' AS Norm, COUNT_BIG(*) AS RowCount
+       SELECT LOWER(Username) COLLATE ' + @UsernameCollation + N' AS Norm, COUNT_BIG(*) AS RowsInGroup
        FROM dbo.Users WHERE Username IS NOT NULL GROUP BY LOWER(Username) COLLATE ' + @UsernameCollation + N'
     ), e AS (
-       SELECT LOWER(Email) COLLATE ' + @UsernameCollation + N' AS Norm, COUNT_BIG(*) AS RowCount
+       SELECT LOWER(Email) COLLATE ' + @UsernameCollation + N' AS Norm, COUNT_BIG(*) AS RowsInGroup
        FROM dbo.Users WHERE Email IS NOT NULL GROUP BY LOWER(Email) COLLATE ' + @UsernameCollation + N'
     ), totals AS (
        SELECT COUNT_BIG(*) AS SharedFoldGroups,
-           COALESCE(SUM(CONVERT(decimal(38,0),u.RowCount)*e.RowCount),CONVERT(decimal(38,0),0)) AS AllAliasPairs
+           COALESCE(SUM(CONVERT(decimal(38,0),u.RowsInGroup)*e.RowsInGroup),CONVERT(decimal(38,0),0)) AS AllAliasPairs
        FROM u JOIN e ON u.Norm=e.Norm
     ), same_account AS (
        SELECT COUNT_BIG(*) AS SameAccountPairs FROM dbo.Users
