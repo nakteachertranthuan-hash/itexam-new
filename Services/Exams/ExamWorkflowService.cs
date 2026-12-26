@@ -1203,7 +1203,8 @@ SET @inserted += @@ROWCOUNT;
                 if (artifact == null)
                     return model_Result<bool>.Fail("Không tìm thấy tệp Google Drive cần xác minh lại.");
 
-                if (artifact.DriveLockedAt.HasValue && artifact.DriveVerifiedAtUtc.HasValue && string.IsNullOrWhiteSpace(artifact.CaptureError))
+                if (ExamPracticeCaptureWorker.HasCaptureEvidence(artifact) && artifact.SubmittedViewerVerifiedAtUtc.HasValue &&
+                    string.IsNullOrWhiteSpace(artifact.SubmittedViewerError))
                     return model_Result<bool>.Success(true);
 
                 await ExamPracticeCaptureOutbox.EnqueueAsync(_db, artifact, attempt.SubmitTime, attempt.ExpiresAt,
@@ -1652,6 +1653,8 @@ SET @inserted += @@ROWCOUNT;
                 CapturedAt = a.CapturedAt,
                 DriveLockedAt = a.DriveLockedAt,
                 DriveVerifiedAtUtc = a.DriveVerifiedAtUtc,
+                SubmittedViewerVerifiedAtUtc = a.SubmittedViewerVerifiedAtUtc,
+                SubmittedViewerError = a.SubmittedViewerError,
                 CaptureError = a.CaptureError
             };
 

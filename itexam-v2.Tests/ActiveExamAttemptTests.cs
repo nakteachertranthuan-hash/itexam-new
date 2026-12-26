@@ -97,6 +97,18 @@ namespace itexam_v2.Tests
             }
 
             migrator.Update(latest);
+            using (var conn = new SqlConnection(sql.ConnectionString))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    command.CommandText = "SELECT CASE WHEN COL_LENGTH('dbo.ExamPracticeArtifacts','SubmittedViewerVerifiedAtUtc') IS NULL AND COL_LENGTH('dbo.ExamPracticeArtifacts','SubmittedViewerError') IS NULL AND COL_LENGTH('dbo.ExamPracticeCaptureJobs','PublicationAttempts') IS NULL THEN 1 ELSE 0 END";
+                    Assert.That(command.ExecuteScalar(), Is.EqualTo(1));
+                }
+            }
+            // The Phase1 state is tested above. Upgrade all additive follow-on migrations before
+            // opening a DbContext built for the current model.
+            migrator.Update();
             using (var db = OpenContext(sql.ConnectionString))
             {
                 Assert.That(db.Database.CompatibleWithModel(true), Is.True);

@@ -50,6 +50,22 @@ jobs:
         run: nuget restore itexam-v2.sln -NonInteractive
       - name: Build Release with Razor compilation
         run: msbuild itexam-v2.sln /m /p:Configuration=Release /p:MvcBuildViews=true /verbosity:minimal
+      - name: Focused G2 fake Drive regression
+        if: github.ref == 'refs/heads/refactor/technical-audit-g2-drive'
+        shell: powershell
+        run: |
+          & .\itexam-v2.Tests\bin\Release\itexam-v2.Tests.exe --test=itexam_v2.Tests.PracticeDriveTests,itexam_v2.Tests.PracticeStorageV2Tests --result=G2TestResult.xml --labels=On
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [xml]$report = Get-Content G2TestResult.xml
+          if ([int]$report.'test-run'.failed -ne 0 -or [int]$report.'test-run'.skipped -ne 0 -or [int]$report.'test-run'.inconclusive -ne 0 -or [int]$report.'test-run'.passed -le 0 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) { throw 'Focused G2 suite did not pass every selected test.' }
+      - name: Publish G2 focused test evidence
+        if: always() && github.ref == 'refs/heads/refactor/technical-audit-g2-drive'
+        uses: actions/upload-artifact@v4
+        with:
+          name: g2-focused-results
+          path: G2TestResult.xml
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Start private SQL Server LocalDB
         shell: powershell
         run: |

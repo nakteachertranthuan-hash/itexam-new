@@ -275,12 +275,23 @@ namespace itexam_v2.Services.Exams
 
         internal static async Task TryPublishSubmittedArtifactAsync(IPracticeFileStorage storage, ExamPracticeArtifact artifact)
         {
+            // V1 drawing content is in SQL, not a Drive file.
+            if (artifact.AppType == WorkspaceAppType.DrawIO && string.IsNullOrWhiteSpace(artifact.DrawingFileId))
+                return;
+
+            artifact.SubmittedViewerVerifiedAtUtc = null;
             try
             {
                 await PublishSubmittedArtifactAsync(storage, artifact);
+                // Provider success includes an effective ACL + owner content restriction readback, not
+                // simply a permissions.create/update response. Capture evidence remains independent.
+                artifact.SubmittedViewerVerifiedAtUtc = DateTime.UtcNow;
+                artifact.SubmittedViewerError = null;
             }
             catch (Exception ex) when (!(ex is OperationCanceledException))
             {
+                artifact.SubmittedViewerError = DriveBusyException.IsBusy(ex)
+                    ? DriveBusyException.UserMessage : "Chưa xác minh được quyền chỉ xem Google Drive. Có thể thử lại.";
                 Trace.TraceWarning("Submitted exam practice sharing failed: attemptId={0}; questionId={1}; exception={2}",
                     artifact.AttemptId, artifact.QuestionId, ex.GetType().Name);
             }
@@ -378,6 +389,8 @@ namespace itexam_v2.Services.Exams
             artifact.DriveVerifiedAtUtc = error == null ? DateTime.UtcNow : (DateTime?)null;
             artifact.DriveVerifiedModifiedUtc = error == null ? verification.ModifiedUtc : null;
             artifact.DriveVerifiedRevisionId = error == null ? verification.RevisionId : null;
+            if (error != null)
+                artifact.SubmittedViewerVerifiedAtUtc = null;
         }
 
         private sealed class OpenPracticeContext

@@ -88,7 +88,7 @@ namespace itexam_v2.Services.Admin
                     var exams = ExamCandidates(db.ExamPracticeArtifacts.AsNoTracking());
                     await RepairAsync<ExamPracticeArtifact>(exams.Select(a => (int?)a.Id),
                         (min, max) => exams.Where(a => a.Id <= max && (!min.HasValue || a.Id > min.Value)).OrderBy(a => a.Id),
-                        a => a.Id, a => ExamPracticeService.PublishSubmittedArtifactAsync(storage, a),
+                        a => a.Id, a => RepairExamViewerAsync(storage, a, stopping),
                         "examArtifactId", RecordProgress, stopping);
                 }
             }
@@ -109,6 +109,33 @@ namespace itexam_v2.Services.Admin
                     _running = false;
                 }
             }
+        }
+
+        private static async Task RepairExamViewerAsync(IPracticeFileStorage storage, ExamPracticeArtifact row, CancellationToken stopping)
+        {
+            // Repair is an explicit admin request, not an implicit migration or mass backfill. Drive
+            // work stays outside SQL, then a fresh row/lease check prevents stale DB publication claims.
+            await ExamPracticeService.TryPublishSubmittedArtifactAsync(storage, row);
+            using (var db = new ItExamDbContext())
+            using (var transaction = db.Database.BeginTransaction())
+            {
+                await ExamPracticeCaptureOutbox.LockAttemptAsync(db, row.AttemptId, stopping);
+                var current = await ExamCandidates(db.ExamPracticeArtifacts).SingleOrDefaultAsync(a => a.Id == row.Id, stopping);
+                if (current == null || current.CloudFileId != row.CloudFileId || current.DrawingFileId != row.DrawingFileId ||
+                    current.DriveVerifiedAtUtc != row.DriveVerifiedAtUtc || current.CapturedAt != row.CapturedAt)
+                    throw new InvalidOperationException("Bài làm đã thay đổi; cần xác minh lại.");
+                await db.Database.SqlQuery<int>("SELECT ArtifactId FROM dbo.ExamPracticeCaptureJobs WITH (UPDLOCK, HOLDLOCK) WHERE ArtifactId=@p0",
+                    row.Id).ToListAsync(stopping);
+                var job = await db.ExamPracticeCaptureJobs.FindAsync(stopping, row.Id);
+                if (job?.LeaseToken.HasValue == true)
+                    throw new InvalidOperationException("Tác vụ đang được worker xử lý.");
+                current.SubmittedViewerVerifiedAtUtc = row.SubmittedViewerVerifiedAtUtc;
+                current.SubmittedViewerError = row.SubmittedViewerError;
+                await db.SaveChangesAsync(stopping);
+                transaction.Commit();
+            }
+            if (!row.SubmittedViewerVerifiedAtUtc.HasValue)
+                throw new InvalidOperationException("Chưa xác minh được quyền chỉ xem Google Drive.");
         }
 
         private static async Task RepairAsync<T>(IQueryable<int?> ids,

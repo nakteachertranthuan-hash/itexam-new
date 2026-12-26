@@ -356,6 +356,10 @@
                                         if (artifact.HasVerifiedOriginal && isTeacherOrAdmin)
                                         {
                                             <div class="alert alert-success small py-1">Đã khóa quyền sửa và xác minh đúng giờ lúc @(DateTime.SpecifyKind(artifact.DriveVerifiedAtUtc.Value, DateTimeKind.Utc).ToLocalTime().ToString("HH:mm:ss dd/MM/yyyy")).</div>
+                                            if (!artifact.SubmittedViewerVerifiedAtUtc.HasValue)
+                                            {
+                                                <div class="alert alert-warning small py-1">Quyền chỉ xem qua liên kết Drive chưa được xác minh. Bằng chứng nộp đúng giờ vẫn được giữ; có thể xem qua ITExam khi quyền truy cập được xác minh.</div>
+                                            }
                                         }
                                         if (artifact.ContentType == "image/png")
                                         {
@@ -517,11 +521,12 @@
                                         <div class="small mt-2"><strong>Nhận xét của giáo viên:</strong> @item.TeacherFeedback</div>
                                     }
 
-                                    @if (canGradePractice && artifact != null && artifact.BlocksGrading && artifact.HasPrivateDriveFile &&
-                                         (artifact.CapturedAt.HasValue || !string.IsNullOrWhiteSpace(artifact.CaptureError)))
+                                    @if (canGradePractice && artifact != null && artifact.HasPrivateDriveFile &&
+                                         ((artifact.BlocksGrading && (artifact.CapturedAt.HasValue || !string.IsNullOrWhiteSpace(artifact.CaptureError))) ||
+                                          (artifact.HasVerifiedOriginal && !artifact.SubmittedViewerVerifiedAtUtc.HasValue)))
                                     {
                                         <button type="button" class="btn btn-sm btn-outline-primary mt-2 practice-recheck" data-question-id="@item.QuestionId">
-                                            Xác minh lại bài làm
+                                            @(artifact.HasVerifiedOriginal ? "Thử lại quyền chỉ xem Drive" : "Xác minh lại bài làm")
                                         </button>
                                     }
 
