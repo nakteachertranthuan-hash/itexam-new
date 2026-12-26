@@ -11,6 +11,7 @@
   <ItemGroup>
     <Reference Include="System" />
     <Reference Include="System.Core" />
+    <Reference Include="System.Runtime.Caching" />
     <Reference Include="System.ComponentModel.DataAnnotations" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.Net.Http" />
@@ -80,6 +81,7 @@
     <Compile Include="AccountActivationTests.cs" />
     <Compile Include="LoginDeviceGuardTests.cs" />
     <Compile Include="AdminUserImportTests.cs" />
+    <Compile Include="AdminImportDurabilityCharacterizationTests.cs" />
     <Compile Include="ActivationReissueTests.cs" />
     <Compile Include="ExamPdfLinksTests.cs" />
     <Compile Include="QuestionWordImportTests.cs" />
