@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Data;
 using System.Data.Common;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
@@ -69,6 +70,7 @@ namespace itexam_v2.Tests
             const string journal = "202612261535000_AddPracticeWriterIntentJournal";
             const string snapshot = "202612261545000_AddWrongPracticeSnapshotIdentity";
             const string closure = "202612261555000_AddPracticeClosureIntents";
+            const string import = "202612261605000_AddDurableStudentImportJobs";
             var migrator = new DbMigrator(new Configuration
             {
                 TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
@@ -77,14 +79,16 @@ namespace itexam_v2.Tests
             const string legacyPayload = "{\"selectedId\":\"A\"}";
             int legacyExamId, legacyAnswerId, legacyArtifactId, legacyProgressId;
             var ordered = migrator.GetLocalMigrations().ToArray();
-            Assert.That(ordered.Length, Is.EqualTo(48));
-            Assert.That(ordered.Skip(41), Is.EqualTo(new[] { latest, throttle, publication, drawing, journal, snapshot, closure }));
+            Assert.That(ordered.Length, Is.EqualTo(49));
+            Assert.That(ordered.Skip(41), Is.EqualTo(new[] { latest, throttle, publication, drawing, journal, snapshot, closure, import }));
             Assert.That(((IMigrationMetadata)new AddPracticeDrawingUploadOutbox()).Target,
                 Is.EqualTo(((IMigrationMetadata)new AddSubmittedViewerVerification()).Target), "Raw 45 must preserve model44.");
             Assert.That(((IMigrationMetadata)new AddPracticeWriterIntentJournal()).Target,
                 Is.EqualTo(((IMigrationMetadata)new AddPracticeDrawingUploadOutbox()).Target), "Raw 46 must preserve model45.");
             Assert.That(((IMigrationMetadata)new AddPracticeClosureIntents()).Target,
                 Is.EqualTo(((IMigrationMetadata)new AddWrongPracticeSnapshotIdentity()).Target), "Raw48 must preserve model47.");
+            Assert.That(((IMigrationMetadata)new AddDurableStudentImportJobs()).Target,
+                Is.EqualTo(((IMigrationMetadata)new AddPracticeClosureIntents()).Target), "Raw49 must preserve model48.");
             migrator.Update();
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             // Rehearse the subsequent rollback/upgrade chain at SQL Server 2016 compatibility.
@@ -97,16 +101,19 @@ namespace itexam_v2.Tests
                     command.ExecuteNonQuery();
                 }
             }
+            AssertExactMigrationStage(sql.ConnectionString, 49, import, true, 4, true, true);
+            AssertImportLedgerSchemaAndRollback(sql.ConnectionString, migrator, closure, import);
+            migrator.Update(closure);
             AssertExactMigrationStage(sql.ConnectionString, 48, closure, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, true);
             AssertClosureRollbackRequiresReconciliation(sql.ConnectionString, migrator, snapshot, closure);
             migrator.Update(journal);
             AssertExactMigrationStage(sql.ConnectionString, 46, journal, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, false);
-            AssertWriterRollbackRequiresReconciliation(sql.ConnectionString, migrator, drawing, journal, snapshot, closure);
+            AssertWriterRollbackRequiresReconciliation(sql.ConnectionString, migrator, drawing, journal, snapshot, closure, import);
             migrator.Update(drawing);
             AssertExactMigrationStage(sql.ConnectionString, 45, drawing, true, 4, true);
-            AssertDrawingRollbackRequiresDrain(sql.ConnectionString, migrator, publication, drawing, journal, snapshot, closure);
+            AssertDrawingRollbackRequiresDrain(sql.ConnectionString, migrator, publication, drawing, journal, snapshot, closure, import);
             migrator.Update(journal);
             AssertExactMigrationStage(sql.ConnectionString, 46, journal, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, false);
@@ -115,6 +122,8 @@ namespace itexam_v2.Tests
             AssertSnapshotIdentityColumn(sql.ConnectionString, true);
             migrator.Update(closure);
             AssertExactMigrationStage(sql.ConnectionString, 48, closure, true, 4, true, true);
+            migrator.Update(import);
+            AssertExactMigrationStage(sql.ConnectionString, 49, import, true, 4, true, true);
             using (var db = OpenContext(sql.ConnectionString))
             {
                 Assert.That(db.Database.CompatibleWithModel(true), Is.True, "Latest EF model must match migration history.");
@@ -194,9 +203,12 @@ namespace itexam_v2.Tests
             migrator.Update(snapshot);
             AssertExactMigrationStage(sql.ConnectionString, 47, snapshot, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, true);
-            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { closure }));
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { closure, import }));
             migrator.Update(closure);
             AssertExactMigrationStage(sql.ConnectionString, 48, closure, true, 4, true, true);
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { import }));
+            migrator.Update(import);
+            AssertExactMigrationStage(sql.ConnectionString, 49, import, true, 4, true, true);
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             using (var db = OpenContext(sql.ConnectionString))
             {
@@ -244,6 +256,8 @@ namespace itexam_v2.Tests
             AssertSnapshotIdentityColumn(sql.ConnectionString, true);
             migrator.Update(closure);
             AssertExactMigrationStage(sql.ConnectionString, 48, closure, true, 4, true, true);
+            migrator.Update(import);
+            AssertExactMigrationStage(sql.ConnectionString, 49, import, true, 4, true, true);
             using (var db = OpenContext(sql.ConnectionString))
             {
                 Assert.That(db.Database.CompatibleWithModel(true), Is.True);
@@ -276,6 +290,225 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
             // contexts. A synthetic failing first row must not prevent a later healthy row, and
             // two independent finalizers of the same remaining row produce exactly one result.
             await AssertIndependentExpiryWorkerAsync(sql.ConnectionString, legacyExamId, newExamId);
+        }
+
+        // Phase-one schema proof only. Opaque synthetic byte arrays do not prove encryption;
+        // the exact MachineKey protector and atomic account+receipt worker are separate gates.
+        private static void AssertImportLedgerSchemaAndRollback(string cs, DbMigrator migrator, string closure, string import)
+        {
+            var job = Guid.NewGuid(); var nonce = Guid.NewGuid(); var lease = Guid.NewGuid();
+            var input = new byte[] { 5, 9, 2, 7 }; var result = new byte[] { 3, 8, 1 };
+            byte[] hash;
+            using (var sha = System.Security.Cryptography.SHA256.Create()) hash = sha.ComputeHash(input);
+            DateTime created = DateTime.UtcNow.AddHours(-2), completed = created.AddMinutes(5);
+            const string insert = @"INSERT dbo.AdminStudentImportJobs
+(JobId,RequestNonce,OwnerUserId,OwnerRole,OwnerSchoolId,DestinationSchoolId,WorkbookSha256,SessionSha256,StampSha256,
+ ProtectorVersion,TotalRows,ReservedCipherBytes,InputCipherBytes,CreatedAtUtc,AvailableAtUtc,DeadlineUtc)
+VALUES(@job,@nonce,990001,1,990002,990002,@hash,@hash,@hash,1,1,128,4,@created,@created,DATEADD(hour,24,@created));";
+            using (var conn = new SqlConnection(cs))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    command.Parameters.AddWithValue("@job", job);
+                    command.Parameters.AddWithValue("@nonce", nonce);
+                    command.Parameters.AddWithValue("@lease", lease);
+                    command.Parameters.Add("@hash", SqlDbType.Binary, 32).Value = hash;
+                    command.Parameters.Add("@input", SqlDbType.VarBinary, -1).Value = input;
+                    command.Parameters.Add("@result", SqlDbType.VarBinary, -1).Value = result;
+                    command.Parameters.Add("@created", SqlDbType.DateTime2).Value = created;
+                    command.Parameters.Add("@completed", SqlDbType.DateTime2).Value = completed;
+                    int Run(string sql) { command.CommandText = sql; return command.ExecuteNonQuery(); }
+                    object Scalar(string sql) { command.CommandText = sql; return command.ExecuteScalar(); }
+                    void Reject(string sql, params int[] numbers)
+                    {
+                        var error = Assert.Throws<SqlException>(() => Run(sql));
+                        Assert.That(numbers.Contains(error.Number), Is.True, "Expected a native SQL constraint rejection.");
+                    }
+                    Assert.That(Run(insert), Is.EqualTo(1));
+                    Reject(insert.Replace("@job,@nonce", "NEWID(),NEWID()"), 2601, 2627);
+                    Reject("UPDATE dbo.AdminStudentImportJobs SET OwnerRole=2 WHERE JobId=@job", 547);
+                    Reject("UPDATE dbo.AdminStudentImportJobs SET OwnerSchoolId=990003 WHERE JobId=@job", 547);
+                    Reject("UPDATE dbo.AdminStudentImportJobs SET DeadlineUtc=DATEADD(hour,25,@created) WHERE JobId=@job", 547);
+                    Reject("UPDATE dbo.AdminStudentImportJobs SET TotalRows=1001 WHERE JobId=@job", 547);
+                    Reject("UPDATE dbo.AdminStudentImportJobs SET ReservedCipherBytes=16777217 WHERE JobId=@job", 547);
+                    Reject("UPDATE dbo.AdminStudentImportJobs SET ResultCipherBytes=129 WHERE JobId=@job", 547);
+                    Reject("UPDATE dbo.AdminStudentImportJobs SET ProcessedRows=1 WHERE JobId=@job", 547);
+                    Reject("UPDATE dbo.AdminStudentImportJobs SET LeaseToken=@lease WHERE JobId=@job", 547);
+                    Reject("UPDATE dbo.AdminStudentImportJobs SET ReasonCode='not-an-allowed-code' WHERE JobId=@job", 547);
+                    const string row = @"INSERT dbo.AdminStudentImportRows(JobId,RowOrdinal,InputCipherSha256,ReservedResultBytes,InputCipher)
+VALUES(@job,1,@hash,16,@input);";
+                    Assert.That(Run(row), Is.EqualTo(1)); Reject(row, 2601, 2627);
+                    Reject("UPDATE dbo.AdminStudentImportRows SET RowOrdinal=1001 WHERE JobId=@job", 547);
+                    Reject("UPDATE dbo.AdminStudentImportRows SET InputCipher=@result WHERE JobId=@job", 547);
+                    Reject(@"UPDATE dbo.AdminStudentImportRows SET InputCipher=CONVERT(varbinary(max),REPLICATE(CONVERT(varchar(max),'X'),24577)),
+InputCipherSha256=HASHBYTES('SHA2_256',CONVERT(varbinary(max),REPLICATE(CONVERT(varchar(max),'X'),24577))) WHERE JobId=@job", 547);
+                    Reject("UPDATE dbo.AdminStudentImportRows SET Outcome=1,InputCipher=NULL,ResultCipher=@result,CompletedAtUtc=@completed WHERE JobId=@job", 547);
+                    Assert.That(Run(@"UPDATE dbo.AdminStudentImportJobs SET State=1,AvailableAtUtc=NULL,LeaseToken=@lease,
+LeaseUntilUtc=DATEADD(second,120,SYSUTCDATETIME()) WHERE JobId=@job AND State=0 AND LeaseToken IS NULL"), Is.EqualTo(1));
+                    Assert.That(Run("UPDATE dbo.AdminStudentImportJobs SET CancelRequestedAtUtc=SYSUTCDATETIME() WHERE JobId=@job AND LeaseToken=NEWID()"), Is.Zero);
+                    Assert.That(Assert.Catch<Exception>(() => migrator.Update(closure)).ToString(), Does.Contain("Reconcile active imports"));
+                    Assert.That((byte[])Scalar("SELECT InputCipher FROM dbo.AdminStudentImportRows WHERE JobId=@job"), Is.EqualTo(input));
+                    const string finishRow = @"UPDATE dbo.AdminStudentImportRows SET Outcome=1,InputCipher=NULL,ResultCipher=@result,
+CreatedUserId=990004,CompletedAtUtc=@completed WHERE JobId=@job AND Outcome=0";
+                    const string finishJob = @"UPDATE dbo.AdminStudentImportJobs SET State=2,IsTerminal=1,ProcessedRows=1,CreatedRows=1,
+InputCipherBytes=0,ResultCipherBytes=3,LeaseToken=NULL,LeaseUntilUtc=NULL,CompletedAtUtc=@completed,
+ReceiptExpiresAtUtc=DATEADD(minute,30,@completed),MetadataExpiresAtUtc=DATEADD(day,7,@completed),ReasonCode='completed'
+WHERE JobId=@job AND State=1 AND LeaseToken=@lease";
+                    using (var tx = conn.BeginTransaction())
+                    {
+                        command.Transaction = tx; Assert.That(Run(finishRow), Is.EqualTo(1)); tx.Rollback(); command.Transaction = null;
+                    }
+                    Assert.That((byte[])Scalar("SELECT InputCipher FROM dbo.AdminStudentImportRows WHERE JobId=@job"), Is.EqualTo(input));
+                    using (var tx = conn.BeginTransaction())
+                    {
+                        command.Transaction = tx;
+                        Assert.That(Run(finishRow), Is.EqualTo(1)); Assert.That(Run(finishJob), Is.EqualTo(1)); tx.Commit(); command.Transaction = null;
+                    }
+                    Reject(insert.Replace("@job,@nonce", "NEWID(),@nonce"), 2601, 2627);
+                    Reject("UPDATE dbo.AdminStudentImportJobs SET ReceiptExpiresAtUtc=DATEADD(minute,31,@completed) WHERE JobId=@job", 547);
+                    Reject("UPDATE dbo.AdminStudentImportJobs SET MetadataExpiresAtUtc=DATEADD(day,8,@completed) WHERE JobId=@job", 547);
+                    Reject("UPDATE dbo.AdminStudentImportJobs SET ReasonCode='arbitrary' WHERE JobId=@job", 547);
+                    Reject("UPDATE dbo.AdminStudentImportJobs SET PurgedAtUtc=@completed,ReservedCipherBytes=0,ResultCipherBytes=0 WHERE JobId=@job", 547);
+                    Reject("UPDATE dbo.AdminStudentImportRows SET ResultCipher=CONVERT(varbinary(max),REPLICATE('X',17)) WHERE JobId=@job", 547);
+                    Assert.That(Assert.Catch<Exception>(() => migrator.Update(closure)).ToString(), Does.Contain("Reconcile active imports"));
+                    Assert.That((byte[])Scalar("SELECT ResultCipher FROM dbo.AdminStudentImportRows WHERE JobId=@job"), Is.EqualTo(result));
+                    using (var tx = conn.BeginTransaction())
+                    {
+                        command.Transaction = tx;
+                        Assert.That(Run(@"UPDATE dbo.AdminStudentImportRows SET ResultCipher=NULL,ReceiptPurgedAtUtc=SYSUTCDATETIME()
+WHERE JobId=@job AND ResultCipher IS NOT NULL AND EXISTS(SELECT 1 FROM dbo.AdminStudentImportJobs WHERE JobId=@job AND ReceiptExpiresAtUtc<=SYSUTCDATETIME())"), Is.EqualTo(1));
+                        Assert.That(Run(@"UPDATE dbo.AdminStudentImportJobs SET PurgedAtUtc=SYSUTCDATETIME(),ReservedCipherBytes=0,ResultCipherBytes=0
+WHERE JobId=@job AND IsTerminal=1 AND ReceiptExpiresAtUtc<=SYSUTCDATETIME()
+AND NOT EXISTS(SELECT 1 FROM dbo.AdminStudentImportRows WHERE JobId=@job AND (InputCipher IS NOT NULL OR ResultCipher IS NOT NULL))"), Is.EqualTo(1));
+                        tx.Commit(); command.Transaction = null;
+                    }
+                    Assert.That(Scalar("SELECT COUNT(*) FROM dbo.AdminStudentImportRows WHERE JobId=@job AND InputCipher IS NULL AND ResultCipher IS NULL AND ReceiptPurgedAtUtc IS NOT NULL"), Is.EqualTo(1));
+                    Assert.That(Scalar(@"SELECT COUNT(*) FROM sys.columns WHERE object_id IN(OBJECT_ID('dbo.AdminStudentImportJobs'),OBJECT_ID('dbo.AdminStudentImportRows'))
+AND name LIKE '%Utc' AND TYPE_NAME(user_type_id)='datetime2' AND scale=7"), Is.EqualTo(11));
+                }
+            }
+            AssertImportMaxRows(cs, created, completed, input, hash);
+            AssertImportBudgetSerialization(cs, created, completed, input, hash);
+            migrator.Update(closure);
+            AssertExactMigrationStage(cs, 48, closure, true, 4, true, true);
+            using (var conn = new SqlConnection(cs))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    command.CommandText = "SELECT CASE WHEN OBJECT_ID('dbo.AdminStudentImportJobs','U') IS NULL AND OBJECT_ID('dbo.AdminStudentImportRows','U') IS NULL THEN 1 ELSE 0 END";
+                    Assert.That(command.ExecuteScalar(), Is.EqualTo(1));
+                }
+            }
+            migrator.Update(import);
+            AssertExactMigrationStage(cs, 49, import, true, 4, true, true);
+            TestContext.Progress.WriteLine("Private schema49: exact 48 Target, opaque byte/hash/bounds, owner/nonce/lease/state/TTL, rollback blocked until purge, budget lock; no worker or accounts activated.");
+        }
+
+        private static void AssertImportMaxRows(string cs, DateTime created, DateTime completed, byte[] input, byte[] hash)
+        {
+            // Logical 1,000-row schema limit only; real workbook/protector sizing is later.
+            using (var conn = new SqlConnection(cs))
+            {
+                conn.Open();
+                using (var cmd = conn.CreateCommand())
+                {
+                    cmd.Parameters.AddWithValue("@job", Guid.NewGuid());
+                    cmd.Parameters.Add("@created", SqlDbType.DateTime2).Value=created;
+                    cmd.Parameters.Add("@completed", SqlDbType.DateTime2).Value=completed;
+                    cmd.Parameters.Add("@input", SqlDbType.VarBinary, -1).Value=input;
+                    cmd.Parameters.Add("@hash", SqlDbType.Binary, 32).Value=hash;
+                    cmd.CommandText=@"INSERT dbo.AdminStudentImportJobs(JobId,RequestNonce,OwnerUserId,OwnerRole,DestinationSchoolId,WorkbookSha256,SessionSha256,StampSha256,
+ProtectorVersion,TotalRows,ReservedCipherBytes,InputCipherBytes,CreatedAtUtc,AvailableAtUtc,DeadlineUtc)
+VALUES(@job,NEWID(),990005,1,990002,@hash,@hash,@hash,1,1000,20000,4000,@created,@created,DATEADD(hour,24,@created));
+;WITH numbers AS (SELECT 1 AS n UNION ALL SELECT n+1 FROM numbers WHERE n<1000)
+INSERT dbo.AdminStudentImportRows(JobId,RowOrdinal,InputCipherSha256,ReservedResultBytes,InputCipher)
+SELECT @job,n,@hash,16,@input FROM numbers OPTION(MAXRECURSION 1000);
+SELECT COUNT(*) FROM dbo.AdminStudentImportRows WHERE JobId=@job;";
+                    Assert.That(cmd.ExecuteScalar(),Is.EqualTo(1000));
+                    cmd.CommandText=@"INSERT dbo.AdminStudentImportRows(JobId,RowOrdinal,InputCipherSha256,ReservedResultBytes,InputCipher)
+VALUES(@job,1001,@hash,16,@input);";
+                    Assert.That(Assert.Throws<SqlException>(()=>cmd.ExecuteNonQuery()).Number,Is.EqualTo(547));
+                    cmd.CommandText=@"UPDATE dbo.AdminStudentImportRows SET Outcome=3,InputCipher=NULL,CompletedAtUtc=@completed WHERE JobId=@job;
+UPDATE dbo.AdminStudentImportJobs SET State=3,IsTerminal=1,StoppedRows=1000,InputCipherBytes=0,AvailableAtUtc=NULL,
+CompletedAtUtc=@completed,ReceiptExpiresAtUtc=DATEADD(minute,30,@completed),MetadataExpiresAtUtc=DATEADD(day,7,@completed),
+ReasonCode='cancelled' WHERE JobId=@job;
+UPDATE dbo.AdminStudentImportJobs SET PurgedAtUtc=SYSUTCDATETIME(),ReservedCipherBytes=0 WHERE JobId=@job AND ReceiptExpiresAtUtc<=SYSUTCDATETIME();
+SELECT COUNT(*) FROM dbo.AdminStudentImportRows WHERE JobId=@job AND Outcome=3 AND InputCipher IS NULL;";
+                    Assert.That(cmd.ExecuteScalar(),Is.EqualTo(1000));
+                }
+            }
+        }
+
+        private static void AssertImportBudgetSerialization(string cs, DateTime created, DateTime completed, byte[] input, byte[] hash)
+        {
+            // Rehearsal of the intended admission lock/aggregate, not an implemented runtime quota.
+            int Lock(SqlConnection c, SqlTransaction tx, int timeout)
+            {
+                using (var cmd = c.CreateCommand())
+                {
+                    cmd.Transaction = tx;
+                    cmd.CommandText = @"DECLARE @rc int; EXEC @rc=sys.sp_getapplock @Resource='ITExam.AdminStudentImport.Budget',
+@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=@timeout; SELECT @rc;";
+                    cmd.Parameters.AddWithValue("@timeout", timeout); return (int)cmd.ExecuteScalar();
+                }
+            }
+            using (var a = new SqlConnection(cs))
+            using (var b = new SqlConnection(cs))
+            {
+                a.Open(); b.Open();
+                using (var tx = a.BeginTransaction())
+                {
+                    Assert.That(Lock(a, tx, 1000), Is.GreaterThanOrEqualTo(0));
+                    using (var contender = b.BeginTransaction())
+                    {
+                        Assert.That(Lock(b, contender, 100), Is.LessThan(0)); contender.Rollback();
+                    }
+                    using (var cmd = a.CreateCommand())
+                    {
+                        cmd.Transaction = tx;
+                        cmd.Parameters.Add("@created", SqlDbType.DateTime2).Value=created;
+                        cmd.Parameters.Add("@input", SqlDbType.VarBinary, -1).Value=input;
+                        cmd.Parameters.Add("@hash", SqlDbType.Binary, 32).Value=hash;
+                        cmd.CommandText = @"DECLARE @i int=0;
+WHILE @i<4 BEGIN
+ DECLARE @job uniqueidentifier=NEWID();
+ INSERT dbo.AdminStudentImportJobs(JobId,RequestNonce,OwnerUserId,OwnerRole,DestinationSchoolId,WorkbookSha256,SessionSha256,StampSha256,
+ ProtectorVersion,TotalRows,ReservedCipherBytes,InputCipherBytes,CreatedAtUtc,AvailableAtUtc,DeadlineUtc)
+ VALUES(@job,NEWID(),990010+@i,1,990002,@hash,@hash,@hash,1,1,16777216,4,@created,@created,DATEADD(hour,24,@created));
+ INSERT dbo.AdminStudentImportRows(JobId,RowOrdinal,InputCipherSha256,ReservedResultBytes,InputCipher) VALUES(@job,1,@hash,16,@input);
+ SET @i+=1;
+END;";
+                        cmd.ExecuteNonQuery();
+                    }
+                    tx.Commit();
+                }
+                using (var tx = b.BeginTransaction())
+                {
+                    Assert.That(Lock(b, tx, 1000), Is.GreaterThanOrEqualTo(0));
+                    using (var cmd = b.CreateCommand())
+                    {
+                        cmd.Transaction=tx;
+                        cmd.CommandText="SELECT SUM(ReservedCipherBytes) FROM dbo.AdminStudentImportJobs";
+                        Assert.That(cmd.ExecuteScalar(), Is.EqualTo(67108864L));
+                        cmd.CommandText="SELECT CASE WHEN SUM(ReservedCipherBytes)+1<=67108864 THEN 1 ELSE 0 END FROM dbo.AdminStudentImportJobs";
+                        Assert.That(cmd.ExecuteScalar(), Is.EqualTo(0), "Fifth admission cannot fit the intended global budget.");
+                        cmd.Parameters.Add("@completed", SqlDbType.DateTime2).Value=completed;
+                        cmd.CommandText=@"UPDATE r SET Outcome=3,InputCipher=NULL,CompletedAtUtc=@completed
+FROM dbo.AdminStudentImportRows r JOIN dbo.AdminStudentImportJobs j ON j.JobId=r.JobId WHERE j.OwnerUserId BETWEEN 990010 AND 990013;
+UPDATE dbo.AdminStudentImportJobs SET State=3,IsTerminal=1,StoppedRows=1,InputCipherBytes=0,AvailableAtUtc=NULL,
+CompletedAtUtc=@completed,ReceiptExpiresAtUtc=DATEADD(minute,30,@completed),MetadataExpiresAtUtc=DATEADD(day,7,@completed),
+ReasonCode='cancelled' WHERE OwnerUserId BETWEEN 990010 AND 990013;
+UPDATE dbo.AdminStudentImportJobs SET PurgedAtUtc=SYSUTCDATETIME(),ReservedCipherBytes=0
+WHERE OwnerUserId BETWEEN 990010 AND 990013 AND ReceiptExpiresAtUtc<=SYSUTCDATETIME();";
+                        cmd.ExecuteNonQuery();
+                        cmd.CommandText="SELECT SUM(ReservedCipherBytes) FROM dbo.AdminStudentImportJobs";
+                        Assert.That(cmd.ExecuteScalar(), Is.EqualTo(0L));
+                    }
+                    tx.Commit();
+                }
+            }
         }
 
         private static void AssertClosureRollbackRequiresReconciliation(string cs, DbMigrator migrator, string snapshot, string closure)

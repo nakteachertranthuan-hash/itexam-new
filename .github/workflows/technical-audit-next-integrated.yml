@@ -46,10 +46,13 @@ jobs:
             'Migrations/202612261555000_AddPracticeClosureIntents.cs' = 'd7f4d465c9c1e9f870dd3083e2637bfcee05918c'
             'Migrations/202612261555000_AddPracticeClosureIntents.Designer.cs' = '1b58f1f38fb47dfb82e2ab23a8e8821aa0d59d02'
             'Migrations/202612261555000_AddPracticeClosureIntents.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
+            'Migrations/202612261605000_AddDurableStudentImportJobs.cs' = '78ade2df79697b9bc2429e808d0725b27b38aa93'
+            'Migrations/202612261605000_AddDurableStudentImportJobs.Designer.cs' = 'aab499e5ef96f4ef8cecbffde35b55f002c1e2b1'
+            'Migrations/202612261605000_AddDurableStudentImportJobs.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
           }
           foreach ($path in $pins.Keys) {
             $blob = (& git rev-parse ("HEAD:" + $path)).Trim()
-            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43/44/45/46/47/48 pin changed.' }
+            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43/44/45/46/47/48/49 pin changed.' }
           }
       - uses: microsoft/setup-msbuild@v2
       - name: Verify tracked private-file and secret-shape guard
