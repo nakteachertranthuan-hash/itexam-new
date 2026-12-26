@@ -1136,7 +1136,8 @@ WHERE GenerationId=@p0 AND ObservedAtUtc IS NULL AND VerifiedAtUtc IS NOT NULL A
                     db.PracticeTopics.Add(topic); await db.SaveChangesAsync(); topicId=topic.Id;
                     var row=new StudentPractice { StudentId=student.Id, TopicId=topicId, ClassId=student.ClassId,
                         PracticeTitle="QA synthetic closure failure", AppType=WorkspaceAppType.GoogleDocs,
-                        CloudFileId=file, PermissionId="u:link:synthetic", WorkspaceOpenId=open, StorageVersion=PracticeStorageVersions.V2,
+                        CloudFileId=file, FileUrl="https://example.invalid/edit", EmbedUrl="https://example.invalid/embed",
+                        PermissionId="u:link:synthetic", WorkspaceOpenId=open, StorageVersion=PracticeStorageVersions.V2,
                         Status=PracticeStatus.InProgress, AccessMode=WorkspaceAccessMode.AnyoneCanEdit, Score=4m,
                         TeacherFeedback="preserve prior", EditExpiresAt=DateTime.Now.AddMinutes(12) };
                     db.StudentPractices.Add(row); await db.SaveChangesAsync(); id=row.Id;
