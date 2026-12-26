@@ -598,6 +598,19 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
             Assert.That(filter.Keyword, Is.EqualTo("qa fixture"));
             filterForm.Add("Keyword", "other");
             Assert.That(TeacherExamController.TryReadExamFilterForm(filterForm, out _), Is.False);
+
+            var route = new RouteData();
+            route.Values["controller"] = "Exam";
+            route.Values["action"] = "StartExam";
+            Assert.That(ExpiredFormFilter.SensitiveRecoveryController(route), Is.EqualTo("Exam"));
+            route.Values["controller"] = "TeacherExam";
+            route.Values["action"] = "FilterExams";
+            Assert.That(ExpiredFormFilter.SensitiveRecoveryController(route), Is.EqualTo("TeacherExam"));
+            route.Values["action"] = "PreviewExam";
+            Assert.That(ExpiredFormFilter.SensitiveRecoveryController(route), Is.Null);
+            Assert.That(ExpiredFormFilter.HasSensitiveRoomQuery("/Exam/TakeExam/1?ACCESSCODE=qa"), Is.True);
+            Assert.That(ExpiredFormFilter.HasSensitiveRoomQuery("/TeacherExam/FilterExams?Keyword=qa"), Is.True);
+            Assert.That(ExpiredFormFilter.HasSensitiveRoomQuery("/Exam/TakeExam/1?resumeOnly=true"), Is.False);
         }
 
         private sealed class RouteFixtureController : Controller { }

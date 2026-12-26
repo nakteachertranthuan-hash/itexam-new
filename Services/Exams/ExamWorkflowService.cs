@@ -2222,6 +2222,7 @@ SET @inserted += @@ROWCOUNT;
         internal enum Decision { Allowed, Incorrect, Throttled, Unavailable }
         internal const int MaxFailures = 8;
         internal const int WindowSeconds = 300;
+        private static int _cleanupCounter;
         internal static string BucketKey(int studentId, int examId)
         {
             string scope = FormattableString.Invariant($"itexam.room-code.v1:{studentId}:{examId}");
@@ -2237,9 +2238,10 @@ SET @inserted += @@ROWCOUNT;
             string key = BucketKey(studentId, examId);
             try
             {
+                int outcome;
                 using (var transaction = db.Database.BeginTransaction(IsolationLevel.ReadCommitted))
                 {
-                    int outcome = await db.Database.SqlQuery<int>(@"
+                    outcome = await db.Database.SqlQuery<int>(@"
 SET NOCOUNT ON;
 DECLARE @locked int;
 EXEC @locked = sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive',
@@ -2273,9 +2275,25 @@ SELECT 1;",
                         new SqlParameter("@maximum", SqlDbType.Int) { Value = MaxFailures },
                         new SqlParameter("@windowSeconds", SqlDbType.Int) { Value = WindowSeconds }).SingleAsync();
                     transaction.Commit();
-                    return outcome == 0 ? Decision.Allowed : outcome == 1 ? Decision.Incorrect :
-                        outcome == 2 ? Decision.Throttled : Decision.Unavailable;
                 }
+
+                // Bounded maintenance outside the per-room transaction so cohorts
+                // using only Google sign-in still retire old operational buckets.
+                if ((Interlocked.Increment(ref _cleanupCounter) & 31) == 0)
+                {
+                    try
+                    {
+                        await db.Database.ExecuteSqlCommandAsync(@"
+DELETE TOP(32) FROM dbo.LocalLoginThrottleBuckets WITH (READPAST, READCOMMITTEDLOCK)
+WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());");
+                    }
+                    catch (Exception ex)
+                    {
+                        Trace.TraceWarning("Room code throttle cleanup failed ({0}).", ex.GetType().Name);
+                    }
+                }
+                return outcome == 0 ? Decision.Allowed : outcome == 1 ? Decision.Incorrect :
+                    outcome == 2 ? Decision.Throttled : Decision.Unavailable;
             }
             catch (Exception ex)
             {

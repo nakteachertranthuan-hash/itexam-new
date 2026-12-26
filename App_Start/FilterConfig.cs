@@ -32,6 +32,13 @@ namespace itexam_v2
             var url = new UrlHelper(context.RequestContext);
             bool isLogin = string.Equals(context.RouteData.Values["controller"] as string, "Account", StringComparison.OrdinalIgnoreCase)
                 && string.Equals(context.RouteData.Values["action"] as string, "Login", StringComparison.OrdinalIgnoreCase);
+            string sensitiveController = SensitiveRecoveryController(context.RouteData);
+            if (sensitiveController != null)
+            {
+                // A legacy referrer can contain a room code; never replay that URL.
+                context.HttpContext.Response.Cache.SetNoStore();
+                context.HttpContext.Response.AppendHeader("Referrer-Policy", "no-referrer");
+            }
             if (IsJson(request))
             {
                 context.HttpContext.Response.Headers[ResponseHeader] = "1";
@@ -40,17 +47,33 @@ namespace itexam_v2
             else if (isLogin)
             {
                 string returnUrl = request.Unvalidated.Form["ReturnUrl"] ?? request.Unvalidated.QueryString["returnUrl"];
+                bool sensitiveReturn = HasSensitiveRoomQuery(returnUrl);
+                if (sensitiveReturn)
+                {
+                    context.HttpContext.Response.Cache.SetNoStore();
+                    context.HttpContext.Response.AppendHeader("Referrer-Policy", "no-referrer");
+                }
                 context.Controller.TempData[NoticeKey] = Notice;
                 context.Result = new RedirectToRouteResult(new RouteValueDictionary(new
                 {
                     controller = "Account",
                     action = "Login",
-                    returnUrl = url.IsLocalUrl(returnUrl) ? returnUrl : null
+                    returnUrl = url.IsLocalUrl(returnUrl) && !sensitiveReturn ? returnUrl : null
+                }));
+            }
+            else if (sensitiveController != null)
+            {
+                context.Controller.TempData[NoticeKey] = Notice;
+                context.Result = new RedirectToRouteResult(new RouteValueDictionary(new
+                {
+                    controller = sensitiveController,
+                    action = "Index"
                 }));
             }
             else if (request.UrlReferrer is Uri referrer && request.Url is Uri current &&
                 Uri.Compare(referrer, current, UriComponents.SchemeAndServer, UriFormat.SafeUnescaped,
-                    StringComparison.OrdinalIgnoreCase) == 0 && url.IsLocalUrl(referrer.PathAndQuery))
+                    StringComparison.OrdinalIgnoreCase) == 0 && url.IsLocalUrl(referrer.PathAndQuery) &&
+                !HasSensitiveRoomQuery(referrer.PathAndQuery))
             {
                 context.Controller.TempData[NoticeKey] = Notice;
                 context.Result = new RedirectResult(referrer.PathAndQuery);
@@ -64,6 +87,32 @@ namespace itexam_v2
                 context.HttpContext.Response.StatusCode = 400;
             context.HttpContext.Response.TrySkipIisCustomErrors = true;
             context.ExceptionHandled = true;
+        }
+
+        internal static string SensitiveRecoveryController(RouteData route)
+        {
+            string controller = route.Values["controller"] as string;
+            string action = route.Values["action"] as string;
+            if (string.Equals(controller, "Exam", StringComparison.OrdinalIgnoreCase) &&
+                (string.Equals(action, "StartExam", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(action, "TakeExam", StringComparison.OrdinalIgnoreCase))) return "Exam";
+            if (string.Equals(controller, "TeacherExam", StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(action, "FilterExams", StringComparison.OrdinalIgnoreCase)) return "TeacherExam";
+            return null;
+        }
+
+        internal static bool HasSensitiveRoomQuery(string localUrl)
+        {
+            if (string.IsNullOrEmpty(localUrl)) return false;
+            int index = localUrl.IndexOf('?');
+            if (index < 0) return false;
+            try
+            {
+                var keys = HttpUtility.ParseQueryString(localUrl.Substring(index + 1)).AllKeys;
+                return keys.Any(key => string.Equals(key, "accessCode", StringComparison.OrdinalIgnoreCase)) ||
+                    HttpUtility.UrlDecode(localUrl.Substring(0, index)).IndexOf("/TeacherExam/FilterExams", StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+            catch (ArgumentException) { return true; }
         }
 
         private static bool IsJson(HttpRequestBase request)
