@@ -23,6 +23,8 @@ using itexam_v2.Data;
 using itexam_v2.Controllers;
 using itexam_v2.Filters;
 using itexam_v2.Helpers.Session;
+using itexam_v2.Helpers.Security;
+using itexam_v2.Models.Auth;
 using itexam_v2.Migrations;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
@@ -108,6 +110,218 @@ namespace itexam_v2.Tests
             finally
             {
                 DbInterception.Remove(counter);
+            }
+        }
+
+        [Test]
+        public async Task SyncAuthorizationAndAsyncServiceHaveEquivalentSqlAndRevocationRules()
+        {
+            var sql = LocalSql();
+            sql.InitialCatalog += "_AuthParity";
+            new DbMigrator(new Configuration
+            {
+                TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
+            }).Update();
+
+            foreach (var scenario in new[] { "valid", "cached", "revoked", "cached-revoked", "role", "locked", "expired", "incomplete", "incomplete-allowed" })
+            {
+                var results = new List<string>();
+                foreach (bool useAsync in new[] { false, true })
+                {
+                    var session = new TestSession();
+                    using (var setup = OpenContext(sql.ConnectionString))
+                    {
+                        var user = setup.Users.Include(u => u.SchoolClass).Single(u => u.Username == "hs_khoi6");
+                        var schoolClass = setup.Classes.Single(c => c.ClassName == "6A1");
+                        user.ClassId = schoolClass.Id;
+                        user.SchoolId = schoolClass.SchoolId;
+                        user.Role = UserRole.Student;
+                        user.IsActive = true;
+                        LoginDeviceGuardService.StartSession(user, DateTime.UtcNow.AddMinutes(scenario == "expired" ? -1440 : -1));
+                        session.Current = SessionFor(user);
+                        session.Current.IsProfileCompleted = true;
+                        session.Current.LastVerifiedAt = DateTime.Now;
+                        if (scenario == "revoked" || scenario == "cached-revoked") user.SecurityStamp = Guid.NewGuid().ToString("N");
+                        if (scenario == "role") user.Role = UserRole.Teacher;
+                        if (scenario == "locked") user.IsActive = false;
+                        if (scenario.StartsWith("incomplete")) user.ClassId = null;
+                        setup.SaveChanges();
+                    }
+
+                    bool force = !scenario.StartsWith("cached");
+                    bool require = scenario != "incomplete-allowed";
+                    var counter = new CommandCounter();
+                    DbInterception.Add(counter);
+                    try
+                    {
+                        using (var db = OpenContext(sql.ConnectionString))
+                        {
+                            var service = new AuthVerificationService(db, session);
+                            var result = useAsync
+                                ? await service.VerifyActiveSessionAsync(force, require)
+                                : service.VerifyActiveSession(force, require);
+                            Assert.That(counter.AllAsyncFlagsAre(useAsync), Is.True, scenario + " EF command mode");
+                            results.Add(result.IsSuccess + "|" + result.VerifyStatus + "|" + result.Message + "|" +
+                                (session.Current == null ? "cleared" : session.Current.IsProfileCompleted.ToString()) +
+                                "|" + counter.Count + "|" + counter.Writes);
+                            bool expectedAllowed = scenario == "valid" || scenario == "cached" || scenario == "incomplete-allowed";
+                            Assert.That(result.IsSuccess, Is.EqualTo(expectedAllowed), scenario);
+                            if (expectedAllowed || scenario == "incomplete")
+                            {
+                                Assert.That(session.Current, Is.Not.Null, scenario);
+                                if (scenario != "cached") Assert.That(session.Current.SchoolName, Is.Not.Null);
+                            }
+                            else Assert.That(session.Current, Is.Null, scenario);
+                        }
+                    }
+                    finally { DbInterception.Remove(counter); }
+                }
+                Assert.That(results[0], Is.EqualTo(results[1]), scenario);
+                TestContext.Progress.WriteLine(scenario + ": sync/async authorization status and SQL command count match: " + results[0]);
+            }
+        }
+
+        [Test]
+        public async Task AdmittedLocalLoginAtomicallyUpgradesLegacyHashAndRejectsRacingPasswordReset()
+        {
+            var sql = LocalSql();
+            sql.InitialCatalog += "_HashUpgrade";
+            new DbMigrator(new Configuration
+            {
+                TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
+            }).Update();
+            const string password = "synthetic-legacy-password";
+            var legacyHash = PasswordHasherHelper.HashSecret(password, 10000);
+            var replacement = PasswordHasherHelper.HashSecret("synthetic-new-password", 10000);
+            int userId;
+            string originalEmail;
+            using (var setup = OpenContext(sql.ConnectionString))
+            {
+                var fixture = setup.Users.Where(u => u.Username == "hs_khoi6").Select(u => new { u.Id, u.Email }).Single();
+                userId = fixture.Id;
+                originalEmail = fixture.Email;
+            }
+
+            foreach (var scenario in new[] { "wrong", "blocked", "inactive", "activation", "race", "alias-race",
+                "alias-reassign", "email-race", "admitted", "already-current" })
+            {
+                string startingHash;
+                using (var setup = OpenContext(sql.ConnectionString))
+                {
+                    var user = setup.Users.Single(u => u.Id == userId);
+                    user.Username = "hs_khoi6"; // restore synthetic alias after the race scenario
+                    user.Email = originalEmail;
+                    if (scenario != "already-current") user.PasswordHash = legacyHash;
+                    startingHash = user.PasswordHash;
+                    user.IsActive = scenario != "inactive";
+                    user.ActivationCodeHash = scenario == "activation" ? AccountActivation.HashCode("ABCDE-23456") : null;
+                    if (scenario == "blocked") LoginDeviceGuardService.StartSession(user, DateTime.UtcNow.AddMinutes(-1));
+                    else LoginDeviceGuardService.EndSession(user);
+                    setup.SaveChanges();
+                }
+
+                var session = new TestSession();
+                var racer = scenario == "race" || scenario == "alias-race" || scenario == "alias-reassign" || scenario == "email-race"
+                    ? new HashResetAtRowLock(sql.ConnectionString, userId, replacement, scenario) : null;
+                if (racer != null) DbInterception.Add(racer);
+                try
+                {
+                    using (var db = OpenContext(sql.ConnectionString))
+                    {
+                        var service = new AccountOrchestratorService(db, session,
+                            new AuthProviderFactory(), new AuthVerificationService(db, session));
+                        var result = await service.SignInLocalAsync(new LoginViewModel
+                        {
+                            UsernameOrEmail = scenario == "email-race" ? originalEmail : "hs_khoi6",
+                            Password = scenario == "wrong" ? password + "-wrong" : password
+                        }, new LoginDeviceAttempt());
+                        bool admitted = scenario == "admitted" || scenario == "already-current";
+                        Assert.That(result.IsSuccess, Is.EqualTo(admitted), scenario);
+                        Assert.That(session.Current != null, Is.EqualTo(admitted), scenario);
+                    }
+                }
+                finally { if (racer != null) DbInterception.Remove(racer); }
+                if (racer != null) Assert.That(racer.Fired, Is.True, "race must exercise hash replacement before locked read");
+
+                using (var verify = OpenContext(sql.ConnectionString))
+                {
+                    var persisted = verify.Users.AsNoTracking().Single(u => u.Id == userId);
+                    if (scenario == "admitted")
+                    {
+                        Assert.That(persisted.PasswordHash, Does.StartWith(PasswordHasherHelper.CurrentIterations + "."));
+                        Assert.That(PasswordHasherHelper.VerifyPassword(password, persisted.PasswordHash), Is.True);
+                        Assert.That(persisted.PasswordHash, Is.Not.EqualTo(legacyHash));
+                        Assert.That(persisted.ActiveSessionStamp, Is.EqualTo(session.Current.SecurityStamp));
+                    }
+                    else Assert.That(persisted.PasswordHash, Is.EqualTo(scenario == "race" ? replacement : startingHash), scenario);
+                    if (scenario == "alias-race" || scenario == "alias-reassign")
+                    {
+                        Assert.That(persisted.Username, Is.EqualTo("g3-synthetic-renamed"));
+                        Assert.That(persisted.ActiveSessionStamp, Is.Null);
+                        if (scenario == "alias-reassign")
+                        {
+                            var second = verify.Users.Single(u => u.Username == "hs_khoi6");
+                            Assert.That(second.Email, Is.EqualTo("g3-alias-reassignment@example.test"));
+                            Assert.That(second.ActiveSessionStamp, Is.Null);
+                            Assert.That(second.PasswordHash, Is.EqualTo(replacement));
+                            verify.Users.Remove(second);
+                            verify.SaveChanges();
+                        }
+                    }
+                    if (scenario == "email-race")
+                    {
+                        Assert.That(persisted.Email, Is.EqualTo("g3-synthetic-renamed@example.test"));
+                        Assert.That(persisted.ActiveSessionStamp, Is.Null);
+                    }
+                }
+            }
+        }
+
+        // Simulates a concurrent password reset between the untracked credential
+        // projection and the row-lock read, using an independent SQL connection.
+        private sealed class HashResetAtRowLock : DbCommandInterceptor
+        {
+            private readonly string _cs;
+            private readonly int _id;
+            private readonly string _hash;
+            private readonly string _scenario;
+            public bool Fired;
+            public HashResetAtRowLock(string cs, int id, string hash, string scenario)
+            { _cs = cs; _id = id; _hash = hash; _scenario = scenario; }
+            public override void ReaderExecuting(DbCommand command, DbCommandInterceptionContext<DbDataReader> context)
+            {
+                if (Fired || !command.CommandText.Contains("SELECT Id FROM dbo.Users WITH (UPDLOCK, ROWLOCK)")) return;
+                Fired = true;
+                using (var cn = new SqlConnection(_cs))
+                using (var reset = cn.CreateCommand())
+                {
+                    cn.Open();
+                    if (_scenario == "alias-race" || _scenario == "alias-reassign")
+                    {
+                        // Rename without touching hash or stamp; old proof must
+                        // not authenticate via a stale username/email lookup.
+                        reset.CommandText = "UPDATE dbo.Users SET Username=N'g3-synthetic-renamed' WHERE Id=@id";
+                        if (_scenario == "alias-reassign")
+                        {
+                            reset.CommandText += @";
+INSERT dbo.Users (Username,Email,FullName,Role,PasswordHash,SecurityStamp,IsActive,CreatedAt,GoogleLinkPromptHandled)
+VALUES(N'hs_khoi6',N'g3-alias-reassignment@example.test',N'Synthetic reassignment',@role,@hash,@stamp,1,GETUTCDATE(),0);";
+                            reset.Parameters.AddWithValue("@role", (int)UserRole.Student);
+                            reset.Parameters.AddWithValue("@hash", _hash);
+                            reset.Parameters.AddWithValue("@stamp", Guid.NewGuid().ToString("N"));
+                        }
+                    }
+                    else if (_scenario == "email-race")
+                        reset.CommandText = "UPDATE dbo.Users SET Email=N'g3-synthetic-renamed@example.test' WHERE Id=@id";
+                    else
+                    {
+                        reset.CommandText = "UPDATE dbo.Users SET PasswordHash=@hash, SecurityStamp=@stamp WHERE Id=@id";
+                        reset.Parameters.AddWithValue("@hash", _hash);
+                        reset.Parameters.AddWithValue("@stamp", Guid.NewGuid().ToString("N"));
+                    }
+                    reset.Parameters.AddWithValue("@id", _id);
+                    Assert.That(reset.ExecuteNonQuery(), Is.EqualTo(_scenario == "alias-reassign" ? 2 : 1));
+                }
             }
         }
 
@@ -554,9 +768,15 @@ namespace itexam_v2.Tests
         private sealed class CommandCounter : DbCommandInterceptor
         {
             private readonly List<string> _commands = new List<string>();
-            public override void NonQueryExecuting(DbCommand command, DbCommandInterceptionContext<int> context) => _commands.Add(command.CommandText);
-            public override void ScalarExecuting(DbCommand command, DbCommandInterceptionContext<object> context) => _commands.Add(command.CommandText);
-            public override void ReaderExecuting(DbCommand command, DbCommandInterceptionContext<DbDataReader> context) => _commands.Add(command.CommandText);
+            private readonly List<bool> _asyncFlags = new List<bool>();
+            public int Count => _commands.Count;
+            public int Writes => _commands.Count(sql => sql.IndexOf("UPDATE ", StringComparison.OrdinalIgnoreCase) >= 0);
+            public bool AllAsyncFlagsAre(bool mode) => _asyncFlags.Count > 0 && _asyncFlags.All(flag => flag == mode);
+            private void Record(DbCommand command, bool isAsync)
+            { _commands.Add(command.CommandText); _asyncFlags.Add(isAsync); }
+            public override void NonQueryExecuting(DbCommand command, DbCommandInterceptionContext<int> context) => Record(command, context.IsAsync);
+            public override void ScalarExecuting(DbCommand command, DbCommandInterceptionContext<object> context) => Record(command, context.IsAsync);
+            public override void ReaderExecuting(DbCommand command, DbCommandInterceptionContext<DbDataReader> context) => Record(command, context.IsAsync);
 
             public void Check(string operation, int total, int writes)
             {
@@ -565,6 +785,7 @@ namespace itexam_v2.Tests
                 Assert.That(_commands.Count, Is.EqualTo(total), operation);
                 Assert.That(actualWrites, Is.EqualTo(writes), operation);
                 _commands.Clear();
+                _asyncFlags.Clear();
             }
         }
     }

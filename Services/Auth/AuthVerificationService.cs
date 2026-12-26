@@ -1,10 +1,12 @@
 ﻿using System;
 using System.Data.Entity;
+using System.Linq;
 using System.Threading.Tasks;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
 using itexam_v2.Data;
 using itexam_v2.Helpers.Session;
+using itexam_v2.Models.Entities;
 
 namespace itexam_v2.Services.Auth
 {
@@ -42,7 +44,7 @@ namespace itexam_v2.Services.Auth
         {
             var session = _sessionHelper.GetCurrentSession();
             bool reloadProfile = ShouldReloadProfile(session, forceDbCheck);
-            var result = VerifyCoreAsync(session, reloadProfile, requireCompletedProfile).GetAwaiter().GetResult();
+            var result = VerifyCore(session, reloadProfile, requireCompletedProfile);
             ApplyResult(session, reloadProfile, result);
             return result;
         }
@@ -65,37 +67,70 @@ namespace itexam_v2.Services.Auth
             _sessionHelper.RenewAuthCookie(session.Username, SessionIdlePolicy.ForRole(session.Role));
         }
 
+        // MVC5 authorization filters are synchronous. Use synchronous database
+        // calls there rather than synchronously blocking an asynchronous EF Task;
+        // asynchronous service callers retain the async path. Both share every
+        // authorization predicate, profile mutation and rejection rule below.
+        private model_Result<UserSessionModel> VerifyCore(
+            UserSessionModel currentSession, bool reloadProfile, bool requireCompletedProfile)
+        {
+            var rejected = RejectMissingSession(currentSession);
+            if (rejected != null) return rejected;
+
+            AppUser dbUser = null;
+            if (reloadProfile)
+            {
+                dbUser = ProfileUsers().FirstOrDefault(u => u.Id == currentSession.UserId);
+                rejected = ValidateLoadedUser(currentSession, dbUser);
+                if (rejected != null) return rejected;
+            }
+
+            if (!new LoginDeviceGuardService(_db).Touch(currentSession, DateTime.UtcNow))
+            {
+                var user = _db.Users.AsNoTracking().FirstOrDefault(u => u.Id == currentSession.UserId);
+                return ExpireSession(currentSession, user);
+            }
+            return CompleteVerification(currentSession, dbUser, requireCompletedProfile);
+        }
+
         private async Task<model_Result<UserSessionModel>> VerifyCoreAsync(
             UserSessionModel currentSession, bool reloadProfile, bool requireCompletedProfile)
         {
-            if (currentSession == null || currentSession.UserId <= 0)
+            var rejected = RejectMissingSession(currentSession);
+            if (rejected != null) return rejected;
+
+            AppUser dbUser = null;
+            if (reloadProfile)
             {
-                LoginDeviceGuardService.LogRejection("AuthVerification", "MissingAspNetSession", currentSession);
-                return model_Result<UserSessionModel>.SessionFail(
-                    SessionVerifyStatus.SessionExpired,
-                    "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+                dbUser = await ProfileUsers().FirstOrDefaultAsync(u => u.Id == currentSession.UserId).ConfigureAwait(false);
+                rejected = ValidateLoadedUser(currentSession, dbUser);
+                if (rejected != null) return rejected;
             }
 
-            if (!reloadProfile)
+            if (!await new LoginDeviceGuardService(_db).TouchAsync(currentSession, DateTime.UtcNow).ConfigureAwait(false))
             {
-                if (!await new LoginDeviceGuardService(_db).TouchAsync(currentSession, DateTime.UtcNow).ConfigureAwait(false))
-                    return await ExpireSessionAsync(currentSession).ConfigureAwait(false);
-                if (requireCompletedProfile && currentSession.IsStudent && !currentSession.IsProfileCompleted)
-                {
-                    return model_Result<UserSessionModel>.SessionFail(
-                        SessionVerifyStatus.ProfileIncomplete,
-                        "Vui lòng cập nhật thông tin Trường và Lớp trước khi tiếp tục.");
-                }
-                return model_Result<UserSessionModel>.Success(currentSession);
+                var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == currentSession.UserId).ConfigureAwait(false);
+                return ExpireSession(currentSession, user);
             }
+            return CompleteVerification(currentSession, dbUser, requireCompletedProfile);
+        }
 
-            var dbUser = await _db.Users
-                .Include(u => u.School)
-                .Include(u => u.SchoolClass)
-                .AsNoTracking()
-                .FirstOrDefaultAsync(u => u.Id == currentSession.UserId)
-                .ConfigureAwait(false);
+        private IQueryable<AppUser> ProfileUsers() => _db.Users
+            .Include(u => u.School)
+            .Include(u => u.SchoolClass)
+            .AsNoTracking();
 
+        private static model_Result<UserSessionModel> RejectMissingSession(UserSessionModel currentSession)
+        {
+            if (currentSession != null && currentSession.UserId > 0) return null;
+            LoginDeviceGuardService.LogRejection("AuthVerification", "MissingAspNetSession", currentSession);
+            return model_Result<UserSessionModel>.SessionFail(
+                SessionVerifyStatus.SessionExpired,
+                "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+        }
+
+        private static model_Result<UserSessionModel> ValidateLoadedUser(UserSessionModel currentSession, AppUser dbUser)
+        {
             if (dbUser == null || !dbUser.IsActive)
             {
                 LoginDeviceGuardService.LogRejection("AuthVerification", "AccountUnavailable", currentSession);
@@ -119,37 +154,42 @@ namespace itexam_v2.Services.Auth
                     SessionVerifyStatus.RoleOrGradeChanged,
                     "Quyền hạn tài khoản của bạn vừa thay đổi. Vui lòng đăng nhập lại.");
             }
+            return null;
+        }
 
-            if (!await new LoginDeviceGuardService(_db).TouchAsync(currentSession, DateTime.UtcNow).ConfigureAwait(false))
-                return await ExpireSessionAsync(currentSession).ConfigureAwait(false);
-
-            // Đồng bộ lại thông tin Trường/Lớp/Khối/Môn học mới nhất từ Database vào Session
-            currentSession.FullName = dbUser.FullName;
-            currentSession.Email = dbUser.Email;
-            currentSession.SchoolId = dbUser.SchoolId;
-            currentSession.SchoolName = dbUser.School?.SchoolName;
-            currentSession.ClassId = dbUser.ClassId;
-            currentSession.ClassName = dbUser.SchoolClass?.ClassName;
-            currentSession.Grade = dbUser.SchoolClass?.Grade;
-            currentSession.SubjectId = dbUser.SubjectId;
-            currentSession.AvatarKey = dbUser.AvatarKey;
-            currentSession.IsProfileCompleted = (dbUser.Role != UserRole.Student) ||
-                                                (dbUser.SchoolId.HasValue && dbUser.ClassId.HasValue && dbUser.SchoolClass != null);
-            currentSession.LastVerifiedAt = DateTime.Now;
+        private static model_Result<UserSessionModel> CompleteVerification(
+            UserSessionModel currentSession, AppUser dbUser, bool requireCompletedProfile)
+        {
+            // Null means the profile was not scheduled for reload; Touch still
+            // verified the current user, role, stamp and idle cutoff in SQL.
+            if (dbUser != null)
+            {
+                currentSession.FullName = dbUser.FullName;
+                currentSession.Email = dbUser.Email;
+                currentSession.SchoolId = dbUser.SchoolId;
+                currentSession.SchoolName = dbUser.School?.SchoolName;
+                currentSession.ClassId = dbUser.ClassId;
+                currentSession.ClassName = dbUser.SchoolClass?.ClassName;
+                currentSession.Grade = dbUser.SchoolClass?.Grade;
+                currentSession.SubjectId = dbUser.SubjectId;
+                currentSession.AvatarKey = dbUser.AvatarKey;
+                currentSession.IsProfileCompleted = (dbUser.Role != UserRole.Student) ||
+                    (dbUser.SchoolId.HasValue && dbUser.ClassId.HasValue && dbUser.SchoolClass != null);
+                currentSession.LastVerifiedAt = DateTime.Now;
+            }
 
             if (requireCompletedProfile && currentSession.IsStudent && !currentSession.IsProfileCompleted)
             {
                 return model_Result<UserSessionModel>.SessionFail(
                     SessionVerifyStatus.ProfileIncomplete,
+                    dbUser == null ? "Vui lòng cập nhật thông tin Trường và Lớp trước khi tiếp tục." :
                     "Vui lòng cập nhật thông tin Trường và Lớp học của bạn để tiếp tục.");
             }
-
             return model_Result<UserSessionModel>.Success(currentSession);
         }
 
-        private async Task<model_Result<UserSessionModel>> ExpireSessionAsync(UserSessionModel session)
+        private static model_Result<UserSessionModel> ExpireSession(UserSessionModel session, AppUser user)
         {
-            var user = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == session.UserId).ConfigureAwait(false);
             var reason = LoginDeviceGuardService.GetRejectionReason(user, session, DateTime.UtcNow, SessionIdlePolicy.ForRole(session.Role));
             LoginDeviceGuardService.LogRejection("AuthVerification", reason ?? "SessionChanged", session);
             return model_Result<UserSessionModel>.SessionFail(SessionVerifyStatus.SessionExpired,

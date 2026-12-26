@@ -73,8 +73,12 @@ namespace itexam_v2.Services.Auth
             }
 
             string identifier = verifyInput.Data.ProviderKey.ToLowerInvariant();
-            var userId = await _db.Users.Where(u => u.Username.ToLower() == identifier || u.Email.ToLower() == identifier)
-                .Select(u => u.Id).FirstOrDefaultAsync();
+            // Read proof material before admission, but do not perform any KDF
+            // work until the distributed throttle has reserved all four buckets.
+            var credential = await _db.Users.AsNoTracking()
+                .Where(u => u.Username.ToLower() == identifier || u.Email.ToLower() == identifier)
+                .Select(u => new { u.Id, u.PasswordHash, u.Username, u.Email }).FirstOrDefaultAsync();
+            int userId = credential?.Id ?? 0;
 
             var throttle = new LocalLoginThrottle(_db);
             System.Collections.Generic.List<LocalLoginThrottle.Reservation> reservation;
@@ -93,17 +97,22 @@ namespace itexam_v2.Services.Auth
             bool passwordVerified = false;
             try
             {
+                // Both real proof and dummy/top-up work occur AFTER reservation
+                // and OUTSIDE the user-row lock/SQL transaction.
+                if (!PasswordHasherHelper.VerifyForSignIn(verifyInput.Data.RawPassword, credential?.PasswordHash,
+                    out string upgradedHash))
+                    return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.InvalidCredentials);
+
                 using (var transaction = _db.Database.BeginTransaction())
                 {
                     var user = await _deviceGuard.LockUserAsync(userId);
-                    if (user == null || string.IsNullOrWhiteSpace(user.PasswordHash))
-                    {
-                        // Match the normal legacy password work even for unknown/Google-only accounts.
-                        PasswordHasherHelper.VerifyPassword(verifyInput.Data.RawPassword, LocalLoginThrottle.DummyHash);
-                        return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.InvalidCredentials);
-                    }
-
-                    if (!PasswordHasherHelper.VerifyPassword(verifyInput.Data.RawPassword, user.PasswordHash))
+                    // Password reset, concurrent upgrade, or alias reassignment
+                    // invalidates the projected proof. Only the exact locked
+                    // credential and aliases can release this reservation.
+                    if (user == null ||
+                        !string.Equals(user.PasswordHash, credential.PasswordHash, StringComparison.Ordinal) ||
+                        !string.Equals(user.Username, credential.Username, StringComparison.Ordinal) ||
+                        !string.Equals(user.Email, credential.Email, StringComparison.Ordinal))
                         return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.InvalidCredentials);
                     passwordVerified = true;
 
@@ -118,6 +127,7 @@ namespace itexam_v2.Services.Auth
                         !await GoogleLinksForUser(_db.UserLogins.AsNoTracking(), user.Id).AnyAsync();
 
                     var allowed = await _deviceGuard.GuardAsync(user, attempt, AuthProviderType.Local);
+                    if (allowed && upgradedHash != null) user.PasswordHash = upgradedHash;
                     await _db.SaveChangesAsync();
                     transaction.Commit();
 
