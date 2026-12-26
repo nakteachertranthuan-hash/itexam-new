@@ -98,15 +98,15 @@ WHERE t.Status = @doing AND t.VoidedAtUtc IS NULL;";
                         }
                     }
                 }
-                long invalid = 0, total = 0;
+                long totalInvalid = 0, total = 0;
                 foreach (var bucket in counts)
                 {
                     Console.WriteLine("{0} total={1} invalid={2} missing_question_link={3} unknown_maximum={4} invalid_key_schema={5} ambiguous_ack={6} compatible_legacy_ack={7}",
                         bucket.Key, bucket.Value[0], bucket.Value[1], bucket.Value[2], bucket.Value[3], bucket.Value[4], bucket.Value[5], bucket.Value[6]);
-                    total += bucket.Value[0]; invalid += bucket.Value[1];
+                    total += bucket.Value[0]; totalInvalid += bucket.Value[1];
                 }
-                Console.WriteLine("Inventory total={0} invalid={1}; no writes or repairs.", total, invalid);
-                return invalid == 0 ? 0 : 2;
+                Console.WriteLine("Inventory total={0} invalid={1}; no writes or repairs.", total, totalInvalid);
+                return totalInvalid == 0 ? 0 : 2;
             }
             catch (Exception)
             {
