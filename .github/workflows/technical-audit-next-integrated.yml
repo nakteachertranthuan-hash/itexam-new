@@ -2,7 +2,7 @@ name: ITExam next integrated Windows verification
 on:
   push:
     branches:
-      - qa/exam03-historical-disclosure-20261226
+      - qa/exam05-lesson-quiz-input-20261226
 permissions:
   contents: read
 concurrency:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    if: github.ref == 'refs/heads/qa/exam03-historical-disclosure-20261226'
+    if: github.ref == 'refs/heads/qa/exam05-lesson-quiz-input-20261226'
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -22,7 +22,7 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:GITHUB_REF -cne 'refs/heads/qa/exam03-historical-disclosure-20261226') { throw 'Integration branch only.' }
+          if ($env:GITHUB_REF -cne 'refs/heads/qa/exam05-lesson-quiz-input-20261226') { throw 'Integration branch only.' }
           $actual = (& git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Unexpected integration source commit.' }
           if ((& git status --porcelain --untracked-files=no)) { throw 'Tracked checkout must be clean.' }
@@ -183,6 +183,8 @@ jobs:
           }
           $disclosure = $report.SelectSingleNode("//test-case[@name='ReleasedHistoricalReviewNeverRevealsReusedHiddenQuestionRevision']")
           if (-not $disclosure -or $disclosure.result -ne 'Passed') { throw 'Mandatory EXAM03 historical disclosure SQL regression missing or failed.' }
+          $quizInput = $report.SelectSingleNode("//test-case[@name='LessonQuizMalformedAuthoringAndStudentSubmissionNeverMutateStoredQuizOrAttempts']")
+          if (-not $quizInput -or $quizInput.result -ne 'Passed') { throw 'Mandatory EXAM05 lesson quiz SQL no-mutation regression missing or failed.' }
           # All G1 parameterized cases and updated OTP contracts must be present, not just a green total.
           $requiredGroups = @{
             'itexam_v2.Tests.SecurityAuditG1Tests.' = 11
