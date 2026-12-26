@@ -39,7 +39,7 @@ foreach ($file in Get-ChildItem -LiteralPath $bin -Recurse -File) {
         Copy-Overlay $rel
     }
 }
-foreach ($required in @('bin\itexam-v2.dll','bin\Newtonsoft.Json.dll','bin\EntityFramework.dll','bin\EntityFramework.SqlServer.dll','bin\roslyn\csc.exe','Global.asax','Views\Exam\TakeExam.cshtml','Views\Account\Login.cshtml','Views\Account\QaLoginSmoke.cshtml')) {
+foreach ($required in @('bin\itexam-v2.dll','bin\Newtonsoft.Json.dll','bin\EntityFramework.dll','bin\EntityFramework.SqlServer.dll','bin\roslyn\csc.exe','Global.asax','Views\Exam\TakeExam.cshtml','Views\Account\Login.cshtml','Views\Account\QaLoginSmoke.cshtml','Views\Account\QaLoginFunctional.cshtml','Views\Account\QaFunctionalSession.cshtml')) {
     if (-not (Test-Path -LiteralPath (Join-Path $overlay.FullName $required))) { throw "Missing required runtime file: $required" }
 }
 # Templates are deliberately outside the overlay and use a .txt suffix. Never deploy them automatically.
@@ -60,6 +60,29 @@ $modules.SetAttribute('runAllManagedModulesForAllRequests','true')
 $sessionAdd = $modules.SelectSingleNode("add[@name='Session']")
 if ($sessionAdd) { [void]$modules.RemoveChild($sessionAdd) }
 $smokeWeb.Save((Join-Path $review.FullName 'Web.config.qa-smoke.review-template.txt'))
+# Authenticated synthetic-only QA is a separate reviewed template, never a production configuration.
+[xml]$functionalWeb = $web.OuterXml
+$functionalSystemWeb = $functionalWeb.configuration.'system.web'
+$functionalSystemWeb.sessionState.SetAttribute('cookieName','QA_ITEXAM_SESSION')
+$functionalWeb.configuration.'system.webServer'.modules.SetAttribute('runAllManagedModulesForAllRequests','true')
+foreach ($tag in @('authentication','httpCookies')) {
+    $previous = $functionalSystemWeb.SelectSingleNode($tag)
+    if ($previous) { [void]$functionalSystemWeb.RemoveChild($previous) }
+}
+$authentication = $functionalWeb.CreateElement('authentication')
+$authentication.SetAttribute('mode','Forms')
+$forms = $functionalWeb.CreateElement('forms')
+foreach ($pair in (@{
+    name='.ITEXAM_QA_AUTH'; loginUrl='/Account/Login'; requireSSL='true'; cookieless='UseCookies';
+    protection='All'; slidingExpiration='false'; path='/'
+}).GetEnumerator()) { $forms.SetAttribute($pair.Key,$pair.Value) }
+[void]$authentication.AppendChild($forms)
+[void]$functionalSystemWeb.AppendChild($authentication)
+$cookies = $functionalWeb.CreateElement('httpCookies')
+$cookies.SetAttribute('requireSSL','true')
+$cookies.SetAttribute('httpOnlyCookies','true')
+[void]$functionalSystemWeb.AppendChild($cookies)
+$functionalWeb.Save((Join-Path $review.FullName 'Web.config.qa-functional.review-template.txt'))
 Copy-Item -LiteralPath (Join-Path $repo 'Views\Web.config') -Destination (Join-Path $review.FullName 'Views.Web.config.review-template.txt')
 Copy-Item -LiteralPath (Join-Path $repo 'App_Data\config.xml') -Destination (Join-Path $review.FullName 'App_Data.config.xml.review-template.txt')
 $settings = @'
@@ -71,6 +94,20 @@ $settings = @'
 Set-Content -LiteralPath (Join-Path $review.FullName 'AppSettings.config.review-template.txt') -Value $settings -Encoding UTF8
 $smokeSettings = $settings.Replace('<appSettings>',"<appSettings>`r`n  <add key=""QA:IsolationMode"" value=""true""/>")
 Set-Content -LiteralPath (Join-Path $review.FullName 'AppSettings.config.qa-smoke.review-template.txt') -Value $smokeSettings -Encoding UTF8
+# Placeholders deliberately fail closed until a reviewed per-run digest, UTC window and fixture are supplied.
+$functionalSettings = @'
+<appSettings>
+  <add key="QA:IsolationMode" value="true"/>
+  <add key="QA:FunctionalMode" value="true"/>
+  <add key="QA:FunctionalKeySha256" value="REPLACE_WITH_SHA256_OF_RANDOM_32_BYTES"/>
+  <add key="QA:FunctionalIssuedUtc" value="REPLACE_WITH_UTC_ISSUE"/>
+  <add key="QA:FunctionalExpiresUtc" value="REPLACE_WITH_UTC_EXPIRY"/>
+  <add key="QA:FunctionalUsername" value="REPLACE_WITH_SYNTHETIC_USERNAME"/>
+  <add key="GoogleDrive:ServiceAccountKeyPath" value="~/App_Data/QA_DISABLED_DRIVE_KEY_DO_NOT_CREATE.json"/>
+  <add key="GoogleEmail:ServiceAccountKeyPath" value="~/App_Data/QA_DISABLED_EMAIL_KEY_DO_NOT_CREATE.json"/>
+</appSettings>
+'@
+Set-Content -LiteralPath (Join-Path $review.FullName 'AppSettings.config.qa-functional.review-template.txt') -Value $functionalSettings -Encoding UTF8
 
 Copy-Item -LiteralPath (Join-Path $repo 'tools\Test-QAConfig.ps1') -Destination $review.FullName
 Copy-Item -LiteralPath (Join-Path $repo 'docs\qa-overlay-deploy.md') -Destination $review.FullName
@@ -91,9 +128,9 @@ try {
         Copy-Item -LiteralPath (Join-Path $review.FullName ("Web.config" + $Suffix + ".review-template.txt")) -Destination (Join-Path $fixture 'Web.config') -Force
         Copy-Item -LiteralPath (Join-Path $review.FullName ("AppSettings.config" + $Suffix + ".review-template.txt")) -Destination (Join-Path $fixture 'AppSettings.config') -Force
     }
-    function Assert-ConfigRejects([bool]$Smoke) {
+    function Assert-ConfigRejects([bool]$Smoke, [bool]$Functional = $false) {
         $rejected = $false
-        try { & (Join-Path $review.FullName 'Test-QAConfig.ps1') -SiteRoot $fixture -IsolationSmoke:$Smoke }
+        try { & (Join-Path $review.FullName 'Test-QAConfig.ps1') -SiteRoot $fixture -IsolationSmoke:$Smoke -FunctionalQa:$Functional }
         catch { $rejected = $true }
         if (-not $rejected) { throw 'File-only QA config fixture accepted the wrong isolation/session mode.' }
     }
@@ -106,7 +143,26 @@ try {
     (Get-Content -LiteralPath (Join-Path $fixture 'AppSettings.config') -Raw).Replace('value="true"', 'value="false"') |
         Set-Content -LiteralPath (Join-Path $fixture 'AppSettings.config') -Encoding UTF8
     Assert-ConfigRejects $true
-    Write-Host 'PASS: full and isolation-smoke QA config templates validated with file-only fixtures; mismatched/disabled mode rejected.'
+    Set-FixtureConfig '.qa-functional'
+    Assert-ConfigRejects $false $true
+    # Never connects: only the synthetic local file fixture needs runtime-guard-compatible fields.
+    '<connectionStrings><add name="ItExamDbConnection" providerName="System.Data.SqlClient" connectionString="Data Source=103.28.36.192;Initial Catalog=nhtuymh5_test_ai;User ID=nhtuymh5_qa_javis;Password=test-not-a-secret;TrustServerCertificate=True;MultipleActiveResultSets=True;Persist Security Info=False"/></connectionStrings>' |
+        Set-Content -LiteralPath (Join-Path $fixture 'App_Data\ITExamConfig\connectionStrings.config') -Encoding UTF8
+    $now = [DateTime]::UtcNow
+    $issued = $now.AddSeconds(-1).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'",[Globalization.CultureInfo]::InvariantCulture)
+    $expires = $now.AddMinutes(3).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'",[Globalization.CultureInfo]::InvariantCulture)
+    $fixtureFunctional = $functionalSettings.Replace('REPLACE_WITH_SHA256_OF_RANDOM_32_BYTES',('c' * 64))
+    $fixtureFunctional = $fixtureFunctional.Replace('REPLACE_WITH_UTC_ISSUE',$issued)
+    $fixtureFunctional = $fixtureFunctional.Replace('REPLACE_WITH_UTC_EXPIRY',$expires)
+    $fixtureFunctional = $fixtureFunctional.Replace('REPLACE_WITH_SYNTHETIC_USERNAME',('qa_auth_' + ('a' * 32)))
+    $fixtureFunctional | Set-Content -LiteralPath (Join-Path $fixture 'AppSettings.config') -Encoding UTF8
+    & (Join-Path $review.FullName 'Test-QAConfig.ps1') -SiteRoot $fixture -FunctionalQa
+    Assert-ConfigRejects $false
+    Assert-ConfigRejects $true
+    $fixtureFunctional.Replace($expires,$issued) |
+        Set-Content -LiteralPath (Join-Path $fixture 'AppSettings.config') -Encoding UTF8
+    Assert-ConfigRejects $false $true
+    Write-Host 'PASS: full, isolation-smoke and functional QA config checks; wrong/placeholder/expired modes rejected in local file-only fixtures.'
 }
 finally { if (Test-Path -LiteralPath $fixtureParent) { Remove-Item -LiteralPath $fixtureParent -Recurse -Force } }
 

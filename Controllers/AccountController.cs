@@ -37,15 +37,20 @@ namespace itexam_v2.Controllers
         private readonly LoginDeviceGuardService _deviceGuard;
         private readonly IEmailSenderService _emailSender;
 
+        private bool FunctionalRequestAuthorized => QaIsolation.FunctionalEnabled &&
+            ControllerContext?.HttpContext?.Items[QaIsolation.FunctionalRequestKey] is bool admitted && admitted;
+
         public AccountController()
         {
-            // The QA smoke GET never constructs a DbContext or integration services.
-            if (QaIsolation.Enabled) return;
+            // Smoke/invalid functional configuration never constructs a DbContext.
+            if (QaIsolation.Enabled && !QaIsolation.FunctionalEnabled) return;
             _db = new ItExamDbContext();
             _sessionHelper = new SessionHelper();
             var providerFactory = new AuthProviderFactory();
             var verificationService = new AuthVerificationService(_db, _sessionHelper);
             _accountService = new AccountOrchestratorService(_db, _sessionHelper, providerFactory, verificationService);
+            // Functional QA only uses real local auth and SQL session; no email/profile/reset services.
+            if (QaIsolation.Enabled) return;
             _profileService = new AccountProfileService(_db, _sessionHelper, verificationService);
             _emailSender = new GoogleWorkspaceEmailService();
             _passwordResetService = new PasswordResetService(_db, _emailSender);
@@ -56,7 +61,20 @@ namespace itexam_v2.Controllers
         [AllowAnonymous]
         public async Task<ActionResult> Login(string returnUrl)
         {
-            if (QaIsolation.Enabled) return View("QaLoginSmoke");
+            if (QaIsolation.Enabled)
+            {
+                if (!QaIsolation.FunctionalRequested) return View("QaLoginSmoke");
+                if (!FunctionalRequestAuthorized) return new HttpStatusCodeResult(503);
+                var qaSession = _sessionHelper.GetCurrentSession();
+                if (qaSession != null)
+                {
+                    if (!QaIsolation.IsConfiguredSyntheticStudent(qaSession.Username, qaSession.Email, qaSession.Role) ||
+                        qaSession.AuthProvider != AuthProviderType.Local)
+                        return new HttpStatusCodeResult(503);
+                    return Redirect(QaIsolation.FunctionalProofPath);
+                }
+                return View("QaLoginFunctional");
+            }
             if (_sessionHelper.GetCurrentSession() != null)
             {
                 if ((await new AuthVerificationService(_db, _sessionHelper).VerifyActiveSessionAsync(requireCompletedProfile: false)).IsSuccess)
@@ -78,8 +96,15 @@ namespace itexam_v2.Controllers
         [ValidateAntiForgeryToken]
         public async Task<ActionResult> Login(LoginViewModel model)
         {
+            bool functional = QaIsolation.FunctionalRequested;
+            if (QaIsolation.Enabled && (!FunctionalRequestAuthorized || model == null ||
+                !QaIsolation.IsConfiguredSyntheticUsername(model.UsernameOrEmail) ||
+                model.ReturnUrl != QaIsolation.FunctionalProofPath))
+                return new HttpStatusCodeResult(503);
+
             if (!ModelState.IsValid)
             {
+                if (functional) return new HttpStatusCodeResult(401);
                 return View(model);
             }
 
@@ -87,6 +112,7 @@ namespace itexam_v2.Controllers
             var result = await _accountService.SignInLocalAsync(model, attempt);
             if (!result.IsSuccess)
             {
+                if (functional) return new HttpStatusCodeResult(401);
                 if (attempt.Token != null)
                     return Redirect(await BeginTransferAsync(attempt, model.ReturnUrl));
                 ModelState.AddModelError(string.Empty, result.Message);
@@ -97,6 +123,9 @@ namespace itexam_v2.Controllers
             // ==============================================================
             _sessionHelper.SetAuthCookie(result.Data);
             ClearTransfer();
+
+            // Use the normal cookie/session and local auth path, but never expose a real dashboard.
+            if (functional) return Redirect(QaIsolation.FunctionalProofPath);
 
             if (result.Data.IsStudent && !result.Data.IsProfileCompleted)
             {
@@ -109,6 +138,26 @@ namespace itexam_v2.Controllers
             }
 
             return RedirectToDefaultDashboard();
+        }
+
+        // This action is not available in ordinary production or anonymous QA smoke.
+        // It proves the existing SQL-backed session and local account verification, returning no user data.
+        [HttpGet]
+        [AllowAnonymous]
+        public async Task<ActionResult> QaSessionProof()
+        {
+            if (!FunctionalRequestAuthorized) return HttpNotFound();
+            var session = _sessionHelper.GetCurrentSession();
+            if (session == null || !QaIsolation.IsConfiguredSyntheticStudent(session.Username, session.Email, session.Role) ||
+                session.AuthProvider != AuthProviderType.Local)
+                return new HttpStatusCodeResult(401);
+            var result = await new AuthVerificationService(_db, _sessionHelper)
+                .VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: false);
+            if (!result.IsSuccess || result.Data == null ||
+                !QaIsolation.IsConfiguredSyntheticStudent(result.Data.Username, result.Data.Email, result.Data.Role) ||
+                result.Data.AuthProvider != AuthProviderType.Local)
+                return new HttpStatusCodeResult(401);
+            return View("QaFunctionalSession");
         }
 
         [HttpGet]
@@ -554,7 +603,17 @@ namespace itexam_v2.Controllers
         [ValidateAntiForgeryToken]
         public async Task<ActionResult> Logout()
         {
+            bool functional = QaIsolation.FunctionalRequested;
+            if (QaIsolation.Enabled)
+            {
+                if (!FunctionalRequestAuthorized) return new HttpStatusCodeResult(503);
+                var session = _sessionHelper.GetCurrentSession();
+                if (session == null || !QaIsolation.IsConfiguredSyntheticStudent(session.Username, session.Email, session.Role) ||
+                    session.AuthProvider != AuthProviderType.Local)
+                    return new HttpStatusCodeResult(401);
+            }
             await _accountService.SignOutAsync();
+            if (functional) return Redirect(QaIsolation.FunctionalLoginPath);
             return RedirectToAction("Index", "Home");
         }
 

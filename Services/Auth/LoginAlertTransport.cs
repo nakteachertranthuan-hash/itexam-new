@@ -124,6 +124,12 @@ namespace itexam_v2.Services.Auth
         Task NotifyAsync(params int[] userIds);
     }
 
+    // Isolation never starts SignalR nor dispatches notifications.
+    internal sealed class QaDisabledLoginAlertNotifier : ILoginAlertNotifier
+    {
+        public Task NotifyAsync(params int[] userIds) => Task.CompletedTask;
+    }
+
     internal sealed class SignalRLoginAlertNotifier : ILoginAlertNotifier
     {
         private readonly ItExamDbContext _db;

@@ -3,6 +3,8 @@ on:
   push:
     branches:
       - refactor/technical-audit-phase-1
+      # Isolated review branch only; no hosting/deployment privileges.
+      - qa/functional-auth-gate-review-20261226
   workflow_dispatch:
 permissions:
   contents: read

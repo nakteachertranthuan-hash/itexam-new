@@ -127,9 +127,11 @@ namespace itexam_v2.Services.Auth
         {
             _providers = new Dictionary<AuthProviderType, IAuthProvider>
             {
-                { AuthProviderType.Local, new LocalAuthProvider() },
-                { AuthProviderType.Google, new GoogleAuthProvider() }
+                { AuthProviderType.Local, new LocalAuthProvider() }
             };
+            // Functional QA uses the real local provider without constructing any Google provider.
+            if (!QaIsolation.Enabled)
+                _providers.Add(AuthProviderType.Google, new GoogleAuthProvider());
         }
 
         public IAuthProvider GetProvider(AuthProviderType providerType)

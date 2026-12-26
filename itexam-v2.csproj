@@ -754,6 +754,8 @@
     <Content Include="Views\Account\Activate.cshtml" />
     <Content Include="Views\Account\Login.cshtml" />
     <Content Include="Views\Account\QaLoginSmoke.cshtml" />
+    <Content Include="Views\Account\QaLoginFunctional.cshtml" />
+    <Content Include="Views\Account\QaFunctionalSession.cshtml" />
     <Content Include="Views\Account\CompleteProfile.cshtml" />
     <Content Include="Views\Account\Profile.cshtml" />
     <Content Include="Views\Account\ForgotPassword.cshtml" />

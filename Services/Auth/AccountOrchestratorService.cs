@@ -52,7 +52,9 @@ namespace itexam_v2.Services.Auth
             _authProviderFactory = authProviderFactory ?? throw new ArgumentNullException(nameof(authProviderFactory));
             _verificationService = verificationService ?? throw new ArgumentNullException(nameof(verificationService));
             _deviceGuard = new LoginDeviceGuardService(_db);
-            _gradingGrants = gradingGrants ?? new PracticeGradingGrantService(_db);
+            // The normal grading service eagerly creates GoogleDriveStorageProvider.
+            // In isolation no Drive service is constructed; teacher signout is explicitly blocked.
+            _gradingGrants = QaIsolation.Enabled ? null : gradingGrants ?? new PracticeGradingGrantService(_db);
         }
 
         // =====================================================================
@@ -60,6 +62,10 @@ namespace itexam_v2.Services.Auth
         // =====================================================================
         public async Task<model_Result<UserSessionModel>> SignInLocalAsync(LoginViewModel model, LoginDeviceAttempt attempt)
         {
+            bool functional = QaIsolation.FunctionalEnabled;
+            if (QaIsolation.Enabled && (!functional || !QaIsolation.IsConfiguredSyntheticUsername(model?.UsernameOrEmail)))
+                return model_Result<UserSessionModel>.Fail(QaIsolation.BlockedMessage);
+
             var provider = _authProviderFactory.GetProvider(AuthProviderType.Local);
             var verifyInput = await provider.VerifyTokenOrInputAsync(new AuthCredentialRequest
             {
@@ -74,7 +80,8 @@ namespace itexam_v2.Services.Auth
 
             string identifier = verifyInput.Data.ProviderKey.ToLowerInvariant();
 
-            var userId = await _db.Users.Where(u => u.Username.ToLower() == identifier || u.Email.ToLower() == identifier)
+            var userId = await _db.Users.Where(u => u.Username.ToLower() == identifier ||
+                    (!functional && u.Email.ToLower() == identifier))
                 .Select(u => u.Id).FirstOrDefaultAsync();
             using (var transaction = _db.Database.BeginTransaction())
             {
@@ -82,6 +89,13 @@ namespace itexam_v2.Services.Auth
 
                 if (user == null)
                     return model_Result<UserSessionModel>.Fail("Tài khoản hoặc mật khẩu không chính xác.");
+
+                // Recheck the actual locked row, not merely the supplied identifier. Only a fresh
+                // synthetic student with no active session or external login may reach GuardAsync.
+                if (functional && (!QaIsolation.IsConfiguredSyntheticStudent(user.Username, user.Email, user.Role) ||
+                    LoginDeviceGuardService.HasValidSession(user, DateTime.UtcNow) ||
+                    await _db.UserLogins.AsNoTracking().AnyAsync(l => l.UserId == user.Id)))
+                    return model_Result<UserSessionModel>.Fail(QaIsolation.BlockedMessage);
 
                 if (string.IsNullOrWhiteSpace(user.PasswordHash) ||
                     !PasswordHasherHelper.VerifyPassword(verifyInput.Data.RawPassword, user.PasswordHash))
@@ -607,8 +621,13 @@ namespace itexam_v2.Services.Auth
         public async Task SignOutAsync()
         {
             var currentSession = _sessionHelper.GetCurrentSession();
+            if (QaIsolation.Enabled && (!QaIsolation.FunctionalEnabled || currentSession == null ||
+                !QaIsolation.IsConfiguredSyntheticStudent(currentSession.Username, currentSession.Email, currentSession.Role) ||
+                currentSession.AuthProvider != AuthProviderType.Local))
+                throw new InvalidOperationException(QaIsolation.BlockedMessage);
             if (currentSession != null && currentSession.IsTeacher)
             {
+                QaIsolation.ThrowIfEnabled();
                 await _gradingGrants.RevokeForTeacherAsync(currentSession.UserId, "teacher_signout");
             }
             await _deviceGuard.EndAsync(currentSession);

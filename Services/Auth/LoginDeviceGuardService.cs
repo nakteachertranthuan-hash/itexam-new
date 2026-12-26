@@ -73,7 +73,9 @@ namespace itexam_v2.Services.Auth
         public LoginDeviceGuardService(ItExamDbContext db, ILoginAlertNotifier notifier = null)
         {
             _db = db;
-            _notifier = notifier ?? new SignalRLoginAlertNotifier(db);
+            _notifier = QaIsolation.Enabled
+                ? (ILoginAlertNotifier)new QaDisabledLoginAlertNotifier()
+                : notifier ?? new SignalRLoginAlertNotifier(db);
         }
 
         internal static bool HasValidSession(AppUser user, DateTime now) =>
