@@ -1038,7 +1038,7 @@ namespace itexam_v2.Tests
         {
             const string linkReader = @"{""id"":""anyoneWithLink"",""type"":""anyone"",""role"":""reader"",""allowFileDiscovery"":false}";
             string file = PrivateFile("workspace", "spreadsheet");
-            string locked = file.TrimEnd('}') + @",""contentRestrictions"":[{""readOnly"":true,""ownerRestricted"":true}]}";
+            string locked = file.Substring(0, file.Length - 1) + @",""contentRestrictions"":[{""readOnly"":true,""ownerRestricted"":true}]}";
             var artifact = ExamArtifact();
             artifact.AppType = WorkspaceAppType.GoogleSheets;
             artifact.PermissionId = "u:link:student";
@@ -2417,7 +2417,7 @@ namespace itexam_v2.Tests
         private const string UnlistedReader = @"{""id"":""anyoneWithLink"",""type"":""anyone"",""role"":""reader"",""allowFileDiscovery"":false}";
 
         private static string OwnerLocked(string file) =>
-            file.TrimEnd('}') + @",""contentRestrictions"":[{""readOnly"":true,""ownerRestricted"":true}]}";
+            file.Substring(0, file.Length - 1) + @",""contentRestrictions"":[{""readOnly"":true,""ownerRestricted"":true}]}";
 
         private static void ExpectSubmittedReadback(FakeDriveHandler http, string id, string file, params string[] permissions)
         {
