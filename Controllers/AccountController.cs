@@ -68,7 +68,7 @@ namespace itexam_v2.Controllers
                 var qaSession = _sessionHelper.GetCurrentSession();
                 if (qaSession != null)
                 {
-                    if (!QaIsolation.IsConfiguredSyntheticStudent(qaSession.Username, qaSession.Email, qaSession.Role) ||
+                    if (!QaIsolation.IsConfiguredSyntheticStudent(qaSession.UserId, qaSession.Username, qaSession.Email, qaSession.Role) ||
                         qaSession.AuthProvider != AuthProviderType.Local)
                         return new HttpStatusCodeResult(503);
                     return Redirect(QaIsolation.FunctionalProofPath);
@@ -148,13 +148,13 @@ namespace itexam_v2.Controllers
         {
             if (!FunctionalRequestAuthorized) return HttpNotFound();
             var session = _sessionHelper.GetCurrentSession();
-            if (session == null || !QaIsolation.IsConfiguredSyntheticStudent(session.Username, session.Email, session.Role) ||
+            if (session == null || !QaIsolation.IsConfiguredSyntheticStudent(session.UserId, session.Username, session.Email, session.Role) ||
                 session.AuthProvider != AuthProviderType.Local)
                 return new HttpStatusCodeResult(401);
             var result = await new AuthVerificationService(_db, _sessionHelper)
                 .VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: false);
             if (!result.IsSuccess || result.Data == null ||
-                !QaIsolation.IsConfiguredSyntheticStudent(result.Data.Username, result.Data.Email, result.Data.Role) ||
+                !QaIsolation.IsConfiguredSyntheticStudent(result.Data.UserId, result.Data.Username, result.Data.Email, result.Data.Role) ||
                 result.Data.AuthProvider != AuthProviderType.Local)
                 return new HttpStatusCodeResult(401);
             return View("QaFunctionalSession");
@@ -608,7 +608,7 @@ namespace itexam_v2.Controllers
             {
                 if (!FunctionalRequestAuthorized) return new HttpStatusCodeResult(503);
                 var session = _sessionHelper.GetCurrentSession();
-                if (session == null || !QaIsolation.IsConfiguredSyntheticStudent(session.Username, session.Email, session.Role) ||
+                if (session == null || !QaIsolation.IsConfiguredSyntheticStudent(session.UserId, session.Username, session.Email, session.Role) ||
                     session.AuthProvider != AuthProviderType.Local)
                     return new HttpStatusCodeResult(401);
             }

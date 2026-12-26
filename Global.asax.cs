@@ -4,6 +4,8 @@ using System.Data.Entity.Infrastructure.Interception;
 using System.Linq;
 using System.Web;
 using System.Web.Http;
+using System.Web.Helpers;
+using System.Web.Security;
 using System.Web.Mvc;
 using System.Web.Optimization;
 using System.Web.Routing;
@@ -17,6 +19,11 @@ namespace itexam_v2
     {
         protected void Application_Start()
         {
+            if (QaIsolation.FunctionalRequested)
+            {
+                AntiForgeryConfig.RequireSsl = true;
+                AntiForgeryConfig.CookieName = "__RequestVerificationToken_ITEXAM_QA";
+            }
             AreaRegistration.RegisterAllAreas();
             GlobalConfiguration.Configure(WebApiConfig.Register);
             FilterConfig.RegisterGlobalFilters(GlobalFilters.Filters);
@@ -43,10 +50,13 @@ namespace itexam_v2
                         request.Headers.GetValues("X-HTTP-Method") != null ||
                         request.Headers.GetValues("X-Method-Override") != null ||
                         request.Headers.GetValues("Transfer-Encoding") != null ||
-                        request.Headers.GetValues("Content-Encoding") != null;
+                        request.Headers.GetValues("Content-Encoding") != null ||
+                        request.Headers.GetValues("Authorization") != null ||
+                        request.Headers.GetValues("Proxy-Authorization") != null ||
+                        (request.Headers.GetValues("Content-Type")?.Length ?? 0) > 1;
                     allowed = QaIsolation.AllowsFunctionalRequest(request.HttpMethod, request.Url?.Host,
                         request.Headers["Host"], request.RawUrl, request.Path, request.ApplicationPath,
-                        request.IsSecureConnection, overrideOrEncodedBody,
+                        request.IsSecureConnection && request.Url?.Scheme == Uri.UriSchemeHttps, request.Url?.Port ?? -1, overrideOrEncodedBody,
                         request.Headers.GetValues(QaIsolation.FunctionalHeader));
                     if (allowed)
                     {
@@ -100,13 +110,15 @@ namespace itexam_v2
             if (!QaIsolation.FunctionalRequested || !(Context.Items[QaIsolation.FunctionalRequestKey] is bool admitted) || !admitted)
                 return;
             var session = new SessionHelper().GetCurrentSession();
-            if (!QaIsolation.FunctionalEnabled || (session != null &&
-                (!QaIsolation.IsConfiguredSyntheticStudent(session.Username, session.Email, session.Role) ||
-                 session.AuthProvider != AuthProviderType.Local)))
+            bool protectedRoute = Request.RawUrl == QaIsolation.FunctionalProofPath || Request.RawUrl == QaIsolation.FunctionalLogoutPath;
+            var identity = Context.User?.Identity as FormsIdentity;
+            bool validSession = session != null && QaIsolation.IsConfiguredSyntheticStudent(session.UserId, session.Username, session.Email, session.Role) &&
+                session.AuthProvider == AuthProviderType.Local && QaIsolation.HasExactFunctionalTicket(identity, session.Username);
+            if (!QaIsolation.FunctionalEnabled || ((protectedRoute || session != null) && !validSession))
             {
                 Context.Items.Remove(QaIsolation.FunctionalRequestKey);
                 ApplyQaResponseHeaders(false);
-                FinishQaRequest(false);
+                FinishQaRequest(false, 401);
             }
         }
 
@@ -123,10 +135,10 @@ namespace itexam_v2
             Response.SuppressFormsAuthenticationRedirect = true;
         }
 
-        private void FinishQaRequest(bool smokeReady)
+        private void FinishQaRequest(bool smokeReady, int deniedStatus = 503)
         {
             Response.Clear();
-            Response.StatusCode = smokeReady ? 200 : 503;
+            Response.StatusCode = smokeReady ? 200 : deniedStatus;
             Response.ContentType = "text/plain; charset=utf-8";
             Response.Write(smokeReady ? "ITExam QA isolation mode active." : "QA unavailable.");
             CompleteRequest();

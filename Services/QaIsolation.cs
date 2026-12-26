@@ -3,6 +3,9 @@ using System.Configuration;
 using System.Data.SqlClient;
 using System.Globalization;
 using System.Linq;
+using System.IO;
+using System.Web.Hosting;
+using System.Web.Security;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using itexam_v2.Common.Enums;
@@ -21,6 +24,8 @@ namespace itexam_v2.Services
         internal const string FunctionalIssuedSetting = "QA:FunctionalIssuedUtc";
         internal const string FunctionalExpiresSetting = "QA:FunctionalExpiresUtc";
         internal const string FunctionalUsernameSetting = "QA:FunctionalUsername";
+        internal const string FunctionalUserIdSetting = "QA:FunctionalUserId";
+        internal const string FunctionalPhysicalRootSetting = "QA:FunctionalPhysicalRoot";
         internal const string FunctionalHeader = "X-ITExam-QA-Key";
         internal const string FunctionalLoginPath = "/Account/Login";
         internal const string FunctionalProofPath = "/Account/QaSessionProof";
@@ -33,10 +38,12 @@ namespace itexam_v2.Services
         internal static Func<string, string> ReadFunctionalSetting = key => ConfigurationManager.AppSettings[key];
         internal static Func<DateTime> ReadUtcNow = () => DateTime.UtcNow;
         internal static Func<bool> ReadQaConnectionValid = ReadExactQaConnection;
+        internal static Func<bool> ReadPhysicalRootValid = () => IsQaPhysicalRoot(HostingEnvironment.ApplicationPhysicalPath, File.GetAttributes) &&
+            string.Equals(HostingEnvironment.ApplicationPhysicalPath?.TrimEnd('\\'), ReadFunctionalSetting(FunctionalPhysicalRootSetting), StringComparison.OrdinalIgnoreCase);
         private static readonly string[] FunctionalSettings =
         {
             FunctionalModeSetting, FunctionalDigestSetting, FunctionalIssuedSetting,
-            FunctionalExpiresSetting, FunctionalUsernameSetting
+            FunctionalExpiresSetting, FunctionalUsernameSetting, FunctionalUserIdSetting, FunctionalPhysicalRootSetting
         };
         private const string UtcFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
@@ -63,9 +70,9 @@ namespace itexam_v2.Services
         }
 
         internal static bool AllowsFunctionalRequest(string method, string host, string rawHost,
-            string rawUrl, string path, string applicationPath, bool secure, bool hasMethodOverride, string[] keyHeaders)
+            string rawUrl, string path, string applicationPath, bool secure, int port, bool hasForbiddenHeader, string[] keyHeaders)
         {
-            if (!secure || hasMethodOverride || applicationPath != "/" ||
+            if (!secure || port != 443 || hasForbiddenHeader || applicationPath != "/" ||
                 !string.Equals(host, Host, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(rawHost, Host, StringComparison.OrdinalIgnoreCase) ||
                 !string.Equals(rawUrl, path, StringComparison.Ordinal))
@@ -94,8 +101,7 @@ namespace itexam_v2.Services
             string[] formKeys, Func<string, int> valueCount)
         {
             if (contentLength <= 0 || contentLength > 8192 || contentType == null || formKeys == null ||
-                !string.Equals(contentType.Split(';')[0].Trim(), "application/x-www-form-urlencoded",
-                    StringComparison.OrdinalIgnoreCase) || valueCount == null)
+                !Regex.IsMatch(contentType, @"\Aapplication/x-www-form-urlencoded(?:;[ ]*charset=utf-8)?\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) || valueCount == null)
                 return false;
             string[] expected = path == FunctionalLoginPath
                 ? new[] { "__RequestVerificationToken", "UsernameOrEmail", "Password", "ReturnUrl" }
@@ -112,10 +118,48 @@ namespace itexam_v2.Services
                 string.Equals(username, run.Username, StringComparison.Ordinal);
         }
 
-        internal static bool IsConfiguredSyntheticStudent(string username, string email, UserRole role)
+        internal static bool IsConfiguredSyntheticStudent(int userId, string username, string email, UserRole role)
         {
-            return role == UserRole.Student && IsConfiguredSyntheticUsername(username) &&
+            return role == UserRole.Student && TryReadFunctionalRun(out var run) && userId == run.UserId &&
+                string.Equals(username, run.Username, StringComparison.Ordinal) &&
                 string.Equals(email, username + "@example.invalid", StringComparison.Ordinal);
+        }
+
+        internal static bool HasExactFunctionalTicket(FormsIdentity identity, string username)
+        {
+            return identity != null && identity.IsAuthenticated && identity.Ticket != null &&
+                !identity.Ticket.Expired && string.Equals(identity.Ticket.Name, username, StringComparison.Ordinal) &&
+                IsConfiguredSyntheticUsername(username);
+        }
+
+        internal static bool TryGetFunctionalUserId(out int id)
+        {
+            id = 0;
+            if (!TryReadFunctionalRun(out var run)) return false;
+            id = run.UserId;
+            return true;
+        }
+
+        internal static bool IsQaPhysicalRoot(string rawPath, Func<string, FileAttributes> getAttrs)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(rawPath) || !Regex.IsMatch(rawPath, @"\A[A-Za-z]:\\") || getAttrs == null)
+                    return false;
+                string path = rawPath.TrimEnd('\\');
+                if (path.Contains("~") || path.Split('\\').Any(part => part.EndsWith(".", StringComparison.Ordinal) || part.EndsWith(" ", StringComparison.Ordinal))) return false;
+                if (!string.Equals(path, Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase)) return false;
+                var directory = new DirectoryInfo(path);
+                if (!string.Equals(directory.Name, "QA_itexam", StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(directory.Parent?.Name, "httpdocs", StringComparison.OrdinalIgnoreCase)) return false;
+                for (var current = directory; current != null; current = current.Parent)
+                {
+                    var attrs = getAttrs(current.FullName);
+                    if ((attrs & FileAttributes.Directory) == 0 || (attrs & FileAttributes.ReparsePoint) != 0) return false;
+                }
+                return true;
+            }
+            catch (Exception) { return false; }
         }
 
         private static bool TryReadFunctionalRun(out FunctionalRun run)
@@ -126,20 +170,23 @@ namespace itexam_v2.Services
                 return false;
             string digest = ReadFunctionalSetting(FunctionalDigestSetting);
             string username = ReadFunctionalSetting(FunctionalUsernameSetting);
+            string userId = ReadFunctionalSetting(FunctionalUserIdSetting);
             if (digest == null || !Regex.IsMatch(digest, @"\A[0-9a-f]{64}\z") ||
                 username == null || !Regex.IsMatch(username, @"\Aqa_auth_[0-9a-f]{32}\z") ||
+                !int.TryParse(userId, NumberStyles.None, CultureInfo.InvariantCulture, out int id) || id <= 0 ||
+                id.ToString(CultureInfo.InvariantCulture) != userId ||
                 !TryParseUtc(ReadFunctionalSetting(FunctionalIssuedSetting), out var issued) ||
                 !TryParseUtc(ReadFunctionalSetting(FunctionalExpiresSetting), out var expires))
                 return false;
             DateTime now = ReadUtcNow();
             if (issued > now || expires <= now || expires <= issued ||
-                expires - issued > TimeSpan.FromMinutes(MaxFunctionalMinutes) || !ReadQaConnectionValid())
+                expires - issued > TimeSpan.FromMinutes(MaxFunctionalMinutes) || !ReadPhysicalRootValid() || !ReadQaConnectionValid())
                 return false;
 
             var bytes = new byte[32];
             for (int i = 0; i < bytes.Length; i++)
                 bytes[i] = byte.Parse(digest.Substring(i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-            run = new FunctionalRun(bytes, username);
+            run = new FunctionalRun(bytes, username, id);
             return true;
         }
 
@@ -201,7 +248,8 @@ namespace itexam_v2.Services
         {
             public readonly byte[] Digest;
             public readonly string Username;
-            public FunctionalRun(byte[] digest, string username) { Digest = digest; Username = username; }
+            public readonly int UserId;
+            public FunctionalRun(byte[] digest, string username, int userId) { Digest = digest; Username = username; UserId = userId; }
         }
     }
 }

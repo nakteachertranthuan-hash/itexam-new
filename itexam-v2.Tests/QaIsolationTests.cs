@@ -165,13 +165,13 @@ namespace itexam_v2.Tests
             {
                 string[] key = { scope.Header };
                 Assert.That(QaIsolation.AllowsFunctionalRequest("GET", "TUYENSINHTHCS.EDU.VN", QaIsolation.Host,
-                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, false, key), Is.True);
+                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, key), Is.True);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("POST", QaIsolation.Host, QaIsolation.Host,
-                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, false, key), Is.True);
+                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, key), Is.True);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("GET", QaIsolation.Host, QaIsolation.Host,
-                    QaIsolation.FunctionalProofPath, QaIsolation.FunctionalProofPath, "/", true, false, key), Is.True);
+                    QaIsolation.FunctionalProofPath, QaIsolation.FunctionalProofPath, "/", true, 443, false, key), Is.True);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("POST", QaIsolation.Host, QaIsolation.Host,
-                    QaIsolation.FunctionalLogoutPath, QaIsolation.FunctionalLogoutPath, "/", true, false, key), Is.True);
+                    QaIsolation.FunctionalLogoutPath, QaIsolation.FunctionalLogoutPath, "/", true, 443, false, key), Is.True);
 
                 foreach (string route in new[] { "/", "/qa-smoke", "/Account/Login/", "/account/login",
                     "/%41ccount/Login", "/Account/Login?x=1", "/Account/Login%3fx=1", "/Account//Login",
@@ -179,31 +179,33 @@ namespace itexam_v2.Tests
                     "/Account/UploadAvatar", "/Exam", "/Practice/Workspace", "/signalr", "/api",
                     "/Content/site.css", "/App_Data/config.xml", "/bin/itexam-v2.dll" })
                     Assert.That(QaIsolation.AllowsFunctionalRequest("GET", QaIsolation.Host, QaIsolation.Host,
-                        route, route, "/", true, false, key), Is.False, route);
+                        route, route, "/", true, 443, false, key), Is.False, route);
 
                 Assert.That(QaIsolation.AllowsFunctionalRequest("HEAD", QaIsolation.Host, QaIsolation.Host,
-                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, false, key), Is.False);
+                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, key), Is.False);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("POST", QaIsolation.Host, QaIsolation.Host,
-                    QaIsolation.FunctionalProofPath, QaIsolation.FunctionalProofPath, "/", true, false, key), Is.False);
+                    QaIsolation.FunctionalProofPath, QaIsolation.FunctionalProofPath, "/", true, 443, false, key), Is.False);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("GET", QaIsolation.Host, QaIsolation.Host,
-                    QaIsolation.FunctionalLogoutPath, QaIsolation.FunctionalLogoutPath, "/", true, false, key), Is.False);
+                    QaIsolation.FunctionalLogoutPath, QaIsolation.FunctionalLogoutPath, "/", true, 443, false, key), Is.False);
                 foreach (string host in new[] { "example.invalid", "www." + QaIsolation.Host, QaIsolation.Host + ":443",
                     QaIsolation.Host + ".", QaIsolation.Host + ",example.invalid" })
                     Assert.That(QaIsolation.AllowsFunctionalRequest("GET", QaIsolation.Host, host,
-                        QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, false, key), Is.False);
+                        QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, key), Is.False);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("GET", "example.invalid", QaIsolation.Host,
-                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, false, key), Is.False);
+                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, key), Is.False);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("GET", QaIsolation.Host, QaIsolation.Host,
-                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/child", true, false, key), Is.False);
+                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/child", true, 443, false, key), Is.False);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("GET", QaIsolation.Host, QaIsolation.Host,
-                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", false, false, key), Is.False);
+                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", false, 443, false, key), Is.False);
                 Assert.That(QaIsolation.AllowsFunctionalRequest("POST", QaIsolation.Host, QaIsolation.Host,
-                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, true, key), Is.False);
+                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, true, key), Is.False);
+                Assert.That(QaIsolation.AllowsFunctionalRequest("GET", QaIsolation.Host, QaIsolation.Host,
+                    QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 8443, false, key), Is.False);
 
                 foreach (var bad in new[] { null, Array.Empty<string>(), new[] { "" }, new[] { scope.Header + "=" },
                     new[] { scope.Header, scope.Header }, new[] { scope.Header + "," + scope.Header }, new[] { new string('A', 43) } })
                     Assert.That(QaIsolation.AllowsFunctionalRequest("GET", QaIsolation.Host, QaIsolation.Host,
-                        QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, false, bad), Is.False);
+                        QaIsolation.FunctionalLoginPath, QaIsolation.FunctionalLoginPath, "/", true, 443, false, bad), Is.False);
             }
         }
 
@@ -228,6 +230,7 @@ namespace itexam_v2.Tests
                 QaIsolation.ReadQaConnectionValid = () => false;
                 Assert.That(QaIsolation.FunctionalEnabled, Is.False);
                 QaIsolation.ReadQaConnectionValid = () => true;
+                QaIsolation.ReadPhysicalRootValid = () => true;
                 scope.Settings.Remove(QaIsolation.FunctionalDigestSetting);
                 Assert.That(QaIsolation.FunctionalEnabled, Is.False);
                 Assert.That(QaIsolation.Enabled, Is.True);
@@ -248,6 +251,43 @@ namespace itexam_v2.Tests
                 k => k == "Password" ? 2 : 1), Is.False);
             Assert.That(QaIsolation.AllowsFunctionalPostForm(QaIsolation.FunctionalLoginPath, form, 9000, login, k => 1), Is.False);
             Assert.That(QaIsolation.AllowsFunctionalPostForm(QaIsolation.FunctionalLoginPath, "multipart/form-data", 400, login, k => 1), Is.False);
+            foreach (var bad in new[] { ";charset=latin1", ";charset=utf-8;charset=utf-8", ", application/x-www-form-urlencoded", ";junk" })
+                Assert.That(QaIsolation.AllowsFunctionalPostForm(QaIsolation.FunctionalLoginPath, form + bad, 400, login, k => 1), Is.False);
+        }
+
+        [Test]
+        public void FunctionalTicketRequiresExactUnexpiredSyntheticIdentity()
+        {
+            using (var scope = new FunctionalConfigScope())
+            {
+                var active = new System.Web.Security.FormsIdentity(new System.Web.Security.FormsAuthenticationTicket(1, scope.Username, DateTime.Now.AddMinutes(-1), DateTime.Now.AddMinutes(1), false, ""));
+                var expired = new System.Web.Security.FormsIdentity(new System.Web.Security.FormsAuthenticationTicket(1, scope.Username, DateTime.Now.AddMinutes(-2), DateTime.Now.AddMinutes(-1), false, ""));
+                Assert.That(QaIsolation.HasExactFunctionalTicket(active, scope.Username), Is.True);
+                Assert.That(QaIsolation.HasExactFunctionalTicket(expired, scope.Username), Is.False);
+                Assert.That(QaIsolation.HasExactFunctionalTicket(null, scope.Username), Is.False);
+                Assert.That(QaIsolation.HasExactFunctionalTicket(active, scope.Username.ToUpperInvariant()), Is.False);
+            }
+        }
+
+        [Test]
+        public void FunctionalPhysicalRootRejectsOldAliasesAndReparsePoints()
+        {
+            const string valid = @"C:\Inetpub\vhosts\site\httpdocs\QA_itexam";
+            Assert.That(QaIsolation.IsQaPhysicalRoot(valid, p => System.IO.FileAttributes.Directory), Is.True);
+            foreach (var bad in new[] { @"C:\Inetpub\vhosts\site\httpdocs\tuyensinh6", @"C:\Inetpub\vhosts\site\httpdocs\..\httpdocs\QA_itexam", @"\\server\httpdocs\QA_itexam" })
+                Assert.That(QaIsolation.IsQaPhysicalRoot(bad, p => System.IO.FileAttributes.Directory), Is.False);
+            Assert.That(QaIsolation.IsQaPhysicalRoot(valid, p => System.IO.FileAttributes.Directory | System.IO.FileAttributes.ReparsePoint), Is.False);
+            using (var scope = new FunctionalConfigScope())
+            {
+                QaIsolation.ReadPhysicalRootValid = () => false;
+                Assert.That(QaIsolation.FunctionalEnabled, Is.False);
+                QaIsolation.ReadPhysicalRootValid = () => true;
+                foreach (var id in new[] { "0", "-1", "01", "2147483648", "" })
+                {
+                    scope.Settings[QaIsolation.FunctionalUserIdSetting] = id;
+                    Assert.That(QaIsolation.FunctionalEnabled, Is.False);
+                }
+            }
         }
 
         [Test]
@@ -263,9 +303,10 @@ namespace itexam_v2.Tests
             Assert.That(QaIsolation.IsExactQaConnection(cs, "OtherProvider"), Is.False);
             using (var scope = new FunctionalConfigScope())
             {
-                Assert.That(QaIsolation.IsConfiguredSyntheticStudent(scope.Username, scope.Username + "@example.invalid", UserRole.Student), Is.True);
-                Assert.That(QaIsolation.IsConfiguredSyntheticStudent(scope.Username, scope.Username + "@example.invalid", UserRole.Teacher), Is.False);
-                Assert.That(QaIsolation.IsConfiguredSyntheticStudent(scope.Username, "unrelated@example.invalid", UserRole.Student), Is.False);
+                Assert.That(QaIsolation.IsConfiguredSyntheticStudent(123, scope.Username, scope.Username + "@example.invalid", UserRole.Student), Is.True);
+                Assert.That(QaIsolation.IsConfiguredSyntheticStudent(123, scope.Username, scope.Username + "@example.invalid", UserRole.Teacher), Is.False);
+                Assert.That(QaIsolation.IsConfiguredSyntheticStudent(123, scope.Username, "unrelated@example.invalid", UserRole.Student), Is.False);
+                Assert.That(QaIsolation.IsConfiguredSyntheticStudent(124, scope.Username, scope.Username + "@example.invalid", UserRole.Student), Is.False);
                 Assert.That(QaIsolation.IsConfiguredSyntheticUsername("hs_khoi6"), Is.False);
                 Assert.That(QaIsolation.IsConfiguredSyntheticUsername(scope.Username.ToUpperInvariant()), Is.False);
             }
@@ -314,17 +355,19 @@ namespace itexam_v2.Tests
 
             string username = "qa_auth_" + Guid.NewGuid().ToString("N");
             string password = Guid.NewGuid().ToString("N");
+            int fixtureId;
             using (var db = OpenFunctionalFixture(sql.ConnectionString))
             {
-                db.Users.Add(new AppUser
+                var fixture = db.Users.Add(new AppUser
                 {
                     Username = username, FullName = "QA synthetic fixture", Email = username + "@example.invalid",
                     Role = UserRole.Student, PasswordHash = PasswordHasherHelper.HashPassword(password)
                 });
                 await db.SaveChangesAsync();
+                fixtureId = fixture.Id;
             }
             var session = new TestFunctionalSession();
-            using (new FunctionalConfigScope(username))
+            using (new FunctionalConfigScope(username, fixtureId))
             using (var db = OpenFunctionalFixture(sql.ConnectionString))
             {
                 var auth = new AccountOrchestratorService(db, session, new AuthProviderFactory(),
@@ -356,10 +399,16 @@ namespace itexam_v2.Tests
                 Assert.That(await db.LoginTransferRequests.CountAsync(r => r.UserId == session.Current.UserId), Is.Zero);
             }
             // New DbContext verifies stored security stamp and session state against SQL.
-            using (new FunctionalConfigScope(username))
+            using (new FunctionalConfigScope(username, fixtureId))
             using (var db = OpenFunctionalFixture(sql.ConnectionString))
             {
                 var verification = new AuthVerificationService(db, session);
+                int originalId = session.Current.UserId;
+                session.Current.UserId = originalId + 1;
+                Assert.That((await verification.VerifyActiveSessionAsync(true, false)).IsSuccess, Is.False);
+                Assert.That(await new LoginDeviceGuardService(db).TouchAsync(session.Current, DateTime.UtcNow), Is.False);
+                Assert.ThrowsAsync<InvalidOperationException>(async () => await new LoginDeviceGuardService(db).EndAsync(session.Current));
+                session.Current.UserId = originalId;
                 var verified = await verification.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: false);
                 Assert.That(verified.IsSuccess, Is.True);
                 var auth = new AccountOrchestratorService(db, session, new AuthProviderFactory(), verification);
@@ -395,12 +444,13 @@ namespace itexam_v2.Tests
             private readonly Func<string, string> _oldFunctional = QaIsolation.ReadFunctionalSetting;
             private readonly Func<DateTime> _oldClock = QaIsolation.ReadUtcNow;
             private readonly Func<bool> _oldConnection = QaIsolation.ReadQaConnectionValid;
+            private readonly Func<bool> _oldPhysicalRoot = QaIsolation.ReadPhysicalRootValid;
             public DateTime Now { get; } = new DateTime(2030, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             public string Username { get; }
             public string Header { get; }
             public Dictionary<string, string> Settings { get; } = new Dictionary<string, string>();
 
-            public FunctionalConfigScope(string username = null)
+            public FunctionalConfigScope(string username = null, int id = 123)
             {
                 Username = username ?? ("qa_auth_" + new string('a', 32));
                 byte[] key = Enumerable.Range(1, 32).Select(i => (byte)i).ToArray();
@@ -410,6 +460,7 @@ namespace itexam_v2.Tests
                         .Replace("-", "").ToLowerInvariant();
                 Settings[QaIsolation.FunctionalModeSetting] = "true";
                 Settings[QaIsolation.FunctionalUsernameSetting] = Username;
+                Settings[QaIsolation.FunctionalUserIdSetting] = id.ToString(CultureInfo.InvariantCulture);
                 Settings[QaIsolation.FunctionalIssuedSetting] = Utc(Now.AddSeconds(-1));
                 Settings[QaIsolation.FunctionalExpiresSetting] = Utc(Now.AddMinutes(3));
                 QaIsolation.ReadSetting = () => "true";
@@ -426,6 +477,7 @@ namespace itexam_v2.Tests
                 QaIsolation.ReadFunctionalSetting = _oldFunctional;
                 QaIsolation.ReadUtcNow = _oldClock;
                 QaIsolation.ReadQaConnectionValid = _oldConnection;
+                QaIsolation.ReadPhysicalRootValid = _oldPhysicalRoot;
             }
         }
 

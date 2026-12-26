@@ -19,6 +19,19 @@ if ($IsolationSmoke) {
     $provider = @($session.providers.add | Where-Object { $_.name -eq 'SqlSessionStateProviderAsync' })
     if ($session.mode -ne 'Custom' -or $provider.Count -ne 1 -or $provider[0].connectionStringName -cne 'ItExamDbConnection') { throw 'Session storage does not use the QA connection.' }
     if ($FunctionalQa) {
+        if ((Split-Path (Split-Path $root -Parent) -Leaf) -cne 'httpdocs') { throw 'Functional QA requires httpdocs\QA_itexam.' }
+        $current = Get-Item -LiteralPath $root
+        while ($current) {
+            if ($current.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse points prohibited for functional QA root.' }
+            $current = $current.Parent
+        }
+        $iisCache = $web.configuration.'system.webServer'.caching
+        $aspCache = $web.configuration.'system.web'.caching.outputCache
+        if ($iisCache.enabled -cne 'false' -or $iisCache.enableKernelCache -cne 'false' -or
+            $aspCache.enableOutputCache -cne 'false' -or $aspCache.enableFragmentCache -cne 'false' -or
+            $web.configuration.'system.web'.trace.enabled -cne 'false') {
+            throw 'Functional QA requires IIS/kernel/ASP.NET output caching and tracing disabled.'
+        }
         $sessionModule = $modules.SelectSingleNode("add[@name='Session']")
         $forms = $web.configuration.'system.web'.authentication.forms
         $cookies = $web.configuration.'system.web'.httpCookies
@@ -58,6 +71,10 @@ if ($FunctionalQa) {
     $expected['QA:FunctionalMode'] = 'true'
     if ($settings['QA:FunctionalKeySha256'] -cnotmatch '\A[0-9a-f]{64}\z' -or
         $settings['QA:FunctionalUsername'] -cnotmatch '\Aqa_auth_[0-9a-f]{32}\z') { throw 'Functional QA requires a per-run digest and a synthetic username.' }
+    if ($settings['QA:FunctionalPhysicalRoot'] -ine $root -or $root.Contains('~')) { throw 'Functional QA physical root must match the exact verified local path.' }
+    [int]$fixtureId = 0
+    if (-not [int]::TryParse([string]$settings['QA:FunctionalUserId'],[Globalization.NumberStyles]::None,[Globalization.CultureInfo]::InvariantCulture,[ref]$fixtureId) -or
+        $fixtureId -le 0 -or $fixtureId.ToString([Globalization.CultureInfo]::InvariantCulture) -cne $settings['QA:FunctionalUserId']) { throw 'Functional QA requires exact positive synthetic fixture ID.' }
     try {
         $format = "yyyy-MM-dd'T'HH:mm:ss'Z'"
         $style = [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
@@ -68,7 +85,7 @@ if ($FunctionalQa) {
     if ($issued -gt $now -or $expires -le $now -or $expires -le $issued -or ($expires - $issued).TotalMinutes -gt 5) {
         throw 'Functional QA run expired, not issued yet, or exceeds five minutes.'
     }
-    foreach ($key in @('QA:FunctionalKeySha256','QA:FunctionalUsername','QA:FunctionalIssuedUtc','QA:FunctionalExpiresUtc')) {
+    foreach ($key in @('QA:FunctionalKeySha256','QA:FunctionalUsername','QA:FunctionalUserId','QA:FunctionalPhysicalRoot','QA:FunctionalIssuedUtc','QA:FunctionalExpiresUtc')) {
         $expected[$key] = $settings[$key]
     }
 }

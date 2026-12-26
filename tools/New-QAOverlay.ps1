@@ -2,7 +2,7 @@
 param([Parameter(Mandatory=$true)][string]$OutputDirectory,
       [Parameter(Mandatory=$true)][string]$SourceCommit)
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REF -ne 'refs/heads/refactor/technical-audit-phase-1') {
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REF -notin @('refs/heads/refactor/technical-audit-phase-1','refs/heads/qa/functional-auth-gate-review-20261226')) {
     throw 'QA artifact may only be built on the isolated audit CI branch.'
 }
 if ($SourceCommit -cne $env:GITHUB_SHA -or $SourceCommit -notmatch '^[0-9a-f]{40}$') { throw 'Source commit mismatch.' }
@@ -65,7 +65,7 @@ $smokeWeb.Save((Join-Path $review.FullName 'Web.config.qa-smoke.review-template.
 $functionalSystemWeb = $functionalWeb.configuration.'system.web'
 $functionalSystemWeb.sessionState.SetAttribute('cookieName','QA_ITEXAM_SESSION')
 $functionalWeb.configuration.'system.webServer'.modules.SetAttribute('runAllManagedModulesForAllRequests','true')
-foreach ($tag in @('authentication','httpCookies')) {
+foreach ($tag in @('authentication','httpCookies','caching','trace')) {
     $previous = $functionalSystemWeb.SelectSingleNode($tag)
     if ($previous) { [void]$functionalSystemWeb.RemoveChild($previous) }
 }
@@ -82,6 +82,22 @@ $cookies = $functionalWeb.CreateElement('httpCookies')
 $cookies.SetAttribute('requireSSL','true')
 $cookies.SetAttribute('httpOnlyCookies','true')
 [void]$functionalSystemWeb.AppendChild($cookies)
+$aspCache = $functionalWeb.CreateElement('caching')
+$outputCache = $functionalWeb.CreateElement('outputCache')
+$outputCache.SetAttribute('enableOutputCache','false')
+$outputCache.SetAttribute('enableFragmentCache','false')
+[void]$aspCache.AppendChild($outputCache)
+[void]$functionalSystemWeb.AppendChild($aspCache)
+$trace = $functionalWeb.CreateElement('trace')
+$trace.SetAttribute('enabled','false')
+[void]$functionalSystemWeb.AppendChild($trace)
+$server = $functionalWeb.configuration.'system.webServer'
+$previousCache = $server.SelectSingleNode('caching')
+if ($previousCache) { [void]$server.RemoveChild($previousCache) }
+$iisCache = $functionalWeb.CreateElement('caching')
+$iisCache.SetAttribute('enabled','false')
+$iisCache.SetAttribute('enableKernelCache','false')
+[void]$server.AppendChild($iisCache)
 $functionalWeb.Save((Join-Path $review.FullName 'Web.config.qa-functional.review-template.txt'))
 Copy-Item -LiteralPath (Join-Path $repo 'Views\Web.config') -Destination (Join-Path $review.FullName 'Views.Web.config.review-template.txt')
 Copy-Item -LiteralPath (Join-Path $repo 'App_Data\config.xml') -Destination (Join-Path $review.FullName 'App_Data.config.xml.review-template.txt')
@@ -103,6 +119,8 @@ $functionalSettings = @'
   <add key="QA:FunctionalIssuedUtc" value="REPLACE_WITH_UTC_ISSUE"/>
   <add key="QA:FunctionalExpiresUtc" value="REPLACE_WITH_UTC_EXPIRY"/>
   <add key="QA:FunctionalUsername" value="REPLACE_WITH_SYNTHETIC_USERNAME"/>
+  <add key="QA:FunctionalUserId" value="REPLACE_WITH_SYNTHETIC_ID"/>
+  <add key="QA:FunctionalPhysicalRoot" value="REPLACE_WITH_EXACT_VERIFIED_PHYSICAL_ROOT"/>
   <add key="GoogleDrive:ServiceAccountKeyPath" value="~/App_Data/QA_DISABLED_DRIVE_KEY_DO_NOT_CREATE.json"/>
   <add key="GoogleEmail:ServiceAccountKeyPath" value="~/App_Data/QA_DISABLED_EMAIL_KEY_DO_NOT_CREATE.json"/>
 </appSettings>
@@ -115,7 +133,7 @@ Copy-Item -LiteralPath (Join-Path $repo 'docs\qa-overlay-deploy.md') -Destinatio
 # Validate both review templates using a temporary file-only fixture outside the artifact.
 # No SQL connection is made: placeholder values only; this fixture is removed in finally.
 $fixtureParent = Join-Path $env:RUNNER_TEMP ("qa-config-fixture-" + [Guid]::NewGuid().ToString('N'))
-$fixture = Join-Path $fixtureParent 'QA_itexam'
+$fixture = Join-Path $fixtureParent 'httpdocs\QA_itexam'
 try {
     New-Item -ItemType Directory -Path (Join-Path $fixture 'App_Data\ITExamConfig') -Force | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $fixture 'Views') -Force | Out-Null
@@ -155,10 +173,17 @@ try {
     $fixtureFunctional = $fixtureFunctional.Replace('REPLACE_WITH_UTC_ISSUE',$issued)
     $fixtureFunctional = $fixtureFunctional.Replace('REPLACE_WITH_UTC_EXPIRY',$expires)
     $fixtureFunctional = $fixtureFunctional.Replace('REPLACE_WITH_SYNTHETIC_USERNAME',('qa_auth_' + ('a' * 32)))
+    $fixtureFunctional = $fixtureFunctional.Replace('REPLACE_WITH_SYNTHETIC_ID','123')
+    $fixtureFunctional = $fixtureFunctional.Replace('REPLACE_WITH_EXACT_VERIFIED_PHYSICAL_ROOT',[Security.SecurityElement]::Escape($fixture))
     $fixtureFunctional | Set-Content -LiteralPath (Join-Path $fixture 'AppSettings.config') -Encoding UTF8
     & (Join-Path $review.FullName 'Test-QAConfig.ps1') -SiteRoot $fixture -FunctionalQa
     Assert-ConfigRejects $false
     Assert-ConfigRejects $true
+    [xml]$badCache = Get-Content -LiteralPath (Join-Path $fixture 'Web.config') -Raw
+    $badCache.configuration.'system.webServer'.caching.SetAttribute('enableKernelCache','true')
+    $badCache.Save((Join-Path $fixture 'Web.config'))
+    Assert-ConfigRejects $false $true
+    Set-FixtureConfig '.qa-functional'
     $fixtureFunctional.Replace($expires,$issued) |
         Set-Content -LiteralPath (Join-Path $fixture 'AppSettings.config') -Encoding UTF8
     Assert-ConfigRejects $false $true
