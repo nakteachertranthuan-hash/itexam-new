@@ -1,0 +1,41 @@
+# One disposable functional QA HTTP proof; no deployment, no load.
+name: ITExam isolated functional QA HTTP proof
+on:
+  push:
+    branches:
+      - lab/functional-qa-http-20261226-v3
+    paths:
+      - '.github/workflows/itexam-functional-qa-http-lab.yml'
+      - 'tools/Invoke-CiFunctionalQaHttpLab.ps1'
+      - 'tools/qa_functional_http_probe.py'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: itexam-isolated-functional-qa-http
+  cancel-in-progress: false
+jobs:
+  proof:
+    if: github.repository_id == '1471092931' && github.ref == 'refs/heads/lab/functional-qa-http-20261226-v3'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Disposable exact-runtime loopback HTTP proof
+        env:
+          LAB_RUNNER_ENV: ${{ runner.environment }}
+          LAB_ARTIFACT_TOKEN: ${{ github.token }}
+        shell: powershell
+        run: |
+          & .\tools\Invoke-CiFunctionalQaHttpLab.ps1
+      - name: Upload sanitized stage evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: itexam-functional-http-stage-evidence
+          path: ${{ runner.temp }}/itexam-functional-http-lab/report/stages.txt
+          if-no-files-found: ignore
+          retention-days: 3
