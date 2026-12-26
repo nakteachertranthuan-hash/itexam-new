@@ -136,7 +136,7 @@ namespace itexam_v2.Tests
             var f=new Fixture{Open=open};
             using(var db=open())
             {
-                int school=(await db.Schools.FirstAsync(s=>s.IsActive)).Id, subject=(await db.Subjects.FirstAsync(s=>s.IsActive)).Id;
+                int school=(await db.Schools.FirstAsync(schoolRow=>schoolRow.IsActive)).Id, subject=(await db.Subjects.FirstAsync(subjectRow=>subjectRow.IsActive)).Id;
                 string suffix=Guid.NewGuid().ToString("N").Substring(0,8);
                 var cls=new SchoolClass{SchoolId=school,ClassName="QA-grade-"+suffix,Grade=GradeLevel.Grade6,SchoolYear="2026-2027",IsActive=true};
                 var unassigned=new SchoolClass{SchoolId=school,ClassName="QA-other-"+suffix,Grade=GradeLevel.Grade6,SchoolYear="2026-2027",IsActive=true};

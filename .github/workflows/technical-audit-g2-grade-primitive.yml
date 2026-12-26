@@ -33,8 +33,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot verify tracked checkout.' }
           $parents = ((& git rev-list --parents -n 1 HEAD).Trim() -split '\s+')
           if ($LASTEXITCODE -ne 0 -or $parents.Count -ne 2 -or
-              $parents[0] -cne $actual -or $parents[1] -cne 'b36e411ffc6be498b2b6c4090ec71c08ecfa7483') { throw 'Exact green dormant schema50 sole parent required.' }
-          $changed = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^ HEAD)
+              $parents[0] -cne $actual -or $parents[1] -cne '67bbf672ecdd736bdd31ead38a3697154fc1251b') { throw 'Exact failed primitive sole parent required.' }
+          $grandparents = ((& git rev-list --parents -n 1 HEAD^).Trim() -split '\s+')
+          if ($LASTEXITCODE -ne 0 -or $grandparents.Count -ne 2 -or
+              $grandparents[0] -cne $parents[1] -or $grandparents[1] -cne 'b36e411ffc6be498b2b6c4090ec71c08ecfa7483') { throw 'Exact dormant schema50 grandparent required.' }
+          $correction = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^ HEAD)
+          if ($LASTEXITCODE -ne 0 -or $correction.Count -ne 2 -or
+              -not ($correction -ccontains "M`t.github/workflows/technical-audit-g2-grade-primitive.yml") -or
+              -not ($correction -ccontains "M`titexam-v2.Tests/PracticeGradePrimitiveTests.cs")) { throw 'Only exact compile fixture correction and workflow guard allowed.' }
+          $changed = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^^ HEAD)
           if ($LASTEXITCODE -ne 0) { throw 'Cannot verify primitive source delta.' }
           $expected = @(
             "A`t.github/workflows/technical-audit-g2-grade-primitive.yml"
@@ -84,7 +91,7 @@ jobs:
             'Services/Practices/PracticeGradePolicy.cs' = 'eb1364b8aff8f695cdb3a47b62fad0b4636485c5'
             'itexam-v2.Tests/PracticeClosurePolicyTests.cs' = '0abfef92d4754f181e469290c3b5e7be9f1c835b'
             'itexam-v2.Tests/PracticeGradePolicyTests.cs' = '3ac2a5fad55cb707debb4d1c099476e414685c7e'
-            'itexam-v2.Tests/PracticeGradePrimitiveTests.cs' = '52f024993e00ccebc244cfc5ee1bfbf7b0b7cce2'
+            'itexam-v2.Tests/PracticeGradePrimitiveTests.cs' = '876d76b01d5cf2baf90a4946037d7d9fbe6732c7'
             'itexam-v2.Tests/itexam-v2.Tests.csproj' = '66eb3d94d2a56340b3423f28b80d59af13668cbf'
           }
           foreach ($path in $pins.Keys) {
