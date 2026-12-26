@@ -21,6 +21,46 @@ namespace ItExam.Tests
         private static readonly DateTime Now = new DateTime(2026, 12, 3, 8, 0, 0);
 
         [Test]
+        public void PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum()
+        {
+            var ordinary = ExamWorkflowService.NewPinnedAnswer(10, ExamQuestionV1(), Now);
+            var missingType = ExamWorkflowService.NewPinnedAnswer(10, ExamQuestionV1(), Now);
+            missingType.QuestionTypeAtStart = null;
+            var missingMax = ExamWorkflowService.NewPinnedAnswer(10, ExamQuestionV1(), Now);
+            missingMax.MaxScoreAtStart = null;
+            var practice = ExamWorkflowService.NewPinnedAnswer(10, ExamQuestionV1(), Now);
+            practice.QuestionTypeAtStart = QuestionType.CloudPractice;
+            var invalid = ExamWorkflowService.NewPinnedAnswer(10, ExamQuestionV1(), Now);
+            invalid.QuestionTypeAtStart = (QuestionType)int.MaxValue;
+
+            Assert.That(ExamWorkflowService.CanGradeOrdinarySubmissionFromPinnedAnswers(new[] { ordinary }), Is.True);
+            Assert.That(ExamWorkflowService.CanGradeOrdinarySubmissionFromPinnedAnswers(new ExamAttemptAnswer[0]), Is.False);
+            Assert.That(ExamWorkflowService.CanGradeOrdinarySubmissionFromPinnedAnswers(null), Is.False);
+            foreach (var fallback in new[] { missingType, missingMax, practice, invalid, null })
+                Assert.That(ExamWorkflowService.CanGradeOrdinarySubmissionFromPinnedAnswers(new[] { ordinary, fallback }), Is.False);
+        }
+
+        [Test]
+        public void PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded()
+        {
+            var eq = ExamQuestionV1();
+            var prior = ExamWorkflowService.NewPinnedAnswer(10, eq, Now);
+            var fast = ExamWorkflowService.NewPinnedAnswer(11, eq, Now);
+            prior.StudentAnswerJson = fast.StudentAnswerJson = KeyA;
+            EditToV2(eq);
+            // Current practice classification is deliberately preserved even if a teacher changes the live type.
+            eq.Question.QuestionType = QuestionType.CloudPractice;
+            var strategies = new QuestionStrategyFactory();
+            var expected = ExamWorkflowService.GradeAnswer(prior, eq, true, strategies);
+            var actual = ExamWorkflowService.GradeAnswer(fast, null, true, strategies);
+            Assert.That(actual, Is.EqualTo(expected));
+            Assert.That(actual, Is.EqualTo(2m));
+            Assert.That(fast.IsCorrect, Is.EqualTo(prior.IsCorrect));
+            Assert.That(fast.EarnedScore, Is.EqualTo(prior.EarnedScore));
+            Assert.That(fast.RequiresManualGrading, Is.EqualTo(prior.RequiresManualGrading));
+        }
+
+        [Test]
         public void TeacherEditMidExamDoesNotChangeHowStartedAttemptIsGraded()
         {
             var eq = ExamQuestionV1();

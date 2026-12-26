@@ -131,9 +131,20 @@ jobs:
               [int]$report.'test-run'.passed -le 0 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
             throw 'NUnit did not pass every test (including skipped/inconclusive cases)'
           }
-          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff')) {
+          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded')) {
             $node = $report.SelectSingleNode("//test-case[@name='$test']")
             if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory SQL test did not pass: $test" }
+          }
+          $pinnedSubmitCases = @(
+            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("pinned-removed",False,False)',
+            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("pinned-timeout",True,False)',
+            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("legacy-type",False,True)',
+            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("legacy-max",True,True)',
+            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("mixed",False,True)'
+          )
+          foreach ($fullName in $pinnedSubmitCases) {
+            $node = $report.SelectSingleNode("//test-case[@fullname='$fullName']")
+            if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory pinned-submit SQL case did not pass: $fullName" }
           }
       - name: Publish NUnit results
         if: always()

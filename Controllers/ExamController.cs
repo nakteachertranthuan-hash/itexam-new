@@ -21,7 +21,7 @@ namespace itexam_v2.Controllers
     /// <summary>
     /// Controller điều phối hoạt động làm bài kiểm tra của Học sinh và xem kết quả theo chuẩn Thin Controller.
     /// </summary>
-    [CustomAuth(UserRole.Student, UserRole.Teacher)]
+    [CustomAuth(UserRole.Student, UserRole.Teacher, DeferToSubmitAuthorization = true)]
     public class ExamController : Controller
     {
         private readonly ItExamDbContext _db;
@@ -187,8 +187,8 @@ namespace itexam_v2.Controllers
         /// API nộp bài kiểm tra và chấm điểm tự động (AJAX).
         /// </summary>
         [HttpPost]
-        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
-        [ValidateAntiForgeryToken]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true, ConsolidatesSubmitAuthorization = true)]
+        [ValidateAntiForgeryToken(Order = 1)]
         public async Task<JsonResult> SubmitExam(SubmitExamInputModel input)
         {
             Response.Cache.SetNoStore();
