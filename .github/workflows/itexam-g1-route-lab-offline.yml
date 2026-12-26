@@ -29,10 +29,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/refactor/technical-audit-g1-route-lab') { throw 'One exact disposable hosted lab run only.' }
           $head=(& git rev-parse HEAD).Trim();$parent=(& git rev-parse HEAD^).Trim()
-          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $parent -cne '76c1b4f3b0b4ea3d68f88256a0f73ed5ee867298') { throw 'Exact reviewed lab tooling parent mismatch.' }
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $parent -cne '2f0da1af78de011b02e0dfceb2eb53d8d1a89dad') { throw 'Exact reviewed lab tooling parent mismatch.' }
           $delta=@(& git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)
-          $expected=@('tools/Get-G1RouteLabPinnedArtifacts.ps1','.github/workflows/itexam-g1-route-lab-offline.yml')
-          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count -or @($delta | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Expected exact two-path fixed raw Git launcher correction only.' }
+          $expected=@('tools/Invoke-CiRouteSecurityProbe.ps1','tools/Invoke-G1RouteLab.ps1','tools/Test-G1RouteLabPins.ps1','.github/workflows/itexam-g1-route-lab-offline.yml')
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count -or @($delta | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Expected exact four-path scoped digest and isolated teardown correction only.' }
           & git diff --quiet HEAD --
           if ($LASTEXITCODE -ne 0) { throw 'Tracked lab source modified.' }
           # Do not normalize or rewrite any checkout bytes. The exact path EOL attribute
@@ -181,7 +181,7 @@ jobs:
           if(Test-Path -LiteralPath $out){throw 'Fresh report publication directory required.'}
           $allowed=@('stages.txt','cleanup.json')
           if($state.allPassed -eq $true -and $env:LAB_OUTCOME -ceq 'success'){
-            if(-not ($state.sitePoolWorkerRemoved -and $state.databaseLoginsServiceRemoved -and $state.exactSqlServiceStopped -and $state.firewallRestored -and $state.hostsCertificateRestored -and $state.privateFilesRemoved)){throw 'Inconsistent verified cleanup evidence.'}
+            if(-not ($state.sitePoolWorkerRemoved -and $state.databaseLoginsServiceRemoved -and $state.ownedFixtureDbRemoved -and $state.ownedTwoScopedLoginsRemoved -and $state.cleanupPrincipalDisabled -and -not $state.cleanupPrincipalDropped -and $state.cleanupMsdbUserRetained -and $state.sqlWindowsOnlyRestored -and $state.exactSqlServiceStopped -and $state.firewallRestored -and $state.hostsCertificateRestored -and $state.privateFilesRemoved)){throw 'Inconsistent verified cleanup evidence.'}
             foreach($phase in @('pre-block','post-block','post-boot')){
               foreach($login in @('ITExamLabClient','ITExamLabWeb')){$allowed+=("$phase-$login-proof.json")}
             }

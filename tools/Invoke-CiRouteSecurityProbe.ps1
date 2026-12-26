@@ -140,7 +140,7 @@ function HashText([string]$value){
  finally{$sha.Dispose()}
 }
 $connection.Open()
-$private=$null;$probeProcess=$null;$updated=$false;$code=$null;$stage='scope'
+$private=$null;$probeProcess=$null;$updated=$false;$code=$null;$stage='scope-sql-identity';$script:probeDigestKey='none'
 $oldEnv=@{}
 $envNames=@('TARGET_URL','STAGING_HOSTS','QA_PREFIX','STUDENTS','EXAM_ID','TOPIC_ID','MODE','LOGIN_WINDOW_SECONDS',
  'WORK_SECONDS','SAVE_EVERY_SECONDS','LOADTEST_ROOM_CODE','ROUTE_PROBE_SCOPE_FILE','ROUTE_PROBE_RUNTIME_SHA',
@@ -194,6 +194,7 @@ AND EXISTS (SELECT 1 FROM dbo.__MigrationHistory WHERE MigrationId=N'20261226081
 AND OBJECT_ID(N'dbo.LocalLoginThrottleBuckets',N'U') IS NOT NULL THEN 1 ELSE 0 END
 '@ @{ '@sha'=$ApprovedRuntimeSha; '@migrations'=$MigrationCount }
  Need ([int]$scope -eq 1) 'Wrong live SQL identity, marker, source or migration history.'
+ $stage='scope-fixture-identity'
  $fixture=@{'@prefix'=$Prefix;'@name'=($Prefix+'_s001');'@exam'=$ExamId;'@topic'=$TopicId;'@lesson'=$LessonId}
  $student=Scalar @'
 SELECT u.Id FROM dbo.Users u JOIN dbo.Schools s ON s.Id=u.SchoolId
@@ -205,6 +206,7 @@ AND (@lesson=0 OR EXISTS (SELECT 1 FROM dbo.Lessons l WHERE l.Id=@lesson AND l.S
 '@ $fixture
  Need ($null -ne $student -and $student -isnot [DBNull] -and [int]$student -gt 0) 'Wrong synthetic school/student/exam/topic/lesson.'
  $student=[int]$student
+ $stage='scope-fresh-fixture'
  Need ([int](Scalar 'SELECT COUNT(*) FROM dbo.ExamAttempts WHERE ExamId=@exam OR StudentId=@student' @{'@exam'=$ExamId;'@student'=$student}) -eq 0) 'Probe requires fresh fixture attempts.'
  Need ([int](Scalar 'SELECT COUNT(*) FROM dbo.StudentPractices WHERE TopicId=@topic OR StudentId=@student' @{'@topic'=$TopicId;'@student'=$student}) -eq 0) 'Probe requires fresh fixture practice.'
  $roomKey=HashText ('itexam.room-code.v1:'+ $student.ToString([Globalization.CultureInfo]::InvariantCulture) + ':' + $ExamId.ToString([Globalization.CultureInfo]::InvariantCulture))
@@ -220,7 +222,7 @@ AND (@lesson=0 OR EXISTS (SELECT 1 FROM dbo.Lessons l WHERE l.Id=@lesson AND l.S
   Practice='SELECT * FROM dbo.StudentPractices WHERE StudentId=@student OR TopicId=@topic ORDER BY Id'
   PracticeImages=('SELECT * FROM dbo.StudentPracticeImages WHERE PracticeId IN ('+$practices+') ORDER BY PracticeId')
   Artifacts=('SELECT * FROM dbo.ExamPracticeArtifacts WHERE AttemptId IN ('+$attempts+') ORDER BY Id')
-  Capture=('SELECT * FROM dbo.ExamPracticeCaptureJobs WHERE ArtifactId IN ('+$artifacts+') ORDER BY Id')
+  Capture=('SELECT * FROM dbo.ExamPracticeCaptureJobs WHERE ArtifactId IN ('+$artifacts+') ORDER BY ArtifactId')
   DriveQueue=('SELECT * FROM dbo.PracticeDriveJobs WHERE (Kind IN(2,3,4,6) AND TargetId IN ('+$practices+')) OR (Kind IN(1,5) AND TargetId IN ('+$artifacts+')) ORDER BY Id')
   Grants=('SELECT * FROM dbo.PracticeGradingGrants WHERE StudentId=@student OR ExamAttemptId IN ('+$attempts+') ORDER BY Id')
   Lessons='SELECT * FROM dbo.StudentLessons WHERE StudentId=@student ORDER BY Id'
@@ -230,25 +232,71 @@ AND (@lesson=0 OR EXISTS (SELECT 1 FROM dbo.Lessons l WHERE l.Id=@lesson AND l.S
   Topic='SELECT * FROM dbo.PracticeTopics WHERE Id=@topic ORDER BY Id'
   RoomThrottle='SELECT * FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@roomKey ORDER BY BucketKey'
  }
+ # Verify the exact digest query shape and schema-derived column/PK metadata
+ # before setting any synthetic room code or running any HTTP phase.
+ $stage='scope-digest-schema'
+ $domainColumns=[ordered]@{
+  Exam=@('Exams','Id')
+  ExamAttempts=@('ExamAttempts','Id','StudentId','ExamId')
+  ExamAnswers=@('ExamAttemptAnswers','Id','AttemptId')
+  Focus=@('ExamFocusEvents','Id','ExamAttemptId')
+  Practice=@('StudentPractices','Id','StudentId','TopicId')
+  PracticeImages=@('StudentPracticeImages','PracticeId')
+  Artifacts=@('ExamPracticeArtifacts','Id','AttemptId')
+  Capture=@('ExamPracticeCaptureJobs','ArtifactId')
+  DriveQueue=@('PracticeDriveJobs','Id','Kind','TargetId')
+  Grants=@('PracticeGradingGrants','Id','StudentId','ExamAttemptId')
+  Lessons=@('StudentLessons','Id','StudentId')
+  Quiz=@('StudentLessonQuizAttempts','Id','StudentId')
+  Checkpoints=@('StudentLessonCheckpoints','CheckpointId','StudentId')
+  LessonNotes=@('StudentLessonNotes','Id','StudentId')
+  Topic=@('PracticeTopics','Id')
+  RoomThrottle=@('LocalLoginThrottleBuckets','BucketKey')
+ }
+ Need ($domainQueries.Count -eq $domainColumns.Count -and @($domainQueries.Keys|Where-Object{$_ -cnotin @($domainColumns.Keys)}).Count -eq 0) 'Digest metadata key coverage mismatch.'
+ foreach($name in $domainQueries.Keys){
+  $script:probeDigestKey=$name
+  $columns=@($domainColumns[$name]);$table=$columns[0];$order=$columns[1]
+  Need ($domainQueries[$name] -cmatch ('^SELECT \* FROM dbo\.'+[regex]::Escape($table)+'\b') -and $domainQueries[$name] -cmatch (' ORDER BY '+[regex]::Escape($order)+'$')) 'Digest table/order shape mismatch.'
+  foreach($column in $columns[1..($columns.Count-1)]){
+   Need ([int](Scalar "SELECT CASE WHEN COL_LENGTH(N'dbo.'+@table,@column) IS NOT NULL THEN 1 ELSE 0 END" @{'@table'=$table;'@column'=$column}) -eq 1) 'Digest schema column missing.'
+  }
+  Need ([int](Scalar @'
+SELECT CASE WHEN EXISTS (
+ SELECT 1 FROM sys.indexes i JOIN sys.index_columns ic ON ic.object_id=i.object_id AND ic.index_id=i.index_id
+ JOIN sys.columns c ON c.object_id=ic.object_id AND c.column_id=ic.column_id
+ WHERE i.object_id=OBJECT_ID(N'dbo.'+@table,N'U') AND i.is_primary_key=1
+ AND ic.key_ordinal>0 AND c.name=@column
+) THEN 1 ELSE 0 END
+'@ @{'@table'=$table;'@column'=$order}) -eq 1) 'Digest order key is not a schema PK column.'
+ }
+ $script:probeDigestKey='none'
+ Write-Host ('PASS schema-derived digest column and primary-key metadata for '+$domainColumns.Count+' scoped query keys.')
  function DomainDigest{
   $parts=@()
   foreach($name in $domainQueries.Keys){
+   $script:probeDigestKey=$name
    $q='SELECT CONVERT(varchar(64),HASHBYTES(''SHA2_256'',CONVERT(varbinary(max),('+$domainQueries[$name]+' FOR JSON PATH, INCLUDE_NULL_VALUES))),2)'
    $digest=[string](Scalar $q $params)
    Need ($digest -match '^[0-9A-Fa-f]{64}$') 'Could not digest domain rows.'
    $parts+=($name+':'+$digest.ToLowerInvariant())
   }
+  $script:probeDigestKey='none'
   return HashText ($parts -join '|')
  }
+ $stage='scope-private-fixture'
  $private=Join-Path $lab ('route-probe-private-'+[Guid]::NewGuid().ToString('N'))
  New-Item -ItemType Directory -Path $private|Out-Null
  $evidenceDir=Join-Path $report 'route-security'
  Need (-not (Test-Path -LiteralPath $evidenceDir)) 'Route probe evidence already exists.'
  foreach($name in $envNames){$oldEnv[$name]=[Environment]::GetEnvironmentVariable($name,'Process')}
+ $stage='scope-protected-code'
  $code='qa_route_'+[Guid]::NewGuid().ToString('N')
  Need ((NonQuery 'UPDATE dbo.Exams SET AccessCode=@code WHERE Id=@exam AND AccessCode IS NULL' @{'@code'=$code;'@exam'=$ExamId}) -eq 1) 'Could not set protected synthetic fixture room.'
  $updated=$true
+ $stage='scope-initial-domain-digest'
  $before=DomainDigest
+ $stage='scope-private-http-config'
  $scopeFile=Join-Path $private 'scope.json'
  [ordered]@{version=1;origin='https://itexam-load.staging.example:18443';webBinding='127.0.0.1:18443:itexam-load.staging.example';
   sqlAddress='127.0.0.1';sqlCatalog='ITExam_LoadTest_CI';marker='isolated-staging';networkIsolation=$true;
@@ -263,6 +311,7 @@ AND (@lesson=0 OR EXISTS (SELECT 1 FROM dbo.Lessons l WHERE l.Id=@lesson AND l.S
  foreach($name in $values.Keys){SetProbeEnv $name $values[$name]}
  $stage='negative HTTP probe'
  RunProbe (Join-Path $repo 'loadtest\route-security-probe.js') 'negative'
+ $stage='negative-domain-digest'
  $after=DomainDigest
  Need ($before -ceq $after) 'Denied requests changed domain SQL digest.'
  Write-Host 'PASS denied HTTP methods / authentication / CSRF / query filters: unchanged scoped SQL digest.'
@@ -370,7 +419,13 @@ WHERE AttemptId=@attempt AND
  Write-Host 'Route HTTP/digest/log probe passed; positive ACK SQL reconciliation and teardown remain mandatory in the caller.'
 }
 catch{
- Write-Warning ('Route probe failed at bounded stage: '+$stage)
+ $sqlNumber=0;$errorCursor=$_.Exception
+ for($depth=0;$depth -lt 5 -and $null -ne $errorCursor;$depth++){
+  if($errorCursor -is [System.Data.SqlClient.SqlException]){$sqlNumber=[int]$errorCursor.Number;break}
+  $errorCursor=$errorCursor.InnerException
+ }
+ $safeKey=if($script:probeDigestKey -ceq 'none' -or $script:probeDigestKey -cin @('Exam','ExamAttempts','ExamAnswers','Focus','Practice','PracticeImages','Artifacts','Capture','DriveQueue','Grants','Lessons','Quiz','Checkpoints','LessonNotes','Topic','RoomThrottle')){$script:probeDigestKey}else{'none'}
+ Write-Warning ('Route probe failed at bounded stage: '+$stage+' digestKey='+$safeKey+' sqlNumber='+$sqlNumber)
  throw 'Route probe failed closed. Private logs are not published; inspect only redacted stage evidence.'
 }
 finally{

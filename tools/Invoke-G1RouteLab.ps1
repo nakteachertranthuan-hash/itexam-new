@@ -17,9 +17,12 @@ New-Item -ItemType Directory -Path $report,$site,$downloads -Force|Out-Null
 $pool='ITExamLoadLab';$db='ITExam_LoadTest_CI';$sqlPort=15433;$addr="tcp:127.0.0.1,$sqlPort"
 $hostName='itexam-load.staging.example';$webPort=18443;$base="https://$($hostName):$webPort"
 $stage='initialization';$script:detail='initialization';$script:proc=$null;$script:createdPool=$false;$script:createdSite=$false
-$script:createdSql=$false;$script:sqlInstallAttempted=$false;$script:createdDb=$false;$script:pinnedOwned=$false;$script:hostsTouched=$false;$script:hostsBefore=$null;$script:hostsAfterHash=$null
+$script:createdSql=$false;$script:ownedSqlState=$null;$script:sqlInstallAttempted=$false;$script:createdDb=$false;$script:pinnedOwned=$false;$script:hostsTouched=$false;$script:hostsBefore=$null;$script:hostsAfterHash=$null
 $service=$null;$instance=$null;$sqlRoot=$null;$hosts=$null;$cert=$null;$runtimeWorker=$null;$webSid=$null
-$script:fixturePassword=$null;$script:cleanupFailures=New-Object Collections.Generic.List[string]
+$script:fixturePassword=$null;$script:cleanupPassword=$null;$script:cleanupCreated=$false
+$script:cleanupPrincipalDisabled=$false;$script:cleanupPrincipalDropped=$false;$script:cleanupMsdbUserRetained=$false
+$script:ownedFixtureDbRemoved=$false;$script:ownedTwoScopedLoginsRemoved=$false;$script:sqlWindowsOnlyRestored=$false
+$script:sqlCleanupStage='not-started';$script:cleanupFailures=New-Object Collections.Generic.List[string]
 function Need($ok,$message){if(-not $ok){throw $message}}
 function Mark($message){Write-Host $message;Add-Content -LiteralPath (Join-Path $report 'stages.txt') -Value ("{0:o} {1}" -f [DateTime]::UtcNow,$message) -Encoding UTF8}
 function Native($exe,$arguments){& $exe @arguments;if($LASTEXITCODE -ne 0){throw "Native command failed: $([IO.Path]::GetFileName($exe)); exit=$LASTEXITCODE"}}
@@ -436,65 +439,303 @@ function Remove-ITExamG1OwnedIis{
   }finally{$manager.Dispose()}
  }else{Need (-not $script:createdSite -and -not $script:createdPool -and $tracked.Count -eq 0) 'IIS cleanup identity unavailable.'}
 }
+# Ownership proof for the exact freshly installed SQL service. A service name
+# alone is never sufficient to authorize registry/service mutations.
+function Read-ITExamG1OwnedSqlState{
+ Need ($script:createdSql -and $script:sqlInstallAttempted -and $instance -ceq 'MSSQL16.SQLEXPRESS' -and $service -ceq 'MSSQL$SQLEXPRESS') 'Owned SQL creation/identity flags unverified.'
+ $reg=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction Stop).SQLEXPRESS
+ Need ($reg -ceq $instance) 'Owned SQL registry identity mismatch.'
+ $services=@(Get-CimInstance Win32_Service -Filter 'Name=''MSSQL$SQLEXPRESS''' -ErrorAction Stop)
+ Need ($services.Count -eq 1 -and $services[0].Name -ceq $service) 'Owned SQL service missing or mismatched.'
+ $svc=$services[0]
+ $exe=Join-Path $env:ProgramFiles 'Microsoft SQL Server\MSSQL16.SQLEXPRESS\MSSQL\Binn\sqlservr.exe'
+ $file=Get-Item -LiteralPath $exe -ErrorAction Stop
+ Need (-not $file.PSIsContainer -and -not ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $file.FullName -ieq $exe) 'Owned SQL executable missing or linked.'
+ $quoted='"'+$exe+'" -sSQLEXPRESS';$plain=$exe+' -sSQLEXPRESS'
+ Need ($svc.PathName -ieq $quoted -or $svc.PathName -ieq $plain) 'Owned SQL service image/instance arguments mismatch.'
+ $pidValue=[int]$svc.ProcessId;$ticks=0L
+ if($svc.State -ceq 'Running'){
+  Need ($pidValue -gt 0) 'Owned running SQL service PID missing.'
+  $os=ReadExactOsProcess $pidValue
+  Need ($null -ne $os -and $os.proc.ProcessName -ieq 'sqlservr' -and $os.proc.Path -ieq $exe -and [long]$os.ticks -gt 0) 'Owned SQL service process identity mismatch.'
+  $ticks=[long]$os.ticks
+  $again=@(Get-CimInstance Win32_Service -Filter 'Name=''MSSQL$SQLEXPRESS''' -ErrorAction Stop)
+  Need ($again.Count -eq 1 -and $again[0].Name -ceq $svc.Name -and $again[0].State -ceq 'Running' -and [int]$again[0].ProcessId -eq $pidValue -and $again[0].PathName -ceq $svc.PathName) 'SQL service changed during process verification.'
+ }else{Need ($svc.State -ceq 'Stopped' -and $pidValue -eq 0) 'Owned SQL service transitional or inconsistent state.'}
+ return [pscustomobject]@{instance=$reg;name=[string]$svc.Name;image=[string]$svc.PathName;exe=$exe;state=[string]$svc.State;id=$pidValue;ticks=$ticks}
+}
+# Pure comparison tested offline; only an intentional verified service restart
+# may capture a new running PID/start identity.
+function Assert-ITExamG1SqlStateIdentity($expected,$actual){
+ Need ($null -ne $expected -and $null -ne $actual -and $expected.instance -ceq 'MSSQL16.SQLEXPRESS' -and $actual.instance -ceq $expected.instance -and
+       $expected.name -ceq 'MSSQL$SQLEXPRESS' -and $actual.name -ceq $expected.name -and
+       -not [string]::IsNullOrEmpty($expected.image) -and $actual.image -ceq $expected.image -and
+       -not [string]::IsNullOrEmpty($expected.exe) -and $actual.exe -ieq $expected.exe) 'Owned SQL service/registry image identity changed.'
+ Need (($expected.state -ceq 'Running' -and [int]$expected.id -gt 0 -and [long]$expected.ticks -gt 0) -or
+       ($expected.state -ceq 'Stopped' -and [int]$expected.id -eq 0 -and [long]$expected.ticks -eq 0)) 'Recorded SQL ownership state invalid.'
+ if($actual.state -ceq 'Running'){
+  Need ($expected.state -ceq 'Running' -and [int]$actual.id -eq [int]$expected.id -and [long]$actual.ticks -eq [long]$expected.ticks) 'Owned SQL PID/start identity changed.'
+ }else{Need ($actual.state -ceq 'Stopped' -and [int]$actual.id -eq 0 -and [long]$actual.ticks -eq 0) 'Owned SQL service stop identity invalid.'}
+}
+function Save-ITExamG1OwnedSqlState{
+ $state=Read-ITExamG1OwnedSqlState
+ if($script:ownedSqlState){
+  Need ($state.instance -ceq $script:ownedSqlState.instance -and $state.name -ceq $script:ownedSqlState.name -and
+        $state.image -ceq $script:ownedSqlState.image -and $state.exe -ieq $script:ownedSqlState.exe) 'Owned SQL restart changed service identity.'
+  if($script:ownedSqlState.state -ceq 'Running'){
+   $old=ReadExactOsProcess $script:ownedSqlState.id
+   Need ($null -eq $old -or [long]$old.ticks -ne [long]$script:ownedSqlState.ticks) 'Prior SQL process survived reviewed restart.'
+  }
+ }
+ $script:ownedSqlState=$state
+}
+function Confirm-ITExamG1OwnedSqlState{
+ $state=Read-ITExamG1OwnedSqlState
+ Assert-ITExamG1SqlStateIdentity $script:ownedSqlState $state
+ if($state.state -ceq 'Stopped' -and $script:ownedSqlState.state -ceq 'Running'){
+  $old=ReadExactOsProcess $script:ownedSqlState.id
+  Need ($null -eq $old -or [long]$old.ticks -ne [long]$script:ownedSqlState.ticks) 'Previously owned SQL service process still exists.'
+ }
+ return $state
+}
 function Test-ITExamG1OwnedSqlStopped{
  if(-not $script:sqlInstallAttempted){return $true}
- $svc=Get-CimInstance Win32_Service -Filter 'Name=''MSSQL$SQLEXPRESS''' -ErrorAction Stop
- if(-not $script:createdSql){return ($null -eq $svc)}
- if($null -eq $svc -or $svc.Name -cne 'MSSQL$SQLEXPRESS' -or $instance -cne 'MSSQL16.SQLEXPRESS' -or $service -cne 'MSSQL$SQLEXPRESS'){return $false}
- $reg=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction Stop).SQLEXPRESS
- return ($reg -ceq $instance -and $svc.State -ceq 'Stopped' -and [int]$svc.ProcessId -eq 0)
+ if(-not $script:createdSql){
+  $unowned=Get-CimInstance Win32_Service -Filter 'Name=''MSSQL$SQLEXPRESS''' -ErrorAction Stop
+  $reg=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue).SQLEXPRESS
+  return ($null -eq $unowned -and [string]::IsNullOrEmpty([string]$reg))
+ }
+ $state=Confirm-ITExamG1OwnedSqlState
+ return ($state.state -ceq 'Stopped' -and [int]$state.id -eq 0)
+}
+# Separate teardown-only credential on the exact owned disposable SQL Express
+# instance. Never pass this credential to Python, k6, IIS config, or environment.
+function ConnCleanup([string]$catalog){
+ Need ($script:createdSql -and $instance -ceq 'MSSQL16.SQLEXPRESS' -and $service -ceq 'MSSQL$SQLEXPRESS' -and
+       $addr -ceq 'tcp:127.0.0.1,15433' -and $catalog -cin @('master','msdb',$db) -and
+       $script:cleanupPassword -cmatch '^Qa!9[A-F0-9]{64}$') 'Unapproved cleanup SQL identity.'
+ $b=[System.Data.SqlClient.SqlConnectionStringBuilder]::new()
+ $b['Data Source']=$addr;$b['Initial Catalog']=$catalog;$b['Integrated Security']=$false
+ $b['User ID']='ITExamLabCleanup';$b['Password']=$script:cleanupPassword;$b['Encrypt']=$true
+ $b['TrustServerCertificate']=$true;$b['Persist Security Info']=$false;$b['Pooling']=$false;$b['Connect Timeout']=8
+ try{return [System.Data.SqlClient.SqlConnection]::new($b.ConnectionString)}finally{$b['Password']=''}
+}
+# Pure policy assertions also tested offline with synthetic proof rows.
+function Assert-ITExamG1CleanupFields($row,[string[]]$fields){
+ foreach($name in $fields){Need ($null -ne $row.$name -and $row.$name -isnot [DBNull]) 'Missing cleanup proof field.'}
+}
+function Assert-ITExamG1CleanupServerRow($row){
+ Assert-ITExamG1CleanupFields $row @('OriginalLogin','ServerLogin','AuthScheme','Sysadmin','ControlServer','AlterDatabase','AlterLogin','ViewDb','ModelAccess','OtherDb','DisabledSa','ControlMaster','ServerRoles','OtherDirectGrants')
+ Need ($row.OriginalLogin -ceq 'ITExamLabCleanup' -and $row.ServerLogin -ceq 'ITExamLabCleanup' -and $row.AuthScheme -ceq 'SQL' -and
+  [int]$row.Sysadmin -eq 0 -and [int]$row.ControlServer -eq 0 -and [int]$row.AlterDatabase -eq 0 -and [int]$row.AlterLogin -eq 1 -and
+  [int]$row.ViewDb -eq 1 -and [int]$row.ModelAccess -eq 0 -and [int]$row.OtherDb -eq 0 -and [int]$row.DisabledSa -eq 1 -and
+  [int]$row.ControlMaster -eq 0 -and [int]$row.ServerRoles -eq 0 -and [int]$row.OtherDirectGrants -eq 0) 'Cleanup server permissions or exact fresh catalog inventory mismatch.'
+}
+function Assert-ITExamG1CleanupMarkedRow($row,[string]$approvedSha){
+ Assert-ITExamG1CleanupFields $row @('UserIdentity','ControlMarkedDb','DbOwner','DdlAdmin','DbRoles','OtherDbGrants','Marker','SourceSha')
+ Need ($row.UserIdentity -ceq 'ITExamLabCleanup' -and [int]$row.ControlMarkedDb -eq 1 -and
+  [int]$row.DbOwner -eq 0 -and [int]$row.DdlAdmin -eq 0 -and [int]$row.DbRoles -eq 0 -and [int]$row.OtherDbGrants -eq 0 -and $row.Marker -ceq 'isolated-staging' -and
+  $row.SourceSha -ceq $approvedSha) 'Cleanup must have CONTROL only exact marked catalog, with no role membership.'
+}
+function Assert-ITExamG1CleanupMsdbRow($row){
+ Assert-ITExamG1CleanupFields $row @('UserIdentity','AlterUsers','ControlMsdb','DbOwner','DdlAdmin','DbRoles','OtherDbGrants')
+ Need ($row.UserIdentity -ceq 'ITExamLabCleanup' -and [int]$row.AlterUsers -eq 1 -and [int]$row.ControlMsdb -eq 0 -and [int]$row.DbOwner -eq 0 -and [int]$row.DdlAdmin -eq 0 -and [int]$row.DbRoles -eq 0 -and [int]$row.OtherDbGrants -eq 0) 'Cleanup msdb permissions broader or narrower than reviewed.'
+}
+function VerifyCleanupPrincipal($c,[string]$phase){
+ Need ($phase -cin @('pre-block','post-block','post-boot','teardown')) 'Unexpected cleanup proof phase.'
+ $c.ChangeDatabase('master');[void](Scope $c 'master')
+ $v=Query $c @'
+SELECT ORIGINAL_LOGIN() AS OriginalLogin,SUSER_SNAME() AS ServerLogin,
+CONVERT(varchar(20),CONNECTIONPROPERTY('auth_scheme')) AS AuthScheme,
+IS_SRVROLEMEMBER('sysadmin') AS Sysadmin,
+HAS_PERMS_BY_NAME(NULL,NULL,'CONTROL SERVER') AS ControlServer,
+HAS_PERMS_BY_NAME(NULL,NULL,'ALTER ANY DATABASE') AS AlterDatabase,
+HAS_PERMS_BY_NAME(NULL,NULL,'ALTER ANY LOGIN') AS AlterLogin,
+HAS_PERMS_BY_NAME(NULL,NULL,'VIEW ANY DATABASE') AS ViewDb,
+HAS_DBACCESS(N'model') AS ModelAccess,
+HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','CONTROL') AS ControlMaster,
+(SELECT COUNT(*) FROM sys.databases WHERE database_id>4 AND name<>N'ITExam_LoadTest_CI') AS OtherDb,
+(SELECT COUNT(*) FROM sys.sql_logins WHERE sid=0x01 AND name=N'sa' AND is_disabled=1) AS DisabledSa,
+(SELECT COUNT(*) FROM sys.server_role_members WHERE member_principal_id=SUSER_ID()) AS ServerRoles,
+(SELECT COUNT(*) FROM sys.server_permissions WHERE grantee_principal_id=SUSER_ID() AND (permission_name NOT IN(N'CONNECT SQL',N'ALTER ANY LOGIN') OR state_desc<>N'GRANT')) AS OtherDirectGrants
+'@
+ Need ($v.Rows.Count -eq 1) 'Cleanup identity proof missing.'
+ $row=$v.Rows[0]
+ Assert-ITExamG1CleanupServerRow $row
+ $c.ChangeDatabase($db);[void](Scope $c $db)
+ $v=Query $c @'
+SELECT USER_NAME() AS UserIdentity,
+HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','CONTROL') AS ControlMarkedDb,
+IS_MEMBER('db_owner') AS DbOwner,IS_MEMBER('db_ddladmin') AS DdlAdmin,
+(SELECT COUNT(*) FROM sys.database_role_members WHERE member_principal_id=USER_ID()) AS DbRoles,
+(SELECT COUNT(*) FROM sys.database_permissions WHERE grantee_principal_id=USER_ID() AND (permission_name NOT IN(N'CONNECT',N'CONTROL') OR state_desc<>N'GRANT')) AS OtherDbGrants,
+CONVERT(nvarchar(128),(SELECT value FROM sys.extended_properties WHERE class=0 AND name=N'ITExam.LoadTest')) AS Marker,
+CONVERT(nvarchar(128),(SELECT value FROM sys.extended_properties WHERE class=0 AND name=N'ITExam.RuntimeSourceSha')) AS SourceSha
+'@
+ Need ($v.Rows.Count -eq 1) 'Cleanup marked DB proof missing.'
+ $row=$v.Rows[0]
+ Assert-ITExamG1CleanupMarkedRow $row $lock.candidate.source_commit
+ $history=Query $c "SELECT MigrationId FROM dbo.__MigrationHistory WHERE ContextKey=N'itexam_v2.Migrations.Configuration' ORDER BY MigrationId"
+ Assert-ITExamG1SameIds @($history.Rows|ForEach-Object{[string]$_.MigrationId}) $lock.schema.migration_ids
+ $c.ChangeDatabase('msdb');[void](Scope $c 'msdb')
+ $v=Query $c @'
+SELECT USER_NAME() AS UserIdentity,
+HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','ALTER ANY USER') AS AlterUsers,
+HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','CONTROL') AS ControlMsdb,
+IS_MEMBER('db_owner') AS DbOwner,IS_MEMBER('db_ddladmin') AS DdlAdmin,
+(SELECT COUNT(*) FROM sys.database_role_members WHERE member_principal_id=USER_ID()) AS DbRoles,
+(SELECT COUNT(*) FROM sys.database_permissions WHERE grantee_principal_id=USER_ID() AND (permission_name NOT IN(N'CONNECT',N'ALTER ANY USER') OR state_desc<>N'GRANT')) AS OtherDbGrants
+'@
+ Need ($v.Rows.Count -eq 1) 'Cleanup msdb permission proof missing.'
+ $row=$v.Rows[0]
+ Assert-ITExamG1CleanupMsdbRow $row
+ $c.ChangeDatabase('master');[void](Scope $c 'master')
+ Mark ('PASS '+$phase+' teardown-only SQL auth exact fresh instance/44 marker, minimum reviewed grants, no server admin or other user DB, sa disabled.')
+}
+function SqlCleanupProof([string]$phase){
+ $c=ConnCleanup 'master'
+ try{$c.Open();VerifyCleanupPrincipal $c $phase}finally{$c.Dispose()}
+}
+function Get-ITExamG1SafeSqlNumber($record){
+ $cursor=$record.Exception
+ for($i=0;$i -lt 5 -and $null -ne $cursor;$i++){
+  if($cursor -is [System.Data.SqlClient.SqlException]){return [int]$cursor.Number}
+  $cursor=$cursor.InnerException
+ }
+ return 0
 }
 function Remove-ITExamG1OwnedSql([bool]$iisGone){
  if(-not $script:createdSql){
-  if($script:sqlInstallAttempted){Need (-not (Get-Service -Name 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue)) 'SQL setup left an unverified instance; no cleanup claim.'}
+  if($script:sqlInstallAttempted){Need (Test-ITExamG1OwnedSqlStopped) 'SQL setup left an unverified instance; no cleanup claim.'}
   return
  }
+ $master=$null;$root=$null;$mode=$null;$authCleanup=$false
  try{
+  $script:sqlCleanupStage='owned-instance'
   Need $iisGone 'Never remove a DB while owned IIS shutdown is unverified.'
   Need ($instance -ceq 'MSSQL16.SQLEXPRESS' -and $service -ceq 'MSSQL$SQLEXPRESS') 'Owned SQL identity mismatch.'
+  [void](Confirm-ITExamG1OwnedSqlState)
   $root="HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\$instance\MSSQLServer"
   $mode=(Get-ItemProperty -LiteralPath $root).LoginMode
   Need ($mode -in @(1,2)) 'Unexpected disposable SQL auth mode.'
   if($mode -eq 2){
-   Set-ItemProperty -LiteralPath $root -Name LoginMode -Value 1
-   Restart-Service -Name $service -Force
-  }elseif((Get-Service -Name $service).Status -ne 'Running'){Start-Service -Name $service}
-  # Return to original Windows-only mode for the owned instance. If admin reconnect
-  # remains unavailable, fail cleanup evidence, stop SQL, and rely on hosted VM disposal.
-  $ready=$false;$master=$null
-  for($i=0;$i -lt 8 -and -not $ready;$i++){
-   $master=Conn 'master'
-   try{$master.Open();[void](Scope $master 'master');$ready=$true}catch{$master.Dispose();$master=$null;Start-Sleep -Seconds 2}
+   # Never restart into Windows-only mode before the deletion proof. That was
+   # the hosted NTLM failure. Use only the already verified isolated teardown
+   # principal through the same exact loopback address while mixed mode is active.
+   $script:sqlCleanupStage='cleanup-sql-auth-connect'
+   Need ($script:cleanupCreated -and (Get-Service -Name $service).Status -eq 'Running') 'Teardown-only SQL auth unavailable; no fallback.'
+   $master=ConnCleanup 'master';$master.Open()
+   $script:sqlCleanupStage='cleanup-sql-auth-proof'
+   VerifyCleanupPrincipal $master 'teardown';$authCleanup=$true
+  }else{
+   # Partial bootstrap only: Windows-only original verified local identity.
+   # No mixed-mode reconnect, no alternate address or remote credentials.
+   $script:sqlCleanupStage='partial-original-integrated-connect'
+   $ownedService=Confirm-ITExamG1OwnedSqlState
+   if($ownedService.state -ceq 'Stopped'){
+    Start-Service -Name $service
+    Save-ITExamG1OwnedSqlState
+   }
+   $master=Conn 'master';$master.Open();[void](Scope $master 'master')
+   $admin=Query $master "SELECT IS_SRVROLEMEMBER('sysadmin') AS Admin"
+   Need ([int]$admin.Rows[0].Admin -eq 1) 'Original partial-bootstrap principal not verified.'
   }
-  Need $ready 'Integrated owned teardown bootstrap unavailable.'
-  try{
-   $admin=Query $master "SELECT IS_SRVROLEMEMBER('sysadmin') AS Admin,DB_ID(N'ITExam_LoadTest_CI') AS Fixture"
-   Need ([int]$admin.Rows[0].Admin -eq 1) 'Teardown integrated principal not verified.'
-   if($script:createdDb){
-    Need ($admin.Rows[0].Fixture -ne [DBNull]::Value) 'Owned fixture unexpectedly missing.'
-    $master.ChangeDatabase($db);[void](Scope $master $db)
-    $marker=Query $master "SELECT CONVERT(nvarchar(128),value) AS Marker FROM sys.extended_properties WHERE class=0 AND name=N'ITExam.LoadTest'"
-    $source=Query $master "SELECT CONVERT(nvarchar(128),value) AS Source FROM sys.extended_properties WHERE class=0 AND name=N'ITExam.RuntimeSourceSha'"
-    Need ($marker.Rows.Count -eq 1 -and $marker.Rows[0].Marker -ceq 'isolated-staging' -and
-      $source.Rows.Count -eq 1 -and $source.Rows[0].Source -ceq $lock.candidate.source_commit) 'Owned DB/source marker missing; refuse schema drop.'
-    $master.ChangeDatabase('master')
-    Exec $master 'ALTER DATABASE [ITExam_LoadTest_CI] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [ITExam_LoadTest_CI]'
-    $script:createdDb=$false
-   }else{Need ($admin.Rows[0].Fixture -eq [DBNull]::Value) 'Unexpected unowned DB exists.'}
-   $master.ChangeDatabase('msdb')
-   foreach($login in @($script:clientLogin,$script:webLogin)){
-    Exec $master "IF USER_ID(N'$login') IS NOT NULL DROP USER [$login];"
-   }
+  $script:sqlCleanupStage='owned-marker-database'
+  $catalog=Query $master "SELECT DB_ID(N'ITExam_LoadTest_CI') AS Fixture"
+  if($script:createdDb){
+   Need ($catalog.Rows[0].Fixture -ne [DBNull]::Value) 'Owned fixture unexpectedly missing.'
+   $master.ChangeDatabase($db);[void](Scope $master $db)
+   $marker=Query $master "SELECT CONVERT(nvarchar(128),value) AS Marker FROM sys.extended_properties WHERE class=0 AND name=N'ITExam.LoadTest'"
+   $source=Query $master "SELECT CONVERT(nvarchar(128),value) AS Source FROM sys.extended_properties WHERE class=0 AND name=N'ITExam.RuntimeSourceSha'"
+   Need ($marker.Rows.Count -eq 1 -and $marker.Rows[0].Marker -ceq 'isolated-staging' -and
+    $source.Rows.Count -eq 1 -and $source.Rows[0].Source -ceq $lock.candidate.source_commit) 'Owned DB/source marker missing; refuse schema drop.'
    $master.ChangeDatabase('master')
-   foreach($login in @($script:clientLogin,$script:webLogin)){
-    Exec $master "IF SUSER_ID(N'$login') IS NOT NULL DROP LOGIN [$login];"
-   }
-   $check=Query $master "SELECT CASE WHEN DB_ID(N'ITExam_LoadTest_CI') IS NULL AND SUSER_ID(N'ITExamLabClient') IS NULL AND SUSER_ID(N'ITExamLabWeb') IS NULL THEN 1 ELSE 0 END AS Gone"
-   Need ([int]$check.Rows[0].Gone -eq 1) 'Owned DB or scoped SQL login remains.'
-  }finally{$master.Dispose()}
+   $script:sqlCleanupStage='drop-marked-db'
+   Exec $master 'ALTER DATABASE [ITExam_LoadTest_CI] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [ITExam_LoadTest_CI]'
+   $script:createdDb=$false
+  }else{Need ($catalog.Rows[0].Fixture -eq [DBNull]::Value) 'Unexpected unowned DB exists.'}
+  $check=Query $master "SELECT CASE WHEN DB_ID(N'ITExam_LoadTest_CI') IS NULL THEN 1 ELSE 0 END AS Gone"
+  Need ([int]$check.Rows[0].Gone -eq 1) 'Owned marked database remains.'
+  $script:ownedFixtureDbRemoved=$true
+  $script:sqlCleanupStage='drop-two-scoped-msdb-users'
+  $master.ChangeDatabase('msdb')
+  foreach($login in @($script:clientLogin,$script:webLogin)){
+   Exec $master "IF USER_ID(N'$login') IS NOT NULL DROP USER [$login];"
+  }
+  $check=Query $master "SELECT CASE WHEN USER_ID(N'ITExamLabClient') IS NULL AND USER_ID(N'ITExamLabWeb') IS NULL THEN 1 ELSE 0 END AS Gone"
+  Need ([int]$check.Rows[0].Gone -eq 1) 'Owned scoped msdb users remain.'
+  if($authCleanup){
+   $check=Query $master "SELECT CASE WHEN USER_ID(N'ITExamLabCleanup') IS NOT NULL AND USER_NAME()=N'ITExamLabCleanup' THEN 1 ELSE 0 END AS Retained"
+   Need ([int]$check.Rows[0].Retained -eq 1) 'Teardown-only msdb user retention unverified.'
+   $script:cleanupMsdbUserRetained=$true
+  }else{
+   if($script:cleanupCreated){Exec $master "IF USER_ID(N'ITExamLabCleanup') IS NOT NULL DROP USER [ITExamLabCleanup];"}
+   $check=Query $master "SELECT CASE WHEN USER_ID(N'ITExamLabCleanup') IS NULL THEN 1 ELSE 0 END AS Gone"
+   Need ([int]$check.Rows[0].Gone -eq 1) 'Unexpected partial-bootstrap cleanup msdb user remains.'
+  }
+  $master.ChangeDatabase('master')
+  $script:sqlCleanupStage='drop-two-scoped-logins'
+  foreach($login in @($script:clientLogin,$script:webLogin)){
+   Exec $master "IF SUSER_ID(N'$login') IS NOT NULL DROP LOGIN [$login];"
+  }
+  $check=Query $master "SELECT CASE WHEN DB_ID(N'ITExam_LoadTest_CI') IS NULL AND SUSER_ID(N'ITExamLabClient') IS NULL AND SUSER_ID(N'ITExamLabWeb') IS NULL THEN 1 ELSE 0 END AS Gone"
+  Need ([int]$check.Rows[0].Gone -eq 1) 'Owned DB or two scoped SQL logins remain.'
+  $script:ownedTwoScopedLoginsRemoved=$true
+  if($authCleanup){
+   # SQL Server cannot drop its currently active login. Disable it and verify
+   # the disabled state while this exact connection is still alive. Never claim
+   # that this third cleanup principal or its msdb user was dropped.
+   $script:sqlCleanupStage='disable-cleanup-login'
+   Exec $master 'ALTER LOGIN [ITExamLabCleanup] DISABLE;'
+   $check=Query $master "SELECT CASE WHEN EXISTS(SELECT 1 FROM sys.sql_logins WHERE name=N'ITExamLabCleanup' AND is_disabled=1) AND EXISTS(SELECT 1 FROM sys.sql_logins WHERE sid=0x01 AND name=N'sa' AND is_disabled=1) THEN 1 ELSE 0 END AS Disabled"
+   Need ([int]$check.Rows[0].Disabled -eq 1) 'Cleanup login disable/sa state unverified.'
+   $script:cleanupPrincipalDisabled=$true
+   Mark 'PASS exact marked database and two scoped users/logins absent; teardown-only SQL login disabled and verified, retained in owned disposable instance; exact service stop still required.'
+  }elseif($script:cleanupCreated){
+   $script:sqlCleanupStage='drop-partial-cleanup-login'
+   Exec $master "IF SUSER_ID(N'ITExamLabCleanup') IS NOT NULL DROP LOGIN [ITExamLabCleanup];"
+   $check=Query $master "SELECT CASE WHEN SUSER_ID(N'ITExamLabCleanup') IS NULL THEN 1 ELSE 0 END AS Gone"
+   Need ([int]$check.Rows[0].Gone -eq 1) 'Partial-bootstrap cleanup login remains.'
+   $script:cleanupPrincipalDropped=$true
+  }else{
+   $check=Query $master "SELECT CASE WHEN SUSER_ID(N'ITExamLabCleanup') IS NULL THEN 1 ELSE 0 END AS Gone"
+   Need ([int]$check.Rows[0].Gone -eq 1) 'Unexpected partial-bootstrap cleanup login remains.'
+  }
+ }catch{
+  Mark ('FAIL SQL teardown substage='+$script:sqlCleanupStage+' sqlNumber='+(Get-ITExamG1SafeSqlNumber $_))
+  throw 'Owned SQL teardown failed; details suppressed.'
  }finally{
-  if((Get-Service -Name $service).Status -ne 'Stopped'){Stop-Service -Name $service -Force}
-  Need ((Get-Service -Name $service).Status -eq 'Stopped') 'Owned SQL service failed to stop.'
+  if($master){$master.Dispose()}
+  # Restore registry Windows-only without a mixed-mode service restart.
+  # Stop the exact owned SQL service even if the deletion proof failed.
+  try{
+   if($root -and $mode -in @(1,2)){
+    $script:sqlCleanupStage='restore-windows-only-ownership'
+    [void](Confirm-ITExamG1OwnedSqlState)
+    $root="HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\MSSQL16.SQLEXPRESS\MSSQLServer"
+    $script:sqlCleanupStage='restore-windows-only'
+    Set-ItemProperty -LiteralPath $root -Name LoginMode -Value 1
+    Need ((Get-ItemProperty -LiteralPath $root).LoginMode -eq 1) 'Owned SQL Windows-only mode not restored.'
+    $script:sqlWindowsOnlyRestored=$true
+   }
+  }catch{
+   Mark ('FAIL SQL teardown substage='+$script:sqlCleanupStage+' sqlNumber=0')
+   throw 'Owned SQL Windows-only restoration failed closed.'
+  }finally{
+   try{
+    # Re-read exact registry, service executable and recorded PID/start even
+    # when the initial ownership check or registry restoration threw.
+    $script:sqlCleanupStage='stop-owned-service-ownership'
+    $ownedService=Confirm-ITExamG1OwnedSqlState
+    $script:sqlCleanupStage='stop-owned-service'
+    if($ownedService.state -ceq 'Running'){Stop-Service -Name $service -Force}
+    Need (Test-ITExamG1OwnedSqlStopped) 'Owned SQL service failed to stop.'
+    if($script:sqlWindowsOnlyRestored){Need ((Get-ItemProperty -LiteralPath $root).LoginMode -eq 1) 'Stopped SQL Windows-only registry verification failed.'}
+   }catch{
+    Mark ('FAIL SQL teardown substage='+$script:sqlCleanupStage+' sqlNumber=0')
+    throw 'Owned SQL service stop failed closed.'
+   }
+  }
  }
 }
 function Remove-ITExamG1OwnedFirewall([bool]$iisGone,[bool]$sqlStopped){
@@ -539,7 +780,7 @@ function Remove-ITExamG1PrivateFiles([bool]$iisGone,[bool]$sqlStopped){
  Need (-not (Test-Path -LiteralPath $pinnedRoot)) 'Pinned temporary files remain.'
 }
 function Protect-ITExamG1Report{
- $secrets=@($script:clientPassword,$script:webPassword,$script:fixturePassword)|Where-Object{$_}
+ $secrets=@($script:clientPassword,$script:webPassword,$script:fixturePassword,$script:cleanupPassword)|Where-Object{$_}
  $leaked=$false
  foreach($file in @(Get-ChildItem -LiteralPath $report -File -Recurse)){
   try{
@@ -585,6 +826,9 @@ try{
  $stage='install SQL Express'
  Need ((Get-PSDrive -Name C).Free -ge 7GB) 'Insufficient remaining disk for full SQL Express.'
  Need (-not (Get-Service -Name 'MSSQL$SQLEXPRESS' -ErrorAction SilentlyContinue)) 'Unexpected preexisting SQL instance.'
+ $priorSql=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction SilentlyContinue).SQLEXPRESS
+ Need ([string]::IsNullOrEmpty([string]$priorSql)) 'Unexpected preexisting SQL registry instance.'
+ Need (-not (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'Microsoft SQL Server\MSSQL16.SQLEXPRESS\MSSQL\Binn\sqlservr.exe'))) 'Unexpected preexisting SQL Express executable.'
  $installer=Join-Path $downloads 'SQL2022-SSEI-Expr.exe'
  # Microsoft official download ID 108838 + pinned sha from official Microsoft WinGet package manifest.
  Invoke-WebRequest -UseBasicParsing -Uri 'https://download.microsoft.com/download/29654887-7cde-4397-bba3-d7f087970845/SQL2022-SSEI-Expr.exe' -OutFile $installer -TimeoutSec 120
@@ -599,6 +843,7 @@ try{
  $instance=(Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL').SQLEXPRESS
  Need ($instance -ceq 'MSSQL16.SQLEXPRESS') 'Unexpected SQL Express registry instance.'
  $script:createdSql=$true
+ Save-ITExamG1OwnedSqlState
  $tcp="HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\$instance\MSSQLServer\SuperSocketNetLib\Tcp"
  Set-ItemProperty -LiteralPath $tcp -Name Enabled -Value 1;Set-ItemProperty -LiteralPath $tcp -Name ListenOnAllIps -Value 0
  $loop=@()
@@ -607,7 +852,9 @@ try{
   if($value.IpAddress -eq '127.0.0.1'){$loop+=@($ip);Set-ItemProperty -LiteralPath $ip.PSPath -Name Enabled -Value 1;Set-ItemProperty -LiteralPath $ip.PSPath -Name TcpDynamicPorts -Value '';Set-ItemProperty -LiteralPath $ip.PSPath -Name TcpPort -Value ([string]$sqlPort)}else{Set-ItemProperty -LiteralPath $ip.PSPath -Name Enabled -Value 0}
  }
  Need ($loop.Count -eq 1) 'SQL loopback IP not uniquely present.'
+ [void](Confirm-ITExamG1OwnedSqlState)
  Restart-Service -Name $service -Force
+ Save-ITExamG1OwnedSqlState
  $ready=$false;$master=$null
  # Early integrated bootstrap has succeeded in prior attempts. Retain one actual verified connection until all provisioning is finished.
  for($i=0;$i -lt 10 -and -not $ready;$i++){
@@ -660,13 +907,31 @@ try{
   # No other user databases; the two new SQL logins have only catalog CRUD plus normal public master/tempdb behavior.
   $t=Query $master "SELECT COUNT(*) AS OtherUserDBs FROM sys.databases WHERE database_id > 4 AND name<>N'ITExam_LoadTest_CI'"
   Need ([int]$t.Rows[0].OtherUserDBs -eq 0) 'Unexpected other SQL catalog.'
-  Mark ('PASS fresh marker DB, exact '+$idList.Count+' migrations, session schema and two non-admin scoped SQL logins; sa disabled.')
+  $stage='bootstrap isolated teardown-only principal'
+  $admin=Query $master "SELECT IS_SRVROLEMEMBER('sysadmin') AS Admin,CASE WHEN SUSER_ID(N'ITExamLabCleanup') IS NULL THEN 1 ELSE 0 END AS Fresh"
+  Need ([int]$admin.Rows[0].Admin -eq 1 -and [int]$admin.Rows[0].Fresh -eq 1) 'Fresh teardown bootstrap identity refused.'
+  $script:cleanupPassword=RandomLabPassword
+  Need ($script:cleanupPassword -cne $script:clientPassword -and $script:cleanupPassword -cne $script:webPassword) 'Independent teardown credential required.'
+  try{Exec $master "CREATE LOGIN [ITExamLabCleanup] WITH PASSWORD=N'$script:cleanupPassword', DEFAULT_DATABASE=master, CHECK_POLICY=ON, CHECK_EXPIRATION=OFF;"}catch{throw 'Teardown login creation failed; details suppressed.'}
+  $script:cleanupCreated=$true
+  # Required server permission applies only to this fresh loopback instance.
+  # Do not grant sysadmin, CONTROL SERVER, ALTER ANY DATABASE or other role.
+  Exec $master 'GRANT ALTER ANY LOGIN TO [ITExamLabCleanup];'
+  $master.ChangeDatabase($db)
+  Exec $master 'CREATE USER [ITExamLabCleanup] FOR LOGIN [ITExamLabCleanup]; GRANT CONTROL ON DATABASE::[ITExam_LoadTest_CI] TO [ITExamLabCleanup];'
+  $master.ChangeDatabase('msdb')
+  Exec $master 'CREATE USER [ITExamLabCleanup] FOR LOGIN [ITExamLabCleanup]; GRANT ALTER ANY USER TO [ITExamLabCleanup];'
+  $master.ChangeDatabase('master')
+  Mark ('PASS fresh marker DB, exact '+$idList.Count+' migrations, session schema and two non-admin scoped SQL logins; sa disabled; teardown-only credential prepared privately.')
  }finally{$master.Dispose()}
  $stage='enable mixed mode in exact disposable SQL Express instance'
  $sqlRoot="HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\$instance\MSSQLServer"
+ [void](Confirm-ITExamG1OwnedSqlState)
  Need ((Get-ItemProperty -LiteralPath $sqlRoot).LoginMode -eq 1) 'Expected Windows-only initial mode.'
  Set-ItemProperty -LiteralPath $sqlRoot -Name LoginMode -Value 2
+ [void](Confirm-ITExamG1OwnedSqlState)
  Restart-Service -Name $service -Force
+ Save-ITExamG1OwnedSqlState
  $listeners=@();for($i=0;$i -lt 10 -and $listeners.Count -eq 0;$i++){$listeners=@(Get-NetTCPConnection -LocalPort $sqlPort -State Listen -ErrorAction SilentlyContinue);if($listeners.Count -eq 0){Start-Sleep -Seconds 2}}
  Need ($listeners.Count -ge 1 -and @($listeners|Where-Object{$_.LocalAddress -ne '127.0.0.1'}).Count -eq 0) 'SQL TCP loopback failed after mixed-mode restart.'
  Mark 'PASS exact SQL Express mixed mode configured, no additional integrated reconnect attempted.'
@@ -726,6 +991,8 @@ try{
  $webSid=PrivateWebConfig
  Need ((Get-WebAppPoolState -Name $pool).Value -eq 'Stopped' -and -not (Test-Path "IIS:\Sites\$pool")) 'Site/pool must remain stopped or absent before firewall.'
  SqlProof 'pre-block'
+ $stage='pre-block teardown-only SQL permission proof'
+ SqlCleanupProof 'pre-block'
  $stage='enforce and verify non-loopback outbound firewall'
  Need (@(Get-NetFirewallProfile|Where-Object{-not $_.Enabled}).Count -eq 0) 'Firewall inactive.'
  BlockExternal 'ITExamLoadLab-IIS' (Join-Path $env:WINDIR 'System32\inetsrv\w3wp.exe')
@@ -737,6 +1004,8 @@ try{
  Mark 'PASS non-loopback outbound firewall filters active for IIS, SQL, k6 and local Python.'
  $stage='post-isolation scoped SQL authentication'
  SqlProof 'post-block'
+ $stage='post-block teardown-only SQL permission proof'
+ SqlCleanupProof 'post-block'
  VerifyNetworkIsolation
  $stage='verified existing schema generated site config before first start'
  $generatedWebHash=SetVerifiedExistingSchemaConfig
@@ -759,6 +1028,8 @@ try{
  $runtimeWorker=OneOwnedWorker
  Mark 'PASS IIS worker exact MWA pool, PID/start identity and verified local web SID.'
  SqlProof 'post-boot'
+ $stage='post-boot teardown-only SQL permission proof'
+ SqlCleanupProof 'post-boot'
  Mark 'PASS full IIS HTTPS login and isolated zero-Drive fixture.'
  Need ((Get-FileHash -LiteralPath (Join-Path $site 'Web.config') -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $generatedWebHash) 'Generated Web.config changed after boot.'
  $b=New-Object byte[] 32;$rng=[Security.Cryptography.RandomNumberGenerator]::Create();try{$rng.GetBytes($b)}finally{$rng.Dispose()}
@@ -792,21 +1063,24 @@ try{
  Need ((Get-FileHash -LiteralPath (Join-Path $site 'Web.config') -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $generatedWebHash) 'Generated Web.config changed.'
  Mark 'PASS route HTTP, scoped SQL digest, protected exam ACK/receipt, draw.io and lesson POST/GET; teardown still required.'
 }catch{
- Mark ('STOP stage='+$stage+'; no successful release or hosting inference. Sensitive error details suppressed.')
+ Mark ('STOP stage='+$stage+' sqlNumber='+(Get-ITExamG1SafeSqlNumber $_)+'; no successful release or hosting inference. Sensitive error details suppressed.')
  throw 'Disposable G1 route lab stopped.'
 }finally{
  [Environment]::SetEnvironmentVariable('LOADTEST_PASSWORD',$null,'Process')
  [Environment]::SetEnvironmentVariable('ITEXAM_ROUTE_CLIENT_SQL_PASSWORD',$null,'Process')
  $iisGone=Cleanup-ITExamG1Step 'site/pool/owned worker' {Remove-ITExamG1OwnedIis}
- $sqlGone=Cleanup-ITExamG1Step 'marked DB/scoped logins/SQL service' {Remove-ITExamG1OwnedSql $iisGone}
+ $sqlGone=Cleanup-ITExamG1Step 'marked DB/two scoped logins/SQL service' {Remove-ITExamG1OwnedSql $iisGone}
  $sqlStopped=Cleanup-ITExamG1Step 'exact owned SQL service stopped' {Need (Test-ITExamG1OwnedSqlStopped) 'Owned SQL service stop identity unverified.'}
  # Preserve egress deny and supporting files until both independent shutdown proofs pass.
  $firewallGone=Cleanup-ITExamG1Step 'owned firewall rules' {Remove-ITExamG1OwnedFirewall $iisGone $sqlStopped}
  $hostGone=Cleanup-ITExamG1Step 'owned hosts edit/certificate' {Remove-ITExamG1OwnedHostCert $iisGone $sqlStopped}
  $privateGone=Cleanup-ITExamG1Step 'owned private site/downloads/materialized files' {Remove-ITExamG1PrivateFiles $iisGone $sqlStopped}
  $reportSafe=Cleanup-ITExamG1Step 'report secret scan' {Protect-ITExamG1Report}
- $script:clientPassword=$null;$script:webPassword=$null;$script:fixturePassword=$null
+ $script:clientPassword=$null;$script:webPassword=$null;$script:fixturePassword=$null;$script:cleanupPassword=$null
  [ordered]@{sitePoolWorkerRemoved=$iisGone;databaseLoginsServiceRemoved=$sqlGone;exactSqlServiceStopped=$sqlStopped;firewallRestored=$firewallGone;
+  ownedFixtureDbRemoved=$script:ownedFixtureDbRemoved;ownedTwoScopedLoginsRemoved=$script:ownedTwoScopedLoginsRemoved;
+  cleanupPrincipalDisabled=$script:cleanupPrincipalDisabled;cleanupPrincipalDropped=$script:cleanupPrincipalDropped;cleanupMsdbUserRetained=$script:cleanupMsdbUserRetained;
+  sqlWindowsOnlyRestored=$script:sqlWindowsOnlyRestored;
   hostsCertificateRestored=$hostGone;privateFilesRemoved=$privateGone;reportSafe=$reportSafe;
   allPassed=($script:cleanupFailures.Count -eq 0);failureLabels=@($script:cleanupFailures)
  }|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $report 'cleanup.json') -Encoding UTF8

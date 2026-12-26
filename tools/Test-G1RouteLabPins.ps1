@@ -148,3 +148,136 @@ foreach($name in @('Remove-ITExamG1OwnedIis','Remove-ITExamG1OwnedSql','Remove-I
  if($f.Count -ne 1 -or $f[0].Extent.Text -match '(?i)\bStop-Process\b|\btaskkill\b|\.Kill\s*\('){throw 'Cleanup may not kill any OS PID.'}
 }
 Write-Host 'PASS offline fail-closed shutdown policy, PID reuse identity and no cleanup process-kill guards.'
+
+# Pure permission-proof policy fixtures: no SQL login creation or DB connection.
+function Need($ok,[string]$message){if(-not $ok){throw $message}}
+foreach($name in @('Assert-ITExamG1CleanupFields','Assert-ITExamG1CleanupServerRow','Assert-ITExamG1CleanupMarkedRow','Assert-ITExamG1CleanupMsdbRow')){
+ $matches=@($labAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
+ if($matches.Count -ne 1){throw 'Expected one reviewed pure cleanup permission function.'}
+ . ([scriptblock]::Create($matches[0].Extent.Text))
+}
+$server=[pscustomobject]@{OriginalLogin='ITExamLabCleanup';ServerLogin='ITExamLabCleanup';AuthScheme='SQL';Sysadmin=0;ControlServer=0;AlterDatabase=0;AlterLogin=1;ViewDb=1;ModelAccess=0;OtherDb=0;DisabledSa=1;ControlMaster=0;ServerRoles=0;OtherDirectGrants=0}
+$approvedSha='a'*40
+$marked=[pscustomobject]@{UserIdentity='ITExamLabCleanup';ControlMarkedDb=1;DbOwner=0;DdlAdmin=0;DbRoles=0;OtherDbGrants=0;Marker='isolated-staging';SourceSha=$approvedSha}
+$msdb=[pscustomobject]@{UserIdentity='ITExamLabCleanup';AlterUsers=1;ControlMsdb=0;DbOwner=0;DdlAdmin=0;DbRoles=0;OtherDbGrants=0}
+Assert-ITExamG1CleanupServerRow $server
+Assert-ITExamG1CleanupMarkedRow $marked $approvedSha
+Assert-ITExamG1CleanupMsdbRow $msdb
+foreach($field in @('Sysadmin','ControlServer','AlterDatabase','ModelAccess','OtherDb','ControlMaster','ServerRoles','OtherDirectGrants')){
+ $bad=$server|ConvertTo-Json -Compress|ConvertFrom-Json;$bad.$field=1
+ Reject-G1Fixture ('cleanup excessive server proof '+$field) {Assert-ITExamG1CleanupServerRow $bad}
+}
+foreach($field in @('AlterLogin','ViewDb','DisabledSa')){
+ $bad=$server|ConvertTo-Json -Compress|ConvertFrom-Json;$bad.$field=0
+ Reject-G1Fixture ('cleanup missing server proof '+$field) {Assert-ITExamG1CleanupServerRow $bad}
+}
+$bad=$server|ConvertTo-Json -Compress|ConvertFrom-Json;$bad.AuthScheme='NTLM'
+Reject-G1Fixture 'cleanup wrong SQL auth scheme' {Assert-ITExamG1CleanupServerRow $bad}
+$bad=$server|ConvertTo-Json -Compress|ConvertFrom-Json;$bad.PSObject.Properties.Remove('ControlServer')
+Reject-G1Fixture 'cleanup missing server metadata' {Assert-ITExamG1CleanupServerRow $bad}
+foreach($field in @('DbOwner','DdlAdmin','DbRoles','OtherDbGrants')){
+ $bad=$marked|ConvertTo-Json -Compress|ConvertFrom-Json;$bad.$field=1
+ Reject-G1Fixture ('cleanup excessive marked proof '+$field) {Assert-ITExamG1CleanupMarkedRow $bad $approvedSha}
+}
+$bad=$marked|ConvertTo-Json -Compress|ConvertFrom-Json;$bad.ControlMarkedDb=0
+Reject-G1Fixture 'cleanup missing exact CONTROL' {Assert-ITExamG1CleanupMarkedRow $bad $approvedSha}
+$bad=$marked|ConvertTo-Json -Compress|ConvertFrom-Json;$bad.SourceSha='b'*40
+Reject-G1Fixture 'cleanup wrong runtime marker' {Assert-ITExamG1CleanupMarkedRow $bad $approvedSha}
+$bad=$marked|ConvertTo-Json -Compress|ConvertFrom-Json;$bad.Marker='other'
+Reject-G1Fixture 'cleanup wrong isolated marker' {Assert-ITExamG1CleanupMarkedRow $bad $approvedSha}
+foreach($field in @('ControlMsdb','DbOwner','DdlAdmin','DbRoles','OtherDbGrants')){
+ $bad=$msdb|ConvertTo-Json -Compress|ConvertFrom-Json;$bad.$field=1
+ Reject-G1Fixture ('cleanup excessive msdb proof '+$field) {Assert-ITExamG1CleanupMsdbRow $bad}
+}
+$bad=$msdb|ConvertTo-Json -Compress|ConvertFrom-Json;$bad.AlterUsers=0
+Reject-G1Fixture 'cleanup missing exact msdb ALTER ANY USER' {Assert-ITExamG1CleanupMsdbRow $bad}
+$labSource=$labAst.Extent.Text
+$expectedGrants=@('GRANT ALTER ANY LOGIN TO [ITExamLabCleanup]','GRANT CONTROL ON DATABASE::[ITExam_LoadTest_CI] TO [ITExamLabCleanup]','GRANT ALTER ANY USER TO [ITExamLabCleanup]')
+foreach($grant in $expectedGrants){
+ if(([regex]::Matches($labSource,[regex]::Escape($grant))).Count -ne 1){throw 'Exact cleanup grant literal missing or duplicated.'}
+}
+$actualGrants=@([regex]::Matches($labSource,'(?i)GRANT [^;\r\n]+ TO \[ITExamLabCleanup\]')|ForEach-Object{$_.Value})
+if($actualGrants.Count -ne 3 -or @($actualGrants|Where-Object{$_ -cnotin $expectedGrants}).Count -ne 0){throw 'Cleanup grant set widened.'}
+$teardown=@($labAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Remove-ITExamG1OwnedSql'},$true))
+if($teardown.Count -ne 1 -or $teardown[0].Extent.Text -match '\bRestart-Service\b' -or $teardown[0].Extent.Text -notmatch '\bALTER LOGIN \[ITExamLabCleanup\] DISABLE;'){throw 'Cleanup must not restart into Windows-only mode or omit disabling its dedicated login.'}
+Write-Host 'PASS offline exact teardown-only SQL permission policy, missing/broad rights and marker refusals; exact grant set, no mixed-mode restart; no SQL execution.'
+
+foreach($name in @('PythonProcess','PrivateWebConfig','Config')){
+ $f=@($labAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
+ if($f.Count -ne 1 -or $f[0].Extent.Text -match '(?i)cleanupPassword|ITExamLabCleanup'){throw 'Teardown-only identity must not enter runtime config or child environment.'}
+}
+$connectionFn=@($labAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'ConnCleanup'},$true))
+if($connectionFn.Count -ne 1 -or $connectionFn[0].Extent.Text -cnotmatch 'tcp:127\.0\.0\.1,15433' -or $connectionFn[0].Extent.Text -match '(?i)Integrated Security\x27\]\s*=\s*\$true|\$env:|SetEnvironmentVariable'){throw 'Unexpected teardown login connection scope or credential export.'}
+Write-Host 'PASS offline teardown credential isolated from runtime config/child env, fixed SQL-auth loopback only.'
+
+# SQL service ownership policy: pure state rows and mocked teardown actions.
+# Never invoke real registry/SCM/CIM/process operations in this fixture.
+foreach($name in @('Assert-ITExamG1SqlStateIdentity','Confirm-ITExamG1OwnedSqlState','Test-ITExamG1OwnedSqlStopped','Remove-ITExamG1OwnedSql')){
+ $matches=@($labAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
+ if($matches.Count -ne 1){throw 'Expected exact SQL ownership fixture function.'}
+ . ([scriptblock]::Create($matches[0].Extent.Text))
+}
+$owned=[pscustomobject]@{instance='MSSQL16.SQLEXPRESS';name='MSSQL$SQLEXPRESS';image='owned-sql-image';exe='owned-sql-exe';state='Running';id=1234;ticks=200}
+Assert-ITExamG1SqlStateIdentity $owned $owned
+foreach($field in @('instance','name','image','exe')){
+ $bad=$owned|ConvertTo-Json -Compress|ConvertFrom-Json;$bad.$field='different'
+ Reject-G1Fixture ('SQL service ownership mismatch '+$field) {Assert-ITExamG1SqlStateIdentity $owned $bad}
+}
+$bad=$owned|ConvertTo-Json -Compress|ConvertFrom-Json;$bad.id=1235
+Reject-G1Fixture 'SQL service PID mismatch' {Assert-ITExamG1SqlStateIdentity $owned $bad}
+$bad=$owned|ConvertTo-Json -Compress|ConvertFrom-Json;$bad.ticks=201
+Reject-G1Fixture 'SQL service PID reused' {Assert-ITExamG1SqlStateIdentity $owned $bad}
+$bad=$owned|ConvertTo-Json -Compress|ConvertFrom-Json;$bad.state='Stopped'
+Reject-G1Fixture 'SQL stopped service still has PID' {Assert-ITExamG1SqlStateIdentity $owned $bad}
+$stopped=$owned|ConvertTo-Json -Compress|ConvertFrom-Json;$stopped.state='Stopped';$stopped.id=0;$stopped.ticks=0
+Assert-ITExamG1SqlStateIdentity $owned $stopped
+$script:ownedSqlState=$owned;$script:mockSqlState=$stopped;$script:mockSqlOldTicks=200
+function Read-ITExamG1OwnedSqlState{return $script:mockSqlState}
+function ReadExactOsProcess([int]$workerId){
+ if($workerId -ne 1234){throw 'Unexpected mocked SQL process access.'}
+ if($script:mockSqlOldTicks -eq 0){return $null}
+ return [pscustomobject]@{ticks=$script:mockSqlOldTicks}
+}
+Reject-G1Fixture 'SQL stopped service but original process remains' {Confirm-ITExamG1OwnedSqlState}
+$script:mockSqlOldTicks=201
+if((Confirm-ITExamG1OwnedSqlState).state -cne 'Stopped'){throw 'Reused PID deemed original SQL process.'}
+$script:mockSqlOldTicks=0
+$script:sqlInstallAttempted=$false;$script:createdSql=$false
+if(-not (Test-ITExamG1OwnedSqlStopped)){throw 'Unattempted SQL installation not clean.'}
+$script:mockSqlService=$null;$script:mockSqlRegistration=$null
+function Get-CimInstance {return $script:mockSqlService}
+function Get-ItemProperty {return [pscustomobject]@{SQLEXPRESS=$script:mockSqlRegistration;LoginMode=2}}
+$script:sqlInstallAttempted=$true
+if(-not (Test-ITExamG1OwnedSqlStopped)){throw 'Absent unowned SQL installation not clean.'}
+$script:mockSqlRegistration='unverified-instance'
+if(Test-ITExamG1OwnedSqlStopped){throw 'Unverified registry instance accepted as clean.'}
+$script:mockSqlRegistration=$null;$script:mockSqlService=[pscustomobject]@{Name='MSSQL$SQLEXPRESS'}
+if(Test-ITExamG1OwnedSqlStopped){throw 'Unverified service accepted as stopped.'}
+$script:createdSql=$true;$script:mockSqlService=$null
+if(-not (Test-ITExamG1OwnedSqlStopped)){throw 'Exact stopped SQL identity not accepted.'}
+$script:mockSqlState=$owned
+if(Test-ITExamG1OwnedSqlStopped){throw 'Running SQL service accepted as stopped.'}
+# Simulate both an initial ownership mismatch and ownership loss after initial
+# proof. Mock every potential registry/SCM mutation and assert none is invoked.
+$instance='MSSQL16.SQLEXPRESS';$service='MSSQL$SQLEXPRESS'
+$script:cleanupCreated=$false;$script:mutationCalls=0;$script:confirmCalls=0;$script:initialProofAllowed=$false
+function Confirm-ITExamG1OwnedSqlState{
+ $script:confirmCalls++
+ if($script:initialProofAllowed -and $script:confirmCalls -eq 1){return $owned}
+ throw 'Mocked SQL ownership refusal.'
+}
+function Get-ITExamG1SafeSqlNumber($record){return 0}
+function Mark($message){}
+function Set-ItemProperty{$script:mutationCalls++;throw 'Registry mutation reached mock.'}
+function Stop-Service{$script:mutationCalls++;throw 'Service stop reached mock.'}
+function Start-Service{$script:mutationCalls++;throw 'Service start reached mock.'}
+function Get-Service{throw 'Unexpected SCM access in refusal fixture.'}
+Reject-G1Fixture 'SQL initial ownership failure' {Remove-ITExamG1OwnedSql $true}
+if($script:mutationCalls -ne 0 -or $script:confirmCalls -ne 2){throw 'Initial SQL ownership failure did not block all mutation.'}
+$script:initialProofAllowed=$true;$script:confirmCalls=0
+Reject-G1Fixture 'SQL ownership lost before registry restore and stop' {Remove-ITExamG1OwnedSql $true}
+if($script:mutationCalls -ne 0 -or $script:confirmCalls -ne 3){throw 'Late SQL ownership failure did not block all mutation.'}
+$script:createdSql=$false;$script:mockSqlRegistration='unverified-instance'
+Reject-G1Fixture 'SQL install attempted but not owned' {Remove-ITExamG1OwnedSql $true}
+if($script:mutationCalls -ne 0){throw 'Unverified SQL install reached registry or service mutation.'}
+Write-Host 'PASS offline SQL ownership registry/service image/PID/start and stop policy; initial/late identity refusal blocks all mocked mutations.'
