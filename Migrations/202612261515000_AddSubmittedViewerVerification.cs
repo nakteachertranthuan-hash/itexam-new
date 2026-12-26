@@ -10,10 +10,12 @@ namespace itexam_v2.Migrations
             AddColumn("dbo.ExamPracticeArtifacts", "SubmittedViewerVerifiedAtUtc", c => c.DateTime(precision: 7, storeType: "datetime2"));
             AddColumn("dbo.ExamPracticeArtifacts", "SubmittedViewerError", c => c.String(maxLength: 500));
             AddColumn("dbo.ExamPracticeCaptureJobs", "PublicationAttempts", c => c.Int(nullable: false, defaultValue: 0));
+            AddColumn("dbo.ExamPracticeCaptureJobs", "PublicationOnly", c => c.Boolean(nullable: false, defaultValue: false));
         }
 
         public override void Down()
         {
+            DropColumn("dbo.ExamPracticeCaptureJobs", "PublicationOnly");
             DropColumn("dbo.ExamPracticeCaptureJobs", "PublicationAttempts");
             DropColumn("dbo.ExamPracticeArtifacts", "SubmittedViewerError");
             DropColumn("dbo.ExamPracticeArtifacts", "SubmittedViewerVerifiedAtUtc");

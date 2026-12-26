@@ -115,7 +115,16 @@ namespace itexam_v2.Services.Admin
         {
             // Repair is an explicit admin request, not an implicit migration or mass backfill. Drive
             // work stays outside SQL, then a fresh row/lease check prevents stale DB publication claims.
-            await ExamPracticeService.TryPublishSubmittedArtifactAsync(storage, row);
+            if (row.AppType == WorkspaceAppType.DrawIO)
+                await ExamPracticeService.TryPublishSubmittedArtifactAsync(storage, row);
+            else if (row.DriveVerificationCutoff.HasValue && ExamPracticeCaptureWorker.HasCaptureEvidence(row))
+                await ExamPracticeCaptureWorker.ProcessDriveAsync(storage, row, capture: true, archivePdf: false,
+                    stopping: stopping, publicationOnly: true);
+            else
+            {
+                row.SubmittedViewerVerifiedAtUtc = null;
+                row.SubmittedViewerError = "Cần xác minh lại phiên bản bài làm trước khi cấp quyền chỉ xem.";
+            }
             using (var db = new ItExamDbContext())
             using (var transaction = db.Database.BeginTransaction())
             {

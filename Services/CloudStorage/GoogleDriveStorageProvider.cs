@@ -666,22 +666,22 @@ namespace itexam_v2.Services.CloudStorage
             var list = drive.Files.List();
             list.Q = "appProperties has { key='" + PracticeRequestKeyProperty + "' and value='" + requestKey + "' } and trashed = false";
             list.Spaces = "drive";
-            list.Fields = "files(" + PracticeFileFields + ",createdTime)";
+            list.Fields = "nextPageToken,files(" + PracticeFileFields + ",appProperties)";
             list.PageSize = 10;
-            var found = (await DriveRetry.ExecuteAsync(list, "files.list", read: true)).Files;
+            var page = await DriveRetry.ExecuteAsync(list, "files.list", read: true);
+            var found = page.Files;
+            if (!string.IsNullOrEmpty(page.NextPageToken) || (found?.Count ?? 0) > 1)
+                throw new InvalidOperationException("Có nhiều tệp cùng mã yêu cầu; cần đối soát trước khi tiếp tục.");
             if (found == null || found.Count == 0)
                 return null;
-
-            var keep = found.OrderBy(f => f.CreatedTimeDateTimeOffset).ThenBy(f => f.Id, StringComparer.Ordinal).First();
-            foreach (var duplicate in found.Where(f => f.Id != keep.Id))
-            {
-                try { await DriveRetry.ExecuteAsync(drive.Files.Delete(duplicate.Id), "files.delete"); }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Trace.TraceWarning("Drive duplicate cleanup failed: exception={0}", ex.GetType().Name);
-                }
-            }
-            return keep;
+            var candidate = found.Single();
+            if (!IsPrivatePracticeFile(candidate) || candidate.AppProperties == null ||
+                !candidate.AppProperties.TryGetValue(PracticeRequestKeyProperty, out string markedKey) ||
+                !string.Equals(markedKey, requestKey, StringComparison.Ordinal))
+                throw new InvalidOperationException("Không thể xác minh tệp theo mã yêu cầu.");
+            // Never automatically delete a potentially edited duplicate. For lost replies, the
+            // persisted request key lets the successor recover the one marked owner-controlled item.
+            return candidate;
         }
 
         public Task<string> OpenPracticeFileAsync(string cloudFileId, string permissionId, string studentEmail) =>
@@ -701,10 +701,19 @@ namespace itexam_v2.Services.CloudStorage
             if (!IsPrivatePracticeFile(file))
                 throw new InvalidOperationException("Không thể xác minh quyền sở hữu tệp thực hành.");
 
-            var permissions = await ListDirectPracticePermissionsAsync(drive, cloudFileId);
+            var effective = await ListPracticePermissionsAsync(drive, cloudFileId);
+            if (effective.Any(p => !EffectiveOwner(p) && p.PermissionDetails?.Any(d =>
+                d.Inherited == true && d.Role != "reader") == true))
+                throw new InvalidOperationException("Tệp có quyền chỉnh sửa kế thừa; không thể mở quyền sửa an toàn.");
+            var permissions = DirectPracticePermissions(effective);
             var grants = permissions.Where(p => p.Role != "owner").ToList();
             var studentId = NamedStudentPermissionId(permissionId);
             var student = grants.SingleOrDefault(p => p.Type == "user" && p.Id == studentId);
+            // A previous named-grant create reply may have been lost. Recover only the unique
+            // direct grant whose verified student email matches; never adopt unrelated identities.
+            if (student == null && UsesLinkPermission(permissionId) && !string.IsNullOrWhiteSpace(studentEmail))
+                student = grants.SingleOrDefault(p => p.Type == "user" &&
+                    string.Equals(p.EmailAddress, studentEmail, StringComparison.OrdinalIgnoreCase));
             var link = grants.SingleOrDefault(p => p.Type == "anyone");
             if (!IsOwnerOnly(permissions.Where(p => p.Role == "owner").ToList()) ||
                 (link != null && (!UsesLinkPermission(permissionId) || link.AllowFileDiscovery != false || link.Role != "writer")) ||
@@ -822,7 +831,7 @@ namespace itexam_v2.Services.CloudStorage
             var folder = await DriveRetry.ExecuteAsync(create, "files.createFolder");
             if (!IsPrivatePracticeFile(folder))
             {
-                await drive.Files.Delete(folder.Id).ExecuteAsync();
+                await DriveRetry.ExecuteAsync(drive.Files.Delete(folder.Id), "files.delete");
                 throw new InvalidOperationException("Không thể xác minh quyền riêng tư của thư mục lưu trữ.");
             }
             return folder.Id;

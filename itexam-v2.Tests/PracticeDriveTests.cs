@@ -322,6 +322,93 @@ namespace itexam_v2.Tests
             }
         }
 
+        [Test]
+        public void LeaseLossBeforeMutationDoesNotSendAnyDriveWrite()
+        {
+            var http = new FakeDriveHandler();
+            using (var drive = NewDrive(http))
+            using (var fence = new DriveMutationLease(_ => Task.FromResult(false), CancellationToken.None))
+            {
+                Assert.ThrowsAsync<DriveMutationLeaseLostException>(() => DriveRetry.ExecuteAsync(
+                    drive.Permissions.Update(new Google.Apis.Drive.v3.Data.Permission { Role = "writer" }, "file", "permission"),
+                    "permissions.update"));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public void SuccessfulRemoteGrantAfterLeaseLossIsNotAcknowledged()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("PATCH", "/files/file/permissions/permission", @"{""id"":""permission"",""role"":""writer""}");
+            int checks = 0;
+            using (var drive = NewDrive(http))
+            using (var fence = new DriveMutationLease(_ => Task.FromResult(++checks == 1), CancellationToken.None))
+            {
+                Assert.ThrowsAsync<DriveMutationLeaseLostException>(() => DriveRetry.ExecuteAsync(
+                    drive.Permissions.Update(new Google.Apis.Drive.v3.Data.Permission { Role = "writer" }, "file", "permission"),
+                    "permissions.update"));
+                Assert.That(checks, Is.EqualTo(2));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public async Task CreateOnceRecoversLostReplyByPersistedRequestKey()
+        {
+            var http = new FakeDriveHandler();
+            const string key = "synthetic-request-key";
+            var file = PrivateFile("workspace").TrimEnd('}') + @",""appProperties"":{""itexamRequest"":""" + key + @"""}}";
+            http.Expect("GET", "/files", @"{""files"":[]}");
+            http.Expect("POST", "/files", DriveError(503, "backendError"), status: HttpStatusCode.ServiceUnavailable);
+            http.Expect("GET", "/files", @"{""files"":[" + file + "]}");
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner));
+            http.Expect("POST", "/files/workspace/permissions", LinkWriter);
+            using (var slots = new SemaphoreSlim(1, 1))
+            using (var drive = NewThrottledDrive(http, slots))
+            {
+                var provider = new GoogleDriveStorageProvider(() => drive);
+                Assert.ThrowsAsync<Google.GoogleApiException>(() => provider.CreatePracticeFileOnceAsync(key, null,
+                    "synthetic", CloudNativeDocType.Document, null));
+                var recovered = await provider.CreatePracticeFileOnceAsync(key, null, "synthetic", CloudNativeDocType.Document, null);
+                Assert.That(recovered.File.CloudFileId, Is.EqualTo("workspace"));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public void CreateOnceNeverDeletesPotentiallyEditedDuplicate()
+        {
+            var http = new FakeDriveHandler();
+            const string key = "synthetic-request-key";
+            var file = PrivateFile("workspace").TrimEnd('}') + @",""appProperties"":{""itexamRequest"":""" + key + @"""}}";
+            http.Expect("GET", "/files", @"{""files"":[" + file + "," + file.Replace("workspace", "other") + "]}");
+            using (var drive = NewDrive(http))
+            {
+                Assert.ThrowsAsync<InvalidOperationException>(() => new GoogleDriveStorageProvider(() => drive)
+                    .CreatePracticeFileOnceAsync(key, null, "synthetic", CloudNativeDocType.Document, null));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public async Task ReopenRecoversLostNamedGrantReplyOnlyForVerifiedIdentity()
+        {
+            string file = PrivateFile("workspace");
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/workspace", file);
+            // Marker has no named permission yet, but Drive create from the prior attempt committed.
+            http.Expect("GET", "/files/workspace/permissions", Permissions(Owner, Student));
+            http.Expect("POST", "/files/workspace/permissions", LinkWriter,
+                verifyBody: body => Assert.That(body, Does.Contain(@"""type"":""anyone""").And.Contain(@"""role"":""writer""")));
+            using (var drive = NewDrive(http))
+            {
+                Assert.That(await new GoogleDriveStorageProvider(() => drive)
+                    .OpenPracticeFileAsync("workspace", "u:link:", StudentEmail), Is.EqualTo("u:link:student"));
+                http.AssertDone();
+            }
+        }
+
         [TestCase("writer")]
         [TestCase("commenter")]
         public void SubmittedReadbackRejectsEffectivePrivilegeOnLaterPermissionPage(string role)
@@ -374,7 +461,8 @@ namespace itexam_v2.Tests
             // The remote mutation took effect despite the response being unavailable.
             ExpectSubmittedReadback(http, "workspace", locked, Owner, UnlistedReader);
             ExpectSubmittedReadback(http, "workspace", locked, Owner, UnlistedReader);
-            using (var drive = NewDrive(http))
+            using (var slots = new SemaphoreSlim(1, 1))
+            using (var drive = NewThrottledDrive(http, slots))
             {
                 var provider = new GoogleDriveStorageProvider(() => drive);
                 Assert.ThrowsAsync<Google.GoogleApiException>(() =>

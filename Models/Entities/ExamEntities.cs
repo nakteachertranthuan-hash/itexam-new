@@ -277,6 +277,7 @@ namespace itexam_v2.Models.Entities
         public bool CaptureRequested { get; set; }
         public int Attempts { get; set; }
         public int PublicationAttempts { get; set; }
+        public bool PublicationOnly { get; set; }
         public DateTime? AvailableAtUtc { get; set; }
         public DateTime? LeaseUntilUtc { get; set; }
         public Guid? LeaseToken { get; set; }

@@ -44,6 +44,17 @@ namespace itexam_v2.Services.CloudStorage
             Func<Stream, CancellationToken, Task<IDownloadProgress>> download, string error, CancellationToken cancellationToken,
             Func<T> openBuffer) where T : Stream
         {
+            using (var linked = DriveMutationLease.Link(cancellationToken))
+            {
+                return await DownloadCoreAsync(operation, downloader, download, error,
+                    linked?.Token ?? cancellationToken, openBuffer);
+            }
+        }
+
+        private static async Task<T> DownloadCoreAsync<T>(string operation, IMediaDownloader downloader,
+            Func<Stream, CancellationToken, Task<IDownloadProgress>> download, string error, CancellationToken cancellationToken,
+            Func<T> openBuffer) where T : Stream
+        {
             TimeSpan? retryAfter = null;
             var media = downloader as MediaDownloader;
             var previous = media?.ModifyRequest;
@@ -92,6 +103,15 @@ namespace itexam_v2.Services.CloudStorage
         internal static async Task<T> ExecuteAsync<T>(ClientServiceRequest<T> request, string operation, bool read = false,
             CancellationToken cancellationToken = default)
         {
+            using (var linked = DriveMutationLease.Link(cancellationToken))
+            {
+                return await ExecuteCoreAsync(request, operation, read, linked?.Token ?? cancellationToken);
+            }
+        }
+
+        private static async Task<T> ExecuteCoreAsync<T>(ClientServiceRequest<T> request, string operation, bool read,
+            CancellationToken cancellationToken)
+        {
             TimeSpan? retryAfter = null;
             var previous = request.ModifyRequest;
             request.ModifyRequest = ObserveRetryAfter(previous, header => retryAfter = header);
@@ -117,7 +137,18 @@ namespace itexam_v2.Services.CloudStorage
             {
                 try
                 {
-                    return await action();
+                    cancellationToken.ThrowIfCancellationRequested();
+                    await DriveMutationLease.CheckAsync(!read, cancellationToken);
+                    var result = await action();
+                    // A successful HTTP response after SQL lease loss is not an authorized ACK.
+                    // Renew/recheck immediately after mutations; the successor reconciles remote state.
+                    try { await DriveMutationLease.CheckAsync(!read, cancellationToken); }
+                    catch
+                    {
+                        if (result is IDisposable disposable) disposable.Dispose();
+                        throw;
+                    }
+                    return result;
                 }
                 catch (GoogleApiException ex) when (QuotaReason(ex) != null || (read && IsServerError(ex)))
                 {
@@ -172,6 +203,49 @@ namespace itexam_v2.Services.CloudStorage
                 ? ex.Error?.Errors?.FirstOrDefault(e => e?.Reason == "rateLimitExceeded" || e?.Reason == "userRateLimitExceeded")?.Reason
                 : null;
     }
+
+    /// <summary>
+    /// Only worker execution carries this async-flow-local fence. A SQL lease is checked before
+    /// and after each Drive mutation; losing the lease cancels subsequent requests and prevents
+    /// stale SQL completion. An already in-flight remote mutation may still have taken effect,
+    /// so successor jobs must reconcile by request key/ACL rather than blindly repeat it.
+    /// </summary>
+    internal sealed class DriveMutationLease : IDisposable
+    {
+        private static readonly AsyncLocal<DriveMutationLease> Ambient = new AsyncLocal<DriveMutationLease>();
+        private readonly DriveMutationLease _previous;
+        private readonly Func<CancellationToken, Task<bool>> _renew;
+        private readonly CancellationToken _token;
+
+        internal DriveMutationLease(Func<CancellationToken, Task<bool>> renew, CancellationToken token)
+        {
+            _previous = Ambient.Value;
+            _renew = renew ?? throw new ArgumentNullException(nameof(renew));
+            _token = token;
+            Ambient.Value = this;
+        }
+
+        internal static CancellationTokenSource Link(CancellationToken token)
+        {
+            var lease = Ambient.Value;
+            return lease == null ? null : CancellationTokenSource.CreateLinkedTokenSource(token, lease._token);
+        }
+
+        internal static async Task CheckAsync(bool mutation, CancellationToken token)
+        {
+            var lease = Ambient.Value;
+            if (lease == null) return;
+            token.ThrowIfCancellationRequested();
+            lease._token.ThrowIfCancellationRequested();
+            if (mutation && !await lease._renew(token))
+                throw new DriveMutationLeaseLostException();
+            lease._token.ThrowIfCancellationRequested();
+        }
+
+        public void Dispose() { Ambient.Value = _previous; }
+    }
+
+    internal sealed class DriveMutationLeaseLostException : OperationCanceledException { }
 
     internal sealed class DriveBusyException : IOException
     {
