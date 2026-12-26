@@ -16,6 +16,7 @@ using itexam_v2.Migrations;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Practices;
 using itexam_v2.Services.Practices;
+using itexam_v2.Services.CloudStorage;
 using NUnit.Framework;
 
 namespace itexam_v2.Tests
@@ -76,9 +77,10 @@ namespace itexam_v2.Tests
                 if(DuringCreate!=null)await DuringCreate();
                 if(AfterCreate!=null)throw AfterCreate;
             }
-            public Task<TopicPdfFileProof> ReadExactAsync(string id)
+            public Task<TopicPdfFileProof> ReadExactAsync(TopicPdfRead expected)
             {
                 ReadCalls++;
+                string id=expected.Id;
                 if(HideRead||!Stored.TryGetValue(id,out var x))return Task.FromResult<TopicPdfFileProof>(null);
                 var p=new TopicPdfFileProof{RequestId=x.RequestId,TopicId=x.TopicId,SchoolId=x.SchoolId,Length=x.Bytes.Length,
                     Id=x.Id,FolderId=x.FolderId,MimeType=x.MimeType,MarkerRole=x.MarkerRole,Sha256=TopicPdfPolicy.Digest(x.Bytes),
@@ -157,6 +159,30 @@ namespace itexam_v2.Tests
             BeforePointer(cs,topic,version);
         }
 
+        private static async Task AssertReadOnlyFolderLookup(string cs)
+        {
+            var lookup=new SqlTopicPdfFolderLookup(cs);
+            void Map(string key,string id)=>Exec(cs,"INSERT dbo.PracticeDriveFolders(FolderKey,FolderId,CreatedAt) VALUES(@k,@id,GETDATE())",P("@k",key),P("@id",id));
+            Assert.That(await lookup.FindExactAsync(100001),Is.Null);
+            Map("s100001","synthetic-school-1");Assert.That(await lookup.FindExactAsync(100001),Is.Null);
+            Map("s100001/template","synthetic-template-1");
+            var exact=await lookup.FindExactAsync(100001);
+            Assert.That(exact.SchoolFolder,Is.EqualTo("synthetic-school-1"));Assert.That(exact.TemplateFolder,Is.EqualTo("synthetic-template-1"));
+            Map("synthetic-other-key","SYNTHETIC-TEMPLATE-1 "); // case/trailing reverse alias is ambiguous
+            Assert.That(await lookup.FindExactAsync(100001),Is.Null);
+            Map("s100002","synthetic-school-2");Map("s100002/template","synthetic-school-2");
+            Assert.That(await lookup.FindExactAsync(100002),Is.Null);
+            Map("S100003","synthetic-school-3");Map("s100003/template","synthetic-template-3");
+            Assert.That(await lookup.FindExactAsync(100003),Is.Null);
+            Map("s100004","root");Map("s100004/template","synthetic-template-4");
+            Assert.That(await lookup.FindExactAsync(100004),Is.Null);
+            Map("s100005","synthetic-school-5");Map("s100005/template ","synthetic-template-5");
+            Assert.That(await lookup.FindExactAsync(100005),Is.Null);
+            Map("s100006","synthetic-school-6");Map("s100006/template","synthetic-template-6");
+            Assert.That((await lookup.FindExactAsync(100006)).SchoolId,Is.EqualTo(100006));
+            TestContext.WriteLine("Private PDF folder lookup exact stable keys, missing/root/case/trailing and reverse alias refused; read-only SQL, synthetic catalog only.");
+        }
+
         [Test]
         public async Task DormantTopicPdfPrimitiveExactPrivateSqlFakeRemoteAndCleanup()
         {
@@ -181,6 +207,7 @@ namespace itexam_v2.Tests
                 Assert.That(Scalar<int>(cs,"SELECT COUNT(*) FROM dbo.__MigrationHistory"),Is.EqualTo(51));
                 Assert.That(Scalar<string>(cs,"SELECT MAX(MigrationId) FROM dbo.__MigrationHistory"),Is.EqualTo(Latest));
                 Exec(cs,AddPracticeTopicPdfIntents.RollbackGuardSql);
+                await AssertReadOnlyFolderLookup(cs);
                 var f=Seed(cs);
                 int topic=f.CreateTopic();
                 var fake=new Fake();var svc=new PracticeTopicPdfIntent(cs,fake);

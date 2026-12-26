@@ -30,6 +30,14 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Unexpected integration source commit.' }
           if ((& git status --porcelain --untracked-files=no)) { throw 'Tracked checkout must be clean.' }
           $pins = @{
+            'Migrations/202612261625000_AddPracticeTopicPdfIntents.cs' = 'a09fad631b4cea4ed6f50e3b75a101bd5046f546'
+            'Migrations/202612261625000_AddPracticeTopicPdfIntents.Designer.cs' = 'd298dcf88a09bd634b058c02c883756fcc8ad1d9'
+            'Migrations/202612261625000_AddPracticeTopicPdfIntents.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
+            'Services/Practices/PracticeTopicPdfIntent.cs' = 'e64d9fe99936bd3a25c959a71dfc58b5027f2a7a'
+            'itexam-v2.Tests/PracticeTopicPdfPrimitiveTests.cs' = '21772dedd06ab0dad13ccb924ac59600512ead0e'
+            'Services/CloudStorage/GoogleTopicPdfStaging.cs' = '85bea872d6078e095294bcdde6c635834fdf7f12'
+            'itexam-v2.Tests/GoogleTopicPdfStagingTests.cs' = '445cacc11c650e1679728ea4732a25b101545b28'
+            'itexam-v2.Tests/ActiveExamAttemptTests.cs' = '3af921348cdae62d5d8980f721938da8ec9eac92'
             'Services/Admin/AdminStudentImportBatchModels.cs' = '71e4ce52c097bc8d247de82eb46ea551abd5a2d8'
             'Services/Admin/AdminStudentImportBatchStore.cs' = '82dd557981a27b5129d27a76f198b861b4d33336'
             'Services/Admin/AdminStudentImportCanonicalBinding.cs' = '5e0b03b5fafcf084efbe66d700a07b4cdd52c94d'
@@ -88,12 +96,12 @@ jobs:
             'itexam-v2.Tests/PracticeGradeTransportTests.cs' = '08d6a562885f8afb3f60431b240c9edce2f1eca1'
             'Scripts/workspace-grade-intent.js' = '1c9ff821dcb7243eccb51771cf0729c831ae34b3'
             'Services/Practices/PracticeGradeIntent.cs' = '0e575cb58db739a5407ca31a285ebd1cedb731c2'
-            'itexam-v2.Tests/PracticeGradePrimitiveTests.cs' = '0eb811a33ad2b56660cbedcc4ae0ece1d97fa6a2'
+            'itexam-v2.Tests/PracticeGradePrimitiveTests.cs' = 'b3f91fa8fd25d244bab39c6f1311678d5c7d7982'
             'itexam-v2.Tests/WorkspaceGradeIntentClientTests.js' = '2ebe2e4002fd63222a3b3aabb1e90979b49982dd'
           }
           foreach ($path in $pins.Keys) {
             $blob = (& git rev-parse ("HEAD:" + $path)).Trim()
-            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43–50 or Grade/student-import source/test pin changed.' }
+            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43–51 or Grade/student-import/topic-PDF source/test pin changed.' }
           }
       - uses: microsoft/setup-msbuild@v2
       - name: Verify tracked private-file and secret-shape guard
@@ -242,7 +250,7 @@ jobs:
           $schema50 = $report.SelectSingleNode("//test-case[@name='ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback']/output")
           if (-not $schema50 -or -not $schema50.InnerText.Contains("Private schema50: dormant grade activation barriers trusted")) { throw 'Mandatory native dormant grade schema proof did not execute.' }
           $primitive = $report.SelectSingleNode("//test-case[@name='DormantGradePrimitiveExactPrivateSqlAtomicApplyAndFakeRemoteFaults']")
-          if (-not $primitive -or $primitive.result -ne 'Passed') { throw 'Mandatory private Grade composite missing/failed.' }
+          if (-not $primitive -or $primitive.result -ne 'Passed' -or [int]$primitive.asserts -ne 653) { throw 'Mandatory private Grade composite exact 653 assertions missing/failed.' }
           $proof = $primitive.SelectSingleNode("output")
           if (-not $proof -or -not $proof.InnerText.Contains("Private Grade retention: native varchar/nvarchar width normalized; stored trailing space requires exact Unicode byte length.") -or
               -not $proof.InnerText.Contains("Private Grade worker: active-paused exact one-per-wake, conflicting lease skipped") -or
@@ -261,12 +269,36 @@ jobs:
           $policy = $report.SelectNodes("//test-case[contains(@fullname,'itexam_v2.Tests.PracticeGradePolicyTests.')]")
           if ($policy.Count -ne 19 -or @($policy | Where-Object { $_.result -ne 'Passed' }).Count -ne 0) { throw 'Exact 19 Grade policy cases must pass.' }
           if ([int]$report.'test-run'.failed -ne 0 -or [int]$report.'test-run'.warnings -ne 0 -or [int]$report.'test-run'.skipped -ne 0 -or [int]$report.'test-run'.inconclusive -ne 0 -or
-              [int]$report.'test-run'.passed -lt 1309 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
+              [int]$report.'test-run'.passed -lt 1311 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
             throw 'NUnit did not pass every test (including skipped/inconclusive cases)'
           }
           foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','OrderingEditSweepUsesSameExpirySchoolAndVoidHoldWithinCallerTransaction','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','InitialDashboardReadsOnlyRenderedStatsAndScopedOptions','PendingZipExcelImportAndManualGradeRefreshTheSelectedClassQueue','SyncAuthorizationAndAsyncServiceHaveEquivalentSqlAndRevocationRules','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded','LocalLoginThrottleMigrationAndDistributedAdmissionAreAtomic','LocalPasswordEntryPointThrottlesAliasesReleasesCorrectProofAndFailsClosedWithoutTable','SqlAuthorizationMatrixAppliesSchoolClassSubjectOwnerAndHistoricalScope','StateChangingNavigationActionsRequirePostRoleAndCsrf','RoomCodeFailuresAreScopedToStudentAndExamAndExpire','LessonReadDoesNotRecordVisitButExplicitStudyDoes','HostileAutosaveAndFinalBatchPreserveSqlAckAndTimeoutReconciles','InvalidHistoricalPinnedKeyBlocksSqlGradeBeforeAnyFinalAnswerMutation','ExpiredCorruptPinnedKeyDoesNotPreventHealthySqlSweep','ReadOnlyInventoryUsesExactValidatorAndDoesNotRepairMalformedQuestion','RichTextPreservesVietnameseMathTablesFormattingAndRasterImages','MissingLinkCurrentPracticeKeepsExistingManualGradingFallback','UnicodeSurrogatePairsArePreservedButMalformedUnicodeRejected','ExportSyntheticBrowserCorpus','HistoricalAckCompatibilityPreservesSqlBytesAndAmbiguousAckHolds','ExportScopeMatrixUsesAuthorizedClassSubjectAndArtifactOwnership','ArtifactScopeAndSubmittedViewerPublicationAreIndependentGates','InvalidDisplayShapeFailsClosedAndOrderingNeverReturnsRawFallback','LegacyOptionMetadataNeverLeaksThroughActiveAndResultPolicySql','ExamRequestGraphUsesOneCallerContextAndSeparateRequestDependencies','ReceiptPolicyKeepsScoresAndReviewDataWithheldWithoutReadingMaximums','ReceiptPolicyKeepsKnownUnknownAndEmptyMaximumsDistinct','LegacyGraceStopsAtFirstTickAfterInclusiveBoundary','VerifiedUtcInstantKeepsUtcAndDisplaysVietnamWithoutUsingHostLocalZone','ReleasedHistoricalReviewNeverRevealsReusedHiddenQuestionRevision','ResultProjectionWithholdsUnpinnedContentOnlyForStudentAndRedactsPracticeKeysForBoth','LessonQuizMalformedAuthoringAndStudentSubmissionNeverMutateStoredQuizOrAttempts','LessonQuizVersionBindsExactRevisionAndConcurrentTeacherEditBeforeSqlGrade','MalformedStoredMatrixHoldsNewStartAndTeacherPreviewButKeepsPinnedAttempt','CompletePinnedPracticeRequiresActualPinnedOptionsAndRubricNotJustManualType','KnownUtcNoteDatetime2AndMvcWirePreserveInstantWithoutHostLocalShift','ExamUtcDisplayPrivateSqlRespectsHiddenReceiptAndArtifactScope','ThrottleSqlBatchCommitsBeforeResultAndDoesNotOwnCallerTransaction','ExactlyFiveFailedCanonicalProofsAcrossAliasesAndPeersBlockUntilExistingWindowExpires','ExistingPasswordSameNatBurstPreservesHashAndRateLimits')) {
             $node = $report.SelectSingleNode("//test-case[@name='$test']")
             if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory SQL test did not pass: $test" }
+          }
+          $native51Case = $report.SelectSingleNode("//test-case[@fullname='itexam_v2.Tests.ActiveExamAttemptTests.ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback']")
+          if (-not $native51Case -or $native51Case.result -ne 'Passed' -or [int]$native51Case.asserts -ne 1485) { throw 'Mandatory native schema51 exact 1485 assertions missing.' }
+          $native51 = $native51Case.SelectSingleNode("output")
+          if (-not $native51 -or -not $native51.InnerText.Contains('Private schema51: exact rowversion old EF and') -or
+              -not $native51.InnerText.Contains('Private schema51 concurrent distinct-topic cap race: one commit, one denied, exact 32 rows/counters and owned catalog dropped.')) {
+            throw 'Mandatory exact ordered schema51/native caps/rollback/cleanup 1485 assertions missing.'
+          }
+          $pdfPrimitiveCase = $report.SelectSingleNode("//test-case[@fullname='itexam_v2.Tests.PracticeTopicPdfPrimitiveTests.DormantTopicPdfPrimitiveExactPrivateSqlFakeRemoteAndCleanup']")
+          if (-not $pdfPrimitiveCase -or $pdfPrimitiveCase.result -ne 'Passed' -or [int]$pdfPrimitiveCase.asserts -ne 502) { throw 'Mandatory private topic PDF primitive 502 assertions missing.' }
+          $pdfPrimitive = $pdfPrimitiveCase.SelectSingleNode("output")
+          if (-not $pdfPrimitive -or -not $pdfPrimitive.InnerText.Contains('Private PDF folder lookup exact stable keys, missing/root/case/trailing and reverse alias refused') -or
+              -not $pdfPrimitive.InnerText.Contains('Private PDF primitive remote 5s: independent unrelated and same-topic SQL writes') -or
+              -not $pdfPrimitive.InnerText.Contains('Private PDF primitive fault matrix: 403/429/409/500/timeout/lost/negative lookup') -or
+              -not $pdfPrimitive.InnerText.Contains('Private PDF primitive: exact scope/nonce/revision, sticky late lease and revoked assignment, injected atomic pointer/receipt rollback') -or
+              -not $pdfPrimitive.InnerText.Contains('Private PDF primitive exact owned disposable catalog dropped; no activation marker or real provider.')) {
+            throw 'Mandatory exact fake primitive scope, remote timing, fault/replay/rollback or owned catalog cleanup evidence missing.'
+          }
+          $pdfAdapterCase = $report.SelectSingleNode("//test-case[@fullname='itexam_v2.Tests.GoogleTopicPdfStagingTests.OfflineExactTopicPdfSdkCreateReadbackScopeAndNoResubmission']")
+          if (-not $pdfAdapterCase -or $pdfAdapterCase.result -ne 'Passed' -or [int]$pdfAdapterCase.asserts -ne 313) { throw 'Mandatory offline PDF SDK 313 assertions missing.' }
+          $pdfAdapter = $pdfAdapterCase.SelectSingleNode("output")
+          if (-not $pdfAdapter -or -not $pdfAdapter.InnerText.Contains('Offline PDF SDK: exact generated binary ID, one resumable init and same-session chunks') -or
+              -not $pdfAdapter.InnerText.Contains('403/409/429/5xx/loss no resubmission; no actual HTTP, credentials, provision, update/delete/ACL write.')) {
+            throw 'Mandatory offline SDK adapter request/fault/no-network evidence missing.'
           }
           $importCases = @(
             'itexam_v2.Tests.AdminStudentImportBatchLifecycleTests.DurableBatchCommitsActualSynthetic999Across29AndMixed1000WithoutDuplicate',

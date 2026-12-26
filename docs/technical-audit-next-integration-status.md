@@ -70,3 +70,20 @@ This branch integrates independently reviewed G1 security/auth and routes (`2333
 - Separate isolated verification must pass full suite before any shared ref
   update, no producer activation. Actual protected IIS/HTTP import lifecycle,
   marker permissions/all-node rollout, real hosting and release still HOLD.
+
+### Dormant topic PDF schema51/primitive/adapter appended (pending combined verification)
+
+- Exact isolated source final 0d4c12d, focused run 51976946877: three clean
+  cases 1485 native ordered migration assertions, 502 SQL/fake remote intent
+  assertions, 313 offline SDK assertions. No actual provider/network/route or
+  worker activation. Exact raw51 Target remains the unchanged EF model.
+- Import-only expected 1309 above becomes final union **1311** (+2 new PDF
+  cases; native ordered schema proof already counted). Existing Grade fixture
+  targets exact schema50 and retains 653 assertions; grade/source and user
+  policy gates remain unchanged. Migration42→51 native up/down and existing
+  import/grade schema proofs required. Full unfiltered verification remains
+  pending, including existing intermittent same-NAT 150 benchmark.
+- No approval marker or producer changes. Shared ref unchanged until exact
+  combined verification passes and separately approved update. Topic PDF
+  runtime wiring, actual Drive, data retention/cleanup rollout, all real
+  hosting/production/release gates remain HOLD.
