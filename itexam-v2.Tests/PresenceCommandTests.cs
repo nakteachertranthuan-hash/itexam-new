@@ -23,6 +23,8 @@ using itexam_v2.Data;
 using itexam_v2.Controllers;
 using itexam_v2.Filters;
 using itexam_v2.Helpers.Session;
+using itexam_v2.Helpers.Security;
+using itexam_v2.Models.Auth;
 using itexam_v2.Migrations;
 using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
@@ -176,6 +178,100 @@ namespace itexam_v2.Tests
                 }
                 Assert.That(results[0], Is.EqualTo(results[1]), scenario);
                 TestContext.Progress.WriteLine(scenario + ": sync/async authorization status and SQL command count match: " + results[0]);
+            }
+        }
+
+        [Test]
+        public async Task AdmittedLocalLoginAtomicallyUpgradesLegacyHashAndRejectsRacingPasswordReset()
+        {
+            var sql = LocalSql();
+            sql.InitialCatalog += "_HashUpgrade";
+            new DbMigrator(new Configuration
+            {
+                TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
+            }).Update();
+            const string password = "synthetic-legacy-password";
+            var legacyHash = PasswordHasherHelper.HashSecret(password, 10000);
+            var replacement = PasswordHasherHelper.HashSecret("synthetic-new-password", 10000);
+            int userId;
+            using (var setup = OpenContext(sql.ConnectionString))
+                userId = setup.Users.Where(u => u.Username == "hs_khoi6").Select(u => u.Id).Single();
+
+            foreach (var scenario in new[] { "wrong", "blocked", "inactive", "activation", "race", "admitted", "already-current" })
+            {
+                string startingHash;
+                using (var setup = OpenContext(sql.ConnectionString))
+                {
+                    var user = setup.Users.Single(u => u.Id == userId);
+                    if (scenario != "already-current") user.PasswordHash = legacyHash;
+                    startingHash = user.PasswordHash;
+                    user.IsActive = scenario != "inactive";
+                    user.ActivationCodeHash = scenario == "activation" ? AccountActivation.HashCode("ABCDE-23456") : null;
+                    if (scenario == "blocked") LoginDeviceGuardService.StartSession(user, DateTime.UtcNow.AddMinutes(-1));
+                    else LoginDeviceGuardService.EndSession(user);
+                    setup.SaveChanges();
+                }
+
+                var session = new TestSession();
+                var racer = scenario == "race" ? new HashResetAtRowLock(sql.ConnectionString, userId, replacement) : null;
+                if (racer != null) DbInterception.Add(racer);
+                try
+                {
+                    using (var db = OpenContext(sql.ConnectionString))
+                    {
+                        var service = new AccountOrchestratorService(db, session,
+                            new AuthProviderFactory(), new AuthVerificationService(db, session));
+                        var result = await service.SignInLocalAsync(new LoginViewModel
+                        {
+                            UsernameOrEmail = "hs_khoi6",
+                            Password = scenario == "wrong" ? password + "-wrong" : password
+                        }, new LoginDeviceAttempt());
+                        bool admitted = scenario == "admitted" || scenario == "already-current";
+                        Assert.That(result.IsSuccess, Is.EqualTo(admitted), scenario);
+                        Assert.That(session.Current != null, Is.EqualTo(admitted), scenario);
+                    }
+                }
+                finally { if (racer != null) DbInterception.Remove(racer); }
+                if (racer != null) Assert.That(racer.Fired, Is.True, "race must exercise hash replacement before locked read");
+
+                using (var verify = OpenContext(sql.ConnectionString))
+                {
+                    var persisted = verify.Users.AsNoTracking().Single(u => u.Id == userId);
+                    if (scenario == "admitted")
+                    {
+                        Assert.That(persisted.PasswordHash, Does.StartWith(PasswordHasherHelper.CurrentIterations + "."));
+                        Assert.That(PasswordHasherHelper.VerifyPassword(password, persisted.PasswordHash), Is.True);
+                        Assert.That(persisted.PasswordHash, Is.Not.EqualTo(legacyHash));
+                        Assert.That(persisted.ActiveSessionStamp, Is.EqualTo(session.Current.SecurityStamp));
+                    }
+                    else Assert.That(persisted.PasswordHash, Is.EqualTo(scenario == "race" ? replacement : startingHash), scenario);
+                }
+            }
+        }
+
+        // Simulates a concurrent password reset between the untracked credential
+        // projection and the row-lock read, using an independent SQL connection.
+        private sealed class HashResetAtRowLock : DbCommandInterceptor
+        {
+            private readonly string _cs;
+            private readonly int _id;
+            private readonly string _hash;
+            public bool Fired;
+            public HashResetAtRowLock(string cs, int id, string hash) { _cs = cs; _id = id; _hash = hash; }
+            public override void ReaderExecuting(DbCommand command, DbCommandInterceptionContext<DbDataReader> context)
+            {
+                if (Fired || !command.CommandText.Contains("SELECT Id FROM dbo.Users WITH (UPDLOCK, ROWLOCK)")) return;
+                Fired = true;
+                using (var cn = new SqlConnection(_cs))
+                using (var reset = cn.CreateCommand())
+                {
+                    cn.Open();
+                    reset.CommandText = "UPDATE dbo.Users SET PasswordHash=@hash, SecurityStamp=@stamp WHERE Id=@id";
+                    reset.Parameters.AddWithValue("@hash", _hash);
+                    reset.Parameters.AddWithValue("@stamp", Guid.NewGuid().ToString("N"));
+                    reset.Parameters.AddWithValue("@id", _id);
+                    Assert.That(reset.ExecuteNonQuery(), Is.EqualTo(1));
+                }
             }
         }
 

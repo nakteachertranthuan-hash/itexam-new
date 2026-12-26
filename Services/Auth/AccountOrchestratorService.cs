@@ -74,17 +74,19 @@ namespace itexam_v2.Services.Auth
 
             string identifier = verifyInput.Data.ProviderKey.ToLowerInvariant();
 
-            var userId = await _db.Users.Where(u => u.Username.ToLower() == identifier || u.Email.ToLower() == identifier)
-                .Select(u => u.Id).FirstOrDefaultAsync();
+            // The KDF is CPU-bound. Do not hold a SQL user-row lock while deriving
+            // the hash; the exact hash is checked again under that lock before sign-in.
+            var credential = await _db.Users.AsNoTracking()
+                .Where(u => u.Username.ToLower() == identifier || u.Email.ToLower() == identifier)
+                .Select(u => new { u.Id, u.PasswordHash }).FirstOrDefaultAsync();
+            if (!PasswordHasherHelper.VerifyForSignIn(verifyInput.Data.RawPassword, credential?.PasswordHash,
+                out string upgradedHash))
+                return model_Result<UserSessionModel>.Fail("Tài khoản hoặc mật khẩu không chính xác.");
+
             using (var transaction = _db.Database.BeginTransaction())
             {
-                var user = await _deviceGuard.LockUserAsync(userId);
-
-                if (user == null)
-                    return model_Result<UserSessionModel>.Fail("Tài khoản hoặc mật khẩu không chính xác.");
-
-                if (string.IsNullOrWhiteSpace(user.PasswordHash) ||
-                    !PasswordHasherHelper.VerifyPassword(verifyInput.Data.RawPassword, user.PasswordHash))
+                var user = await _deviceGuard.LockUserAsync(credential.Id);
+                if (user == null || !string.Equals(user.PasswordHash, credential.PasswordHash, StringComparison.Ordinal))
                     return model_Result<UserSessionModel>.Fail("Tài khoản hoặc mật khẩu không chính xác.");
 
                 if (!user.IsActive)
@@ -98,6 +100,10 @@ namespace itexam_v2.Services.Auth
                     !await GoogleLinksForUser(_db.UserLogins.AsNoTracking(), user.Id).AnyAsync();
 
                 var allowed = await _deviceGuard.GuardAsync(user, attempt, AuthProviderType.Local);
+                // Persist only for an admitted login, in the same transaction as
+                // the device claim. Do not rotate a password/stamp as a side effect
+                // of wrong credentials or a blocked transfer.
+                if (allowed && upgradedHash != null) user.PasswordHash = upgradedHash;
                 await _db.SaveChangesAsync();
                 transaction.Commit();
 
