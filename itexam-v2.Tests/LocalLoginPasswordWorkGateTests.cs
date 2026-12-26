@@ -579,6 +579,231 @@ namespace itexam_v2.Tests
             }
         }
 
+        [TestCase("replaced")]
+        [TestCase("lost-ack")]
+        public async Task StrictRolloverConfirmsOnlyOldGenerationsAndNeverRetriesLostAck(string scenario)
+        {
+            string cs=EdgeConnection("_StrictRollover"+scenario.Replace("-",""));
+            const string name="hs_khoi6",peer="192.0.2.216";
+            string password=Guid.NewGuid().ToString("N");
+            var fixture=await SeedEdgeUser(cs,name,password);
+            var keys=LocalLoginThrottle.BucketKeys(fixture.Item1,name,peer);
+            var seedCpu=new LocalLoginPasswordWorkGate(1,2,TimeSpan.FromSeconds(5));
+            // Prior actual wrong proof is an independent charge, never refundable by
+            // either the queued old admission or its eventual fresh admission.
+            await Denied(cs,seedCpu,new LoginDeviceAttempt{IpAddress=peer},password+"-wrong",PasswordWorkAdmission.Acquired,true);
+            Assert.That(await ReadEdgeCounts(cs,fixture.Item1,name,peer),Is.EqualTo(new[]{1,1,1,1}));
+            await SetBurstExpiry(cs,keys[3],3);
+            DateTime oldExpiry=await ReadBurstExpiry(cs,keys[3]);
+            var gate=new LocalLoginPasswordWorkGate(1,2,TimeSpan.FromSeconds(15));
+            var ingress=new LocalLoginAdmissionGate(1,2,TimeSpan.FromSeconds(20));
+            using(var cancellation=new CancellationTokenSource())
+            using(var held=await gate.TryEnterAsync(CancellationToken.None))
+            {
+                var attempt=new LoginDeviceAttempt{IpAddress=peer,PasswordWorkCancellation=cancellation.Token};
+                var session=new TestSession();
+                var observer=new StrictRolloverObserver(cs,scenario,fixture.Item1,name,peer,keys,oldExpiry);
+                DbInterception.Add(observer);
+                try
+                {
+                    using(var db=Open(cs))
+                    {
+                        var service=new AccountOrchestratorService(db,session,new AuthProviderFactory(),new AuthVerificationService(db,session),null,gate,ingress);
+                        var pending=service.SignInLocalAsync(new LoginViewModel{UsernameOrEmail=name,Password=password},attempt);
+                        try
+                        {
+                            await WaitForQueuedRequest(gate,pending);
+                            Assert.That(await ReadEdgeCounts(cs,fixture.Item1,name,peer),Is.EqualTo(new[]{2,2,2,2}));
+                            bool replaced=scenario=="replaced";
+                            if(replaced)
+                            {
+                                var timer=System.Diagnostics.Stopwatch.StartNew();
+                                while(!(attempt.FreshReservationRetryCount==1 && gate.Outstanding==2) &&
+                                    !pending.IsCompleted && timer.Elapsed<TimeSpan.FromSeconds(10)) await Task.Delay(10);
+                                Assert.That(pending.IsCompleted,Is.False);
+                                Assert.That(attempt.FreshReservationRetryCount,Is.EqualTo(1));
+                                Assert.That(observer.ConfirmedRefunds,Is.EqualTo(1));
+                                Assert.That(observer.OrdinaryReleases,Is.Zero);
+                                Assert.That(observer.Reserves,Is.EqualTo(2));
+                                Assert.That(observer.RawReplacementReserves,Is.EqualTo(1));
+                                Assert.That(observer.StrictNoOpObserved,Is.True);
+                                Assert.That(await ReadBurstExpiry(cs,keys[3]),Is.EqualTo(observer.FreshExpiry));
+                                // The second normal reservation is now in-flight as well.
+                                Assert.That(await ReadEdgeCounts(cs,fixture.Item1,name,peer),Is.EqualTo(new[]{3,3,3,2}));
+                                held.Dispose();
+                            }
+                            var result=await pending;
+                            Assert.That(result.IsSuccess,Is.EqualTo(replaced));
+                            Assert.That(attempt.PasswordProofStarted,Is.EqualTo(replaced));
+                            Assert.That(session.GetCurrentSession()!=null,Is.EqualTo(replaced));
+                            Assert.That(observer.ConfirmedRefunds,Is.EqualTo(1));
+                            Assert.That(observer.Reserves,Is.EqualTo(replaced?2:1));
+                            Assert.That(observer.OrdinaryReleases,Is.EqualTo(replaced?1:0));
+                            Assert.That(attempt.FreshReservationRetryCount,Is.EqualTo(replaced?1:0));
+                            if(replaced)
+                            {
+                                Assert.That(observer.AckLostInjected,Is.False);
+                                Assert.That(await ReadEdgeCounts(cs,fixture.Item1,name,peer),Is.EqualTo(new[]{2,2,2,1}));
+                                Assert.That(await ReadBurstExpiry(cs,keys[3]),Is.EqualTo(observer.FreshExpiry));
+                                using(var check=Open(cs))
+                                {
+                                    var user=await check.Users.AsNoTracking().SingleAsync(u=>u.Id==fixture.Item1);
+                                    Assert.That(user.ActiveSessionStamp,Is.EqualTo(user.SecurityStamp));
+                                    Assert.That(user.PasswordHash,Does.StartWith(PasswordHasherHelper.CurrentIterations+"."));
+                                }
+                                TestContext.WriteLine("Strict expired replacement: unrelated raw normal admission=1, confirmed no-op fresh burst, independent charge preserved [2,2,2,1], second proof once.");
+                            }
+                            else
+                            {
+                                Assert.That(observer.AckLostInjected,Is.True);
+                                Assert.That(result.Message,Is.EqualTo(LocalLoginThrottle.InvalidCredentials));
+                                Assert.That(await ReadEdgeCounts(cs,fixture.Item1,name,peer),Is.EqualTo(new[]{1,1,1,1}));
+                                await CheckUnchanged(cs,fixture.Item1,fixture.Item2,fixture.Item3);
+                                TestContext.WriteLine("Strict lost post-COMMIT ACK: independently observed [1,1,1,1], old refund once, no fallback/re-reserve/proof/session.");
+                            }
+                        }
+                        finally
+                        {
+                            cancellation.Cancel(); held.Dispose();
+                            try { await pending; } catch {}
+                        }
+                    }
+                }
+                finally { DbInterception.Remove(observer); }
+            }
+            Assert.That(gate.Outstanding,Is.Zero);
+            Assert.That(ingress.Outstanding,Is.Zero);
+        }
+
+        private sealed class StrictRolloverObserver:DbCommandInterceptor
+        {
+            private readonly string _cs,_scenario,_name,_peer;
+            private readonly int _id;
+            private readonly string[] _keys;
+            private readonly DateTime _oldExpiry;
+            private int _reserves,_confirmed,_ordinary,_rawReplacement,_strictNoOp,_ackLost;
+            internal int Reserves=>Volatile.Read(ref _reserves);
+            internal int ConfirmedRefunds=>Volatile.Read(ref _confirmed);
+            internal int OrdinaryReleases=>Volatile.Read(ref _ordinary);
+            internal int RawReplacementReserves=>Volatile.Read(ref _rawReplacement);
+            internal bool StrictNoOpObserved=>Volatile.Read(ref _strictNoOp)==1;
+            internal bool AckLostInjected=>Volatile.Read(ref _ackLost)==1;
+            internal DateTime FreshExpiry { get; private set; }
+
+            internal StrictRolloverObserver(string cs,string scenario,int id,string name,string peer,string[] keys,DateTime expiry)
+            {_cs=cs;_scenario=scenario;_id=id;_name=name;_peer=peer;_keys=keys;_oldExpiry=expiry;}
+
+            public override void ReaderExecuting(DbCommand command,DbCommandInterceptionContext<DbDataReader> context)
+            {
+                if(command.CommandText==LocalLoginThrottle.ReserveSql)
+                    Interlocked.Increment(ref _reserves);
+                else if(command.CommandText==LocalLoginThrottle.ConfirmedUnusedRefundSql)
+                {
+                    Interlocked.Increment(ref _confirmed);
+                    if(_scenario=="replaced") ReserveIntoAlreadyExpiredBurst();
+                }
+                else if(command.CommandText==LocalLoginThrottle.GenerationRemainingSql && _scenario=="replaced")
+                {
+                    // This SQL clock call only occurs after the confirmed old refund
+                    // finished. Read its committed effects independently before the
+                    // next normal reserve takes place.
+                    Assert.That(RawCounts(),Is.EqualTo(new[]{2,2,2,1}));
+                    Assert.That(RawBurstExpiry(),Is.EqualTo(FreshExpiry));
+                    Interlocked.Exchange(ref _strictNoOp,1);
+                }
+            }
+
+            public override void ReaderExecuted(DbCommand command,DbCommandInterceptionContext<DbDataReader> context)
+            {
+                if(command.CommandText!=LocalLoginThrottle.ConfirmedUnusedRefundSql || _scenario!="lost-ack") return;
+                // The SQL batch emits its positive bit only after COMMIT. Observe
+                // that output plus independently visible committed counts, then
+                // simulate a client/application-layer acknowledgment loss BEFORE
+                // EF materializes the bit. This is not an actual network outage.
+                Assert.That(context.Exception,Is.Null);
+                var reader=context.Result;
+                Assert.That(reader,Is.Not.Null);
+                try
+                {
+                    Assert.That(reader.Read(),Is.True);
+                    Assert.That(reader.GetBoolean(0),Is.True);
+                    Assert.That(RawCounts(),Is.EqualTo(new[]{1,1,1,1}));
+                }
+                finally { reader.Dispose(); }
+                Interlocked.Exchange(ref _ackLost,1);
+                throw new InvalidOperationException("Synthetic loss of already-committed unused refund acknowledgment.");
+            }
+
+            public override void NonQueryExecuting(DbCommand command,DbCommandInterceptionContext<int> context)
+            {
+                if(command.CommandText==LocalLoginThrottle.ReleaseSql) Interlocked.Increment(ref _ordinary);
+            }
+
+            private void ReserveIntoAlreadyExpiredBurst()
+            {
+                // Models another in-flight admitted request. Run exactly the normal
+                // production parameterized SQL reserve on a separate private connection
+                // after actual SQL-clock expiry (rather than writing counters directly).
+                using(var cn=new SqlConnection(_cs))
+                {
+                    cn.Open();
+                    using(var clock=new SqlCommand("SELECT DATEDIFF(millisecond,SYSUTCDATETIME(),@expiry)",cn))
+                    {
+                        clock.Parameters.Add(new SqlParameter("@expiry",System.Data.SqlDbType.DateTime2){Scale=3,Value=_oldExpiry});
+                        int remaining=Convert.ToInt32(clock.ExecuteScalar());
+                        Assert.That(remaining,Is.LessThan(1000),"fixture conservatively bounded SQL-clock catch-up");
+                        if(remaining>=0) Thread.Sleep(remaining+10);
+                        Assert.That(Convert.ToInt32(clock.ExecuteScalar()),Is.LessThanOrEqualTo(0));
+                    }
+                    using(var reserve=new SqlCommand(LocalLoginThrottle.ReserveSql,cn))
+                    {
+                        reserve.CommandTimeout=15;
+                        reserve.Parameters.AddRange(LocalLoginThrottle.ReserveParameters(_id,_name,_peer));
+                        int rows=0;
+                        using(var reader=reserve.ExecuteReader())
+                        {
+                            while(reader.Read())
+                            {
+                                rows++;
+                                if(reader.GetInt32(2)==1) FreshExpiry=reader.GetDateTime(1);
+                            }
+                        }
+                        Assert.That(rows,Is.EqualTo(4));
+                        Assert.That(FreshExpiry,Is.GreaterThan(_oldExpiry));
+                        Interlocked.Increment(ref _rawReplacement);
+                    }
+                }
+                Assert.That(RawCounts(),Is.EqualTo(new[]{3,3,3,1}));
+            }
+
+            private int[] RawCounts()
+            {
+                var counts=new int[_keys.Length];
+                using(var cn=new SqlConnection(_cs))
+                {
+                    cn.Open();
+                    for(int i=0;i<_keys.Length;i++)
+                        using(var cmd=new SqlCommand(@"SELECT COALESCE((SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@key),0)",cn))
+                        {
+                            cmd.Parameters.Add(new SqlParameter("@key",System.Data.SqlDbType.Char,64){Value=_keys[i]});
+                            counts[i]=Convert.ToInt32(cmd.ExecuteScalar());
+                        }
+                }
+                return counts;
+            }
+
+            private DateTime RawBurstExpiry()
+            {
+                using(var cn=new SqlConnection(_cs))
+                using(var cmd=new SqlCommand("SELECT ExpiresAtUtc FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@key",cn))
+                {
+                    cn.Open();
+                    cmd.Parameters.Add(new SqlParameter("@key",System.Data.SqlDbType.Char,64){Value=_keys[3]});
+                    return (DateTime)cmd.ExecuteScalar();
+                }
+            }
+        }
+
         private static string EdgeConnection(string suffix)
         {
             string configured = Environment.GetEnvironmentVariable("ITEXAM_SECURITY_TEST_SQL");
