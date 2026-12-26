@@ -592,6 +592,7 @@
     <Content Include="Scripts\itexam-lesson.js" />
     <Content Include="Scripts\lesson-interactive-viewer.js" />
     <Content Include="Scripts\lesson-video-viewer.js" />
+    <Content Include="Scripts\lesson-note-time.js" />
     <Content Include="Scripts\workspace-navigation.js" />
     <Content Include="Scripts\workspace-theme.js" />
     <Content Include="Scripts\practice-grade-import.js" />
