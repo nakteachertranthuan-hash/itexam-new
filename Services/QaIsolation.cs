@@ -55,14 +55,19 @@ namespace itexam_v2.Services
         // Any explicit functional-setting presence prevents accidentally opening ordinary production routes.
         internal static bool FunctionalRequested => FunctionalSettings.Any(key => ReadFunctionalSetting(key) != null) || PrivateTargetFileExists();
 
-        private static bool PrivateTargetFileExists()
+        private static bool PrivateTargetFileExists() => PrivateTargetFileExists(HostingEnvironment.ApplicationPhysicalPath, File.GetAttributes);
+
+        internal static bool PrivateTargetFileExists(string root, Func<string, FileAttributes> getAttrs)
         {
+            if (string.IsNullOrEmpty(root)) return false; // unhosted test/build process
             try
             {
-                var root = HostingEnvironment.ApplicationPhysicalPath;
-                return !string.IsNullOrEmpty(root) && File.Exists(Path.Combine(root, FunctionalTargetFile.Replace('/', Path.DirectorySeparatorChar)));
+                getAttrs(Path.Combine(root, FunctionalTargetFile.Replace('/', Path.DirectorySeparatorChar)));
+                return true;
             }
-            catch (Exception) { return false; }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException) { return false; }
+            catch (Exception) { return true; } // ambiguous/inaccessible target is never ordinary production
         }
         internal static bool Enabled => Parse(ReadSetting()) || FunctionalRequested;
         internal static bool FunctionalEnabled => TryReadFunctionalRun(out _);

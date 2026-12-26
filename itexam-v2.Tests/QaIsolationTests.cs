@@ -273,6 +273,16 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void PrivateTargetPresenceFailsClosedOnAmbiguousAccess()
+        {
+            const string root = @"C:\isolated\fixture\testsite";
+            Assert.That(QaIsolation.PrivateTargetFileExists(root, p => System.IO.FileAttributes.Normal), Is.True);
+            Assert.That(QaIsolation.PrivateTargetFileExists(root, p => throw new System.IO.FileNotFoundException()), Is.False);
+            Assert.That(QaIsolation.PrivateTargetFileExists(root, p => throw new System.IO.DirectoryNotFoundException()), Is.False);
+            Assert.That(QaIsolation.PrivateTargetFileExists(root, p => throw new UnauthorizedAccessException()), Is.True);
+        }
+
+        [Test]
         public void FunctionalPhysicalRootRejectsOldAliasesAndReparsePoints()
         {
             const string valid = @"C:\isolated\fixture\testsite";
@@ -440,6 +450,8 @@ namespace itexam_v2.Tests
                 int originalId = session.Current.UserId;
                 session.Current.UserId = originalId + 1;
                 Assert.That((await verification.VerifyActiveSessionAsync(true, false)).IsSuccess, Is.False);
+                Assert.That(verification.VerifyActiveSession(true, false).IsSuccess, Is.False);
+                Assert.That(session.Current, Is.Not.Null);
                 Assert.That(await new LoginDeviceGuardService(db).TouchAsync(session.Current, DateTime.UtcNow), Is.False);
                 Assert.ThrowsAsync<InvalidOperationException>(async () => await new LoginDeviceGuardService(db).EndAsync(session.Current));
                 session.Current.UserId = originalId;

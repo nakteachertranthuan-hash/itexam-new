@@ -49,9 +49,11 @@ namespace itexam_v2.Services.Auth
             if (QaIsolation.Enabled && (session == null || session.AuthProvider != AuthProviderType.Local ||
                 !QaIsolation.IsConfiguredSyntheticStudent(session.UserId, session.Username, session.Email, session.Role)))
                 return model_Result<UserSessionModel>.SessionFail(SessionVerifyStatus.SessionExpired, QaIsolation.BlockedMessage);
+            if (QaIsolation.Enabled && !QaIsolation.VerifyDatabaseMarker(_db.Database.Connection, null))
+                return model_Result<UserSessionModel>.SessionFail(SessionVerifyStatus.SessionExpired, QaIsolation.BlockedMessage);
             bool reloadProfile = ShouldReloadProfile(session, forceDbCheck || QaIsolation.Enabled);
             var result = VerifyCoreAsync(session, reloadProfile, requireCompletedProfile).GetAwaiter().GetResult();
-            ApplyResult(session, reloadProfile, result);
+            if (!QaIsolation.Enabled || result.IsSuccess) ApplyResult(session, reloadProfile, result);
             return result;
         }
 
