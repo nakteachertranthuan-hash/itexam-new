@@ -111,13 +111,24 @@ namespace itexam_v2.Tests
                 using(var reader=new StreamReader(gzip,Encoding.UTF8))return await reader.ReadToEndAsync();
             }
             private HttpResponseMessage Deny()
-            {Unexpected++;return Error(400);}
+            {Unexpected++;TestContext.WriteLine("Mock SDK diagnostic: status=400 reject=unexpected-mock-request");return Error(400);}
 
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken token)
             {
                 var uri=req.RequestUri;
-                if(uri==null||uri.Scheme!="https"||uri.Host!="www.googleapis.com"||req.Headers.Authorization!=null)return Deny();
+                if(uri==null||uri.Scheme!="https"||uri.Host!="www.googleapis.com"||req.Headers.Authorization!=null)
+                {TestContext.WriteLine("Mock SDK diagnostic: reject=transport-guard");return Deny();}
                 string path=uri.AbsolutePath;var query=HttpUtility.ParseQueryString(uri.Query);
+                string category=path=="/drive/v3/files/generateIds"?"generateIds":path=="/drive/v3/about"?"about":
+                    path.EndsWith("/permissions",StringComparison.Ordinal)?"permissions":path.StartsWith("/drive/v3/files/",StringComparison.Ordinal)?"file":
+                    path=="/upload/drive/v3/files"?"upload":"other";
+                string method=req.Method==HttpMethod.Get?"GET":req.Method==HttpMethod.Post?"POST":req.Method==HttpMethod.Put?"PUT":"other";
+                if(category=="generateIds"||category=="other")
+                {
+                    string count=query["count"]==null?"missing":query["count"]=="1"?"1":"other";
+                    string space=query["space"]==null?"missing":query["space"]=="drive"?"drive":query["space"]=="appDataFolder"?"appDataFolder":"other";
+                    TestContext.WriteLine("Mock SDK allocation diagnostic: method="+method+" category="+category+" count="+count+" space="+space);
+                }
                 Requests.Add(req.Method.Method+" "+path);
                 if(req.Method==HttpMethod.Get&&path=="/drive/v3/about")
                 {
@@ -130,7 +141,9 @@ namespace itexam_v2.Tests
                 if(req.Method==HttpMethod.Get&&path=="/drive/v3/files/generateIds")
                 {
                     GenerateCalls++;
-                    if(query["count"]!="1"||query["space"]!="drive")return Deny();
+                    if(query["count"]!="1"||query["space"]!="drive")
+                    {TestContext.WriteLine("Mock SDK allocation diagnostic: reject=count-or-space");return Deny();}
+                    TestContext.WriteLine("Mock SDK allocation diagnostic: status=200 response=ids-array kind=not-specified synthetic-length="+(NoAllocation?"0":MalformedAllocation?"2":"1"));
                     return Reply(200,new JObject{{"ids",NoAllocation?new JArray():MalformedAllocation?new JArray("root","other-id"):new JArray(FileId)}});
                 }
                 if(req.Method==HttpMethod.Get&&path.StartsWith("/drive/v3/files/",StringComparison.Ordinal)&&path.EndsWith("/permissions",StringComparison.Ordinal))
@@ -214,7 +227,10 @@ namespace itexam_v2.Tests
                 var folder=await svc.FindExistingFolderAsync(SchoolId,"SYN");
                 Assert.That(folder,Is.Not.Null);Assert.That(folder.Id,Is.EqualTo(Folder));Assert.That(folder.OwnerOnly,Is.True);
                 Assert.That(h.PermissionTokens,Does.Contain(Folder+":page2"));
-                Assert.That(await svc.AllocateIdAsync(),Is.EqualTo(FileId));Assert.That(h.GenerateCalls,Is.EqualTo(1));
+                string allocated;
+                try { allocated=await svc.AllocateIdAsync(); }
+                finally { TestContext.WriteLine("Mock SDK allocation diagnostic: recognized="+h.GenerateCalls+" unexpected="+h.Unexpected); }
+                Assert.That(allocated,Is.EqualTo(FileId));Assert.That(h.GenerateCalls,Is.EqualTo(1));
                 byte[] bytes=Pdf(5*1024*1024+37);var upload=Upload(bytes);
                 await svc.CreateIfAbsentAsync(upload);
                 Assert.That(h.InitCalls,Is.EqualTo(1));Assert.That(h.PutCalls,Is.EqualTo(2));
