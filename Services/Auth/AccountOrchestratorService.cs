@@ -73,47 +73,73 @@ namespace itexam_v2.Services.Auth
             }
 
             string identifier = verifyInput.Data.ProviderKey.ToLowerInvariant();
-
             var userId = await _db.Users.Where(u => u.Username.ToLower() == identifier || u.Email.ToLower() == identifier)
                 .Select(u => u.Id).FirstOrDefaultAsync();
-            using (var transaction = _db.Database.BeginTransaction())
+
+            var throttle = new LocalLoginThrottle(_db);
+            System.Collections.Generic.List<LocalLoginThrottle.Reservation> reservation;
+            try
             {
-                var user = await _deviceGuard.LockUserAsync(userId);
+                reservation = await throttle.TryReserveAsync(userId, identifier, attempt?.IpAddress);
+            }
+            catch (Exception ex)
+            {
+                // A missing migration, unavailable DB or timeout is not an authorization bypass.
+                return model_Result<UserSessionModel>.Fail(SafeErrors.PublicMessage(ex, "LocalLoginThrottle.Reserve", LocalLoginThrottle.RejectedMessage));
+            }
+            if (reservation == null)
+                return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.RejectedMessage);
 
-                if (user == null)
-                    return model_Result<UserSessionModel>.Fail("Tài khoản hoặc mật khẩu không chính xác.");
-
-                if (string.IsNullOrWhiteSpace(user.PasswordHash) ||
-                    !PasswordHasherHelper.VerifyPassword(verifyInput.Data.RawPassword, user.PasswordHash))
-                    return model_Result<UserSessionModel>.Fail("Tài khoản hoặc mật khẩu không chính xác.");
-
-                if (!user.IsActive)
-                    return model_Result<UserSessionModel>.Fail("Tài khoản của bạn đã bị khóa. Vui lòng liên hệ Giáo viên hoặc Quản trị viên.");
-
-                if (AccountActivation.RequiresActivation(user))
-                    return model_Result<UserSessionModel>.Fail(AccountActivation.NotActivatedMessage);
-
-                bool isTeacherWithoutPriorLogin = ShouldPromptTeacherGoogleLinkOnFirstLogin(user, hasGoogleLink: false);
-                bool promptTeacherGoogleLink = isTeacherWithoutPriorLogin &&
-                    !await GoogleLinksForUser(_db.UserLogins.AsNoTracking(), user.Id).AnyAsync();
-
-                var allowed = await _deviceGuard.GuardAsync(user, attempt, AuthProviderType.Local);
-                await _db.SaveChangesAsync();
-                transaction.Commit();
-
-                if (!allowed)
+            bool passwordVerified = false;
+            try
+            {
+                using (var transaction = _db.Database.BeginTransaction())
                 {
-                    return model_Result<UserSessionModel>.Fail(LoginDeviceGuardService.BlockedMessage);
-                }
+                    var user = await _deviceGuard.LockUserAsync(userId);
+                    if (user == null || string.IsNullOrWhiteSpace(user.PasswordHash))
+                    {
+                        // Match the normal legacy password work even for unknown/Google-only accounts.
+                        PasswordHasherHelper.VerifyPassword(verifyInput.Data.RawPassword, LocalLoginThrottle.DummyHash);
+                        return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.InvalidCredentials);
+                    }
 
-                var session = BuildAndStoreSession(user, AuthProviderType.Local);
-                if (promptTeacherGoogleLink)
-                {
-                    session.ShouldPromptTeacherGoogleLink = true;
-                    _sessionHelper.SetSession(session);
-                }
+                    if (!PasswordHasherHelper.VerifyPassword(verifyInput.Data.RawPassword, user.PasswordHash))
+                        return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.InvalidCredentials);
+                    passwordVerified = true;
 
-                return model_Result<UserSessionModel>.Success(session, "Đăng nhập thành công.");
+                    if (!user.IsActive)
+                        return model_Result<UserSessionModel>.Fail("Tài khoản của bạn đã bị khóa. Vui lòng liên hệ Giáo viên hoặc Quản trị viên.");
+
+                    if (AccountActivation.RequiresActivation(user))
+                        return model_Result<UserSessionModel>.Fail(AccountActivation.NotActivatedMessage);
+
+                    bool isTeacherWithoutPriorLogin = ShouldPromptTeacherGoogleLinkOnFirstLogin(user, hasGoogleLink: false);
+                    bool promptTeacherGoogleLink = isTeacherWithoutPriorLogin &&
+                        !await GoogleLinksForUser(_db.UserLogins.AsNoTracking(), user.Id).AnyAsync();
+
+                    var allowed = await _deviceGuard.GuardAsync(user, attempt, AuthProviderType.Local);
+                    await _db.SaveChangesAsync();
+                    transaction.Commit();
+
+                    if (!allowed)
+                    {
+                        return model_Result<UserSessionModel>.Fail(LoginDeviceGuardService.BlockedMessage);
+                    }
+
+                    var session = BuildAndStoreSession(user, AuthProviderType.Local);
+                    if (promptTeacherGoogleLink)
+                    {
+                        session.ShouldPromptTeacherGoogleLink = true;
+                        _sessionHelper.SetSession(session);
+                    }
+
+                    return model_Result<UserSessionModel>.Success(session, "Đăng nhập thành công.");
+                }
+            }
+            finally
+            {
+                // Only release our reservation; a successful proof cannot erase concurrent failures.
+                if (passwordVerified) await throttle.ReleaseVerifiedAsync(reservation);
             }
         }
 
@@ -191,11 +217,11 @@ namespace itexam_v2.Services.Auth
                         googleIdentity.ProviderKey, googleIdentity.Email);
                     return model_Result<UserSessionModel>.Success(sessionModel, "Đăng nhập bằng Google thành công.");
                 }
-                catch
+                catch (Exception ex)
                 {
                     transaction.Rollback();
                     attempt.Token = null;
-                    return model_Result<UserSessionModel>.Fail("Lỗi hệ thống khi xử lý đăng nhập Google.");
+                    return model_Result<UserSessionModel>.Fail(SafeErrors.PublicMessage(ex, "Account.GoogleSignIn", "Chưa thể đăng nhập bằng Google. Vui lòng thử lại."));
                 }
             }
         }

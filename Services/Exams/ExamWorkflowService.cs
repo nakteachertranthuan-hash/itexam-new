@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -157,7 +158,13 @@ namespace itexam_v2.Services.Exams
                 .Distinct();
         }
 
-        public async Task<model_Result<ExamPaperViewModel>> StartOrResumeAttemptAsync(int examId, string accessCode = null, bool resumeOnly = false)
+        public Task<model_Result<ExamPaperViewModel>> StartOrResumeAttemptAsync(int examId, string accessCode = null, bool resumeOnly = false) =>
+            LoadAttemptAsync(examId, accessCode, resumeOnly, readOnly: false);
+
+        public Task<model_Result<ExamPaperViewModel>> ReadExistingAttemptAsync(int examId) =>
+            LoadAttemptAsync(examId, null, resumeOnly: true, readOnly: true);
+
+        private async Task<model_Result<ExamPaperViewModel>> LoadAttemptAsync(int examId, string accessCode, bool resumeOnly, bool readOnly)
         {
             var verifySession = await _authVerificationService.VerifyActiveSessionAsync(forceDbCheck: true, requireCompletedProfile: true);
             if (!verifySession.IsSuccess)
@@ -200,10 +207,18 @@ namespace itexam_v2.Services.Exams
 
             if (activeAttempt != null)
             {
+                if (readOnly)
+                {
+                    // Expiry finalization is a write and is only requested by POST or the worker.
+                    if (!AcceptsAnswers(activeAttempt, now))
+                        return model_Result<ExamPaperViewModel>.Fail("Bài đã hết giờ. Vui lòng mở danh sách để xác nhận xem kết quả.");
+                    return model_Result<ExamPaperViewModel>.Success(
+                        BuildExamPaperViewModel(exam, activeAttempt, activeQuestions, _questionStrategyFactory, now));
+                }
                 return await ResumeAttemptAsync(exam, activeAttempt, activeQuestions);
             }
 
-            if (resumeOnly)
+            if (resumeOnly || readOnly)
             {
                 var latestResult = await StudentFinalizedAttempts(_db.ExamAttempts.AsNoTracking(), student)
                     .Where(a => a.ExamId == examId)
@@ -216,14 +231,14 @@ namespace itexam_v2.Services.Exams
 
             if (!string.IsNullOrWhiteSpace(exam.AccessCode))
             {
-                string expectedCode = exam.AccessCode.Trim();
-                string providedCode = (accessCode ?? string.Empty).Trim();
-
-                if (!string.Equals(expectedCode, providedCode, StringComparison.OrdinalIgnoreCase))
-                {
+                var check = await RoomCodeAttemptLimiter.CheckAsync(_db, student.UserId, examId, exam.AccessCode, accessCode);
+                if (check == RoomCodeAttemptLimiter.Decision.Unavailable)
+                    return model_Result<ExamPaperViewModel>.Fail("Hệ thống kiểm tra mã đang bận. Vui lòng thử lại sau.");
+                if (check == RoomCodeAttemptLimiter.Decision.Throttled)
+                    return model_Result<ExamPaperViewModel>.Fail("Bạn đã nhập mã quá nhiều lần. Vui lòng thử lại sau ít phút.");
+                if (check != RoomCodeAttemptLimiter.Decision.Allowed)
                     return model_Result<ExamPaperViewModel>.Fail(
                         "Mã kỳ kiểm tra không chính xác hoặc chưa được nhập. Vui lòng hỏi giáo viên để lấy mã vào phòng thi.");
-                }
             }
 
             var attempts = _db.ExamAttempts.Where(a => a.ExamId == examId && a.StudentId == student.UserId);
@@ -290,7 +305,7 @@ namespace itexam_v2.Services.Exams
                 catch (Exception ex)
                 {
                     transaction.Rollback();
-                    return model_Result<ExamPaperViewModel>.Fail($"Không thể khởi tạo lượt làm bài: {ex.Message}");
+                    return model_Result<ExamPaperViewModel>.Fail(SafeErrors.PublicMessage(ex, "Exam.Start", "Không thể khởi tạo lượt làm bài. Vui lòng thử lại."));
                 }
             }
 
@@ -743,7 +758,7 @@ SET @inserted += @@ROWCOUNT;
                 catch (Exception ex)
                 {
                     transaction.Rollback();
-                    return model_Result<ExamSubmissionReceipt>.Fail($"Lỗi hệ thống khi chấm điểm bài thi: {ex.Message}");
+                    return model_Result<ExamSubmissionReceipt>.Fail(SafeErrors.PublicMessage(ex, "Exam.Submit", "Chưa thể chấm điểm bài thi. Vui lòng thử lại."));
                 }
             }
 
@@ -1224,7 +1239,7 @@ SET @inserted += @@ROWCOUNT;
             if ((input.TeacherFeedback ?? string.Empty).Length > 2000)
                 return model_Result<decimal>.Fail("Nhận xét không vượt quá 2000 ký tự.");
 
-            var scoped = await StaffReviewableAttemptsAsync(_db.ExamAttempts.AsNoTracking().Where(a => a.Id == input.AttemptId), currentUser);
+            var scoped = await StaffReviewableAttemptsAsync(_db.ExamAttempts.Where(a => a.Id == input.AttemptId), currentUser);
             if (scoped == null || !await scoped.AnyAsync(a => CanReviewStatuses.Contains(a.Status)))
                 return model_Result<decimal>.Fail("Không tìm thấy lượt thi đã nộp hoặc bạn không có quyền chấm.");
 
@@ -1232,7 +1247,10 @@ SET @inserted += @@ROWCOUNT;
             {
                 await _db.Database.SqlQuery<int>("SELECT Id FROM dbo.ExamAttempts WITH (UPDLOCK) WHERE Id = @p0", input.AttemptId)
                     .ToListAsync();
-                var attempt = await _db.ExamAttempts.Include(a => a.Answers).FirstAsync(a => a.Id == input.AttemptId);
+                // Reapply the actual class/school/subject predicate after obtaining the write lock.
+                var attempt = await scoped.Where(a => CanReviewStatuses.Contains(a.Status)).Include(a => a.Answers).FirstOrDefaultAsync();
+                if (attempt == null)
+                    return model_Result<decimal>.Fail("Không tìm thấy lượt thi đã nộp hoặc bạn không có quyền chấm.");
                 if (attempt.VoidedAtUtc.HasValue)
                     return model_Result<decimal>.Fail(AttemptVoided);
                 var answer = attempt.Answers.FirstOrDefault(a => a.QuestionId == input.QuestionId);
@@ -1652,7 +1670,9 @@ SET @inserted += @@ROWCOUNT;
                 CapturedAt = a.CapturedAt,
                 DriveLockedAt = a.DriveLockedAt,
                 DriveVerifiedAtUtc = a.DriveVerifiedAtUtc,
-                CaptureError = a.CaptureError
+                CaptureError = a.CaptureError == null || a.CaptureError == "" ? a.CaptureError :
+                    (a.CaptureError.StartsWith("Tệp bị sửa lúc ") || a.CaptureError.StartsWith("Tệp có chỉnh sửa của "))
+                        ? SafeErrors.LateCaptureNotice : SafeErrors.CaptureFailureNotice
             };
 
         /// <summary>
@@ -2194,6 +2214,103 @@ SET @inserted += @@ROWCOUNT;
         }
 
         #endregion
+    }
+
+    /// <summary>
+    /// Durable authenticated student/exam room-code throttle shared across IIS workers.
+    /// Depends on migration AddLocalLoginThrottle (one shared bucket table). The
+    /// namespace-separated SHA256 key contains only a digest of numeric identifiers, not the code.
+    /// Compare in application memory; SQL receives only the boolean match and digest.
+    /// </summary>
+    internal static class RoomCodeAttemptLimiter
+    {
+        internal enum Decision { Allowed, Incorrect, Throttled, Unavailable }
+        internal const int MaxFailures = 8;
+        internal const int WindowSeconds = 300;
+        private static int _cleanupCounter;
+        internal static string BucketKey(int studentId, int examId)
+        {
+            string scope = FormattableString.Invariant($"itexam.room-code.v1:{studentId}:{examId}");
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(scope))).Replace("-", "").ToLowerInvariant();
+        }
+
+        internal static async Task<Decision> CheckAsync(ItExamDbContext db, int studentId, int examId, string expected, string provided)
+        {
+            if (string.IsNullOrWhiteSpace(expected)) return Decision.Allowed;
+            bool matches = provided != null && provided.Length <= 256 &&
+                string.Equals(expected.Trim(), provided.Trim(), StringComparison.OrdinalIgnoreCase);
+            string key = BucketKey(studentId, examId);
+            try
+            {
+                int outcome;
+                using (var transaction = db.Database.BeginTransaction(IsolationLevel.ReadCommitted))
+                {
+                    outcome = await db.Database.SqlQuery<int>(@"
+SET NOCOUNT ON;
+DECLARE @locked int;
+EXEC @locked = sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive',
+    @LockOwner='Transaction', @LockTimeout=3000;
+IF @locked < 0 BEGIN SELECT 3; RETURN; END;
+
+DECLARE @now datetime2(3) = SYSUTCDATETIME(), @count int, @expires datetime2(3);
+SELECT @count=AttemptCount, @expires=ExpiresAtUtc
+FROM dbo.LocalLoginThrottleBuckets WITH (UPDLOCK)
+WHERE BucketKey=@key;
+
+IF @expires > @now AND @count >= @maximum BEGIN SELECT 2; RETURN; END;
+IF @matches = 1
+BEGIN
+    DELETE dbo.LocalLoginThrottleBuckets WHERE BucketKey=@key;
+    SELECT 0; RETURN;
+END;
+
+IF @count IS NULL
+    INSERT dbo.LocalLoginThrottleBuckets(BucketKey, ExpiresAtUtc, AttemptCount)
+        VALUES (@key, DATEADD(second, @windowSeconds, @now), 1);
+ELSE IF @expires <= @now
+    UPDATE dbo.LocalLoginThrottleBuckets
+        SET AttemptCount=1, ExpiresAtUtc=DATEADD(second, @windowSeconds, @now) WHERE BucketKey=@key;
+ELSE
+    UPDATE dbo.LocalLoginThrottleBuckets SET AttemptCount=AttemptCount+1 WHERE BucketKey=@key;
+SELECT 1;",
+                        new SqlParameter("@resource", SqlDbType.NVarChar, 255) { Value = "ITExam.RoomCode." + key },
+                        new SqlParameter("@key", SqlDbType.Char, 64) { Value = key },
+                        new SqlParameter("@matches", SqlDbType.Bit) { Value = matches },
+                        new SqlParameter("@maximum", SqlDbType.Int) { Value = MaxFailures },
+                        new SqlParameter("@windowSeconds", SqlDbType.Int) { Value = WindowSeconds }).SingleAsync();
+                    transaction.Commit();
+                }
+
+                // Bounded maintenance outside the per-room transaction so cohorts
+                // using only Google sign-in still retire old operational buckets.
+                if ((Interlocked.Increment(ref _cleanupCounter) & 31) == 0)
+                {
+                    int? priorTimeout = db.Database.CommandTimeout;
+                    try
+                    {
+                        db.Database.CommandTimeout = 2;
+                        await db.Database.ExecuteSqlCommandAsync(@"
+DELETE TOP(32) FROM dbo.LocalLoginThrottleBuckets WITH (READPAST, READCOMMITTEDLOCK)
+WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());");
+                    }
+                    catch (Exception ex)
+                    {
+                        Trace.TraceWarning("Room code throttle cleanup failed ({0}).", ex.GetType().Name);
+                    }
+                    finally { db.Database.CommandTimeout = priorTimeout; }
+                }
+                return outcome == 0 ? Decision.Allowed : outcome == 1 ? Decision.Incorrect :
+                    outcome == 2 ? Decision.Throttled : Decision.Unavailable;
+            }
+            catch (Exception ex)
+            {
+                // A missing migration, SQL outage or lock failure cannot bypass the code
+                // throttle. No code, key or SQL error body is included in logs/results.
+                Trace.TraceWarning("Room code throttle unavailable ({0}).", ex.GetType().Name);
+                return Decision.Unavailable;
+            }
+        }
     }
 
 }

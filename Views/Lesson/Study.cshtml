@@ -47,10 +47,21 @@
                 }
                 else
                 {
-                    <span class="badge bg-warning text-dark px-3 py-2 d-inline-flex align-items-center gap-1">
-                        <span class="iconify" data-icon="mdi:book-clock-outline" data-width="16"></span>
-                        <span>Đang học bài này</span>
-                    </span>
+                    if (Model.IsStudentView && Model.Status == LearningStatus.NotStarted)
+                    {
+                        <form method="post" action="@Url.Action("StudyStart", "Lesson")" class="d-inline-block">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="id" value="@Model.LessonId" />
+                            <button type="submit" class="btn btn-sm btn-primary">Bắt đầu học</button>
+                        </form>
+                    }
+                    else
+                    {
+                        <span class="badge bg-warning text-dark px-3 py-2 d-inline-flex align-items-center gap-1">
+                            <span class="iconify" data-icon="mdi:book-clock-outline" data-width="16"></span>
+                            <span>Đang học bài này</span>
+                        </span>
+                    }
                     <template id="lesson-completed-badge">@CompletedLessonBadge("Vừa xong")</template>
                 }
                 </div>
@@ -187,11 +198,14 @@
                         }
                         else
                         {
-                            <a href="@Url.Action("Workspace", "Practice", new { topicId = Model.PracticeTopicId.Value })"
-                               class="btn btn-success fw-semibold d-inline-flex align-items-center gap-1">
-                                <span>Mở bài tập thực hành</span>
-                                <span class="iconify" data-icon="mdi:open-in-new" data-width="18"></span>
-                            </a>
+                            <form method="post" action="@Url.Action("OpenWorkspace", "Practice")" class="d-inline-block">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="topicId" value="@Model.PracticeTopicId.Value" />
+                                <button type="submit" class="btn btn-success fw-semibold d-inline-flex align-items-center gap-1">
+                                    <span>Mở bài tập thực hành</span>
+                                    <span class="iconify" data-icon="mdi:open-in-new" data-width="18"></span>
+                                </button>
+                            </form>
                         }
                     </div>
                 </div>
@@ -322,11 +336,25 @@
                 <div>
                     @if (Model.PreviousLessonId.HasValue)
                     {
-                        <a href="@Url.Action("Study", "Lesson", new { id = Model.PreviousLessonId.Value })"
-                           class="btn btn-outline-secondary d-inline-flex align-items-center gap-1">
-                            <span class="iconify" data-icon="mdi:chevron-left" data-width="20"></span>
-                            <span>Bài trước</span>
-                        </a>
+                        if (Model.IsStudentView)
+                        {
+                            <form method="post" action="@Url.Action("StudyStart", "Lesson")">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="id" value="@Model.PreviousLessonId.Value" />
+                                <button type="submit" class="btn btn-outline-secondary d-inline-flex align-items-center gap-1">
+                                    <span class="iconify" data-icon="mdi:chevron-left" data-width="20"></span>
+                                    <span>Bài trước</span>
+                                </button>
+                            </form>
+                        }
+                        else
+                        {
+                            <a href="@Url.Action("Study", "Lesson", new { id = Model.PreviousLessonId.Value })"
+                               class="btn btn-outline-secondary d-inline-flex align-items-center gap-1">
+                                <span class="iconify" data-icon="mdi:chevron-left" data-width="20"></span>
+                                <span>Bài trước</span>
+                            </a>
+                        }
                     }
                     else
                     {
@@ -362,12 +390,27 @@
                 <div>
                     @if (Model.NextLessonId.HasValue)
                     {
-                        <a href="@Url.Action("Study", "Lesson", new { id = Model.NextLessonId.Value })"
-                           id="btn-next-lesson"
-                           class="btn @(isCompleted ? "btn-primary" : "btn-outline-primary") d-inline-flex align-items-center gap-1">
-                            <span>Bài tiếp theo</span>
-                            <span class="iconify" data-icon="mdi:chevron-right" data-width="20"></span>
-                        </a>
+                        if (Model.IsStudentView)
+                        {
+                            <form method="post" action="@Url.Action("StudyStart", "Lesson")">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="id" value="@Model.NextLessonId.Value" />
+                                <button type="submit" id="btn-next-lesson"
+                                        class="btn @(isCompleted ? "btn-primary" : "btn-outline-primary") d-inline-flex align-items-center gap-1">
+                                    <span>Bài tiếp theo</span>
+                                    <span class="iconify" data-icon="mdi:chevron-right" data-width="20"></span>
+                                </button>
+                            </form>
+                        }
+                        else
+                        {
+                            <a href="@Url.Action("Study", "Lesson", new { id = Model.NextLessonId.Value })"
+                               id="btn-next-lesson"
+                               class="btn @(isCompleted ? "btn-primary" : "btn-outline-primary") d-inline-flex align-items-center gap-1">
+                                <span>Bài tiếp theo</span>
+                                <span class="iconify" data-icon="mdi:chevron-right" data-width="20"></span>
+                            </a>
+                        }
                     }
                     else
                     {

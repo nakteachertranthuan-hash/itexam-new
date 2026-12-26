@@ -119,12 +119,16 @@
                                     @if (existing == null)
                                     {
                                         @* Chưa bắt đầu làm bài *@
-                                        <a href="@Url.Action("Workspace", "Practice", new { topicId = topic.Id })"
-                                           class="btn btn-primary w-100 fw-semibold d-flex align-items-center justify-content-center gap-1 btn-enter-workspace"
-                                           data-loading-text="@loadingText">
-                                            <span class="iconify" data-icon="mdi:play-circle-outline" data-width="18"></span>
-                                            <span class="btn-workspace-text">Bắt đầu thực hành</span>
-                                        </a>
+                                        <form method="post" action="@Url.Action("OpenWorkspace", "Practice")" class="w-100 workspace-open-form">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="topicId" value="@topic.Id" />
+                                            <button type="submit"
+                                                    class="btn btn-primary w-100 fw-semibold d-flex align-items-center justify-content-center gap-1 btn-enter-workspace"
+                                                    data-loading-text="@loadingText">
+                                                <span class="iconify" data-icon="mdi:play-circle-outline" data-width="18"></span>
+                                                <span class="btn-workspace-text">Bắt đầu thực hành</span>
+                                            </button>
+                                        </form>
                                     }
                                     else if (existing.Status == PracticeStatus.Graded)
                                     {
@@ -155,12 +159,16 @@
                                     else
                                     {
                                         @* ĐANG LÀM DỞ: Cho phép mở tiếp bài làm và xem nhanh *@
-                                        <a href="@Url.Action("Workspace", "Practice", new { topicId = topic.Id })"
-                                           class="btn btn-warning text-dark flex-grow-1 fw-semibold d-flex align-items-center justify-content-center gap-1 btn-enter-workspace"
-                                           data-loading-text="@loadingText">
-                                            <span class="iconify" data-icon="mdi:pencil-outline" data-width="18"></span>
-                                            <span class="btn-workspace-text">Mở tiếp bài làm</span>
-                                        </a>
+                                        <form method="post" action="@Url.Action("OpenWorkspace", "Practice")" class="flex-grow-1 workspace-open-form">
+                                            @Html.AntiForgeryToken()
+                                            <input type="hidden" name="topicId" value="@topic.Id" />
+                                            <button type="submit"
+                                                    class="btn btn-warning text-dark w-100 fw-semibold d-flex align-items-center justify-content-center gap-1 btn-enter-workspace"
+                                                    data-loading-text="@loadingText">
+                                                <span class="iconify" data-icon="mdi:pencil-outline" data-width="18"></span>
+                                                <span class="btn-workspace-text">Mở tiếp bài làm</span>
+                                            </button>
+                                        </form>
 
                                         <a href="@Url.Action("Review", "Practice", new { id = existing.Id, returnUrl = Request.RawUrl })"
                                            class="btn btn-outline-secondary d-flex align-items-center justify-content-center"
@@ -201,20 +209,20 @@
 @section scripts {
     <script>
     document.addEventListener("DOMContentLoaded", function () {
-        const workspaceButtons = document.querySelectorAll(".btn-enter-workspace");
-        workspaceButtons.forEach(function (btn) {
-            btn.addEventListener("click", function (e) {
-                if (this.dataset.loading === "true") {
+        document.querySelectorAll(".workspace-open-form").forEach(function (form) {
+            form.addEventListener("submit", function (e) {
+                const btn = form.querySelector(".btn-enter-workspace");
+                if (!btn) return;
+                if (btn.dataset.loading === "true") {
                     e.preventDefault();
-                    return false;
+                    return;
                 }
-                this.dataset.loading = "true";
-                this.style.pointerEvents = "none";
-                this.style.opacity = "0.75";
-
-                const textSpan = this.querySelector(".btn-workspace-text");
+                btn.dataset.loading = "true";
+                btn.style.pointerEvents = "none";
+                btn.style.opacity = "0.75";
+                const textSpan = btn.querySelector(".btn-workspace-text");
                 if (textSpan) {
-                    textSpan.textContent = this.dataset.loadingText || "Đang kết nối Google Drive...";
+                    textSpan.textContent = btn.dataset.loadingText || "Đang kết nối Google Drive...";
                 }
             });
         });

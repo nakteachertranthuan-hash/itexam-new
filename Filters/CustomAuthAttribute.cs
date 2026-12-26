@@ -110,6 +110,14 @@ namespace itexam_v2.Filters
 
             filterContext.HttpContext.Items.Remove(VerifiedSessionKey);
 
+            // Legacy room-code query strings must not propagate through login/profile
+            // redirects or the Referer header, including for unauthenticated requests.
+            if (IsSensitiveRoomNavigation(filterContext.ActionDescriptor))
+            {
+                filterContext.HttpContext.Response.Cache.SetNoStore();
+                filterContext.HttpContext.Response.AppendHeader("Referrer-Policy", "no-referrer");
+            }
+
             // 1. Cho phép bỏ qua nếu Action/Controller có gắn [AllowAnonymous]
             if (filterContext.ActionDescriptor.IsDefined(typeof(AllowAnonymousAttribute), true) ||
                 filterContext.ActionDescriptor.ControllerDescriptor.IsDefined(typeof(AllowAnonymousAttribute), true))
@@ -164,10 +172,38 @@ namespace itexam_v2.Filters
             filterContext.HttpContext.Items[VerifiedSessionKey] = currentSession;
         }
 
+        private static bool IsExamRoomNavigation(ActionDescriptor action) =>
+            action.ControllerDescriptor.ControllerType == typeof(ExamController) &&
+            (string.Equals(action.ActionName, nameof(ExamController.TakeExam), StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(action.ActionName, nameof(ExamController.StartExam), StringComparison.OrdinalIgnoreCase));
+
+        private static bool IsTeacherRoomSearch(ActionDescriptor action) =>
+            action.ControllerDescriptor.ControllerType == typeof(TeacherExamController) &&
+            string.Equals(action.ActionName, nameof(TeacherExamController.FilterExams), StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsSensitiveRoomNavigation(ActionDescriptor action) => IsExamRoomNavigation(action) || IsTeacherRoomSearch(action);
+
+        // Preserve JSON status only for the command routes in this change; legacy
+        // HTML navigation still uses Forms Authentication's normal login flow.
+        private static void PreserveCommandAjaxStatus(AuthorizationContext context)
+        {
+            var action = context.ActionDescriptor;
+            var controller = action.ControllerDescriptor.ControllerType;
+            if (IsSensitiveRoomNavigation(action) ||
+                controller == typeof(ExamController) && action.ActionName == nameof(ExamController.OpenOriginalPractice) ||
+                controller == typeof(PracticeController) && action.ActionName == nameof(PracticeController.OpenWorkspace) ||
+                controller == typeof(LessonController) && action.ActionName == nameof(LessonController.StudyStart))
+            {
+                context.HttpContext.Response.SuppressFormsAuthenticationRedirect = true;
+                context.HttpContext.Response.TrySkipIisCustomErrors = true;
+            }
+        }
+
         private static void HandleUnauthenticatedRequest(AuthorizationContext filterContext, string message)
         {
             if (filterContext.HttpContext.Request.IsAjaxRequest())
             {
+                PreserveCommandAjaxStatus(filterContext);
                 filterContext.HttpContext.Response.StatusCode = (int)HttpStatusCode.Unauthorized;
                 filterContext.Result = new JsonResult
                 {
@@ -177,7 +213,20 @@ namespace itexam_v2.Filters
                 return;
             }
 
-            string returnUrl = filterContext.HttpContext.Request.RawUrl;
+            // Login is a GET: never forward a POST-only command or a legacy room-code URL.
+            var action = filterContext.ActionDescriptor;
+            var controller = action.ControllerDescriptor.ControllerType;
+            var urlHelper = new UrlHelper(filterContext.RequestContext);
+            string returnUrl =
+                IsExamRoomNavigation(action) ? urlHelper.Action("Index", "Exam") :
+                IsTeacherRoomSearch(action) ? urlHelper.Action("Index", "TeacherExam") :
+                controller == typeof(PracticeController) && action.ActionName == nameof(PracticeController.OpenWorkspace) ?
+                    urlHelper.Action("Index", "Practice") :
+                controller == typeof(ExamController) && action.ActionName == nameof(ExamController.OpenOriginalPractice) ?
+                    urlHelper.Action("Index", "TeacherDashboard") :
+                controller == typeof(LessonController) && action.ActionName == nameof(LessonController.StudyStart) ?
+                    urlHelper.Action("Index", "Lesson") :
+                filterContext.HttpContext.Request.RawUrl;
             filterContext.Result = new RedirectToRouteResult(new RouteValueDictionary
             {
                 { "controller", "Account" },
@@ -192,6 +241,7 @@ namespace itexam_v2.Filters
 
             if (filterContext.HttpContext.Request.IsAjaxRequest())
             {
+                PreserveCommandAjaxStatus(filterContext);
                 filterContext.HttpContext.Response.StatusCode = (int)HttpStatusCode.Forbidden;
                 filterContext.Result = new JsonResult
                 {
@@ -212,6 +262,7 @@ namespace itexam_v2.Filters
         {
             if (filterContext.HttpContext.Request.IsAjaxRequest())
             {
+                PreserveCommandAjaxStatus(filterContext);
                 filterContext.HttpContext.Response.StatusCode = (int)HttpStatusCode.Forbidden;
                 filterContext.Result = new JsonResult
                 {

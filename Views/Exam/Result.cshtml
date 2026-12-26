@@ -612,7 +612,7 @@
                                         <span>Ôn lại câu làm sai</span>
                                     </a>
                                 }
-                                <a href="@Url.Action("TakeExam", "Exam", new { id = Model.ExamId })"
+                                <a href="@Url.Action("Index", "Exam", new { retakeExamId = Model.ExamId })"
                                    class="btn btn-primary d-flex align-items-center justify-content-center gap-1">
                                     <span class="iconify" data-icon="mdi:replay" data-width="18"></span>
                                     <span>Làm lại đề này</span>

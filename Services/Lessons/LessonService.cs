@@ -104,6 +104,7 @@ namespace itexam_v2.Services.Lessons
     {
         Task<model_Result<List<LessonCatalogItemViewModel>>> GetLessonsForStudentAsync(UserSessionModel currentUser);
         Task<model_Result<LessonDetailViewModel>> GetLessonDetailAndTrackAsync(int lessonId, UserSessionModel currentUser);
+        Task<model_Result<LessonDetailViewModel>> GetLessonDetailAsync(int lessonId, UserSessionModel currentUser);
         Task<model_Result<bool>> MarkLessonCompletedAsync(int lessonId);
         Task<model_Result<LessonQuizGradeResult>> SubmitLessonQuizAsync(LessonQuizSubmitRequest request);
         Task<model_Result<int>> SaveLessonByTeacherAsync(LessonUpsertViewModel model, LessonInteractivePackage upload = null);
@@ -260,7 +261,13 @@ namespace itexam_v2.Services.Lessons
         // =====================================================================
         // 2. XEM CHI TIẾT BÀI HỌC & TỰ ĐỘNG GHI NHẬN LỊCH SỬ TRUY CẬP
         // =====================================================================
-        public async Task<model_Result<LessonDetailViewModel>> GetLessonDetailAndTrackAsync(int lessonId, UserSessionModel currentUser)
+        public Task<model_Result<LessonDetailViewModel>> GetLessonDetailAndTrackAsync(int lessonId, UserSessionModel currentUser) =>
+            LoadLessonDetailAsync(lessonId, currentUser, trackVisit: true);
+
+        public Task<model_Result<LessonDetailViewModel>> GetLessonDetailAsync(int lessonId, UserSessionModel currentUser) =>
+            LoadLessonDetailAsync(lessonId, currentUser, trackVisit: false);
+
+        private async Task<model_Result<LessonDetailViewModel>> LoadLessonDetailAsync(int lessonId, UserSessionModel currentUser, bool trackVisit)
         {
             if (currentUser == null)
             {
@@ -295,22 +302,25 @@ namespace itexam_v2.Services.Lessons
             LearningStatus currentStatus = LearningStatus.NotStarted;
             DateTime? completedAt = null;
 
-            // Nếu là Học sinh, tự động ghi nhận hoặc cập nhật thời điểm truy cập bài học
+            // Record visits only for explicit CSRF-protected student navigation.
+            // A refresh, preview, prefetch or GET link must not modify progress.
             if (currentUser.IsStudent)
             {
-                var studentLesson = await _db.StudentLessons
-                    .FirstOrDefaultAsync(sl => sl.LessonId == lessonId && sl.StudentId == currentUser.UserId);
-
-                var isFirstVisit = studentLesson == null;
-                studentLesson = RecordLessonVisit(studentLesson, lessonId, currentUser.UserId, DateTime.Now);
-                if (isFirstVisit)
+                var query = trackVisit ? (IQueryable<StudentLesson>)_db.StudentLessons : _db.StudentLessons.AsNoTracking();
+                var studentLesson = await query.FirstOrDefaultAsync(sl => sl.LessonId == lessonId && sl.StudentId == currentUser.UserId);
+                if (trackVisit)
                 {
-                    _db.StudentLessons.Add(studentLesson);
+                    var isFirstVisit = studentLesson == null;
+                    studentLesson = RecordLessonVisit(studentLesson, lessonId, currentUser.UserId, DateTime.Now);
+                    if (isFirstVisit)
+                        _db.StudentLessons.Add(studentLesson);
+                    await _db.SaveChangesAsync();
                 }
-
-                await _db.SaveChangesAsync();
-                currentStatus = studentLesson.Status;
-                completedAt = studentLesson.CompletedAt;
+                if (studentLesson != null)
+                {
+                    currentStatus = studentLesson.Status;
+                    completedAt = studentLesson.CompletedAt;
+                }
             }
 
             // Tìm ID bài học trước và bài học tiếp theo trong cùng Khối để làm nút điều hướng

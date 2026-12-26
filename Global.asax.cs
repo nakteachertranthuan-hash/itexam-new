@@ -54,6 +54,39 @@ namespace itexam_v2
             if (LoadMetrics.Enabled) LoadMetrics.Begin(Context);
         }
 
+        // Covers errors outside MVC, including authentication, session and routing.
+        protected void Application_Error()
+        {
+            if (QaIsolation.Enabled) return; // retain the separate fail-closed smoke contract
+            var error = Server.GetLastError();
+            if (error == null) return;
+            string id = SafeErrors.Report(error, "ASP.NET.Unhandled");
+            try
+            {
+                var response = new HttpResponseWrapper(Response);
+                SafeErrors.PrepareResponse(response, SafeErrors.StatusCode(error), id);
+                string message = SafeErrors.GenericMessage + " (Mã sự cố: " + id + ")";
+                if (SafeErrors.WantsJson(new HttpRequestWrapper(Request)))
+                {
+                    response.ContentType = "application/json; charset=utf-8";
+                    response.Write(Newtonsoft.Json.JsonConvert.SerializeObject(
+                        itexam_v2.Common.Models.model_Result<object>.Fail(message)));
+                }
+                else
+                {
+                    response.ContentType = "text/plain; charset=utf-8";
+                    response.Write(message);
+                }
+                Server.ClearError();
+                CompleteRequest();
+            }
+            catch
+            {
+                // If headers are committed or the pipeline is failing, ASP.NET customErrors
+                // remains On. Never disclose the original exception in this fallback.
+            }
+        }
+
         protected void Application_EndRequest()
         {
             if (!QaIsolation.Enabled && LoadMetrics.Enabled) LoadMetrics.End(Context);

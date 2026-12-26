@@ -136,7 +136,7 @@ namespace itexam_v2.Services.Practices
             }
             catch (Exception ex)
             {
-                return model_Result<PracticeGradingAccessResult>.Fail(ex.Message);
+                return model_Result<PracticeGradingAccessResult>.Fail(DriveBusyException.IsBusy(ex) ? DriveBusyException.UserMessage : SafeErrors.PublicMessage(ex, "Practice.GrantViewer", "Chưa thể cấp quyền chấm bài. Vui lòng thử lại."));
             }
 
             PracticeGradingGrant savedGrant = null;
@@ -264,7 +264,7 @@ namespace itexam_v2.Services.Practices
             }
             catch (Exception ex)
             {
-                return model_Result<PracticeGradingAccessResult>.Fail(ex.Message);
+                return model_Result<PracticeGradingAccessResult>.Fail(DriveBusyException.IsBusy(ex) ? DriveBusyException.UserMessage : SafeErrors.PublicMessage(ex, "Practice.GrantViewer", "Chưa thể cấp quyền chấm bài. Vui lòng thử lại."));
             }
 
             PracticeGradingGrant savedGrant = null;

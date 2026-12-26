@@ -1,0 +1,656 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.Data.Entity;
+using System.Data.Entity.Infrastructure;
+using System.Data.Entity.Migrations;
+using System.Data.Entity.Migrations.Infrastructure;
+using System.Data.SqlClient;
+using System.Globalization;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Web;
+using System.Web.Mvc;
+using System.Web.Routing;
+using itexam_v2.Common.Enums;
+using itexam_v2.Common.Models;
+using itexam_v2.Data;
+using itexam_v2.Helpers.Security;
+using itexam_v2.Helpers.Session;
+using itexam_v2.Migrations;
+using itexam_v2.Models.Auth;
+using itexam_v2.Models.Entities;
+using itexam_v2.Models.Exams;
+using itexam_v2.Services;
+using itexam_v2.Services.Auth;
+using itexam_v2.Services.Exams;
+using itexam_v2.Services.Questions;
+using Newtonsoft.Json;
+using NUnit.Framework;
+
+namespace itexam_v2.Tests
+{
+    [TestFixture]
+    [NonParallelizable]
+    public class SecurityAuditG1Tests
+    {
+        private const string PriorMigration = "202612250000000_AddExamResultPolicyAndAnswerRevision";
+        private const string ThrottleMigration = "202612260815000_AddLocalLoginThrottle";
+        private const string Sentinel = "SYNTHETIC_EXCEPTION_PRIVATE_PAYLOAD";
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MvcFailureIsGenericWithMatchingCorrelationAndCorrectStatus(bool json)
+        {
+            var error = new InvalidOperationException(Sentinel, new Exception("token=" + Sentinel));
+            string details = SafeErrors.Describe(error, "Fixture.Operation", "fixture-id");
+            Assert.That(details, Does.Contain("Fixture.Operation").And.Contain("fixture-id")
+                .And.Contain("InvalidOperationException").And.Not.Contain(Sentinel));
+            Assert.That(SafeErrors.PublicMessage(error, "Fixture.Operation"), Does.Not.Contain(Sentinel));
+
+            var http = new FakeHttpContext(json);
+            var context = new ExceptionContext(new ControllerContext(http, new RouteData(), new FixtureController()), error);
+            new SafeErrorFilter().OnException(context);
+            Assert.That(context.ExceptionHandled, Is.True);
+            Assert.That(http.FixtureResponse.StatusCode, Is.EqualTo(500));
+            Assert.That(http.FixtureResponse.TrySkipIisCustomErrors, Is.True);
+            Assert.That(http.FixtureResponse.SuppressFormsAuthenticationRedirect, Is.True);
+            Assert.That(http.FixtureResponse.FixtureCache.NoStore, Is.True);
+            string id = http.FixtureResponse.Headers[SafeErrors.CorrelationHeader];
+            Assert.That(Guid.TryParseExact(id, "N", out _), Is.True);
+            string rendered = json ? JsonConvert.SerializeObject(((JsonResult)context.Result).Data)
+                : ((ContentResult)context.Result).Content;
+            Assert.That(rendered, Does.Contain(id).And.Not.Contain(Sentinel).And.Not.Contain("InvalidOperationException"));
+
+            var missing = new ExceptionContext(new ControllerContext(http, new RouteData(), new FixtureController()),
+                new HttpException(404, Sentinel));
+            new SafeErrorFilter().OnException(missing);
+            Assert.That(http.FixtureResponse.StatusCode, Is.EqualTo(404));
+            Assert.That(SafeErrors.StatusCode(new HttpException(403, Sentinel)), Is.EqualTo(403));
+        }
+
+        [Test]
+        public void MvcErrorFilterDoesNotOverrideAlreadyHandledBusinessOrCsrfError()
+        {
+            var http = new FakeHttpContext(false);
+            var expected = new ContentResult { Content = "fixed business message" };
+            var ctx = new ExceptionContext(new ControllerContext(http, new RouteData(), new FixtureController()),
+                new HttpAntiForgeryException(Sentinel)) { ExceptionHandled = true, Result = expected };
+            new SafeErrorFilter().OnException(ctx);
+            Assert.That(ctx.Result, Is.SameAs(expected));
+            Assert.That(http.FixtureResponse.Headers[SafeErrors.CorrelationHeader], Is.Null);
+        }
+
+        [TestCase("Gmail API rejected the message (HTTP 403)", "gmail_http_403")]
+        [TestCase("Google rejected the delegated token request: invalid_grant", "delegation_invalid_grant")]
+        [TestCase("Gmail API rejected the message (HTTP 403) " + Sentinel, "unknown")]
+        [TestCase("token=" + Sentinel, "unknown")]
+        public void EmailDiagnosticOnlyAllowsFixedCodesAndStrictNumericStatus(string reason, string expectedCode)
+        {
+            var failure = new itexam_v2.Services.Email.EmailDeliveryException(
+                itexam_v2.Services.Email.EmailDeliveryStage.GmailApi, reason, new Exception(Sentinel));
+            string diagnostic = SafeErrors.Describe(failure, "Fixture.Email", "fixture-id");
+            Assert.That(diagnostic, Does.Contain("reason=" + expectedCode).And.Not.Contain(Sentinel).And.Not.Contain(reason));
+        }
+
+        [Test]
+        public void LocalLoginKeyNormalizationDoesNotTrustForwardedLists()
+        {
+            Assert.That(LocalLoginThrottle.CanonicalPeer("::ffff:192.0.2.1"), Is.EqualTo("192.0.2.1"));
+            Assert.That(LocalLoginThrottle.CanonicalPeer("2001:db8:abcd:12::1234"),
+                Is.EqualTo(LocalLoginThrottle.CanonicalPeer("2001:db8:abcd:12::5678")));
+            Assert.That(LocalLoginThrottle.CanonicalPeer("192.0.2.1, 10.1.2.3"), Is.EqualTo("unknown"));
+            Assert.That(LocalLoginThrottle.BucketKeys(7, "student-alias", "192.0.2.1"),
+                Is.EqualTo(LocalLoginThrottle.BucketKeys(7, "another-alias@example.test", "::ffff:192.0.2.1")));
+            Assert.That(LocalLoginThrottle.BucketKeys(0, " Unknown ", "192.0.2.1"),
+                Is.EqualTo(LocalLoginThrottle.BucketKeys(0, "unknown", "192.0.2.1")));
+            Assert.That(LocalLoginThrottle.BucketKeys(7, "example", "192.0.2.1").Distinct().Count(), Is.EqualTo(4));
+            Assert.That(LocalLoginThrottle.BucketKeys(7, "example", "192.0.2.1").All(key =>
+                key.Length == 64 && key.All(Uri.IsHexDigit)), Is.True);
+            Assert.That(((IMigrationMetadata)new AddLocalLoginThrottle()).Target,
+                Is.EqualTo(((IMigrationMetadata)new AddExamResultPolicyAndAnswerRevision()).Target));
+        }
+
+        [Test]
+        public async Task LocalLoginThrottleMigrationAndDistributedAdmissionAreAtomic()
+        {
+            string cs = LocalConnection("_Throttle");
+            var migrator = Migrator(cs);
+            // Use raw SQL for the exact old-schema boundary, so a later unrelated EF model
+            // migration does not make this 42<->43 rehearsal use a mismatched current DbContext.
+            migrator.Update(PriorMigration);
+            SqlExecute(cs, "ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL = 130");
+            SqlExecute(cs, @"INSERT dbo.Users(Username,FullName,Email,Role,SecurityStamp,IsActive,GoogleLinkPromptHandled,CreatedAt)
+                VALUES(N'audit-throttle-boundary',N'Synthetic inactive marker',N'audit-throttle-boundary@example.test',3,
+                'synthetic-boundary-stamp',0,1,GETDATE())");
+            int boundaryUsers = SqlInt(cs, "SELECT COUNT(*) FROM dbo.Users");
+            Assert.That(boundaryUsers, Is.GreaterThan(0));
+            Assert.That(SqlInt(cs, "SELECT CASE WHEN OBJECT_ID('dbo.LocalLoginThrottleBuckets') IS NULL THEN 1 ELSE 0 END"), Is.EqualTo(1));
+            migrator.Update(ThrottleMigration);
+            Assert.That(SqlInt(cs, "SELECT CAST(compatibility_level AS int) FROM sys.databases WHERE database_id = DB_ID()"), Is.EqualTo(130));
+            SqlExecute(cs, "INSERT dbo.LocalLoginThrottleBuckets VALUES(REPLICATE('B',64),DATEADD(minute,5,SYSUTCDATETIME()),1)");
+            // Only this operational migration is installed at the boundary, never a later
+            // model migration. This test rollback is confined to its private synthetic DB.
+            migrator.Update(PriorMigration);
+            Assert.That(SqlInt(cs, "SELECT CASE WHEN OBJECT_ID('dbo.LocalLoginThrottleBuckets') IS NULL THEN 1 ELSE 0 END"), Is.EqualTo(1));
+            Assert.That(SqlInt(cs, "SELECT COUNT(*) FROM dbo.Users"), Is.EqualTo(boundaryUsers));
+            migrator.Update(ThrottleMigration);
+            Assert.That(SqlInt(cs, "SELECT COUNT(*) FROM dbo.LocalLoginThrottleBuckets"), Is.Zero);
+            Assert.That(SqlInt(cs, "SELECT COUNT(*) FROM dbo.Users"), Is.EqualTo(boundaryUsers));
+            migrator.Update();
+            Assert.That(migrator.GetPendingMigrations(), Is.Empty);
+            int baselineUsers;
+            using (var db = Open(cs))
+            {
+                Assert.That(db.Database.CompatibleWithModel(true), Is.True);
+                baselineUsers = await db.Users.CountAsync();
+            }
+
+            // Independent SQL connections, one canonical account with multiple aliases and mapped IPv4.
+            const int account = 99101;
+            const string ip = "192.0.2.10";
+            var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var contenders = Enumerable.Range(0, 12).Select(async i =>
+            {
+                using (var db = Open(cs))
+                {
+                    await start.Task;
+                    return await new LocalLoginThrottle(db).TryReserveAsync(account, "alias-" + i,
+                        i % 2 == 0 ? ip : "::ffff:" + ip);
+                }
+            }).ToArray();
+            start.SetResult(true);
+            var reservations = await Task.WhenAll(contenders);
+            Assert.That(reservations.Count(r => r != null), Is.EqualTo(LocalLoginThrottle.PairLimit));
+            var successfulReservations = reservations.Where(r => r != null).ToArray();
+            var released = successfulReservations[0];
+            using (var db = Open(cs))
+            {
+                var throttle = new LocalLoginThrottle(db);
+                Assert.That(await throttle.TryReserveAsync(account, "same-account", ip), Is.Null);
+                await throttle.ReleaseVerifiedAsync(released);
+                Assert.That(await throttle.TryReserveAsync(account, "retry", ip), Is.Not.Null);
+            }
+            // Both admission and release take the same network/burst/account/pair locks in
+            // the same order. Overlap independent processes; every returned proof releases
+            // exactly one reservation, and each admitted retry adds exactly one new count.
+            var overlap = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releases = successfulReservations.Skip(1).Take(4).Select(async reservation =>
+            {
+                using (var db = Open(cs))
+                {
+                    await overlap.Task;
+                    await new LocalLoginThrottle(db).ReleaseVerifiedAsync(reservation);
+                }
+            }).ToArray();
+            var retries = Enumerable.Range(0, 4).Select(async i =>
+            {
+                using (var db = Open(cs))
+                {
+                    await overlap.Task;
+                    return await new LocalLoginThrottle(db).TryReserveAsync(account, "retry-" + i, ip);
+                }
+            }).ToArray();
+            overlap.SetResult(true);
+            await Task.WhenAll(releases);
+            var admittedRetries = await Task.WhenAll(retries);
+            int expectedCount = LocalLoginThrottle.PairLimit - releases.Length + admittedRetries.Count(r => r != null);
+            using (var db = Open(cs))
+            {
+                var throttle = new LocalLoginThrottle(db);
+                foreach (var row in released)
+                    Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", row.BucketKey).SingleAsync(), Is.EqualTo(expectedCount));
+                // A fresh account at the same school NAT is not pair-throttled.
+                Assert.That(await throttle.TryReserveAsync(99102, "other", ip), Is.Not.Null);
+                // Expire only the bounded synthetic rows, then reset the time window.
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.LocalLoginThrottleBuckets SET ExpiresAtUtc=DATEADD(second,-1,SYSUTCDATETIME())");
+                var newGeneration = await throttle.TryReserveAsync(account, "retry", ip);
+                Assert.That(newGeneration, Is.Not.Null);
+                await throttle.ReleaseVerifiedAsync(successfulReservations.Last()); // still outstanding in the expired generation
+                foreach (var row in newGeneration)
+                    Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", row.BucketKey).SingleAsync(), Is.EqualTo(1));
+            }
+
+            // Distributed attack across distinct networks still reaches the account ceiling.
+            for (int i = 1; i <= LocalLoginThrottle.AccountLimit; i++)
+                using (var db = Open(cs))
+                    Assert.That(await new LocalLoginThrottle(db).TryReserveAsync(99103, "target", "198.51.100." + i), Is.Not.Null);
+            using (var db = Open(cs))
+                Assert.That(await new LocalLoginThrottle(db).TryReserveAsync(99103, "target", "198.51.100.250"), Is.Null);
+
+            // Verified attempts give back their own reservation; common-NAT valid sign-ins
+            // do not accumulate the network counter. Use distinct account IDs.
+            const string schoolPeer = "203.0.113.40";
+            for (int i = 0; i < 35; i++)
+                using (var db = Open(cs))
+                {
+                    var limiter = new LocalLoginThrottle(db);
+                    var admitted = await limiter.TryReserveAsync(99200 + i, "school", schoolPeer);
+                    Assert.That(admitted, Is.Not.Null);
+                    await limiter.ReleaseVerifiedAsync(admitted);
+                }
+            using (var db = Open(cs))
+            {
+                var networkKeys = LocalLoginThrottle.BucketKeys(0, "", schoolPeer);
+                string networkKey = networkKeys[2], burstKey = networkKeys[3];
+                foreach (string key in new[] { networkKey, burstKey })
+                    Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", key).SingleAsync(), Is.Zero);
+                // Long aggregate suspicion tightens the short work budget, not a blanket
+                // 5-minute lockout of a school. Known and unknown identifiers use the same budget.
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.LocalLoginThrottleBuckets SET AttemptCount=@p0 WHERE BucketKey=@p1",
+                    LocalLoginThrottle.NetworkSuspicionThreshold, networkKey);
+                var limiter = new LocalLoginThrottle(db);
+                var newHealthy = await limiter.TryReserveAsync(99000, "healthy", schoolPeer);
+                Assert.That(newHealthy, Is.Not.Null);
+                await limiter.ReleaseVerifiedAsync(newHealthy);
+                Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", networkKey).SingleAsync(),
+                    Is.EqualTo(LocalLoginThrottle.NetworkSuspicionThreshold));
+                for (int i = 0; i < LocalLoginThrottle.SuspiciousPairLimit; i++)
+                    Assert.That(await limiter.TryReserveAsync(0, "unknown-spray", schoolPeer), Is.Not.Null);
+                Assert.That(await limiter.TryReserveAsync(0, "unknown-spray", schoolPeer), Is.Null);
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.LocalLoginThrottleBuckets SET AttemptCount=@p0, ExpiresAtUtc=DATEADD(second,30,SYSUTCDATETIME()) WHERE BucketKey=@p1",
+                    LocalLoginThrottle.SuspiciousBurstLimit, burstKey);
+                Assert.That(await limiter.TryReserveAsync(99001, "fresh-account", schoolPeer), Is.Null);
+                Assert.That(await limiter.TryReserveAsync(0, "another-unknown", schoolPeer), Is.Null);
+                // Expire only the short work window; long suspicion remains active.
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.LocalLoginThrottleBuckets SET ExpiresAtUtc=DATEADD(second,-1,SYSUTCDATETIME()) WHERE BucketKey=@p0", burstKey);
+                Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0 AND ExpiresAtUtc>SYSUTCDATETIME()", networkKey).SingleAsync(),
+                    Is.GreaterThanOrEqualTo(LocalLoginThrottle.NetworkSuspicionThreshold));
+                var afterShortWindow = await limiter.TryReserveAsync(99001, "fresh-account", schoolPeer);
+                Assert.That(afterShortWindow, Is.Not.Null);
+                await limiter.ReleaseVerifiedAsync(afterShortWindow);
+                Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", burstKey).SingleAsync(), Is.Zero);
+                // Old rows are removed without modifying active counters.
+                string staleKey = new string('A', 64);
+                await db.Database.ExecuteSqlCommandAsync("INSERT dbo.LocalLoginThrottleBuckets VALUES(@p0, DATEADD(hour,-2,SYSUTCDATETIME()),1)", staleKey);
+                await new LocalLoginThrottle(db).TryReserveAsync(99110, "cleaner", "203.0.113.55");
+                Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", staleKey).SingleAsync(), Is.Zero);
+                Assert.That(await db.Users.CountAsync(), Is.EqualTo(baselineUsers));
+            }
+
+            Assert.That(migrator.GetPendingMigrations(), Is.Empty);
+        }
+
+        [Test]
+        public async Task LocalPasswordEntryPointThrottlesAliasesReleasesCorrectProofAndFailsClosedWithoutTable()
+        {
+            string cs = LocalConnection("_SignIn");
+            var migrator = Migrator(cs);
+            migrator.Update();
+            string secret = Guid.NewGuid().ToString("N");
+            int userId;
+            using (var db = Open(cs))
+            {
+                var cls = await db.Classes.FirstAsync();
+                var user = NewStudent(cls, "audit-local-proof");
+                user.PasswordHash = PasswordHasherHelper.HashPassword(secret);
+                db.Users.Add(user);
+                await db.SaveChangesAsync();
+                userId = user.Id;
+            }
+            const string peer = "192.0.2.72";
+            var wrongUnknown = await SignIn(cs, "no-such-fixture", "invalid-password", peer);
+            for (int i = 0; i < LocalLoginThrottle.PairLimit; i++)
+            {
+                string alias = i % 2 == 0 ? " AUDIT-LOCAL-PROOF " : "audit-local-proof@example.test";
+                var wrong = await SignIn(cs, alias, "invalid-password", peer);
+                Assert.That(wrong.IsSuccess, Is.False);
+                Assert.That(wrong.Message, Is.EqualTo(wrongUnknown.Message));
+            }
+            var blocked = await SignIn(cs, "audit-local-proof", secret, peer);
+            Assert.That(blocked.IsSuccess, Is.False);
+            Assert.That(blocked.Message, Is.EqualTo(LocalLoginThrottle.RejectedMessage));
+            using (var db = Open(cs))
+            {
+                Assert.That(await db.Users.Where(u => u.Id == userId).Select(u => u.ActiveSessionStamp).SingleAsync(), Is.Null);
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.LocalLoginThrottleBuckets SET ExpiresAtUtc=DATEADD(second,-1,SYSUTCDATETIME())");
+                // Simulate an active suspicious aggregate with a fresh short and pair
+                // window. A true proof remains possible instead of blocking every student.
+                string aggregateKey = LocalLoginThrottle.BucketKeys(userId, "audit-local-proof", peer)[2];
+                await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.LocalLoginThrottleBuckets SET AttemptCount=@p0, ExpiresAtUtc=DATEADD(minute,5,SYSUTCDATETIME()) WHERE BucketKey=@p1",
+                    LocalLoginThrottle.NetworkSuspicionThreshold, aggregateKey);
+            }
+            var accepted = await SignIn(cs, "audit-local-proof", secret, peer);
+            Assert.That(accepted.IsSuccess, Is.True, accepted.Message);
+            string originalStamp;
+            using (var db = Open(cs))
+            {
+                originalStamp = await db.Users.Where(u => u.Id == userId).Select(u => u.ActiveSessionStamp).SingleAsync();
+                var keys = LocalLoginThrottle.BucketKeys(userId, "audit-local-proof", peer);
+                for (int i = 0; i < keys.Length; i++)
+                    Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", keys[i]).SingleAsync(),
+                        Is.EqualTo(i == 2 ? LocalLoginThrottle.NetworkSuspicionThreshold : 0));
+            }
+
+            // Actual password proof race on independent contexts, not just limiter calls:
+            // one correct and four incorrect proofs for the same account/aliases/peer.
+            int raceUserId;
+            using (var db = Open(cs))
+            {
+                var raceUser = NewStudent(await db.Classes.FirstAsync(), "audit-proof-race");
+                raceUser.PasswordHash = PasswordHasherHelper.HashPassword(secret);
+                db.Users.Add(raceUser);
+                await db.SaveChangesAsync();
+                raceUserId = raceUser.Id;
+            }
+            const string racePeer = "192.0.2.73";
+            var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var proofs = Enumerable.Range(0, 5).Select(async i =>
+            {
+                await start.Task;
+                return await SignIn(cs, i % 2 == 0 ? "audit-proof-race" : "audit-proof-race@example.test",
+                    i == 0 ? secret : "invalid-password", racePeer);
+            }).ToArray();
+            start.SetResult(true);
+            var proofResults = await Task.WhenAll(proofs);
+            Assert.That(proofResults.Count(r => r.IsSuccess), Is.EqualTo(1));
+            Assert.That(proofResults[0].IsSuccess, Is.True, proofResults[0].Message);
+            Assert.That(proofResults.Skip(1).All(r => !r.IsSuccess && r.Message == LocalLoginThrottle.InvalidCredentials), Is.True);
+            using (var db = Open(cs))
+            {
+                foreach (string key in LocalLoginThrottle.BucketKeys(raceUserId, "audit-proof-race", racePeer))
+                    Assert.That(await db.Database.SqlQuery<int>("SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", key).SingleAsync(), Is.EqualTo(4));
+                Assert.That(await db.Users.Where(u => u.Id == raceUserId).Select(u => u.ActiveSessionStamp).SingleAsync(), Is.Not.Null.And.Not.Empty);
+            }
+
+            // Independent SQL lock holder forces the documented 3-second app-lock limit.
+            // Even a correct password may not bypass an unavailable reservation.
+            const string lockedPeer = "192.0.2.74";
+            string lockedNetworkKey = LocalLoginThrottle.BucketKeys(userId, "audit-local-proof", lockedPeer)[2];
+            using (var blocker = new SqlConnection(cs))
+            {
+                blocker.Open();
+                using (var tx = blocker.BeginTransaction())
+                {
+                    using (var command = new SqlCommand(@"DECLARE @result int;
+                        EXEC @result=sys.sp_getapplock @Resource=@resource, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=3000;
+                        SELECT @result;", blocker, tx))
+                    {
+                        command.Parameters.AddWithValue("@resource", "ITExam.LocalLogin." + lockedNetworkKey);
+                        Assert.That(Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture), Is.GreaterThanOrEqualTo(0));
+                    }
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                    var timedOut = await SignIn(cs, "audit-local-proof", secret, lockedPeer);
+                    Assert.That(timedOut.IsSuccess, Is.False);
+                    Assert.That(timedOut.Message, Does.StartWith(LocalLoginThrottle.RejectedMessage).And.Not.Contain("lock"));
+                    Assert.That(timer.Elapsed, Is.LessThan(TimeSpan.FromSeconds(30)));
+                    tx.Rollback();
+                }
+            }
+            using (var db = Open(cs))
+            {
+                Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0", lockedNetworkKey).SingleAsync(), Is.Zero);
+                Assert.That(await db.Users.Where(u => u.Id == userId).Select(u => u.ActiveSessionStamp).SingleAsync(), Is.EqualTo(originalStamp));
+            }
+
+            // Simulate an unavailable operational table without rolling back any later model
+            // migration. Rename only in this fresh private DB; restore it even on assertion failure.
+            SqlExecute(cs, "EXEC sys.sp_rename N'dbo.LocalLoginThrottleBuckets', N'LocalLoginThrottleBuckets_FixtureUnavailable'");
+            try
+            {
+                var unavailable = await SignIn(cs, "audit-local-proof", secret, peer);
+                Assert.That(unavailable.IsSuccess, Is.False);
+                Assert.That(unavailable.Message, Does.StartWith(LocalLoginThrottle.RejectedMessage).And.Not.Contain("LocalLoginThrottleBuckets"));
+                using (var db = Open(cs))
+                    Assert.That(await db.Users.Where(u => u.Id == userId).Select(u => u.ActiveSessionStamp).SingleAsync(), Is.EqualTo(originalStamp));
+            }
+            finally
+            {
+                SqlExecute(cs, "EXEC sys.sp_rename N'dbo.LocalLoginThrottleBuckets_FixtureUnavailable', N'LocalLoginThrottleBuckets'");
+            }
+            Assert.That(migrator.GetPendingMigrations(), Is.Empty);
+        }
+
+        private static async Task<model_Result<UserSessionModel>> SignIn(string cs, string name, string password, string peer)
+        {
+            using (var db = Open(cs))
+            {
+                var session = new TestSession();
+                return await new AccountOrchestratorService(db, session, new AuthProviderFactory(), new AuthVerificationService(db, session))
+                    .SignInLocalAsync(new LoginViewModel { UsernameOrEmail = name, Password = password },
+                        new LoginDeviceAttempt { IpAddress = peer });
+            }
+        }
+
+        [Test]
+        public async Task SqlAuthorizationMatrixAppliesSchoolClassSubjectOwnerAndHistoricalScope()
+        {
+            string cs = LocalConnection("_Scope");
+            Migrator(cs).Update();
+            UserSessionModel teacher, student, otherStudent, otherTeacher, schoolAdmin, sysAdmin, orphanTeacher;
+            int ownClass, unassignedClass, archivedClass, crossClass, alternateClass, primary, alternate;
+            int ownAttempt, sameSchoolDeniedAttempt, otherAttempt, archivedAttempt, wrongSubjectAttempt;
+            int questionId, teacherAssignmentId;
+            using (var db = Open(cs))
+            {
+                var school = await db.Schools.SingleAsync();
+                var another = new School { SchoolCode = "AUDIT-S2", SchoolName = "Synthetic second school" };
+                db.Schools.Add(another);
+                var subject = await db.Subjects.FirstAsync();
+                var secondSubject = new Subject { SubjectCode = "AUDIT-S2", SubjectName = "Synthetic subject" };
+                db.Subjects.Add(secondSubject);
+                await db.SaveChangesAsync();
+                primary = subject.Id; alternate = secondSubject.Id;
+                var one = NewClass(school.Id, "Audit own");
+                var unassigned = NewClass(school.Id, "Audit unassigned");
+                var archived = NewClass(school.Id, "Audit archived", active: false);
+                var cross = NewClass(another.Id, "Audit cross");
+                var extra = NewClass(school.Id, "Audit secondary");
+                db.Classes.AddRange(new[] { one, unassigned, archived, cross, extra });
+                await db.SaveChangesAsync();
+                ownClass = one.Id; unassignedClass = unassigned.Id; archivedClass = archived.Id; crossClass = cross.Id; alternateClass = extra.Id;
+                var teacherUser = NewTeacher(school.Id, primary, "audit-teacher");
+                var otherTeacherUser = NewTeacher(another.Id, primary, "audit-other-teacher");
+                var ownerUser = NewStudent(one, "audit-owner");
+                var unassignedUser = NewStudent(unassigned, "audit-unassigned");
+                var archivedUser = NewStudent(archived, "audit-archived");
+                var otherUser = NewStudent(cross, "audit-cross");
+                db.Users.AddRange(new[] { teacherUser, otherTeacherUser, ownerUser, unassignedUser, archivedUser, otherUser });
+                await db.SaveChangesAsync();
+                teacher = Session(teacherUser); otherTeacher = Session(otherTeacherUser);
+                student = Session(ownerUser); otherStudent = Session(otherUser);
+                schoolAdmin = new UserSessionModel { Role = UserRole.Admin, SchoolId = school.Id };
+                sysAdmin = new UserSessionModel { Role = UserRole.Admin };
+                orphanTeacher = new UserSessionModel { Role = UserRole.Teacher, UserId = teacher.UserId, SubjectId = primary };
+                var assignment = Assign(teacherUser.Id, one, primary);
+                db.TeacherClassAssignments.AddRange(new[]
+                {
+                    assignment, Assign(teacherUser.Id, archived, primary), Assign(teacherUser.Id, extra, alternate),
+                    // An inconsistent cross-school assignment must not widen access.
+                    Assign(teacherUser.Id, cross, primary), Assign(otherTeacherUser.Id, cross, primary)
+                });
+                await db.SaveChangesAsync();
+                teacherAssignmentId = assignment.Id;
+                var exam = NewExam(school.Id, primary, teacherUser.Id, "Scope primary");
+                var wrongSubject = NewExam(school.Id, alternate, teacherUser.Id, "Scope alternate");
+                var outside = NewExam(another.Id, primary, otherTeacherUser.Id, "Scope outside");
+                db.Exams.AddRange(new[] { exam, wrongSubject, outside });
+                await db.SaveChangesAsync();
+                var a1 = NewAttempt(exam.Id, ownerUser);
+                var a2 = NewAttempt(exam.Id, unassignedUser);
+                var a3 = NewAttempt(outside.Id, otherUser);
+                var a4 = NewAttempt(exam.Id, archivedUser);
+                var a5 = NewAttempt(wrongSubject.Id, ownerUser);
+                db.ExamAttempts.AddRange(new[] { a1, a2, a3, a4, a5 });
+                await db.SaveChangesAsync();
+                ownAttempt = a1.Id; sameSchoolDeniedAttempt = a2.Id; otherAttempt = a3.Id; archivedAttempt = a4.Id; wrongSubjectAttempt = a5.Id;
+                var question = await db.Questions.FirstAsync(q => q.QuestionType != QuestionType.CloudPractice);
+                questionId = question.Id;
+                foreach (var a in new[] { a1, a2, a3, a4, a5 })
+                    db.ExamAttemptAnswers.Add(new ExamAttemptAnswer
+                    {
+                        AttemptId = a.Id, QuestionId = question.Id, MaxScoreAtStart = 10m,
+                        QuestionTypeAtStart = question.QuestionType, ContentHtmlAtStart = question.ContentHtml,
+                        OptionsJsonAtStart = question.OptionsJson, AnswerKeyJsonAtStart = question.AnswerKeyJson
+                    });
+                // No remote file access: authorized/denied file routes exercise the SQL byte branch.
+                db.ExamPracticeArtifacts.Add(new ExamPracticeArtifact
+                {
+                    AttemptId = a1.Id, QuestionId = question.Id, StudentId = ownerUser.Id,
+                    SchoolId = school.Id, AppType = WorkspaceAppType.DrawIO, Content = new byte[] { 1, 2, 3 },
+                    ContentType = "image/png", CapturedAt = DateTime.Now, CaptureError = "Fake provider path: " + Sentinel
+                });
+                await db.SaveChangesAsync();
+            }
+            using (var db = Open(cs))
+            {
+                var access = new AccessScopeService(db);
+                Assert.That(await access.GetAccessibleClassIdsAsync(teacher, subjectId: primary), Is.EquivalentTo(new[] { ownClass }));
+                Assert.That(await access.GetAccessibleClassIdsAsync(teacher, includeArchivedClasses: true, subjectId: primary), Is.EquivalentTo(new[] { ownClass, archivedClass }));
+                Assert.That(await access.GetAccessibleClassIdsAsync(teacher, subjectId: alternate), Is.EquivalentTo(new[] { alternateClass }));
+                Assert.That(await access.CanAccessClassAsync(teacher, crossClass, true, primary), Is.False);
+                Assert.That(await access.CanAccessClassAsync(teacher, unassignedClass, true, primary), Is.False);
+                Assert.That(await access.CanAccessClassAsync(orphanTeacher, ownClass, true, primary), Is.False);
+                Assert.That(await access.CanAccessStudentAsync(teacher, otherStudent.UserId), Is.False);
+                Assert.That(await access.CanAccessStudentAsync(student, student.UserId), Is.True);
+                Assert.That(await access.CanAccessStudentAsync(student, otherStudent.UserId), Is.False);
+                Assert.That(await access.CanAccessStudentAsync(schoolAdmin, student.UserId), Is.False);
+                var service = Workflow(db);
+                Assert.That((await service.GetAttemptResultAsync(ownAttempt, student, false)).IsSuccess, Is.True);
+                Assert.That((await service.GetAttemptResultAsync(ownAttempt, teacher, false)).IsSuccess, Is.True);
+                Assert.That((await service.GetAttemptResultAsync(archivedAttempt, teacher, false)).IsSuccess, Is.True);
+                Assert.That((await service.GetAttemptResultAsync(ownAttempt, otherStudent, false)).IsSuccess, Is.False);
+                Assert.That((await service.GetAttemptResultAsync(otherAttempt, teacher, false)).IsSuccess, Is.False);
+                Assert.That((await service.GetAttemptResultAsync(sameSchoolDeniedAttempt, teacher, false)).IsSuccess, Is.False);
+                Assert.That((await service.GetAttemptResultAsync(wrongSubjectAttempt, teacher, false)).IsSuccess, Is.False);
+                Assert.That((await service.GetAttemptResultAsync(ownAttempt, otherTeacher, false)).IsSuccess, Is.False);
+                Assert.That((await service.GetAttemptResultAsync(otherAttempt, schoolAdmin, false)).IsSuccess, Is.False);
+                Assert.That((await service.GetAttemptResultAsync(ownAttempt, schoolAdmin, false)).IsSuccess, Is.True);
+                Assert.That((await service.GetAttemptResultAsync(otherAttempt, sysAdmin, false)).IsSuccess, Is.True);
+                Assert.That((await service.GetPracticeArtifactAsync(ownAttempt, questionId, student)).Data.Content, Is.EqualTo(new byte[] { 1, 2, 3 }));
+                Assert.That((await service.GetPracticeArtifactAsync(ownAttempt, questionId, otherStudent)).IsSuccess, Is.False);
+                Assert.That((await service.GetPracticeArtifactAsync(ownAttempt, questionId, otherTeacher)).IsSuccess, Is.False);
+                Assert.That((await service.GetPracticeArtifactAsync(ownAttempt, questionId, schoolAdmin)).IsSuccess, Is.False);
+                var input = new ExamAttemptGradeInputModel { AttemptId = ownAttempt, Score = "4" };
+                Assert.That((await service.GradeAttemptAsync(input, otherTeacher)).IsSuccess, Is.False);
+                Assert.That((await service.GradeAttemptAsync(input, schoolAdmin)).IsSuccess, Is.False);
+                Assert.That((await service.GradeAttemptAsync(input, student)).IsSuccess, Is.False);
+                Assert.That(await db.ExamAttempts.Where(a => a.Id == ownAttempt).Select(a => a.TotalScore).SingleAsync(), Is.Zero);
+                Assert.That((await service.GradeAttemptAsync(input, teacher)).IsSuccess, Is.True);
+                Assert.That(await db.ExamAttempts.Where(a => a.Id == ownAttempt).Select(a => a.TotalScore).SingleAsync(), Is.EqualTo(4m));
+            }
+            // Reassignment must take effect even while an authenticated teacher session exists.
+            using (var db = Open(cs))
+            {
+                var assignment = await db.TeacherClassAssignments.SingleAsync(a => a.Id == teacherAssignmentId);
+                assignment.IsActive = false;
+                await db.SaveChangesAsync();
+            }
+            using (var db = Open(cs))
+            {
+                var service = Workflow(db);
+                Assert.That((await service.GetAttemptResultAsync(ownAttempt, teacher, false)).IsSuccess, Is.False);
+                Assert.That((await service.VoidAttemptAsync(new VoidExamAttemptInputModel { AttemptId = ownAttempt }, teacher)).IsSuccess, Is.False);
+                Assert.That(await db.ExamAttempts.Where(a => a.Id == ownAttempt).Select(a => a.VoidedAtUtc).SingleAsync(), Is.Null);
+                var projected = await db.ExamPracticeArtifacts.Where(a => a.AttemptId == ownAttempt)
+                    .Select(ExamWorkflowService.ArtifactSummary).SingleAsync();
+                Assert.That(projected.CaptureError, Is.EqualTo(SafeErrors.CaptureFailureNotice).And.Not.Contain(Sentinel));
+                Assert.That(await db.ExamPracticeArtifacts.Where(a => a.AttemptId == ownAttempt).Select(a => a.CaptureError).SingleAsync(),
+                    Does.Contain(Sentinel), "Do not mutate historical evidence when redacting it at projection.");
+            }
+        }
+
+        private static SchoolClass NewClass(int school, string name, bool active = true) => new SchoolClass
+        { SchoolId = school, ClassName = name, Grade = GradeLevel.Grade6, SchoolYear = active ? "2026-2027" : "2025-2026", IsActive = active };
+        private static AppUser NewStudent(SchoolClass cls, string name) => new AppUser
+        { Username = name, FullName = name, Email = name + "@example.test", Role = UserRole.Student, SchoolId = cls.SchoolId, ClassId = cls.Id };
+        private static AppUser NewTeacher(int school, int subject, string name) => new AppUser
+        { Username = name, FullName = name, Email = name + "@example.test", Role = UserRole.Teacher, SchoolId = school, SubjectId = subject };
+        private static TeacherClassAssignment Assign(int teacher, SchoolClass cls, int subject) => new TeacherClassAssignment
+        { TeacherId = teacher, ClassId = cls.Id, SubjectId = subject, SchoolYear = cls.SchoolYear };
+        private static Exam NewExam(int school, int subject, int teacher, string title) => new Exam
+        { SchoolId = school, SubjectId = subject, CreatedByUserId = teacher, Grade = GradeLevel.Grade6, Title = title, AllowStudentViewResult = true, IsPublished = true };
+        private static ExamAttempt NewAttempt(int exam, AppUser student) => new ExamAttempt
+        { ExamId = exam, StudentId = student.Id, ClassId = student.ClassId, ExpiresAt = DateTime.Now, SubmitTime = DateTime.Now, Status = ExamAttemptStatus.Submitted };
+        private static UserSessionModel Session(AppUser user) => new UserSessionModel
+        { UserId = user.Id, Role = user.Role, Username = user.Username, SchoolId = user.SchoolId, ClassId = user.ClassId, SubjectId = user.SubjectId, Grade = GradeLevel.Grade6 };
+        private static ExamWorkflowService Workflow(ItExamDbContext db) =>
+            new ExamWorkflowService(db, new AuthVerificationService(db, new TestSession()), new QuestionStrategyFactory());
+        private static ItExamDbContext Open(string connectionString)
+        {
+            var db = new ItExamDbContext();
+            db.Database.Connection.ConnectionString = connectionString;
+            return db;
+        }
+        private static DbMigrator Migrator(string cs) =>
+            new DbMigrator(new Configuration { TargetDatabase = new DbConnectionInfo(cs, "System.Data.SqlClient") });
+
+        private static void SqlExecute(string cs, string sql)
+        {
+            using (var connection = new SqlConnection(cs))
+            using (var command = new SqlCommand(sql, connection))
+            {
+                connection.Open();
+                command.ExecuteNonQuery();
+            }
+        }
+
+        private static int SqlInt(string cs, string sql)
+        {
+            using (var connection = new SqlConnection(cs))
+            using (var command = new SqlCommand(sql, connection))
+            {
+                connection.Open();
+                return Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+            }
+        }
+
+        private static string LocalConnection(string suffix)
+        {
+            string configured = Environment.GetEnvironmentVariable("ITEXAM_SECURITY_TEST_SQL");
+            if (string.IsNullOrWhiteSpace(configured))
+                Assert.Ignore("Set ITEXAM_SECURITY_TEST_SQL for a fresh private LocalDB database.");
+            var sql = new SqlConnectionStringBuilder(configured);
+            Assert.That(sql.DataSource, Is.EqualTo(@"(localdb)\ITExam_CI").IgnoreCase);
+            Assert.That(sql.IntegratedSecurity, Is.True);
+            Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_Security_"));
+            Assert.That(sql.AttachDBFilename, Is.Empty);
+            Assert.That(sql.FailoverPartner, Is.Empty);
+            sql.InitialCatalog += suffix;
+            return sql.ConnectionString;
+        }
+
+        private sealed class TestSession : ISessionHelper
+        {
+            private UserSessionModel _value;
+            public UserSessionModel GetCurrentSession() => _value;
+            public void SetSession(UserSessionModel session) => _value = session;
+            public void SetAuthCookie(UserSessionModel session) { }
+            public void RenewAuthCookie(string username, TimeSpan minimumLifetime) { }
+            public void ClearSession() => _value = null;
+        }
+
+        private sealed class FixtureController : Controller { }
+        private sealed class FakeHttpContext : HttpContextBase
+        {
+            private readonly FakeRequest _request;
+            internal FakeResponse FixtureResponse { get; } = new FakeResponse();
+            internal FakeHttpContext(bool json) { _request = new FakeRequest(json); }
+            public override HttpRequestBase Request => _request;
+            public override HttpResponseBase Response => FixtureResponse;
+        }
+        private sealed class FakeRequest : HttpRequestBase
+        {
+            internal FakeRequest(bool json) { if (json) Headers["X-Requested-With"] = "XMLHttpRequest"; }
+            public override NameValueCollection Headers { get; } = new NameValueCollection();
+            public override string[] AcceptTypes => new[] { "text/html" };
+            public override string ContentType => "application/x-www-form-urlencoded";
+        }
+        private sealed class FakeResponse : HttpResponseBase
+        {
+            public override NameValueCollection Headers { get; } = new NameValueCollection();
+            internal FakeCache FixtureCache { get; } = new FakeCache();
+            public override HttpCachePolicyBase Cache => FixtureCache;
+            public override int StatusCode { get; set; }
+            public override bool TrySkipIisCustomErrors { get; set; }
+            public override bool SuppressFormsAuthenticationRedirect { get; set; }
+            public override void Clear() { }
+        }
+        private sealed class FakeCache : HttpCachePolicyBase
+        {
+            internal bool NoStore;
+            public override void SetNoStore() => NoStore = true;
+            public override void SetCacheability(HttpCacheability cacheability) { }
+        }
+    }
+}

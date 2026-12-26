@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Web;
@@ -53,9 +54,10 @@ namespace itexam_v2.Controllers
         /// </summary>
         [HttpGet]
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
-        public async Task<ActionResult> Index()
+        public async Task<ActionResult> Index(int? retakeExamId = null)
         {
-            Response.Cache.SetNoStore();
+            SetExamNavigationHeaders();
+            ViewBag.RetakeExamId = retakeExamId;
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _examService.GetAvailableExamsForStudentAsync(currentUser);
 
@@ -68,13 +70,17 @@ namespace itexam_v2.Controllers
         }
 
         /// <summary>
-        /// Trang làm bài kiểm tra (Tự động khởi tạo lượt mới hoặc khôi phục lượt đang làm dở).
+        /// Đọc lượt thi hiện có (kể cả khi tải lại trang). GET không tạo hoặc nộp lượt thi.
         /// </summary>
         [HttpGet]
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
-        public async Task<ActionResult> TakeExam(int id, string accessCode = null, bool resumeOnly = false)
+        public async Task<ActionResult> TakeExam(int id)
         {
-            var result = await _examService.StartOrResumeAttemptAsync(id, accessCode, resumeOnly);
+            SetExamNavigationHeaders();
+            // Old links containing a code must not render a page at a sensitive URL.
+            if (HasAccessCodeQuery())
+                return RedirectToAction(nameof(TakeExam), new { id });
+            var result = await _examService.ReadExistingAttemptAsync(id);
             if (!result.IsSuccess)
             {
                 TempData["ErrorMessage"] = result.Message;
@@ -82,11 +88,57 @@ namespace itexam_v2.Controllers
             }
 
             if (result.Data.IsFinalized)
-            {
                 return RedirectToAction("Result", new { id = result.Data.AttemptId });
+            return View(result.Data);
+        }
+
+        /// <summary>Chỉ tạo/tiếp tục lượt thi bằng hành động POST đã được xác thực.</summary>
+        [HttpPost]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
+        public async Task<ActionResult> StartExam(int id, bool resumeOnly = false)
+        {
+            SetExamNavigationHeaders();
+            // Do not use the MVC value provider for the room code: it also reads the query string.
+            // Read only this untrusted form field. It is compared, never echoed or rendered.
+            var codes = Request.Unvalidated.Form.GetValues("accessCode");
+            if (HasAccessCodeQuery() || (codes != null && codes.Length != 1))
+            {
+                TempData["ErrorMessage"] = "Vui lòng nhập mã vào phòng thi bằng biểu mẫu.";
+                return RedirectToAction("Index");
+            }
+            var result = await _examService.StartOrResumeAttemptAsync(id, codes?.SingleOrDefault(), resumeOnly);
+            if (!result.IsSuccess)
+            {
+                TempData["ErrorMessage"] = result.Message;
+                return RedirectToAction("Index");
             }
 
-            return View(result.Data);
+            // Post/Redirect/Get: neither a refresh nor a referrer contains the room code.
+            if (result.Data.IsFinalized)
+                return RedirectToAction("Result", new { id = result.Data.AttemptId });
+            return RedirectToAction(nameof(TakeExam), new { id });
+        }
+
+
+        [ActionName(nameof(StartExam))]
+        [AcceptVerbs(HttpVerbs.Get | HttpVerbs.Head)]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        public ActionResult StartExamWrongVerb()
+        {
+            Response.Cache.SetNoStore();
+            Response.TrySkipIisCustomErrors = true;
+            Response.AppendHeader("Allow", "POST");
+            return new HttpStatusCodeResult(405);
+        }
+
+        private bool HasAccessCodeQuery() => Array.Exists(Request.Unvalidated.QueryString.AllKeys,
+            key => string.Equals(key, "accessCode", StringComparison.OrdinalIgnoreCase));
+
+        private void SetExamNavigationHeaders()
+        {
+            Response.Cache.SetNoStore();
+            Response.AppendHeader("Referrer-Policy", "no-referrer");
         }
 
         [HttpGet]
@@ -275,8 +327,9 @@ namespace itexam_v2.Controllers
         /// <summary>
         /// Cấp quyền chỉ xem tạm thời trên tệp Google Drive gốc đã khóa cho đúng giáo viên phụ trách để chấm bài.
         /// </summary>
-        [HttpGet]
+        [HttpPost]
         [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        [ValidateAntiForgeryToken]
         public async Task<ActionResult> OpenOriginalPractice(int attemptId, int questionId)
         {
             Response.Cache.SetCacheability(HttpCacheability.NoCache);
@@ -290,6 +343,18 @@ namespace itexam_v2.Controllers
             }
 
             return Redirect(result.Data.ViewUrl);
+        }
+
+
+        [ActionName(nameof(OpenOriginalPractice))]
+        [AcceptVerbs(HttpVerbs.Get | HttpVerbs.Head)]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public ActionResult OpenOriginalPracticeWrongVerb()
+        {
+            Response.Cache.SetNoStore();
+            Response.TrySkipIisCustomErrors = true;
+            Response.AppendHeader("Allow", "POST");
+            return new HttpStatusCodeResult(405);
         }
 
         [HttpGet]

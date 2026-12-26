@@ -616,7 +616,7 @@ namespace itexam_v2.Services.Admin
                 catch (Exception ex)
                 {
                     tx.Rollback();
-                    return model_Result<RolloverPreviewResultViewModel>.Fail("Lỗi khi thực hiện chuyển lớp: " + ex.Message);
+                    return model_Result<RolloverPreviewResultViewModel>.Fail(SafeErrors.PublicMessage(ex, "SchoolYear.Rollover", "Chưa thể chuyển lớp. Vui lòng thử lại."));
                 }
             }
         }

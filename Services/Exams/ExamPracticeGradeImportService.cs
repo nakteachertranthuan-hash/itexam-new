@@ -538,7 +538,9 @@ namespace itexam_v2.Services.Exams
                             CapturedAt = a.CapturedAt,
                             DriveLockedAt = a.DriveLockedAt,
                             DriveVerifiedAtUtc = a.DriveVerifiedAtUtc,
-                            CaptureError = a.CaptureError
+                            CaptureError = a.CaptureError == null || a.CaptureError == "" ? a.CaptureError :
+                    (a.CaptureError.StartsWith("Tệp bị sửa lúc ") || a.CaptureError.StartsWith("Tệp có chỉnh sửa của "))
+                        ? SafeErrors.LateCaptureNotice : SafeErrors.CaptureFailureNotice
                         }
                     })
                     .ToListAsync();
@@ -680,7 +682,9 @@ namespace itexam_v2.Services.Exams
                             CapturedAt = a.CapturedAt,
                             DriveLockedAt = a.DriveLockedAt,
                             DriveVerifiedAtUtc = a.DriveVerifiedAtUtc,
-                            CaptureError = a.CaptureError
+                            CaptureError = a.CaptureError == null || a.CaptureError == "" ? a.CaptureError :
+                    (a.CaptureError.StartsWith("Tệp bị sửa lúc ") || a.CaptureError.StartsWith("Tệp có chỉnh sửa của "))
+                        ? SafeErrors.LateCaptureNotice : SafeErrors.CaptureFailureNotice
                         }
                     })
                     .ToListAsync();

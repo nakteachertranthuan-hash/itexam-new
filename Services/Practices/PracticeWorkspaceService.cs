@@ -25,6 +25,7 @@ namespace itexam_v2.Services.Practices
         Task<model_Result<StudentPracticeImage>> GetDrawingAsync(int practiceId, UserSessionModel currentUser);
         Task<bool> HasDrawingAsync(int practiceId);
         Task<model_Result<StudentPractice>> StartOrResumePracticeAsync(int topicId, UserSessionModel currentUser);
+        Task<model_Result<StudentPractice>> GetOpenedWorkspaceAsync(int topicId, UserSessionModel currentUser);
         Task<model_Result<bool>> GetPracticeFileStatusAsync(int practiceId, UserSessionModel currentUser);
         Task<model_Result<bool>> CloseAndDowngradePracticeAsync(int practiceId, UserSessionModel currentUser, bool markAsSubmitted = true,
             Guid? openedToken = null);
@@ -233,7 +234,7 @@ namespace itexam_v2.Services.Practices
             catch (Exception ex)
             {
                 if (DriveBusyException.IsBusy(ex)) return model_Result<StudentPractice>.Fail(DriveBusyException.UserMessage);
-                return model_Result<StudentPractice>.Fail($"Lỗi khởi tạo bài thực hành trên đám mây: {ex.Message}");
+                return model_Result<StudentPractice>.Fail(SafeErrors.PublicMessage(ex, "Practice.Start", "Chưa thể khởi tạo bài thực hành. Vui lòng thử lại."));
             }
             finally
             {
@@ -267,6 +268,50 @@ namespace itexam_v2.Services.Practices
             _db.Entry(practice).State = EntityState.Detached;
             practice.Topic = topic;
             return model_Result<StudentPractice>.Success(practice, PracticeDriveQueue.PreparingMessage);
+        }
+
+
+        /// <summary>
+        /// Read only: a refresh/status poll must not create a practice, renew a
+        /// drawing session, enqueue/cancel work or reopen Drive permission.
+        /// </summary>
+        public async Task<model_Result<StudentPractice>> GetOpenedWorkspaceAsync(int topicId, UserSessionModel currentUser)
+        {
+            if (currentUser == null || !currentUser.IsStudent || !currentUser.Grade.HasValue)
+                return model_Result<StudentPractice>.Fail("Không tìm thấy bài thực hành.");
+
+            var topic = await AccessScopeService.PracticeTopicsInSchool(_db.PracticeTopics.AsNoTracking(), currentUser.SchoolId)
+                .FirstOrDefaultAsync(t => t.Id == topicId && t.IsPublished);
+            if (topic == null || !_accessScope.CanStudentAccessMaterial(currentUser, topic.SchoolId, topic.Grade, currentUser.Grade.Value))
+                return model_Result<StudentPractice>.Fail("Không tìm thấy bài thực hành hoặc bài đã bị khóa.");
+
+            int? classId = currentUser.ClassId;
+            var practice = await _db.StudentPractices.AsNoTracking()
+                .Where(p => p.TopicId == topic.Id && p.StudentId == currentUser.UserId &&
+                    (!classId.HasValue || p.ClassId == classId || !p.ClassId.HasValue))
+                .OrderByDescending(p => p.Id).FirstOrDefaultAsync();
+            if (practice == null)
+                return model_Result<StudentPractice>.Fail("Vui lòng bấm Bắt đầu thực hành trong danh sách.");
+            string blocked = ReopenBlockReason(practice);
+            if (blocked != null) return model_Result<StudentPractice>.Fail(blocked);
+            practice.Topic = topic;
+
+            if (practice.AppType != WorkspaceAppType.DrawIO)
+            {
+                var reopen = await _db.PracticeDriveJobs.AsNoTracking().SingleOrDefaultAsync(j =>
+                    j.Kind == PracticeDriveJobKind.ReopenPracticeFile && j.TargetId == practice.Id);
+                if (practice.IsPreparingFile || PracticeDriveQueue.IsReopenPending(reopen) || reopen?.FailedAtUtc.HasValue == true)
+                    return model_Result<StudentPractice>.Success(practice, PracticeDriveQueue.PreparingMessage);
+                if (!practice.UsesPrivateStorage)
+                    return model_Result<StudentPractice>.Fail("Tệp cũ chưa được chuyển sang chế độ riêng tư. Em vẫn có thể xem lại bài làm.");
+            }
+
+            if (practice.Status != PracticeStatus.InProgress ||
+                practice.AccessMode != WorkspaceAccessMode.AnyoneCanEdit ||
+                (practice.EditExpiresAt.HasValue && practice.EditExpiresAt.Value <= DateTime.Now))
+                return model_Result<StudentPractice>.Fail("Bài thực hành chưa được mở hoặc đã hết thời gian. Vui lòng xác nhận mở lại từ danh sách.");
+
+            return model_Result<StudentPractice>.Success(practice);
         }
 
         public async Task<model_Result<bool>> GetPracticeFileStatusAsync(int practiceId, UserSessionModel currentUser)
@@ -703,7 +748,7 @@ namespace itexam_v2.Services.Practices
             catch (Exception ex)
             {
                 if (DriveBusyException.IsBusy(ex)) return model_Result<bool>.Fail(DriveBusyException.UserMessage);
-                return model_Result<bool>.Fail($"Lỗi khi thu hồi quyền chỉnh sửa bài thực hành: {ex.Message}");
+                return model_Result<bool>.Fail(SafeErrors.PublicMessage(ex, "Practice.Close", "Chưa thể thu hồi quyền chỉnh sửa bài thực hành. Vui lòng thử lại."));
             }
         }
 

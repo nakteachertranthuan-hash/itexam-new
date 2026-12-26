@@ -269,7 +269,7 @@ OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserte
                 }
                 catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
                 {
-                    error = DriveBusyException.IsBusy(ex) ? DriveBusyException.UserMessage : ex.GetType().Name + ": " + ex.Message;
+                    error = DriveBusyException.IsBusy(ex) ? DriveBusyException.UserMessage : SafeErrors.PublicMessage(ex, "PracticeDrive.Job", "Chưa hoàn tất xử lý bài thực hành. Vui lòng thử lại.");
                     permanent = ex is InvalidOperationException;
                     Trace.TraceWarning("Practice Drive job failed: jobId={0}; kind={1}; try={2}; exception={3}",
                         claim.Id, claim.JobKind, claim.Attempts, ex.GetType().Name);

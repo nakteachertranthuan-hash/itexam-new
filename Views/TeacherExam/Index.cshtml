@@ -2253,16 +2253,16 @@
         }
 
         function loadExamsManagerList() {
-            $.getJSON('@Url.Action("FilterExams", "TeacherExam")', {
+            $.post('@Url.Action("FilterExams", "TeacherExam")', {
+                __RequestVerificationToken: getAntiForgeryToken(),
                 Grade: $('#mgr-filter-grade').val(),
                 IsPublished: $('#mgr-filter-status').val(),
-                Keyword: $('#mgr-filter-keyword').val(),
-                _t: new Date().getTime()
+                Keyword: $('#mgr-filter-keyword').val()
             }, function (res) {
                 if (res && res.IsSuccess && Array.isArray(res.Data)) {
                     renderExamsManagerTable(res.Data);
                 }
-            });
+            }, 'json');
         }
 
         function renderExamsManagerTable(exams) {

@@ -14,7 +14,11 @@
             </div>
             <div id="practice-file-failed" class="d-none" role="alert">
                 <p class="text-danger mb-3" id="practice-file-failed-message"></p>
-                <a class="btn btn-primary btn-sm" href="@Url.Action("Workspace", "Practice", new { topicId = Model.TopicId })">Thử lại</a>
+                <form class="d-inline-block" method="post" action="@Url.Action("OpenWorkspace", "Practice")">
+                    @Html.AntiForgeryToken()
+                    <input type="hidden" name="topicId" value="@Model.TopicId" />
+                    <button type="submit" class="btn btn-primary btn-sm">Thử lại</button>
+                </form>
                 <a class="btn btn-outline-secondary btn-sm ms-2" href="@Url.Action("Index", "Practice")">Quay lại danh sách</a>
             </div>
         </div>
