@@ -1,6 +1,6 @@
 # Disposable GitHub-hosted Windows load lab. No production/hosting/Drive access.
 $ErrorActionPreference='Stop'
-if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-ci-load-probe-verified' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable GitHub-hosted experimental branch only.'}
+if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-ci-load-mwa-recycle' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable GitHub-hosted experimental branch only.'}
 if(-not [string]::IsNullOrEmpty($env:CI_SCHEMA_TOKEN)){throw 'Pinned artifact token must not be present in full lab step.'}
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if((& git -C $repo rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'Checkout mismatch.'}
@@ -74,13 +74,71 @@ function Config($root){
  try{$v=New-Object byte[] 64;$d=New-Object byte[] 32;$rng.GetBytes($v);$rng.GetBytes($d);$vk=[BitConverter]::ToString($v).Replace('-','');$dk=[BitConverter]::ToString($d).Replace('-','')}finally{$rng.Dispose()}
  ('<machineKey validationKey="'+$vk+'" decryptionKey="'+$dk+'" validation="HMACSHA256" decryption="AES"/>')|Set-Content -LiteralPath (Join-Path $private 'machineKey.config') -Encoding UTF8
 }
-function Pids{
- $output=& (Join-Path $env:WINDIR 'System32\inetsrv\appcmd.exe') list wp "/apppool.name:$pool"
- if($LASTEXITCODE -ne 0){throw 'appcmd failed.'}
- return @($output|ForEach-Object{if($_ -match '^WP "([0-9]+)"'){[int]$Matches[1]}})
+# Fresh MWA snapshot, validated on the separate disposable FunctionalQA lab.
+# No appcmd, no treating a failed enumeration as zero workers.
+function ReadOwnedIisState{
+ Need ($script:createdPool -and $script:createdSite -and $pool -ceq 'ITExamLoadLab') 'Only the owned disposable IIS resources may be inspected.'
+ $manager=[Microsoft.Web.Administration.ServerManager]::new()
+ try{
+  $siteObj=$manager.Sites[$pool];$poolObj=$manager.ApplicationPools[$pool]
+  Need ($null -ne $siteObj -and $null -ne $poolObj -and $siteObj.Name -ceq $pool -and $poolObj.Name -ceq $pool) 'Owned site/pool missing or mismatched.'
+  $app=$siteObj.Applications['/'];Need ($null -ne $app -and $app.Path -ceq '/' -and $app.ApplicationPoolName -ceq $pool) 'Owned root application/pool mismatch.'
+  $dir=$app.VirtualDirectories['/']
+  Need ($null -ne $dir -and $dir.Path -ceq '/' -and [IO.Path]::GetFullPath($dir.PhysicalPath).TrimEnd('\') -ieq [IO.Path]::GetFullPath($site).TrimEnd('\')) 'Owned site physical root mismatch.'
+  $bindings=@($siteObj.Bindings|ForEach-Object{$_})
+  Need ($bindings.Count -eq 1 -and $bindings[0].Protocol -ceq 'https' -and $bindings[0].BindingInformation -ceq "127.0.0.1:$($webPort):$hostName") 'Owned binding mismatch.'
+  $shutdown=[double]$poolObj.ProcessModel.ShutdownTimeLimit.TotalSeconds
+  $startup=[double]$poolObj.ProcessModel.StartupTimeLimit.TotalSeconds
+  Need ($shutdown -gt 0 -and $shutdown -le 110 -and $startup -gt 0 -and $startup -le 110) 'Owned worker shutdown/startup limit outside accepted bounds.'
+  $ids=@($manager.WorkerProcesses|Where-Object{$_.AppPoolName -ceq $pool}|ForEach-Object{[int]$_.ProcessId})
+  Need (@($ids|Where-Object{$_ -le 0}).Count -eq 0 -and @($ids|Sort-Object -Unique).Count -eq $ids.Count) 'Invalid MWA worker identities.'
+  return [pscustomobject]@{site=$siteObj.State.ToString();pool=$poolObj.State.ToString();shutdown=$shutdown;startup=$startup;ids=$ids}
+ }finally{$manager.Dispose()}
 }
-function OnePid{
- for($i=0;$i -lt 30;$i++){$p=@(Pids);if($p.Count -eq 1){return $p[0]};Start-Sleep -Milliseconds 500};throw 'Expected exactly one lab IIS worker.'
+function ReadExactOsProcess([int]$workerId){
+ $cim=Get-CimInstance Win32_Process -Filter "ProcessId=$workerId" -ErrorAction Stop
+ if($null -eq $cim){return $null}
+ try{$proc=Get-Process -Id $workerId -ErrorAction Stop}catch{
+  if($null -eq (Get-CimInstance Win32_Process -Filter "ProcessId=$workerId" -ErrorAction Stop)){return $null}
+  throw
+ }
+ try{return [pscustomobject]@{proc=$proc;cim=$cim;ticks=$proc.StartTime.ToUniversalTime().Ticks}}catch{
+  if($null -eq (Get-CimInstance Win32_Process -Filter "ProcessId=$workerId" -ErrorAction Stop)){return $null}
+  throw
+ }
+}
+function ReadVerifiedOwnedWorker([int]$workerId){
+ Need ($workerId -gt 0 -and $webSid) 'Owned worker identity scope unavailable.'
+ $os=ReadExactOsProcess $workerId
+ if($null -eq $os){return $null}
+ Need ($os.proc.ProcessName -ieq 'w3wp') 'Owned MWA worker OS name mismatch.'
+ $owner=Invoke-CimMethod -InputObject $os.cim -MethodName GetOwnerSid -ErrorAction Stop
+ Need ($owner.ReturnValue -eq 0 -and $owner.Sid -ceq $webSid) 'Owned MWA worker SID mismatch.'
+ return [pscustomobject]@{id=$workerId;ticks=$os.ticks}
+}
+function OneOwnedWorker{
+ for($i=0;$i -lt 30;$i++){
+  $state=ReadOwnedIisState
+  Need ($state.site -ceq 'Started' -and $state.pool -ceq 'Started' -and @($state.ids).Count -le 1) 'Expected one started owned lab worker.'
+  if(@($state.ids).Count -eq 1){
+   $identity=ReadVerifiedOwnedWorker $state.ids[0]
+   if($identity){
+    $again=ReadOwnedIisState
+    if($again.site -ceq 'Started' -and $again.pool -ceq 'Started' -and @($again.ids).Count -eq 1 -and $again.ids[0] -eq $identity.id){$confirmed=ReadVerifiedOwnedWorker $identity.id;if($confirmed -and $confirmed.ticks -eq $identity.ticks){return $confirmed}}
+   }
+  }
+  Start-Sleep -Milliseconds 500
+ }
+ throw 'Expected exactly one verified MWA lab IIS worker.'
+}
+function TrackedOwnedWorkersExited($tracked){
+ foreach($entry in $tracked.Values){
+  $os=ReadExactOsProcess $entry.id
+  if($null -eq $os){continue}
+  # A reused PID is not the tracked old worker. Never kill any PID.
+  if($os.ticks -eq $entry.ticks){return $false}
+ }
+ return $true
 }
 # SQL auth is confined to this disposable instance, no integrated auth after one initial bootstrap.
 $script:clientPassword=$null;$script:webPassword=$null;$script:python=$null;$script:privateConfig=$null
@@ -257,13 +315,41 @@ function SetVerifiedExistingSchemaConfig{
  Mark "PASS generated site-only exact existing-schema initializer off, SQL session/provider unchanged; Web.config SHA256=$hash."
  return $hash
 }
-function WaitOwnedLabPool([string]$wanted){
- Need ($script:createdPool -and $script:createdSite -and $pool -ceq 'ITExamLoadLab' -and $wanted -cin @('Started','Stopped')) 'Only owned disposable pool state may be polled.'
- for($i=0;$i -lt 60;$i++){
-  if((Get-WebAppPoolState -Name $pool).Value -eq $wanted){return}
+# Stop/drain only exact owned pool; retain the site binding for an actual session-recycle test.
+function StopAndDrainOwnedPool($before,$initial){
+ Need ($initial.site -ceq 'Started' -and $initial.pool -ceq 'Started' -and @($initial.ids).Count -eq 1 -and $initial.ids[0] -eq $before.id) 'Pre-stop owned worker changed.'
+ $confirmed=ReadVerifiedOwnedWorker $before.id
+ Need ($confirmed -and $confirmed.ticks -eq $before.ticks) 'Pre-stop owned worker OS identity changed.'
+ $tracked=@{};$tracked["$($before.id):$($before.ticks)"]=$before
+ Stop-WebAppPool -Name $pool -ErrorAction Stop
+ $deadline=[DateTime]::UtcNow.AddSeconds([Math]::Ceiling($initial.shutdown)+5)
+ do{
+  $state=ReadOwnedIisState
+  Need ($state.site -ceq 'Started' -and $state.shutdown -eq $initial.shutdown -and $state.startup -eq $initial.startup) 'Owned site or worker limits changed during stop.'
+  foreach($workerId in @($state.ids)){
+   $worker=ReadVerifiedOwnedWorker $workerId
+   if($worker){$tracked["$($worker.id):$($worker.ticks)"]=$worker}
+  }
+  if($state.pool -ceq 'Stopped' -and @($state.ids).Count -eq 0 -and (TrackedOwnedWorkersExited $tracked)){
+   Mark "PASS owned pool Stopped, fresh MWA worker count=0, tracked OS worker identities exited; shutdown limit=$($initial.shutdown)s plus 5s margin."
+   return $tracked
+  }
   Start-Sleep -Milliseconds 500
- }
- throw 'Owned pool state did not converge in 30 seconds.'
+ }while([DateTime]::UtcNow -lt $deadline)
+ throw 'Owned pool shutdown/drain did not converge within verified limit.'
+}
+function StartOwnedPoolAfterDrain($initial,$tracked){
+ $state=ReadOwnedIisState
+ Need ($state.site -ceq 'Started' -and $state.pool -ceq 'Stopped' -and @($state.ids).Count -eq 0 -and (TrackedOwnedWorkersExited $tracked)) 'Owned pool not proven drained before restart.'
+ Start-WebAppPool -Name $pool -ErrorAction Stop
+ $deadline=[DateTime]::UtcNow.AddSeconds([Math]::Ceiling($initial.startup)+5)
+ do{
+  $state=ReadOwnedIisState
+  Need ($state.site -ceq 'Started' -and $state.shutdown -eq $initial.shutdown -and $state.startup -eq $initial.startup) 'Owned site or limits changed during start.'
+  if($state.pool -ceq 'Started'){return}
+  Start-Sleep -Milliseconds 500
+ }while([DateTime]::UtcNow -lt $deadline)
+ throw 'Owned pool start did not converge within verified limit.'
 }
 function VerifyRecycle1AckSession($fixture,[string]$line){
  Need ($line.StartsWith('ITEXAM_ACK ')) 'Expected first fixture ACK.'
@@ -299,23 +385,21 @@ function Invoke-ITExamLoadTier($label,$students,[bool]$recycle=$false){
   VerifyRecycle1AckSession $f $first[0]
   VerifyNetworkIsolation
   Need ((Get-FileHash -LiteralPath (Join-Path $site 'Web.config') -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $generatedWebHash) 'Generated Web.config changed before recycle.'
-  $before=OnePid
-  $worker=Get-CimInstance Win32_Process -Filter "ProcessId=$before";$owner=Invoke-CimMethod -InputObject $worker -MethodName GetOwnerSid
-  Need ($owner.ReturnValue -eq 0 -and $owner.Sid -ceq $webSid) 'Pre-recycle worker owner mismatch.'
-  $script:detail='controlled owned pool stop'
-  Stop-WebAppPool -Name $pool;WaitOwnedLabPool 'Stopped'
-  Need (@(Pids).Count -eq 0) 'Owned stopped pool still has a worker.'
-  $script:detail='controlled owned pool start'
-  Start-WebAppPool -Name $pool;WaitOwnedLabPool 'Started'
+  $before=OneOwnedWorker
+  $initial=ReadOwnedIisState
+  $script:detail='controlled owned pool stop and native drain'
+  $tracked=StopAndDrainOwnedPool $before $initial
+  Need (-not $script:proc.HasExited) 'k6 exited before owned pool restart.'
+  VerifyNetworkIsolation
+  $script:detail='controlled owned pool start and native replacement'
+  StartOwnedPoolAfterDrain $initial $tracked
   $warm=Invoke-WebRequest -UseBasicParsing -Uri "$base/Home/Privacy" -MaximumRedirection 0 -TimeoutSec 30
   Need ($warm.StatusCode -eq 200) 'Post-recycle warmup failed.'
-  $after=OnePid
-  Need ($before -ne $after) 'IIS worker PID did not change.'
-  $worker=Get-CimInstance Win32_Process -Filter "ProcessId=$after";$owner=Invoke-CimMethod -InputObject $worker -MethodName GetOwnerSid
-  Need ($owner.ReturnValue -eq 0 -and $owner.Sid -ceq $webSid) 'Replacement worker owner mismatch.'
+  $after=OneOwnedWorker
+  Need ($before.id -ne $after.id -and $after.ticks -gt $before.ticks -and (TrackedOwnedWorkersExited $tracked)) 'IIS replacement worker identity was not verified.'
   VerifyNetworkIsolation
   $acksAtReplacement=@(Select-String -LiteralPath $evidence -Pattern '^ITEXAM_ACK ').Count
-  Mark "IIS controlled recycle: old PID $before, new PID $after; stopped/started exact pool and replacement owner verified; pre-recycle ACK in SQL."
+  Mark "IIS controlled recycle: old PID $($before.id), new PID $($after.id); native MWA stopped/drained and restarted exact pool, replacement PID/start time and owner SID verified; pre-recycle ACK in SQL."
  }
  Need ($script:proc.WaitForExit(330000)) 'k6 process exceeded bounded wait.'
  $exit=$script:proc.ExitCode;$script:proc.Dispose();$script:proc=$null
@@ -458,6 +542,7 @@ try{
  $f=Install-WindowsFeature -Name Web-Server,Web-Asp-Net45,Web-Scripting-Tools,Web-AppInit -IncludeManagementTools
  Need ($f.Success -and $f.RestartNeeded.ToString() -eq 'No') 'IIS features unavailable or reboot needed.'
  Import-Module WebAdministration
+ if(-not ('Microsoft.Web.Administration.ServerManager' -as [type])){Add-Type -Path (Join-Path $env:WINDIR 'System32\inetsrv\Microsoft.Web.Administration.dll')}
  Need (-not (Test-Path "IIS:\AppPools\$pool") -and -not (Test-Path "IIS:\Sites\$pool")) 'Existing lab pool/site.'
  foreach($n in @('bin','Views','Content','Scripts','Resources','Global.asax','Web.config','favicon.ico')){if(Test-Path -LiteralPath (Join-Path $repo $n)){Copy-Item -LiteralPath (Join-Path $repo $n) -Destination $site -Recurse}}
  Config $site
@@ -517,11 +602,8 @@ try{
  Need ((Get-FileHash -LiteralPath (Join-Path $site 'Web.config') -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $generatedWebHash) 'Generated Web.config changed before boot.'
  $r=Invoke-WebRequest -UseBasicParsing -Uri "$base/Account/Login" -MaximumRedirection 0 -TimeoutSec 90
  Need ($r.StatusCode -eq 200 -and $r.Content.Contains('__RequestVerificationToken')) 'Expected real login form unavailable.'
- $runtimePid=OnePid
- $worker=Get-CimInstance Win32_Process -Filter "ProcessId=$runtimePid"
- $owner=Invoke-CimMethod -InputObject $worker -MethodName GetOwnerSid
- Need ($owner.ReturnValue -eq 0 -and $owner.Sid -ceq $webSid) 'IIS worker does not actually run as the verified app pool SID.'
- Mark 'PASS IIS worker process owner is the exact verified local web SID.'
+ $runtimeWorker=OneOwnedWorker
+ Mark 'PASS IIS worker exact MWA pool, PID/start identity and verified local web SID.'
  SqlProof 'post-boot'
  Mark 'PASS full IIS HTTPS login and isolated zero-Drive fixture.'
  Need ((Get-FileHash -LiteralPath (Join-Path $site 'Web.config') -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $generatedWebHash) 'Generated Web.config changed after boot.'
