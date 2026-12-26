@@ -199,6 +199,104 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public async Task PreReserveIngressBoundsQueueAndDeniesWithoutSqlOrProof()
+        {
+            string cs=EdgeConnection("_OuterIngress");
+            const string name="hs_khoi6",peer="192.0.2.214";
+            string password=Guid.NewGuid().ToString("N");
+            var fixture=await SeedEdgeUser(cs,name,password);
+            var cpu=new LocalLoginPasswordWorkGate(1,2,TimeSpan.FromSeconds(2));
+            var fullGate=new LocalLoginAdmissionGate(1,1,TimeSpan.FromSeconds(2));
+            using(var held=await fullGate.TryEnterAsync(CancellationToken.None))
+            {
+                await DeniedIngress(cs,fullGate,cpu,new LoginDeviceAttempt{IpAddress=peer},name,password,LoginAdmissionOutcome.QueueFull);
+                Assert.That(fullGate.Outstanding,Is.EqualTo(1));
+                held.Dispose();
+                held.Dispose();
+            }
+            Assert.That(fullGate.Outstanding,Is.Zero);
+
+            var waiterGate=new LocalLoginAdmissionGate(1,2,TimeSpan.FromSeconds(2));
+            using(var held=await waiterGate.TryEnterAsync(CancellationToken.None))
+            using(var cancellation=new CancellationTokenSource())
+            {
+                var pending=DeniedIngress(cs,waiterGate,cpu,new LoginDeviceAttempt{IpAddress=peer,
+                    PasswordWorkCancellation=cancellation.Token},name,password,LoginAdmissionOutcome.Cancelled);
+                try
+                {
+                    var timer=System.Diagnostics.Stopwatch.StartNew();
+                    while(waiterGate.Outstanding!=2 && !pending.IsCompleted && timer.Elapsed<TimeSpan.FromSeconds(1))
+                        await Task.Delay(10);
+                    Assert.That(waiterGate.Outstanding,Is.EqualTo(2));
+                    Assert.That(pending.IsCompleted,Is.False);
+                    cancellation.Cancel();
+                    await pending;
+                    Assert.That(waiterGate.Outstanding,Is.EqualTo(1));
+                }
+                finally { cancellation.Cancel(); try { await pending; } catch {} }
+            }
+            Assert.That(waiterGate.Outstanding,Is.Zero);
+            var timeoutGate=new LocalLoginAdmissionGate(1,2,TimeSpan.FromMilliseconds(100));
+            using(var held=await timeoutGate.TryEnterAsync(CancellationToken.None))
+                await DeniedIngress(cs,timeoutGate,cpu,new LoginDeviceAttempt{IpAddress=peer},name,password,LoginAdmissionOutcome.TimedOut);
+            Assert.That(timeoutGate.Outstanding,Is.Zero);
+            Assert.That(cpu.Outstanding,Is.Zero);
+            await CheckBuckets(cs,fixture.Item1,name,peer,0);
+            await CheckUnchanged(cs,fixture.Item1,fixture.Item2,fixture.Item3);
+
+            // Recovered capacity must perform the genuine distributed reservation
+            // and proof, and upgrade the correct synthetic user only.
+            using(var db=Open(cs))
+            {
+                var session=new TestSession();
+                var attempt=new LoginDeviceAttempt{IpAddress=peer};
+                var service=new AccountOrchestratorService(db,session,new AuthProviderFactory(),
+                    new AuthVerificationService(db,session),null,cpu,waiterGate);
+                var result=await service.SignInLocalAsync(new LoginViewModel{UsernameOrEmail=name,Password=password},attempt);
+                Assert.That(result.IsSuccess,Is.True);
+                Assert.That(attempt.LoginAdmissionOutcome,Is.EqualTo(LoginAdmissionOutcome.Acquired));
+                Assert.That(attempt.PasswordProofStarted,Is.True);
+                Assert.That(session.GetCurrentSession()?.UserId,Is.EqualTo(fixture.Item1));
+            }
+            Assert.That(waiterGate.Outstanding,Is.Zero);
+            Assert.That(cpu.Outstanding,Is.Zero);
+            await CheckBuckets(cs,fixture.Item1,name,peer,0);
+        }
+
+        private static async Task DeniedIngress(string cs,LocalLoginAdmissionGate ingress,
+            LocalLoginPasswordWorkGate cpu,LoginDeviceAttempt attempt,string name,string password,LoginAdmissionOutcome expected)
+        {
+            var sql=new CountSqlDuringDeniedIngress();
+            DbInterception.Add(sql);
+            try
+            {
+                using(var db=Open(cs))
+                {
+                    var session=new TestSession();
+                    var service=new AccountOrchestratorService(db,session,new AuthProviderFactory(),
+                        new AuthVerificationService(db,session),null,cpu,ingress);
+                    var result=await service.SignInLocalAsync(new LoginViewModel{UsernameOrEmail=name,Password=password},attempt);
+                    Assert.That(result.IsSuccess,Is.False);
+                    Assert.That(result.Message,Is.EqualTo(LocalLoginThrottle.InvalidCredentials));
+                    Assert.That(attempt.LoginAdmissionOutcome,Is.EqualTo(expected));
+                    Assert.That(attempt.PasswordWorkOutcome,Is.EqualTo(PasswordWorkAdmission.NotStarted));
+                    Assert.That(attempt.PasswordProofStarted,Is.False);
+                    Assert.That(session.GetCurrentSession(),Is.Null);
+                }
+                Assert.That(sql.Commands,Is.Zero,"outer resource denial does not execute any SQL");
+            }
+            finally { DbInterception.Remove(sql); }
+        }
+
+        private sealed class CountSqlDuringDeniedIngress:DbCommandInterceptor
+        {
+            internal int Commands;
+            public override void ReaderExecuting(DbCommand command,DbCommandInterceptionContext<DbDataReader> context)=>Interlocked.Increment(ref Commands);
+            public override void NonQueryExecuting(DbCommand command,DbCommandInterceptionContext<int> context)=>Interlocked.Increment(ref Commands);
+            public override void ScalarExecuting(DbCommand command,DbCommandInterceptionContext<object> context)=>Interlocked.Increment(ref Commands);
+        }
+
+        [Test]
         public async Task CancelledQueuedProofRefundsOnlyUnchangedGenerationsAfterNewBurstWrongProof()
         {
             string cs = EdgeConnection("_GateMixedGeneration");

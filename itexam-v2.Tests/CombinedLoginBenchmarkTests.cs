@@ -214,11 +214,79 @@ namespace itexam_v2.Tests
                 "wrong/unknown pair cap enforced, successful reservations released, no extra exam attempts/answers/transfers.");
         }
 
+        [TestCase("current")]
+        [TestCase("legacy")]
+        public async Task FullLoginOuterGateCohortRamp(string cohort)
+        {
+            string configured=Environment.GetEnvironmentVariable("ITEXAM_SECURITY_TEST_SQL");
+            Assert.That(configured,Is.Not.Null.And.Not.Empty);
+            var sql=new SqlConnectionStringBuilder(configured);
+            Assert.That(sql.DataSource,Is.EqualTo(@"(localdb)\ITExam_CI").IgnoreCase);
+            Assert.That(sql.IntegratedSecurity,Is.True);
+            Assert.That(sql.InitialCatalog,Does.StartWith("ITExam_Security_"));
+            Assert.That(sql.AttachDBFilename,Is.Empty);
+            Assert.That(sql.FailoverPartner,Is.Empty);
+            sql.InitialCatalog+="_G3Ingress"+cohort;
+            string cs=sql.ConnectionString;
+            new DbMigrator(new Configuration{TargetDatabase=new DbConnectionInfo(cs,"System.Data.SqlClient")}).Update();
+            Assert.That(PasswordHasherHelper.TryDeriveWindowsKey("synthetic-native-cohort-probe",new byte[16],
+                PasswordHasherHelper.CurrentIterations,out byte[] check),Is.True);
+            Array.Clear(check,0,check.Length);
+            string pwd=Guid.NewGuid().ToString("N");
+            string legacy=PasswordHasherHelper.HashSecret(pwd,10000);
+            string current=PasswordHasherHelper.HashPassword(pwd);
+            int attemptsBefore,answersBefore,transfersBefore;
+            using(var db=Open(cs))
+            {
+                Assert.That(await db.Users.AnyAsync(u=>u.Username.StartsWith("g3cohort.")),Is.False);
+                attemptsBefore=await db.ExamAttempts.CountAsync();
+                answersBefore=await db.ExamAttemptAnswers.CountAsync();
+                transfersBefore=await db.LoginTransferRequests.CountAsync();
+            }
+            TestContext.Progress.WriteLine("Outer ingress cohort="+cohort+" reported-logical-cpu="+Environment.ProcessorCount);
+            foreach(int size in new[]{30,100,150})
+            {
+                string prefix="g3cohort."+size+".";
+                string peer="192.0.2."+size;
+                var users=await MakeUsers(cs,prefix,size,legacy,current,false,cohort);
+                var requests=users.Select(u=>new Request(u.Username,pwd,u.Id,"valid")).ToArray();
+                var samples=await Measure(cs,peer,requests,"outer-"+cohort+"-"+size);
+                Assert.That(samples.Count(x=>x.Admitted),Is.EqualTo(size),"stop this independent cohort ramp at first legitimate denial");
+                Assert.That(samples.All(x=>x.ReturnedUserId==x.Request.ExpectedId && x.SessionStored &&
+                    x.ProofStarted && x.WorkOutcome==PasswordWorkAdmission.Acquired &&
+                    x.IngressOutcome==LoginAdmissionOutcome.Acquired),Is.True);
+                using(var db=Open(cs))
+                {
+                    var persisted=await db.Users.AsNoTracking().Where(u=>u.Username.StartsWith(prefix))
+                        .Select(u=>new{u.Id,u.PasswordHash,u.SecurityStamp,u.ActiveSessionStamp,u.ActiveSessionLastActivityAt}).ToListAsync();
+                    Assert.That(persisted.Count,Is.EqualTo(size));
+                    Assert.That(persisted.All(u=>u.ActiveSessionStamp==u.SecurityStamp && u.ActiveSessionLastActivityAt.HasValue &&
+                        u.PasswordHash.StartsWith(PasswordHasherHelper.CurrentIterations+".")),Is.True);
+                    Assert.That(persisted.Select(u=>u.SecurityStamp).Distinct().Count(),Is.EqualTo(size));
+                    if(cohort=="current")
+                        Assert.That(persisted.All(u=>u.PasswordHash==current),Is.True,"modern-only must not rehash");
+                    else
+                    {
+                        Assert.That(persisted.All(u=>u.PasswordHash!=legacy && u.PasswordHash!=current),Is.True);
+                        Assert.That(persisted.Select(u=>u.PasswordHash).Distinct().Count(),Is.EqualTo(size),"each legacy upgrade has a distinct random salt/hash");
+                    }
+                    foreach(string key in LocalLoginThrottle.BucketKeys(0,"",peer).Skip(2))
+                        Assert.That(await BucketCount(db,key),Is.Zero);
+                    foreach(var u in users)
+                        foreach(string key in LocalLoginThrottle.BucketKeys(u.Id,u.Username,peer).Take(2))
+                            Assert.That(await BucketCount(db,key),Is.Zero);
+                    Assert.That(await db.ExamAttempts.CountAsync(),Is.EqualTo(attemptsBefore));
+                    Assert.That(await db.ExamAttemptAnswers.CountAsync(),Is.EqualTo(answersBefore));
+                    Assert.That(await db.LoginTransferRequests.CountAsync(),Is.EqualTo(transfersBefore));
+                }
+            }
+        }
+
         // Mixed legacy/current hashes are intentionally reused only in synthetic
         // test fixtures to avoid spending benchmark setup time on 280 separate
         // derivations. Real password writers still generate random salts.
         private static async Task<List<AppUser>> MakeUsers(string cs, string prefix, int count, string legacy, string current,
-            bool secondSchool = false)
+            bool secondSchool = false, string cohort = "mixed")
         {
             using (var db = Open(cs))
             {
@@ -244,7 +312,7 @@ namespace itexam_v2.Tests
                     SchoolId = school.Id,
                     ClassId = classes[i/30].Id,
                     IsActive = true,
-                    PasswordHash = i % 2 == 0 ? legacy : current,
+                    PasswordHash = cohort == "legacy" || (cohort == "mixed" && i % 2 == 0) ? legacy : current,
                     CreatedAt = DateTime.Now
                 }).ToList();
                 db.Users.AddRange(users);
@@ -282,7 +350,8 @@ namespace itexam_v2.Tests
             public int ReturnedUserId;
             public int? ReturnedSchoolId;
             public string Category;
-            public double Milliseconds, InitialQueueMilliseconds, WorkQueueMilliseconds, DerivationMilliseconds;
+            public double Milliseconds, InitialQueueMilliseconds, IngressQueueMilliseconds, WorkQueueMilliseconds, DerivationMilliseconds;
+            public LoginAdmissionOutcome IngressOutcome;
             public PasswordWorkAdmission WorkOutcome;
             public bool ProofStarted;
         }
@@ -312,6 +381,8 @@ namespace itexam_v2.Tests
                                 var attempt = new LoginDeviceAttempt { IpAddress = request.Peer ?? peer };
                                 var result = await service.SignInLocalAsync(new LoginViewModel
                                 { UsernameOrEmail = request.Identifier, Password = request.Password }, attempt);
+                                sample.IngressOutcome=attempt.LoginAdmissionOutcome;
+                                sample.IngressQueueMilliseconds=attempt.LoginAdmissionQueueMilliseconds;
                                 sample.WorkOutcome = attempt.PasswordWorkOutcome;
                                 sample.ProofStarted = attempt.PasswordProofStarted;
                                 sample.WorkQueueMilliseconds = attempt.PasswordWorkQueueMilliseconds;
@@ -345,6 +416,7 @@ namespace itexam_v2.Tests
                         var times = kind.Select(x => x.Milliseconds).OrderBy(x => x).ToArray();
                         var queue = kind.Select(x=>x.InitialQueueMilliseconds).OrderBy(x=>x).ToArray();
                         var service = kind.Select(x=>Math.Max(0,x.Milliseconds-x.InitialQueueMilliseconds)).OrderBy(x=>x).ToArray();
+                        var ingressQueue=kind.Where(x=>x.IngressOutcome!=LoginAdmissionOutcome.NotStarted).Select(x=>x.IngressQueueMilliseconds).OrderBy(x=>x).ToArray();
                         var workQueue = kind.Where(x=>x.WorkOutcome!=PasswordWorkAdmission.NotStarted)
                             .Select(x=>x.WorkQueueMilliseconds).OrderBy(x=>x).ToArray();
                         var derivation = kind.Where(x=>x.ProofStarted).Select(x=>x.DerivationMilliseconds).OrderBy(x=>x).ToArray();
@@ -354,6 +426,8 @@ namespace itexam_v2.Tests
                             " p99-ms=" + Percentile(times, 0.99).ToString("F1") +
                             " initial-scheduler-queue-p95-ms=" + Percentile(queue,0.95).ToString("F1") +
                             " service-after-initial-queue-p95-ms=" + Percentile(service,0.95).ToString("F1") +
+                            " ingress-queue-p95-ms=" + (ingressQueue.Length==0?"none":Percentile(ingressQueue,0.95).ToString("F1")) +
+                            " ingress-outcomes=" + string.Join(",",kind.GroupBy(x=>x.IngressOutcome).Select(x=>x.Key+":"+x.Count())) +
                             " KDF-queue-p95-ms=" + (workQueue.Length==0?"none":Percentile(workQueue,0.95).ToString("F1")) +
                             " KDF-derive-p95-ms=" + (derivation.Length==0?"none":Percentile(derivation,0.95).ToString("F1")) +
                             " resource-outcomes=" + string.Join(",",kind.GroupBy(x=>x.WorkOutcome).Select(x=>x.Key+":"+x.Count())) +
@@ -365,8 +439,11 @@ namespace itexam_v2.Tests
                         " approximate-process-cpu-ms=" + (long)(process.TotalProcessorTime-cpuStart).TotalMilliseconds +
                         " SQL commands=" + counter.Commands + " SQL errors=" + counter.Errors +
                         " lock/deadlock/timeout errors=" + counter.LockErrors +
+                        " ingress-active-limit="+LocalLoginAdmissionGate.Shared.ActiveLimit+
+                        " ingress-outstanding-after="+LocalLoginAdmissionGate.Shared.Outstanding+
                         " KDF-active-limit=" + LocalLoginPasswordWorkGate.Shared.ActiveLimit +
                         " KDF-outstanding-after=" + LocalLoginPasswordWorkGate.Shared.Outstanding);
+                    Assert.That(LocalLoginAdmissionGate.Shared.Outstanding,Is.Zero,"No leaked outer ingress permit/waiter");
                     Assert.That(LocalLoginPasswordWorkGate.Shared.Outstanding,Is.Zero,"No leaked KDF gate permit/waiter");
                     // Aggregate stage labels and SQL numeric codes only. Reader
                     // duration covers command execution to reader creation, not

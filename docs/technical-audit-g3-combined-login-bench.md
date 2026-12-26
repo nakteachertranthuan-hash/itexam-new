@@ -192,3 +192,43 @@ now carried into monotonic follow-up. Real queued SQL expiry denied before
 proof with old counts [2,2,2,2] -> [1,1,1,1], subsequent fresh wrong
 [2,2,2,1]; canceled old-generation waiting request preserved fresh burst
 expiry and charge, counts [2,2,2,1] -> [1,1,1,1]. No session/hash mutation.
+
+Exact monotonic/cancellation head 0485c89d07b3ead4435fd8afa785ded6d6330067,
+[CI 51931403081](https://github.com/nakteachertranthuan-hash/itexam-new/actions/runs/51931403081):
+1061/1062 PASS; full service ramp failed at 150. 30/30 p95 6.121s,
+100/100 p95 19.494s, 146/150 p95 29.378s: four ReservationExpired before
+proof, KDF queue p95 28.394s, no SQL or lock errors, no leaked gate permit,
+strict expiry is functioning. Mixed/later stages not attempted in that run.
+Independent real SQL expiry (-72ms at returned denial), mixed-generation
+refund, disconnect-before-row-mutation, other regression tests all passed.
+Do not extend generation duration/max wait, weaken KDF or release incorrect
+proof to manufacture success.
+
+Separate outer ingress candidate (lab-only) has adaptive maximum four
+active whole local sign-ins, at most 300 outstanding active+waiters, finite
+60s queue deadline. Queue before any local provider validation/credential
+SQL/reservation or KDF, return generic denial without touching SQL or
+consuming a rate quota if resource queue full/timed out/disconnected.
+Idempotent outer lease held through admitted service work including exact
+generation release, never a SQL transaction while awaiting outer slot.
+Inner KDF-only gate remains max2, strict monotonic reservation lifetime
+and exact cancellation/unused refund unchanged. No quotas/SQL timeouts,
+schema, migration, password algorithm/work factor, or connected device
+guard semantics changed. Relative to SQL throttle cache, outer queue is
+per-process resource admission only; it cannot establish per-school
+fairness or prevent generic overload denial if hostile traffic fills
+the bounded global queue. Test mixed abusive pressure and independent school,
+do not claim absence of arbitrary hostile starvation. Actual target proxy
+topology, multiprocess sizing and IIS end-to-end latency remain HOLD.
+
+Actual isolated service test holds outer gate, rejects queue-full,
+queued cancellation and timeout and verifies zero EF SQL commands/no
+proof/account/session/hash/bucket mutation, subsequent valid proof and
+quota reconciliation. Ramp 30/100/150 and mixed/second-school/cooldown
+must run without SQL errors, all sessions and hashes reconciled. Separate
+all-current and all-legacy cohorts characterize repeated current-password
+cost vs first upgrades, verify current hash unchanged / legacy random
+salt upgrade distinct. Report outer queue separately from inner KDF
+queue and prove both outstanding counters zero. Stop each independent
+ramp on legitimate denial or SQL error, preserve all failures. The
+60s pre-reserve admission limit is a resource bound, not a login SLA.
