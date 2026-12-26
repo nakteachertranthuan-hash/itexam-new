@@ -4,7 +4,7 @@ Set-StrictMode -Version 2
 function Need($ok,[string]$message){if(-not $ok){throw $message}}
 function Mark([string]$message){Write-Host $message}
 $ref='refs/heads/qa/technical-audit-iis-teardown-fixture'
-$parent='bdfc3414fe0d923a77b9456f7963ea8fc9d609ad'
+$parent='d54a8270b93cbf448f145cc0354333aa3b3a7dab'
 $sourceBlob='90ac25d8afe495975067e74d4b8180e969ddc0de'
 Need ($env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'github-hosted' -and $env:RUNNER_OS -ceq 'Windows' -and
  $env:GITHUB_EVENT_NAME -ceq 'push' -and $env:GITHUB_RUN_ATTEMPT -ceq '1' -and $env:GITHUB_REPOSITORY -ceq 'nakteachertranthuan-hash/itexam-new' -and $env:GITHUB_REF -ceq $ref) 'Exact disposable fixture only.'
@@ -66,6 +66,7 @@ $script:hostsTouched=$false;$script:hostsBefore=$null;$script:hostsAfterHash=$nu
 $webSid=$null;$runtimeWorker=$null;$cert=$null;$rootCreated=$false;$leafCreated=$false;$aclProof=$null
 $booted=$false;$shutdown=$false;$leafGone=$false;$privateGone=$false;$firewallGone=$false;$hostsCertGone=$false
 $stage='fresh-root';$failure='none';$ioCode=0
+$script:isolationStage='not-started';$script:sslPortBindingState='not-checked'
 function Assert-FixtureRoot{
  Need ((Assert-RunnerTemp) -ieq $temp -and [IO.Path]::GetFullPath($lab) -ieq (Join-Path $temp 'itexam-g1-iis-teardown-only')) 'Owned root path mismatch.'
  $item=Get-ITExamG1PrivateItemOrNull $lab
@@ -126,37 +127,55 @@ function Remove-FixturePrivate{
  }
 }
 function Remove-FixtureIsolation{
+ $script:isolationStage='shutdown-reproof'
  Assert-NoFixtureWorker
- Need (Test-OwnedSslBindingAbsent) 'Owned HTTPS binding removal not verified; retain certificate and egress.'
+ $script:isolationStage='ssl-binding-absence'
+ $sslAbsent=Test-OwnedSslBindingAbsent
+ $script:sslPortBindingState=if($sslAbsent){'absent'}else{'present'}
+ Need $sslAbsent 'Owned HTTPS binding removal not verified; retain certificate and egress.'
  if($script:hostsTouched){
+  $script:isolationStage='hosts-hash'
   Need ((Get-FileHash -LiteralPath $hosts -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $script:hostsAfterHash) 'Hosts changed outside fixture edit.'
+  $script:isolationStage='hosts-restore'
   [IO.File]::WriteAllBytes($hosts,$script:hostsBefore)
+  $script:isolationStage='hosts-restoration-proof'
   Need ((Get-FileHash -LiteralPath $hosts -Algorithm SHA256).Hash.ToLowerInvariant() -ceq (ShaBytes $script:hostsBefore)) 'Hosts restoration not verified.'
  }
  if($cert){
   foreach($store in @('My','Root')){
+   $category=if($store -ceq 'My'){'cert-my'}else{'cert-root'}
+   $script:isolationStage=$category+'-lookup'
    $path='Cert:\LocalMachine\'+$store+'\'+$cert.Thumbprint
    if(Test-Path -LiteralPath $path){
     $c=Get-Item -LiteralPath $path -ErrorAction Stop
+    $script:isolationStage=$category+'-identity'
     Need ($c.Thumbprint -ceq $cert.Thumbprint -and $c.Subject -ceq $cert.Subject) 'Owned certificate identity refused.'
+    $script:isolationStage=$category+'-remove'
     Remove-Item -LiteralPath $path -Force -ErrorAction Stop
    }
+   $script:isolationStage=$category+'-absence'
    Need (-not (Test-Path -LiteralPath $path)) 'Owned certificate remains.'
   }
  }
  $script:hostsCertGone=$true
  # Keep egress deny until worker, binding, private tree and hosts/cert proof.
+ $script:isolationStage='private-tree-gate'
  Need $privateGone 'Private tree not removed; retain isolation.'
  if($script:guardedPrograms.ContainsKey($ruleName)){
+  $script:isolationStage='firewall-verify'
   VerifyNetworkIsolation
+  $script:isolationStage='firewall-identity'
   $found=@(Get-NetFirewallRule -Name $ruleName -ErrorAction Stop)
   Need ($found.Count -eq 1) 'Owned firewall identity ambiguous.'
   $program=[Environment]::ExpandEnvironmentVariables([string]($found[0]|Get-NetFirewallApplicationFilter).Program)
   Need ($program -ieq $script:guardedPrograms[$ruleName]) 'Owned firewall identity changed.'
+  $script:isolationStage='firewall-remove'
   Remove-NetFirewallRule -Name $ruleName -ErrorAction Stop
  }
+ $script:isolationStage='firewall-absence'
  Need (-not (Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue)) 'Owned firewall rule remains.'
  $script:firewallGone=$true
+ $script:isolationStage='complete'
 }
 try{
  New-Item -ItemType Directory -Path $lab -ErrorAction Stop|Out-Null;$rootCreated=$true
@@ -292,12 +311,12 @@ try{
   try{Remove-FixturePrivate;$privateGone=$true;Mark 'PASS fixture private tree absent with existing ACL.'}catch{$ioCode=Get-ITExamG1PrivateIoCode $_;if($failure -ceq 'none'){$failure='private-delete'}}
  }
  if($shutdown -and $privateGone){
-  try{Remove-FixtureIsolation;Mark 'PASS owned egress, hosts and certificate restoration.'}catch{if($failure -ceq 'none'){$failure='isolation-restore'}}
+  try{Remove-FixtureIsolation;Mark 'PASS owned egress, hosts and certificate restoration.'}catch{Mark ('FAIL fixture isolation substage='+$script:isolationStage+' sslPortBindingState='+$script:sslPortBindingState);if($failure -ceq 'none'){$failure='isolation-restore'}}
  }
  $passed=($booted -and $shutdown -and $leafGone -and $privateGone -and $firewallGone -and $hostsCertGone -and $failure -ceq 'none')
  # Fixed enum/booleans only; report path outside private tree, never publish raw logs.
  [ordered]@{fixture='iis-teardown-only';image='windows-2025';booted=$booted;exactWorkerRemoved=$shutdown;syntheticConfigLeafRemoved=$leafGone;privateTreeRemoved=$privateGone;
-  firewallRestored=$firewallGone;hostsCertificateRestored=$hostsCertGone;failureStage=$failure;boundedIisStage=$script:iisCleanupStage;boundedIisDetail=$script:iisCleanupDetail;privateIoCode=$ioCode;passed=$passed}|ConvertTo-Json -Compress|Set-Content -LiteralPath $report -Encoding UTF8
+  firewallRestored=$firewallGone;hostsCertificateRestored=$hostsCertGone;failureStage=$failure;boundedIisStage=$script:iisCleanupStage;boundedIisDetail=$script:iisCleanupDetail;boundedIsolationStage=$script:isolationStage;sslPortBindingState=$script:sslPortBindingState;privateIoCode=$ioCode;passed=$passed}|ConvertTo-Json -Compress|Set-Content -LiteralPath $report -Encoding UTF8
  if(-not $passed){throw 'Synthetic IIS fixture failed closed; not app/CAS/load evidence.'}
  Mark 'PASS independent synthetic IIS teardown-only fixture; no application, SQL, CAS, capacity or release inference.'
 }
