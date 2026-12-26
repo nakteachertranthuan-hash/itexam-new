@@ -164,7 +164,7 @@
             <section class="card border-0 shadow-sm mb-4" aria-labelledby="exam-focus-heading">
                 <div class="card-body p-4">
                     <h4 class="h5 fw-bold" id="exam-focus-heading">Nhật ký giám sát làm bài</h4>
-                    <p class="small text-muted">Đây là tín hiệu do trình duyệt báo, không phải kết luận vi phạm.</p>
+                    <p class="small text-muted">Đây là tín hiệu do trình duyệt báo, không phải kết luận vi phạm. Giờ Việt Nam được hiển thị từ giá trị UTC đã ghi; giá trị UTC gốc vẫn được giữ để đối chiếu.</p>
                     <div class="d-flex flex-wrap gap-2 mb-3">
                         <span class="badge bg-light text-dark border">Rời trang thi: @tabSwitchCount</span>
                         <span class="badge bg-light text-dark border">Tín hiệu DevTools: @devToolsCount</span>
@@ -180,7 +180,8 @@
                             <table class="table table-sm align-middle mb-0">
                                 <thead>
                                     <tr>
-                                        <th scope="col">Thời điểm (UTC)</th>
+                                        <th scope="col">Thời điểm (giờ Việt Nam)</th>
+                                        <th scope="col">UTC đã ghi</th>
                                         <th scope="col">Loại sự kiện</th>
                                         <th scope="col">Thời lượng</th>
                                         <th scope="col">Ghi chú</th>
@@ -190,7 +191,8 @@
                                     @foreach (var entry in Model.FocusEvents)
                                     {
                                         <tr>
-                                            <td class="text-nowrap">@entry.OccurredAtUtc.ToString("dd/MM/yyyy HH:mm:ss")</td>
+                                            <td class="text-nowrap">@(entry.OccurredAtVietnamText ?? "—")</td>
+                                            <td class="text-nowrap">@(entry.OccurredAtUtcText ?? "—")</td>
                                             <td>@(entry.EventType == ExamFocusEvent.TabHidden ? "Rời trang thi" : "Tín hiệu DevTools")</td>
                                             <td class="text-nowrap">@(entry.DurationSeconds.HasValue ? entry.DurationSeconds.Value + " giây" : "—")</td>
                                             <td class="text-break">@(string.IsNullOrWhiteSpace(entry.Note) ? "—" : entry.Note)</td>

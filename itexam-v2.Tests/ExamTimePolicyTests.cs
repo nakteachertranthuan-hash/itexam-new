@@ -121,6 +121,23 @@ namespace ItExam.Tests
             Assert.That(summary.DriveVerifiedAtVietnamText,Is.Null);
         }
 
+        [TestCase(DateTimeKind.Utc)]
+        [TestCase(DateTimeKind.Unspecified)]
+        public void FocusEventDisplaysStoredUtcAlongsideVietnamWithoutChangingEvidence(DateTimeKind kind)
+        {
+            var instant=new DateTime(2026,12,25,20,15,30,kind);
+            var focus=new ExamFocusEventViewModel { EventType=ExamFocusEvent.TabHidden,
+                OccurredAtUtc=instant, DurationSeconds=12, Note="Synthetic signal" };
+            Assert.That(focus.OccurredAtVietnamText,Is.EqualTo("26/12/2026 03:15:30"));
+            Assert.That(focus.OccurredAtUtcText,Is.EqualTo("25/12/2026 20:15:30"));
+            Assert.That(focus.OccurredAtUtc.Ticks,Is.EqualTo(instant.Ticks));
+            Assert.That(focus.OccurredAtUtc.Kind,Is.EqualTo(kind));
+            Assert.That(focus.DurationSeconds,Is.EqualTo(12));
+            focus.OccurredAtUtc=DateTime.SpecifyKind(instant,DateTimeKind.Local);
+            Assert.That(focus.OccurredAtVietnamText,Is.Null);
+            Assert.That(focus.OccurredAtUtcText,Is.Null);
+        }
+
         [TestCase(DateTimeKind.Unspecified)]
         [TestCase(DateTimeKind.Local)]
         public void VerifiedUtcInstantRejectsHistoricalOrLocalValues(DateTimeKind kind)

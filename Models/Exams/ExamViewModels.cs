@@ -390,6 +390,11 @@ namespace itexam_v2.Models.Exams
     {
         public string EventType { get; set; }
         public DateTime OccurredAtUtc { get; set; }
+        // Display the stored UTC-clamped value, not a reconstruction of the original
+        // browser event or correction of any legacy-local clamp provenance.
+        public string OccurredAtVietnamText => VerifiedUtcInstant.FormatKnownUtcColumnForVietnam(OccurredAtUtc, "dd/MM/yyyy HH:mm:ss");
+        public string OccurredAtUtcText => VerifiedUtcInstant.FromKnownUtcColumn(OccurredAtUtc)
+            ?.ToString("dd/MM/yyyy HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
         public int? DurationSeconds { get; set; }
         public string Note { get; set; }
     }
