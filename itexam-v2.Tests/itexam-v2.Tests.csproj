@@ -39,6 +39,9 @@
     <Reference Include="System.Data" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="WindowsBase" />
+    <Reference Include="HtmlAgilityPack">
+      <HintPath>..\packages\HtmlAgilityPack.1.12.4\lib\Net45\HtmlAgilityPack.dll</HintPath>
+    </Reference>
     <Reference Include="System.Web" />
     <Reference Include="System.Web.Mvc">
       <HintPath>..\packages\Microsoft.AspNet.Mvc.5.3.0\lib\net45\System.Web.Mvc.dll</HintPath>
@@ -68,6 +71,8 @@
     <Compile Include="ExamOptionDisplayTests.cs" />
     <Compile Include="SecurityInputTests.cs" />
     <Compile Include="QuestionKeyInventory.cs" />
+    <Compile Include="CompatibilityInventory.cs" />
+    <Compile Include="CompatibilityInventoryTests.cs" />
     <Compile Include="ExamPracticeNavigationAndExcelImportTests.cs" />
     <Compile Include="PracticalGradingQueueTests.cs" />
     <Compile Include="ExamPracticeTests.cs" />

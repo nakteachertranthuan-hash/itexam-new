@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.SqlClient;
+using System.Diagnostics;
 using System.Globalization;
 using itexam_v2.Common.Enums;
 using itexam_v2.Services.Questions;
@@ -22,29 +23,11 @@ namespace itexam_v2.Tests
         {
             try
             {
-                string configured = Environment.GetEnvironmentVariable("ITEXAM_KEY_INVENTORY_SQL");
-                string expected = Environment.GetEnvironmentVariable("ITEXAM_KEY_INVENTORY_CATALOG");
-                if (string.IsNullOrWhiteSpace(configured) || string.IsNullOrWhiteSpace(expected))
-                    throw new InvalidOperationException();
-                var sql = new SqlConnectionStringBuilder(configured);
-                if (!sql.IntegratedSecurity ||
-                    (!string.Equals(sql.DataSource, @"(localdb)\ITExam_KeyInventory", StringComparison.OrdinalIgnoreCase) &&
-                     !string.Equals(sql.DataSource, @"(localdb)\ITExam_CI", StringComparison.OrdinalIgnoreCase)) ||
-                    !expected.StartsWith("ITExam_KeyInventory_", StringComparison.Ordinal) ||
-                    !string.Equals(sql.InitialCatalog, expected, StringComparison.Ordinal) ||
-                    !string.IsNullOrEmpty(sql.AttachDBFilename) || !string.IsNullOrEmpty(sql.FailoverPartner) ||
-                    !string.IsNullOrEmpty(sql.UserID) || !string.IsNullOrEmpty(sql.Password))
-                    throw new InvalidOperationException();
                 var counts = new SortedDictionary<string, long[]>(StringComparer.Ordinal);
-                using (var conn = new SqlConnection(sql.ConnectionString))
+                long rowsScanned = 0, charsScanned = 0;
+                var timer = Stopwatch.StartNew();
+                using (var conn = OpenGuardedConnection())
                 {
-                    conn.Open();
-                    using (var guard = conn.CreateCommand())
-                    {
-                        guard.CommandText = "SELECT DB_NAME()";
-                        if (!string.Equals((string)guard.ExecuteScalar(), expected, StringComparison.Ordinal))
-                            throw new InvalidOperationException();
-                    }
                     using (var cmd = conn.CreateCommand())
                     {
                         cmd.CommandTimeout = 90;
@@ -80,6 +63,10 @@ WHERE t.Status = @doing AND t.VoidedAtUtc IS NULL;";
                                 bool hasGradeSource = reader.GetBoolean(4);
                                 bool maxKnown = reader.GetBoolean(5);
                                 string rawAnswer = ReadBounded(reader, 6, QuestionJson.MaxAnswerLength, out bool answerOversized);
+                                rowsScanned++;
+                                charsScanned += (options?.Length ?? 0) + (key?.Length ?? 0) + (rawAnswer?.Length ?? 0);
+                                if (rowsScanned > 250000 || charsScanned > 512L * 1024 * 1024 || timer.Elapsed > TimeSpan.FromMinutes(5))
+                                    throw new InvalidOperationException();
                                 if (!counts.TryGetValue(bucket, out var count)) counts[bucket] = count = new long[7];
                                 count[0]++;
                                 bool invalid = false;
@@ -115,10 +102,40 @@ WHERE t.Status = @doing AND t.VoidedAtUtc IS NULL;";
             }
         }
 
+        internal static SqlConnection OpenGuardedConnection()
+        {
+            string configured = Environment.GetEnvironmentVariable("ITEXAM_KEY_INVENTORY_SQL");
+            string expected = Environment.GetEnvironmentVariable("ITEXAM_KEY_INVENTORY_CATALOG");
+            if (string.IsNullOrWhiteSpace(configured) || string.IsNullOrWhiteSpace(expected))
+                throw new InvalidOperationException();
+            var sql = new SqlConnectionStringBuilder(configured);
+            if (!sql.IntegratedSecurity ||
+                (!string.Equals(sql.DataSource, @"(localdb)\ITExam_KeyInventory", StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(sql.DataSource, @"(localdb)\ITExam_CI", StringComparison.OrdinalIgnoreCase)) ||
+                !expected.StartsWith("ITExam_KeyInventory_", StringComparison.Ordinal) ||
+                !string.Equals(sql.InitialCatalog, expected, StringComparison.Ordinal) ||
+                !string.IsNullOrEmpty(sql.AttachDBFilename) || !string.IsNullOrEmpty(sql.FailoverPartner) ||
+                !string.IsNullOrEmpty(sql.UserID) || !string.IsNullOrEmpty(sql.Password) || sql.UserInstance)
+                throw new InvalidOperationException();
+            var conn = new SqlConnection(sql.ConnectionString);
+            try
+            {
+                conn.Open();
+                using (var guard = conn.CreateCommand())
+                {
+                    guard.CommandText = "SELECT DB_NAME()";
+                    if (!string.Equals((string)guard.ExecuteScalar(), expected, StringComparison.Ordinal))
+                        throw new InvalidOperationException();
+                }
+                return conn;
+            }
+            catch { conn.Dispose(); throw; }
+        }
+
         private static string ReadBounded(SqlDataReader reader, int ordinal, int limit) =>
             ReadBounded(reader, ordinal, limit, out _);
 
-        private static string ReadBounded(SqlDataReader reader, int ordinal, int limit, out bool oversized)
+        internal static string ReadBounded(SqlDataReader reader, int ordinal, int limit, out bool oversized)
         {
             oversized = false;
             if (reader.IsDBNull(ordinal)) return null;
