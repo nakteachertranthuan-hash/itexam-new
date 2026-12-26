@@ -17,6 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
           ref: ${{ github.sha }}
       - name: Verify exact isolated integration source and pinned migration
         shell: powershell
@@ -244,4 +245,72 @@ jobs:
           name: itexam-next-integrated-g1-browser-corpus
           path: g1-browser-corpus.json
           if-no-files-found: ignore
+          retention-days: 7
+      - name: Produce reviewed G1+ lab-only runtime and static SQL
+        id: g1_lab_package
+        if: success() && github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/refactor/technical-audit-next-integrated'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $marker = 'tools/g1-route-producer-approval.json'
+          if (-not (Test-Path -LiteralPath $marker)) { Write-Host 'No approved producer marker; skip.'; exit 0 }
+          # Current commit must explicitly introduce/change the marker. A routine
+          # later push retaining a prior marker must never republish an artifact.
+          # The exact planned current SHA is reviewed/approved before ref update.
+          $changed = @(& git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot verify current commit delta.' }
+          if ($marker -cnotin $changed) { Write-Host 'No new producer marker; skip.'; exit 0 }
+          $a = Get-Content -LiteralPath $marker -Raw | ConvertFrom-Json
+          $markerKeys = @('version','approved_parent_sha','source_blobs','reviewed_ids_sha256','changed_paths')
+          if ($a.version -ne 1 -or @($a.PSObject.Properties.Name).Count -ne $markerKeys.Count -or @($a.PSObject.Properties.Name | Where-Object { $_ -cnotin $markerKeys }).Count -ne 0) { throw 'Unexpected producer marker shape.' }
+          $head = (& git rev-parse HEAD).Trim()
+          $parent = (& git rev-parse HEAD^).Trim()
+          if ($head -cne $env:GITHUB_SHA -or $parent -cne $a.approved_parent_sha) { throw 'Wrong reviewed commit or parent.' }
+          $expected = @(
+            'tools/G1RouteLabPins.ps1','tools/G1RouteSchemaScripts.cs',
+            'tools/New-G1RouteRuntimeOverlay.ps1','tools/New-G1RouteStaticSchema.ps1',
+            'tools/g1-route-reviewed-migration-ids.txt',$marker,
+            '.github/workflows/technical-audit-next-integrated.yml'
+          )
+          if ($changed.Count -ne $expected.Count -or @($changed | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Packaging commit is not exact tooling-only delta.' }
+          if (@($a.changed_paths).Count -ne $expected.Count -or @($a.changed_paths | Sort-Object -Unique).Count -ne $expected.Count -or @($a.changed_paths | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Reviewed marker changed-path set differs.' }
+          # Exact marker file properties reviewed; verify all four producer and ID
+          # source blobs. Do not accept arbitrary paths from the marker.
+          $pinnedFiles = $expected[0..4]
+          foreach($path in $pinnedFiles) {
+            $rec = @($a.source_blobs | Where-Object { $_.path -ceq $path })
+            if ($rec.Count -ne 1 -or (& git rev-parse ("HEAD:"+$path)).Trim() -cne $rec[0].git_blob_sha) { throw 'Producer/ID source blob mismatch.' }
+          }
+          if (@($a.source_blobs).Count -ne 5) { throw 'Unexpected marker path.' }
+          . .\tools\G1RouteLabPins.ps1
+          $ids = @(Get-Content -LiteralPath $pinnedFiles[4] -Encoding UTF8)
+          Assert-ITExamG1IdList $ids
+          if ($ids.Count -ne 44 -or $ids[43] -cne '202612261515000_AddSubmittedViewerVerification') { throw 'Only the reviewed exact 44-migration candidate is authorized.' }
+          $idsPath = Join-Path $env:RUNNER_TEMP 'approved-g1-migration-ids.txt'
+          if (Test-Path -LiteralPath $idsPath) { throw 'Expected fresh reviewed ID path.' }
+          [IO.File]::WriteAllBytes($idsPath,[Text.Encoding]::UTF8.GetBytes(($ids -join [char]10)+[char]10))
+          $idsSha = (Get-FileHash -LiteralPath $idsPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($idsSha -cne $a.reviewed_ids_sha256) { throw 'Approved canonical ordered ID hash changed.' }
+          $generatorSha = (Get-FileHash -LiteralPath ($pinnedFiles[1]) -Algorithm SHA256).Hash.ToLowerInvariant()
+          $runtime = Join-Path $env:RUNNER_TEMP 'itexam-g1-lab-overlay'
+          $schema = Join-Path $env:RUNNER_TEMP 'itexam-g1-lab-static-schema'
+          & .\tools\New-G1RouteRuntimeOverlay.ps1 -ApprovedSourceSha $head -OutputDirectory $runtime
+          $dllSha = (Get-FileHash -LiteralPath (Join-Path $runtime 'site-overlay\bin\itexam-v2.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
+          & .\tools\New-G1RouteStaticSchema.ps1 -ApprovedSourceSha $head -ApprovedDllSha256 $dllSha -ApprovedGeneratorSha256 $generatorSha -ReviewedIdsPath $idsPath -ReviewedIdsSha256 $idsSha -RuntimeOverlayDirectory $runtime -OutputDirectory $schema
+          "packaged=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - name: Publish exact lab-only runtime overlay
+        if: steps.g1_lab_package.outputs.packaged == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: itexam-qa-overlay-g1
+          path: ${{ runner.temp }}/itexam-g1-lab-overlay
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish exact same-DLL review-only static schema
+        if: steps.g1_lab_package.outputs.packaged == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: itexam-g1-static-schema
+          path: ${{ runner.temp }}/itexam-g1-lab-static-schema
+          if-no-files-found: error
           retention-days: 7
