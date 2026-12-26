@@ -673,11 +673,16 @@ SET @inserted += @@ROWCOUNT;
                         }
 
                         await _db.Entry(attempt).Collection(a => a.Answers).LoadAsync();
-                        var examQuestions = await _db.ExamQuestions
-                            .Include(eq => eq.Question)
-                            .AsNoTracking()
-                            .Where(eq => eq.ExamId == attempt.ExamId)
-                            .ToListAsync();
+                        // A fully pinned ordinary attempt already has every question type and score
+                        // needed for grading. Keep the existing current-practice lookup and capture
+                        // logic in GradeAndFinalizeAttemptInternalAsync, including legacy anomalies.
+                        var examQuestions = CanGradeOrdinarySubmissionFromPinnedAnswers(attempt.Answers)
+                            ? new List<ExamQuestion>()
+                            : await _db.ExamQuestions
+                                .Include(eq => eq.Question)
+                                .AsNoTracking()
+                                .Where(eq => eq.ExamId == attempt.ExamId)
+                                .ToListAsync();
 
                         if (AcceptsAnswers(attempt, now) && input.FinalAnswers != null)
                         {
@@ -1896,6 +1901,15 @@ SET @inserted += @@ROWCOUNT;
         {
             return answer != null && answer.QuestionTypeAtStart.HasValue;
         }
+
+        internal static bool CanGradeOrdinarySubmissionFromPinnedAnswers(ICollection<ExamAttemptAnswer> answers)
+        {
+            return answers != null && answers.Count > 0 &&
+                answers.All(answer => HasPinnedQuestion(answer) && answer.MaxScoreAtStart.HasValue &&
+                    answer.QuestionTypeAtStart.Value != QuestionType.CloudPractice &&
+                    Enum.IsDefined(typeof(QuestionType), answer.QuestionTypeAtStart.Value));
+        }
+
 
         /// <summary>
         /// Câu hỏi theo phiên bản đã chốt của lượt thi; lượt cũ chưa chốt dùng câu hiện hành (có thể null).
