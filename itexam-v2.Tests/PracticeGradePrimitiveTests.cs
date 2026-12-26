@@ -187,7 +187,7 @@ namespace itexam_v2.Tests
             migrator.Update("202612261605000_AddDurableStudentImportJobs");
             using(var prior=open())
                 Assert.That(await PracticeGradeActivation.ReadSchemaAsync(prior),Is.EqualTo(GradeSchemaMode.Preactivation));
-            migrator.Update();
+            migrator.Update("202612261615000_AddPracticeGradeIntents"); // Rehearse exact dormant50, not later raw schemas.
             Guid owner=Guid.NewGuid();bool marked=false,relaxed=false;Fixture f=null;
             try
             {

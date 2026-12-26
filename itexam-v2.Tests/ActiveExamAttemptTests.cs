@@ -73,6 +73,7 @@ namespace itexam_v2.Tests
             const string closure = "202612261555000_AddPracticeClosureIntents";
             const string import = "202612261605000_AddDurableStudentImportJobs";
             const string grade = "202612261615000_AddPracticeGradeIntents";
+            const string pdf = "202612261625000_AddPracticeTopicPdfIntents";
             var migrator = new DbMigrator(new Configuration
             {
                 TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
@@ -81,8 +82,8 @@ namespace itexam_v2.Tests
             const string legacyPayload = "{\"selectedId\":\"A\"}";
             int legacyExamId, legacyAnswerId, legacyArtifactId, legacyProgressId;
             var ordered = migrator.GetLocalMigrations().ToArray();
-            Assert.That(ordered.Length, Is.EqualTo(50));
-            Assert.That(ordered.Skip(41), Is.EqualTo(new[] { latest, throttle, publication, drawing, journal, snapshot, closure, import, grade }));
+            Assert.That(ordered.Length, Is.EqualTo(51));
+            Assert.That(ordered.Skip(41), Is.EqualTo(new[] { latest, throttle, publication, drawing, journal, snapshot, closure, import, grade, pdf }));
             Assert.That(((IMigrationMetadata)new AddPracticeDrawingUploadOutbox()).Target,
                 Is.EqualTo(((IMigrationMetadata)new AddSubmittedViewerVerification()).Target), "Raw 45 must preserve model44.");
             Assert.That(((IMigrationMetadata)new AddPracticeWriterIntentJournal()).Target,
@@ -93,6 +94,8 @@ namespace itexam_v2.Tests
                 Is.EqualTo(((IMigrationMetadata)new AddPracticeClosureIntents()).Target), "Raw49 must preserve model48.");
             Assert.That(((IMigrationMetadata)new AddPracticeGradeIntents()).Target,
                 Is.EqualTo(((IMigrationMetadata)new AddDurableStudentImportJobs()).Target), "Raw50 must preserve model49.");
+            Assert.That(((IMigrationMetadata)new AddPracticeTopicPdfIntents()).Target,
+                Is.EqualTo(((IMigrationMetadata)new AddPracticeGradeIntents()).Target), "Raw51 must preserve model50.");
             migrator.Update();
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             // Rehearse the subsequent rollback/upgrade chain at SQL Server 2016 compatibility.
@@ -105,6 +108,9 @@ namespace itexam_v2.Tests
                     command.ExecuteNonQuery();
                 }
             }
+            AssertExactMigrationStage(sql.ConnectionString, 51, pdf, true, 4, true, true);
+            AssertTopicPdfSchemaAndRollback(sql.ConnectionString, migrator, grade, pdf);
+            migrator.Update(grade);
             AssertExactMigrationStage(sql.ConnectionString, 50, grade, true, 4, true, true);
             AssertGradeSchemaAndRollback(sql.ConnectionString, migrator, import, grade);
             migrator.Update(import);
@@ -117,10 +123,10 @@ namespace itexam_v2.Tests
             migrator.Update(journal);
             AssertExactMigrationStage(sql.ConnectionString, 46, journal, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, false);
-            AssertWriterRollbackRequiresReconciliation(sql.ConnectionString, migrator, drawing, journal, snapshot, closure, import, grade);
+            AssertWriterRollbackRequiresReconciliation(sql.ConnectionString, migrator, drawing, journal, snapshot, closure, import, grade, pdf);
             migrator.Update(drawing);
             AssertExactMigrationStage(sql.ConnectionString, 45, drawing, true, 4, true);
-            AssertDrawingRollbackRequiresDrain(sql.ConnectionString, migrator, publication, drawing, journal, snapshot, closure, import, grade);
+            AssertDrawingRollbackRequiresDrain(sql.ConnectionString, migrator, publication, drawing, journal, snapshot, closure, import, grade, pdf);
             migrator.Update(journal);
             AssertExactMigrationStage(sql.ConnectionString, 46, journal, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, false);
@@ -131,7 +137,7 @@ namespace itexam_v2.Tests
             AssertExactMigrationStage(sql.ConnectionString, 48, closure, true, 4, true, true);
             migrator.Update(import);
             AssertExactMigrationStage(sql.ConnectionString, 49, import, true, 4, true, true);
-            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { grade }));
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { grade, pdf }));
             migrator.Update(grade);
             AssertExactMigrationStage(sql.ConnectionString, 50, grade, true, 4, true, true);
             using (var db = OpenContext(sql.ConnectionString))
@@ -213,15 +219,18 @@ namespace itexam_v2.Tests
             migrator.Update(snapshot);
             AssertExactMigrationStage(sql.ConnectionString, 47, snapshot, true, 4, true, true);
             AssertSnapshotIdentityColumn(sql.ConnectionString, true);
-            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { closure, import, grade }));
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { closure, import, grade, pdf }));
             migrator.Update(closure);
             AssertExactMigrationStage(sql.ConnectionString, 48, closure, true, 4, true, true);
-            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { import, grade }));
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { import, grade, pdf }));
             migrator.Update(import);
             AssertExactMigrationStage(sql.ConnectionString, 49, import, true, 4, true, true);
-            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { grade }));
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { grade, pdf }));
             migrator.Update(grade);
             AssertExactMigrationStage(sql.ConnectionString, 50, grade, true, 4, true, true);
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { pdf }));
+            migrator.Update(pdf);
+            AssertExactMigrationStage(sql.ConnectionString, 51, pdf, true, 4, true, true);
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             using (var db = OpenContext(sql.ConnectionString))
             {
@@ -271,7 +280,7 @@ namespace itexam_v2.Tests
             AssertExactMigrationStage(sql.ConnectionString, 48, closure, true, 4, true, true);
             migrator.Update(import);
             AssertExactMigrationStage(sql.ConnectionString, 49, import, true, 4, true, true);
-            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { grade }));
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { grade, pdf }));
             migrator.Update(grade);
             AssertExactMigrationStage(sql.ConnectionString, 50, grade, true, 4, true, true);
             using (var db = OpenContext(sql.ConnectionString))
@@ -301,11 +310,326 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
             {
                 Assert.That(db.Exams.Single(e => e.Id == newExamId).AllowStudentViewResult, Is.False);
             }
+            Assert.That(migrator.GetPendingMigrations().ToArray(), Is.EqualTo(new[] { pdf }));
+            migrator.Update(pdf);
+            AssertExactMigrationStage(sql.ConnectionString, 51, pdf, true, 4, true, true);
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             // No teacher request: the independent worker processes expired attempts with fresh
             // contexts. A synthetic failing first row must not prevent a later healthy row, and
             // two independent finalizers of the same remaining row produce exactly one result.
             await AssertIndependentExpiryWorkerAsync(sql.ConnectionString, legacyExamId, newExamId);
+        }
+
+
+        // Schema51 shape proof only. Dedicated established migration catalog, then one
+        // fresh uniquely owned LocalDB catalog for true concurrent budget admissions.
+        private const string RelaxPdfDormantSql = @"ALTER TABLE dbo.PracticeTopicPdfIntents DROP CONSTRAINT CK_TopicPdf_Dormant;
+ALTER TABLE dbo.PracticeTopicPdfBudget DROP CONSTRAINT CK_TopicPdfBudget_Dormant;";
+
+        private static int PdfSql(SqlConnection c, SqlTransaction tx, string sql)
+        {
+            using(var cmd=new SqlCommand(sql,c,tx)) { cmd.CommandTimeout=180; return cmd.ExecuteNonQuery(); }
+        }
+
+        private static T PdfScalar<T>(SqlConnection c, SqlTransaction tx, string sql)
+        {
+            using(var cmd=new SqlCommand(sql,c,tx)) { cmd.CommandTimeout=180; return (T)cmd.ExecuteScalar(); }
+        }
+
+        private static string PdfInsert(int first, int count=1, int length=8, string priorHtml="N'prior '", string requestedHtml="N'new'")
+        {
+            // All identities and bytes are synthetic schema values, never a provider file.
+            return $@";WITH n AS (SELECT 0 v UNION ALL SELECT v+1 FROM n WHERE v+1<{count})
+INSERT dbo.PracticeTopicPdfIntents(RequestId,TopicId,SchoolId,SubjectId,ActorId,ActorSchoolId,ActorRole,ExpectedVersion,
+ PriorGrade,PriorAppType,PriorTitle,PriorInstructionsHtml,PriorInstructionFileId,PriorInstructionFileName,
+ PriorTemplateFileId,PriorUploadedTemplateName,PriorDurationMinutes,PriorIsPublished,PriorCreatedByUserId,PriorCreatedAt,
+ RequestedGrade,RequestedTitle,RequestedDurationMinutes,RequestedInstructionsHtml,RequestedPdfName,
+ Payload,PayloadLength,PayloadSha256,CreatedAtUtc,AvailableAtUtc)
+SELECT NEWID(),{first}+n.v,1,1,1,1,2,0x0102030405060708,
+ 6,1,N'old title ',{priorHtml},'old-pdf',N'old.pdf ', 'old-template',N'template.docx ',45,1,1,'2026-12-25T18:30:00',
+ 7,N'new title',50,{requestedHtml},N'new.pdf',p.bytes,{length},HASHBYTES('SHA2_256',p.bytes),
+ '2026-12-26T04:00:00','2026-12-26T04:00:00'
+ FROM n CROSS JOIN (SELECT CONVERT(varbinary(max),REPLICATE(CAST('x' AS varchar(max)),{length})) bytes) p OPTION(MAXRECURSION 100);";
+        }
+
+        private static string PdfVerified(int first, int last) => $@"
+UPDATE dbo.PracticeTopicPdfIntents SET FolderId='synthetic-folder',AllocatedFileId=CONCAT('synthetic-pdf-',TopicId),
+ LeaseToken=NEWID(),LeaseUntilUtc='2026-12-26T04:05:00' WHERE TopicId BETWEEN {first} AND {last};
+UPDATE dbo.PracticeTopicPdfIntents SET Attempts=1,AttemptStartedAtUtc='2026-12-26T04:00:01'
+ WHERE TopicId BETWEEN {first} AND {last};
+UPDATE dbo.PracticeTopicPdfIntents SET ObservedAtUtc='2026-12-26T04:00:02',
+ VerifiedAtUtc='2026-12-26T04:00:03',VerifiedFileId=AllocatedFileId,VerifiedFolderId=FolderId,
+ VerifiedSha256=PayloadSha256,VerifiedLength=PayloadLength,VerifiedOwnerOnly=1,
+ VerifiedRequestId=RequestId,VerifiedTopicId=TopicId,VerifiedSchoolId=SchoolId,VerifiedMimeType='application/pdf',VerifiedMarkerRole='topic-instruction-pdf' WHERE TopicId BETWEEN {first} AND {last};";
+
+        private static string PdfOrphan(int first, int last) => PdfVerified(first,last)+$@"
+UPDATE dbo.PracticeTopicPdfIntents SET State=4,CompletedAtUtc='2026-12-26T04:00:04',Payload=NULL,
+ AvailableAtUtc=NULL,LeaseToken=NULL,LeaseUntilUtc=NULL WHERE TopicId BETWEEN {first} AND {last};";
+
+        private static string PdfNoEffect(int first,int last) => $@"
+UPDATE dbo.PracticeTopicPdfIntents SET State=3,CompletedAtUtc='2026-12-26T04:00:04',Payload=NULL,
+ AvailableAtUtc=NULL WHERE TopicId BETWEEN {first} AND {last};";
+
+        private static void AssertPdfBudget(SqlConnection c, SqlTransaction tx, long rows,long active,long potential,long potentialBytes)
+        {
+            Assert.That(PdfScalar<long>(c,tx,"SELECT [RowCount] FROM dbo.PracticeTopicPdfBudget WHERE Id=1"),Is.EqualTo(rows));
+            Assert.That(PdfScalar<long>(c,tx,"SELECT ActiveCount FROM dbo.PracticeTopicPdfBudget WHERE Id=1"),Is.EqualTo(active));
+            Assert.That(PdfScalar<long>(c,tx,"SELECT PotentialObjects FROM dbo.PracticeTopicPdfBudget WHERE Id=1"),Is.EqualTo(potential));
+            Assert.That(PdfScalar<long>(c,tx,"SELECT PotentialBytes FROM dbo.PracticeTopicPdfBudget WHERE Id=1"),Is.EqualTo(potentialBytes));
+            Assert.That(PdfScalar<long>(c,tx,@"SELECT StoredBytes-COALESCE((SELECT SUM(StoredBytes) FROM dbo.PracticeTopicPdfIntents),0)
+ FROM dbo.PracticeTopicPdfBudget WHERE Id=1"),Is.Zero);
+        }
+
+        private static void AssertTopicPdfSchemaAndRollback(string cs,DbMigrator migrator,string grade,string pdf)
+        {
+            const string topicColumns=@"SELECT CONCAT(name,'|',system_type_id,'|',max_length,'|',precision,'|',scale,'|',is_nullable)
+ FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.PracticeTopics') ORDER BY column_id";
+            migrator.Update(grade);
+            AssertExactMigrationStage(cs,50,grade,true,4,true,true);
+            string[] oldColumns;
+            int topicId;
+            var legacy=new DateTime(2026,12,25,18,30,0,DateTimeKind.Unspecified);
+            using(var db=OpenContext(cs))
+            {
+                oldColumns=db.Database.SqlQuery<string>(topicColumns).ToArray();
+                Assert.That(oldColumns,Does.Contain("CreatedAt|61|8|23|3|0"),"Legacy datetime is copied without UTC relabel.");
+                Assert.That(oldColumns.Any(c=>c.StartsWith("InstructionFileId|167|128|")&&c.EndsWith("|1")),Is.True);
+                Assert.That(oldColumns.Any(c=>c.StartsWith("InstructionsHtml|231|-1|")&&c.EndsWith("|1")),Is.True);
+                Assert.That(oldColumns.Any(c=>c.StartsWith("Title|231|600|")&&c.EndsWith("|0")),Is.True);
+                var teacher=db.Users.First(u=>u.Username=="gv_tinhoc");
+                var topic=new PracticeTopic{Title="QA topic PDF 51 ", InstructionsHtml="<p>legacy </p>",
+                    InstructionFileId="synthetic-old-pdf",InstructionFileName="old.pdf ",TemplateFileId="synthetic-old-template",
+                    UploadedTemplateName="old.docx ",SchoolId=teacher.SchoolId,SubjectId=db.Subjects.First().Id,
+                    Grade=GradeLevel.Grade6,AppType=WorkspaceAppType.GoogleDocs,CreatedByUserId=teacher.Id,CreatedAt=legacy,
+                    IsPublished=false,DefaultDurationMinutes=55};
+                db.PracticeTopics.Add(topic);db.SaveChanges();topicId=topic.Id;
+            }
+            void OldTopic()
+            {
+                using(var db=OpenContext(cs))
+                {
+                    var p=db.PracticeTopics.Single(t=>t.Id==topicId);
+                    Assert.That(p.Title,Is.EqualTo("QA topic PDF 51 "));
+                    Assert.That(p.InstructionsHtml,Is.EqualTo("<p>legacy </p>"));
+                    Assert.That(p.InstructionFileId,Is.EqualTo("synthetic-old-pdf"));
+                    Assert.That(p.InstructionFileName,Is.EqualTo("old.pdf "));
+                    Assert.That(p.TemplateFileId,Is.EqualTo("synthetic-old-template"));
+                    Assert.That(p.UploadedTemplateName,Is.EqualTo("old.docx "));
+                    Assert.That(p.CreatedAt,Is.EqualTo(legacy));
+                    Assert.That(p.DefaultDurationMinutes,Is.EqualTo(55));
+                    Assert.That(p.IsPublished,Is.False);
+                }
+            }
+            migrator.Update(pdf);
+            AssertExactMigrationStage(cs,51,pdf,true,4,true,true);
+            OldTopic();
+            using(var db=OpenContext(cs))
+            {
+                var cols=db.Database.SqlQuery<string>(topicColumns).ToArray();
+                Assert.That(cols.Take(oldColumns.Length),Is.EqualTo(oldColumns));
+                Assert.That(cols.Length,Is.EqualTo(oldColumns.Length+1));
+                Assert.That(cols.Last(),Does.StartWith("AuthoringVersion|189|8|"));
+                Assert.That(db.Database.CompatibleWithModel(true),Is.True);
+                // Old EF can still insert, update and delete; raw token is generated by SQL.
+                var p=db.PracticeTopics.Find(topicId);
+                var token=db.Database.SqlQuery<byte[]>("SELECT AuthoringVersion FROM dbo.PracticeTopics WHERE Id=@p0",topicId).Single();
+                p.Title="QA temp token";db.SaveChanges();
+                var changed=db.Database.SqlQuery<byte[]>("SELECT AuthoringVersion FROM dbo.PracticeTopics WHERE Id=@p0",topicId).Single();
+                Assert.That(changed,Is.Not.EqualTo(token));
+                p.Title="QA topic PDF 51 ";db.SaveChanges();
+                var oldEf=new PracticeTopic{Title="QA old EF PDF51 insert", CreatedByUserId=p.CreatedByUserId,SchoolId=p.SchoolId,
+                    SubjectId=p.SubjectId,Grade=p.Grade,AppType=p.AppType};
+                db.PracticeTopics.Add(oldEf);db.SaveChanges();
+                Assert.That(db.Database.SqlQuery<byte[]>("SELECT AuthoringVersion FROM dbo.PracticeTopics WHERE Id=@p0",oldEf.Id).Single().Length,Is.EqualTo(8));
+                db.PracticeTopics.Remove(oldEf);db.SaveChanges();
+            }
+            using(var c=new SqlConnection(cs))
+            {
+                c.Open();
+                void Dormant()
+                {
+                    PdfSql(c,null,AddPracticeTopicPdfIntents.RollbackGuardSql);
+                    AssertPdfBudget(c,null,0,0,0,0);
+                }
+                void Reject(string sql, params int[] numbers)
+                {
+                    var error=Assert.Throws<SqlException>(()=>PdfSql(c,null,sql));
+                    Assert.That(error.Errors.Cast<SqlError>().Any(e=>numbers.Contains(e.Number)),Is.True,error.Number.ToString());
+                }
+                void Sandbox(Action<SqlTransaction> test)
+                {
+                    using(var tx=c.BeginTransaction())
+                    {
+                        try { PdfSql(c,tx,RelaxPdfDormantSql);test(tx); }
+                        finally { if(tx.Connection!=null)tx.Rollback(); }
+                    }
+                    Dormant();
+                }
+                void Fault(string setup,string bad, params int[] numbers)
+                {
+                    Sandbox(tx=>{
+                        if(!string.IsNullOrWhiteSpace(setup)) PdfSql(c,tx,setup);
+                        var error=Assert.Throws<SqlException>(()=>PdfSql(c,tx,bad));
+                        Assert.That(error.Errors.Cast<SqlError>().Any(e=>numbers.Contains(e.Number)),Is.True,error.Number.ToString());
+                    });
+                }
+                Dormant();
+                Reject(PdfInsert(1),547);
+                Reject("UPDATE dbo.PracticeTopicPdfBudget SET [RowCount]=0 WHERE Id=1",51035);
+                Sandbox(tx=>{
+                    PdfSql(c,tx,PdfInsert(1,2));
+                    AssertPdfBudget(c,tx,2,2,2,16);
+                    var oldBytes=PdfScalar<long>(c,tx,"SELECT StoredBytes FROM dbo.PracticeTopicPdfBudget");
+                    Assert.That(oldBytes,Is.GreaterThan(16));
+                    PdfSql(c,tx,PdfVerified(1,1));
+                    PdfSql(c,tx,@"UPDATE dbo.PracticeTopicPdfIntents SET State=1,CompletedAtUtc='2026-12-26T04:00:04',
+ AppliedAtUtc='2026-12-26T04:00:04',AppliedVersion=0x0203040506070809,Payload=NULL,
+ AvailableAtUtc=NULL,LeaseToken=NULL,LeaseUntilUtc=NULL WHERE TopicId=1");
+                    AssertPdfBudget(c,tx,2,1,1,8);
+                    Assert.That(PdfScalar<long>(c,tx,"SELECT COUNT_BIG(*) FROM dbo.PracticeTopicPdfIntents WHERE State=1 AND VerifiedSha256=PayloadSha256 AND VerifiedLength=PayloadLength AND AppliedVersion<>ExpectedVersion"),Is.EqualTo(1L));
+                    PdfSql(c,tx,@"UPDATE dbo.PracticeTopicPdfIntents SET FolderId='synthetic-folder',AllocatedFileId='synthetic-hold-2',
+ LeaseToken=NEWID(),LeaseUntilUtc='2026-12-26T04:05:00' WHERE TopicId=2;
+UPDATE dbo.PracticeTopicPdfIntents SET Attempts=1,AttemptStartedAtUtc='2026-12-26T04:00:01' WHERE TopicId=2;
+UPDATE dbo.PracticeTopicPdfIntents SET State=2,AvailableAtUtc=NULL,LeaseToken=NULL,LeaseUntilUtc=NULL,Indeterminate=1 WHERE TopicId=2");
+                    AssertPdfBudget(c,tx,2,1,1,8);
+                    Assert.That(PdfScalar<long>(c,tx,"SELECT COUNT_BIG(*) FROM dbo.PracticeTopicPdfIntents WHERE State=2 AND CompletedAtUtc IS NULL AND Payload IS NOT NULL AND Indeterminate=1 AND VerifiedAtUtc IS NULL"),Is.EqualTo(1L));
+                });
+                Fault(PdfInsert(1),PdfInsert(1),2601,2627);
+                Fault(PdfInsert(1,2),"UPDATE dbo.PracticeTopicPdfIntents SET FolderId='folder',AllocatedFileId='same' ",2601,2627);
+                Fault(PdfInsert(1),"UPDATE dbo.PracticeTopicPdfIntents SET RequestedTitle=N'other' WHERE TopicId=1",51033);
+                Fault(PdfInsert(1),"UPDATE dbo.PracticeTopicPdfIntents SET PriorTitle=N'old title' WHERE TopicId=1",51033);
+                Fault(PdfInsert(1),"UPDATE dbo.PracticeTopicPdfIntents SET PriorInstructionFileId='OLD-PDF' WHERE TopicId=1",51033);
+                Fault(PdfInsert(1),"UPDATE dbo.PracticeTopicPdfIntents SET RequestId=NEWID() WHERE TopicId=1",51032,51033);
+                Fault(PdfInsert(1),"DELETE dbo.PracticeTopicPdfIntents WHERE TopicId=1",51032);
+                Fault(PdfInsert(1),"UPDATE dbo.PracticeTopicPdfIntents SET VerifiedAtUtc='2026-12-26T04:00:02' WHERE TopicId=1",547);
+                Fault(PdfInsert(1),"UPDATE dbo.PracticeTopicPdfIntents SET State=1,Payload=NULL,CompletedAtUtc='2026-12-26T04:00:04',AppliedAtUtc='2026-12-26T04:00:04',AppliedVersion=0x0203040506070809,AvailableAtUtc=NULL WHERE TopicId=1",547);
+                Fault(PdfInsert(1),"UPDATE dbo.PracticeTopicPdfIntents SET PayloadSha256=0x0000000000000000000000000000000000000000000000000000000000000000 WHERE TopicId=1",547,51033);
+                Fault(PdfInsert(1),"UPDATE dbo.PracticeTopicPdfIntents SET FolderId='folder',AllocatedFileId='file',Attempts=1,AttemptStartedAtUtc='2026-12-26T04:00:01',LeaseToken=NEWID(),LeaseUntilUtc='2026-12-26T04:05:00' WHERE TopicId=1",51033);
+                Fault(PdfInsert(1)+PdfVerified(1,1),"UPDATE dbo.PracticeTopicPdfIntents SET VerifiedFileId='wrong' WHERE TopicId=1",547);
+                Fault(PdfInsert(1)+PdfVerified(1,1),"UPDATE dbo.PracticeTopicPdfIntents SET VerifiedMarkerRole='topic-instruction-pdf ' WHERE TopicId=1",547);
+                Fault(PdfInsert(1)+PdfVerified(1,1),"UPDATE dbo.PracticeTopicPdfIntents SET VerifiedRequestId=NEWID() WHERE TopicId=1",547);
+                Fault(PdfInsert(1)+PdfVerified(1,1),"UPDATE dbo.PracticeTopicPdfIntents SET Indeterminate=1 WHERE TopicId=1;UPDATE dbo.PracticeTopicPdfIntents SET Indeterminate=0 WHERE TopicId=1",51033);
+                Fault(PdfInsert(1)+PdfNoEffect(1,1),"UPDATE dbo.PracticeTopicPdfIntents SET CompletedAtUtc='2026-12-27T04:00:04' WHERE TopicId=1",51033);
+                Fault(PdfInsert(1)+PdfNoEffect(1,1),AddPracticeTopicPdfIntents.RollbackGuardSql,51031);
+                Fault("",AddPracticeTopicPdfIntents.RollbackGuardSql,51031); // missing dormant barrier alone refuses
+                Fault("",PdfInsert(1,1,20971521),547);
+                Fault("",PdfInsert(1,1,8,"REPLICATE(CAST(N'X' AS nvarchar(max)),4194305)"),547);
+                Fault(PdfInsert(1,32),PdfInsert(33),547);
+                Fault(PdfInsert(1,6,20971520),PdfInsert(7,1,20971520),547);
+                // A multirow statement crossing the cap must leave no partial rows/budget.
+                Fault(PdfInsert(1,31),PdfInsert(32,2),547);
+                Sandbox(tx=>{
+                    PdfSql(c,tx,PdfInsert(1,2)+PdfOrphan(1,2));
+                    AssertPdfBudget(c,tx,2,0,2,16);
+                    Assert.That(PdfScalar<long>(c,tx,"SELECT COUNT_BIG(*) FROM dbo.PracticeTopicPdfIntents WHERE State=4 AND Payload IS NULL AND AllocatedFileId IS NOT NULL"),Is.EqualTo(2L));
+                    PdfSql(c,tx,PdfInsert(3)+PdfNoEffect(3,3));AssertPdfBudget(c,tx,3,0,2,16);
+                });
+                Fault(PdfInsert(1,32)+PdfOrphan(1,32)+PdfInsert(33,32)+PdfOrphan(33,64),PdfInsert(65),547);
+                // 25 exact 20MiB owned-orphan shapes reserve 500MiB of potential remote
+                // storage even though payloads are cleared; 26th must refuse, not delete.
+                Sandbox(tx=>{
+                    for(int id=1;id<=25;id++)PdfSql(c,tx,PdfInsert(id,1,20971520)+PdfOrphan(id,id));
+                    AssertPdfBudget(c,tx,25,0,25,524288000);
+                    var error=Assert.Throws<SqlException>(()=>PdfSql(c,tx,PdfInsert(26,1,20971520)));
+                    Assert.That(error.Errors.Cast<SqlError>().Any(e=>e.Number==547),Is.True);
+                });
+                Sandbox(tx=>{
+                    for(int id=1;id<=1024;id+=32)PdfSql(c,tx,PdfInsert(id,32)+PdfNoEffect(id,id+31));
+                    AssertPdfBudget(c,tx,1024,0,0,0);
+                    var error=Assert.Throws<SqlException>(()=>PdfSql(c,tx,PdfInsert(1025)));
+                    Assert.That(error.Errors.Cast<SqlError>().Any(e=>e.Number==547),Is.True);
+                });
+                Dormant();
+            }
+            // Exact private 50→51→50→51 model and old row preservation.
+            migrator.Update(grade);
+            AssertExactMigrationStage(cs,50,grade,true,4,true,true); OldTopic();
+            using(var db=OpenContext(cs)) Assert.That(db.Database.SqlQuery<string>(topicColumns).ToArray(),Is.EqualTo(oldColumns));
+            migrator.Update(pdf);
+            AssertExactMigrationStage(cs,51,pdf,true,4,true,true);OldTopic();
+            using(var db=OpenContext(cs)){db.PracticeTopics.Remove(db.PracticeTopics.Find(topicId));db.SaveChanges();}
+            AssertTopicPdfConcurrentBudget(cs,pdf);
+            TestContext.WriteLine("Private schema51: exact rowversion old EF and 50→51→50→51 preserved; dormant trusted, all-state/immutable/rollback-only cap and history guards passed; no marker, provider or activation.");
+        }
+
+        private static void AssertTopicPdfConcurrentBudget(string sourceCs,string pdf)
+        {
+            // Actual two-connection test cannot see uncommitted DDL. Own a fresh,
+            // uniquely named private LocalDB database, relax only its two barriers,
+            // then drop that exact owned catalog even on assertion failure.
+            var source=new SqlConnectionStringBuilder(sourceCs);
+            Assert.That(source.DataSource,Is.EqualTo(@"(localdb)\ITExam_CI").IgnoreCase);
+            Assert.That(source.IntegratedSecurity,Is.True);
+            Assert.That(source.InitialCatalog,Does.StartWith("ITExam_Migration_"));
+            Assert.That(source.AttachDBFilename,Is.Empty);Assert.That(source.FailoverPartner,Is.Empty);
+            string name="ITExam_Migration_Pdf51_"+Guid.NewGuid().ToString("N");
+            var master=new SqlConnectionStringBuilder(sourceCs){InitialCatalog="master",Pooling=false};
+            var fixture=new SqlConnectionStringBuilder(sourceCs){InitialCatalog=name,Pooling=false};
+            bool owned=false;
+            using(var m=new SqlConnection(master.ConnectionString))
+            {
+                m.Open();
+                Assert.That(PdfScalar<int>(m,null,"SELECT CONVERT(int,SERVERPROPERTY('IsLocalDB'))"),Is.EqualTo(1));
+                Assert.That(PdfScalar<int>(m,null,"SELECT COUNT(*) FROM sys.databases WHERE name=N'"+name+"'"),Is.Zero);
+                try
+                {
+                    PdfSql(m,null,"CREATE DATABASE ["+name+"]");owned=true;
+                    var migration=new DbMigrator(new Configuration{TargetDatabase=new DbConnectionInfo(fixture.ConnectionString,"System.Data.SqlClient")});
+                    migration.Update(pdf);
+                    using(var c=new SqlConnection(fixture.ConnectionString))
+                    {
+                        c.Open();Assert.That(PdfScalar<string>(c,null,"SELECT DB_NAME()"),Is.EqualTo(name));
+                        PdfSql(c,null,"ALTER DATABASE CURRENT SET COMPATIBILITY_LEVEL=130");
+                        PdfSql(c,null,AddPracticeTopicPdfIntents.RollbackGuardSql);
+                        using(var tx=c.BeginTransaction()){PdfSql(c,tx,RelaxPdfDormantSql);tx.Commit();}
+                        PdfSql(c,null,PdfInsert(1,31));AssertPdfBudget(c,null,31,31,31,248);
+                    }
+                    using(var a=new SqlConnection(fixture.ConnectionString))
+                    using(var b=new SqlConnection(fixture.ConnectionString))
+                    {
+                        a.Open();b.Open();
+                        using(var tx=a.BeginTransaction())
+                        {
+                            PdfSql(a,tx,PdfInsert(32));
+                            var ready=new ManualResetEventSlim();
+                            var competing=Task.Run(()=>{
+                                ready.Set();
+                                try { PdfSql(b,null,PdfInsert(33));return 0; }
+                                catch(SqlException ex){return ex.Errors.Cast<SqlError>().Any(e=>e.Number==547)?547:ex.Number;}
+                            });
+                            Assert.That(ready.Wait(TimeSpan.FromSeconds(10)),Is.True);
+                            // Once first transaction releases, second must see the new cap,
+                            // not reserve from a stale count. Unique target IDs are distinct.
+                            int aSpid=PdfScalar<int>(a,tx,"SELECT CONVERT(int,@@SPID)");
+                            // b's connection is busy on another thread; find a request
+                            // from this exact private database blocked on a's transaction.
+                            var timer=System.Diagnostics.Stopwatch.StartNew();bool blocked=false;
+                            while(timer.Elapsed<TimeSpan.FromSeconds(10)&&!competing.IsCompleted)
+                            {
+                                blocked=PdfScalar<int>(m,null,"SELECT COUNT(*) FROM sys.dm_exec_requests WHERE database_id=DB_ID(N'"+name+"') AND blocking_session_id="+aSpid)>0;
+                                if(blocked)break;
+                                Thread.Sleep(50);
+                            }
+                            tx.Commit();
+                            Assert.That(competing.GetAwaiter().GetResult(),Is.EqualTo(547));
+                            Assert.That(blocked,Is.True,"Second private SQL admission genuinely waited on first reservation.");
+                            ready.Dispose();
+                        }
+                        AssertPdfBudget(a,null,32,32,32,256);
+                        Assert.That(PdfScalar<long>(a,null,"SELECT COUNT_BIG(*) FROM dbo.PracticeTopicPdfIntents WHERE TopicId=33"),Is.Zero);
+                    }
+                }
+                finally
+                {
+                    if(owned)
+                    {
+                        PdfSql(m,null,"ALTER DATABASE ["+name+"] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ["+name+"];");
+                        Assert.That(PdfScalar<int>(m,null,"SELECT COUNT(*) FROM sys.databases WHERE name=N'"+name+"'"),Is.Zero,
+                            "Exact owned concurrent catalog must be dropped before PASS.");
+                    }
+                }
+            }
+            TestContext.WriteLine("Private schema51 concurrent distinct-topic cap race: one commit, one denied, exact 32 rows/counters and owned catalog dropped.");
         }
 
         // Raw schema50 is dormant: no grade runtime/UI/workers. Positive future
@@ -941,6 +1265,9 @@ SELECT COUNT_BIG(*), MAX(MigrationId),
     AND name IN(N'CreatedAtUtc',N'ObservedAtUtc',N'AppliedAtUtc',N'CompletedAtUtc',N'VerifiedAtUtc',N'AvailableAtUtc',N'RecoveryLeaseUntilUtc'))
 , CASE WHEN COL_LENGTH(N'dbo.StudentPractices',N'GradeRevision') IS NULL THEN 0 ELSE 1 END
 , CASE WHEN COL_LENGTH(N'dbo.PracticeClosureIntents',N'RequiresRemote') IS NULL THEN 0 ELSE 1 END
+, CASE WHEN COL_LENGTH(N'dbo.PracticeTopics',N'AuthoringVersion') IS NULL THEN 0 ELSE 1 END
+, CASE WHEN OBJECT_ID(N'dbo.PracticeTopicPdfIntents',N'U') IS NULL THEN 0 ELSE 1 END
+, CASE WHEN OBJECT_ID(N'dbo.PracticeTopicPdfBudget',N'U') IS NULL THEN 0 ELSE 1 END
 FROM dbo.__MigrationHistory;";
                     using (var reader = command.ExecuteReader())
                     {
@@ -956,8 +1283,9 @@ FROM dbo.__MigrationHistory;";
                         Assert.That(reader.GetInt32(8), Is.Zero, "Never introduce a new host-local receipt column.");
                         Assert.That(reader.GetInt32(9), Is.EqualTo(hasJournal ? 1 : 0));
                         Assert.That(reader.GetInt32(10), Is.EqualTo(hasJournal ? 7 : 0), "Journal uses seven UTC datetime2(7) timestamps.");
-                        Assert.That(reader.GetInt32(11), Is.EqualTo(count == 50 ? 1 : 0), "Grade revision column only exists on exact50.");
-                        Assert.That(reader.GetInt32(12), Is.EqualTo(count == 50 ? 1 : 0), "Grade proof mode only exists on exact50.");
+                        Assert.That(reader.GetInt32(11), Is.EqualTo(count >= 50 ? 1 : 0), "Grade revision column begins at50.");
+                        Assert.That(reader.GetInt32(12), Is.EqualTo(count >= 50 ? 1 : 0), "Grade proof mode begins at50.");
+                        for(int ordinal=13;ordinal<=15;ordinal++) Assert.That(reader.GetInt32(ordinal),Is.EqualTo(count==51?1:0),"Raw PDF schema only at51.");
                         Assert.That(reader.Read(), Is.False);
                     }
                 }

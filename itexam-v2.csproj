@@ -447,6 +447,7 @@
     <Compile Include="Migrations\202612261555000_AddPracticeClosureIntents.cs" />
     <Compile Include="Migrations\202612261605000_AddDurableStudentImportJobs.cs" />
     <Compile Include="Migrations\202612261615000_AddPracticeGradeIntents.cs" />
+    <Compile Include="Migrations\202612261625000_AddPracticeTopicPdfIntents.cs" />
     <Compile Include="Migrations\202612261545000_AddWrongPracticeSnapshotIdentity.Designer.cs">
       <DependentUpon>202612261545000_AddWrongPracticeSnapshotIdentity.cs</DependentUpon>
     </Compile>
@@ -458,6 +459,9 @@
     </Compile>
     <Compile Include="Migrations\202612261615000_AddPracticeGradeIntents.Designer.cs">
       <DependentUpon>202612261615000_AddPracticeGradeIntents.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Migrations\202612261625000_AddPracticeTopicPdfIntents.Designer.cs">
+      <DependentUpon>202612261625000_AddPracticeTopicPdfIntents.cs</DependentUpon>
     </Compile>
     <Compile Include="Migrations\202612240243030_AddExamFocusMonitoring.Designer.cs">
       <DependentUpon>202612240243030_AddExamFocusMonitoring.cs</DependentUpon>
@@ -1026,6 +1030,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612261615000_AddPracticeGradeIntents.resx">
       <DependentUpon>202612261615000_AddPracticeGradeIntents.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612261625000_AddPracticeTopicPdfIntents.resx">
+      <DependentUpon>202612261625000_AddPracticeTopicPdfIntents.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612261515000_AddSubmittedViewerVerification.resx">
       <DependentUpon>202612261515000_AddSubmittedViewerVerification.cs</DependentUpon>
