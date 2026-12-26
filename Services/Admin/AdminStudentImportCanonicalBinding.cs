@@ -12,40 +12,66 @@ using Newtonsoft.Json;
 
 namespace itexam_v2.Services.Admin
 {
-    // Dormant valid-row canonical codec. Future workbook parser must construct this
-    // only from the server's exact validated row and resolved school/class/subject.
-    // Invalid-row/error receipts and actual parser wiring are separate gates.
+    // Dormant canonical codec for exact server-validated valid and error rows.
+    // Error text/result semantics are retained inside protected envelopes only.
     internal sealed class ImportCanonicalRow
     {
-        internal const int ParserVersion=1;
+        internal const int ParserVersion=2;
+        private const int FieldLimit=4096, ErrorLimit=8192;
         private static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
         internal int Ordinal {get;private set;}
         internal int DisplayRow {get;private set;}
         internal UserRole Role {get;private set;}
+        internal bool IsError {get;private set;}
         internal int SchoolId {get;private set;}
         internal int? ClassId {get;private set;}
         internal int? SubjectId {get;private set;}
         internal string Year {get;private set;}
+        internal string RoleText {get;private set;}
         internal string Username {get;private set;}
         internal string FullName {get;private set;}
-        internal string ClassOrSubject {get;private set;}
+        internal string ClassName {get;private set;}
+        internal string SubjectCode {get;private set;}
+        internal string ErrorMessage {get;private set;}
+        internal string ClassOrSubject=>Role==UserRole.Teacher?SubjectCode:ClassName;
         private ImportCanonicalRow(){}
-        private bool Valid() => Ordinal>=1&&Ordinal<=1000&&DisplayRow>=2&&DisplayRow<=1048576&&SchoolId>0&&
-            (Year==null||Regex.IsMatch(Year,@"\A[0-9]{4}-[0-9]{4}\z"))&&
-            !string.IsNullOrEmpty(Username)&&Regex.IsMatch(Username,@"\A[A-Za-z0-9_.\-]{3,100}\z")&&
-            !string.IsNullOrEmpty(FullName)&&FullName.Length<=256&&FullName==Regex.Replace(FullName.Trim(),@"\s+"," ")&&
-            !string.IsNullOrEmpty(ClassOrSubject)&&ClassOrSubject.Length<=256&&ClassOrSubject==ClassOrSubject.Trim()&&
-            ((Role==UserRole.Student&&ClassId>0&&!SubjectId.HasValue)||(Role==UserRole.Teacher&&SubjectId>0&&!ClassId.HasValue));
+        private static bool Bounded(string value,int max)=>(value?.Length??0)<=max;
+        private bool Valid()
+        {
+            if(Ordinal<1||Ordinal>1000||DisplayRow<2||DisplayRow>1048576||SchoolId<=0||
+                (Year!=null&&!Regex.IsMatch(Year,@"\A[0-9]{4}-[0-9]{4}\z"))||
+                !Bounded(RoleText,FieldLimit)||!Bounded(Username,FieldLimit)||!Bounded(FullName,FieldLimit)||
+                !Bounded(ClassName,FieldLimit)||!Bounded(SubjectCode,FieldLimit)||!Bounded(ErrorMessage,ErrorLimit)||
+                (ClassId.HasValue&&ClassId<=0)||(SubjectId.HasValue&&SubjectId<=0)||
+                (Role==UserRole.Student&&SubjectId.HasValue)||(Role==UserRole.Teacher&&ClassId.HasValue)||
+                (Role!=(UserRole)0&&Role!=UserRole.Student&&Role!=UserRole.Teacher)||
+                (Role==(UserRole)0&&(ClassId.HasValue||SubjectId.HasValue)))return false;
+            if(IsError)return !string.IsNullOrEmpty(ErrorMessage); // exact existing localized validation result
+            return ErrorMessage==null&&!string.IsNullOrEmpty(Username)&&Regex.IsMatch(Username,@"\A[A-Za-z0-9_.\-]{3,100}\z")&&
+                !string.IsNullOrEmpty(FullName)&&FullName.Length<=150&&FullName==Regex.Replace(FullName.Trim(),@"\s+"," ")&&
+                !string.IsNullOrEmpty(ClassOrSubject)&&ClassOrSubject==ClassOrSubject.Trim()&&
+                ((Role==UserRole.Student&&ClassId>0&&!SubjectId.HasValue)||(Role==UserRole.Teacher&&SubjectId>0&&!ClassId.HasValue));
+        }
         internal bool Matches(ImportLedgerAuthority a,int ordinal) => a?.IsValid==true&&Ordinal==ordinal&&SchoolId==a.DestinationSchoolId&&
             string.Equals(Year,a.SchoolYear,StringComparison.Ordinal);
         internal static bool TryCreate(AdminImportRow row,int ordinal,int school,string year,out ImportCanonicalRow canonical)
         {
             canonical=null;
-            if(row==null||!row.IsValid||!row.Role.HasValue)return false;
-            var c=new ImportCanonicalRow{Ordinal=ordinal,DisplayRow=row.RowNumber,Role=row.Role.Value,SchoolId=school,ClassId=row.ClassId,
-                SubjectId=row.SubjectId,Year=year,Username=row.Username,FullName=row.FullName,
-                ClassOrSubject=row.Role==UserRole.Student?row.ClassName:row.SubjectCode};
-            if(!c.Valid())return false;canonical=c;return true;
+            if(row==null)return false;
+            var c=new ImportCanonicalRow{Ordinal=ordinal,DisplayRow=row.RowNumber,Role=row.Role??(UserRole)0,IsError=!row.IsValid,
+                SchoolId=school,ClassId=row.ClassId,SubjectId=row.SubjectId,Year=year,RoleText=row.RoleText,Username=row.Username,FullName=row.FullName,
+                ClassName=row.ClassName,SubjectCode=row.SubjectCode,ErrorMessage=row.IsValid?null:AdminUserImport.ToResult(row).Message};
+            if(!c.Valid())return false;
+            try{var encoded=c.Encode();Array.Clear(encoded,0,encoded.Length);canonical=c;return true;}
+            catch(Exception){return false;} // explicit entire-preview HOLD if exact row will not fit; never truncate
+        }
+        internal AdminImportRowResult Receipt(string activationCode)
+        {
+            if(IsError&&activationCode!=null)throw new InvalidOperationException();
+            return new AdminImportRowResult{RowNumber=DisplayRow,
+                Role=Role==UserRole.Teacher?"Giáo viên":Role==UserRole.Student?"Học sinh":RoleText,
+                Username=Username,FullName=FullName,ClassOrSubject=ClassOrSubject,
+                Status=IsError?"error":"created",Message=IsError?ErrorMessage:"Đã tạo tài khoản.",ActivationCode=activationCode};
         }
         private static void WriteText(BinaryWriter w,string value)
         {
@@ -67,8 +93,9 @@ namespace itexam_v2.Services.Admin
             using(var m=new MemoryStream())
             using(var w=new BinaryWriter(m,Utf8,true))
             {
-                w.Write(ParserVersion);w.Write(Ordinal);w.Write(DisplayRow);w.Write((int)Role);w.Write(SchoolId);
-                w.Write(ClassId??0);w.Write(SubjectId??0);WriteText(w,Year);WriteText(w,Username);WriteText(w,FullName);WriteText(w,ClassOrSubject);
+                w.Write(ParserVersion);w.Write(Ordinal);w.Write(DisplayRow);w.Write((int)Role);w.Write(IsError);w.Write(SchoolId);
+                w.Write(ClassId??0);w.Write(SubjectId??0);WriteText(w,Year);WriteText(w,RoleText);WriteText(w,Username);WriteText(w,FullName);
+                WriteText(w,ClassName);WriteText(w,SubjectCode);WriteText(w,ErrorMessage);
                 w.Flush();var bytes=m.ToArray();
                 if(m.TryGetBuffer(out var buffer))Array.Clear(buffer.Array,buffer.Offset,buffer.Count);
                 if(bytes.Length>AdminStudentImportEnvelopeProtector.MaxPlainBytes){Array.Clear(bytes,0,bytes.Length);throw new InvalidOperationException();}
@@ -84,10 +111,12 @@ namespace itexam_v2.Services.Admin
                 using(var m=new MemoryStream(bytes,false))using(var r=new BinaryReader(m,Utf8,true))
                 {
                     if(r.ReadInt32()!=ParserVersion)return false;
-                    var c=new ImportCanonicalRow{Ordinal=r.ReadInt32(),DisplayRow=r.ReadInt32(),Role=(UserRole)r.ReadInt32(),SchoolId=r.ReadInt32()};
+                    var c=new ImportCanonicalRow{Ordinal=r.ReadInt32(),DisplayRow=r.ReadInt32(),Role=(UserRole)r.ReadInt32(),
+                        IsError=r.ReadBoolean(),SchoolId=r.ReadInt32()};
                     int cls=r.ReadInt32(),subject=r.ReadInt32();
                     c.ClassId=cls==0?(int?)null:cls;c.SubjectId=subject==0?(int?)null:subject;
-                    c.Year=ReadText(r,20);c.Username=ReadText(r,100);c.FullName=ReadText(r,256);c.ClassOrSubject=ReadText(r,256);
+                    c.Year=ReadText(r,20);c.RoleText=ReadText(r,FieldLimit);c.Username=ReadText(r,FieldLimit);c.FullName=ReadText(r,FieldLimit);
+                    c.ClassName=ReadText(r,FieldLimit);c.SubjectCode=ReadText(r,FieldLimit);c.ErrorMessage=ReadText(r,ErrorLimit);
                     if(m.Position!=m.Length||!c.Valid())return false;
                     var encoded=c.Encode();
                     try{if(!encoded.SequenceEqual(bytes))return false;}
@@ -101,7 +130,6 @@ namespace itexam_v2.Services.Admin
 
     internal sealed class PreparedImportAdmission
     {
-        internal const int ResultReservationPerValidRow=8192;
         internal Guid JobId{get;private set;}
         internal Guid Nonce{get;private set;}
         internal ImportLedgerAuthority Authority{get;private set;}
@@ -186,9 +214,19 @@ namespace itexam_v2.Services.Admin
                     try
                     {
                         if(!AdminStudentImportEnvelopeProtector.TryProtect(a.Scope(job,row.Ordinal,ImportEnvelopeKind.Input),bytes,out var cipher))return false;
-                        reserved+=cipher.Length+(long)ResultReservationPerValidRow;
+                        // Estimate the actual protected result shape with a same-length
+                        // ASCII placeholder only; invalid rows use their exact error text.
+                        byte[] estimate=Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(row.Receipt(row.IsError?null:"AAAAA-AAAAA")));
+                        int resultReservation;
+                        try
+                        {
+                            if(!AdminStudentImportEnvelopeProtector.TryProtect(a.Scope(job,row.Ordinal,ImportEnvelopeKind.Result),estimate,out var estimatedCipher))return false;
+                            resultReservation=Math.Min(AdminStudentImportEnvelopeProtector.MaxCipherBytes,Math.Max(512,estimatedCipher.Length+256));
+                        }
+                        finally{Array.Clear(estimate,0,estimate.Length);}
+                        reserved+=cipher.Length+(long)resultReservation;
                         if(reserved>AdminStudentImportLedgerStore.MaxJobBytes)return false;
-                        protectedRows.Add(new ImportLedgerInput(row.Ordinal,cipher,ResultReservationPerValidRow));
+                        protectedRows.Add(new ImportLedgerInput(row.Ordinal,cipher,resultReservation));
                     }
                     finally{Array.Clear(bytes,0,bytes.Length);}
                 }
@@ -240,16 +278,14 @@ namespace itexam_v2.Services.Admin
             {
                 var a=pending.Authority;
                 if(!AdminStudentImportEnvelopeProtector.TryUnprotect(a.Scope(pending.JobId,pending.Ordinal,ImportEnvelopeKind.Input),pending.Cipher,out plaintext)||
-                    !ImportCanonicalRow.TryDecode(plaintext,out var row)||!row.Matches(a,pending.Ordinal))return false;
+                    !ImportCanonicalRow.TryDecode(plaintext,out var row)||!row.Matches(a,pending.Ordinal)||row.IsError)return false;
                 // Exact existing account generation semantics. This single-row proof
                 // has no email conflict fallback or batch shared default hash yet.
                 string code=AccountActivation.GenerateCode();
                 var account=new AppUser{Username=row.Username,FullName=row.FullName,Role=row.Role,SchoolId=row.SchoolId,
                     ClassId=row.ClassId,SubjectId=row.SubjectId,Email=AdminUserImport.GenerateEmail(row.Role),
                     PasswordHash=PasswordHasherHelper.HashPassword(AdminUserImport.DefaultPassword),ActivationCodeHash=AccountActivation.HashCode(code)};
-                var result=new AdminImportRowResult{RowNumber=row.DisplayRow,Role=row.Role==UserRole.Student?"Học sinh":"Giáo viên",
-                    Username=row.Username,FullName=row.FullName,ClassOrSubject=row.ClassOrSubject,Status="created",
-                    Message="Đã tạo tài khoản.",ActivationCode=code};
+                var result=row.Receipt(code);
                 receipt=Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(result));
                 if(!AdminStudentImportEnvelopeProtector.TryProtect(a.Scope(pending.JobId,pending.Ordinal,ImportEnvelopeKind.Result),receipt,out var cipher))return false;
                 prepared=new PreparedImportRow{JobId=pending.JobId,Lease=pending.Lease,Authority=a,Ordinal=pending.Ordinal,
@@ -260,4 +296,37 @@ namespace itexam_v2.Services.Admin
             finally{if(plaintext!=null)Array.Clear(plaintext,0,plaintext.Length);if(receipt!=null)Array.Clear(receipt,0,receipt.Length);}
         }
     }
+    // Exact error row preparation only. It has no account fields or SQL commit
+    // path; future error/batch ledger operation will consume this sealed receipt.
+    internal sealed class PreparedImportErrorRow
+    {
+        internal Guid JobId{get;private set;}
+        internal Guid Lease{get;private set;}
+        internal ImportLedgerAuthority Authority{get;private set;}
+        internal int Ordinal{get;private set;}
+        private byte[] _digest,_receipt;
+        internal byte[] InputDigest=>(byte[])_digest.Clone();
+        internal byte[] ReceiptCipher=>(byte[])_receipt.Clone();
+        private PreparedImportErrorRow(){}
+        internal static bool TryCreate(PendingImportRow pending,out PreparedImportErrorRow prepared)
+        {
+            prepared=null;
+            if(pending==null||pending.JobId==Guid.Empty||pending.Lease==Guid.Empty||pending.Authority?.IsValid!=true||
+                !AdminStudentImportEnvelopeProtector.SameDigest(AdminStudentImportEnvelopeProtector.Digest(pending.Cipher),pending.Digest))return false;
+            byte[] plaintext=null,resultBytes=null;
+            try
+            {
+                var a=pending.Authority;
+                if(!AdminStudentImportEnvelopeProtector.TryUnprotect(a.Scope(pending.JobId,pending.Ordinal,ImportEnvelopeKind.Input),pending.Cipher,out plaintext)||
+                    !ImportCanonicalRow.TryDecode(plaintext,out var row)||!row.Matches(a,pending.Ordinal)||!row.IsError)return false;
+                resultBytes=Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(row.Receipt(null)));
+                if(!AdminStudentImportEnvelopeProtector.TryProtect(a.Scope(pending.JobId,pending.Ordinal,ImportEnvelopeKind.Result),resultBytes,out var cipher))return false;
+                prepared=new PreparedImportErrorRow{JobId=pending.JobId,Lease=pending.Lease,Authority=a,Ordinal=pending.Ordinal,
+                    _digest=pending.Digest,_receipt=cipher};return true;
+            }
+            catch(Exception){return false;}
+            finally{if(plaintext!=null)Array.Clear(plaintext,0,plaintext.Length);if(resultBytes!=null)Array.Clear(resultBytes,0,resultBytes.Length);}
+        }
+    }
+
 }

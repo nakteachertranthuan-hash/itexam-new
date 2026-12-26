@@ -133,7 +133,7 @@ namespace itexam_v2.Tests
             for(int i=1;i<=1000;i++)
             {
                 var r=new AdminImportRow{RowNumber=i+1,Role=UserRole.Student,Username="ledger.max."+i,
-                    FullName=new string('ậ',256),ClassId=789,ClassName=new string('ậ',256)};
+                    FullName=new string('ậ',150),ClassId=789,ClassName=new string('ậ',256)};
                 Assert.That(ImportCanonicalRow.TryCreate(r,i,456,a.SchoolYear,out var c),Is.True);rows.Add(c);
             }
             Assert.That(PreparedImportAdmission.TryIssue(a,workbook,rows,now,out var maxTicket),Is.True);
