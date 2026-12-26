@@ -8,7 +8,6 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Caching;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using ClosedXML.Excel;
@@ -197,25 +196,19 @@ namespace itexam_v2.Tests
             internal static Child Start(string mode,string value,string sql=null)
             {
                 string nonce=Guid.NewGuid().ToString("N");
-                string assembly=typeof(AdminImportProcessProbe).Assembly.Location.Replace("'","''");
-                // Values are generated synthetic ids only. No credentials/raw workbook in argv.
-                // Load the exact test EF/provider configuration in a child AppDomain, since
-                // PowerShell's own process config has no ItExamDbConnection.
-                Assert.That(File.Exists(typeof(AdminImportProcessProbe).Assembly.Location + ".config"), Is.True);
-                string script="$ErrorActionPreference='Stop'; try { $asm='"+assembly+
-                    "'; $setup=New-Object System.AppDomainSetup; $setup.ApplicationBase=[IO.Path]::GetDirectoryName($asm); "+
-                    "$setup.ConfigurationFile=$asm+'.config'; $dom=[AppDomain]::CreateDomain('ITExamSyntheticImportProbe',$null,$setup); "+
-                    "try { $runner=$dom.CreateInstanceFromAndUnwrap($asm,'itexam_v2.Tests.AdminImportProbeDomain'); "+
-                    "$runner.Run('"+mode+"','"+nonce+"','"+value+"') } finally { [AppDomain]::Unload($dom) }; "+
-                    "exit 0 } catch { [Console]::Error.WriteLine('Synthetic import child failed.'); exit 1 }";
+                string assembly=typeof(AdminImportProcessProbe).Assembly.Location;
+                Assert.That(Path.GetExtension(assembly), Is.EqualTo(".exe").IgnoreCase);
+                Assert.That(File.Exists(assembly + ".config"), Is.True);
+                // Start the exact NUnitLite test executable in a new OS process. Its
+                // generated test config already contains the private EF provider.
+                // Synthetic mode, nonce and IDs contain no whitespace or credentials.
                 var info=new ProcessStartInfo
                 {
-                    FileName=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
-                        @"WindowsPowerShell\v1.0\powershell.exe"),
-                    Arguments="-NoProfile -NonInteractive -EncodedCommand "+Convert.ToBase64String(Encoding.Unicode.GetBytes(script)),
+                    FileName=assembly,
+                    Arguments="--import-durability-probe "+mode+" "+nonce+" "+(string.IsNullOrEmpty(value)?"empty":value),
                     UseShellExecute=false, CreateNoWindow=true, RedirectStandardOutput=true,
                     RedirectStandardError=true, RedirectStandardInput=true,
-                    WorkingDirectory=Path.GetDirectoryName(typeof(AdminImportProcessProbe).Assembly.Location)
+                    WorkingDirectory=Path.GetDirectoryName(assembly)
                 };
                 info.EnvironmentVariables["ITEXAM_IMPORT_PROBE_NONCE"]=nonce;
                 info.EnvironmentVariables["ITEXAM_IMPORT_PROBE_PARENT"]=Process.GetCurrentProcess().Id.ToString();
@@ -229,14 +222,24 @@ namespace itexam_v2.Tests
                 var read=_process.StandardOutput.ReadLineAsync();
                 Assert.That(await Task.WhenAny(read,Task.Delay(TimeSpan.FromSeconds(90))), Is.SameAs(read), "Owned child output timed out.");
                 string line=await read;
-                Assert.That(line, Is.Not.Null, "Owned synthetic child exited without expected aggregate output.");
+                Assert.That(line, Is.Not.Null, "Owned synthetic child exited without expected aggregate output: "+SafeFailure());
                 return line.Split('|');
             }
             internal void Go() { _process.StandardInput.WriteLine("go"); _process.StandardInput.Flush(); }
             internal void Exit(int expected)
             {
                 Assert.That(_process.WaitForExit(90000), Is.True, "Owned child exit timed out.");
-                Assert.That(_process.ExitCode, Is.EqualTo(expected), "Unexpected child exit; no raw input or result logged.");
+                Assert.That(_process.ExitCode, Is.EqualTo(expected), "Unexpected child exit: "+SafeFailure());
+            }
+            private string SafeFailure()
+            {
+                if(!_process.HasExited) return "still-running";
+                string message=_process.StandardError.ReadToEnd().Trim();
+                const string prefix="Synthetic import child failed: ";
+                if(message.StartsWith(prefix,StringComparison.Ordinal) && message.Length<=180 &&
+                    message.Skip(prefix.Length).All(c=>char.IsLetterOrDigit(c)||c=='_'||c==':'))
+                    return message;
+                return "child-exit-"+_process.ExitCode;
             }
             public void Dispose()
             {
@@ -248,12 +251,6 @@ namespace itexam_v2.Tests
 
     // Only callable by the owned synthetic child above. No provider, real workbook,
     // production or IIS access. Output contains only PID, synthetic GUID and counts.
-    public sealed class AdminImportProbeDomain : MarshalByRefObject
-    {
-        public override object InitializeLifetimeService() => null;
-        public void Run(string mode,string nonce,string value) => AdminImportProcessProbe.Run(mode,nonce,value);
-    }
-
     public static class AdminImportProcessProbe
     {
         internal static SqlConnectionStringBuilder GuardSql(string value)
