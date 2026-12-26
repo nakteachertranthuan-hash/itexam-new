@@ -42,6 +42,7 @@ namespace itexam_v2.Services.Auth
         private readonly LoginDeviceGuardService _deviceGuard;
         private readonly IPracticeGradingGrantService _gradingGrants;
         private readonly LocalLoginPasswordWorkGate _passwordWorkGate;
+        private readonly LocalLoginAdmissionGate _loginAdmissionGate;
 
         public AccountOrchestratorService(
             ItExamDbContext db,
@@ -60,8 +61,10 @@ namespace itexam_v2.Services.Auth
             IAuthProviderFactory authProviderFactory,
             IAuthVerificationService verificationService,
             IPracticeGradingGrantService gradingGrants,
-            LocalLoginPasswordWorkGate passwordWorkGate)
+            LocalLoginPasswordWorkGate passwordWorkGate,
+            LocalLoginAdmissionGate loginAdmissionGate=null)
         {
+            _loginAdmissionGate=loginAdmissionGate ?? LocalLoginAdmissionGate.Shared;
             _passwordWorkGate = passwordWorkGate ?? throw new ArgumentNullException(nameof(passwordWorkGate));
             _db = db ?? throw new ArgumentNullException(nameof(db));
             _sessionHelper = sessionHelper ?? throw new ArgumentNullException(nameof(sessionHelper));
@@ -75,6 +78,30 @@ namespace itexam_v2.Services.Auth
         // 1. ĐĂNG NHẬP BẰNG TÀI KHOẢN HỆ THỐNG (LOCAL)
         // =====================================================================
         public async Task<model_Result<UserSessionModel>> SignInLocalAsync(LoginViewModel model, LoginDeviceAttempt attempt)
+        {
+            // No database operation or proof occurs until bounded ingress. An
+            // unused outer queue denial has not reserved any SQL quota.
+            var cancellation=attempt?.PasswordWorkCancellation ?? CancellationToken.None;
+            var queued=Stopwatch.StartNew();
+            using (var ingress=await _loginAdmissionGate.TryEnterAsync(cancellation))
+            {
+                queued.Stop();
+                if(attempt!=null)
+                {
+                    attempt.LoginAdmissionOutcome=ingress.Outcome;
+                    attempt.LoginAdmissionQueueMilliseconds=queued.Elapsed.TotalMilliseconds;
+                }
+                if(!ingress.Acquired || cancellation.IsCancellationRequested)
+                {
+                    if(attempt!=null && cancellation.IsCancellationRequested)
+                        attempt.LoginAdmissionOutcome=LoginAdmissionOutcome.Cancelled;
+                    return model_Result<UserSessionModel>.Fail(LocalLoginThrottle.RejectedMessage);
+                }
+                return await SignInAdmittedLocalAsync(model,attempt);
+            }
+        }
+
+        private async Task<model_Result<UserSessionModel>> SignInAdmittedLocalAsync(LoginViewModel model,LoginDeviceAttempt attempt)
         {
             var provider = _authProviderFactory.GetProvider(AuthProviderType.Local);
             var verifyInput = await provider.VerifyTokenOrInputAsync(new AuthCredentialRequest

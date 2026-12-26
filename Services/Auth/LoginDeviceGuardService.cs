@@ -26,6 +26,8 @@ namespace itexam_v2.Services.Auth
         // Internal synthetic benchmark/resource diagnostics; never included in an
         // external authentication reply.
         internal CancellationToken PasswordWorkCancellation { get; set; }
+        internal LoginAdmissionOutcome LoginAdmissionOutcome { get; set; }
+        internal double LoginAdmissionQueueMilliseconds { get; set; }
         internal PasswordWorkAdmission PasswordWorkOutcome { get; set; }
         internal double PasswordWorkQueueMilliseconds { get; set; }
         internal double PasswordWorkDerivationMilliseconds { get; set; }
