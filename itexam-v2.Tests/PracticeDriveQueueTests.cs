@@ -253,6 +253,7 @@ namespace itexam_v2.Tests
                 await AssertCaptureScopeHoldsAsync(connectionString);
                 await AssertGoogleWriterCutoffAsync(connectionString);
                 await AssertDurablePracticeClosuresAsync(connectionString);
+                await AssertPracticeClosureFaultsAsync(connectionString);
 
                 // A QA-like expired practice with a stored Drive reference and no queued work:
                 // the isolated sweep must not create a job, access Drive, or alter the row.
@@ -1116,6 +1117,117 @@ WHERE GenerationId=@p0 AND ObservedAtUtc IS NULL AND VerifiedAtUtc IS NOT NULL A
             TestContext.WriteLine("Private SQL closure: slow fake Drive permits independent write, pending exact nonce, sticky lost reply, verified monotonic ACK, previous grade preserved.");
         }
 
+        private static async Task AssertPracticeClosureFaultsAsync(string cs)
+        {
+            foreach (string scenario in new[] { "pause-lost", "unknown-writer", "observed-writer", "quota", "forbidden", "stale-generation" })
+            {
+                UserSessionModel actor;
+                int id, topicId;
+                Guid open = Guid.NewGuid(), nonce = Guid.NewGuid(), writer = Guid.NewGuid();
+                string file = "synthetic-closure-fault-" + open.ToString("N");
+                bool submit = scenario != "pause-lost";
+                using (var db=OpenContext(cs))
+                {
+                    var student = db.Users.Include(u=>u.SchoolClass).Single(u=>u.Username=="hs_khoi6");
+                    actor = new UserSessionModel { UserId=student.Id, Role=UserRole.Student, SchoolId=student.SchoolId,
+                        ClassId=student.ClassId, Grade=student.SchoolClass.Grade };
+                    var topic = new PracticeTopic { Title="QA closure failure "+scenario, Grade=student.SchoolClass.Grade,
+                        SchoolId=student.SchoolId, AppType=WorkspaceAppType.GoogleDocs, IsPublished=true, CreatedByUserId=student.Id };
+                    db.PracticeTopics.Add(topic); await db.SaveChangesAsync(); topicId=topic.Id;
+                    var row=new StudentPractice { StudentId=student.Id, TopicId=topicId, ClassId=student.ClassId,
+                        PracticeTitle="QA synthetic closure failure", AppType=WorkspaceAppType.GoogleDocs,
+                        CloudFileId=file, PermissionId="u:link:synthetic", WorkspaceOpenId=open, StorageVersion=PracticeStorageVersions.V2,
+                        Status=PracticeStatus.InProgress, AccessMode=WorkspaceAccessMode.AnyoneCanEdit, Score=4m,
+                        TeacherFeedback="preserve prior", EditExpiresAt=DateTime.Now.AddMinutes(12) };
+                    db.StudentPractices.Add(row); await db.SaveChangesAsync(); id=row.Id;
+                    if (scenario=="unknown-writer" || scenario=="observed-writer")
+                    {
+                        await db.Database.ExecuteSqlCommandAsync(@"INSERT dbo.PracticeWriterIntents
+(GenerationId,JobId,TargetKind,TargetId,StudentId,SchoolId,AppType,ExpectedFileId,ExpectedPermissionId,CreatedAtUtc)
+VALUES(@p0,-1,1,@p1,@p2,@p3,@p4,@p5,N'u:link:synthetic',SYSUTCDATETIME())",
+                            writer,id,actor.UserId,actor.SchoolId.Value,(int)WorkspaceAppType.GoogleDocs,file);
+                        if (scenario=="observed-writer")
+                            await db.Database.ExecuteSqlCommandAsync(@"UPDATE dbo.PracticeWriterIntents SET ObservedFileId=@p1,
+ObservedPermissionId=N'u:link:synthetic',ObservedAtUtc=SYSUTCDATETIME(),AppliedAtUtc=SYSUTCDATETIME() WHERE GenerationId=@p0",writer,file);
+                    }
+                }
+                var drive=new QueueDrive();
+                drive.WriterFiles.Add(file);
+                if (scenario=="pause-lost") drive.OnContainment=()=>throw new IOException("synthetic lost pause response");
+                if (scenario=="quota") drive.OnPublication=()=>throw new DriveBusyException(new GoogleApiException("drive","synthetic quota"){HttpStatusCode=(HttpStatusCode)429});
+                if (scenario=="forbidden") drive.OnPublication=()=>throw new GoogleApiException("drive","synthetic forbidden"){HttpStatusCode=HttpStatusCode.Forbidden};
+                if (scenario=="stale-generation") drive.OnPublication=async ()=>{
+                    // Direct synthetic concurrent replacement bypasses the app fence to exercise final CAS.
+                    using(var db=OpenContext(cs))
+                        Assert.That(await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.StudentPractices SET WorkspaceOpenId=@p1 WHERE Id=@p0",id,Guid.NewGuid()),Is.EqualTo(1));
+                };
+                using(var db=OpenContext(cs))
+                {
+                    var result=await new PracticeWorkspaceService(db,drive).CloseAndDowngradePracticeAsync(id,actor,submit,open,nonce);
+                    var receipt=await PracticeClosureIntent.ReadAsync(db,nonce);
+                    Assert.That(receipt,Is.Not.Null,scenario);
+                    Assert.That(result.IsSuccess,Is.EqualTo(scenario=="observed-writer"),scenario);
+                    if (scenario=="observed-writer")
+                    {
+                        Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.PracticeWriterIntents WHERE GenerationId=@p0 AND CompletedAtUtc IS NOT NULL",writer).SingleAsync(),Is.EqualTo(1));
+                    }
+                    else
+                    {
+                        Assert.That(result.Data,Is.True,scenario);
+                        Assert.That(receipt.CompletedAtUtc,Is.Null,scenario);
+                        Assert.That(await PracticeClosureIntent.HasActiveAsync(db,id),Is.True);
+                        var row=await db.StudentPractices.AsNoTracking().SingleAsync(p=>p.Id==id);
+                        Assert.That(row.Status,Is.EqualTo(PracticeStatus.InProgress));
+                        Assert.That(row.Score,Is.EqualTo(4m));
+                        Assert.That(row.TeacherFeedback,Is.EqualTo("preserve prior"));
+                        if(scenario=="unknown-writer")
+                        {
+                            Assert.That(drive.Published,Is.Empty);
+                            Assert.That(drive.RecoveryCalls.Count,Is.EqualTo(1));
+                            Assert.That(receipt.State,Is.EqualTo((byte)PracticeClosureState.Hold));
+                            Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.PracticeWriterIntents WHERE GenerationId=@p0 AND CompletedAtUtc IS NULL AND ObservedAtUtc IS NULL",writer).SingleAsync(),Is.EqualTo(1));
+                        }
+                        if(scenario=="stale-generation")
+                            Assert.That(receipt.State,Is.EqualTo((byte)PracticeClosureState.Hold));
+                        if(scenario=="pause-lost"||scenario=="quota"||scenario=="forbidden")
+                        {
+                            Assert.That(receipt.Indeterminate,Is.EqualTo(scenario=="pause-lost"));
+                            await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeClosureIntents SET AvailableAtUtc=SYSUTCDATETIME() WHERE RequestId=@p0",nonce);
+                        }
+                    }
+                }
+                drive.OnPublication=null; drive.OnContainment=null;
+                if(scenario=="pause-lost" || scenario=="quota"||scenario=="forbidden"||scenario=="unknown-writer")
+                {
+                    using(var db=OpenContext(cs))
+                    {
+                        var result=await new PracticeWorkspaceService(db,drive).CloseAndDowngradePracticeAsync(id,actor,submit,open,nonce);
+                        bool success=scenario=="quota"||scenario=="forbidden";
+                        Assert.That(result.IsSuccess,Is.EqualTo(success),scenario);
+                        var receipt=await PracticeClosureIntent.ReadAsync(db,nonce);
+                        Assert.That(receipt.State,Is.EqualTo((byte)(success?PracticeClosureState.Applied:PracticeClosureState.Hold)),scenario);
+                        if(scenario=="pause-lost"||scenario=="unknown-writer")
+                        {
+                            int calls=drive.RecoveryCalls.Count;
+                            Assert.That((await new PracticeWorkspaceService(db,drive).CloseAndDowngradePracticeAsync(id,actor,submit,open,nonce)).IsSuccess,Is.False);
+                            Assert.That(drive.RecoveryCalls.Count,Is.EqualTo(calls),"Sticky ambiguous pause/unknown writer not blindly retried");
+                            Assert.That((await new PracticeWorkspaceService(db,drive).GetOpenedWorkspaceAsync(topicId,actor)).IsSuccess,Is.False);
+                        }
+                    }
+                }
+                using(var db=OpenContext(cs))
+                {
+                    // Exact disposable synthetic-only cleanup; runtime never deletes unresolved intent.
+                    await db.Database.ExecuteSqlCommandAsync("DELETE dbo.PracticeClosureIntents WHERE RequestId=@p0 AND PracticeId=@p1",nonce,id);
+                    await db.Database.ExecuteSqlCommandAsync("DELETE dbo.PracticeWriterIntents WHERE GenerationId=@p0 AND TargetId=@p1",writer,id);
+                    db.StudentPractices.Remove(await db.StudentPractices.FindAsync(id));
+                    db.PracticeTopics.Remove(await db.PracticeTopics.FindAsync(topicId));
+                    await db.SaveChangesAsync();
+                }
+                TestContext.WriteLine("Private SQL closure fault case PASS: "+scenario);
+            }
+        }
+
         private static async Task AssertDurableDrawingUploadsAsync(string cs)
         {
             UserSessionModel student;
@@ -1445,11 +1557,14 @@ FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", id).SingleAsync();
                 }
                 return Task.FromResult(knownFileId);
             }
-            public Task<bool> ContainWriterIntentAsync(string requestKey, string fileId, WorkspaceAppType appType,
+            public Func<Task> OnContainment { get; set; }
+            public async Task<bool> ContainWriterIntentAsync(string requestKey, string fileId, WorkspaceAppType appType,
                 string permissionId, string studentEmailHash, bool preserveSubmittedReader, CancellationToken token)
             {
                 RecoveryCalls.Add((fileId, preserveSubmittedReader));
-                return Task.FromResult(WriterFiles.Remove(fileId));
+                bool removed=WriterFiles.Remove(fileId);
+                if(OnContainment!=null) await OnContainment();
+                return removed;
             }
             public Func<Task> OnLock { get; set; }
             public Func<Task> OnOpen { get; set; }
