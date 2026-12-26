@@ -23,6 +23,7 @@ namespace itexam_v2.Services.Practices
     public interface IPracticeDrawingStagingStorage
     {
         Task<string> AllocateDrawingImageIdAsync(CancellationToken token);
+        Task<string> GetVerifiedDrawingParentAsync(string fileId, Guid requestId, string sha256, CancellationToken token);
         Task StoreDrawingImageOnceAsync(string fileId, Guid requestId, string folderId, string fileName,
             string sha256, byte[] content, CancellationToken token);
         Task DeleteStagedDrawingAsync(string fileId, Guid requestId, string sha256, CancellationToken token);
@@ -81,8 +82,23 @@ namespace itexam_v2.Services.Practices
             public DateTime? AppliedAtLocal { get; set; }
             public string ErrorCode { get; set; }
             public string CleanupFileId { get; set; }
+            public Guid? CleanupRequestId { get; set; }
+            public string CleanupSha256 { get; set; }
             public int CleanupAttempts { get; set; }
         }
+
+        private sealed class PriorMarker
+        {
+            public Guid RequestId { get; set; }
+            public string PayloadSha256 { get; set; }
+        }
+
+        private static Task<PriorMarker> FindPriorMarkerAsync(ItExamDbContext db, Intent row, string fileId, CancellationToken stopping) =>
+            db.Database.SqlQuery<PriorMarker>(@"
+SELECT RequestId,PayloadSha256 FROM dbo.PracticeDrawingUploadIntents WHERE StageFileId=@file AND TerminalState=1
+AND TargetKind=@kind AND TargetId=@target AND QuestionId=@question AND StudentId=@student AND SchoolId=@school;",
+                Arg("@file", fileId), Arg("@kind", row.TargetKind), Arg("@target", row.TargetId), Arg("@question", row.QuestionId),
+                Arg("@student", row.StudentId), Arg("@school", row.SchoolId)).SingleOrDefaultAsync(stopping);
 
         private sealed class Budget
         {
@@ -165,16 +181,54 @@ CreatedAtUtc,AvailableAtUtc) VALUES(@id,@kind,@target,@question,@student,@school
             // Production uses a fresh context from the named configuration: an already-open SQL
             // connection may have removed password information from ConnectionString. Tests may
             // reuse only explicit, private LocalDB/loopback fixtures.
-            bool disposable = (builder.IntegratedSecurity &&
-                string.Equals(builder.DataSource, @"(localdb)\ITExam_CI", StringComparison.OrdinalIgnoreCase)) ||
-                (builder.DataSource.StartsWith("127.0.0.1,", StringComparison.Ordinal) &&
-                 builder.InitialCatalog.StartsWith("ITExam_", StringComparison.Ordinal));
+            bool privateLocalDb = builder.IntegratedSecurity &&
+                string.Equals(builder.DataSource, @"(localdb)\ITExam_CI", StringComparison.OrdinalIgnoreCase);
+            bool loopback = builder.DataSource.StartsWith("127.0.0.1,", StringComparison.Ordinal);
+            bool disposable = (privateLocalDb || loopback) &&
+                builder.InitialCatalog.StartsWith("ITExam_DriveQueue_", StringComparison.Ordinal) &&
+                string.IsNullOrEmpty(builder.AttachDBFilename) && string.IsNullOrEmpty(builder.FailoverPartner);
             return () =>
             {
                 var independent = new ItExamDbContext();
-                if (disposable) independent.Database.Connection.ConnectionString = builder.ConnectionString;
+                if (disposable)
+                    independent.Database.Connection.ConnectionString = builder.ConnectionString;
+                else
+                {
+                    // Never silently fall back to a different database after a private-fixture
+                    // connection or an injected context. The named runtime configuration must
+                    // resolve to the same catalog and SQL endpoint as the originating request.
+                    var configured = new SqlConnectionStringBuilder(independent.Database.Connection.ConnectionString);
+                    if (!string.Equals(builder.DataSource, configured.DataSource, StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(builder.InitialCatalog, configured.InitialCatalog, StringComparison.OrdinalIgnoreCase))
+                    {
+                        independent.Dispose();
+                        throw new InvalidOperationException("Drawing queue connection scope mismatch.");
+                    }
+                }
                 return independent;
             };
+        }
+
+        internal static string SafeFailureCategory(string prefix, Exception ex)
+        {
+            string code = prefix + "-" + ex.GetType().Name;
+            for (var cause = ex; cause != null; cause = cause.InnerException)
+                if (cause is SqlException sql) { code += "-" + sql.Number; break; }
+            return code.Length <= 64 ? code : code.Substring(0, 64);
+        }
+
+        internal static async Task RecordClaimFailureAsync(ItExamDbContext db, Guid id, int studentId, Exception ex)
+        {
+            // The originating connection is known to own this persisted intent. A diagnostic may
+            // not override an active worker or terminal receipt.
+            try
+            {
+                await db.Database.ExecuteSqlCommandAsync(@"
+UPDATE dbo.PracticeDrawingUploadIntents SET ErrorCode=@code
+WHERE RequestId=@id AND StudentId=@student AND TerminalState=0 AND LeaseToken IS NULL;",
+                    Arg("@code", SafeFailureCategory("claim", ex)), Key(id), Arg("@student", studentId));
+            }
+            catch { /* still no ACK, leave the durable payload untouched */ }
         }
 
         private static async Task<bool> RenewAsync(Func<ItExamDbContext> openDb, Guid id, Guid token, CancellationToken stopping)
@@ -247,9 +301,18 @@ OUTPUT inserted.*;", Key(requestId), Arg("@token", token), Arg("@seconds", Lease
                         string folderId = null;
                         if (!string.IsNullOrWhiteSpace(row.ExpectedFileId))
                         {
-                            try { folderId = await ordinary.GetPrivateItemParentAsync(row.ExpectedFileId); }
-                            catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == System.Net.HttpStatusCode.NotFound) { }
-                            catch (InvalidOperationException) { }
+                            PriorMarker prior;
+                            using (var db = openDb())
+                                prior = await FindPriorMarkerAsync(db, row, row.ExpectedFileId, operation.Token);
+                            if (prior != null)
+                            {
+                                try { folderId = await staging.GetVerifiedDrawingParentAsync(row.ExpectedFileId, prior.RequestId,
+                                    prior.PayloadSha256, operation.Token); }
+                                catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == System.Net.HttpStatusCode.NotFound) { }
+                                catch (InvalidOperationException) { }
+                            }
+                            // Legacy/unknown previous image has no scoped request marker; derive the
+                            // authorized target's own folder path, never reuse that prior parent.
                         }
                         if (folderId == null)
                             folderId = await folders.ResolveAsync(JsonConvert.DeserializeObject<List<PracticeFolderSegment>>(row.FolderPathJson));
@@ -277,10 +340,7 @@ WHERE RequestId=@id AND TerminalState=0 AND StageFileId IS NULL AND LeaseToken=@
                 catch (Exception ex) when (!(ex is OperationCanceledException && stopping.IsCancellationRequested))
                 {
                     // Persist a bounded category, never the provider/SQL message or credential data.
-                    string code = "retry-" + ex.GetType().Name;
-                    for (var cause = ex; cause != null; cause = cause.InnerException)
-                        if (cause is SqlException sql) { code += "-" + sql.Number; break; }
-                    if (code.Length > 64) code = code.Substring(0, 64);
+                    string code = SafeFailureCategory("retry", ex);
                     Trace.TraceWarning("Drawing outbox operation deferred: {0}", code);
                     await RetryAsync(openDb, row, token, code, stopping);
                 }
@@ -391,19 +451,33 @@ WHERE RequestId=@id AND TerminalState=0 AND StageFileId IS NULL AND LeaseToken=@
             }
         }
 
-        private static Task<int> FinishAsync(ItExamDbContext db, Intent row, Guid token, bool applied,
+        private static async Task<int> FinishAsync(ItExamDbContext db, Intent row, Guid token, bool applied,
             DateTime now, string error, CancellationToken stopping)
         {
             var cleanup = applied ? row.ExpectedFileId : row.StageFileId;
-            if (cleanup == row.StageFileId && applied) cleanup = null;
-            return db.Database.ExecuteSqlCommandAsync(@"
+            PriorMarker marker = null;
+            if (!string.IsNullOrWhiteSpace(cleanup))
+            {
+                if (!applied)
+                    marker = new PriorMarker { RequestId = row.RequestId, PayloadSha256 = row.PayloadSha256 };
+                else if (cleanup != row.StageFileId)
+                    marker = await FindPriorMarkerAsync(db, row, cleanup, stopping);
+            }
+            if (marker == null)
+            {
+                if (applied && !string.IsNullOrWhiteSpace(cleanup)) error = "previous-unverified-retained";
+                cleanup = null; // Never delete a legacy/unrelated image just because a pointer changed.
+            }
+            return await db.Database.ExecuteSqlCommandAsync(@"
 UPDATE dbo.PracticeDrawingUploadIntents SET TerminalState=@state,Payload=NULL,CompletedAtUtc=SYSUTCDATETIME(),
- AppliedAtLocal=@applied,ErrorCode=@error,CleanupFileId=@cleanup,
+ AppliedAtLocal=@applied,ErrorCode=@error,CleanupFileId=@cleanup,CleanupRequestId=@cleanupRequest,CleanupSha256=@cleanupHash,
  AvailableAtUtc=CASE WHEN @cleanup IS NULL THEN NULL WHEN @state=2 THEN DATEADD(minute,15,SYSUTCDATETIME()) ELSE SYSUTCDATETIME() END,
  LeaseToken=NULL,LeaseUntilUtc=NULL
 WHERE RequestId=@id AND TerminalState=0 AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();", stopping,
                 Arg("@state", applied ? 1 : 2), new SqlParameter("@applied", SqlDbType.DateTime) { Value = applied ? (object)now : DBNull.Value },
                 Arg("@error", error), new SqlParameter("@cleanup", SqlDbType.NVarChar, 128) { Value = (object)cleanup ?? DBNull.Value },
+                new SqlParameter("@cleanupRequest", SqlDbType.UniqueIdentifier) { Value = (object)marker?.RequestId ?? DBNull.Value },
+                new SqlParameter("@cleanupHash", SqlDbType.Char, 64) { Value = (object)marker?.PayloadSha256 ?? DBNull.Value },
                 Key(row.RequestId), Arg("@token", token));
         }
 
@@ -424,16 +498,12 @@ WHERE RequestId=@id AND TerminalState=0 AND LeaseToken=@token AND LeaseUntilUtc>
                     await db.ExamPracticeArtifacts.AsNoTracking().AnyAsync(a => a.DrawingFileId == fileId, stopping))
                     throw new InvalidOperationException("Ảnh còn được sử dụng.");
             }
-            if (row.TerminalState == 2)
-                await staging.DeleteStagedDrawingAsync(fileId, row.RequestId, row.PayloadSha256, stopping);
-            else
-            {
-                try { await ordinary.DeletePrivateItemAsync(fileId); }
-                catch (Google.GoogleApiException ex) when (ex.HttpStatusCode == System.Net.HttpStatusCode.NotFound) { }
-            }
+            if (!row.CleanupRequestId.HasValue || string.IsNullOrWhiteSpace(row.CleanupSha256))
+                throw new InvalidOperationException("Ảnh chờ dọn chưa có bằng chứng mã yêu cầu.");
+            await staging.DeleteStagedDrawingAsync(fileId, row.CleanupRequestId.Value, row.CleanupSha256, stopping);
             using (var db = openDb())
                 await db.Database.ExecuteSqlCommandAsync(@"
-UPDATE dbo.PracticeDrawingUploadIntents SET CleanupFileId=NULL,AvailableAtUtc=NULL,LeaseToken=NULL,LeaseUntilUtc=NULL
+UPDATE dbo.PracticeDrawingUploadIntents SET CleanupFileId=NULL,CleanupRequestId=NULL,CleanupSha256=NULL,AvailableAtUtc=NULL,LeaseToken=NULL,LeaseUntilUtc=NULL
 WHERE RequestId=@id AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();", stopping, Key(row.RequestId), Arg("@token", token));
         }
 

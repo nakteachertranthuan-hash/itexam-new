@@ -530,7 +530,11 @@ namespace itexam_v2.Services.Practices
                     try { await PracticeDrawingUploadOutbox.ProcessNextAsync(PracticeDrawingUploadOutbox.OpenLike(_db), _cloudProvider,
                         _cloudProvider as IPracticeDrawingStagingStorage, _folders, uploadId, timeout.Token); }
                     catch (OperationCanceledException) { }
-                    catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("Drawing request deferred: {0}", ex.GetType().Name); }
+                    catch (Exception ex)
+                    {
+                        await PracticeDrawingUploadOutbox.RecordClaimFailureAsync(_db, uploadId, studentId, ex);
+                        System.Diagnostics.Trace.TraceWarning("Drawing request deferred: {0}", PracticeDrawingUploadOutbox.SafeFailureCategory("claim", ex));
+                    }
                 }
                 PracticeDrawingUploadWorker.Wake();
                 receipt = await PracticeDrawingUploadOutbox.ReadReceiptAsync(_db, uploadId,

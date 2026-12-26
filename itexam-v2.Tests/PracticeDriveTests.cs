@@ -332,6 +332,8 @@ namespace itexam_v2.Tests
             var http = new FakeDriveHandler();
             http.Expect("GET", "/files/generateIds", @"{""ids"":[""preallocated""]}", query: "count=1");
             http.Expect("GET", "/files/preallocated", DriveError(404, "notFound"), status: HttpStatusCode.NotFound);
+            http.Expect("GET", "/files/folder", @"{""id"":""folder"",""mimeType"":""application/vnd.google-apps.folder"",""ownedByMe"":true,""writersCanShare"":false,""trashed"":false}");
+            http.Expect("GET", "/files/folder/permissions", Permissions(Owner));
             http.Expect("POST", "/upload/drive/v3/files", DriveError(409, "conflict"), status: HttpStatusCode.Conflict,
                 verifyBody: body => Assert.That(body, Does.Contain(@"""id"":""preallocated""").And.Contain(requestId.ToString("N")).And.Contain(hash)));
             http.Expect("GET", "/files/preallocated", metadata);
@@ -347,6 +349,38 @@ namespace itexam_v2.Tests
                 Assert.That(id, Is.EqualTo("preallocated"));
                 await provider.StoreDrawingImageOnceAsync(id, requestId, "folder", "synthetic.png", hash, bytes, CancellationToken.None);
                 await provider.StoreDrawingImageOnceAsync(id, requestId, "folder", "synthetic.png", hash, bytes, CancellationToken.None);
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public void DrawingNeverUploadsIntoEffectivelySharedFolder()
+        {
+            var requestId = Guid.NewGuid();
+            var bytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
+            var hash = PracticeDrawingUploadOutbox.Digest(bytes);
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/preallocated", DriveError(404, "notFound"), status: HttpStatusCode.NotFound);
+            http.Expect("GET", "/files/folder", @"{""id"":""folder"",""mimeType"":""application/vnd.google-apps.folder"",""ownedByMe"":true,""writersCanShare"":false,""trashed"":false}");
+            http.Expect("GET", "/files/folder/permissions", Permissions(Owner,
+                @"{""id"":""inherited"",""type"":""group"",""role"":""reader"",""permissionDetails"":[{""inherited"":true,""role"":""reader""}]}"));
+            using (var drive = NewDrive(http))
+            {
+                Assert.ThrowsAsync<InvalidOperationException>(() => new GoogleDriveStorageProvider(() => drive)
+                    .StoreDrawingImageOnceAsync("preallocated", requestId, "folder", "synthetic.png", hash, bytes, CancellationToken.None));
+                http.AssertDone();
+            }
+        }
+
+        [Test]
+        public void DrawingPreviousParentMustBelongToVerifiedOwnerOnlyPng()
+        {
+            var http = new FakeDriveHandler();
+            http.Expect("GET", "/files/old-image", @"{""id"":""old-image"",""mimeType"":""image/png"",""ownedByMe"":false,""writersCanShare"":false,""trashed"":false,""parents"":[""unrelated""]}");
+            using (var drive = NewDrive(http))
+            {
+                Assert.ThrowsAsync<InvalidOperationException>(() => new GoogleDriveStorageProvider(() => drive)
+                    .GetVerifiedDrawingParentAsync("old-image", Guid.NewGuid(), new string('0',64), CancellationToken.None));
                 http.AssertDone();
             }
         }

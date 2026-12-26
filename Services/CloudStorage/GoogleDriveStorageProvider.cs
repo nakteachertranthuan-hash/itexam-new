@@ -856,6 +856,31 @@ namespace itexam_v2.Services.CloudStorage
             return response.Ids[0];
         }
 
+        public async Task<string> GetVerifiedDrawingParentAsync(string fileId, Guid requestId, string sha256, CancellationToken token)
+        {
+            var drive = _getPracticeDrive();
+            var get = drive.Files.Get(fileId);
+            get.Fields = DrawingStagingFields;
+            var file = await DriveRetry.ExecuteAsync(get, "files.get", read: true, cancellationToken: token);
+            if (!IsVerifiedStagedDrawing(file, fileId, requestId, sha256, null) || file.Parents?.Count != 1 || !IsDriveId(file.Parents[0]) ||
+                !IsOwnerOnly(await ListPracticePermissionsAsync(drive, fileId, token: token)))
+                throw new InvalidOperationException("Không thể xác minh thư mục ảnh trước đó.");
+            return file.Parents[0];
+        }
+
+        private static async Task VerifyDrawingDestinationAsync(DriveService drive, string folderId, CancellationToken token)
+        {
+            if (!IsDriveId(folderId))
+                throw new InvalidOperationException("Không thể xác minh thư mục lưu ảnh.");
+            var get = drive.Files.Get(folderId);
+            get.Fields = "id,mimeType,ownedByMe,writersCanShare,driveId,trashed";
+            var folder = await DriveRetry.ExecuteAsync(get, "files.get", read: true, cancellationToken: token);
+            if (folder.Id != folderId || folder.MimeType != "application/vnd.google-apps.folder" ||
+                folder.Trashed != false || !IsPrivatePracticeFile(folder) ||
+                !IsOwnerOnly(await ListPracticePermissionsAsync(drive, folderId, token: token)))
+                throw new InvalidOperationException("Thư mục lưu ảnh không riêng tư.");
+        }
+
         public async Task StoreDrawingImageOnceAsync(string fileId, Guid requestId, string folderId, string fileName,
             string sha256, byte[] content, CancellationToken token)
         {
@@ -870,6 +895,9 @@ namespace itexam_v2.Services.CloudStorage
 
             if (metadata == null)
             {
+                // Do not create private student material in a folder whose inherited/effective
+                // ACL could expose it even before we have a chance to verify the new file.
+                await VerifyDrawingDestinationAsync(drive, folderId, token);
                 try
                 {
                     using (var linked = DriveMutationLease.Link(token))

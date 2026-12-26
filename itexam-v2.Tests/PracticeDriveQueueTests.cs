@@ -605,7 +605,8 @@ namespace itexam_v2.Tests
             var png = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10, 9 };
             var request = Guid.NewGuid();
             Func<ItExamDbContext> open = () => OpenContext(cs);
-            var folders = new PracticeFolderResolver(new SqlPracticeFolderStore(), drive);
+            var folderStore = new DrawingFolderStore();
+            var folders = new PracticeFolderResolver(folderStore, drive);
             drive.OnDrawingStore = async () =>
             {
                 // If the old upload transaction still locks the practice, this independent write
@@ -622,10 +623,39 @@ namespace itexam_v2.Tests
             };
             using (var db = OpenContext(cs))
             {
-                var posted = await new PracticeWorkspaceService(db, drive).UploadDrawingAsync(practiceId, png, student, request);
+                var posted = await new PracticeWorkspaceService(db, drive, folderStore: folderStore).UploadDrawingAsync(practiceId, png, student, request);
                 Assert.That(posted.IsSuccess, Is.False, "Lost Drive response cannot ACK before durable pointer commit.");
                 TestContext.Progress.WriteLine("Drawing initial: " + await DrawingDiagnosticAsync(db, request) + " fakeCalls=" + drive.DrawingStoreCalls);
+                if (drive.DrawingStoreCalls == 0)
+                {
+                    // Diagnostic only; use the exact same factory in the already guarded private
+                    // LocalDB fixture. No new database destination or permission is introduced.
+                    try
+                    {
+                        var fixtureFactory = PracticeDrawingUploadOutbox.OpenLike(db);
+                        using (var claimDb = fixtureFactory())
+                        {
+                            var expected = new SqlConnectionStringBuilder(cs);
+                            var actual = new SqlConnectionStringBuilder(claimDb.Database.Connection.ConnectionString);
+                            Assert.That(actual.DataSource, Is.EqualTo(expected.DataSource).IgnoreCase);
+                            Assert.That(actual.InitialCatalog, Is.EqualTo(expected.InitialCatalog));
+                            Assert.That(await claimDb.Database.SqlQuery<string>("SELECT DB_NAME()").SingleAsync(), Is.EqualTo(expected.InitialCatalog));
+                            Assert.That(await claimDb.Database.SqlQuery<int>(
+                                "SELECT COUNT(*) FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0 AND TerminalState=0 AND AvailableAtUtc<=SYSUTCDATETIME() AND LeaseToken IS NULL",
+                                request).SingleAsync(), Is.EqualTo(1));
+                            TestContext.Progress.WriteLine("Drawing claim factory confirmed exact isolated DB and one due eligible intent.");
+                        }
+                        await PracticeDrawingUploadOutbox.ProcessNextAsync(fixtureFactory,
+                            drive, drive, folders, request, CancellationToken.None);
+                    }
+                    catch (Exception ex)
+                    {
+                        Assert.Fail("Direct claim failed: " + PracticeDrawingUploadOutbox.SafeFailureCategory("claim", ex));
+                    }
+                    Assert.Fail("The endpoint did not attempt the eligible claim.");
+                }
                 Assert.That(drive.DrawingStoreCalls, Is.EqualTo(1), "Synthetic remote effect should occur before the lost response.");
+                Assert.That(drive.DrawingFiles.Count, Is.EqualTo(1), "The fake remote effect really committed.");
             }
             using (var db = OpenContext(cs))
             {
@@ -633,7 +663,7 @@ namespace itexam_v2.Tests
                 Assert.That(await db.Database.SqlQuery<long>(
                     "SELECT CONVERT(bigint,DATALENGTH(Payload)) FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", request).SingleAsync(),
                     Is.EqualTo(png.LongLength));
-                var blocked = await new PracticeWorkspaceService(db, drive).UploadDrawingAsync(practiceId, png, student, Guid.NewGuid());
+                var blocked = await new PracticeWorkspaceService(db, drive, folderStore: folderStore).UploadDrawingAsync(practiceId, png, student, Guid.NewGuid());
                 Assert.That(blocked.IsSuccess, Is.False, "One active durable upload per student.");
                 var rollback = new DbMigrator(new Configuration { TargetDatabase = new DbConnectionInfo(cs, "System.Data.SqlClient") });
                 var rejectedRollback = Assert.Catch<Exception>(() => rollback.Update("202612261515000_AddSubmittedViewerVerification"));
@@ -644,7 +674,7 @@ namespace itexam_v2.Tests
             }
             using (var db = OpenContext(cs))
             {
-                var applied = await new PracticeWorkspaceService(db, drive).UploadDrawingAsync(practiceId, png, student, request);
+                var applied = await new PracticeWorkspaceService(db, drive, folderStore: folderStore).UploadDrawingAsync(practiceId, png, student, request);
                 TestContext.Progress.WriteLine("Drawing practice retry: " + await DrawingDiagnosticAsync(db, request) + " fakeCalls=" + drive.DrawingStoreCalls);
                 Assert.That(applied.IsSuccess, Is.True, "Practice retry: " + applied.Message);
             }
@@ -657,11 +687,22 @@ namespace itexam_v2.Tests
                     "SELECT CASE WHEN Payload IS NULL AND TerminalState=1 THEN 1 ELSE 0 END FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0",
                     request).SingleAsync(), Is.EqualTo(1));
                 int calls = drive.DrawingStoreCalls;
-                Assert.That((await new PracticeWorkspaceService(db, drive).UploadDrawingAsync(practiceId, png, student, request)).IsSuccess, Is.True);
+                Assert.That((await new PracticeWorkspaceService(db, drive, folderStore: folderStore).UploadDrawingAsync(practiceId, png, student, request)).IsSuccess, Is.True);
                 Assert.That(drive.DrawingStoreCalls, Is.EqualTo(calls), "Duplicate HTTP retry reads durable ACK, no remote mutation.");
             }
             await PracticeDrawingUploadOutbox.ProcessNextAsync(open, drive, drive, folders, request, CancellationToken.None);
-            Assert.That(drive.DrawingDeleted, Is.EquivalentTo(new[] { "old-practice" }));
+            Assert.That(drive.DrawingDeleted, Is.Empty, "Legacy prior image lacks an exact scoped request marker; retain it.");
+            string firstApplied = drive.DrawingFiles.Keys.Single();
+            Guid replacementRequest = Guid.NewGuid();
+            drive.OnDrawingStore = null;
+            var replacementPng = png.Concat(new byte[] { 1 }).ToArray();
+            using (var db = OpenContext(cs))
+                Assert.That((await new PracticeWorkspaceService(db, drive, folderStore: folderStore)
+                    .UploadDrawingAsync(practiceId, replacementPng, student, replacementRequest)).IsSuccess, Is.True);
+            await PracticeDrawingUploadOutbox.ProcessNextAsync(open, drive, drive, folders, replacementRequest, CancellationToken.None);
+            Assert.That(drive.DrawingDeleted, Is.EquivalentTo(new[] { firstApplied }),
+                "Only prior exact scoped applied-stage marker may be cleaned.");
+            Assert.That(drive.DrawingFiles.Count, Is.EqualTo(1));
 
             // Successful exam upload first: independent row lock during slow fake storage, exact SQL ACK.
             var acceptedExamRequest = Guid.NewGuid();
@@ -679,7 +720,7 @@ namespace itexam_v2.Tests
             };
             using (var db = OpenContext(cs))
             {
-                var service = new ExamPracticeService(db, new DrawingAuth(student), drive, storageVersion: () => PracticeStorageVersions.V2);
+                var service = new ExamPracticeService(db, new DrawingAuth(student), drive, folderStore: folderStore, storageVersion: () => PracticeStorageVersions.V2);
                 var result = await service.UploadDrawingAsync(attemptId, questionId, png, acceptedExamRequest);
                 TestContext.Progress.WriteLine("Drawing exam initial: " + await DrawingDiagnosticAsync(db, acceptedExamRequest) + " fakeCalls=" + drive.DrawingStoreCalls);
                 Assert.That(result.IsSuccess, Is.True, "Exam initial: " + result.Message);
@@ -693,7 +734,7 @@ namespace itexam_v2.Tests
                 Assert.That(db.ExamAttemptAnswers.Single(a => a.AttemptId == attemptId && a.QuestionId == questionId).AnswerRevision, Is.EqualTo(1L));
             }
             await PracticeDrawingUploadOutbox.ProcessNextAsync(open, drive, drive, folders, acceptedExamRequest, CancellationToken.None);
-            Assert.That(drive.DrawingDeleted, Does.Contain("old-exam"));
+            Assert.That(drive.DrawingDeleted, Does.Not.Contain("old-exam"), "Unverified legacy prior image is retained.");
 
             // Exam upload races submission/closure in another transaction while fake Drive is slow.
             // Reject the staged new bytes, and leave acknowledged old drawing and answer revision.
@@ -715,7 +756,7 @@ namespace itexam_v2.Tests
             };
             using (var db = OpenContext(cs))
             {
-                var service = new ExamPracticeService(db, new DrawingAuth(student), drive, storageVersion: () => PracticeStorageVersions.V2);
+                var service = new ExamPracticeService(db, new DrawingAuth(student), drive, folderStore: folderStore, storageVersion: () => PracticeStorageVersions.V2);
                 var result = await service.UploadDrawingAsync(attemptId, questionId, png, examRequest);
                 Assert.That(result.IsSuccess, Is.False);
             }
@@ -740,7 +781,8 @@ namespace itexam_v2.Tests
                 await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeDrawingUploadIntents SET CompletedAtUtc=DATEADD(day,-8,SYSUTCDATETIME()) WHERE RequestId=@p0", request);
                 await PracticeDrawingUploadOutbox.CollectExpiredMetadataAsync(open, CancellationToken.None);
                 Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", request).SingleAsync(), Is.Zero);
-                await db.Database.ExecuteSqlCommandAsync("DELETE dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0 OR RequestId=@p1", acceptedExamRequest, examRequest);
+                await db.Database.ExecuteSqlCommandAsync("DELETE dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0 OR RequestId=@p1 OR RequestId=@p2",
+                    acceptedExamRequest, examRequest, replacementRequest);
                 var p = db.StudentPractices.Find(practiceId);
                 db.StudentPractices.Remove(p);
                 await db.SaveChangesAsync();
@@ -756,6 +798,12 @@ SELECT 'state='+CONVERT(varchar(10),TerminalState)+
  ' due='+CASE WHEN AvailableAtUtc<=SYSUTCDATETIME() THEN 'yes' ELSE 'no' END+
  ' category='+COALESCE(ErrorCode,'none')
 FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", id).SingleAsync();
+
+        private sealed class DrawingFolderStore : IPracticeFolderStore
+        {
+            public Task<string> FindAsync(string key) => Task.FromResult("folder");
+            public Task<bool> TryAddAsync(string key, string folderId) => throw new AssertionException("Fixture folder already exists.");
+        }
 
         private sealed class DrawingAuth : IAuthVerificationService
         {
@@ -798,6 +846,12 @@ FROM dbo.PracticeDrawingUploadIntents WHERE RequestId=@p0", id).SingleAsync();
             public readonly List<string> DrawingDeleted = new List<string>();
             public Task<string> AllocateDrawingImageIdAsync(CancellationToken token) =>
                 Task.FromResult("synthetic-" + Guid.NewGuid().ToString("N"));
+            public Task<string> GetVerifiedDrawingParentAsync(string fileId, Guid requestId, string sha256, CancellationToken token)
+            {
+                Assert.That(DrawingFiles[fileId].RequestId, Is.EqualTo(requestId));
+                Assert.That(DrawingFiles[fileId].Hash, Is.EqualTo(sha256));
+                return Task.FromResult("folder");
+            }
             public async Task StoreDrawingImageOnceAsync(string id, Guid request, string folder, string name, string hash,
                 byte[] content, CancellationToken token)
             {

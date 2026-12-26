@@ -37,6 +37,8 @@ CREATE TABLE dbo.PracticeDrawingUploadIntents (
     AppliedAtLocal datetime NULL,
     ErrorCode nvarchar(64) NULL,
     CleanupFileId nvarchar(128) NULL,
+    CleanupRequestId uniqueidentifier NULL,
+    CleanupSha256 char(64) NULL,
     CleanupAttempts int NOT NULL CONSTRAINT DF_DrawingUpload_CleanupAttempts DEFAULT 0,
     CONSTRAINT CK_DrawingUpload_Kind CHECK ((TargetKind=1 AND QuestionId=0) OR (TargetKind=2 AND QuestionId>0)),
     CONSTRAINT CK_DrawingUpload_Payload CHECK (PayloadLength>0 AND PayloadLength<=5242880 AND
@@ -47,6 +49,7 @@ CREATE TABLE dbo.PracticeDrawingUploadIntents (
         (TerminalState=2 AND CompletedAtUtc IS NOT NULL AND AppliedAtLocal IS NULL))
 );
 CREATE UNIQUE INDEX UX_DrawingUpload_ActiveStudent ON dbo.PracticeDrawingUploadIntents(StudentId) WHERE TerminalState=0;
+CREATE UNIQUE INDEX UX_DrawingUpload_AllocatedId ON dbo.PracticeDrawingUploadIntents(StageFileId) WHERE StageFileId IS NOT NULL;
 CREATE INDEX IX_DrawingUpload_Due ON dbo.PracticeDrawingUploadIntents(TerminalState,AvailableAtUtc,LeaseUntilUtc);
 CREATE INDEX IX_DrawingUpload_Retention ON dbo.PracticeDrawingUploadIntents(CompletedAtUtc);
 ");
