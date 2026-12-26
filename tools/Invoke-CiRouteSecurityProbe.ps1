@@ -208,6 +208,17 @@ function Read-ITExamG1CasDiagnostics([string]$console,[string]$label,[int]$exitC
   return $false
  }
 }
+# Classify only bounded private stderr shape. Never emit raw message, stack,
+# code, URL, path, token, credentials or derived string; unknown stays unknown.
+function Get-ITExamG1K6ExitCategory([int]$exitCode,[bool]$summaryPresent,[string]$stderrText){
+ if($exitCode -eq 0 -and $summaryPresent){return 'success'}
+ if([string]::IsNullOrWhiteSpace($stderrText)){return 'empty-stderr'}
+ if($stderrText.Length -gt 65536){return 'oversized-stderr'}
+ if($stderrText -cmatch '(?m)^panic:'){return 'go-panic'}
+ if($stderrText -cmatch '(?m)^fatal error:'){return 'go-fatal'}
+ if($stderrText -cmatch '(?m)^(?:GoError|TypeError|ReferenceError|SyntaxError):'){return 'script-error'}
+ return 'unclassified-stderr'
+}
 function RunProbe([string]$script,[string]$label){
  $console=Join-Path $private ($label+'-console.log')
  $summary=Join-Path $private ($label+'-summary.json')
@@ -232,10 +243,15 @@ function RunProbe([string]$script,[string]$label){
   $stdout=$script:probeProcess.StandardOutput.ReadToEndAsync();$stderr=$script:probeProcess.StandardError.ReadToEndAsync()
   Need ($script:probeProcess.WaitForExit(240000)) 'k6 route child exceeded bounded run.'
   $exit=$script:probeProcess.ExitCode
-  [IO.File]::WriteAllText((Join-Path $private ($label+'-stdout.log')),$stdout.GetAwaiter().GetResult())
-  [IO.File]::WriteAllText((Join-Path $private ($label+'-stderr.log')),$stderr.GetAwaiter().GetResult())
+  Need $script:probeProcess.HasExited 'Tracked child exit not verified.'
+  $stdoutText=$stdout.GetAwaiter().GetResult();$stderrText=$stderr.GetAwaiter().GetResult()
+  [IO.File]::WriteAllText((Join-Path $private ($label+'-stdout.log')),$stdoutText)
+  [IO.File]::WriteAllText((Join-Path $private ($label+'-stderr.log')),$stderrText)
   $script:probeProcess.Dispose();$script:probeProcess=$null
   $hasSummary=Test-Path -LiteralPath $summary -PathType Leaf
+  Need ($label -cin @('negative','cas-prepare','cas-stale','cas-confirm','cas-receipt','extras')) 'Unexpected child phase.'
+  Write-Host ('k6 bounded exit phase='+$label+' trackedExited=true exit='+$exit+' summaryPresent='+$hasSummary+' category='+(Get-ITExamG1K6ExitCategory $exit $hasSummary $stderrText))
+  $stdoutText=$null;$stderrText=$null
   if($label -cin @('cas-prepare','cas-stale','cas-confirm','cas-receipt')){
    $diagnosticOk=Read-ITExamG1CasDiagnostics $console $label $exit $hasSummary
    Need $diagnosticOk 'CAS child diagnostics or known checks failed.'

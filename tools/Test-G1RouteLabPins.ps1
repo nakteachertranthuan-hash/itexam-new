@@ -151,6 +151,46 @@ Write-Host 'PASS offline fail-closed shutdown policy, PID reuse identity and no 
 
 # Pure permission-proof policy fixtures: no SQL login creation or DB connection.
 function Need($ok,[string]$message){if(-not $ok){throw $message}}
+# Pure pool-first invariant tests. No IIS or real process access; the earlier
+# ReadExactOsProcess mock is still active, with tracked synthetic PID identities.
+foreach($name in @('Assert-ITExamG1DrainSnapshot','Test-ITExamG1DrainComplete','Assert-ITExamG1SiteStopTransition')){
+ $matches=@($labAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
+ if($matches.Count -ne 1){throw 'Expected one reviewed pool drain test function.'}
+ . ([scriptblock]::Create($matches[0].Extent.Text))
+}
+$initial=[pscustomobject]@{site='Started';pool='Started';shutdown=90;startup=90;ids=@(1234)}
+$drained=[pscustomobject]@{site='Started';pool='Stopped';shutdown=90;startup=90;ids=@()}
+Assert-ITExamG1DrainSnapshot $initial $drained 'Started'
+if(-not (Test-ITExamG1DrainComplete $drained $tracked)){throw 'Known pool-first drain refused.'}
+$script:fakeProcessTicks=200
+if(Test-ITExamG1DrainComplete $drained $tracked){throw 'Pool drain accepted live tracked worker.'}
+$script:fakeProcessTicks=0
+$drained.ids=@(1234)
+if(Test-ITExamG1DrainComplete $drained $tracked){throw 'Pool drain accepted current MWA worker.'}
+$drained.ids=@();$drained.pool='Stopping'
+if(Test-ITExamG1DrainComplete $drained $tracked){throw 'Pool drain accepted non-stopped state.'}
+$drained.pool='Stopped';$drained.site='Stopped'
+Reject-G1Fixture 'site changed during pool drain' {Assert-ITExamG1DrainSnapshot $initial $drained 'Started'}
+Assert-ITExamG1DrainSnapshot $initial $drained 'Stopped'
+$drained.site='Stopping';Assert-ITExamG1SiteStopTransition $initial $drained $tracked
+$drained.ids=@(1234)
+Reject-G1Fixture 'site transition MWA worker appeared' {Assert-ITExamG1SiteStopTransition $initial $drained $tracked}
+$drained.ids=@();$drained.pool='Started'
+Reject-G1Fixture 'site transition pool restarted' {Assert-ITExamG1SiteStopTransition $initial $drained $tracked}
+$drained.pool='Stopped';$drained.site='Starting'
+Reject-G1Fixture 'site transition unexpected restart' {Assert-ITExamG1SiteStopTransition $initial $drained $tracked}
+$drained.site='Stopped';$drained.shutdown=91
+Reject-G1Fixture 'site transition limits changed' {Assert-ITExamG1SiteStopTransition $initial $drained $tracked}
+Reject-G1Fixture 'worker limit changed during pool drain' {Assert-ITExamG1DrainSnapshot $initial $drained 'Stopped'}
+$drainFn=@($labAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Remove-ITExamG1OwnedIis'},$true))
+$body=$drainFn[0].Extent.Text
+$poolStop=$body.IndexOf('Stop-WebAppPool -Name $pool')
+$siteStop=$body.IndexOf('Stop-WebSite -Name $pool')
+$siteRemove=$body.IndexOf('Remove-WebSite -Name $pool')
+$poolRemove=$body.IndexOf('Remove-WebAppPool -Name $pool')
+if(-not ($poolStop -ge 0 -and $poolStop -lt $siteStop -and $siteStop -lt $siteRemove -and $siteRemove -lt $poolRemove)){throw 'Pool-first teardown source order refused.'}
+Write-Host 'PASS offline pool drain invariants: site/limits unchanged, stopped pool, zero MWA, tracked PID/start exit, pool-first source order; no IIS operations.'
+
 foreach($name in @('Assert-ITExamG1CleanupFields','Assert-ITExamG1CleanupServerRow','Assert-ITExamG1CleanupMarkedRow','Assert-ITExamG1CleanupMsdbRow')){
  $matches=@($labAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
  if($matches.Count -ne 1){throw 'Expected one reviewed pure cleanup permission function.'}
@@ -287,11 +327,20 @@ Write-Host 'PASS offline SQL ownership registry/service image/PID/start and stop
 $probeTokens=$null;$probeErrors=$null
 $probeAst=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'Invoke-CiRouteSecurityProbe.ps1'),[ref]$probeTokens,[ref]$probeErrors)
 if($probeErrors.Count -ne 0){throw 'Route probe digest fixture source parse refused.'}
-foreach($name in @('Assert-ITExamG1DigestRow','SameDomainDigest','Read-ITExamG1CasDiagnostics')){
+foreach($name in @('Assert-ITExamG1DigestRow','SameDomainDigest','Read-ITExamG1CasDiagnostics','Get-ITExamG1K6ExitCategory')){
  $matches=@($probeAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true))
  if($matches.Count -ne 1){throw 'Expected one reviewed pure digest policy function.'}
  . ([scriptblock]::Create($matches[0].Extent.Text))
 }
+# Fixed exit enum only: no raw stderr echoed even with synthetic secret-like text.
+if((Get-ITExamG1K6ExitCategory 0 $true 'dummy') -cne 'success' -or
+   (Get-ITExamG1K6ExitCategory 2 $false '') -cne 'empty-stderr' -or
+   (Get-ITExamG1K6ExitCategory 2 $false ('x'*65537)) -cne 'oversized-stderr' -or
+   (Get-ITExamG1K6ExitCategory 2 $false "panic: synthetic-private-token`ncontext") -cne 'go-panic' -or
+   (Get-ITExamG1K6ExitCategory 2 $false 'fatal error: synthetic-private-context') -cne 'go-fatal' -or
+   (Get-ITExamG1K6ExitCategory 107 $false 'GoError: synthetic-private-context') -cne 'script-error' -or
+   (Get-ITExamG1K6ExitCategory 2 $false 'synthetic unknown stderr') -cne 'unclassified-stderr'){throw 'Fixed child exit category mismatch.'}
+Write-Host 'PASS offline fixed k6 exit categories, unknown/no/oversize stderr and no raw payload.'
 $emptyHash='5ee9173b1b564e61afd2359a897c180b5ea83875a91a28537df4202aad4b3aa7'
 foreach($kind in @('null','empty','empty-array')){Assert-ITExamG1DigestRow 0 $kind 0 $emptyHash}
 Assert-ITExamG1DigestRow 2 'nonempty-array' 2 ('a'*64)

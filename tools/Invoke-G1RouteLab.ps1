@@ -27,6 +27,7 @@ $script:fixturePassword=$null;$script:cleanupPassword=$null;$script:cleanupCreat
 $script:cleanupPrincipalDisabled=$false;$script:cleanupPrincipalDropped=$false;$script:cleanupMsdbUserRetained=$false
 $script:ownedFixtureDbRemoved=$false;$script:ownedTwoScopedLoginsRemoved=$false;$script:sqlWindowsOnlyRestored=$false
 $script:sqlCleanupStage='not-started';$script:cleanupFailures=New-Object Collections.Generic.List[string]
+$script:iisCleanupStage='not-started';$script:iisCleanupDetail='none';$script:iisCleanupActive=$false
 function Need($ok,$message){if(-not $ok){throw $message}}
 function Mark($message){Write-Host $message;Add-Content -LiteralPath (Join-Path $report 'stages.txt') -Value ("{0:o} {1}" -f [DateTime]::UtcNow,$message) -Encoding UTF8}
 function Native($exe,$arguments){& $exe @arguments;if($LASTEXITCODE -ne 0){throw "Native command failed: $([IO.Path]::GetFileName($exe)); exit=$LASTEXITCODE"}}
@@ -93,19 +94,27 @@ function Config($root){
 # Fresh MWA snapshot, validated on the separate disposable FunctionalQA lab.
 # No appcmd, no treating a failed enumeration as zero workers.
 function ReadOwnedIisState{
+ if($script:iisCleanupActive){$script:iisCleanupDetail='creation-flags'}
  Need ($script:createdPool -and $script:createdSite -and $pool -ceq 'ITExamLoadLab') 'Only the owned disposable IIS resources may be inspected.'
+ if($script:iisCleanupActive){$script:iisCleanupDetail='mwa-open'}
  $manager=[Microsoft.Web.Administration.ServerManager]::new()
  try{
+  if($script:iisCleanupActive){$script:iisCleanupDetail='site-pool-identity'}
   $siteObj=$manager.Sites[$pool];$poolObj=$manager.ApplicationPools[$pool]
   Need ($null -ne $siteObj -and $null -ne $poolObj -and $siteObj.Name -ceq $pool -and $poolObj.Name -ceq $pool) 'Owned site/pool missing or mismatched.'
+  if($script:iisCleanupActive){$script:iisCleanupDetail='root-app'}
   $app=$siteObj.Applications['/'];Need ($null -ne $app -and $app.Path -ceq '/' -and $app.ApplicationPoolName -ceq $pool) 'Owned root application/pool mismatch.'
+  if($script:iisCleanupActive){$script:iisCleanupDetail='physical-root'}
   $dir=$app.VirtualDirectories['/']
   Need ($null -ne $dir -and $dir.Path -ceq '/' -and [IO.Path]::GetFullPath($dir.PhysicalPath).TrimEnd('\') -ieq [IO.Path]::GetFullPath($site).TrimEnd('\')) 'Owned site physical root mismatch.'
+  if($script:iisCleanupActive){$script:iisCleanupDetail='binding'}
   $bindings=@($siteObj.Bindings|ForEach-Object{$_})
   Need ($bindings.Count -eq 1 -and $bindings[0].Protocol -ceq 'https' -and $bindings[0].BindingInformation -ceq "127.0.0.1:$($webPort):$hostName") 'Owned binding mismatch.'
+  if($script:iisCleanupActive){$script:iisCleanupDetail='worker-limits'}
   $shutdown=[double]$poolObj.ProcessModel.ShutdownTimeLimit.TotalSeconds
   $startup=[double]$poolObj.ProcessModel.StartupTimeLimit.TotalSeconds
   Need ($shutdown -gt 0 -and $shutdown -le 110 -and $startup -gt 0 -and $startup -le 110) 'Owned worker shutdown/startup limit outside accepted bounds.'
+  if($script:iisCleanupActive){$script:iisCleanupDetail='mwa-worker-ids'}
   $ids=@($manager.WorkerProcesses|Where-Object{$_.AppPoolName -ceq $pool}|ForEach-Object{[int]$_.ProcessId})
   Need (@($ids|Where-Object{$_ -le 0}).Count -eq 0 -and @($ids|Sort-Object -Unique).Count -eq $ids.Count) 'Invalid MWA worker identities.'
   return [pscustomobject]@{site=$siteObj.State.ToString();pool=$poolObj.State.ToString();shutdown=$shutdown;startup=$startup;ids=$ids}
@@ -124,10 +133,13 @@ function ReadExactOsProcess([int]$workerId){
  }
 }
 function ReadVerifiedOwnedWorker([int]$workerId){
+ if($script:iisCleanupActive){$script:iisCleanupDetail='worker-scope'}
  Need ($workerId -gt 0 -and $webSid) 'Owned worker identity scope unavailable.'
+ if($script:iisCleanupActive){$script:iisCleanupDetail='worker-os-identity'}
  $os=ReadExactOsProcess $workerId
  if($null -eq $os){return $null}
  Need ($os.proc.ProcessName -ieq 'w3wp') 'Owned MWA worker OS name mismatch.'
+ if($script:iisCleanupActive){$script:iisCleanupDetail='worker-sid'}
  $owner=Invoke-CimMethod -InputObject $os.cim -MethodName GetOwnerSid -ErrorAction Stop
  Need ($owner.ReturnValue -eq 0 -and $owner.Sid -ceq $webSid) 'Owned MWA worker SID mismatch.'
  return [pscustomobject]@{id=$workerId;ticks=$os.ticks}
@@ -395,54 +407,127 @@ function Get-ITExamG1TrackedWorkerKey($worker){
  if($null -eq $worker -or [int]$worker.id -le 0 -or [long]$worker.ticks -le 0){throw 'Invalid tracked worker identity.'}
  return ('{0}:{1}' -f [int]$worker.id,[long]$worker.ticks)
 }
+# Pure invariant: same exact owned site (validated afresh by ReadOwnedIisState),
+# same shutdown/startup bounds; intermediate pool state may be stopping but
+# only Stopped + fresh zero MWA + tracked OS exit permits site removal.
+function Assert-ITExamG1DrainSnapshot($initial,$current,[string]$expectedSite){
+ Need ($null -ne $initial -and $null -ne $current -and $expectedSite -cin @('Started','Stopped') -and
+       $current.site -ceq $expectedSite -and $current.shutdown -eq $initial.shutdown -and
+       $current.startup -eq $initial.startup) 'Owned site or worker limits changed during stop.'
+}
+function Test-ITExamG1DrainComplete($snapshot,$tracked){
+ return ($snapshot.pool -ceq 'Stopped' -and @($snapshot.ids).Count -eq 0 -and (TrackedOwnedWorkersExited $tracked))
+}
+function Assert-ITExamG1SiteStopTransition($initial,$current,$tracked){
+ Need ($null -ne $initial -and $null -ne $current -and $current.site -cin @('Started','Stopping','Stopped') -and
+       $current.shutdown -eq $initial.shutdown -and $current.startup -eq $initial.startup -and
+       (Test-ITExamG1DrainComplete $current $tracked)) 'Owned site/pool or tracked OS worker stop unverified.'
+}
 function Remove-ITExamG1OwnedIis{
- $tracked=@{}
- if($runtimeWorker){$tracked[(Get-ITExamG1TrackedWorkerKey $runtimeWorker)]=$runtimeWorker}
- if($script:createdSite){
-  $state=ReadOwnedIisState
-  foreach($id in @($state.ids)){
-   $worker=ReadVerifiedOwnedWorker $id
-   if($worker){$tracked[(Get-ITExamG1TrackedWorkerKey $worker)]=$worker}
-  }
-  if($state.site -eq 'Started'){Stop-WebSite -Name $pool}
-  if($state.pool -eq 'Started'){Stop-WebAppPool -Name $pool}
-  $stopped=$false
-  $deadline=[DateTime]::UtcNow.AddSeconds($state.shutdown+5)
-  while([DateTime]::UtcNow -le $deadline){
-   $after=ReadOwnedIisState
-   foreach($id in @($after.ids)){
+ $script:iisCleanupActive=$true
+ $script:iisCleanupStage='track-original';$script:iisCleanupDetail='none'
+ try{
+  $tracked=@{}
+  if($runtimeWorker){$tracked[(Get-ITExamG1TrackedWorkerKey $runtimeWorker)]=$runtimeWorker}
+  if($script:createdSite){
+   $script:iisCleanupStage='initial-owned-site'
+   $initial=ReadOwnedIisState
+   Need ($initial.site -cin @('Started','Stopped') -and $initial.pool -cin @('Started','Stopped')) 'Refuse unexpected initial IIS state.'
+   $script:iisCleanupStage='initial-workers'
+   foreach($id in @($initial.ids)){
     $worker=ReadVerifiedOwnedWorker $id
     if($worker){$tracked[(Get-ITExamG1TrackedWorkerKey $worker)]=$worker}
    }
-   if($after.site -ceq 'Stopped' -and $after.pool -ceq 'Stopped' -and @($after.ids).Count -eq 0 -and
-      (TrackedOwnedWorkersExited $tracked)){$stopped=$true;break}
-   Start-Sleep -Seconds 1
+   # Phase1 proven pool-first drain: keep exact site state/binding/limits and
+   # non-loopback egress block; stop the pool before stopping the site.
+   $script:iisCleanupStage='stop-pool';$script:iisCleanupDetail='none'
+   if($initial.pool -ceq 'Started'){Stop-WebAppPool -Name $pool -ErrorAction Stop}
+   $deadline=[DateTime]::UtcNow.AddSeconds([Math]::Ceiling($initial.shutdown)+5)
+   $drained=$false
+   do{
+    $script:iisCleanupStage='pool-drain-snapshot'
+    $after=ReadOwnedIisState
+    $script:iisCleanupDetail='same-site-limits'
+    Assert-ITExamG1DrainSnapshot $initial $after $initial.site
+    $script:iisCleanupStage='pool-drain-workers'
+    foreach($id in @($after.ids)){
+     $worker=ReadVerifiedOwnedWorker $id
+     if($worker){$tracked[(Get-ITExamG1TrackedWorkerKey $worker)]=$worker}
+    }
+    $script:iisCleanupStage='pool-drain-proof';$script:iisCleanupDetail='tracked-os-exit'
+    if(Test-ITExamG1DrainComplete $after $tracked){$drained=$true;break}
+    Start-Sleep -Milliseconds 500
+   }while([DateTime]::UtcNow -lt $deadline)
+   Need $drained 'Owned pool shutdown/drain did not converge within verified limit.'
+   $script:iisCleanupStage='pre-site-stop'
+   $beforeSiteStop=ReadOwnedIisState
+   $script:iisCleanupDetail='tracked-os-exit'
+   Assert-ITExamG1DrainSnapshot $initial $beforeSiteStop $initial.site
+   Need (Test-ITExamG1DrainComplete $beforeSiteStop $tracked) 'Owned pool drain not reverified before site stop.'
+   $script:iisCleanupStage='stop-site';$script:iisCleanupDetail='none'
+   if($beforeSiteStop.site -ceq 'Started'){Stop-WebSite -Name $pool -ErrorAction Stop}
+   # Stop-WebSite may expose a transitional state. Poll only within the
+   # original pool deadline, never restart it or extend the ownership budget.
+   # Every sample must still prove stopped pool + zero MWA + tracked OS exit.
+   $siteStopped=$false
+   do{
+    $script:iisCleanupStage='pre-site-removal'
+    $beforeRemove=ReadOwnedIisState
+    $script:iisCleanupDetail='tracked-os-exit'
+    Assert-ITExamG1SiteStopTransition $initial $beforeRemove $tracked
+    if($beforeRemove.site -ceq 'Stopped'){$siteStopped=$true;break}
+    if([DateTime]::UtcNow -ge $deadline){break}
+    Start-Sleep -Milliseconds 500
+   }while([DateTime]::UtcNow -le $deadline)
+   Need $siteStopped 'Owned site stop not verified within original shutdown budget.'
+   $script:iisCleanupStage='remove-site';$script:iisCleanupDetail='none'
+   Remove-WebSite -Name $pool -ErrorAction Stop
+   $script:createdSite=$false
   }
-  Need $stopped 'Owned IIS worker shutdown not verified.'
-  Remove-WebSite -Name $pool
-  $script:createdSite=$false
- }
- if($script:createdPool){
-  # Even an incomplete startup with no owned site must prove no pool worker before removal.
-  $manager=[Microsoft.Web.Administration.ServerManager]::new()
-  try{
-   $owned=$manager.ApplicationPools[$pool]
-   Need ($null -ne $owned -and $owned.Name -ceq $pool) 'Owned pool identity unverified.'
-   $ids=@($manager.WorkerProcesses|Where-Object{$_.AppPoolName -ceq $pool}|ForEach-Object{[int]$_.ProcessId})
-   Need ($ids.Count -eq 0) 'Incomplete owned pool still has a worker; retain isolation.'
-  }finally{$manager.Dispose()}
-  if((Get-WebAppPoolState -Name $pool).Value -eq 'Started'){Stop-WebAppPool -Name $pool}
-  Remove-WebAppPool -Name $pool
-  $script:createdPool=$false
- }
- if(Get-Module WebAdministration){
-  $manager=[Microsoft.Web.Administration.ServerManager]::new()
-  try{
-   Need ($null -eq $manager.Sites[$pool] -and $null -eq $manager.ApplicationPools[$pool] -and
-         @($manager.WorkerProcesses|Where-Object{$_.AppPoolName -ceq $pool}).Count -eq 0 -and
-         (TrackedOwnedWorkersExited $tracked)) 'Owned IIS objects/workers remained after removal.'
-  }finally{$manager.Dispose()}
- }else{Need (-not $script:createdSite -and -not $script:createdPool -and $tracked.Count -eq 0) 'IIS cleanup identity unavailable.'}
+  if($script:createdPool){
+   # For partial startup and after verified site removal, exact own pool,
+   # no site, zero fresh MWA workers, and tracked OS exits are mandatory.
+   $script:iisCleanupStage='pre-pool-removal';$script:iisCleanupDetail='mwa-open'
+   $manager=[Microsoft.Web.Administration.ServerManager]::new()
+   try{
+    $owned=$manager.ApplicationPools[$pool];$script:iisCleanupDetail='site-pool-identity'
+    Need ($null -ne $owned -and $owned.Name -ceq $pool -and $null -eq $manager.Sites[$pool]) 'Owned pool/site absence identity unverified.'
+    $ids=@($manager.WorkerProcesses|Where-Object{$_.AppPoolName -ceq $pool}|ForEach-Object{[int]$_.ProcessId})
+    $script:iisCleanupDetail='tracked-os-exit'
+    Need ($ids.Count -eq 0 -and (TrackedOwnedWorkersExited $tracked)) 'Incomplete owned pool still has a worker; retain isolation.'
+   }finally{$manager.Dispose()}
+   if((Get-WebAppPoolState -Name $pool -ErrorAction Stop).Value -eq 'Started'){
+    $script:iisCleanupStage='partial-stop-pool';$script:iisCleanupDetail='none'
+    Stop-WebAppPool -Name $pool -ErrorAction Stop
+   }
+   $script:iisCleanupStage='partial-pool-proof';$script:iisCleanupDetail='mwa-open'
+   $manager=[Microsoft.Web.Administration.ServerManager]::new()
+   try{
+    $owned=$manager.ApplicationPools[$pool];$script:iisCleanupDetail='site-pool-identity'
+    Need ($null -ne $owned -and $owned.Name -ceq $pool -and $owned.State.ToString() -ceq 'Stopped' -and
+          $null -eq $manager.Sites[$pool] -and @($manager.WorkerProcesses|Where-Object{$_.AppPoolName -ceq $pool}).Count -eq 0 -and
+          (TrackedOwnedWorkersExited $tracked)) 'Owned pool stop or worker proof not reverified.'
+   }finally{$manager.Dispose()}
+   $script:iisCleanupStage='remove-pool';$script:iisCleanupDetail='none'
+   Remove-WebAppPool -Name $pool -ErrorAction Stop
+   $script:createdPool=$false
+  }
+  $script:iisCleanupStage='final-absence';$script:iisCleanupDetail='mwa-open'
+  if(Get-Module WebAdministration){
+   $manager=[Microsoft.Web.Administration.ServerManager]::new()
+   try{
+    $script:iisCleanupDetail='tracked-os-exit'
+    Need ($null -eq $manager.Sites[$pool] -and $null -eq $manager.ApplicationPools[$pool] -and
+          @($manager.WorkerProcesses|Where-Object{$_.AppPoolName -ceq $pool}).Count -eq 0 -and
+          (TrackedOwnedWorkersExited $tracked)) 'Owned IIS objects/workers remained after removal.'
+   }finally{$manager.Dispose()}
+  }else{Need (-not $script:createdSite -and -not $script:createdPool -and $tracked.Count -eq 0) 'IIS cleanup identity unavailable.'}
+  $script:iisCleanupStage='complete';$script:iisCleanupDetail='none'
+ }catch{
+  # All values fixed at source; do not print exceptions, paths, IDs, SID or PID.
+  Mark ('FAIL IIS teardown substage='+$script:iisCleanupStage+' detail='+$script:iisCleanupDetail)
+  throw 'Owned IIS teardown failed closed; details suppressed.'
+ }finally{$script:iisCleanupActive=$false}
 }
 # Ownership proof for the exact freshly installed SQL service. A service name
 # alone is never sufficient to authorize registry/service mutations.
@@ -595,7 +680,7 @@ IS_MEMBER('db_owner') AS DbOwner,IS_MEMBER('db_ddladmin') AS DdlAdmin,
  $row=$v.Rows[0]
  Assert-ITExamG1CleanupMsdbRow $row
  $c.ChangeDatabase('master');[void](Scope $c 'master')
- Mark ('PASS '+$phase+' teardown-only SQL auth exact fresh instance/44 marker, minimum reviewed grants, no server admin or other user DB, sa disabled.')
+ Mark ('PASS '+$phase+' teardown-only SQL auth exact fresh instance/pinned migration marker, minimum reviewed grants, no server admin or other user DB, sa disabled.')
 }
 function SqlCleanupProof([string]$phase){
  $c=ConnCleanup 'master'
