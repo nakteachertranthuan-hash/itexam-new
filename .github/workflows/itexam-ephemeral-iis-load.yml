@@ -3,11 +3,12 @@ name: ITExam isolated IIS load lab (pinned EF schema)
 on:
   push:
     branches:
-      - lab/itexam-ci-load-profile150
+      - lab/itexam-combined-profile150
     paths:
       - '.github/workflows/itexam-ephemeral-iis-load.yml'
       - 'tools/Invoke-CiIisLoadLab.ps1'
       - 'tools/Get-CiPinnedSchema.ps1'
+      - 'tools/Get-CiCandidateRuntime.ps1'
 permissions:
   contents: read
   actions: read
@@ -16,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   lab:
-    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/lab/itexam-ci-load-profile150'
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/lab/itexam-combined-profile150'
     runs-on: windows-2022
     timeout-minutes: 55
     steps:
@@ -30,6 +31,13 @@ jobs:
         shell: powershell
         run: |
           & .\tools\Get-CiPinnedSchema.ps1
+      - name: Verify and materialize exact independently built candidate runtime
+        env:
+          LAB_RUNNER_ENV: ${{ runner.environment }}
+          CI_RUNTIME_TOKEN: ${{ github.token }}
+        shell: powershell
+        run: |
+          & .\tools\Get-CiCandidateRuntime.ps1
       - name: Full IIS and local SQL Express synthetic lab
         env:
           LAB_RUNNER_ENV: ${{ runner.environment }}

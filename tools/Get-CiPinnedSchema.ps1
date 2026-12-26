@@ -1,6 +1,6 @@
 # Only static, pinned public CI SQL bytes. No execution, no database access.
 $ErrorActionPreference='Stop'
-if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-ci-load-profile150' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable pinned schema diagnostic branch only.'}
+if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-combined-profile150' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable pinned schema diagnostic branch only.'}
 $stage='source pin';$api=$null;$download=$null
 $source='d25f2f37d031e92011a71a38c785360e9e640c34'
 $zipHash='313cf7770cbc306eee7fc8fce8143432280912e689684344ca114a920fb61350'
@@ -42,7 +42,7 @@ try{
  '.github/workflows/itexam-ephemeral-iis-load.yml',
  'docs/practice-drive-queue-deploy.md','docs/technical-audit-phase-1-deploy.md','docs/technical-debt-log.md',
  'loadtest/ci_sql.py','loadtest/ci_sql_probe.py','loadtest/reconcile.py','loadtest/seed.py','loadtest/test_ci_sql_auth.py',
- 'tools/Invoke-CiIisLoadLab.ps1','tools/QaMigrationScripts.cs','tools/Get-CiPinnedSchema.ps1'
+ 'tools/Invoke-CiIisLoadLab.ps1','tools/QaMigrationScripts.cs','tools/Get-CiPinnedSchema.ps1','tools/Get-CiCandidateRuntime.ps1'
  )
  Require ($changed.Count -eq $allowedChanges.Count -and @($changed|Where-Object{$_ -cnotin $allowedChanges}).Count -eq 0) 'Source differs outside reviewed diagnostic-only paths.'
  Write-Host 'PASS source pin: artifact build and current checkout differ only in reviewed documentation/diagnostic tooling paths.'

@@ -6,7 +6,7 @@ class GuardTests(unittest.TestCase):
     def test_explicit(self):
         env={"ITEXAM_CI_SQL_AUTH":"1","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted",
             "RUNNER_OS":"Windows","GITHUB_REPOSITORY":"nakteachertranthuan-hash/itexam-new",
-            "GITHUB_REF":"refs/heads/lab/itexam-ci-load-profile150","GITHUB_EVENT_NAME":"push",
+            "GITHUB_REF":"refs/heads/lab/itexam-combined-profile150","GITHUB_EVENT_NAME":"push",
             "ITEXAM_CI_SQL_LOGIN":"ITExamLabClient","ITEXAM_CI_SQL_PASSWORD":"Qa!9"+"A"*64}
         self.assertIn("Trusted_Connection=no",connection_string("ITExam_LoadTest_CI",15433,env=env))
         for key in env:

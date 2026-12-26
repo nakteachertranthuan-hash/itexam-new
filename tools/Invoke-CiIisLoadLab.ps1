@@ -1,7 +1,7 @@
 # Disposable GitHub-hosted Windows load lab. No production/hosting/Drive access.
 $ErrorActionPreference='Stop'
-if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-ci-load-profile150' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable GitHub-hosted experimental branch only.'}
-if(-not [string]::IsNullOrEmpty($env:CI_SCHEMA_TOKEN)){throw 'Pinned artifact token must not be present in full lab step.'}
+if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:LAB_RUNNER_ENV -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/lab/itexam-combined-profile150' -or $env:GITHUB_EVENT_NAME -cne 'push'){throw 'Disposable GitHub-hosted experimental branch only.'}
+if(-not [string]::IsNullOrEmpty($env:CI_SCHEMA_TOKEN) -or -not [string]::IsNullOrEmpty($env:CI_RUNTIME_TOKEN)){throw 'Pinned artifact token must not be present in full lab step.'}
 $repo=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if((& git -C $repo rev-parse HEAD).Trim() -cne $env:GITHUB_SHA){throw 'Checkout mismatch.'}
 $lab=Join-Path (Resolve-Path $env:RUNNER_TEMP).Path 'itexam-iis-load-lab'
@@ -504,7 +504,52 @@ function Test-ITExamThresholdGuardPreflight{
  Mark 'PASS exact k6 legacy threshold-only summary positive and negative dummy guards.'
 }
 
+# Candidate runtime comes ONLY from independently pinned artifact. No checkout bin/runtime build.
+function Copy-ITExamVerifiedCandidateOverlay{
+ $candidateRoot=Join-Path (Resolve-Path $env:RUNNER_TEMP).Path 'itexam-ci-pinned-runtime'
+ $manifest=Join-Path $candidateRoot 'manifest.json'
+ $payload=Join-Path $candidateRoot 'site-overlay'
+ Need ((Test-Path -LiteralPath $manifest -PathType Leaf) -and (Test-Path -LiteralPath $payload -PathType Container) -and @(Get-ChildItem -LiteralPath $candidateRoot -Force).Count -eq 2) 'Verified candidate staging missing or contaminated.'
+ Need ((Get-Item -LiteralPath $manifest).Length -eq 99396 -and (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant() -ceq '4193948f3e4a452d5a2e9df0d1db998c32acefc64cb96324d140981432828f7c') 'Candidate manifest pin failed.'
+ $parsed=Get-Content -LiteralPath $manifest -Raw -Encoding UTF8|ConvertFrom-Json
+ Need ($parsed.source_commit -ceq '9e38ed7f3d2efc25d0a382beafcefce08198717f' -and $parsed.source_tree_verified_baseline -ceq $parsed.source_commit -and [string]$parsed.run_id -ceq '51914941602' -and [string]$parsed.run_attempt -ceq '1' -and $parsed.overlay_file_count -eq 356 -and @($parsed.files).Count -eq 364) 'Candidate manifest provenance failed.'
+ $records=@($parsed.files|Where-Object{$_.path -clike 'site-overlay/*'})
+ Need ($records.Count -eq 356 -and @($records.path|Sort-Object -Unique).Count -eq 356 -and @(Get-ChildItem -LiteralPath $payload -Recurse -File -Force).Count -eq 356 -and @(Get-ChildItem -LiteralPath $payload -Recurse -Force|Where-Object{$_.Attributes -band [IO.FileAttributes]::ReparsePoint}).Count -eq 0) 'Candidate staging file set or link mismatch.'
+ Need (@(Get-ChildItem -LiteralPath $site -Force).Count -eq 0) 'Candidate site must be empty.'
+ foreach($rec in $records){
+  $relative=([string]$rec.path).Substring(13)
+  Need ($relative -cmatch '^(?:(?:bin|Views|Content|Scripts)/.+|Global\.asax|favicon\.ico)$' -and $relative -notmatch '(^|/)(?:\.|\.\.)(?:/|$)|//|[ .](?:/|$)|(^|/)(?:App_Data|AppSettings\.config|connectionStrings\.config|machineKey\.config|Web\.config|key_SA\.json)(?:/|$)') 'Candidate runtime path refused.'
+  $from=Join-Path $payload $relative.Replace('/','\')
+  $target=Join-Path $site $relative.Replace('/','\')
+  Need ((Test-Path -LiteralPath $from -PathType Leaf) -and (Get-Item -LiteralPath $from).Length -eq [long]$rec.bytes -and (Get-FileHash -LiteralPath $from -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $rec.sha256 -and -not (Test-Path -LiteralPath $target)) 'Candidate runtime staged file hash or destination mismatch.'
+  New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force|Out-Null
+  Copy-Item -LiteralPath $from -Destination $target
+  Need ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $rec.sha256) 'Candidate runtime copied hash mismatch.'
+ }
+ Need (@(Get-ChildItem -LiteralPath $site -Recurse -File -Force).Count -eq 356) 'Runtime copied file count mismatch.'
+ # Overlay intentionally excludes configs and one static logo. These three source objects
+ # are exactly identical in reviewed candidate/schema source and current tool-only branch.
+ $objects=@{'Web.config'='66151bab7037846c5965609bbfba46bc9e098085';'Views/Web.config'='cd6c32f49b1ef2016afeb075aea26589584c56eb';'Resources/logo.png'='d05b91b91d43e6d5af77ffda428df39537f46486'}
+ foreach($name in $objects.Keys){
+  $from=Join-Path $repo $name.Replace('/','\');$target=Join-Path $site $name.Replace('/','\')
+  Need ((Test-Path -LiteralPath $from -PathType Leaf) -and -not (Test-Path -LiteralPath $target)) 'Exact supplemental config/static path mismatch.'
+  $obj=(& git -C $repo hash-object "--path=$name" -- $from).Trim()
+  Need ($LASTEXITCODE -eq 0 -and $obj -ceq $objects[$name]) 'Supplemental source object pin mismatch.'
+  New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force|Out-Null
+  Copy-Item -LiteralPath $from -Destination $target
+  Need ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ceq (Get-FileHash -LiteralPath $from -Algorithm SHA256).Hash) 'Supplemental copied bytes mismatch.'
+ }
+ Need (@(Get-ChildItem -LiteralPath $site -Recurse -File -Force).Count -eq 359) 'Candidate runtime and supplemental file set mismatch.'
+ Assert-ITExamCandidateDll
+ Mark 'PASS exact candidate runtime 356 overlay files rehashed before/after copy, three identical pinned config/static files only, no checkout bin or rebuild.'
+}
+function Assert-ITExamCandidateDll{
+ $dll=Join-Path $site 'bin\itexam-v2.dll'
+ Need ((Test-Path -LiteralPath $dll -PathType Leaf) -and (Get-Item -LiteralPath $dll).Length -eq 3050496 -and (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant() -ceq '1ffd7e254d3a14dc550b0acf2670c97049811d10731b0348a6cf33e3e38e0c5a') 'Exact candidate runtime DLL pin failed.'
+}
+
 function Invoke-ITExamLoadTier($label,$students,[bool]$recycle=$false){
+ Assert-ITExamCandidateDll
  VerifyNetworkIsolation
  $seed=PythonProcess $script:clientLogin $script:clientPassword @('-B',(Join-Path $repo 'loadtest\seed.py'),'--database',$db,'--port',[string]$sqlPort,'--run',$label,'--students',[string]$students) $true
  $f=$seed|ConvertFrom-Json
@@ -565,6 +610,7 @@ function Invoke-ITExamLoadTier($label,$students,[bool]$recycle=$false){
  $script:proc.WaitForExit()
  Need $script:proc.HasExited 'k6 child not exited after wait.'
  $exit=$script:proc.ExitCode
+ Assert-ITExamCandidateDll
  Need ($null -ne $exit -and $exit -is [int]) 'Actual k6 exit code unavailable; no success inference.'
  Mark "$label verified actual k6 native exit=$exit."
  Need (Test-Path -LiteralPath $summary) 'k6 summary not produced.'
@@ -601,14 +647,9 @@ try{
  $stage='upfront credential-free canonical builder guard';$script:detail='dummy roundtrip';VerifyDummyBuilder;$script:detail='guard completed'
  Need ((Get-PSDrive -Name C).Free -ge 8GB) 'Insufficient system drive space (8 GiB minimum).'
  foreach($key in @('ITEXAM_GOOGLE_EMAIL_SA_JSON','ITEXAM_GOOGLE_EMAIL_SA_KEY_PATH','GOOGLE_APPLICATION_CREDENTIALS','K6_CLOUD_TOKEN','K6_CLOUD_STACK_ID','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY')){[Environment]::SetEnvironmentVariable($key,$null,'Process')}
- $stage='restore/build';Config $repo
- Native 'nuget.exe' @('restore','itexam-v2.sln','-NonInteractive')
- $vswhere=Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
- $msbuild=(& $vswhere -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe'|Select-Object -First 1)
- Need (Test-Path -LiteralPath $msbuild) 'MSBuild missing.'
- Native $msbuild @('itexam-v2.sln','/m','/p:Configuration=Release','/p:MvcBuildViews=true','/verbosity:minimal')
+ $stage='offline guard tests (candidate runtime independently built/verified)'
  Native 'node.exe' @('loadtest/test_staging.mjs');Native 'python.exe' @('-B','loadtest/test_reconcile.py');Native 'python.exe' @('-B','loadtest/test_ci_sql_auth.py')
- Mark 'PASS Release/Razor build and offline guard tests.'
+ Mark 'PASS offline guard tests; candidate Release/Razor build and 1031 tests pinned in prior independent CI, no checkout runtime rebuild.'
  $stage='consume pinned static 0-to-42 SQL (no LocalDB generator)'
  $pinned=Join-Path (Resolve-Path $env:RUNNER_TEMP).Path 'itexam-ci-pinned-schema'
  Need (Test-Path -LiteralPath $pinned -PathType Container) 'Verified pinned schema directory missing.'
@@ -724,7 +765,7 @@ try{
  Import-Module WebAdministration
  if(-not ('Microsoft.Web.Administration.ServerManager' -as [type])){Add-Type -Path (Join-Path $env:WINDIR 'System32\inetsrv\Microsoft.Web.Administration.dll')}
  Need (-not (Test-Path "IIS:\AppPools\$pool") -and -not (Test-Path "IIS:\Sites\$pool")) 'Existing lab pool/site.'
- foreach($n in @('bin','Views','Content','Scripts','Resources','Global.asax','Web.config','favicon.ico')){if(Test-Path -LiteralPath (Join-Path $repo $n)){Copy-Item -LiteralPath (Join-Path $repo $n) -Destination $site -Recurse}}
+ Copy-ITExamVerifiedCandidateOverlay
  Config $site
  [xml]$web=Get-Content -LiteralPath (Join-Path $site 'Web.config') -Raw
  $web.configuration.'system.web'.compilation.SetAttribute('debug','false')
@@ -780,8 +821,10 @@ try{
  Need ($bindings.Count -eq 1 -and $bindings[0].protocol -eq 'https' -and $bindings[0].bindingInformation -ceq "127.0.0.1:$($webPort):$hostName") 'Unexpected IIS bindings.'
  $stage='full IIS HTTPS app boot'
  Need ((Get-FileHash -LiteralPath (Join-Path $site 'Web.config') -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $generatedWebHash) 'Generated Web.config changed before boot.'
+ Assert-ITExamCandidateDll
  $r=Invoke-WebRequest -UseBasicParsing -Uri "$base/Account/Login" -MaximumRedirection 0 -TimeoutSec 90
  Need ($r.StatusCode -eq 200 -and $r.Content.Contains('__RequestVerificationToken')) 'Expected real login form unavailable.'
+ Assert-ITExamCandidateDll
  $runtimeWorker=OneOwnedWorker
  Mark 'PASS IIS worker exact MWA pool, PID/start identity and verified local web SID.'
  SqlProof 'post-boot'
