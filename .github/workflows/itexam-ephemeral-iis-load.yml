@@ -1,20 +1,20 @@
 # Self-contained synthetic lab. Runs only when this tool/workflow changes on the audit branch.
-name: ITExam ephemeral IIS load lab
+name: ITExam experimental ephemeral IIS SQL-auth lab
 on:
   push:
     branches:
-      - refactor/technical-audit-phase-1
+      - lab/itexam-ci-sql-auth
     paths:
       - '.github/workflows/itexam-ephemeral-iis-load.yml'
       - 'tools/Invoke-CiIisLoadLab.ps1'
 permissions:
   contents: read
 concurrency:
-  group: itexam-isolated-load-lab
+  group: itexam-experimental-isolated-sql-auth-lab
   cancel-in-progress: false
 jobs:
   lab:
-    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/refactor/technical-audit-phase-1'
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/lab/itexam-ci-sql-auth'
     runs-on: windows-2022
     timeout-minutes: 55
     steps:

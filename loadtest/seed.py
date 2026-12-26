@@ -36,13 +36,11 @@ def main():
         cli.error("Set LOADTEST_PASSWORD for the fake students (at least 12 characters).")
 
     import pyodbc
+    from ci_sql import connection_string, check_ci_sql
 
-    connection = pyodbc.connect(
-        f"DRIVER={{ODBC Driver 18 for SQL Server}};SERVER=tcp:127.0.0.1,{args.port};"
-        f"DATABASE={args.database};Trusted_Connection=yes;Encrypt=yes;TrustServerCertificate=yes",
-        timeout=5,
-    )
+    connection = pyodbc.connect(connection_string(args.database, args.port, drive=bool(args.template)), timeout=5)
     try:
+        check_ci_sql(connection)
         cursor = connection.cursor()
         effective = cursor.execute(
             "SELECT DB_NAME(), CONVERT(varchar(48), CONNECTIONPROPERTY('local_net_address')), "
