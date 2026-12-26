@@ -596,8 +596,9 @@ AND NOT EXISTS(SELECT 1 FROM sys.foreign_key_columns f WHERE f.parent_object_id=
                 var teacher=db.Users.Single(x=>x.Username=="gv_tinhoc");
                 var foreign=new School {SchoolCode="SWE"+Guid.NewGuid().ToString("N").Substring(0,10),SchoolName="Synthetic transfer school"};
                 var foreignClass=new SchoolClass {School=foreign,ClassName="QA transfer",Grade=GradeLevel.Grade6,SchoolYear="2026-2027"};
-                var moved=new AppUser {Username="qa_sweep_"+Guid.NewGuid().ToString("N"),FullName="Synthetic transferred pupil",
-                    Role=UserRole.Student,School=foreign,SchoolClass=foreignClass};
+                string identity=Guid.NewGuid().ToString("N");
+                var moved=new AppUser {Username="qa_sweep_"+identity,FullName="Synthetic transferred pupil",
+                    Email="qa_sweep_"+identity+"@example.invalid",Role=UserRole.Student,School=foreign,SchoolClass=foreignClass};
                 db.Users.Add(moved); await db.SaveChangesAsync();
                 var q=new Question {Grade=GradeLevel.Grade6,SchoolId=school,CreatedByUserId=teacher.Id,SubjectId=1,
                     QuestionType=QuestionType.Ordering,ContentHtml="<p>Synthetic ordering sweep</p>",OptionsJson=options,AnswerKeyJson=key};
