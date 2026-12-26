@@ -116,6 +116,18 @@ namespace itexam_v2.Controllers
             return Redirect(Url.Action(nameof(Study), new { id }) + fragment);
         }
 
+
+        [ActionName(nameof(StudyStart))]
+        [AcceptVerbs(HttpVerbs.Get | HttpVerbs.Head)]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        public ActionResult StudyStartWrongVerb()
+        {
+            Response.Cache.SetNoStore();
+            Response.TrySkipIisCustomErrors = true;
+            Response.AppendHeader("Allow", "POST");
+            return new HttpStatusCodeResult(405);
+        }
+
         /// <summary>
         /// Trang quản lý và biên soạn bài giảng HTML dành cho Giáo viên và Admin.
         /// </summary>

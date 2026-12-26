@@ -178,6 +178,18 @@ namespace itexam_v2.Controllers
             return Json(result);
         }
 
+
+        [ActionName(nameof(FilterExams))]
+        [AcceptVerbs(HttpVerbs.Get | HttpVerbs.Head)]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public ActionResult FilterExamsWrongVerb()
+        {
+            Response.Cache.SetNoStore();
+            Response.TrySkipIisCustomErrors = true;
+            Response.AppendHeader("Allow", "POST");
+            return new HttpStatusCodeResult(405);
+        }
+
         [HttpGet]
         public async Task<JsonResult> GetExamDetail(int id)
         {

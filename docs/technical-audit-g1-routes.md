@@ -10,6 +10,8 @@ Scope: separate feature branch based on Phase 1, shared migration `2026122608150
 - `Lesson/Study` reads progress only. `Lesson/StudyStart` is an explicit authenticated POST; list, review/notes search and student previous/next buttons preserve visit tracking and validated in-page section anchors. A direct GET bookmark does not record a visit and offers a Start button; completion/checkpoint/quiz POST behavior is unchanged. Teacher preview remains GET.
 - `TeacherExam/FilterExams` uses POST so access-code search terms do not appear in URLs; both search and edit detail responses are no-store.
 
+Authenticated GET/HEAD requests on the command routes explicitly receive 405 with Allow: POST, while AJAX unauthenticated/forbidden responses keep 401/403 rather than Forms Authentication/IIS remapping them. Non-AJAX login navigation remains unchanged. Wrong-verb aliases only return status, perform no domain operation, and retain role checks.
+
 ## Room code
 
 The code field is read from POST form only (not MVC's query-capable parameter binding), compared without returning or logging it, and never included in redirect. Legacy GET links that contain a code are redirected to a clean URL; an auth redirect drops the legacy raw URL, and no-referrer/no-store covers exam navigation. Previously logged URLs and upstream request/body logging cannot be retroactively sanitized by app code; operational history and IIS/proxy logging configuration require independent review. Authorized teachers can still see and update codes.

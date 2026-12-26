@@ -120,6 +120,18 @@ namespace itexam_v2.Controllers
             return RedirectToAction(nameof(TakeExam), new { id });
         }
 
+
+        [ActionName(nameof(StartExam))]
+        [AcceptVerbs(HttpVerbs.Get | HttpVerbs.Head)]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        public ActionResult StartExamWrongVerb()
+        {
+            Response.Cache.SetNoStore();
+            Response.TrySkipIisCustomErrors = true;
+            Response.AppendHeader("Allow", "POST");
+            return new HttpStatusCodeResult(405);
+        }
+
         private bool HasAccessCodeQuery() => Array.Exists(Request.Unvalidated.QueryString.AllKeys,
             key => string.Equals(key, "accessCode", StringComparison.OrdinalIgnoreCase));
 
@@ -331,6 +343,18 @@ namespace itexam_v2.Controllers
             }
 
             return Redirect(result.Data.ViewUrl);
+        }
+
+
+        [ActionName(nameof(OpenOriginalPractice))]
+        [AcceptVerbs(HttpVerbs.Get | HttpVerbs.Head)]
+        [CustomAuth(UserRole.Teacher, VerifyWithDatabase = true)]
+        public ActionResult OpenOriginalPracticeWrongVerb()
+        {
+            Response.Cache.SetNoStore();
+            Response.TrySkipIisCustomErrors = true;
+            Response.AppendHeader("Allow", "POST");
+            return new HttpStatusCodeResult(405);
         }
 
         [HttpGet]

@@ -109,6 +109,18 @@ namespace itexam_v2.Controllers
             return RedirectToAction(nameof(Workspace), new { topicId });
         }
 
+
+        [ActionName(nameof(OpenWorkspace))]
+        [AcceptVerbs(HttpVerbs.Get | HttpVerbs.Head)]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
+        public ActionResult OpenWorkspaceWrongVerb()
+        {
+            Response.Cache.SetNoStore();
+            Response.TrySkipIisCustomErrors = true;
+            Response.AppendHeader("Allow", "POST");
+            return new HttpStatusCodeResult(405);
+        }
+
         [HttpGet]
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
         public async Task<ActionResult> Workspace(int topicId)

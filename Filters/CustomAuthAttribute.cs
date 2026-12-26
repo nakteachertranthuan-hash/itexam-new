@@ -112,7 +112,7 @@ namespace itexam_v2.Filters
 
             // Legacy room-code query strings must not propagate through login/profile
             // redirects or the Referer header, including for unauthenticated requests.
-            if (IsExamRoomNavigation(filterContext.ActionDescriptor))
+            if (IsSensitiveRoomNavigation(filterContext.ActionDescriptor))
             {
                 filterContext.HttpContext.Response.Cache.SetNoStore();
                 filterContext.HttpContext.Response.AppendHeader("Referrer-Policy", "no-referrer");
@@ -177,10 +177,33 @@ namespace itexam_v2.Filters
             (string.Equals(action.ActionName, nameof(ExamController.TakeExam), StringComparison.OrdinalIgnoreCase) ||
              string.Equals(action.ActionName, nameof(ExamController.StartExam), StringComparison.OrdinalIgnoreCase));
 
+        private static bool IsTeacherRoomSearch(ActionDescriptor action) =>
+            action.ControllerDescriptor.ControllerType == typeof(TeacherExamController) &&
+            string.Equals(action.ActionName, nameof(TeacherExamController.FilterExams), StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsSensitiveRoomNavigation(ActionDescriptor action) => IsExamRoomNavigation(action) || IsTeacherRoomSearch(action);
+
+        // Preserve JSON status only for the command routes in this change; legacy
+        // HTML navigation still uses Forms Authentication's normal login flow.
+        private static void PreserveCommandAjaxStatus(AuthorizationContext context)
+        {
+            var action = context.ActionDescriptor;
+            var controller = action.ControllerDescriptor.ControllerType;
+            if (IsSensitiveRoomNavigation(action) ||
+                controller == typeof(ExamController) && action.ActionName == nameof(ExamController.OpenOriginalPractice) ||
+                controller == typeof(PracticeController) && action.ActionName == nameof(PracticeController.OpenWorkspace) ||
+                controller == typeof(LessonController) && action.ActionName == nameof(LessonController.StudyStart))
+            {
+                context.HttpContext.Response.SuppressFormsAuthenticationRedirect = true;
+                context.HttpContext.Response.TrySkipIisCustomErrors = true;
+            }
+        }
+
         private static void HandleUnauthenticatedRequest(AuthorizationContext filterContext, string message)
         {
             if (filterContext.HttpContext.Request.IsAjaxRequest())
             {
+                PreserveCommandAjaxStatus(filterContext);
                 filterContext.HttpContext.Response.StatusCode = (int)HttpStatusCode.Unauthorized;
                 filterContext.Result = new JsonResult
                 {
@@ -196,6 +219,7 @@ namespace itexam_v2.Filters
             var urlHelper = new UrlHelper(filterContext.RequestContext);
             string returnUrl =
                 IsExamRoomNavigation(action) ? urlHelper.Action("Index", "Exam") :
+                IsTeacherRoomSearch(action) ? urlHelper.Action("Index", "TeacherExam") :
                 controller == typeof(PracticeController) && action.ActionName == nameof(PracticeController.OpenWorkspace) ?
                     urlHelper.Action("Index", "Practice") :
                 controller == typeof(ExamController) && action.ActionName == nameof(ExamController.OpenOriginalPractice) ?
@@ -217,6 +241,7 @@ namespace itexam_v2.Filters
 
             if (filterContext.HttpContext.Request.IsAjaxRequest())
             {
+                PreserveCommandAjaxStatus(filterContext);
                 filterContext.HttpContext.Response.StatusCode = (int)HttpStatusCode.Forbidden;
                 filterContext.Result = new JsonResult
                 {
@@ -237,6 +262,7 @@ namespace itexam_v2.Filters
         {
             if (filterContext.HttpContext.Request.IsAjaxRequest())
             {
+                PreserveCommandAjaxStatus(filterContext);
                 filterContext.HttpContext.Response.StatusCode = (int)HttpStatusCode.Forbidden;
                 filterContext.Result = new JsonResult
                 {

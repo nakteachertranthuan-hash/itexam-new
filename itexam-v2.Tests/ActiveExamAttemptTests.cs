@@ -559,7 +559,14 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
                         var context = new ControllerContext(new HttpContextWrapper(request), new RouteData(), new RouteFixtureController());
                         var selected = descriptor.FindAction(context, entry.Item2);
                         if (verb != "POST")
-                            Assert.That(selected, Is.Null, entry.Item2 + " " + verb);
+                        {
+                            Assert.That(selected, Is.Not.Null, entry.Item2 + " " + verb);
+                            Assert.That(selected, Is.Not.TypeOf<TaskAsyncActionDescriptor>(), "Wrong verb cannot select the async command.");
+                            Assert.That(selected.IsDefined(typeof(AcceptVerbsAttribute), true), Is.True);
+                            Assert.That(selected.IsDefined(typeof(HttpPostAttribute), true), Is.False);
+                            Assert.That(selected.IsDefined(typeof(CustomAuthAttribute), true), Is.True,
+                                "Wrong verb keeps route role checks and cannot invoke the POST service.");
+                        }
                         else
                         {
                             Assert.That(selected, Is.TypeOf<TaskAsyncActionDescriptor>());
