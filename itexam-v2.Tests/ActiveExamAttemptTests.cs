@@ -132,6 +132,7 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
             {
                 Assert.That(db.Exams.Single(e => e.Id == newExamId).AllowStudentViewResult, Is.False);
             }
+            migrator.Update(); // Restore all newer operational migrations after the 40->42 rollback exercise.
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
         }
 

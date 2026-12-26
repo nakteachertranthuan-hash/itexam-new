@@ -421,8 +421,12 @@
     </Compile>
     <Compile Include="Migrations\202612240243030_AddExamFocusMonitoring.cs" />
     <Compile Include="Migrations\202612250000000_AddExamResultPolicyAndAnswerRevision.cs" />
+    <Compile Include="Migrations\202612260815000_AddLocalLoginThrottle.cs" />
     <Compile Include="Migrations\202612250000000_AddExamResultPolicyAndAnswerRevision.Designer.cs">
       <DependentUpon>202612250000000_AddExamResultPolicyAndAnswerRevision.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Migrations\202612260815000_AddLocalLoginThrottle.Designer.cs">
+      <DependentUpon>202612260815000_AddLocalLoginThrottle.cs</DependentUpon>
     </Compile>
     <Compile Include="Migrations\202612240243030_AddExamFocusMonitoring.Designer.cs">
       <DependentUpon>202612240243030_AddExamFocusMonitoring.cs</DependentUpon>
@@ -951,6 +955,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Migrations\202612250000000_AddExamResultPolicyAndAnswerRevision.resx">
       <DependentUpon>202612250000000_AddExamResultPolicyAndAnswerRevision.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Migrations\202612260815000_AddLocalLoginThrottle.resx">
+      <DependentUpon>202612260815000_AddLocalLoginThrottle.cs</DependentUpon>
     </EmbeddedResource>
   </ItemGroup>
   <ItemGroup>
