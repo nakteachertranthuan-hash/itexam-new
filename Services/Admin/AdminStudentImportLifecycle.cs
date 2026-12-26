@@ -61,20 +61,26 @@ WHERE JobId=@id AND IsTerminal=0;",P("@id",jobId))==1;
                     case ImportStopReason.FaultHold:if(!live)return false;state=7;code="fault-hold";break;
                     default:return false;
                 }
-                int stopped=j.Total-j.Processed;
-                if(Run(c,t,@"UPDATE dbo.AdminStudentImportRows SET Outcome=3,InputCipher=NULL,CompletedAtUtc=@now
-WHERE JobId=@id AND Outcome=0;",new SqlParameter("@now",SqlDbType.DateTime2){Scale=7,Value=now},P("@id",jobId))!=stopped)
-                    throw new InvalidOperationException();
-                if(Run(c,t,@"UPDATE dbo.AdminStudentImportJobs SET State=@state,IsTerminal=1,StoppedRows=@stopped,
+                return StopLocked(c,t,j,now,live,state,code);
+            },false);
+        }
+
+        // Exact same terminal transition shared by proven current scope hold.
+        private static bool StopLocked(SqlConnection c,SqlTransaction t,Job j,DateTime now,bool live,int state,string code)
+        {
+            int stopped=j.Total-j.Processed;
+            if(Run(c,t,@"UPDATE dbo.AdminStudentImportRows SET Outcome=3,InputCipher=NULL,CompletedAtUtc=@now
+WHERE JobId=@id AND Outcome=0;",new SqlParameter("@now",SqlDbType.DateTime2){Scale=7,Value=now},P("@id",j.Id))!=stopped)
+                throw new InvalidOperationException();
+            if(Run(c,t,@"UPDATE dbo.AdminStudentImportJobs SET State=@state,IsTerminal=1,StoppedRows=@stopped,
 InputCipherBytes=0,AvailableAtUtc=NULL,LeaseToken=NULL,LeaseUntilUtc=NULL,CompletedAtUtc=@now,ReceiptExpiresAtUtc=DATEADD(minute,30,@now),
 MetadataExpiresAtUtc=DATEADD(day,7,@now),ReasonCode=@reason
 WHERE JobId=@id AND IsTerminal=0 AND ProcessedRows=@processed AND ((LeaseToken IS NULL AND @lease IS NULL) OR LeaseToken=@lease)
 AND (@live=0 OR LeaseUntilUtc>SYSUTCDATETIME());",
-                    P("@state",state),P("@stopped",stopped),new SqlParameter("@now",SqlDbType.DateTime2){Scale=7,Value=now},P("@reason",code),
-                    P("@id",jobId),P("@processed",j.Processed),new SqlParameter("@lease",SqlDbType.UniqueIdentifier){Value=(object)j.Lease??DBNull.Value},P("@live",live?1:0))!=1||
-                    !Reconciled(c,t,jobId))throw new InvalidOperationException();
-                return true;
-            },false);
+                P("@state",state),P("@stopped",stopped),new SqlParameter("@now",SqlDbType.DateTime2){Scale=7,Value=now},P("@reason",code),
+                P("@id",j.Id),P("@processed",j.Processed),new SqlParameter("@lease",SqlDbType.UniqueIdentifier){Value=(object)j.Lease??DBNull.Value},P("@live",live?1:0))!=1||
+                !Reconciled(c,t,j.Id))throw new InvalidOperationException();
+            return true;
         }
 
         private static bool BudgetHeld(SqlConnection c,SqlTransaction t) =>
