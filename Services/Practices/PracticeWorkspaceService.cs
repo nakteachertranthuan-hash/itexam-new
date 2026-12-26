@@ -967,6 +967,10 @@ SELECT @result;", resource).SingleAsync();
 
             using (var transaction = _db.Database.BeginTransaction())
             {
+                // Once Grade schema activates, flag-off pauses new admissions;
+                // an old page/API must never bypass revision/fence through legacy writes.
+                if(await PracticeGradeActivation.ModeAsync(_db)!=GradeAdmissionMode.Legacy)
+                    return model_Result<object>.Fail(PracticeGradeTransport.Unavailable);
                 await LockPracticeForUpdateAsync(_db, practiceId.Value);
                 var practice = await GetAccessiblePracticeQuery(currentUser).FirstOrDefaultAsync(p => p.Id == practiceId.Value);
                 if (practice == null)

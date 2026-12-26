@@ -21,6 +21,7 @@ using itexam_v2.Data;
 using itexam_v2.Migrations;
 using itexam_v2.Models.Cloud;
 using itexam_v2.Models.Entities;
+using itexam_v2.Services;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Practices;
 using NUnit.Framework;
@@ -182,7 +183,11 @@ namespace itexam_v2.Tests
             sql.InitialCatalog=name;
             string cs=sql.ConnectionString;
             Func<ItExamDbContext> open=()=>Open(cs);
-            new DbMigrator(new Configuration{TargetDatabase=new DbConnectionInfo(cs,"System.Data.SqlClient")}).Update();
+            var migrator=new DbMigrator(new Configuration{TargetDatabase=new DbConnectionInfo(cs,"System.Data.SqlClient")});
+            migrator.Update("202612261605000_AddDurableStudentImportJobs");
+            using(var prior=open())
+                Assert.That(await PracticeGradeActivation.ReadSchemaAsync(prior),Is.EqualTo(GradeSchemaMode.Preactivation));
+            migrator.Update();
             Guid owner=Guid.NewGuid();bool marked=false,relaxed=false;Fixture f=null;
             try
             {
@@ -203,6 +208,19 @@ WHERE name IN('CK_ClosureIntent_Operation','CK_ClosureIntent_GradeDormant','CK_S
                 using(var db=open())
                 {
                     Assert.That(await PracticeGradeIntent.ActivationAllowedAsync(db),Is.False);
+                    Assert.That(await PracticeGradeActivation.ReadSchemaAsync(db),Is.EqualTo(GradeSchemaMode.Dormant));
+                    Assert.That(PracticeGradeActivation.Decide(await PracticeGradeActivation.ReadSchemaAsync(db),"false"),Is.EqualTo(GradeAdmissionMode.Legacy));
+                    Assert.That(PracticeGradeActivation.Decide(await PracticeGradeActivation.ReadSchemaAsync(db),"true"),Is.EqualTo(GradeAdmissionMode.Unavailable));
+                    var priorQa=QaIsolation.ReadSetting;
+                    try
+                    {
+                        QaIsolation.ReadSetting=()=>"true";
+                        Assert.That(await PracticeGradeActivation.ModeAsync(db),Is.EqualTo(GradeAdmissionMode.Unavailable));
+                        // Old GradePracticeAsync always called the queue cancel gate before
+                        // ApplyGradeAsync, even for closed SQL-only and V1 drawing work.
+                        Assert.ThrowsAsync<InvalidOperationException>(async()=>await PracticeDriveQueue.CancelPendingAsync(db,PracticeDriveJobKind.ReopenPracticeFile,closed));
+                    }
+                    finally{QaIsolation.ReadSetting=priorQa;}
                     var row=await PracticeClosureIntent.IncludeScope(db.StudentPractices).SingleAsync(p=>p.Id==closed);
                     var context=new PracticeGradeContext(PracticeGradeSnapshot.From(row,0),f.Teacher.UserId,f.Teacher.SchoolId,f.Teacher.ClassId);
                     Assert.That((await Accept(f,context,Guid.NewGuid())).IsSuccess,Is.False);
@@ -216,6 +234,12 @@ WHERE name IN('CK_ClosureIntent_Operation','CK_ClosureIntent_GradeDormant','CK_S
                     Assert.That(await db.Database.SqlQuery<Guid>("SELECT Token FROM dbo.GradePrimitiveFixtureOwner").SingleAsync(),Is.EqualTo(owner));
                     await db.Database.ExecuteSqlCommandAsync("ALTER TABLE dbo.PracticeClosureIntents DROP CONSTRAINT CK_ClosureIntent_Operation,CK_ClosureIntent_GradeDormant");
                     await db.Database.ExecuteSqlCommandAsync("ALTER TABLE dbo.StudentPractices DROP CONSTRAINT CK_StudentPractice_GradeRevisionDormant");
+                    Assert.That(await PracticeGradeActivation.ReadSchemaAsync(db),Is.EqualTo(GradeSchemaMode.Unknown),"Missing barriers alone cannot activate transport.");
+                    // Test-only exact future shape, not a deployable migration.
+                    await db.Database.ExecuteSqlCommandAsync("ALTER TABLE dbo.PracticeClosureIntents WITH CHECK ADD CONSTRAINT CK_ClosureIntent_OperationV1 CHECK(Operation IN(1,2,3))");
+                    Assert.That(await PracticeGradeActivation.ReadSchemaAsync(db),Is.EqualTo(GradeSchemaMode.Unknown),"Operation check without marker cannot activate transport.");
+                    await db.Database.ExecuteSqlCommandAsync("EXEC sys.sp_addextendedproperty @name=N'ITExam.PracticeGradeActivation',@value=1");
+                    Assert.That(await PracticeGradeActivation.ReadSchemaAsync(db),Is.EqualTo(GradeSchemaMode.Active));
                     tx.Commit();relaxed=true;
                 }
                 using(var db=open())Assert.That(await PracticeGradeIntent.ActivationAllowedAsync(db),Is.True,"Test-only derived catalog barriers relaxed.");
@@ -228,6 +252,7 @@ WHERE name IN('CK_ClosureIntent_Operation','CK_ClosureIntent_GradeDormant','CK_S
                 await AssertExpiredLease(f,drive);
                 await AssertAtomicRollback(f,drive,name);
                 await AssertFaults(f,drive);
+                await AssertTransport(f,drive);
                 TestContext.WriteLine("Private Grade primitive: exact disposable catalog, no host, shared fence/op filters, SQL-only/no remote proof, atomic grade/revision, remote 5s independent SQL, 403/429/lost/stale generation+revision+values+teacher, unknown writer HOLD and exact replay.");
             }
             finally
@@ -255,6 +280,8 @@ WHERE name IN('CK_ClosureIntent_Operation','CK_ClosureIntent_GradeDormant','CK_S
                             }
                             Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.PracticeClosureIntents WHERE Operation=3").SingleAsync(),Is.Zero);
                             Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.StudentPractices WHERE GradeRevision<>0").SingleAsync(),Is.Zero);
+                            await db.Database.ExecuteSqlCommandAsync("EXEC sys.sp_dropextendedproperty @name=N'ITExam.PracticeGradeActivation'");
+                            await db.Database.ExecuteSqlCommandAsync("ALTER TABLE dbo.PracticeClosureIntents DROP CONSTRAINT CK_ClosureIntent_OperationV1");
                             await db.Database.ExecuteSqlCommandAsync(@"ALTER TABLE dbo.PracticeClosureIntents WITH CHECK ADD
 CONSTRAINT CK_ClosureIntent_Operation CHECK (Operation IN(1,2)),
 CONSTRAINT CK_ClosureIntent_GradeDormant CHECK (Operation<>3)");
@@ -264,6 +291,8 @@ CONSTRAINT CK_StudentPractice_GradeRevisionDormant CHECK (GradeRevision=0)");
                         Assert.That(await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM sys.check_constraints
 WHERE name IN('CK_ClosureIntent_Operation','CK_ClosureIntent_GradeDormant','CK_StudentPractice_GradeRevisionDormant') AND is_disabled=0 AND is_not_trusted=0").SingleAsync(),Is.EqualTo(3));
                         Assert.That(await PracticeGradeIntent.ActivationAllowedAsync(db),Is.False);
+                        Assert.That(await PracticeGradeActivation.ReadSchemaAsync(db),Is.EqualTo(GradeSchemaMode.Dormant));
+                        Assert.That(await db.Database.SqlQuery<int>("SELECT COUNT(*) FROM sys.extended_properties WHERE class=0 AND name=N'ITExam.PracticeGradeActivation'").SingleAsync(),Is.Zero);
                         tx.Commit();
                     }
                     // No broad database drop/kill. Unique catalog is CI-disposable;
@@ -271,6 +300,112 @@ WHERE name IN('CK_ClosureIntent_Operation','CK_ClosureIntent_GradeDormant','CK_S
                     TestContext.WriteLine("Private Grade primitive: exact fixture owner verified; all Grade intents/revisions removed and three trusted dormant barriers restored.");
                 }
             }
+        }
+
+        private static async Task AssertTransport(Fixture f,FakeDrive drive)
+        {
+            int closed=await NewPractice(f,true);
+            var first=await PracticeGradeIntent.ReadAdmissionAsync(f.Open,closed,f.Teacher,Stop);
+            Assert.That(first.Current.Snapshot.Score,Is.EqualTo(2.5m));
+            Assert.That(first.Current.Snapshot.Feedback,Is.EqualTo("prior  "));
+            Assert.That(first.Current.Snapshot.Revision,Is.Zero);
+            Assert.That(first.IssuedAtUtc.Kind,Is.EqualTo(DateTimeKind.Utc));
+            Assert.That(first.Recovery,Is.Null);Assert.That(first.OtherActive,Is.False);
+            using(var db=f.Open())
+            {
+                Assert.That(await PracticeGradeActivation.ReadSchemaAsync(db),Is.EqualTo(GradeSchemaMode.Active));
+                Assert.That(PracticeGradeActivation.Decide(await PracticeGradeActivation.ReadSchemaAsync(db),"false"),Is.EqualTo(GradeAdmissionMode.Paused));
+                Assert.That(PracticeGradeActivation.Decide(await PracticeGradeActivation.ReadSchemaAsync(db),"true"),Is.EqualTo(GradeAdmissionMode.Enabled));
+            }
+            var ticket=new PracticeGradeTicket{Context=first.Current,Nonce=Guid.NewGuid(),IssuedAtUtc=first.IssuedAtUtc,
+                ExpiresAtUtc=first.IssuedAtUtc.AddMinutes(30),Admission=true};
+            // Actual runtime gate on default-off active private shape refuses new
+            // writes; no configuration override and no actual controller/host.
+            var paused=await PracticeGradeIntent.AcceptAsync(f.Open,ticket.Context,ticket.Nonce,"8","new",f.Teacher,Stop,
+                admissionExpiresUtc:ticket.ExpiresAtUtc,allowNew:true,requireRuntimeGate:true,admissionIssuedUtc:ticket.IssuedAtUtc);
+            Assert.That(paused.IsSuccess,Is.False);Assert.That(paused.ReloadRequired,Is.True);
+            Assert.That(await Receipt(f,ticket.Nonce),Is.Null);await AssertPrior(f,closed);
+            var applied=await PracticeGradeIntent.AcceptAsync(f.Open,ticket.Context,ticket.Nonce,"8","new",f.Teacher,Stop,
+                admissionExpiresUtc:ticket.ExpiresAtUtc,admissionIssuedUtc:ticket.IssuedAtUtc);
+            Assert.That(applied.Status,Is.EqualTo(PracticeGradeReceiptStatus.Applied));
+            // Paused admissions still permit a scoped exact replay/read. Expiry
+            // must not erase a committed historical receipt or change revision.
+            var replay=await PracticeGradeIntent.AcceptAsync(f.Open,ticket.Context,ticket.Nonce,"8","new",f.Teacher,Stop,
+                admissionExpiresUtc:DateTime.UtcNow.AddMinutes(-1),allowNew:false,requireRuntimeGate:true,admissionIssuedUtc:DateTime.UtcNow.AddMinutes(-31));
+            Assert.That(replay.Status,Is.EqualTo(PracticeGradeReceiptStatus.Applied));Assert.That(await Revision(f,closed),Is.EqualTo(1L));
+            var read=await PracticeGradeIntent.ReadReceiptAsync(f.Open,ticket,f.Teacher,Stop);
+            Assert.That(read.Status,Is.EqualTo(PracticeGradeReceiptStatus.Applied));
+            Assert.That(await PracticeGradeIntent.ReadReceiptAsync(f.Open,ticket,f.Student,Stop),Is.Null);
+            var refreshed=await PracticeGradeIntent.ReadAdmissionAsync(f.Open,closed,f.Teacher,Stop);
+            Assert.That(refreshed.Current.Snapshot.Score,Is.EqualTo(8m));Assert.That(refreshed.Current.Snapshot.Feedback,Is.EqualTo("new"));
+            Assert.That(refreshed.Current.Snapshot.Revision,Is.EqualTo(1L));
+            Assert.That(refreshed.Current.Snapshot.SameAs(first.Current.Snapshot),Is.False);
+            var stale=await PracticeGradeIntent.AcceptAsync(f.Open,first.Current,Guid.NewGuid(),"9","stale",f.Teacher,Stop);
+            Assert.That(stale.IsSuccess,Is.False);Assert.That(await Revision(f,closed),Is.EqualTo(1L));
+
+            int openId=await NewPractice(f);var openContext=await PracticeGradeIntent.ReadAdmissionAsync(f.Open,openId,f.Teacher,Stop);
+            var pendingTicket=new PracticeGradeTicket{Context=openContext.Current,Nonce=Guid.NewGuid(),IssuedAtUtc=openContext.IssuedAtUtc,
+                ExpiresAtUtc=openContext.IssuedAtUtc.AddMinutes(30),Admission=true};
+            int beforeDrive=drive.Published;
+            Assert.That((await PracticeGradeIntent.AcceptAsync(f.Open,pendingTicket.Context,pendingTicket.Nonce,"9.5"," frozen ",f.Teacher,Stop)).Status,
+                Is.EqualTo(PracticeGradeReceiptStatus.Pending));
+            var pending=await PracticeGradeIntent.ReadReceiptAsync(f.Open,pendingTicket,f.Teacher,Stop);
+            Assert.That(pending.Status,Is.EqualTo(PracticeGradeReceiptStatus.Pending));Assert.That(pending.Score,Is.Null);Assert.That(pending.Feedback,Is.Null);
+            var recovery=await PracticeGradeIntent.ReadAdmissionAsync(f.Open,openId,f.Teacher,Stop);
+            Assert.That(recovery.Recovery.Snapshot.SameAs(pendingTicket.Context.Snapshot),Is.True);
+            Assert.That(recovery.Receipt.RequestId,Is.EqualTo(pendingTicket.Nonce));
+            Assert.That(recovery.Requested.Score,Is.EqualTo(9.5m));Assert.That(recovery.Requested.Feedback,Is.EqualTo("frozen"));
+            Assert.That(recovery.Current.Snapshot.Score,Is.EqualTo(2.5m));
+            UserSessionModel another;
+            using(var db=f.Open())
+            {
+                string suffix=Guid.NewGuid().ToString("N").Substring(0,8);
+                var teacher=new AppUser{Username="qa-grade-alt-"+suffix,Email="qa-grade-alt-"+suffix+"@example.invalid",
+                    FullName="QA second teacher",Role=UserRole.Teacher,SchoolId=f.Teacher.SchoolId,SubjectId=f.Teacher.SubjectId,
+                    IsActive=true,SecurityStamp=Guid.NewGuid().ToString("N")};
+                db.Users.Add(teacher);await db.SaveChangesAsync();
+                var cls=await db.Classes.FindAsync(f.ClassId);
+                db.TeacherClassAssignments.Add(new TeacherClassAssignment{TeacherId=teacher.Id,ClassId=f.ClassId,
+                    SubjectId=f.Teacher.SubjectId.Value,SchoolYear=cls.SchoolYear,IsActive=true});
+                await db.SaveChangesAsync();
+                another=new UserSessionModel{UserId=teacher.Id,Role=teacher.Role,SchoolId=teacher.SchoolId,SubjectId=teacher.SubjectId};
+            }
+            var other=await PracticeGradeIntent.ReadAdmissionAsync(f.Open,openId,another,Stop);
+            Assert.That(other,Is.Not.Null);Assert.That(other.OtherActive,Is.True);Assert.That(other.Recovery,Is.Null);
+            Assert.That(other.Receipt,Is.Null);Assert.That(other.Requested,Is.Null);
+            Assert.That(await PracticeGradeIntent.ReadReceiptAsync(f.Open,pendingTicket,another,Stop),Is.Null);
+            Assert.That(drive.Published,Is.EqualTo(beforeDrive),"Admission and status never invoke Drive.");
+            await AssertPrior(f,openId);
+
+            int expiryId=await NewPractice(f,true);
+            var exp=await PracticeGradeIntent.ReadAdmissionAsync(f.Open,expiryId,f.Teacher,Stop);
+            var nonce=Guid.NewGuid();Task<PracticeGradeReceipt> blocked;
+            DateTime cutoff;
+            using(var db=f.Open())
+            using(var lockTx=db.Database.BeginTransaction(IsolationLevel.Serializable))
+            {
+                await PracticeWorkspaceService.LockPracticeForUpdateAsync(db,expiryId);
+                cutoff=DateTime.SpecifyKind(await db.Database.SqlQuery<DateTime>("SELECT SYSUTCDATETIME()").SingleAsync(),DateTimeKind.Utc).AddSeconds(1);
+                blocked=Task.Run(()=>PracticeGradeIntent.AcceptAsync(f.Open,exp.Current,nonce,"9","expire while locked",f.Teacher,Stop,
+                    admissionExpiresUtc:cutoff,admissionIssuedUtc:cutoff.AddMinutes(-30)));
+                await Task.Delay(1800);
+                Assert.That(blocked.IsCompleted,Is.False,"Acceptance waits behind same exact target lock.");
+                lockTx.Commit();
+            }
+            var expired=await blocked;
+            Assert.That(expired.IsSuccess,Is.False);Assert.That(expired.ReloadRequired,Is.True);
+            Assert.That(await Receipt(f,nonce),Is.Null);await AssertPrior(f,expiryId);
+            DateTime futureIssued;
+            using(var db=f.Open())futureIssued=DateTime.SpecifyKind(await db.Database.SqlQuery<DateTime>("SELECT SYSUTCDATETIME()").SingleAsync(),DateTimeKind.Utc).AddMinutes(5);
+            var futureNonce=Guid.NewGuid();
+            var future=await PracticeGradeIntent.AcceptAsync(f.Open,exp.Current,futureNonce,"9","future issue",f.Teacher,Stop,
+                admissionExpiresUtc:futureIssued.AddMinutes(30),admissionIssuedUtc:futureIssued);
+            Assert.That(future.IsSuccess,Is.False);Assert.That(future.ReloadRequired,Is.True);
+            Assert.That(await Receipt(f,futureNonce),Is.Null);await AssertPrior(f,expiryId);
+            var missing=await PracticeGradeIntent.ReadReceiptAsync(f.Open,new PracticeGradeTicket{
+                Context=exp.Current,Nonce=nonce,IssuedAtUtc=cutoff.AddMinutes(-30),ExpiresAtUtc=cutoff,Admission=true},f.Teacher,Stop);
+            Assert.That(missing.ReloadRequired,Is.True);Assert.That(missing.DefinitiveNoIntent,Is.False);
+            TestContext.WriteLine("Private Grade transport: same locked current context, default-off active pause/no legacy admission, exact expired replay, owner recovery/read-only generic other teacher fence, delayed acceptance crossing SQL UTC expiry and future issue refuse new intent.");
         }
 
         private static async Task AssertScopeHistory(Fixture f,int closed)
