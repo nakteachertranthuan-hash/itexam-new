@@ -182,7 +182,9 @@ BEGIN IF EXISTS(SELECT 1 FROM inserted WHERE Outcome=1) THROW 51090,'Synthetic l
                 Assert.That(store.ReadReceipt(id,wrong,2),Is.Null);
                 Assert.That(db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.AdminStudentImportRows WHERE JobId=@p0 AND Outcome=1 AND InputCipher IS NULL AND ResultCipher IS NOT NULL",id).Single(),Is.EqualTo(2));
                 // Shift only this synthetic fixture's entire terminal timeline to test expiry without waiting.
-                db.Database.ExecuteSqlCommand(@"UPDATE dbo.AdminStudentImportJobs SET CreatedAtUtc=DATEADD(hour,-2,CreatedAtUtc),\nDeadlineUtc=DATEADD(hour,-2,DeadlineUtc),CompletedAtUtc=DATEADD(hour,-2,CompletedAtUtc),\nReceiptExpiresAtUtc=DATEADD(hour,-2,ReceiptExpiresAtUtc),MetadataExpiresAtUtc=DATEADD(hour,-2,MetadataExpiresAtUtc) WHERE JobId=@p0",id);
+                db.Database.ExecuteSqlCommand(@"UPDATE dbo.AdminStudentImportJobs SET CreatedAtUtc=DATEADD(hour,-2,CreatedAtUtc),
+DeadlineUtc=DATEADD(hour,-2,DeadlineUtc),CompletedAtUtc=DATEADD(hour,-2,CompletedAtUtc),
+ReceiptExpiresAtUtc=DATEADD(hour,-2,ReceiptExpiresAtUtc),MetadataExpiresAtUtc=DATEADD(hour,-2,MetadataExpiresAtUtc) WHERE JobId=@p0",id);
                 Assert.That(store.ReadReceipt(id,a,2),Is.Null);
             }
             Assert.That(CountUsers(cs,u1.Username),Is.EqualTo(1));Assert.That(CountUsers(cs,u2.Username),Is.EqualTo(1));
