@@ -60,7 +60,10 @@
                     StudentPractice existing = null;
                     practiceByTopic.TryGetValue(topic.Id, out existing);
                     PracticeClosureStatusViewModel pendingClose = null;
-                    if (existing != null) closureByPractice.TryGetValue(existing.Id, out pendingClose);
+                    if (existing != null)
+                    {
+                        closureByPractice.TryGetValue(existing.Id, out pendingClose);
+                    }
 
                     string badgeClass = PracticeAppDisplay.BadgeClass(topic.AppType);
                     string appIcon = PracticeAppDisplay.Icon(topic.AppType);
