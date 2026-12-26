@@ -546,6 +546,7 @@
     <Compile Include="Services\Practices\PracticeGradePolicy.cs" />
     <Compile Include="Services\Practices\PracticeGradeIntent.cs" />
     <Compile Include="Services\Practices\PracticeTopicPdfIntent.cs" />
+    <Compile Include="Services\CloudStorage\GoogleTopicPdfStaging.cs" />
     <Compile Include="Services\Practices\PracticeGradeTransport.cs" />
     <Compile Include="Services\Exams\TeacherExamManageService.cs" />
     <Compile Include="Services\Exams\WrongQuestionPracticeService.cs" />

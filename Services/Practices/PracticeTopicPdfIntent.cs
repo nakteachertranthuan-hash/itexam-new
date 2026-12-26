@@ -18,7 +18,7 @@ namespace itexam_v2.Services.Practices
         Task<TopicPdfFolderProof> FindExistingFolderAsync(int schoolId,string schoolCode);
         Task<string> AllocateIdAsync();
         Task CreateIfAbsentAsync(TopicPdfCreate request);
-        Task<TopicPdfFileProof> ReadExactAsync(string allocatedId);
+        Task<TopicPdfFileProof> ReadExactAsync(TopicPdfRead expected);
     }
 
     internal sealed class TopicPdfFolderProof
@@ -32,10 +32,20 @@ namespace itexam_v2.Services.Practices
     {
         internal int TopicId,SchoolId;
         internal Guid RequestId;
-        internal string Id,FolderId,Name;
+        internal string Id,FolderId,Name,SchoolCode;
         internal string MimeType=>PracticeInstructionUpload.PdfMimeType;
         internal string MarkerRole=>TopicPdfPolicy.MarkerRole;
         internal byte[] Bytes,Sha256;
+    }
+
+    // Expected identity is derived from the durable journal and fresh scope,
+    // never accepted from provider-returned marker fields.
+    internal sealed class TopicPdfRead
+    {
+        internal int TopicId,SchoolId,Length;
+        internal Guid RequestId;
+        internal string Id,FolderId,SchoolCode;
+        internal byte[] Sha256;
     }
 
     internal sealed class TopicPdfFileProof
@@ -366,6 +376,10 @@ VALUES(@r,@topic,@school,@subject,@actor,@school,2,@version,@pg,@app,@pt,@ph,@pi
  WHERE RequestId=@r AND TopicId=@topic AND ActorId=@actor AND State=0 AND LeaseToken=@lease AND LeaseUntilUtc>SYSUTCDATETIME()",
                 LeaseArgs(actor,topic,request,lease)) as byte[];}
         }
+        private static TopicPdfRead Expect(Row r,string schoolCode)=>new TopicPdfRead{
+            TopicId=r.Prior.TopicId,SchoolId=r.Prior.SchoolId,Length=r.Length,RequestId=r.Request,
+            Id=r.File,FolderId=r.Folder,SchoolCode=schoolCode,Sha256=(byte[])r.Sha.Clone()};
+
         private bool RecordProof(int actor,int topic,Guid request,Guid lease,TopicPdfFileProof proof,string schoolCode)
         {
             var current=Step(actor,topic,request,lease,(c,tx,r,utc,snapshot)=>{
@@ -435,9 +449,9 @@ VALUES(@r,@topic,@school,@subject,@actor,@school,2,@version,@pg,@app,@pt,@ph,@pi
                 // The durable dispatch above committed before this call. Ambiguous or
                 // failed create is never repeated, including retry after a stale lease.
                 await _staging.CreateIfAbsentAsync(new TopicPdfCreate{RequestId=request,TopicId=topic,SchoolId=r.Prior.SchoolId,
-                    Id=r.File,FolderId=r.Folder,Name="[p"+topic+"] "+Path.GetFileNameWithoutExtension(r.Name)+".pdf",Bytes=bytes,Sha256=(byte[])r.Sha.Clone()}).ConfigureAwait(false);
+                    Id=r.File,FolderId=r.Folder,SchoolCode=folder.SchoolCode,Name="[p"+topic+"] "+Path.GetFileNameWithoutExtension(r.Name)+".pdf",Bytes=bytes,Sha256=(byte[])r.Sha.Clone()}).ConfigureAwait(false);
                 if(Step(actor,topic,request,lease)==null)return SafeStop(actor,topic,request,lease);
-                var proof=await _staging.ReadExactAsync(r.File).ConfigureAwait(false);
+                var proof=await _staging.ReadExactAsync(Expect(r,folder.SchoolCode)).ConfigureAwait(false);
                 if(!RecordProof(actor,topic,request,lease,proof,folder.SchoolCode))return SafeStop(actor,topic,request,lease);
                 var applied=Apply(actor,topic,request,lease,folder.SchoolCode);
                 return applied.State==TopicPdfState.Applied?applied:SafeStop(actor,topic,request,lease);
@@ -462,7 +476,7 @@ VALUES(@r,@topic,@school,@subject,@actor,@school,2,@version,@pg,@app,@pt,@ph,@pi
                 if(r==null)return Receipt(actor,topic,request);
                 var folder=await _staging.FindExistingFolderAsync(r.Prior.SchoolId,r.Prior.SchoolCode).ConfigureAwait(false);
                 if(!TopicPdfPolicy.Folder(folder,r.Prior)||folder.Id!=r.Folder)return Receipt(actor,topic,request);
-                var proof=await _staging.ReadExactAsync(r.File).ConfigureAwait(false);
+                var proof=await _staging.ReadExactAsync(Expect(r,folder.SchoolCode)).ConfigureAwait(false);
                 if(!TopicPdfPolicy.File(proof,request,topic,r.Prior.SchoolId,r.File,r.Folder,r.Length,r.Sha))return Receipt(actor,topic,request);
                 r=Claim(actor,topic,request,lease,true);
                 if(r==null)return Receipt(actor,topic,request);
@@ -471,7 +485,7 @@ VALUES(@r,@topic,@school,@subject,@actor,@school,2,@version,@pg,@app,@pt,@ph,@pi
                 folder=await _staging.FindExistingFolderAsync(current.SchoolId,current.SchoolCode).ConfigureAwait(false);
                 if(!TopicPdfPolicy.Folder(folder,current)||folder.Id!=r.Folder)return SafeStop(actor,topic,request,lease);
                 if(Step(actor,topic,request,lease)==null)return SafeStop(actor,topic,request,lease);
-                proof=await _staging.ReadExactAsync(r.File).ConfigureAwait(false);
+                proof=await _staging.ReadExactAsync(Expect(r,folder.SchoolCode)).ConfigureAwait(false);
                 if(!RecordProof(actor,topic,request,lease,proof,folder.SchoolCode))return SafeStop(actor,topic,request,lease);
                 var applied=Apply(actor,topic,request,lease,folder.SchoolCode);
                 return applied.State==TopicPdfState.Applied?applied:SafeStop(actor,topic,request,lease);
