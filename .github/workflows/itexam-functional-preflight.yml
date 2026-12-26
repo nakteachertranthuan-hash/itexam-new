@@ -1,0 +1,39 @@
+# One credential-free startup preflight; no runtime, database, network, or hosting.
+name: ITExam credential-free watchdog and Python startup preflight
+on:
+  push:
+    branches:
+      - lab/functional-qa-preflight-20261226
+    paths:
+      - '.github/workflows/itexam-functional-preflight.yml'
+      - 'tools/Invoke-CiFunctionalQaPreflight.ps1'
+      - 'tools/qa_functional_preflight_probe.py'
+permissions:
+  contents: read
+concurrency:
+  group: itexam-functional-qa-preflight
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.repository_id == '1471092931' && github.ref == 'refs/heads/lab/functional-qa-preflight-20261226'
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Harmless watchdog and dummy Python startup only
+        env:
+          LAB_RUNNER_ENV: ${{ runner.environment }}
+        shell: powershell
+        run: |
+          & .\tools\Invoke-CiFunctionalQaPreflight.ps1
+      - name: Upload sanitized stage evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: itexam-functional-preflight-stage-evidence
+          path: ${{ runner.temp }}/itexam-functional-preflight/report/stages.txt
+          if-no-files-found: ignore
+          retention-days: 3
