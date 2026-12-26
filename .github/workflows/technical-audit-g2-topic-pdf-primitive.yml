@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
           ref: ${{ github.sha }}
       - name: Verify exact isolated PDF primitive source and pinned schema51
         shell: powershell
@@ -30,7 +30,11 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $actual -cne $env:GITHUB_SHA) { throw 'Unexpected integration source commit.' }
           if ((& git status --porcelain --untracked-files=no)) { throw 'Tracked checkout must be clean.' }
 
-          if ((& git rev-parse HEAD^).Trim() -cne '52d402e43ebe0246a39c25280a1f04fa1a6ea213') { throw 'Wrong exact dormant schema51 base.' }
+          if ((& git rev-parse HEAD^).Trim() -cne '8b944e6c5201af0e630a8acaeac99d6a5a997bbb' -or
+              (& git rev-parse HEAD^^).Trim() -cne '52d402e43ebe0246a39c25280a1f04fa1a6ea213') { throw 'Wrong exact primitive ancestry.' }
+          $childChanged = @(& git diff-tree --no-commit-id --name-only -r HEAD)
+          $childAllowed = @('.github/workflows/technical-audit-g2-topic-pdf-primitive.yml','Services/Practices/PracticeTopicPdfIntent.cs')
+          if ($LASTEXITCODE -ne 0 -or @(Compare-Object ($childAllowed | Sort-Object) ($childChanged | Sort-Object) -CaseSensitive).Count -ne 0) { throw 'Unexpected lexical correction paths.' }
           $reviewedPaths = @(
             'Services/Practices/PracticeTopicPdfIntent.cs',
             'itexam-v2.Tests/PracticeTopicPdfPrimitiveTests.cs',
@@ -39,7 +43,7 @@ jobs:
             'docs/technical-audit-g2-topic-pdf-primitive.md',
             '.github/workflows/technical-audit-g2-topic-pdf-primitive.yml'
           )
-          $changed = @(& git diff-tree --no-commit-id --name-only -r HEAD)
+          $changed = @(& git diff-tree --no-commit-id --name-only -r HEAD^)
           if ($LASTEXITCODE -ne 0 -or @(Compare-Object ($reviewedPaths | Sort-Object) ($changed | Sort-Object) -CaseSensitive).Count -ne 0) { throw 'Unexpected primitive source paths.' }
           $pins = @{
             'Migrations/202612260815000_AddLocalLoginThrottle.cs' = '9087464bac2a723dd1d16340941ba12b48e150b7'
@@ -80,7 +84,7 @@ jobs:
             'itexam-v2.Tests/ActiveExamAttemptTests.cs' = '3af921348cdae62d5d8980f721938da8ec9eac92'
             'docs/technical-audit-g2-topic-pdf-schema.md' = '86ba0ed8ecf74100db2fa5fe782c5b1bb1b3db8a'
             'Migrations/202612261625000_AddPracticeTopicPdfIntents.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
-            'Services/Practices/PracticeTopicPdfIntent.cs' = 'd3ef57d5b617638c3bcd7ff1bb4c4261c699592e'
+            'Services/Practices/PracticeTopicPdfIntent.cs' = '61ea1b286aa315c4106c4d12acfb48079e46bf77'
             'itexam-v2.Tests/PracticeTopicPdfPrimitiveTests.cs' = '95bb16952276769821d13867e496fc4ee64686ee'
             'itexam-v2.Tests/itexam-v2.Tests.csproj' = '068ed9355bd362839260118569884e14bb68ab55'
             'docs/technical-audit-g2-topic-pdf-primitive.md' = '8f6816327f053a27356e1a062010ddd5e6dd51ea'

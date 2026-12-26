@@ -454,10 +454,10 @@ VALUES(@r,@topic,@school,@subject,@actor,@school,2,@version,@pg,@app,@pt,@ph,@pi
             try
             {
                 var r=Tx((c,tx)=>{
-                    var current=Current(c,tx,actor,topic);if(current==null)return null;
+                    var captured=Current(c,tx,actor,topic);if(captured==null)return null;
                     var row=Find(c,tx,actor,topic,request);
-                    if(!SameScope(current,row)||row.State!=2||row.Attempts<=0||!current.Exact(row.Prior))return null;
-                    row.Prior.SchoolCode=current.SchoolCode;return row;
+                    if(!SameScope(captured,row)||row.State!=2||row.Attempts<=0||!captured.Exact(row.Prior))return null;
+                    row.Prior.SchoolCode=captured.SchoolCode;return row;
                 });
                 if(r==null)return Receipt(actor,topic,request);
                 var folder=await _staging.FindExistingFolderAsync(r.Prior.SchoolId,r.Prior.SchoolCode).ConfigureAwait(false);
