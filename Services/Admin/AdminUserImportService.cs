@@ -398,7 +398,7 @@ namespace itexam_v2.Services.Admin
             return "Không thể " + stage + " (Mã sự cố: " + incident + ").";
         }
 
-        private class Prepared
+        internal sealed class Prepared
         {
             public int SchoolId { get; set; }
             public string SchoolName { get; set; }
@@ -419,8 +419,14 @@ namespace itexam_v2.Services.Admin
             };
         }
 
+        // Only the dormant durable parser calls this bounded variant. Existing
+        // preview/execute preserve their current parser and lookup semantics.
+        internal Task<model_Result<Prepared>> PrepareDurableAsync(Stream file,string fileName,int? schoolId,string schoolYear,
+            UserSessionModel currentUser,CancellationToken stopping) =>
+            PrepareAsync(file,fileName,schoolId,schoolYear,currentUser,stopping,true);
+
         private async Task<model_Result<Prepared>> PrepareAsync(Stream file, string fileName, int? schoolId, string schoolYear,
-            UserSessionModel currentUser, CancellationToken stopping)
+            UserSessionModel currentUser, CancellationToken stopping,bool durableBounded=false)
         {
             var school = await ResolveSchoolAsync(currentUser, schoolId, stopping);
             if (!school.IsSuccess) return model_Result<Prepared>.Fail(school.Message);
@@ -433,7 +439,7 @@ namespace itexam_v2.Services.Admin
                 return model_Result<Prepared>.Fail("Tệp vượt quá " + (AdminUserImport.MaxFileBytes / 1024 / 1024) + " MB.");
 
             stopping.ThrowIfCancellationRequested();
-            var parsed = AdminUserImport.Parse(file);
+            var parsed = durableBounded ? AdminUserImport.ParseDurable(file) : AdminUserImport.Parse(file);
             if (!parsed.IsSuccess) return model_Result<Prepared>.Fail(parsed.Message);
 
             string year = NormalizeYear(schoolYear);

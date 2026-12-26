@@ -28,7 +28,7 @@ namespace itexam_v2.Services.Admin
         internal byte[] StampDigest => _stampDigest==null?null:(byte[])_stampDigest.Clone();
         internal ImportLedgerAuthority(int ownerId,int? ownerSchool,int destination,string year,byte[] session,byte[] stamp)
         {
-            OwnerId=ownerId; OwnerSchoolId=ownerSchool; DestinationSchoolId=destination; SchoolYear=year;
+            OwnerId=ownerId; OwnerSchoolId=ownerSchool; DestinationSchoolId=destination; SchoolYear=string.IsNullOrWhiteSpace(year)?null:year.Trim();
             _sessionDigest=session==null?null:(byte[])session.Clone(); _stampDigest=stamp==null?null:(byte[])stamp.Clone();
         }
         internal bool IsValid => OwnerId>0 && DestinationSchoolId>0 && (!OwnerSchoolId.HasValue||OwnerSchoolId==DestinationSchoolId)

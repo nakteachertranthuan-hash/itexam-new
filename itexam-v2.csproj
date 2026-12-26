@@ -488,6 +488,7 @@
     <Compile Include="Services\Admin\AdminStudentImportEnvelopeProtector.cs" />
     <Compile Include="Services\Admin\AdminStudentImportLedgerStore.cs" />
     <Compile Include="Services\Admin\AdminStudentImportCanonicalBinding.cs" />
+    <Compile Include="Services\Admin\AdminStudentImportWorkbookPreparation.cs" />
     <Compile Include="Services\Admin\ActivationReissueService.cs" />
     <Compile Include="Services\Admin\SchoolYearRollover.cs" />
     <Compile Include="Services\Admin\SchoolYearRolloverService.cs" />
