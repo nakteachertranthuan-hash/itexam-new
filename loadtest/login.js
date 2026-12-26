@@ -20,10 +20,12 @@ const deniedStarted = new Counter('denied_login_started');
 const deniedPost = new Counter('denied_login_post_ok');
 const deniedProtected = new Counter('denied_login_protected_ok');
 const validPostMs = new Trend('valid_login_post_ms', true);
+const validPostHttpMs = new Trend('valid_login_post_http_ms', true);
 const validFlowMs = new Trend('valid_login_flow_ms', true);
 const deniedPostMs = new Trend('denied_login_post_ms', true);
 const deniedFlowMs = new Trend('denied_login_flow_ms', true);
 const protectedMs = new Trend('login_protected_get_ms', true);
+const protectedReadyMs = new Trend('login_protected_ready_ms', true);
 
 export const options = {
     scenarios: { logins: { executor: 'per-vu-iterations', vus: cfg.vus, iterations: 1,
@@ -87,13 +89,16 @@ export default function(schedule) {
     const result = http.post(cfg.base + '/Account/Login', {
         __RequestVerificationToken: token, UsernameOrEmail: username, Password: password, ReturnUrl: '/Exam',
     }, { redirects: 0, timeout: '90s', tags: { name: valid ? 'valid-login-post' : 'denied-login-post' } });
+    const postWallMs=Date.now()-started;
     ok(provedLoopbackResponse(result),'exact loopback TLS POST peer');
     if (valid) {
-        validPostMs.add(result.timings.duration);
+        validPostMs.add(postWallMs);
+        validPostHttpMs.add(result.timings.duration);
         const posted = localExamRedirect(result);
         validPost.add(posted ? 1 : 0);
         validSuccess.add(posted);
         ok(posted, 'valid login returns local Exam redirect');
+        const readyStarted=Date.now();
         const proof = get('/Exam', 'valid-protected-get');
         protectedMs.add(proof.timings.duration);
         const accepted = proof.status === 200 && !!tokenFrom(proof, '#global-logout-form');
@@ -108,9 +113,10 @@ export default function(schedule) {
         validIdentity.add(matched?1:0);
         validSuccess.add(matched);
         ok(matched,'protected browser session matches expected synthetic student');
+        protectedReadyMs.add(Date.now()-readyStarted);
         validFlowMs.add(Date.now() - started);
     } else {
-        deniedPostMs.add(result.timings.duration);
+        deniedPostMs.add(postWallMs);
         const posted = renderedGenericDenial(result);
         deniedPost.add(posted ? 1 : 0);
         deniedSuccess.add(posted);

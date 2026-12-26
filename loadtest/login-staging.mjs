@@ -8,7 +8,7 @@ export const GENERIC_LOGIN_DENIAL='Đăng nhập chưa thành công. Hãy kiểm
 const EXPECTED = Object.freeze({
     GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', LAB_RUNNER_ENV: 'github-hosted',
     RUNNER_OS: 'Windows', GITHUB_REPOSITORY: 'nakteachertranthuan-hash/itexam-new',
-    GITHUB_REF: 'refs/heads/refactor/technical-audit-g3-login-lab', GITHUB_EVENT_NAME: 'push',
+    GITHUB_REF: 'refs/heads/refactor/technical-audit-g3-current-login-lab', GITHUB_EVENT_NAME: 'push',
 });
 
 export function loginFixtureConfig(env) {
@@ -46,8 +46,8 @@ export function loginFixtureConfig(env) {
     const barrier = Number(env.LOGIN_WINDOW_SECONDS || 30);
     const password = env.LOADTEST_PASSWORD;
     if (!/^lt_lg_[a-z0-9]{3,12}$/.test(prefix) || !['valid', 'mixed'].includes(mode) ||
-        !['alternating','current','legacy'].includes(cohort) ||
-        ![30, 100, 150].includes(students) || (mode === 'mixed' && (students !== 30 || cohort !== 'alternating')) ||
+        cohort!=='current10k' ||
+        ![30, 100, 150].includes(students) || (mode === 'mixed' && students !== 30) ||
         !Number.isInteger(barrier) || barrier < 15 || barrier > 90 ||
         typeof password !== 'string' || password.length < 12 || password.length > 128) {
         throw new Error('Invalid dedicated synthetic login lab configuration.');

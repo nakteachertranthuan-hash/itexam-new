@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from login_ci_sql import EXPECTED, MIGRATION_PREFIX, connection_string, reviewed_ids
 
-from login_scope import validate, bucket_keys, legacy_indices, aggregate_hash_digest, synthetic_display_name
+from login_scope import validate, bucket_keys, aggregate_hash_digest, synthetic_display_name
 from seed_login import password_hash
 from reconcile_login import check_summary
 
@@ -14,7 +14,7 @@ from reconcile_login import check_summary
 class LoginLabTest(unittest.TestCase):
     def args(self, **updates):
         return argparse.Namespace(**({**dict(database="ITExam_LoadTest_CI", port=15433,
-            runtime_sha="a" * 40, run="fixture30", students=30, mode="valid", cohort="alternating"), **updates}))
+            runtime_sha="a" * 40, run="fixture30", students=30, mode="valid", cohort="current10k"), **updates}))
 
     def test_exact_scope(self):
         self.assertEqual(validate(self.args()), "lt_lg_fixture30")
@@ -46,7 +46,7 @@ class LoginLabTest(unittest.TestCase):
 
     def test_exact_ordered_reviewed_migration_file(self):
         with tempfile.TemporaryDirectory() as temp:
-            path=Path(temp)/"itexam-g3-login-pinned"/"schema"/"migration-ids.txt"
+            path=Path(temp)/"itexam-g3-current-login-pinned"/"schema"/"migration-ids.txt"
             path.parent.mkdir(parents=True)
             def write(ids):
                 data=("\n".join(ids)+"\n").encode()
@@ -69,9 +69,6 @@ class LoginLabTest(unittest.TestCase):
     def test_cohort_hash_aggregate_contains_no_individual_credentials(self):
         self.assertEqual(synthetic_display_name("lt_lg_test30_s001"),"QA login lt_lg_test30_s001")
         with self.assertRaises(ValueError): synthetic_display_name("real_user")
-        self.assertEqual(legacy_indices(30,"current"),())
-        self.assertEqual(len(legacy_indices(30,"legacy")),30)
-        self.assertEqual(legacy_indices(5,"alternating"),(0,2,4))
         self.assertEqual(aggregate_hash_digest(["synthetic-a","synthetic-b"]),
                          hashlib.sha256(b"synthetic-a\nsynthetic-b\n").hexdigest())
         self.assertNotEqual(aggregate_hash_digest(["synthetic-a","synthetic-b"]),
@@ -99,7 +96,7 @@ class LoginLabTest(unittest.TestCase):
         result["valid_login_success"] = {"value" if legacy else "rate": 1}
         if denied:
             result["denied_login_success"] = {"value" if legacy else "rate": 1}
-        for name in ("valid_login_post_ms","valid_login_flow_ms","login_protected_get_ms",
+        for name in ("valid_login_post_ms","valid_login_post_http_ms","valid_login_flow_ms","login_protected_get_ms","login_protected_ready_ms",
                      "denied_login_post_ms","denied_login_flow_ms"):
             result[name] = {"med":1,"p(95)":2,"p(99)":3}
         return {"metrics": result if legacy else {k: {"values": v} for k,v in result.items()}}

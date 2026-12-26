@@ -18,7 +18,7 @@ def arguments(description):
     cli.add_argument("--run", required=True)
     cli.add_argument("--students", required=True, type=int)
     cli.add_argument("--mode", required=True, choices=("valid", "mixed"))
-    cli.add_argument("--cohort", required=True, choices=("alternating", "current", "legacy"))
+    cli.add_argument("--cohort", required=True, choices=("current10k",))
     return cli
 
 
@@ -27,17 +27,10 @@ def validate(args):
             not re.fullmatch(r"[0-9a-f]{40}", args.runtime_sha) or
             not re.fullmatch(r"[a-z0-9]{3,12}", args.run) or
             args.students not in (30, 100, 150) or args.mode not in ("valid", "mixed") or
-            args.cohort not in ("alternating", "current", "legacy") or
-            (args.mode == "mixed" and (args.students != 30 or args.cohort != "alternating"))):
+            args.cohort != "current10k" or
+            (args.mode == "mixed" and args.students != 30)):
         raise ValueError("Refusing non-private login fixture scope.")
     return "lt_lg_" + args.run
-
-
-def legacy_indices(students, cohort):
-    if cohort == "legacy": return tuple(range(students))
-    if cohort == "current": return ()
-    if cohort == "alternating": return tuple(range(0, students, 2))
-    raise ValueError("Invalid login cohort.")
 
 
 def synthetic_display_name(username):

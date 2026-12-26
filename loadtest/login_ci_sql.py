@@ -7,7 +7,7 @@ import re
 EXPECTED = {
     "GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted", "LAB_RUNNER_ENV": "github-hosted",
     "RUNNER_OS": "Windows", "GITHUB_REPOSITORY": "nakteachertranthuan-hash/itexam-new",
-    "GITHUB_REF": "refs/heads/refactor/technical-audit-g3-login-lab", "GITHUB_EVENT_NAME": "push",
+    "GITHUB_REF": "refs/heads/refactor/technical-audit-g3-current-login-lab", "GITHUB_EVENT_NAME": "push",
 }
 CATALOG, PORT = "ITExam_LoadTest_CI", 15433
 MIGRATION_PREFIX = (
@@ -85,7 +85,7 @@ def reviewed_ids(env=None):
     supplied = pathlib.Path(env.get("ITEXAM_G3_IDS_FILE", ""))
     path = supplied.resolve()
     require(bool(env.get("ITEXAM_G3_IDS_FILE")) and not supplied.is_symlink()
-            and path == root / "itexam-g3-login-pinned" / "schema" / "migration-ids.txt"
+            and path == root / "itexam-g3-current-login-pinned" / "schema" / "migration-ids.txt"
             and path.is_file() and path.stat().st_size <= 32768,
             "Pinned IDs file location invalid.")
     data = path.read_bytes()

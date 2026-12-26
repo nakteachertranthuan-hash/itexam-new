@@ -3,7 +3,7 @@ import json
 import math
 import re
 from pathlib import Path
-from login_scope import arguments, validate, connect, baseline, bucket_keys, legacy_indices, aggregate_hash_digest, synthetic_display_name
+from login_scope import arguments, validate, connect, baseline, bucket_keys, aggregate_hash_digest, synthetic_display_name
 
 
 def metric(summary, name, key):
@@ -36,7 +36,7 @@ def check_summary(summary, students, mode):
     if expected_denied and metric(summary, "denied_login_success", "rate") != 1:
         raise ValueError("Denied-session claims failed.")
     result = {}
-    for name in ("valid_login_post_ms", "valid_login_flow_ms", "login_protected_get_ms"):
+    for name in ("valid_login_post_ms", "valid_login_post_http_ms", "valid_login_flow_ms", "login_protected_get_ms", "login_protected_ready_ms"):
         result[name] = {k: metric(summary, name, k) for k in ("med", "p(95)", "p(99)")}
     if expected_denied:
         for name in ("denied_login_post_ms", "denied_login_flow_ms"):
@@ -54,11 +54,11 @@ def reconcile(args):
     before = fixture["baseline"]
     if set(before) != {"attempts", "answers", "transfers", "sqlSessions", "network", "burst"} or             before["network"] != 0 or before["burst"] != 0:
         raise ValueError("Invalid clean fixture baseline.")
-    legacy = set(legacy_indices(args.students,args.cohort))
-    if (fixture.get("initialLegacyCount") != len(legacy) or
-            not re.fullmatch(r"[0-9a-f]{64}", fixture.get("currentHashAggregate", "")) or
-            not re.fullmatch(r"[0-9a-f]{64}", fixture.get("legacyHashAggregate", ""))):
-        raise ValueError("Invalid exact cohort hash baseline.")
+    if (fixture.get("iterations") != 10000 or
+            not re.fullmatch(r"[0-9a-f]{64}", fixture.get("hashAggregate", "")) or
+            (args.mode == "mixed" and not re.fullmatch(r"[0-9a-f]{64}",fixture.get("wrongHashAggregate") or "")) or
+            (args.mode == "valid" and fixture.get("wrongHashAggregate") is not None)):
+        raise ValueError("Invalid exact existing-password baseline.")
     latency = check_summary(summary, args.students, args.mode)
     connection = connect(args)
     try:
@@ -68,7 +68,7 @@ def reconcile(args):
         rows = cursor.execute("""
             SELECT u.Id,u.Username,CASE WHEN u.Role=3 AND u.IsActive=1 AND
                 u.SchoolId=s.Id AND u.ClassId IS NOT NULL AND u.ActiveSessionStamp=u.SecurityStamp
-                AND u.ActiveSessionLastActivityAt IS NOT NULL AND LEFT(u.PasswordHash,7)='600000.'
+                AND u.ActiveSessionLastActivityAt IS NOT NULL AND LEFT(u.PasswordHash,6)='10000.'
                 THEN 1 ELSE 0 END,u.PasswordHash,u.FullName
             FROM dbo.Users u JOIN dbo.Schools s ON s.Id=u.SchoolId
             WHERE s.SchoolCode=? AND LEFT(u.Username,LEN(?))=?
@@ -76,15 +76,13 @@ def reconcile(args):
         names = {row[1] for row in rows}
         expected = {f"{prefix}_s{i+1:03}" for i in range(args.students)}
         if names != expected or len(rows) != args.students or any(row[2] != 1 or row[4] != synthetic_display_name(row[1]) for row in rows):
-            raise RuntimeError("Admitted user/session/upgrade reconciliation failed.")
+            raise RuntimeError("Admitted user/session/current-password reconciliation failed.")
         ordered = sorted(rows,key=lambda row:row[1])
         latest = [row[3] for row in ordered]
         if len(set(latest)) != args.students:
-            raise RuntimeError("Expected distinct synthetic password hashes after upgrade.")
-        if aggregate_hash_digest(h for i,h in enumerate(latest) if i not in legacy) != fixture["currentHashAggregate"]:
-            raise RuntimeError("Existing current-password cohort was unexpectedly rewritten.")
-        if legacy and aggregate_hash_digest(h for i,h in enumerate(latest) if i in legacy) == fixture["legacyHashAggregate"]:
-            raise RuntimeError("Expected exact legacy cohort upgrade.")
+            raise RuntimeError("Expected distinct synthetic current-format password hashes.")
+        if aggregate_hash_digest(latest) != fixture["hashAggregate"]:
+            raise RuntimeError("Existing password hashes unexpectedly changed.")
         distinct = cursor.execute("""
             SELECT COUNT(DISTINCT u.SecurityStamp) FROM dbo.Users u JOIN dbo.Schools s ON s.Id=u.SchoolId
             WHERE s.SchoolCode=? AND LEFT(u.Username,LEN(?))=?
@@ -102,15 +100,15 @@ def reconcile(args):
         if args.mode == "mixed":
             bad = cursor.execute("""
                 SELECT Id,CASE WHEN LEFT(PasswordHash,6)='10000.' AND ActiveSessionStamp IS NULL
-                    AND ActiveSessionLastActivityAt IS NULL THEN 1 ELSE 0 END
+                    AND ActiveSessionLastActivityAt IS NULL THEN 1 ELSE 0 END,PasswordHash
                 FROM dbo.Users WHERE Username=?
                 """, prefix + "_bad").fetchone()
-            if not bad or bad[1] != 1 or cursor.execute("SELECT 1 FROM dbo.Users WHERE Username=?", prefix + "_unknown").fetchone():
+            if not bad or bad[1] != 1 or aggregate_hash_digest([bad[2]])!=fixture["wrongHashAggregate"] or cursor.execute("SELECT 1 FROM dbo.Users WHERE Username=?", prefix + "_unknown").fetchone():
                 raise RuntimeError("Denied known/unknown login mutated account/session state.")
             for key in bucket_keys(bad[0], prefix + "_bad")[:2] + bucket_keys(0, prefix + "_unknown")[:2]:
-                if bucket_count(key) != 8:
-                    raise RuntimeError("Expected eight admitted expensive proofs per denied identity pair.")
-            expected_network = 16
+                if bucket_count(key) != 5:
+                    raise RuntimeError("Expected five admitted wrong proofs per denied canonical identity/pair.")
+            expected_network = 10
         after = baseline(cursor)
         if any(after[k] != before[k] for k in ("attempts", "answers", "transfers")) or                 after["sqlSessions"] < before["sqlSessions"] + args.students or after["network"] != expected_network:
             raise RuntimeError("SQL session count, exam/transfer integrity or network count mismatch.")
@@ -121,7 +119,7 @@ def reconcile(args):
         # separately rather than infer false success or failure from expiry.
         print(json.dumps(dict(result="PASS", students=args.students, mode=args.mode,
                               cohort=args.cohort, protectedSessions=args.students, protectedBrowserIdentityMatches=args.students, uniqueStamps=distinct,
-                              legacyUpgrades=len(legacy), currentHashesUnchanged=args.students-len(legacy),
+                              currentHashesUnchanged=args.students, automaticRehashes=0,
                               deniedProofCount=expected_network, shortBurstCount=after["burst"],
                               sqlSessionDelta=after["sqlSessions"]-before["sqlSessions"],
                               examAttemptAnswerTransferCountDelta=0, latency=latency)))

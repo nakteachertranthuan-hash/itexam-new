@@ -4,7 +4,7 @@ import hashlib
 import json
 import os
 import secrets
-from login_scope import arguments, validate, connect, baseline, legacy_indices, aggregate_hash_digest, synthetic_display_name
+from login_scope import arguments, validate, connect, baseline, aggregate_hash_digest, synthetic_display_name
 
 
 def password_hash(password, iterations):
@@ -19,8 +19,7 @@ def seed(args):
     if not 12 <= len(password) <= 128:
         raise ValueError("Missing dedicated synthetic login password.")
     # Generate unique salts on synthetic accounts outside the SQL transaction.
-    legacy = set(legacy_indices(args.students,args.cohort))
-    hashes = [password_hash(password, 10000 if i in legacy else 600000) for i in range(args.students)]
+    hashes = [password_hash(password, 10000) for _ in range(args.students)]
     bad_hash = password_hash(password, 10000) if args.mode == "mixed" else None
     connection = connect(args)
     try:
@@ -55,9 +54,9 @@ def seed(args):
         # Aggregate fixture contract only. No identities, hashes, secrets, SQL IDs.
         print(json.dumps(dict(QA_PREFIX=prefix, STUDENTS=args.students, LOGIN_MODE=args.mode,
                               LOGIN_COHORT=args.cohort,runtimeSha=args.runtime_sha,baseline=before,
-                              currentHashAggregate=aggregate_hash_digest(h for i,h in enumerate(hashes) if i not in legacy),
-                              legacyHashAggregate=aggregate_hash_digest(h for i,h in enumerate(hashes) if i in legacy),
-                              initialLegacyCount=len(legacy))))
+                              hashAggregate=aggregate_hash_digest(hashes),
+                              wrongHashAggregate=aggregate_hash_digest([bad_hash]) if bad_hash is not None else None,
+                              iterations=10000)))
     finally:
         connection.close()
 

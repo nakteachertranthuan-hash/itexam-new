@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import { loginFixtureConfig, exactGenericLoginDenial, provedLoopbackResponse, GENERIC_LOGIN_DENIAL, exactSyntheticBrowserIdentity } from './login-staging.mjs';
 const good = {GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'github-hosted',LAB_RUNNER_ENV:'github-hosted',
     RUNNER_OS:'Windows',GITHUB_REPOSITORY:'nakteachertranthuan-hash/itexam-new',
-    GITHUB_REF:'refs/heads/refactor/technical-audit-g3-login-lab',GITHUB_EVENT_NAME:'push',
+    GITHUB_REF:'refs/heads/refactor/technical-audit-g3-current-login-lab',GITHUB_EVENT_NAME:'push',
     ITEXAM_G3_RUNTIME_SHA:'a'.repeat(40),ITEXAM_G3_IDS_SHA256:'b'.repeat(64),
     K6_NO_USAGE_REPORT:'true',K6_INSECURE_SKIP_TLS_VERIFY:'false',ITEXAM_G3_HOST_PROOF:'127.0.0.1',
     ITEXAM_G3_NETWORK_PROOF:'loopback-only',ITEXAM_G3_CERT_SHA256:'c'.repeat(64),TARGET_URL:'https://itexam-load.staging.example:18443', STAGING_HOSTS:'itexam-load.staging.example',
-    QA_PREFIX:'lt_lg_test30', LOGIN_MODE:'valid', LOGIN_COHORT:'alternating', STUDENTS:'30', LOADTEST_PASSWORD:'synthetic-test-only'};
+    QA_PREFIX:'lt_lg_test30', LOGIN_MODE:'valid', LOGIN_COHORT:'current10k', STUDENTS:'30', LOADTEST_PASSWORD:'synthetic-test-only'};
 assert.equal(loginFixtureConfig(good).vus,30);
 assert.equal(loginFixtureConfig({...good, LOGIN_MODE:'mixed'}).vus,54);
-assert.equal(loginFixtureConfig({...good, STUDENTS:'150', LOGIN_COHORT:'legacy'}).vus,150);
-assert.equal(loginFixtureConfig({...good, LOGIN_COHORT:'current'}).cohort,'current');
+assert.equal(loginFixtureConfig({...good, STUDENTS:'150'}).vus,150);
+assert.equal(loginFixtureConfig(good).cohort,'current10k');
 for(const changes of [
     {GITHUB_REF:'refs/heads/master'},{GITHUB_EVENT_NAME:'workflow_dispatch'},
     {HTTP_PROXY:'http://proxy.example'},{http_proxy:'http://proxy.example'},
@@ -27,7 +27,7 @@ for(const changes of [
     {TARGET_URL:'https://itexam-load.staging.example:443'},
     {STAGING_HOSTS:'itexam-load.staging.example,itexam.online'},
     {QA_PREFIX:'live_accounts'},{LOGIN_MODE:'exam'},{LOGIN_MODE:'mixed',STUDENTS:'150'},{LOGIN_COHORT:'bad'},
-    {LOGIN_MODE:'mixed',LOGIN_COHORT:'legacy'},
+    {LOGIN_MODE:'mixed',LOGIN_COHORT:'legacy'},{LOGIN_COHORT:'alternating'},{LOGIN_COHORT:'current'},
     {STUDENTS:'31'},{LOGIN_WINDOW_SECONDS:'1'},{LOADTEST_PASSWORD:''}
 ]) assert.throws(()=>loginFixtureConfig({...good,...changes}));
 const generic=GENERIC_LOGIN_DENIAL;
