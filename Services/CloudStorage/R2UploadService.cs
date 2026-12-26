@@ -29,7 +29,10 @@ namespace itexam_v2.Services
         private static readonly Lazy<R2UploadService> _instance =
             new Lazy<R2UploadService>(() => new R2UploadService());
 
-        public static R2UploadService Instance => _instance.Value;
+        public static R2UploadService Instance
+        {
+            get { QaIsolation.ThrowIfEnabled(); return _instance.Value; }
+        }
 
         private readonly string _accessKey;
         private readonly string _secretKey;
@@ -39,6 +42,7 @@ namespace itexam_v2.Services
         // Constructor private: Chỉ chạy 1 lần duy nhất khi ứng dụng bắt đầu dùng Service
         private R2UploadService()
         {
+            QaIsolation.ThrowIfEnabled();
             _serviceUrl = ConfigurationManager.AppSettings["R2Url"];
             _bucketName = ConfigurationManager.AppSettings["R2BucketName"];
 

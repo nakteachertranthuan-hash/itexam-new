@@ -7,7 +7,7 @@
     <div class="card shadow-sm mx-auto" style="max-width: 640px;">
         <div class="card-body text-center p-4">
             <h1 class="h5 fw-bold text-break mb-3">@Model.PracticeTitle</h1>
-            <div id="practice-file-preparing" role="status" aria-live="polite">
+            <div id="practice-file-preparing" data-practice-id="@Model.Id" role="status" aria-live="polite">
                 <div class="spinner-border text-primary mb-3" aria-hidden="true"></div>
                 <p class="mb-1 fw-semibold">Đang chuẩn bị tệp…</p>
                 <p class="small text-muted mb-0">Trang sẽ tự mở bài làm khi tệp Google sẵn sàng. Thời gian làm bài chỉ bắt đầu tính từ lúc đó.</p>

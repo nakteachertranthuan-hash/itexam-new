@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -262,6 +263,21 @@ namespace itexam_v2.Services.Admin
             }
         }
 
+        // ClosedXML 0.95 can return the unpadded numeric value for a custom
+        // zero-only format. Preserve the visible subject code (e.g. 001 vs 1).
+        private static string ReadSubjectCode(IXLCell cell)
+        {
+            string format = cell.Style.NumberFormat.Format;
+            if (cell.DataType == XLDataType.Number && !string.IsNullOrEmpty(format) &&
+                Regex.IsMatch(format, @"^0{1,64}$"))
+            {
+                double number = cell.GetValue<double>();
+                if (number >= 0 && number == Math.Truncate(number))
+                    return number.ToString(format, CultureInfo.InvariantCulture);
+            }
+            return cell.GetFormattedString().Trim();
+        }
+
         public static model_Result<List<AdminImportRow>> Parse(Stream stream)
         {
             const string unreadable = "Không đọc được tệp. Vui lòng dùng tệp Excel .xlsx tải từ nút \"Tải tệp mẫu\".";
@@ -313,7 +329,7 @@ namespace itexam_v2.Services.Admin
                         Username = ws.Cell(r, 3).GetFormattedString().Trim(),
                         FullName = Regex.Replace(ws.Cell(r, 4).GetFormattedString().Trim(), @"\s+", " "),
                         ClassName = ws.Cell(r, 5).GetFormattedString().Trim(),
-                        SubjectCode = ws.Cell(r, 6).GetFormattedString().Trim()
+                        SubjectCode = ReadSubjectCode(ws.Cell(r, 6))
                     };
                     if (row.RoleText.Length + row.Username.Length + row.FullName.Length + row.ClassName.Length + row.SubjectCode.Length == 0)
                         continue;

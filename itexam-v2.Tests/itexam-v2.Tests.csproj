@@ -17,6 +17,10 @@
     <Reference Include="EntityFramework">
       <HintPath>..\packages\EntityFramework.6.5.2\lib\net45\EntityFramework.dll</HintPath>
     </Reference>
+    <Reference Include="EntityFramework.SqlServer">
+      <HintPath>..\packages\EntityFramework.6.5.2\lib\net45\EntityFramework.SqlServer.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
     <Reference Include="Google.Apis">
       <HintPath>..\packages\Google.Apis.1.78.0\lib\net462\Google.Apis.dll</HintPath>
     </Reference>
@@ -60,6 +64,7 @@
     <Compile Include="AdminDeletionTests.cs" />
     <Compile Include="AdminSubjectCreationTests.cs" />
     <Compile Include="ExamMatrixTests.cs" />
+    <Compile Include="ExamTimePolicyTests.cs" />
     <Compile Include="ExamOptionDisplayTests.cs" />
     <Compile Include="ExamPracticeNavigationAndExcelImportTests.cs" />
     <Compile Include="PracticalGradingQueueTests.cs" />
@@ -88,6 +93,7 @@
     <Compile Include="StandalonePracticeAppTests.cs" />
     <Compile Include="PracticeStorageV2Tests.cs" />
     <Compile Include="PracticeDriveQueueTests.cs" />
+    <Compile Include="QaIsolationTests.cs" />
     <Compile Include="MigrationSeedTests.cs" />
     <Compile Include="LoadMetricsTests.cs" />
     <Compile Include="ActiveExamAttemptTests.cs" />

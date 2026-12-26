@@ -86,6 +86,8 @@ namespace itexam_v2.Models.Entities
         public bool ShuffleQuestions { get; set; } = true;
         public bool ShuffleOptions { get; set; } = true;
         public bool EnableFocusMonitoring { get; set; }
+        /// <summary>Cho phép học sinh xem điểm, đáp án và lời giải sau khi nộp bài.</summary>
+        public bool AllowStudentViewResult { get; set; }
         public bool IsPublished { get; set; } = false;
 
         public int CreatedByUserId { get; set; }
@@ -191,6 +193,9 @@ namespace itexam_v2.Models.Entities
         /// Chuỗi JSON lưu lựa chọn/câu trả lời thực tế của học sinh.
         /// </summary>
         public string StudentAnswerJson { get; set; }
+
+        // Monotonically increasing version of the answer payload, independent of flags/grading.
+        public long AnswerRevision { get; set; }
 
         public bool IsCorrect { get; set; }
         public bool IsFlagged { get; set; } = false;

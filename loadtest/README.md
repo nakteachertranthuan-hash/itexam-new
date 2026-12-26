@@ -37,11 +37,11 @@ $env:MODE = "exam"
 $env:LOGIN_WINDOW_SECONDS = "60"
 $env:SAVE_EVERY_SECONDS = "5"
 $env:WORK_SECONDS = "120"
-k6 run loadtest/exam.js
+k6 run --log-format=raw --console-output exam30-evidence.log --summary-export exam30-summary.json loadtest/exam.js
 ```
 
-- Lặp với 100 rồi 150, seed và prefix riêng, giữ các biến khác không đổi; đo thêm đợt 1 giây/lần lưu nếu cần. Nếu có VU không login kịp, tăng cửa sổ đăng nhập rồi chạy lại với fixture mới. Mỗi VU có tài khoản/cookie/token riêng; các VU đăng nhập trước mốc vào thi, cùng vào đề ở mốc chung, tự lưu với nhịp đã chọn, heartbeat lúc mở và mỗi phút, rồi cùng nộp ở mốc chung. Script không tự retry để không che lỗi. Kịch bản dùng ID và phiên staging, từ chối production dù có tên trong allowlist và không đi theo redirect.
-- `MODE=exam-drive` với `EXAM_ID=<driveExamId>`: mở một câu Google ngay sau khi vào lượt, chạy các bước thi còn lại. `MODE=practice` với `TOPIC_ID` từ seed: đồng loạt GET workspace và kiểm iframe, không mở URL bên ngoài/kích tải Drive trực tiếp trong trình duyệt. Kịch bản HTTP chỉ kiểm URL đã sẵn sàng, không kiểm editor Google thực sự dựng xong.
+- Lặp với 100 rồi 150, seed và prefix riêng, giữ các biến khác không đổi; đo thêm đợt 1 giây/lần lưu nếu cần. Nếu có VU không login kịp, tăng cửa sổ đăng nhập rồi chạy lại với fixture mới. Mỗi VU có tài khoản/cookie/token riêng; các VU đăng nhập trước mốc vào thi, cùng vào đề ở mốc chung, tự lưu với nhịp đã chọn, heartbeat lúc mở và mỗi phút, rồi cùng nộp ở mốc chung. Script không tự retry lỗi HTTP/nghiệp vụ để không che lỗi. Dùng tên log/summary **mới** cho mỗi fixture và giữ exit code k6; không ghi đè hoặc nối dữ liệu lượt cũ. Kịch bản dùng ID và phiên staging, từ chối production dù có tên trong allowlist và không đi theo redirect.
+- `MODE=exam-drive` với `EXAM_ID=<driveExamId>`: mở một câu Google ngay sau khi vào lượt; khi API trả `Preparing=true` thì POST lại mỗi 3 giây, tối đa 101 lần và trước mốc nộp chung (dành tối đa 5 giây cho ít nhất một ACK autosave; `WORK_SECONDS` phải dài hơn phần thời gian dành riêng này). `MODE=practice` với `TOPIC_ID` từ seed: GET workspace; nếu trang đang chuẩn bị, lấy ID số từ HTML, hỏi `FileStatus` sau 2 giây rồi mỗi 3 giây; chỉ tải lại Workspace khi status báo sẵn sàng. Tải lại có thể phát sinh một giai đoạn mở lại quyền; mọi lần hỏi dùng chung giới hạn `WORK_SECONDS` và tối đa 200 status checks. Dừng ngay khi lỗi HTTP/nghiệp vụ, không retry lỗi. Không mở URL bên ngoài. Metric `drive_workspace_ready_ms` đo từ lúc xin mở đến khi nhận URL/iframe; chưa đo thời gian editor Google thực sự dựng xong.
 - Sau baseline, dùng Playwright/thao tác thủ công trên staging cho trường hợp nộp hết giờ, chập mạng/retry, 2 tab cùng tài khoản, giáo viên xem dashboard, IIS recycle và nộp trong lúc chờ mở file. Nếu có giả lập Drive, tiêm 403 quota/429, timeout sau copy, và kiểm cùng số bản đáp án/tệp trong DB và Drive QA. Các ca này không tự động chạy trong k6.
 
 ## 3. Thu số liệu và đọc kết quả
@@ -51,4 +51,14 @@ k6 run loadtest/exam.js
 - Tính p50/p95/p99 theo `route` từ `totalMs`, `authMs`, `dbMs`, `transactionMaxMs`, `driveMs`, cùng phân phối `dbCount` và tổng `driveStatuses["403"]`, `driveStatuses["429"]`. Dùng Query Store và Extended Events trên SQL staging lọc theo database (RPC/batch completed, duration/CPU/logical reads, deadlocks/lock waits; đối chiếu cùng giờ UTC). Không thu tham số/token/đáp án từ traffic thật; chỉ giữ số liệu staging cần cho phân tích. Theo dõi thread pool IIS, số kết nối SQL và thời gian chờ pool, queue tuổi cao nhất, số bản sao mỗi bài và quyền sửa thực tế sau khi nộp/hết giờ.
 - **Ngưỡng ban đầu:** p95 tự lưu < 1 giây; p95 nộp đề thường < 3 giây (script áp ngưỡng này); không mất đáp án đã ACK, không sinh lượt/tệp dư sau đối soát, không còn quyền sửa sau khi xác nhận đã khóa. Soát DB/Drive QA và mở link để kiểm ba điều kiện cuối; một lần HTTP 200 không đủ. Ghi p95/p99 từ lúc bấm mở đến lúc editor sẵn sàng, và khoảng thời gian tới lúc quyền thật sự hết, rồi thống nhất ngưỡng vận hành với giáo viên.
 
-Kiểm tra guard HTTP ngoại tuyến: `node loadtest/test_staging.mjs`.
+## 4. Đối chiếu ACK với SQL sau mỗi lượt exam/exam-drive
+
+Chạy sau khi k6 kết thúc trên **máy SQL staging**, bằng tài khoản Windows chỉ cần quyền đọc database fixture (không cấp quyền ghi cho bước này). Công cụ dùng cùng guard loopback + tên DB + dấu staging như seed. Chỉ truy vấn học sinh giả của đúng trường/prefix/đề được seed; không dùng log hoặc dữ liệu học sinh thật. Mỗi ACK và biên nhận được log với ID fixture, revision và lựa chọn A/B giả; không ghi mật khẩu, token, email hoặc URL Drive. Giữ file evidence và summary riêng, không commit.
+
+```powershell
+python loadtest/reconcile.py --database ITExam_LoadTest_QA --prefix lt_exam30 --exam-id <examId> --students 30 --mode exam --evidence exam30-evidence.log
+```
+
+Với `exam-drive`, đặt `--mode exam-drive`, dùng ID đề Drive và file evidence tương ứng. Tool FAIL nếu không đủ biên nhận/ACK cho mọi học sinh giả, revision ACK bị thiếu/trùng, DB sinh lượt dư, lượt chưa nộp, nội dung/revision cuối cùng không khớp ACK, hoặc tập ID câu hỏi không đúng fixture. Hàng chưa ACK phải có revision 0 và không có payload. Chỉ xem một đợt PASS khi **cả exit code k6 và đối chiếu SQL đều thành công**. Kiểm tra quyền chỉnh sửa thật, file trùng/mồ côi và queue Drive riêng theo runbook; công cụ này không truy cập Google Drive.
+
+Kiểm thử ngoại tuyến (không cần network/SQL/k6): `node loadtest/test_staging.mjs`, `node loadtest/test_drive_poll.mjs`, `python -B loadtest/test_reconcile.py`. Các bài này kiểm guard, trạng thái pending/reload/timeout và đối chiếu bằng fixture giả, không thay thế tải HTTP thật.

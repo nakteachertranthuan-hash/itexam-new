@@ -43,6 +43,7 @@ namespace itexam_v2.Services.Practices
         internal static async Task<PracticeDriveJob> EnqueueAsync(ItExamDbContext db, PracticeDriveJobKind kind, int targetId,
             string templateFileId = null, string fileName = null, string studentEmail = null)
         {
+            QaIsolation.ThrowIfEnabled();
             var job = await FindForUpdateAsync(db, kind, targetId);
             if (job == null)
             {
@@ -78,6 +79,7 @@ namespace itexam_v2.Services.Practices
         /// </summary>
         internal static async Task<bool> EnqueueExpiryLockAsync(ItExamDbContext db, int practiceId)
         {
+            QaIsolation.ThrowIfEnabled();
             if (await FindForUpdateAsync(db, PracticeDriveJobKind.LockPracticeFile, practiceId) != null)
                 return false;
             await EnqueueAsync(db, PracticeDriveJobKind.LockPracticeFile, practiceId);
@@ -96,8 +98,32 @@ namespace itexam_v2.Services.Practices
             job.LeaseUntilUtc = null;
         }
 
+        // A terminal success is retained until the UI consumes it: polling must not enqueue another reopen.
+        internal static bool IsReopenCompleted(PracticeDriveJob job) =>
+            job != null && (job.Kind == PracticeDriveJobKind.ReopenExamFile || job.Kind == PracticeDriveJobKind.ReopenPracticeFile) &&
+            !job.AvailableAtUtc.HasValue && !job.LeaseToken.HasValue && !job.FailedAtUtc.HasValue;
+
+        internal static bool IsReopenPending(PracticeDriveJob job) =>
+            job != null && (job.AvailableAtUtc.HasValue || job.LeaseToken.HasValue);
+
+        internal static async Task<bool> HasPendingReopenAsync(ItExamDbContext db, int practiceId) =>
+            IsReopenPending(await FindForUpdateAsync(db, PracticeDriveJobKind.ReopenPracticeFile, practiceId));
+
+        internal static bool CanResumePractice(StudentPractice practice, DateTime now) =>
+            practice != null && practice.AppType != WorkspaceAppType.DrawIO && !practice.IsPreparingFile &&
+            practice.UsesPrivateStorage && practice.Status == PracticeStatus.InProgress &&
+            PracticeWorkspaceService.ReopenBlockReason(practice) == null &&
+            !(practice.EditExpiresAt <= now);
+
+        internal static bool CanReopenExam(ExamPracticeArtifact artifact, DateTime now) =>
+            artifact != null && artifact.AppType != WorkspaceAppType.DrawIO && artifact.CloudFileId != null &&
+            artifact.EditUrl != null && !artifact.DriveLockedAt.HasValue && artifact.Attempt != null &&
+            artifact.Attempt.Status == ExamAttemptStatus.Doing && !artifact.Attempt.VoidedAtUtc.HasValue &&
+            artifact.Attempt.ExpiresAt > now;
+
         internal static async Task CancelPendingAsync(ItExamDbContext db, PracticeDriveJobKind kind, int targetId)
         {
+            QaIsolation.ThrowIfEnabled();
             var job = await FindForUpdateAsync(db, kind, targetId);
             if (job != null && !(job.LeaseToken.HasValue && job.LeaseUntilUtc > DateTime.UtcNow))
                 db.PracticeDriveJobs.Remove(job);
@@ -108,6 +134,7 @@ namespace itexam_v2.Services.Practices
         /// </summary>
         internal static async Task SweepExpiredPracticesAsync(CancellationToken stopping)
         {
+            if (QaIsolation.Enabled) return;
             List<int> ids;
             using (var db = OpenDb())
             {
@@ -136,6 +163,7 @@ namespace itexam_v2.Services.Practices
 
         internal static async Task<bool> ExpirePracticeAsync(int practiceId)
         {
+            if (QaIsolation.Enabled) return false;
             using (var db = OpenDb())
             using (var transaction = db.Database.BeginTransaction())
             {
@@ -189,6 +217,7 @@ namespace itexam_v2.Services.Practices
             public string StudentEmail { get; set; }
             public string DriveRequestKey { get; set; }
             public PracticeDriveJobKind JobKind => (PracticeDriveJobKind)Kind;
+            internal bool KeepCompleted { get; set; }
         }
 
         private sealed class LeaseLostException : Exception { }
@@ -202,15 +231,20 @@ namespace itexam_v2.Services.Practices
         internal static async Task<bool> ProcessNextAsync(IPracticeFileStorage storage, IPracticeFolderStore folderStore,
             CancellationToken stopping)
         {
+            if (QaIsolation.Enabled) return false;
             Guid token = Guid.NewGuid();
             Claim claim;
             using (var db = OpenDb())
             {
                 claim = await db.Database.SqlQuery<Claim>(@"
 ;WITH next_job AS (
-    SELECT TOP (1) * FROM dbo.PracticeDriveJobs WITH (UPDLOCK, READPAST, READCOMMITTEDLOCK)
-    WHERE AvailableAtUtc <= SYSUTCDATETIME() AND (LeaseUntilUtc IS NULL OR LeaseUntilUtc <= SYSUTCDATETIME())
-    ORDER BY AvailableAtUtc, Id
+    SELECT TOP (1) j.* FROM dbo.PracticeDriveJobs j WITH (UPDLOCK, READPAST, READCOMMITTEDLOCK)
+    WHERE j.AvailableAtUtc <= SYSUTCDATETIME() AND (j.LeaseUntilUtc IS NULL OR j.LeaseUntilUtc <= SYSUTCDATETIME())
+      AND (j.Kind NOT IN (3, 4) OR NOT EXISTS (
+          SELECT 1 FROM dbo.PracticeDriveJobs opening
+          WHERE opening.Kind = 6 AND opening.TargetId = j.TargetId
+            AND (opening.AvailableAtUtc IS NOT NULL OR opening.LeaseToken IS NOT NULL)))
+    ORDER BY j.AvailableAtUtc, j.Id
 )
 UPDATE next_job SET Attempts=Attempts+1, LeaseToken=@p0, LeaseUntilUtc=DATEADD(second, @p1, SYSUTCDATETIME())
 OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserted.TemplateFileId, inserted.FileName,
@@ -260,6 +294,10 @@ OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserte
                     return CreateExamFileAsync(storage, folderStore, claim, token, stopping);
                 case PracticeDriveJobKind.CreatePracticeFile:
                     return CreatePracticeFileAsync(storage, folderStore, claim, token, stopping);
+                case PracticeDriveJobKind.ReopenExamFile:
+                    return ReopenExamFileAsync(storage, claim, stopping);
+                case PracticeDriveJobKind.ReopenPracticeFile:
+                    return ReopenPracticeFileAsync(storage, claim, stopping);
                 case PracticeDriveJobKind.LockPracticeFile:
                 case PracticeDriveJobKind.ShareSubmittedPracticeFile:
                     return LockPracticeFileAsync(storage, claim, stopping);
@@ -326,6 +364,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
         internal static async Task<bool> StoreExamFileAsync(ItExamDbContext db, ExamPracticeArtifact artifact, CloudFileMetadata file,
             string permissionId, DateTime now)
         {
+            QaIsolation.ThrowIfEnabled();
             var attempt = artifact.Attempt;
             bool open = ExamWorkflowService.AcceptsAnswers(attempt, now);
             artifact.CloudFileId = file.CloudFileId;
@@ -427,6 +466,112 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
                 practice.ClassId, schoolClass?.ClassName, schoolClass?.Grade ?? practice.Topic.Grade);
         }
 
+        // These grants run outside SQL transactions. The target is rechecked under its row lock before committing
+        // readiness; closing exam jobs cannot be claimed until an in-progress reopen has finished.
+        private static Task<bool> ExamStudentStillAuthorizedAsync(ItExamDbContext db, ExamPracticeArtifact artifact, CancellationToken ct) =>
+            db.Users.AsNoTracking().AnyAsync(u => u.Id == artifact.StudentId && u.IsActive && u.Role == UserRole.Student &&
+                u.SchoolId.HasValue && u.SchoolId == artifact.Attempt.Exam.SchoolId, ct);
+
+        private static Task<bool> PracticeStudentStillAuthorizedAsync(ItExamDbContext db, StudentPractice practice, CancellationToken ct) =>
+            db.Users.AsNoTracking().AnyAsync(u => u.Id == practice.StudentId && u.IsActive && u.Role == UserRole.Student &&
+                u.SchoolId.HasValue && u.SchoolId == practice.Topic.SchoolId && u.ClassId.HasValue &&
+                u.SchoolClass.Grade == practice.Topic.Grade && (!practice.ClassId.HasValue || u.ClassId == practice.ClassId), ct);
+
+        private static async Task<ApplyResult> ReopenExamFileAsync(IPracticeFileStorage storage, Claim claim, CancellationToken stopping)
+        {
+            ExamPracticeArtifact artifact;
+            bool allowed;
+            using (var db = OpenDb())
+            {
+                artifact = await db.ExamPracticeArtifacts.AsNoTracking().Include(a => a.Attempt.Exam)
+                    .SingleOrDefaultAsync(a => a.Id == claim.TargetId, stopping);
+                if (artifact == null || artifact.CloudFileId == null)
+                    return null;
+                allowed = CanReopenExam(artifact, DateTime.Now) &&
+                    await ExamStudentStillAuthorizedAsync(db, artifact, stopping);
+            }
+
+            string permissionId = null;
+            if (allowed)
+                permissionId = await storage.OpenPracticeFileAsync(artifact.CloudFileId, artifact.PermissionId, claim.StudentEmail);
+
+            return async (db, ct) =>
+            {
+                await ExamPracticeCaptureOutbox.LockAttemptAsync(db, artifact.AttemptId, ct);
+                var current = await db.ExamPracticeArtifacts.Include(a => a.Attempt.Exam)
+                    .SingleOrDefaultAsync(a => a.Id == artifact.Id, ct);
+                if (current == null)
+                    return false;
+                if (permissionId != null)
+                    current.PermissionId = permissionId;
+                if (permissionId != null && CanReopenExam(current, DateTime.Now) &&
+                    await ExamStudentStillAuthorizedAsync(db, current, ct))
+                {
+                    current.UpdatedAt = DateTime.Now;
+                    claim.KeepCompleted = true;
+                    return false;
+                }
+                current.EditUrl = null;
+                // A new grant may have been issued while the student submitted. Invalidate the previous lock
+                // and let the existing capture worker lock/verify against the unchanged submission cutoff.
+                if (permissionId != null)
+                    current.DriveLockedAt = null;
+                bool capture = ExamPracticeCaptureOutbox.IsSubmitted(current.Attempt.Status) &&
+                    !current.Attempt.VoidedAtUtc.HasValue && current.CapturedAt == null;
+                return await ExamPracticeCaptureOutbox.EnqueueAsync(db, current, current.Attempt.SubmitTime,
+                    current.Attempt.ExpiresAt, capture, retryFailed: true);
+            };
+        }
+
+        private static async Task<ApplyResult> ReopenPracticeFileAsync(IPracticeFileStorage storage, Claim claim, CancellationToken stopping)
+        {
+            StudentPractice practice;
+            bool allowed;
+            using (var db = OpenDb())
+            {
+                practice = await db.StudentPractices.AsNoTracking().Include(p => p.Topic)
+                    .SingleOrDefaultAsync(p => p.Id == claim.TargetId, stopping);
+                if (practice == null || practice.Topic == null || string.IsNullOrEmpty(practice.CloudFileId))
+                    return null;
+                allowed = CanResumePractice(practice, DateTime.Now) && practice.Topic.IsPublished &&
+                    await PracticeStudentStillAuthorizedAsync(db, practice, stopping);
+            }
+
+            string permissionId = null;
+            if (allowed)
+                permissionId = await storage.OpenPracticeFileAsync(practice.CloudFileId, practice.PermissionId, claim.StudentEmail);
+            int duration = practice.Topic.DefaultDurationMinutes > 0 ? practice.Topic.DefaultDurationMinutes : 45;
+
+            return async (db, ct) =>
+            {
+                await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, practice.Id);
+                var current = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == practice.Id, ct);
+                if (current == null)
+                    return false;
+                if (permissionId != null)
+                    current.PermissionId = permissionId;
+                var now = DateTime.Now;
+                bool stillAuthorized = current.Topic?.IsPublished == true &&
+                    await PracticeStudentStillAuthorizedAsync(db, current, ct);
+                if (permissionId != null && CanResumePractice(current, now) && stillAuthorized)
+                {
+                    if (current.AccessMode != WorkspaceAccessMode.AnyoneCanEdit || !current.EditExpiresAt.HasValue)
+                        current.EditExpiresAt = now.AddMinutes(duration);
+                    current.AccessMode = WorkspaceAccessMode.AnyoneCanEdit;
+                    current.Status = PracticeStatus.InProgress;
+                    claim.KeepCompleted = true;
+                }
+                else if (permissionId != null || current.EditExpiresAt <= now || !stillAuthorized)
+                {
+                    // If scope changed during the grant, pause the practice before handing it to the lock job.
+                    if (!stillAuthorized && current.Status == PracticeStatus.InProgress)
+                        PracticeWorkspaceService.MarkPracticeClosed(current, now, submitted: false);
+                    await EnqueueExpiryLockAsync(db, current.Id);
+                }
+                return false;
+            };
+        }
+
         private static async Task<ApplyResult> LockPracticeFileAsync(IPracticeFileStorage storage, Claim claim, CancellationToken stopping)
         {
             StudentPractice practice;
@@ -454,6 +599,8 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
                 var tracked = await db.StudentPractices.FindAsync(ct, practice.Id);
                 if (FinalizeExpiryLock(tracked, DateTime.Now))
                     await EnqueueAsync(db, PracticeDriveJobKind.ShareSubmittedPracticeFile, tracked.Id);
+                if (tracked != null)
+                    await CancelPendingAsync(db, PracticeDriveJobKind.ReopenPracticeFile, tracked.Id);
                 return false;
             };
         }
@@ -516,7 +663,16 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", claim.Id
                 var job = await db.PracticeDriveJobs.FindAsync(stopping, claim.Id);
                 if (error == null)
                 {
-                    db.PracticeDriveJobs.Remove(job);
+                    if (claim.KeepCompleted)
+                    {
+                        job.LeaseToken = null;
+                        job.LeaseUntilUtc = null;
+                        job.AvailableAtUtc = null;
+                        job.FailedAtUtc = null;
+                        job.LastError = null;
+                    }
+                    else
+                        db.PracticeDriveJobs.Remove(job);
                 }
                 else
                 {
@@ -557,6 +713,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", claim.Id
 
         internal static void Start()
         {
+            if (QaIsolation.Enabled) return;
             if (HostingEnvironment.IsHosted && Interlocked.Exchange(ref _started, 1) == 0)
                 _ = new PracticeDriveQueueWorker();
         }
@@ -569,6 +726,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", claim.Id
 
         internal static void Wake()
         {
+            if (QaIsolation.Enabled) return;
             if (!HostingEnvironment.IsHosted || Interlocked.Exchange(ref _running, 1) != 0)
                 return;
             try
@@ -586,6 +744,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", claim.Id
         {
             try
             {
+                if (QaIsolation.Enabled) return;
                 if (DateTime.UtcNow >= _nextSweepUtc)
                 {
                     _nextSweepUtc = DateTime.UtcNow.AddSeconds(15);

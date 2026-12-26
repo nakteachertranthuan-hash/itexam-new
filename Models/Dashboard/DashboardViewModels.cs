@@ -14,7 +14,7 @@ namespace itexam_v2.Models.Dashboard
         public string ExamTitle { get; set; }
         public string StudentName { get; set; }
         public string ClassName { get; set; }
-        public decimal TotalScore { get; set; }
+        public decimal? TotalScore { get; set; }
         public ExamAttemptStatus Status { get; set; }
         public DateTime StartTime { get; set; }
         public DateTime? SubmitTime { get; set; }

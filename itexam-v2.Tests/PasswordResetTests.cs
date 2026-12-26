@@ -297,10 +297,10 @@ namespace itexam_v2.Tests
         }
 
         [Test]
-        public void ShippedConfig_PointsDriveAtTheSameDeploymentKeyAsEmail()
+        public void DocumentedConfig_PointsDriveAtTheSameDeploymentKeyAsEmail()
         {
             string path = System.IO.Path.GetFullPath(System.IO.Path.Combine(
-                TestContext.CurrentContext.TestDirectory, "..", "..", "..", "AppSettings.config"));
+                TestContext.CurrentContext.TestDirectory, "..", "..", "..", "AppSettings.example.config"));
             string config = System.IO.File.ReadAllText(path);
 
             var drive = System.Text.RegularExpressions.Regex.Match(config,

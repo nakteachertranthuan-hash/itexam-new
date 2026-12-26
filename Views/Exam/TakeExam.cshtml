@@ -449,6 +449,9 @@
         const studentAnswersMap = {};
         const savedVersions = new Map();
         const pendingAnswers = new Map();
+        // Immutable request per question until its ACK is known. A newer local edit cannot
+        // borrow a version from an unacknowledged request, even after a network timeout.
+        const unconfirmedAnswers = new Map();
         const savingQuestions = new Set();
         const retryTimers = new Map();
         const retryDelays = [1000, 3000];
@@ -484,12 +487,28 @@
                 savedVersions.set(qId, version);
                 const draftJson = readDraft(qId);
                 const stored = parseJsonSafe(draftJson);
-                const draft = stored && stored.baseVersion === version && typeof stored.json === 'string'
+                const draft = !isPreviewMode && stored && typeof stored.json === 'string'
                     ? parseJsonSafe(stored.json) : null;
-                const savedAns = draft || serverAnswer;
+                let savedAns = serverAnswer;
                 if (draft && JSON.stringify(draft) !== JSON.stringify(serverAnswer)) {
-                    pendingAnswers.set(qId, { json: stored.json, stored: draftJson, retries: 0, failed: false });
-                } else if (draftJson) {
+                    let recoverable = stored.baseVersion === version;
+                    const prior = stored.unconfirmed;
+                    // The server already committed the exact earlier autosave; after reload
+                    // the newer local edit can use that verified version.
+                    if (!recoverable && prior && nextRevision(prior.baseVersion) === version &&
+                        JSON.stringify(parseJsonSafe(prior.json)) === JSON.stringify(serverAnswer)) {
+                        recoverable = true;
+                    } else if (recoverable && prior && prior.baseVersion === version &&
+                        typeof prior.json === 'string') {
+                        unconfirmedAnswers.set(qId, { json: prior.json, baseVersion: prior.baseVersion, retries: 0 });
+                    }
+                    const entry = { json: stored.json, baseVersion: recoverable ? version : stored.baseVersion,
+                        stored: draftJson, retries: 0, failed: !recoverable, conflict: !recoverable,
+                        staleOnLoad: !recoverable,
+                        failureMessage: recoverable ? null : 'Có bản nháp cũ chưa lưu. Hãy kiểm tra đáp án máy chủ và chọn lại nếu muốn sửa.' };
+                    pendingAnswers.set(qId, entry);
+                    if (recoverable) savedAns = draft;
+                } else if (draft && draftJson) {
                     discardDraft(qId, draftJson);
                 }
                 const $container = $('#interactive-' + qId);
@@ -1017,6 +1036,11 @@
             $container.append($status, $preview);
         }
 
+        function nextRevision(version) {
+            // Treat SQL bigint revisions as strings, never lossy JavaScript Numbers.
+            try { return (BigInt(version) + BigInt(1)).toString(); } catch (e) { return null; }
+        }
+
         function recordAndAutoSave(questionId, answerObj) {
             if (isSubmitting || expirySubmission) return;
             const jsonString = JSON.stringify(answerObj);
@@ -1026,7 +1050,11 @@
                 return;
             }
             cancelRetry(questionId);
-            const entry = { json: jsonString, retries: 0, failed: false };
+            const previous = pendingAnswers.get(questionId);
+            const blocked = previous && previous.conflict && !previous.staleOnLoad;
+            const entry = { json: jsonString, baseVersion: savedVersions.get(questionId), retries: 0,
+                failed: !!blocked, conflict: !!blocked,
+                failureMessage: blocked ? previous.failureMessage : null };
             writeDraft(questionId, entry);
             pendingAnswers.set(questionId, entry);
             updatePaletteProgress();
@@ -1044,7 +1072,9 @@
 
         function writeDraft(questionId, entry) {
             try {
-                const serialized = JSON.stringify({ json: entry.json, baseVersion: savedVersions.get(questionId) });
+                const prior = unconfirmedAnswers.get(questionId);
+                const serialized = JSON.stringify({ json: entry.json, baseVersion: entry.baseVersion,
+                    unconfirmed: prior ? { json: prior.json, baseVersion: prior.baseVersion } : null });
                 localStorage.setItem(draftKey + ':' + questionId, serialized);
                 entry.stored = serialized;
                 storageAvailable = true;
@@ -1069,19 +1099,25 @@
         }
 
         function saveQuestion(questionId) {
-            const entry = pendingAnswers.get(questionId);
-            if (!entry || isSubmitting || expirySubmission || savingQuestions.has(questionId)) return;
+            const latestAtStart = pendingAnswers.get(questionId);
+            if (!latestAtStart || latestAtStart.conflict || isSubmitting || expirySubmission || savingQuestions.has(questionId)) return;
             if (navigator.onLine === false) {
-                entry.failed = true;
+                latestAtStart.failed = true;
                 updatePaletteProgress();
                 return;
             }
 
+            const entry = unconfirmedAnswers.get(questionId) || {
+                json: latestAtStart.json, baseVersion: latestAtStart.baseVersion, retries: 0
+            };
+            unconfirmedAnswers.set(questionId, entry);
+            writeDraft(questionId, latestAtStart);
             savingQuestions.add(questionId);
-            entry.failed = false;
-            entry.failureMessage = null;
+            latestAtStart.failed = false;
+            latestAtStart.failureMessage = null;
             updatePaletteProgress();
             let shouldRetry = false;
+            let acknowledged = false;
             $.ajax({
                 url: '@Url.Action("SaveAnswer", "Exam")',
                 type: 'POST',
@@ -1091,32 +1127,49 @@
                     __RequestVerificationToken: getAntiForgeryToken(),
                     AttemptId: attemptId,
                     QuestionId: questionId,
-                    StudentAnswerJson: entry.json
+                    StudentAnswerJson: entry.json,
+                    ExpectedAnswerRevision: entry.baseVersion
                 },
                 success: function (res) {
                     const latest = pendingAnswers.get(questionId);
-                    if (res && res.IsSuccess) {
+                    if (res && res.IsSuccess && typeof res.Data === 'string' && /^\d+$/.test(res.Data)) {
+                        acknowledged = true;
+                        unconfirmedAnswers.delete(questionId);
                         savedVersions.set(questionId, res.Data);
                         lastSavedAt = new Date();
-                        if (latest === entry) {
+                        if (latest && latest.json === entry.json) {
                             pendingAnswers.delete(questionId);
-                            discardDraft(questionId, entry.stored);
-                        } else if (latest && readDraft(questionId) === latest.stored) {
-                            writeDraft(questionId, latest);
+                            discardDraft(questionId, latest.stored);
+                        } else if (latest) {
+                            latest.baseVersion = res.Data;
+                            if (readDraft(questionId) === latest.stored) writeDraft(questionId, latest);
                         }
-                    } else if (latest === entry) {
-                        entry.failed = true;
-                        entry.failureMessage = res && res.Message;
+                        // Expiry snapshot contains the user's last pre-expiry choice. It may
+                        // use a newly acknowledged revision from an earlier autosave.
+                        if (expirySubmission) {
+                            expirySubmission.answers.forEach(function (answer) {
+                                if (answer.QuestionId === questionId &&
+                                    answer.ExpectedAnswerRevision === entry.baseVersion) {
+                                    answer.ExpectedAnswerRevision = res.Data;
+                                }
+                            });
+                        }
+                    } else if (latest) {
+                        latest.failed = true;
+                        latest.conflict = !!(res && res.Data === 'conflict');
+                        latest.failureMessage = res && res.Message;
+                        if (latest.conflict) unconfirmedAnswers.delete(questionId);
                     }
                 },
                 error: function (xhr) {
-                    entry.failed = true;
+                    const latest = pendingAnswers.get(questionId);
+                    if (latest) latest.failed = true;
                     shouldRetry = xhr.status === 0 || xhr.status === 408 || xhr.status === 429 || xhr.status >= 500;
                 },
                 complete: function () {
                     savingQuestions.delete(questionId);
                     updatePaletteProgress();
-                    if (pendingAnswers.get(questionId) !== entry) {
+                    if (acknowledged && pendingAnswers.has(questionId)) {
                         saveQuestion(questionId);
                     } else if (shouldRetry && !isSubmitting && !expirySubmission && navigator.onLine !== false && entry.retries < retryDelays.length) {
                         const delay = retryDelays[entry.retries++];
@@ -1134,6 +1187,8 @@
             pendingAnswers.forEach(function (entry, questionId) {
                 cancelRetry(questionId);
                 entry.retries = 0;
+                const prior = unconfirmedAnswers.get(questionId);
+                if (prior) prior.retries = 0;
                 saveQuestion(questionId);
             });
         }
@@ -1566,11 +1621,14 @@
         }
 
         function collectFinalAnswers() {
-            return Array.from(pendingAnswers, function ([qId, entry]) {
+            return Array.from(pendingAnswers).filter(function ([qId, entry]) {
+                return !entry.conflict;
+            }).map(function ([qId, entry]) {
                 return {
                     AttemptId: attemptId,
                     QuestionId: parseInt(qId, 10),
-                    StudentAnswerJson: entry.json
+                    StudentAnswerJson: entry.json,
+                    ExpectedAnswerRevision: entry.baseVersion
                 };
             });
         }
@@ -1591,7 +1649,7 @@
             submitExamNow(true, keepalive);
         }
 
-        function submitExamNow(isTimeout, keepalive) {
+        function submitExamNow(isTimeout, keepalive, waitedForSaves, acceptedConflictIds) {
             if (isSubmitting) return;
             isSubmitting = true;
             if (closeExamFocusCover) closeExamFocusCover();
@@ -1609,6 +1667,27 @@
                 didOpen: function () { Swal.showLoading(); }
             });
 
+            // Let currently outstanding autosaves finish before composing a manual submission.
+            // If the response is lost or time expires, SQL CAS remains the authority.
+            if (!isTimeout && !waitedForSaves && savingQuestions.size) {
+                const waitUntil = performance.now() + 8500;
+                const waitForSaves = function () {
+                    if (savingQuestions.size && !expirySubmission && performance.now() < waitUntil) {
+                        setTimeout(waitForSaves, 100);
+                        return;
+                    }
+                    isSubmitting = false;
+                    submitExamNow(!!expirySubmission, keepalive, true, acceptedConflictIds);
+                };
+                setTimeout(waitForSaves, 100);
+                return;
+            }
+            if (!isTimeout && !expirySubmission && Array.from(pendingAnswers).some(function ([qid, entry]) {
+                return entry.conflict && !(acceptedConflictIds || []).includes(qid);
+            })) {
+                showSubmitError('Phát hiện đáp án xung đột khi đang nộp. Hãy kiểm tra lại hoặc xác nhận dùng đáp án đã lưu trên máy chủ.');
+                return;
+            }
             const finalAnswers = expirySubmission ? expirySubmission.answers : collectFinalAnswers();
             const url = '@Url.Action("SubmitExam", "Exam")';
             const data = {
@@ -1889,8 +1968,14 @@
                     const labels = flaggedList.map(function (f) { return 'Câu ' + f.order; }).join(', ');
                     warnings.push('Bạn đang đánh dấu ' + flaggedList.length + ' câu cần xem lại: ' + labels + '.');
                 }
-                if (pendingAnswers.size > 0) {
-                    warnings.push('Còn ' + pendingAnswers.size + ' câu chưa lưu (sẽ được gửi cùng bài nộp nếu còn trong thời hạn).');
+                const conflictIds = Array.from(pendingAnswers).filter(function ([qid, entry]) { return entry.conflict; })
+                    .map(function ([qid]) { return qid; });
+                const conflicts = conflictIds.length;
+                if (conflicts > 0) {
+                    warnings.push('Có ' + conflicts + ' câu xung đột phiên bản. Nếu vẫn nộp, hệ thống sử dụng đáp án đã lưu trên máy chủ cho các câu này.');
+                }
+                if (pendingAnswers.size > conflicts) {
+                    warnings.push('Còn ' + (pendingAnswers.size - conflicts) + ' câu chưa lưu (sẽ được gửi cùng bài nộp nếu còn trong thời hạn và không xung đột phiên bản).');
                 }
                 const confirmText = warnings.length > 0
                     ? warnings.join(' ') + ' Bạn có chắc chắn muốn nộp bài không?'
@@ -1906,7 +1991,7 @@
                 }).then(function (result) {
                     if (isSubmitting || $('#btn-submit-exam').prop('disabled')) return;
                     if (result.isConfirmed) {
-                        submitExamNow(false);
+                        submitExamNow(false, false, false, conflictIds);
                     } else if (flaggedList.length > 0) {
                         scrollToQuestion(flaggedList[0].questionId);
                     }

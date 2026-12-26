@@ -1,0 +1,37 @@
+# Self-contained synthetic lab. Runs only when this tool/workflow changes on the audit branch.
+name: ITExam ephemeral IIS load lab
+on:
+  push:
+    branches:
+      - refactor/technical-audit-phase-1
+    paths:
+      - '.github/workflows/itexam-ephemeral-iis-load.yml'
+      - 'tools/Invoke-CiIisLoadLab.ps1'
+permissions:
+  contents: read
+concurrency:
+  group: itexam-isolated-load-lab
+  cancel-in-progress: false
+jobs:
+  lab:
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/refactor/technical-audit-phase-1'
+    runs-on: windows-2022
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Full IIS and local SQL Express synthetic lab
+        env:
+          LAB_RUNNER_ENV: ${{ runner.environment }}
+        shell: powershell
+        run: |
+          & .\tools\Invoke-CiIisLoadLab.ps1
+      - name: Upload synthetic lab evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: itexam-isolated-iis-load-evidence
+          path: ${{ runner.temp }}/itexam-iis-load-lab/report
+          if-no-files-found: ignore
+          retention-days: 3

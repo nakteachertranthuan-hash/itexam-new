@@ -44,7 +44,7 @@ namespace itexam_v2.Services.CloudStorage
 
         public CloudProviderType ProviderType => CloudProviderType.GoogleDrive;
 
-        public GoogleDriveStorageProvider() : this(() => _privatePracticeDrive.Value, _sharedInstructionCache, () => _driveService.Value) { }
+        public GoogleDriveStorageProvider() : this(() => _privatePracticeDrive.Value, _sharedInstructionCache, () => _driveService.Value) { QaIsolation.ThrowIfEnabled(); }
 
         internal GoogleDriveStorageProvider(Func<DriveService> getPracticeDrive, PracticeInstructionPdfCache instructionCache = null,
             Func<DriveService> getLegacyPracticeDrive = null)
@@ -65,6 +65,7 @@ namespace itexam_v2.Services.CloudStorage
 
         private static GoogleCredential LoadCredentialSync()
         {
+            QaIsolation.ThrowIfEnabled();
             string physicalPath = ResolveServiceAccountKeyFile(
                 ConfigurationManager.AppSettings["GoogleDrive:ServiceAccountKeyPath"], HostingEnvironment.MapPath);
 
@@ -109,8 +110,11 @@ namespace itexam_v2.Services.CloudStorage
             }
         }
 
-        private static DriveService CreateDriveService() =>
-            new DriveService(DriveInitializer(_credential.Value, "itexam_v2_CloudWorkspace"));
+        private static DriveService CreateDriveService()
+        {
+            QaIsolation.ThrowIfEnabled();
+            return new DriveService(DriveInitializer(_credential.Value, "itexam_v2_CloudWorkspace"));
+        }
 
         internal static BaseClientService.Initializer DriveInitializer(Google.Apis.Http.IConfigurableHttpClientInitializer credential,
             string applicationName) =>
@@ -124,6 +128,7 @@ namespace itexam_v2.Services.CloudStorage
 
         private static DriveService CreatePracticeDriveService()
         {
+            QaIsolation.ThrowIfEnabled();
             var owner = ConfigurationManager.AppSettings["GoogleDrive:PrivatePracticeOwner"]?.Trim();
             if (string.IsNullOrWhiteSpace(owner))
             {

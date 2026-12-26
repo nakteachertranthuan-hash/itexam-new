@@ -1,0 +1,184 @@
+name: ITExam Windows audit verification
+on:
+  push:
+    branches:
+      - refactor/technical-audit-phase-1
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: itexam-audit-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: microsoft/setup-msbuild@v2
+      - name: Prepare disposable configuration
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item AppSettings.example.config AppSettings.config
+          $cs = 'Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_CI_Unused;Integrated Security=True;Connect Timeout=30'
+          Set-Content -Path App_Data/ITExamConfig/connectionStrings.config -Value "<connectionStrings><add name=`"ItExamDbConnection`" connectionString=`"$cs`" providerName=`"System.Data.SqlClient`" /></connectionStrings>" -Encoding UTF8
+          $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+          $validation = New-Object byte[] 64
+          $decryption = New-Object byte[] 32
+          $rng.GetBytes($validation)
+          $rng.GetBytes($decryption)
+          $rng.Dispose()
+          $vk = [BitConverter]::ToString($validation).Replace('-', '')
+          $dk = [BitConverter]::ToString($decryption).Replace('-', '')
+          Set-Content -Path App_Data/ITExamConfig/machineKey.config -Value "<machineKey validationKey=`"$vk`" decryptionKey=`"$dk`" validation=`"HMACSHA256`" decryption=`"AES`" />" -Encoding UTF8
+      - name: Verify load harness offline
+        shell: powershell
+        run: |
+          node loadtest/test_staging.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node loadtest/test_drive_poll.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Content -Raw loadtest/exam.js | node --input-type=module --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B loadtest/test_reconcile.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Restore NuGet packages
+        run: nuget restore itexam-v2.sln -NonInteractive
+      - name: Build Release with Razor compilation
+        run: msbuild itexam-v2.sln /m /p:Configuration=Release /p:MvcBuildViews=true /verbosity:minimal
+      - name: Start private SQL Server LocalDB
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $localdb = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
+          if (-not $localdb) {
+            $localdb = Get-ChildItem "$env:ProgramFiles\Microsoft SQL Server" -Filter SqlLocalDB.exe -Recurse -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          }
+          if (-not $localdb) { throw 'SQL Server LocalDB executable missing on runner' }
+          $exe = if ($localdb.Source) { $localdb.Source } else { $localdb.FullName }
+          # SqlLocalDB can print a startup failure yet return exit code 0.
+          # Verify a real SQL connection/query before letting NUnit run.
+          $ready = $false
+          $probeCs = 'Data Source=(localdb)\ITExam_CI;Initial Catalog=master;Integrated Security=True;Connect Timeout=10;Pooling=False'
+          for ($trial = 1; $trial -le 3 -and -not $ready; $trial++) {
+            Write-Host "Private LocalDB startup attempt $trial of 3"
+            if ($trial -gt 1) {
+              # This fixed-name instance exists only on the disposable hosted Windows runner.
+              & $exe stop ITExam_CI -k
+              & $exe delete ITExam_CI
+              Start-Sleep -Seconds 3
+            }
+            & $exe create ITExam_CI
+            $createExit = $LASTEXITCODE
+            & $exe start ITExam_CI
+            $startExit = $LASTEXITCODE
+            & $exe info ITExam_CI
+            Write-Host "SqlLocalDB create exit=$createExit; start exit=$startExit"
+            $probe = [System.Data.SqlClient.SqlConnection]::new($probeCs)
+            try {
+              $probe.Open()
+              $cmd = $probe.CreateCommand()
+              try {
+                $cmd.CommandTimeout = 10
+                $cmd.CommandText = "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128))"
+                $version = [string]$cmd.ExecuteScalar()
+                if ([string]::IsNullOrWhiteSpace($version)) { throw 'SQL Server returned no version' }
+                Write-Host "SQL health probe passed: LocalDB version $version"
+                $ready = $true
+              } finally { $cmd.Dispose() }
+            } catch {
+              Write-Warning "LocalDB SQL health probe failed: $($_.Exception.Message)"
+              $errorLog = Join-Path $env:LOCALAPPDATA 'Microsoft\Microsoft SQL Server Local DB\Instances\ITExam_CI\error.log'
+              if (Test-Path $errorLog) { Get-Content $errorLog -Tail 20 -ErrorAction Continue }
+              if ($trial -lt 3) { Start-Sleep -Seconds 5 }
+            } finally { $probe.Dispose() }
+          }
+          if (-not $ready) { throw 'Private LocalDB did not become SQL-ready after three attempts; NUnit must not run against an unavailable instance.' }
+          & $exe info ITExam_CI
+          $suffix = "${{ github.run_id }}_${{ github.run_attempt }}"
+          $prefix = 'Data Source=(localdb)\ITExam_CI;Integrated Security=True;Connect Timeout=30;Initial Catalog='
+          "ITEXAM_ATTEMPT_TEST_SQL=${prefix}ITExam_AttemptRace_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_DRIVE_QUEUE_TEST_SQL=${prefix}ITExam_DriveQueue_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_MIGRATION_TEST_SQL=${prefix}ITExam_Migration_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_USER_IMPORT_TEST_SQL=${prefix}ITExam_UserImport_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_CLASS_CAP_TEST_SQL=${prefix}ITExam_ClassCap_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ITEXAM_PRESENCE_TEST_SQL=${prefix}ITExam_Presence_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          if (-not (Test-Path 'itexam-v2.Tests/bin/Release/EntityFramework.SqlServer.dll')) { throw 'EF SQL provider missing from regression output' }
+          # NUnitLite executable needs an EF provider and a safe named connection.
+          $cfg = @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <configSections>
+              <section name="entityFramework" type="System.Data.Entity.Internal.ConfigFile.EntityFrameworkSection, EntityFramework" requirePermission="false"/>
+            </configSections>
+            <connectionStrings>
+              <add name="ItExamDbConnection" connectionString="Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_CI_Unused;Integrated Security=True" providerName="System.Data.SqlClient"/>
+            </connectionStrings>
+            <entityFramework><providers><provider invariantName="System.Data.SqlClient" type="System.Data.Entity.SqlServer.SqlProviderServices, EntityFramework.SqlServer"/></providers></entityFramework>
+          </configuration>
+          '@
+          Set-Content -Path 'itexam-v2.Tests/bin/Release/itexam-v2.Tests.exe.config' -Value $cfg -Encoding UTF8
+      - name: Run NUnit regression and SQL integration tests
+        shell: powershell
+        run: |
+          & .\itexam-v2.Tests\bin\Release\itexam-v2.Tests.exe --result=TestResult.xml --labels=On
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [xml]$report = Get-Content TestResult.xml
+          if ([int]$report.'test-run'.failed -ne 0 -or [int]$report.'test-run'.skipped -ne 0 -or [int]$report.'test-run'.inconclusive -ne 0 -or
+              [int]$report.'test-run'.passed -le 0 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
+            throw 'NUnit did not pass every test (including skipped/inconclusive cases)'
+          }
+          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded')) {
+            $node = $report.SelectSingleNode("//test-case[@name='$test']")
+            if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory SQL test did not pass: $test" }
+          }
+          $pinnedSubmitCases = @(
+            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("pinned-removed",False,False)',
+            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("pinned-timeout",True,False)',
+            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("legacy-type",False,True)',
+            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("legacy-max",True,True)',
+            'itexam_v2.Tests.ActiveExamAttemptTests.SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead("mixed",False,True)'
+          )
+          foreach ($fullName in $pinnedSubmitCases) {
+            $node = $report.SelectSingleNode("//test-case[@fullname='$fullName']")
+            if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory pinned-submit SQL case did not pass: $fullName" }
+          }
+      - name: Publish NUnit results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: itexam-nunit-results
+          path: TestResult.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Create offline QA overlay
+        if: github.ref == 'refs/heads/refactor/technical-audit-phase-1'
+        shell: powershell
+        run: |
+          & .\tools\New-QAOverlay.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'itexam-qa-overlay') -SourceCommit $env:GITHUB_SHA
+      - name: Publish offline QA overlay (no deployment)
+        if: github.ref == 'refs/heads/refactor/technical-audit-phase-1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: itexam-qa-overlay
+          path: ${{ runner.temp }}/itexam-qa-overlay
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Compile offline QA SQL tools and generate review scripts
+        if: github.ref == 'refs/heads/refactor/technical-audit-phase-1'
+        shell: powershell
+        run: |
+          & .\tools\Build-QASqlTools.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'itexam-qa-sql-tools')
+      - name: Publish QA SQL tools and review-only scripts
+        if: github.ref == 'refs/heads/refactor/technical-audit-phase-1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: itexam-qa-sql-tools
+          path: ${{ runner.temp }}/itexam-qa-sql-tools
+          if-no-files-found: error
+          retention-days: 7

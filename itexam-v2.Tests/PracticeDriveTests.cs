@@ -955,23 +955,50 @@ namespace itexam_v2.Tests
             Assert.That(Encoding.ASCII.GetString(artifact.Content), Is.EqualTo("%PDF-exam"));
         }
 
-        [Test]
-        public void ExamPdfExportKeepsIoExceptionContractAfterExhausting503Retries()
+        [TestCase(0, 4)]
+        [TestCase(249, 3)]
+        [NonParallelizable]
+        public void ExamPdfExportKeepsIoExceptionContractAfterExhausting503Retries(int jitter, int expectedAttempts)
         {
             var http = new FakeDriveHandler();
-            for (int i = 0; i < DriveRetry.MaxAttempts; i++)
+            for (int i = 0; i < expectedAttempts; i++)
                 http.Expect("GET", "/files/workspace/export", DriveError(503, "backendError"),
                     status: HttpStatusCode.ServiceUnavailable);
+            var originalDelay = DriveRetry.Delay;
+            var originalJitter = DriveRetry.NextJitterMilliseconds;
+            var waits = new List<TimeSpan>();
             using (var slots = new SemaphoreSlim(1, 1))
             using (var drive = NewThrottledDrive(http, slots))
             {
-                var error = Assert.ThrowsAsync<IOException>(() => new GoogleDriveStorageProvider(() => drive)
-                    .ExportPracticePdfAsync("workspace", usesPrivateStorage: true));
-                Assert.That(error.InnerException, Is.TypeOf<Google.GoogleApiException>());
-                Assert.That(((Google.GoogleApiException)error.InnerException).HttpStatusCode,
-                    Is.EqualTo(HttpStatusCode.ServiceUnavailable));
-                Assert.That(slots.CurrentCount, Is.EqualTo(1));
-                http.AssertDone();
+                try
+                {
+                    DriveRetry.NextJitterMilliseconds = () => jitter;
+                    DriveRetry.Delay = wait =>
+                    {
+                        Assert.That(slots.CurrentCount, Is.EqualTo(1), "No slot should be held during backoff.");
+                        waits.Add(wait);
+                        return Task.CompletedTask;
+                    };
+                    var error = Assert.ThrowsAsync<IOException>(() => new GoogleDriveStorageProvider(() => drive)
+                        .ExportPracticePdfAsync("workspace", usesPrivateStorage: true));
+                    Assert.That(error.InnerException, Is.TypeOf<Google.GoogleApiException>());
+                    Assert.That(((Google.GoogleApiException)error.InnerException).HttpStatusCode,
+                        Is.EqualTo(HttpStatusCode.ServiceUnavailable));
+                    Assert.That(slots.CurrentCount, Is.EqualTo(1));
+                    // 0ms jitter: all four attempts, 3500ms planned wait.
+                    // 249ms jitter: fourth attempt would require 4247ms, exceeding the 4s wait budget.
+                    Assert.That(waits.Select(wait => wait.TotalMilliseconds),
+                        Is.EqualTo(jitter == 0 ? new[] { 500d, 1000d, 2000d } : new[] { 749d, 1249d }));
+                    Assert.That(waits.Sum(wait => wait.TotalMilliseconds), Is.LessThanOrEqualTo(4000));
+                    if (jitter == 0)
+                        Assert.That(expectedAttempts, Is.EqualTo(DriveRetry.MaxAttempts));
+                    http.AssertDone();
+                }
+                finally
+                {
+                    DriveRetry.Delay = originalDelay;
+                    DriveRetry.NextJitterMilliseconds = originalJitter;
+                }
             }
         }
 

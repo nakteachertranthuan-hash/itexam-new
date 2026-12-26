@@ -8,6 +8,7 @@ using System.Web.Hosting;
 using itexam_v2.Common.Enums;
 using itexam_v2.Data;
 using itexam_v2.Models.Entities;
+using itexam_v2.Services;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Exams;
@@ -24,6 +25,7 @@ namespace itexam_v2
     {
         public void Configuration(IAppBuilder app)
         {
+            if (QaIsolation.Enabled) return;
             GlobalHost.HubPipeline.AddModule(new RevalidateLoginAlertGroups());
             app.MapSignalR(new HubConfiguration { EnableJavaScriptProxies = false });
             ExamPracticeCaptureWorker.Start();

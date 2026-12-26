@@ -15,6 +15,7 @@ using itexam_v2.Common.Models;
 using itexam_v2.Data;
 using itexam_v2.Migrations;
 using itexam_v2.Models.Entities;
+using itexam_v2.Models.Exams;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Exams;
 using itexam_v2.Services.Questions;
@@ -36,6 +37,100 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback()
+        {
+            var configured = Environment.GetEnvironmentVariable("ITEXAM_MIGRATION_TEST_SQL");
+            if (string.IsNullOrWhiteSpace(configured))
+                Assert.Ignore("Set ITEXAM_MIGRATION_TEST_SQL for a fresh private LocalDB database.");
+
+            var sql = new SqlConnectionStringBuilder(configured);
+            Assert.That(sql.DataSource, Is.EqualTo(@"(localdb)\ITExam_CI").IgnoreCase);
+            Assert.That(sql.IntegratedSecurity, Is.True);
+            Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_Migration_"));
+            Assert.That(sql.AttachDBFilename, Is.Empty);
+            Assert.That(sql.FailoverPartner, Is.Empty);
+
+            const string previous = "202612240243030_AddExamFocusMonitoring";
+            const string latest = "202612250000000_AddExamResultPolicyAndAnswerRevision";
+            var migrator = new DbMigrator(new Configuration
+            {
+                TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
+            });
+
+            const string legacyPayload = "{\"selectedId\":\"A\"}";
+            int legacyExamId, legacyAnswerId;
+            migrator.Update();
+            Assert.That(migrator.GetPendingMigrations(), Is.Empty);
+            using (var db = OpenContext(sql.ConnectionString))
+            {
+                Assert.That(db.Database.CompatibleWithModel(true), Is.True, "Latest EF model must match migration history.");
+                var exam = db.Exams.Where(e => e.ExamQuestions.Any()).OrderBy(e => e.Id).First();
+                legacyExamId = exam.Id;
+                var questionId = db.ExamQuestions.Where(q => q.ExamId == exam.Id).OrderBy(q => q.OrderIndex).Select(q => q.QuestionId).First();
+                var student = db.Users.Single(u => u.Username == "hs_khoi6");
+                var attempt = new ExamAttempt
+                {
+                    ExamId = exam.Id, StudentId = student.Id, ClassId = student.ClassId,
+                    ExpiresAt = DateTime.Now.AddMinutes(15), Status = ExamAttemptStatus.Submitted, SubmitTime = DateTime.Now
+                };
+                db.ExamAttempts.Add(attempt);
+                db.SaveChanges();
+                var answer = new ExamAttemptAnswer
+                {
+                    AttemptId = attempt.Id, QuestionId = questionId, StudentAnswerJson = legacyPayload,
+                    AnswerRevision = 7, IsFlagged = true, EarnedScore = 1m, MaxScoreAtStart = 2m
+                };
+                db.ExamAttemptAnswers.Add(answer);
+                db.SaveChanges();
+                legacyAnswerId = answer.Id;
+                Assert.That(db.ExamAttemptAnswers.Single(a => a.Id == legacyAnswerId).AnswerRevision, Is.EqualTo(7L));
+            }
+            migrator.Update(previous);
+            using (var conn = new SqlConnection(sql.ConnectionString))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    command.CommandText = "SELECT CASE WHEN COL_LENGTH('dbo.Exams','AllowStudentViewResult') IS NULL AND COL_LENGTH('dbo.ExamAttemptAnswers','AnswerRevision') IS NULL THEN 1 ELSE 0 END";
+                    Assert.That(command.ExecuteScalar(), Is.EqualTo(1));
+                }
+            }
+
+            migrator.Update(latest);
+            using (var db = OpenContext(sql.ConnectionString))
+            {
+                Assert.That(db.Database.CompatibleWithModel(true), Is.True);
+                Assert.That(db.Exams.Any(), Is.True);
+                Assert.That(db.Exams.All(e => e.AllowStudentViewResult), Is.True, "Pre-existing exams retain disclosure.");
+                var migrated = db.ExamAttemptAnswers.Single(a => a.Id == legacyAnswerId);
+                Assert.That(migrated.AnswerRevision, Is.Zero);
+                Assert.That(migrated.StudentAnswerJson, Is.EqualTo(legacyPayload));
+                Assert.That(migrated.IsFlagged, Is.True);
+                Assert.That(migrated.EarnedScore, Is.EqualTo(1m));
+                Assert.That(db.ExamAttemptAnswers.All(a => a.AnswerRevision == 0), Is.True);
+                Assert.That(new Exam().AllowStudentViewResult, Is.False);
+            }
+            int newExamId;
+            using (var conn = new SqlConnection(sql.ConnectionString))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    // Exercise the actual SQL DEFAULT by omitting AllowStudentViewResult, as loadtest/seed.py does.
+                    command.CommandText = @"INSERT dbo.Exams (Grade,Title,DurationMinutes,MaxAttempts,ShuffleQuestions,ShuffleOptions,IsPublished,CreatedByUserId,CreatedAt,SchoolId,SubjectId)
+OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,MaxAttempts,ShuffleQuestions,ShuffleOptions,0,CreatedByUserId,GETDATE(),SchoolId,SubjectId FROM dbo.Exams WHERE Id = @examId";
+                    command.Parameters.AddWithValue("@examId", legacyExamId);
+                    newExamId = (int)command.ExecuteScalar();
+                }
+            }
+            using (var db = OpenContext(sql.ConnectionString))
+            {
+                Assert.That(db.Exams.Single(e => e.Id == newExamId).AllowStudentViewResult, Is.False);
+            }
+            Assert.That(migrator.GetPendingMigrations(), Is.Empty);
+        }
+
+        [Test]
         public async Task ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections()
         {
             var configured = Environment.GetEnvironmentVariable("ITEXAM_ATTEMPT_TEST_SQL");
@@ -43,11 +138,16 @@ namespace itexam_v2.Tests
                 Assert.Ignore("Set ITEXAM_ATTEMPT_TEST_SQL for a fresh local SQL Server database.");
 
             var sql = new SqlConnectionStringBuilder(configured);
-            Assert.That(sql.DataSource, Does.StartWith("127.0.0.1,"));
-            Assert.That(sql.DataSource.Substring("127.0.0.1,".Length).All(char.IsDigit), Is.True);
+            // Allow only an explicit private LocalDB instance or a numeric loopback TCP port.
+            bool isPrivateLocalDb = string.Equals(sql.DataSource, @"(localdb)\ITExam_CI", StringComparison.OrdinalIgnoreCase)
+                && sql.IntegratedSecurity;
+            bool isLoopback = sql.DataSource.StartsWith("127.0.0.1,", StringComparison.Ordinal)
+                && int.TryParse(sql.DataSource.Substring("127.0.0.1,".Length), out int port)
+                && port > 0 && port <= 65535;
+            Assert.That(isPrivateLocalDb || isLoopback, Is.True, "SQL test database must be local.");
+            Assert.That(sql.FailoverPartner, Is.Empty);
             Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_AttemptRace_"));
             Assert.That(sql.AttachDBFilename, Is.Empty);
-            Assert.That(sql.FailoverPartner, Is.Empty);
             string connectionString = sql.ConnectionString;
 
             var migrations = new Configuration { TargetDatabase = new DbConnectionInfo(connectionString, "System.Data.SqlClient") };
@@ -124,6 +224,66 @@ namespace itexam_v2.Tests
                 Assert.That(sqlError.Message, Does.Contain("UX_ExamAttempts_Active_ExamId_StudentId"));
             }
 
+            int attemptId;
+            int questionId;
+            using (var db = OpenContext(connectionString))
+            {
+                var attempt = db.ExamAttempts.Include(a => a.Answers).Single(a => a.ExamId == examId);
+                attemptId = attempt.Id;
+                questionId = attempt.Answers.Single().QuestionId;
+                Assert.That(attempt.Answers.Single().AnswerRevision, Is.Zero);
+            }
+            const string optionA = "{\"selectedId\":\"A\"}";
+            const string optionB = "{\"selectedId\":\"B\"}";
+            Func<long?, string, SaveAnswerInputModel> answerInput = (revision, payload) => new SaveAnswerInputModel
+            {
+                AttemptId = attemptId, QuestionId = questionId, StudentAnswerJson = payload,
+                ExpectedAnswerRevision = revision
+            };
+            string committed;
+            string stale;
+            using (var first = OpenContext(connectionString))
+            using (var second = OpenContext(connectionString))
+            {
+                var responses = await Task.WhenAll(
+                    Task.Run(() => Service(first, student).SaveSingleAnswerAsync(answerInput(0, optionA))),
+                    Task.Run(() => Service(second, student).SaveSingleAnswerAsync(answerInput(0, optionB))));
+                Assert.That(responses.Count(r => r.IsSuccess), Is.EqualTo(1));
+                Assert.That(responses.Single(r => !r.IsSuccess).Data, Is.EqualTo("conflict"));
+                Assert.That(responses.Single(r => r.IsSuccess).Data, Is.EqualTo("1"));
+                committed = responses[0].IsSuccess ? optionA : optionB;
+                stale = responses[0].IsSuccess ? optionB : optionA;
+            }
+            using (var db = OpenContext(connectionString))
+            {
+                var replay = await Service(db, student).SaveSingleAnswerAsync(answerInput(0, committed));
+                Assert.That(replay.IsSuccess, Is.True, replay.Message);
+                Assert.That(replay.Data, Is.EqualTo("1"));
+
+                var toggle = await Service(db, student).ToggleFlagQuestionAsync(new ToggleFlagQuestionInputModel
+                {
+                    AttemptId = attemptId, QuestionId = questionId, IsFlagged = true
+                });
+                Assert.That(toggle.IsSuccess, Is.True, toggle.Message);
+            }
+            using (var db = OpenContext(connectionString))
+            {
+                var response = await Service(db, student).SubmitAndGradeExamAsync(new SubmitExamInputModel
+                {
+                    AttemptId = attemptId,
+                    FinalAnswers = new System.Collections.Generic.List<SaveAnswerInputModel> { answerInput(0, stale) }
+                });
+                Assert.That(response.IsSuccess, Is.False, "A stale manual submission must not grade or overwrite the current answer.");
+            }
+            using (var db = OpenContext(connectionString))
+            {
+                var latest = db.ExamAttemptAnswers.Single(a => a.AttemptId == attemptId && a.QuestionId == questionId);
+                Assert.That(latest.StudentAnswerJson, Is.EqualTo(committed));
+                Assert.That(latest.AnswerRevision, Is.EqualTo(1));
+                Assert.That(latest.IsFlagged, Is.True);
+                Assert.That(db.ExamAttempts.Single(a => a.Id == attemptId).Status, Is.EqualTo(ExamAttemptStatus.Doing));
+            }
+
             using (var db = OpenContext(connectionString))
             {
                 var first = db.ExamAttempts.Include(a => a.Answers).Single(a => a.ExamId == examId);
@@ -155,6 +315,191 @@ namespace itexam_v2.Tests
                 Assert.That(capped.IsSuccess, Is.False);
                 Assert.That(db.ExamAttempts.Count(a => a.ExamId == examId), Is.EqualTo(2));
             }
+        }
+
+        [TestCase("pinned-removed", false, false)]
+        [TestCase("pinned-timeout", true, false)]
+        [TestCase("legacy-type", false, true)]
+        [TestCase("legacy-max", true, true)]
+        [TestCase("mixed", false, true)]
+        public async Task SubmitPinnedOrdinaryUsesSnapshotWithoutLiveQuestionRead(string scenario, bool timeout, bool expectLiveRead)
+        {
+            var configured = Environment.GetEnvironmentVariable("ITEXAM_ATTEMPT_TEST_SQL");
+            if (string.IsNullOrWhiteSpace(configured))
+                Assert.Ignore("Set ITEXAM_ATTEMPT_TEST_SQL for a fresh private LocalDB database.");
+            var sql = new SqlConnectionStringBuilder(configured);
+            Assert.That(sql.DataSource, Is.EqualTo(@"(localdb)\ITExam_CI").IgnoreCase);
+            Assert.That(sql.IntegratedSecurity, Is.True);
+            Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_AttemptRace_"));
+            Assert.That(sql.FailoverPartner, Is.Empty);
+            Assert.That(sql.AttachDBFilename, Is.Empty);
+            Assert.That(System.Web.Hosting.HostingEnvironment.IsHosted, Is.False, "A synthetic Drive job must never wake a live worker.");
+            string connectionString = sql.ConnectionString;
+            new DbMigrator(new Configuration { TargetDatabase = new DbConnectionInfo(connectionString, "System.Data.SqlClient") }).Update();
+
+            bool mixed = scenario == "mixed";
+            bool hidden = scenario == "pinned-removed";
+            const string optionA = "{\"selectedId\":\"A\"}";
+            const string optionB = "{\"selectedId\":\"B\"}";
+            var student = new UserSessionModel { Role = UserRole.Student, Grade = GradeLevel.Grade6 };
+            int examId, choiceId;
+            int? cloudId = null;
+            using (var db = OpenContext(connectionString))
+            {
+                var account = db.Users.Single(u => u.Username == "hs_khoi6");
+                student.UserId = account.Id;
+                student.SchoolId = account.SchoolId;
+                student.ClassId = account.ClassId;
+                var choice = new Question
+                {
+                    Grade = GradeLevel.Grade6, SchoolId = account.SchoolId, CreatedByUserId = account.Id,
+                    QuestionType = QuestionType.SingleChoice, ContentHtml = "<p>QA choice</p>",
+                    OptionsJson = "{\"options\":[{\"id\":\"A\",\"text\":\"Yes\"},{\"id\":\"B\",\"text\":\"No\"}]}",
+                    AnswerKeyJson = optionA
+                };
+                var exam = new Exam
+                {
+                    Title = "QA pinned submit " + scenario + " " + Guid.NewGuid().ToString("N"),
+                    Grade = GradeLevel.Grade6, IsPublished = true, MaxAttempts = 1,
+                    SchoolId = account.SchoolId, CreatedByUserId = account.Id,
+                    AllowStudentViewResult = !hidden, EnableFocusMonitoring = false,
+                    ShuffleQuestions = false, ShuffleOptions = false
+                };
+                exam.ExamQuestions.Add(new ExamQuestion { Question = choice, Score = mixed ? 7m : 0.125m, OrderIndex = 1 });
+                Question cloud = null;
+                if (mixed)
+                {
+                    cloud = new Question
+                    {
+                        Grade = GradeLevel.Grade6, SchoolId = account.SchoolId, CreatedByUserId = account.Id,
+                        QuestionType = QuestionType.CloudPractice, ContentHtml = "<p>QA practice</p>",
+                        OptionsJson = "{\"appType\":1,\"templateFileId\":null}", AnswerKeyJson = "{\"rubric\":\"QA\"}"
+                    };
+                    exam.ExamQuestions.Add(new ExamQuestion { Question = cloud, Score = 3m, OrderIndex = 2 });
+                }
+                db.Exams.Add(exam);
+                await db.SaveChangesAsync();
+                examId = exam.Id;
+                choiceId = choice.Id;
+                cloudId = cloud?.Id;
+            }
+
+            int attemptId;
+            using (var db = OpenContext(connectionString))
+            {
+                var start = await Service(db, student).StartOrResumeAttemptAsync(examId, null);
+                Assert.That(start.IsSuccess, Is.True, start.Message);
+                attemptId = start.Data.AttemptId;
+            }
+            using (var db = OpenContext(connectionString))
+            {
+                var saved = await Service(db, student).SaveSingleAnswerAsync(new SaveAnswerInputModel
+                {
+                    AttemptId = attemptId, QuestionId = choiceId, StudentAnswerJson = optionA, ExpectedAnswerRevision = 0
+                });
+                Assert.That(saved.IsSuccess, Is.True, saved.Message);
+                Assert.That(saved.Data, Is.EqualTo("1"));
+            }
+
+            using (var db = OpenContext(connectionString))
+            {
+                var attempt = db.ExamAttempts.Include(a => a.Answers).Single(a => a.Id == attemptId);
+                var answer = attempt.Answers.Single(a => a.QuestionId == choiceId);
+                var currentQuestion = db.Questions.Single(q => q.Id == choiceId);
+                currentQuestion.AnswerKeyJson = optionB; // Only legacy type fallback must see this edit.
+                var currentLink = db.ExamQuestions.Single(q => q.ExamId == examId && q.QuestionId == choiceId);
+                if (scenario == "pinned-removed")
+                    db.ExamQuestions.Remove(currentLink);
+                if (scenario == "legacy-type")
+                    answer.QuestionTypeAtStart = null;
+                if (scenario == "legacy-max")
+                {
+                    answer.MaxScoreAtStart = null;
+                    currentLink.Score = 0.250m;
+                }
+                if (timeout)
+                    attempt.ExpiresAt = DateTime.Now.AddSeconds(-5);
+                if (mixed)
+                {
+                    db.ExamPracticeArtifacts.Add(new ExamPracticeArtifact
+                    {
+                        AttemptId = attemptId, QuestionId = cloudId.Value, SchoolId = student.SchoolId.Value,
+                        StudentId = student.UserId, AppType = WorkspaceAppType.GoogleDocs,
+                        CloudFileId = "synthetic-only-no-network", PermissionId = "u:link:"
+                    });
+                }
+                await db.SaveChangesAsync();
+            }
+
+            decimal expectedScore = mixed ? 7m : scenario == "legacy-type" ? 0m : scenario == "legacy-max" ? 0.250m : 0.125m;
+            using (var db = OpenContext(connectionString))
+            using (var reads = new SubmitReadCounter(db))
+            {
+                DbInterception.Add(reads);
+                try
+                {
+                    var input = new SubmitExamInputModel { AttemptId = attemptId, IsTimeoutAutoSubmit = timeout };
+                    if (timeout)
+                        input.FinalAnswers = new System.Collections.Generic.List<SaveAnswerInputModel>
+                        {
+                            new SaveAnswerInputModel
+                            {
+                                AttemptId = attemptId, QuestionId = choiceId, StudentAnswerJson = optionB,
+                                ExpectedAnswerRevision = 0
+                            }
+                        };
+                    var result = await Service(db, student).SubmitAndGradeExamAsync(input);
+                    Assert.That(result.IsSuccess, Is.True, result.Message);
+                    Assert.That(result.Data.AttemptId, Is.EqualTo(attemptId));
+                    Assert.That(result.Data.TotalScore, Is.EqualTo(hidden ? (decimal?)null : expectedScore));
+                    Assert.That(result.Data.MaxPossibleScore, Is.EqualTo(hidden || scenario == "legacy-max" ? (decimal?)null : mixed ? 10m : 0.125m));
+                    Assert.That(reads.TransactionalReads, Is.GreaterThan(0), "Interceptor must have observed this actual SQL transaction.");
+                    Assert.That(reads.LiveExamQuestionReads, Is.EqualTo(expectLiveRead ? 1 : 0));
+                    TestContext.WriteLine("submit " + scenario + ": live exam-question SQL reads=" + reads.LiveExamQuestionReads +
+                        "; transaction reader commands=" + reads.TransactionalReads);
+                }
+                finally { DbInterception.Remove(reads); }
+            }
+
+            using (var db = OpenContext(connectionString))
+            {
+                var attempt = db.ExamAttempts.Include(a => a.Answers).Single(a => a.Id == attemptId);
+                var answer = attempt.Answers.Single(a => a.QuestionId == choiceId);
+                Assert.That(attempt.Status, Is.EqualTo(timeout ? ExamAttemptStatus.TimeoutSubmitted : ExamAttemptStatus.Submitted));
+                Assert.That(attempt.TotalScore, Is.EqualTo(expectedScore));
+                Assert.That(attempt.SubmitTime.HasValue, Is.True);
+                Assert.That(answer.EarnedScore, Is.EqualTo(expectedScore));
+                Assert.That(answer.IsCorrect, Is.EqualTo(expectedScore > 0));
+                Assert.That(answer.StudentAnswerJson, Is.EqualTo(optionA));
+                Assert.That(answer.AnswerRevision, Is.EqualTo(1), "Even timeout with stale final payload preserves the latest acknowledged answer.");
+                var artifacts = db.ExamPracticeArtifacts.Where(a => a.AttemptId == attemptId);
+                Assert.That(artifacts.Count(), Is.EqualTo(mixed ? 1 : 0));
+                if (mixed)
+                {
+                    var artifact = artifacts.Single();
+                    Assert.That(attempt.Answers.Single(a => a.QuestionId == cloudId.Value).RequiresManualGrading, Is.True);
+                    Assert.That(db.ExamPracticeCaptureJobs.Single(j => j.ArtifactId == artifact.Id).CaptureRequested, Is.True);
+                }
+            }
+        }
+
+        private sealed class SubmitReadCounter : DbCommandInterceptor, IDisposable
+        {
+            private readonly ItExamDbContext _context;
+            public int LiveExamQuestionReads { get; private set; }
+            public int TransactionalReads { get; private set; }
+            public SubmitReadCounter(ItExamDbContext context) { _context = context; }
+
+            public override void ReaderExecuting(DbCommand command, DbCommandInterceptionContext<DbDataReader> context)
+            {
+                if (command.Transaction == null || !context.DbContexts.Any(db => db == _context))
+                    return;
+                TransactionalReads++;
+                if (command.CommandText.Contains("[ExamQuestions]"))
+                    LiveExamQuestionReads++;
+            }
+
+            public void Dispose() { }
         }
 
         private static ItExamDbContext OpenContext(string connectionString)

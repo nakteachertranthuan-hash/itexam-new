@@ -104,7 +104,7 @@ namespace itexam_v2.Controllers
                 return RedirectToAction("Index");
             }
 
-            if (result.Data.IsPreparingFile)
+            if (result.Data.IsPreparingFile || result.Message == PracticeDriveQueue.PreparingMessage)
             {
                 return View("WorkspacePreparing", result.Data);
             }

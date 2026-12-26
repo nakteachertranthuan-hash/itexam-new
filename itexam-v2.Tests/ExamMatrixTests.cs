@@ -31,6 +31,7 @@ namespace ItExam.Tests
                 MaxAttempts = 10,
                 AccessCode = "practice",
                 IsPublished = true,
+                AllowStudentViewResult = true,
                 ShuffleQuestions = false,
                 ShuffleOptions = false,
                 QuestionMatrixJson = "{\"1\":1}",
@@ -51,6 +52,8 @@ namespace ItExam.Tests
             Assert.That(copy.SubjectId, Is.EqualTo(source.SubjectId));
             Assert.That(copy.CreatedByUserId, Is.EqualTo(11));
             Assert.That(copy.IsPublished, Is.False);
+            Assert.That(copy.AllowStudentViewResult, Is.True);
+            Assert.That(new Exam().AllowStudentViewResult, Is.False);
             Assert.That(copy.AccessCode, Is.Null);
             Assert.That(copy.MaxAttempts, Is.EqualTo(1));
             Assert.That(copy.ExamAttempts, Is.Empty);
@@ -293,8 +296,9 @@ namespace ItExam.Tests
             Assert.That(visible.Any(a => AccessScopeService.CanAccessExamSchool(student, a.Exam.SchoolId)), Is.EqualTo(detailed));
             if (allowed && !detailed)
             {
-                var receipt = ExamWorkflowService.BuildReceiptOnly(attempt);
+                var receipt = ExamWorkflowService.BuildReceiptOnly(attempt, true);
                 Assert.That(receipt.ReceiptOnly, Is.True);
+                Assert.That(receipt.ResultWithheld, Is.False);
                 Assert.That(receipt.ExamId, Is.Zero);
                 Assert.That(receipt.ExamTitle, Is.Not.EqualTo(attempt.Exam.Title));
                 Assert.That(receipt.QuestionReviews, Is.Empty);
@@ -305,15 +309,16 @@ namespace ItExam.Tests
         }
 
         [Test]
-        public void NewAnswerVersionMatchesSqlDateTimeRoundTrip()
+        public void AnswerVersionIsIndependentOfSqlDateTimePrecision()
         {
             var second = new DateTime(2026, 11, 25, 4, 0, 0);
-            var created = new ExamAttemptAnswer { UpdatedAt = second.AddTicks(40001) };
-            var persisted = new ExamAttemptAnswer { UpdatedAt = second.AddMilliseconds(3) };
-            var edited = new ExamAttemptAnswer { UpdatedAt = second.AddMilliseconds(7) };
+            var created = new ExamAttemptAnswer { AnswerRevision = 0, UpdatedAt = second.AddTicks(40001) };
+            var persisted = new ExamAttemptAnswer { AnswerRevision = 0, UpdatedAt = second.AddMilliseconds(3) };
+            var edited = new ExamAttemptAnswer { AnswerRevision = 1, UpdatedAt = persisted.UpdatedAt };
 
-            Assert.That(ExamWorkflowService.AnswerVersion(created), Is.EqualTo(ExamWorkflowService.AnswerVersion(persisted)));
-            Assert.That(ExamWorkflowService.AnswerVersion(edited), Is.Not.EqualTo(ExamWorkflowService.AnswerVersion(persisted)));
+            Assert.That(ExamWorkflowService.AnswerVersion(created), Is.EqualTo("0"));
+            Assert.That(ExamWorkflowService.AnswerVersion(persisted), Is.EqualTo("0"));
+            Assert.That(ExamWorkflowService.AnswerVersion(edited), Is.EqualTo("1"));
         }
 
         [TestCase(ExamAttemptStatus.Doing, 0, true)]

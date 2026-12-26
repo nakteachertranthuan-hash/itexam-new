@@ -185,7 +185,9 @@ namespace itexam_v2.Models.Entities
         CreateExamFile = 1,
         CreatePracticeFile = 2,
         LockPracticeFile = 3,
-        ShareSubmittedPracticeFile = 4
+        ShareSubmittedPracticeFile = 4,
+        ReopenExamFile = 5,
+        ReopenPracticeFile = 6
     }
 
     /// <summary>

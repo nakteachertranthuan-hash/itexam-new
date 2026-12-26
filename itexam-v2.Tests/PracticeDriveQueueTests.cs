@@ -18,6 +18,7 @@ using itexam_v2.Data;
 using itexam_v2.Migrations;
 using itexam_v2.Models.Cloud;
 using itexam_v2.Models.Entities;
+using itexam_v2.Services;
 using itexam_v2.Services.CloudStorage;
 using itexam_v2.Services.Practices;
 using NUnit.Framework;
@@ -123,6 +124,44 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void ReopenJobCompletionIsDistinctFromPendingOrFailure()
+        {
+            var job = new PracticeDriveJob { Kind = PracticeDriveJobKind.ReopenPracticeFile, AvailableAtUtc = Now };
+            Assert.That(PracticeDriveQueue.IsReopenPending(job), Is.True);
+            Assert.That(PracticeDriveQueue.IsReopenCompleted(job), Is.False);
+            job.AvailableAtUtc = null;
+            job.FailedAtUtc = Now;
+            Assert.That(PracticeDriveQueue.IsReopenCompleted(job), Is.False);
+            job.FailedAtUtc = null;
+            Assert.That(PracticeDriveQueue.IsReopenCompleted(job), Is.True);
+            Assert.That(PracticeDriveQueue.IsReopenPending(job), Is.False);
+        }
+
+        [Test]
+        public void ReopenRequiresAnOpenAttemptOrAnUnsubmittedUnexpiredPractice()
+        {
+            var local = DateTime.Now;
+            var artifact = new ExamPracticeArtifact
+            {
+                AppType = WorkspaceAppType.GoogleDocs, CloudFileId = "f", EditUrl = "edit",
+                Attempt = new ExamAttempt { Status = ExamAttemptStatus.Doing, ExpiresAt = local.AddMinutes(5) }
+            };
+            Assert.That(PracticeDriveQueue.CanReopenExam(artifact, local), Is.True);
+            Assert.That(PracticeDriveQueue.CanReopenExam(artifact, artifact.Attempt.ExpiresAt), Is.False);
+            artifact.Attempt.Status = ExamAttemptStatus.Submitted;
+            Assert.That(PracticeDriveQueue.CanReopenExam(artifact, local), Is.False);
+
+            var practice = new StudentPractice { AppType = WorkspaceAppType.GoogleDocs, CloudFileId = "f",
+                PermissionId = "u:link:p", Status = PracticeStatus.InProgress, AccessMode = WorkspaceAccessMode.AnyoneViewOnly };
+            Assert.That(PracticeDriveQueue.CanResumePractice(practice, local), Is.True);
+            practice.EditExpiresAt = local;
+            Assert.That(PracticeDriveQueue.CanResumePractice(practice, local), Is.False);
+            practice.EditExpiresAt = null;
+            practice.Status = PracticeStatus.Graded;
+            Assert.That(PracticeDriveQueue.CanResumePractice(practice, local), Is.False);
+        }
+
+        [Test]
         public void PreparingViewShowsTheRequestedTextAndKeepsUtf8Bom()
         {
             string path = Path.Combine(TestContext.CurrentContext.TestDirectory, "..", "..", "..", "Views", "Practice", "WorkspacePreparing.cshtml");
@@ -157,7 +196,14 @@ namespace itexam_v2.Tests
                 Assert.Ignore("Set ITEXAM_DRIVE_QUEUE_TEST_SQL for a fresh local SQL Server database.");
 
             var sql = new SqlConnectionStringBuilder(configured);
-            Assert.That(sql.DataSource, Does.StartWith("127.0.0.1,"));
+            // Allow only an explicit private LocalDB instance or a numeric loopback TCP port.
+            bool isPrivateLocalDb = string.Equals(sql.DataSource, @"(localdb)\ITExam_CI", StringComparison.OrdinalIgnoreCase)
+                && sql.IntegratedSecurity;
+            bool isLoopback = sql.DataSource.StartsWith("127.0.0.1,", StringComparison.Ordinal)
+                && int.TryParse(sql.DataSource.Substring("127.0.0.1,".Length), out int port)
+                && port > 0 && port <= 65535;
+            Assert.That(isPrivateLocalDb || isLoopback, Is.True, "SQL test database must be local.");
+            Assert.That(sql.FailoverPartner, Is.Empty);
             Assert.That(sql.InitialCatalog, Does.StartWith("ITExam_DriveQueue_"));
             Assert.That(sql.AttachDBFilename, Is.Empty);
             string connectionString = sql.ConnectionString;
@@ -167,11 +213,66 @@ namespace itexam_v2.Tests
             PracticeDriveQueue.OpenDb = () => OpenContext(connectionString);
             try
             {
-                int practiceId;
+                // A QA-like expired practice with a stored Drive reference and no queued work:
+                // the isolated sweep must not create a job, access Drive, or alter the row.
+                int isolatedPracticeId;
                 using (var db = OpenContext(connectionString))
                 {
                     var student = db.Users.Single(u => u.Username == "hs_khoi6");
-                    var topic = db.PracticeTopics.First(t => t.AppType != WorkspaceAppType.DrawIO);
+                    var existing = new StudentPractice
+                    {
+                        StudentId = student.Id,
+                        PracticeTitle = "qa-isolation-existing",
+                        AppType = WorkspaceAppType.GoogleDocs,
+                        CloudFileId = "isolated-fake-existing-id",
+                        FileUrl = "https://example.invalid/qa",
+                        EmbedUrl = "https://example.invalid/embed",
+                        PermissionId = "fake-existing-permission",
+                        AccessMode = WorkspaceAccessMode.AnyoneCanEdit,
+                        StorageVersion = PracticeStorageVersions.V1,
+                        EditExpiresAt = DateTime.Now.AddMinutes(-1),
+                        Status = PracticeStatus.InProgress
+                    };
+                    db.StudentPractices.Add(existing);
+                    await db.SaveChangesAsync();
+                    isolatedPracticeId = existing.Id;
+                    Assert.That(db.PracticeDriveJobs.Any(), Is.False);
+                }
+                var previousMode = QaIsolation.ReadSetting;
+                try
+                {
+                    QaIsolation.ReadSetting = () => "true";
+                    var isolatedDrive = new QueueDrive();
+                    await PracticeDriveQueue.SweepExpiredPracticesAsync(CancellationToken.None);
+                    Assert.That(await PracticeDriveQueue.ProcessNextAsync(isolatedDrive, null, CancellationToken.None), Is.False);
+                    Assert.That(isolatedDrive.CreateCalls, Is.Zero);
+                    using (var db = OpenContext(connectionString))
+                    {
+                        var existing = db.StudentPractices.Single(p => p.Id == isolatedPracticeId);
+                        Assert.That(db.PracticeDriveJobs.Any(), Is.False);
+                        Assert.That(existing.CloudFileId, Is.EqualTo("isolated-fake-existing-id"));
+                        Assert.That(existing.PermissionId, Is.EqualTo("fake-existing-permission"));
+                        Assert.That(existing.Status, Is.EqualTo(PracticeStatus.InProgress));
+                        Assert.That(existing.AccessMode, Is.EqualTo(WorkspaceAccessMode.AnyoneCanEdit));
+                        // Disposable test fixture only; remove the synthetic row after validating preservation.
+                        db.StudentPractices.Remove(existing);
+                        await db.SaveChangesAsync();
+                    }
+                }
+                finally { QaIsolation.ReadSetting = previousMode; }
+
+                int practiceId;
+                using (var db = OpenContext(connectionString))
+                {
+                    var student = db.Users.Include(u => u.SchoolClass).Single(u => u.Username == "hs_khoi6");
+                    var grade = student.SchoolClass.Grade;
+                    var topic = new PracticeTopic
+                    {
+                        Title = "queue-reopen-test", Grade = grade, SchoolId = student.SchoolId,
+                        AppType = WorkspaceAppType.GoogleDocs, IsPublished = true, CreatedByUserId = student.Id
+                    };
+                    db.PracticeTopics.Add(topic);
+                    await db.SaveChangesAsync();
                     var practice = new StudentPractice
                     {
                         TopicId = topic.Id,
@@ -238,9 +339,41 @@ namespace itexam_v2.Tests
                     Assert.That(practice.PermissionId, Is.EqualTo("u:link:perm-" + fileId));
                     Assert.That(practice.FileUrl, Is.EqualTo("https://docs.google.com/edit/" + fileId));
                     Assert.That(db.PracticeDriveJobs.Any(j => j.TargetId == practiceId), Is.False);
+                    practice.AccessMode = WorkspaceAccessMode.AnyoneViewOnly;
+                    practice.EditExpiresAt = null;
+                    await db.SaveChangesAsync();
+                    using (var transaction = db.Database.BeginTransaction())
+                    {
+                        await PracticeDriveQueue.EnqueueAsync(db, PracticeDriveJobKind.ReopenPracticeFile, practiceId);
+                        await db.SaveChangesAsync();
+                        transaction.Commit();
+                    }
+                }
+
+                drive.OnOpen = async () =>
+                {
+                    using (var db = OpenContext(connectionString))
+                    using (var tx = db.Database.BeginTransaction())
+                    {
+                        db.Database.CommandTimeout = 5;
+                        await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, practiceId);
+                        tx.Commit();
+                    }
+                };
+                Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, stopping), Is.True);
+                using (var db = OpenContext(connectionString))
+                {
+                    var practice = db.StudentPractices.Single(p => p.Id == practiceId);
+                    Assert.That(practice.AccessMode, Is.EqualTo(WorkspaceAccessMode.AnyoneCanEdit));
+                    Assert.That(practice.EditExpiresAt, Is.GreaterThan(DateTime.Now));
+                    var done = db.PracticeDriveJobs.Single(j => j.TargetId == practiceId);
+                    Assert.That(PracticeDriveQueue.IsReopenCompleted(done), Is.True);
+                    db.PracticeDriveJobs.Remove(done); // UI consumes the completion acknowledgment.
                     practice.EditExpiresAt = DateTime.Now.AddMinutes(-1);
                     await db.SaveChangesAsync();
                 }
+                Assert.That(drive.OpenCalls, Is.EqualTo(1));
+                drive.OnOpen = null;
 
                 Assert.That(await PracticeDriveQueue.ExpirePracticeAsync(practiceId), Is.True);
                 Assert.That(await PracticeDriveQueue.ExpirePracticeAsync(practiceId), Is.False, "A queued lock is not re-armed by the sweep.");
@@ -344,6 +477,8 @@ namespace itexam_v2.Tests
             public readonly List<string> Locks = new List<string>();
             public readonly List<string> Published = new List<string>();
             public Func<Task> OnLock { get; set; }
+            public Func<Task> OnOpen { get; set; }
+            public int OpenCalls { get; private set; }
 
             public async Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileOnceAsync(string requestKey,
                 string templateFileId, string fileName, CloudNativeDocType docType, string studentEmail, string parentFolderId = null)
@@ -385,7 +520,13 @@ namespace itexam_v2.Tests
 
             public Task<(CloudFileMetadata File, string PermissionId)> CreatePracticeFileAsync(string templateFileId, string fileName,
                 CloudNativeDocType docType, string studentEmail, string parentFolderId = null) => throw new AssertionException("Legacy create must not be used.");
-            public Task<string> OpenPracticeFileAsync(string cloudFileId, string permissionId, string studentEmail) => throw new NotSupportedException();
+            public async Task<string> OpenPracticeFileAsync(string cloudFileId, string permissionId, string studentEmail)
+            {
+                OpenCalls++;
+                if (OnOpen != null)
+                    await OnOpen();
+                return permissionId;
+            }
             public Task<string> CreatePracticeFolderAsync(string parentFolderId, string name) => throw new NotSupportedException();
             public Task<string> SavePrivateImageAsync(string existingFileId, string parentFolderId, string fileName, byte[] content) => throw new NotSupportedException();
             public Task<byte[]> DownloadPrivateImageAsync(string fileId) => throw new NotSupportedException();

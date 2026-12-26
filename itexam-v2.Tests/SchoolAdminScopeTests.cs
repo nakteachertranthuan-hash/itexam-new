@@ -514,6 +514,22 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void StudentHistoryHidesUnpublishedScoresAndDisclosesThemAfterTeacherEnablesPolicy()
+        {
+            var student = new UserSessionModel { UserId = 42, Role = UserRole.Student, SchoolId = OwnSchool };
+            var exam = new Exam { Id = 1, SchoolId = OwnSchool, Title = "Exam", AllowStudentViewResult = false };
+            var attempt = new ExamAttempt
+            {
+                Id = 1, Exam = exam, ExamId = 1, StudentId = 42,
+                Status = ExamAttemptStatus.Submitted, TotalScore = 9m
+            };
+            var attempts = new[] { attempt }.AsQueryable();
+            Assert.That(DashboardService.StudentExamHistoryPage(attempts, student, 0, 10).Single().TotalScore, Is.Null);
+            exam.AllowStudentViewResult = true;
+            Assert.That(DashboardService.StudentExamHistoryPage(attempts, student, 0, 10).Single().TotalScore, Is.EqualTo(9m));
+        }
+
+        [Test]
         public void MappingCsvAcceptsInventoryColumnsAndQuotedEvidenceButDoesNotInferSchool()
         {
             var rows = TeacherExamManageService.ParseSchoolAssignments(

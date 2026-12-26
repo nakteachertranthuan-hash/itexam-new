@@ -214,7 +214,7 @@
                                             <span>Điểm cao nhất:</span>
                                         </span>
                                         <strong class="text-primary">
-                                            @(exam.HighestScore.HasValue ? exam.HighestScore.Value.ToString("0.###") + " điểm" : "Chưa có điểm")
+                                            @(!exam.AllowStudentViewResult && exam.UsedAttempts > 0 ? "Chưa công bố" : exam.HighestScore.HasValue ? exam.HighestScore.Value.ToString("0.###") + " điểm" : "Chưa có điểm")
                                         </strong>
                                     </div>
                                 </div>

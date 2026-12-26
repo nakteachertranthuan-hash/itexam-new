@@ -35,6 +35,7 @@ namespace itexam_v2.Services.Exams
 
         internal static void Start()
         {
+            if (QaIsolation.Enabled) return;
             if (HostingEnvironment.IsHosted && Interlocked.Exchange(ref _started, 1) == 0)
                 _ = new ExamPracticeCaptureWorker();
         }
@@ -47,6 +48,7 @@ namespace itexam_v2.Services.Exams
 
         internal static void Wake()
         {
+            if (QaIsolation.Enabled) return;
             if (!HostingEnvironment.IsHosted || Interlocked.Exchange(ref _running, 1) != 0)
                 return;
             try
@@ -64,6 +66,7 @@ namespace itexam_v2.Services.Exams
         {
             try
             {
+                if (QaIsolation.Enabled) return;
                 if (DateTime.UtcNow >= _nextSweepUtc)
                 {
                     await ExamPracticeCaptureOutbox.SweepAsync(stopping);
@@ -101,6 +104,7 @@ namespace itexam_v2.Services.Exams
 
         internal static async Task<bool> ProcessNextAsync(IPracticeFileStorage storage, CancellationToken stopping)
         {
+            if (QaIsolation.Enabled) return false;
             Guid token = Guid.NewGuid();
             Claim claim;
             ExamPracticeArtifact artifact;
@@ -108,9 +112,12 @@ namespace itexam_v2.Services.Exams
             {
                 claim = await db.Database.SqlQuery<Claim>(@"
 ;WITH next_job AS (
-    SELECT TOP (1) * FROM dbo.ExamPracticeCaptureJobs WITH (UPDLOCK, READPAST, READCOMMITTEDLOCK)
-    WHERE AvailableAtUtc <= SYSUTCDATETIME() AND (LeaseUntilUtc IS NULL OR LeaseUntilUtc <= SYSUTCDATETIME())
-    ORDER BY AvailableAtUtc, ArtifactId
+    SELECT TOP (1) j.* FROM dbo.ExamPracticeCaptureJobs j WITH (UPDLOCK, READPAST, READCOMMITTEDLOCK)
+    WHERE j.AvailableAtUtc <= SYSUTCDATETIME() AND (j.LeaseUntilUtc IS NULL OR j.LeaseUntilUtc <= SYSUTCDATETIME())
+      AND NOT EXISTS (SELECT 1 FROM dbo.PracticeDriveJobs opening
+          WHERE opening.Kind = 5 AND opening.TargetId = j.ArtifactId
+            AND (opening.AvailableAtUtc IS NOT NULL OR opening.LeaseToken IS NOT NULL))
+    ORDER BY j.AvailableAtUtc, j.ArtifactId
 )
 UPDATE next_job SET Attempts=CASE WHEN Attempts < @p2 THEN Attempts+1 ELSE @p2 END,
     LeaseToken=@p0, LeaseUntilUtc=DATEADD(second, @p1, SYSUTCDATETIME())
@@ -233,6 +240,9 @@ WHERE ArtifactId=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", 
                 {
                     artifact.DriveLockedAt = result.DriveLockedAt;
                     artifact.EditUrl = null;
+                    var reopen = await PracticeDriveQueue.FindForUpdateAsync(db, PracticeDriveJobKind.ReopenExamFile, artifact.Id);
+                    if (reopen != null && !PracticeDriveQueue.IsReopenPending(reopen))
+                        db.PracticeDriveJobs.Remove(reopen);
                 }
                 artifact.UpdatedAt = DateTime.Now;
                 DateTime now = DateTime.UtcNow;

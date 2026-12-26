@@ -21,7 +21,7 @@ namespace itexam_v2.Controllers
     /// <summary>
     /// Controller điều phối hoạt động làm bài kiểm tra của Học sinh và xem kết quả theo chuẩn Thin Controller.
     /// </summary>
-    [CustomAuth(UserRole.Student, UserRole.Teacher)]
+    [CustomAuth(UserRole.Student, UserRole.Teacher, DeferToSubmitAuthorization = true)]
     public class ExamController : Controller
     {
         private readonly ItExamDbContext _db;
@@ -55,6 +55,7 @@ namespace itexam_v2.Controllers
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
         public async Task<ActionResult> Index()
         {
+            Response.Cache.SetNoStore();
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _examService.GetAvailableExamsForStudentAsync(currentUser);
 
@@ -149,6 +150,7 @@ namespace itexam_v2.Controllers
         [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
         public async Task<ActionResult> WrongQuestions(int? examId = null, bool includeMastered = false)
         {
+            Response.Cache.SetNoStore();
             var currentUser = _sessionHelper.GetCurrentSession();
             var result = await _wrongQuestionService.GetWrongQuestionsAsync(currentUser, examId, includeMastered);
             if (!result.IsSuccess || result.Data == null)
@@ -168,6 +170,7 @@ namespace itexam_v2.Controllers
         [ValidateAntiForgeryToken]
         public async Task<JsonResult> CheckWrongQuestionPractice(WrongQuestionPracticeCheckInputModel input)
         {
+            Response.Cache.SetNoStore();
             if (!ModelState.IsValid)
             {
                 return Json(model_Result<WrongQuestionPracticeCheckResultViewModel>.Fail("Dữ liệu câu trả lời ôn tập không hợp lệ."));
@@ -184,10 +187,11 @@ namespace itexam_v2.Controllers
         /// API nộp bài kiểm tra và chấm điểm tự động (AJAX).
         /// </summary>
         [HttpPost]
-        [CustomAuth(UserRole.Student, VerifyWithDatabase = true)]
-        [ValidateAntiForgeryToken]
+        [CustomAuth(UserRole.Student, VerifyWithDatabase = true, ConsolidatesSubmitAuthorization = true)]
+        [ValidateAntiForgeryToken(Order = 1)]
         public async Task<JsonResult> SubmitExam(SubmitExamInputModel input)
         {
+            Response.Cache.SetNoStore();
             if (!ModelState.IsValid)
             {
                 return Json(model_Result<object>.Fail("Dữ liệu nộp bài không hợp lệ."));
@@ -412,6 +416,7 @@ namespace itexam_v2.Controllers
         [CustomAuth(UserRole.Student, UserRole.Teacher, VerifyWithDatabase = true)]
         public async Task<ActionResult> Result(int id, string returnUrl = null, bool practiceOnly = false)
         {
+            Response.Cache.SetNoStore();
             var currentUser = _sessionHelper.GetCurrentSession();
             string safeBackUrl = ResolveSafeBackUrl(currentUser, returnUrl);
 

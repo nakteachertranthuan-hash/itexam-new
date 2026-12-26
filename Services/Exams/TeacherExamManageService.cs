@@ -835,6 +835,7 @@ namespace itexam_v2.Services.Exams
                         examEntity.ShuffleQuestions = model.ShuffleQuestions;
                         examEntity.ShuffleOptions = model.ShuffleOptions;
                         examEntity.EnableFocusMonitoring = model.EnableFocusMonitoring;
+                        examEntity.AllowStudentViewResult = model.AllowStudentViewResult;
                         examEntity.IsPublished = model.IsPublished;
 
                         var retainedIds = new HashSet<int>(pickedIds);
@@ -854,6 +855,7 @@ namespace itexam_v2.Services.Exams
                             ShuffleQuestions = model.ShuffleQuestions,
                             ShuffleOptions = model.ShuffleOptions,
                             EnableFocusMonitoring = model.EnableFocusMonitoring,
+                            AllowStudentViewResult = model.AllowStudentViewResult,
                             IsPublished = model.IsPublished,
                             SchoolId = targetSchoolId,
                             SubjectId = targetSubjectId,
@@ -1009,6 +1011,7 @@ namespace itexam_v2.Services.Exams
                 QuestionMatrixJson = source.QuestionMatrixJson,
                 ShuffleQuestions = source.ShuffleQuestions,
                 ShuffleOptions = source.ShuffleOptions,
+                AllowStudentViewResult = source.AllowStudentViewResult,
                 ExamQuestions = source.ExamQuestions.Select(link => new ExamQuestion
                 {
                     QuestionId = link.QuestionId,
@@ -1189,6 +1192,7 @@ namespace itexam_v2.Services.Exams
                 ShuffleQuestions = exam.ShuffleQuestions,
                 ShuffleOptions = exam.ShuffleOptions,
                 EnableFocusMonitoring = exam.EnableFocusMonitoring,
+                AllowStudentViewResult = exam.AllowStudentViewResult,
                 IsPublished = exam.IsPublished,
                 Questions = exam.ExamQuestions
                     .Where(eq => eq.Question != null && AccessScopeService.CanSchoolAdminReadMaterial(currentUser, eq.Question.SchoolId))
