@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Data.Common;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
@@ -162,10 +163,23 @@ namespace itexam_v2.Tests
                 Assert.That(await BucketCount(db, networkKeys[1]), Is.Zero);
             }
 
+            // A different school/peer competes for actual CPU/SQL while the
+            // suspicious peer's short burst is saturated; its independent rate
+            // buckets must not be falsely throttled by the first school.
+            string otherPeer = "198.51.100.30";
+            var otherUsers = await MakeUsers(cs,"g3bench.other.",30,legacy,current,true);
             var spray = Enumerable.Range(0, 20).Select(i => new Request("g3bench.spray." + i,
-                "synthetic-wrong", 0, "unknown")).ToArray();
-            var spraySamples = await Measure(cs, suspiciousPeer, spray, "suspicious-NAT-hostile-burst");
-            Assert.That(spraySamples.All(x => !x.Admitted && !x.SessionStored && x.Category == "denied-generic"), Is.True);
+                "synthetic-wrong", 0, "unknown")).Concat(otherUsers.Select(u =>
+                    new Request(u.Username,password,u.Id,"valid-other-school",otherPeer,u.SchoolId))).ToArray();
+            var spraySamples = await Measure(cs, suspiciousPeer, spray, "suspicious-NAT-hostile-burst-and-other-school");
+            Assert.That(spraySamples.Where(x=>x.Request.Kind=="unknown").All(x =>
+                !x.Admitted && !x.SessionStored && x.Category == "denied-generic"), Is.True);
+            Assert.That(spraySamples.Count(x=>x.Request.Kind=="valid-other-school" && x.Admitted),Is.EqualTo(30));
+            Assert.That(spraySamples.Where(x=>x.Request.Kind=="valid-other-school").All(x =>
+                x.SessionStored && x.ReturnedUserId==x.Request.ExpectedId && x.ReturnedSchoolId==x.Request.ExpectedSchoolId),Is.True);
+            using(var otherDb=Open(cs))
+                foreach(string key in LocalLoginThrottle.BucketKeys(0,"",otherPeer).Skip(2))
+                    Assert.That(await BucketCount(otherDb,key),Is.Zero);
             DateTime expires;
             using (var db = Open(cs))
             {
@@ -203,19 +217,32 @@ namespace itexam_v2.Tests
         // Mixed legacy/current hashes are intentionally reused only in synthetic
         // test fixtures to avoid spending benchmark setup time on 280 separate
         // derivations. Real password writers still generate random salts.
-        private static async Task<List<AppUser>> MakeUsers(string cs, string prefix, int count, string legacy, string current)
+        private static async Task<List<AppUser>> MakeUsers(string cs, string prefix, int count, string legacy, string current,
+            bool secondSchool = false)
         {
             using (var db = Open(cs))
             {
-                var klass = await db.Classes.AsNoTracking().FirstAsync(c => c.IsActive);
+                var template = await db.Classes.AsNoTracking().FirstAsync(c => c.IsActive);
+                var school = new School { SchoolCode=prefix.TrimEnd('.'),
+                    SchoolName=secondSchool ? "Synthetic independent school" : "Synthetic login school",
+                    IsActive=true, CreatedAt=DateTime.Now };
+                db.Schools.Add(school);
+                await db.SaveChangesAsync();
+                var classes = Enumerable.Range(0,(count+29)/30).Select(i=>new SchoolClass
+                {
+                    SchoolId=school.Id, ClassName="6LG"+(i+1), Grade=template.Grade,
+                    SchoolYear=template.SchoolYear, IsActive=true, CreatedAt=DateTime.Now, MaxStudents=35
+                }).ToList();
+                db.Classes.AddRange(classes);
+                await db.SaveChangesAsync();
                 var users = Enumerable.Range(0, count).Select(i => new AppUser
                 {
                     Username = prefix + i,
                     Email = prefix + i + "@example.test",
                     FullName = "Synthetic login candidate",
                     Role = UserRole.Student,
-                    SchoolId = klass.SchoolId,
-                    ClassId = klass.Id,
+                    SchoolId = school.Id,
+                    ClassId = classes[i/30].Id,
                     IsActive = true,
                     PasswordHash = i % 2 == 0 ? legacy : current,
                     CreatedAt = DateTime.Now
@@ -239,10 +266,13 @@ namespace itexam_v2.Tests
 
         private sealed class Request
         {
-            public Request(string identifier, string password, int expectedId, string kind)
-            { Identifier = identifier; Password = password; ExpectedId = expectedId; Kind = kind; }
-            public string Identifier, Password, Kind;
+            public Request(string identifier, string password, int expectedId, string kind,
+                string peer = null, int? expectedSchoolId = null)
+            { Identifier = identifier; Password = password; ExpectedId = expectedId; Kind = kind;
+              Peer = peer; ExpectedSchoolId = expectedSchoolId; }
+            public string Identifier, Password, Kind, Peer;
             public int ExpectedId;
+            public int? ExpectedSchoolId;
         }
 
         private sealed class Sample
@@ -250,6 +280,7 @@ namespace itexam_v2.Tests
             public Request Request;
             public bool Admitted, SessionStored;
             public int ReturnedUserId;
+            public int? ReturnedSchoolId;
             public string Category;
             public double Milliseconds;
         }
@@ -277,9 +308,10 @@ namespace itexam_v2.Tests
                                     new AuthProviderFactory(), new AuthVerificationService(db, session));
                                 var result = await service.SignInLocalAsync(new LoginViewModel
                                 { UsernameOrEmail = request.Identifier, Password = request.Password },
-                                    new LoginDeviceAttempt { IpAddress = peer });
+                                    new LoginDeviceAttempt { IpAddress = request.Peer ?? peer });
                                 sample.Admitted = result.IsSuccess;
                                 sample.ReturnedUserId = result.Data?.UserId ?? 0;
+                                sample.ReturnedSchoolId = result.Data?.SchoolId;
                                 sample.SessionStored = session.GetCurrentSession() != null;
                                 sample.Category = result.IsSuccess ? "success" :
                                     string.Equals(result.Message, LocalLoginThrottle.InvalidCredentials, StringComparison.Ordinal) ? "denied-generic" : "other";
@@ -314,6 +346,11 @@ namespace itexam_v2.Tests
                         " approximate-process-cpu-ms=" + (long)(process.TotalProcessorTime-cpuStart).TotalMilliseconds +
                         " SQL commands=" + counter.Commands + " SQL errors=" + counter.Errors +
                         " lock/deadlock/timeout errors=" + counter.LockErrors);
+                    // Aggregate stage labels and SQL numeric codes only. Reader
+                    // duration covers command execution to reader creation, not
+                    // subsequent client materialization/transaction continuation.
+                    foreach (string report in counter.Aggregates())
+                        TestContext.Progress.WriteLine(label + " " + report);
                     Assert.That(counter.LockErrors, Is.Zero, label);
                     Assert.That(counter.Errors, Is.Zero, label);
                     return samples;
@@ -338,20 +375,74 @@ namespace itexam_v2.Tests
         private sealed class CommandCounter : DbCommandInterceptor
         {
             public int Commands, Errors, LockErrors;
-            public override void NonQueryExecuting(DbCommand command, DbCommandInterceptionContext<int> context) => Interlocked.Increment(ref Commands);
-            public override void ScalarExecuting(DbCommand command, DbCommandInterceptionContext<object> context) => Interlocked.Increment(ref Commands);
-            public override void ReaderExecuting(DbCommand command, DbCommandInterceptionContext<DbDataReader> context) => Interlocked.Increment(ref Commands);
-            public override void NonQueryExecuted(DbCommand command, DbCommandInterceptionContext<int> context) => Record(context.Exception);
-            public override void ScalarExecuted(DbCommand command, DbCommandInterceptionContext<object> context) => Record(context.Exception);
-            public override void ReaderExecuted(DbCommand command, DbCommandInterceptionContext<DbDataReader> context) => Record(context.Exception);
+            private readonly ConcurrentDictionary<DbCommand,long> _started = new ConcurrentDictionary<DbCommand,long>();
+            private readonly ConcurrentDictionary<string,ConcurrentBag<double>> _elapsed =
+                new ConcurrentDictionary<string,ConcurrentBag<double>>();
+            private readonly ConcurrentDictionary<string,int> _errors = new ConcurrentDictionary<string,int>();
 
-            private void Record(Exception exception)
+            private static string Stage(DbCommand command)
             {
+                string sql = command.CommandText ?? "";
+                if (sql.IndexOf("sp_getapplock", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    sql.IndexOf("INSERT dbo.LocalLoginThrottleBuckets", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "rate-reserve";
+                if (sql.IndexOf("sp_getapplock", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    sql.IndexOf("AttemptCount=AttemptCount-1", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "rate-release";
+                if (sql.IndexOf("DELETE TOP(32)", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    sql.IndexOf("LocalLoginThrottleBuckets", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "rate-cleanup";
+                if (sql.IndexOf("SELECT Id FROM dbo.Users WITH (UPDLOCK",StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "user-row-lock";
+                if (sql.IndexOf("LOWER(",StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    sql.IndexOf("Users",StringComparison.OrdinalIgnoreCase) >= 0)
+                    return "credential-projection";
+                return "other-sql";
+            }
+
+            private void Start(DbCommand command)
+            {
+                Interlocked.Increment(ref Commands);
+                _started[command] = Stopwatch.GetTimestamp();
+            }
+
+            public override void NonQueryExecuting(DbCommand command, DbCommandInterceptionContext<int> context) => Start(command);
+            public override void ScalarExecuting(DbCommand command, DbCommandInterceptionContext<object> context) => Start(command);
+            public override void ReaderExecuting(DbCommand command, DbCommandInterceptionContext<DbDataReader> context) => Start(command);
+            public override void NonQueryExecuted(DbCommand command, DbCommandInterceptionContext<int> context) => End(command,context.Exception);
+            public override void ScalarExecuted(DbCommand command, DbCommandInterceptionContext<object> context) => End(command,context.Exception);
+            public override void ReaderExecuted(DbCommand command, DbCommandInterceptionContext<DbDataReader> context) => End(command,context.Exception);
+
+            private void End(DbCommand command, Exception exception)
+            {
+                string stage = Stage(command);
+                if (_started.TryRemove(command,out long start))
+                    _elapsed.GetOrAdd(stage,_=>new ConcurrentBag<double>()).Add(
+                        (Stopwatch.GetTimestamp()-start)*1000d/Stopwatch.Frequency);
                 if (exception == null) return;
                 Interlocked.Increment(ref Errors);
                 var sql = exception.GetBaseException() as SqlException;
-                if (sql != null && sql.Errors.Cast<SqlError>().Any(e => e.Number == 1205 || e.Number == -2 || e.Number == 51020 || e.Number == 1222))
+                if (sql == null)
+                {
+                    _errors.AddOrUpdate(stage+":non-SQL",1,(_,v)=>v+1);
+                    return;
+                }
+                foreach (int code in sql.Errors.Cast<SqlError>().Select(e=>e.Number).Distinct())
+                    _errors.AddOrUpdate(stage+":SQL"+code,1,(_,v)=>v+1);
+                if (sql.Errors.Cast<SqlError>().Any(e => e.Number == 1205 || e.Number == -2 || e.Number == 51020 || e.Number == 1222))
                     Interlocked.Increment(ref LockErrors);
+            }
+
+            public IEnumerable<string> Aggregates()
+            {
+                foreach (var pair in _elapsed.OrderBy(x=>x.Key))
+                {
+                    double[] times = pair.Value.OrderBy(x=>x).ToArray();
+                    if (times.Length > 0)
+                        yield return pair.Key+" commands="+times.Length+" command-p95-ms="+Percentile(times,0.95).ToString("F1");
+                }
+                foreach (var pair in _errors.OrderBy(x=>x.Key))
+                    yield return "error-code "+pair.Key+" count="+pair.Value;
             }
         }
     }
