@@ -24,12 +24,18 @@ IF EXISTS (SELECT 1 FROM dbo.PracticeClosureIntents WHERE Operation=3 OR Require
             Sql(@"
 ALTER TABLE dbo.StudentPractices ADD GradeRevision bigint NOT NULL
     CONSTRAINT DF_StudentPractice_GradeRevision DEFAULT(0) WITH VALUES;
+");
+            Sql(@"
 ALTER TABLE dbo.StudentPractices WITH CHECK ADD
  CONSTRAINT CK_StudentPractice_GradeRevision CHECK (GradeRevision>=0),
  CONSTRAINT CK_StudentPractice_GradeRevisionDormant CHECK (GradeRevision=0);
 
+");
+            Sql(@"
 ALTER TABLE dbo.PracticeClosureIntents ADD
  RequiresRemote bit NOT NULL CONSTRAINT DF_ClosureIntent_RequiresRemote DEFAULT(1) WITH VALUES;
+");
+            Sql(@"
 ALTER TABLE dbo.PracticeClosureIntents ADD
  ExpectedGradeRevision bigint NULL,
  AppliedGradeRevision bigint NULL,
@@ -39,6 +45,8 @@ ALTER TABLE dbo.PracticeClosureIntents ADD
  ExpectedFeedback nvarchar(1000) COLLATE Latin1_General_100_BIN2 NULL,
  ExpectedGradedByUserId int NULL;
 
+");
+            Sql(@"
 -- Retain CK_ClosureIntent_Operation (IN (1,2)) as well as the explicit
 -- activation-specific barrier. No grade row can be claimed or replayed.
 ALTER TABLE dbo.PracticeClosureIntents WITH CHECK ADD
@@ -70,11 +78,15 @@ ALTER TABLE dbo.PracticeClosureIntents WITH CHECK ADD
             AND LEFT(PermissionId,2) COLLATE Latin1_General_100_BIN2=N'u:')))
     )
  );
+");
+            Sql(@"
 -- Original pause/submit outcome expression reproduced exactly in its branch.
 -- Future Grade SQL-only receipt is explicitly separate: no remote proof, lease
 -- or attempt invented. Remote grade applied requires durable started+observed
 -- and verified proof; exact live scope/revision/writer CAS is a future runtime gate.
 ALTER TABLE dbo.PracticeClosureIntents DROP CONSTRAINT CK_ClosureIntent_Outcome;
+");
+            Sql(@"
 ALTER TABLE dbo.PracticeClosureIntents WITH CHECK ADD CONSTRAINT CK_ClosureIntent_Outcome CHECK (
     (Operation IN(1,2) AND (
         (State IN(0,2) AND AppliedAtUtc IS NULL AND CompletedAtUtc IS NULL) OR

@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
           ref: ${{ github.sha }}
       - name: Verify exact isolated integration source and pinned migration
         shell: powershell
@@ -33,9 +33,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot verify tracked checkout.' }
           $parents = ((& git rev-list --parents -n 1 HEAD).Trim() -split '\s+')
           if ($LASTEXITCODE -ne 0 -or $parents.Count -ne 2 -or
-              $parents[0] -cne $actual -or $parents[1] -cne '49bfbe3058fb24b9c7796a471a6eb2fb39169a64') { throw 'Exact green49 sole parent required.' }
-          $changed = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^ HEAD)
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot verify source delta.' }
+              $parents[0] -cne $actual -or $parents[1] -cne '4208a1384559810cabffea7742b9ab585878a228') { throw 'Exact previous schema candidate sole parent required.' }
+          $grandparents = ((& git rev-list --parents -n 1 HEAD^).Trim() -split '\s+')
+          if ($LASTEXITCODE -ne 0 -or $grandparents.Count -ne 2 -or
+              $grandparents[0] -cne $parents[1] -or $grandparents[1] -cne '49bfbe3058fb24b9c7796a471a6eb2fb39169a64') { throw 'Exact green49 origin required.' }
+          $correction = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^ HEAD)
+          if ($LASTEXITCODE -ne 0 -or $correction.Count -ne 2 -or
+              -not ($correction -ccontains "M`tMigrations/202612261615000_AddPracticeGradeIntents.cs") -or
+              -not ($correction -ccontains "M`t.github/workflows/technical-audit-g2-grade-schema.yml")) { throw 'Only reviewed SQL batch split and workflow pin correction allowed.' }
+          $changed = @(& git diff-tree --no-commit-id --name-status --no-renames -r HEAD^^ HEAD)
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot verify cumulative source delta.' }
           $expected = @(
             "A`t.github/workflows/technical-audit-g2-grade-schema.yml"
             "A`tMigrations/202612261615000_AddPracticeGradeIntents.cs"
@@ -69,7 +76,7 @@ jobs:
             'Migrations/202612261605000_AddDurableStudentImportJobs.cs' = '78ade2df79697b9bc2429e808d0725b27b38aa93'
             'Migrations/202612261605000_AddDurableStudentImportJobs.Designer.cs' = 'aab499e5ef96f4ef8cecbffde35b55f002c1e2b1'
             'Migrations/202612261605000_AddDurableStudentImportJobs.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
-            'Migrations/202612261615000_AddPracticeGradeIntents.cs' = '827646a2ac043a42e32ec01e740f8aeffbe33e7e'
+            'Migrations/202612261615000_AddPracticeGradeIntents.cs' = '7254a01f7de947ea4677322643f4a44fc619e490'
             'Migrations/202612261615000_AddPracticeGradeIntents.Designer.cs' = 'e7c48c6a56b50087e21fc8b866389ad7b1f28c13'
             'Migrations/202612261615000_AddPracticeGradeIntents.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
             'docs/technical-audit-g2-grade-schema.md' = 'b083a19fead09ccb6bb9ccd807576bfb52b203ca'
