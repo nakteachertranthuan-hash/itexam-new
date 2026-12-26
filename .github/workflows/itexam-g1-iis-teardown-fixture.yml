@@ -1,0 +1,82 @@
+name: ITExam independent synthetic IIS teardown fixture
+on:
+  push:
+    branches:
+      - qa/technical-audit-iis-teardown-fixture
+permissions:
+  contents: read
+concurrency:
+  group: itexam-g1-iis-teardown-only
+  cancel-in-progress: false
+jobs:
+  fixture:
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/qa/technical-audit-iis-teardown-fixture'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          ref: ${{ github.sha }}
+      - name: Verify exact inert fixture source before any local setup
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/qa/technical-audit-iis-teardown-fixture'){throw 'Exact single disposable fixture only.'}
+          $head=(& git rev-parse HEAD).Trim();$parent=(& git rev-parse HEAD^).Trim()
+          if($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $parent -cne 'bdfc3414fe0d923a77b9456f7963ea8fc9d609ad'){throw 'Exact inert tooling parent mismatch.'}
+          $delta=@(& git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)
+          $expected=@('tools/Invoke-G1IisTeardownFixture.ps1','.github/workflows/itexam-g1-iis-teardown-fixture.yml')
+          if($LASTEXITCODE -ne 0 -or $delta.Count -ne 2 -or @($delta|Where-Object{$_ -cnotin $expected}).Count -ne 0){throw 'Exact fixture delta refused.'}
+          & git diff --quiet HEAD --
+          if($LASTEXITCODE -ne 0){throw 'Tracked fixture source modified.'}
+          foreach($path in @('tools/Invoke-G1IisTeardownFixture.ps1','tools/Invoke-G1RouteLab.ps1')){
+            $tokens=$null;$errors=$null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $path),[ref]$tokens,[ref]$errors)
+            if($errors.Count -ne 0){throw 'Exact fixture parser refused.'}
+          }
+          Write-Host 'PASS exact dedicated fixture parent/delta, no runtime/SQL/artifacts.'
+      - name: One isolated local HTTPS worker and verified owned teardown
+        id: fixture
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($name in @('CI_G1_ARTIFACT_TOKEN','CI_SCHEMA_TOKEN','CI_RUNTIME_TOKEN','GITHUB_TOKEN','GOOGLE_APPLICATION_CREDENTIALS','ITEXAM_CI_SQL_PASSWORD')){
+            if(-not [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($name,'Process'))){throw 'No artifact or credential environment allowed.'}
+          }
+          & .\tools\Invoke-G1IisTeardownFixture.ps1
+      - name: Verify only fixed synthetic metadata for publication
+        id: report
+        if: always() && steps.fixture.outcome != 'skipped'
+        shell: powershell
+        env:
+          LAB_OUTCOME: ${{ steps.fixture.outcome }}
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Resolve-Path -LiteralPath $env:RUNNER_TEMP
+          if($root.Provider.Name -cne 'FileSystem'){throw 'Fixture report root refused.'}
+          $path=Join-Path $root.ProviderPath 'itexam-g1-iis-teardown-fixture-report.json'
+          if(-not (Test-Path -LiteralPath $path -PathType Leaf)){
+            if($env:LAB_OUTCOME -ceq 'success'){throw 'Successful fixture missing mandatory report.'}
+            Write-Host 'No bounded fixture report; nothing published.';exit 0
+          }
+          $file=Get-Item -LiteralPath $path
+          if($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $file.Length -le 0 -or $file.Length -gt 8192){throw 'Fixture report file shape refused.'}
+          $state=Get-Content -LiteralPath $path -Raw|ConvertFrom-Json
+          $bools=@('booted','exactWorkerRemoved','syntheticConfigLeafRemoved','privateTreeRemoved','firewallRestored','hostsCertificateRestored','passed')
+          $keys=@('fixture','image','failureStage','boundedIisStage','boundedIisDetail','privateIoCode')+$bools
+          if(@($state.PSObject.Properties.Name).Count -ne $keys.Count -or @($state.PSObject.Properties.Name|Where-Object{$_ -cnotin $keys}).Count -ne 0){throw 'Fixture report key set refused.'}
+          foreach($name in $bools){if($state.$name -isnot [bool]){throw 'Fixture report bool refused.'}}
+          if($state.fixture -cne 'iis-teardown-only' -or $state.image -cne 'windows-2025' -or $state.failureStage -cnotin @('none','fresh-root','iis-local-features','fresh-iis-identity','harmless-local-app','initial-owned-acl','local-host-certificate','egress-deny','owned-https-site','one-local-worker','iis-teardown','private-delete','isolation-restore') -or $state.boundedIisStage -cnotin @('not-started','track-original','initial-owned-site','initial-workers','stop-pool','pool-drain-snapshot','pool-drain-workers','pool-drain-proof','pre-site-stop','stop-site','pre-site-removal','remove-site','pre-pool-removal','partial-stop-pool','partial-pool-proof','remove-pool','final-absence','complete') -or $state.boundedIisDetail -cnotin @('none','creation-flags','mwa-open','site-pool-identity','root-app','physical-root','binding','worker-limits','mwa-worker-ids','worker-scope','worker-os-identity','worker-sid','same-site-limits','tracked-os-exit') -or ($state.privateIoCode -isnot [int] -and $state.privateIoCode -isnot [long]) -or $state.privateIoCode -lt 0 -or $state.privateIoCode -gt 65535){throw 'Fixture report enum or number refused.'}
+          $fullPass=($state.booted -and $state.exactWorkerRemoved -and $state.syntheticConfigLeafRemoved -and $state.privateTreeRemoved -and $state.firewallRestored -and $state.hostsCertificateRestored -and $state.failureStage -ceq 'none' -and $state.boundedIisStage -ceq 'complete')
+          if($state.passed -ne $fullPass -or ($env:LAB_OUTCOME -ceq 'success') -ne $state.passed){throw 'Fixture completion proof inconsistent.'}
+          'publish=true'|Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - name: Publish only safe fixed fixture report
+        if: always() && steps.report.outputs.publish == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: itexam-g1-iis-teardown-only-report
+          path: ${{ runner.temp }}/itexam-g1-iis-teardown-fixture-report.json
+          if-no-files-found: error
+          retention-days: 7
