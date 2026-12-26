@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
 using System.Data.Entity.Migrations;
@@ -11,7 +12,9 @@ using System.Security.Cryptography;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web;
 using System.Web.Mvc;
+using System.Web.Routing;
 using itexam_v2.Controllers;
 using itexam_v2.Common.Enums;
 using itexam_v2.Common.Models;
@@ -389,6 +392,102 @@ namespace itexam_v2.Tests
         }
 
         [Test]
+        public void FunctionalExpiredFormReturnsDirectGenericBadRequestWithoutRequestOrSessionAccess()
+        {
+            using (var scope = new FunctionalConfigScope())
+            {
+                Assert.That(QaIsolation.FunctionalEnabled, Is.True);
+                AssertFunctionalCsrfDenied();
+                // A request can reach this filter just after its authorization window expires.
+                QaIsolation.ReadUtcNow = () => scope.Now.AddMinutes(4);
+                Assert.That(QaIsolation.FunctionalEnabled, Is.False);
+                Assert.That(QaIsolation.FunctionalRequested, Is.True);
+                AssertFunctionalCsrfDenied();
+                var other = NewCsrfContext(true, new InvalidOperationException("synthetic"));
+                new ExpiredFormFilter().OnException(other);
+                Assert.That(other.ExceptionHandled, Is.False, "Unrelated exceptions are not swallowed.");
+            }
+        }
+
+        [TestCase((string)null)]
+        [TestCase("true")]
+        public void OrdinaryAndSmokeExpiredFormRecoveryRemainUnchanged(string isolation)
+        {
+            using (var scope = new FunctionalConfigScope())
+            {
+                scope.Settings.Clear();
+                QaIsolation.ReadSetting = () => isolation;
+                Assert.That(QaIsolation.FunctionalRequested, Is.False);
+                var context = NewCsrfContext(false, new HttpAntiForgeryException("synthetic invalid token"));
+                new ExpiredFormFilter().OnException(context);
+                Assert.That(context.ExceptionHandled, Is.True);
+                Assert.That(context.Result, Is.TypeOf<RedirectToRouteResult>());
+                Assert.That(((RedirectToRouteResult)context.Result).RouteValues["action"], Is.EqualTo("Login"));
+                Assert.That(context.Controller.TempData[ExpiredFormFilter.NoticeKey], Is.EqualTo(ExpiredFormFilter.Notice));
+            }
+        }
+
+        private static void AssertFunctionalCsrfDenied()
+        {
+            var context = NewCsrfContext(true, new HttpAntiForgeryException("synthetic invalid token"));
+            new ExpiredFormFilter().OnException(context);
+            Assert.That(context.ExceptionHandled, Is.True);
+            Assert.That(context.Result, Is.TypeOf<HttpStatusCodeResult>());
+            Assert.That(((HttpStatusCodeResult)context.Result).StatusCode, Is.EqualTo(400));
+            Assert.That(context.HttpContext.Response.StatusCode, Is.EqualTo(400));
+            Assert.That(context.HttpContext.Response.TrySkipIisCustomErrors, Is.True);
+            Assert.That(context.HttpContext.Response.SuppressFormsAuthenticationRedirect, Is.True);
+            Assert.That(context.Controller.TempData.Count, Is.EqualTo(1));
+            Assert.That(context.Controller.TempData["unchanged"], Is.EqualTo("sentinel"));
+            Assert.That(context.Controller.TempData.ContainsKey(ExpiredFormFilter.NoticeKey), Is.False);
+        }
+
+        private static ExceptionContext NewCsrfContext(bool forbidRequest, Exception exception)
+        {
+            var controller = new FilterFixtureController
+            {
+                TempData = new TempDataDictionary { ["unchanged"] = "sentinel" }
+            };
+            var route = new RouteData();
+            route.Values["controller"] = "Account";
+            route.Values["action"] = "Login";
+            return new ExceptionContext(new ControllerContext(new FilterFixtureHttpContext(forbidRequest), route, controller), exception);
+        }
+
+        private sealed class FilterFixtureController : Controller { }
+        private sealed class FilterFixtureHttpContext : HttpContextBase
+        {
+            private readonly bool _forbidRequest;
+            private readonly FilterFixtureRequest _request = new FilterFixtureRequest();
+            private readonly FilterFixtureResponse _response = new FilterFixtureResponse();
+            public FilterFixtureHttpContext(bool forbidRequest) { _forbidRequest = forbidRequest; }
+            public override HttpRequestBase Request => _forbidRequest
+                ? throw new AssertionException("Functional CSRF rejection must not inspect the request.") : (HttpRequestBase)_request;
+            public override HttpResponseBase Response => _response;
+            public override HttpSessionStateBase Session => throw new AssertionException("CSRF filter must not access session.");
+        }
+        private sealed class FilterFixtureResponse : HttpResponseBase
+        {
+            public override int StatusCode { get; set; } = 200;
+            public override bool TrySkipIisCustomErrors { get; set; }
+            public override bool SuppressFormsAuthenticationRedirect { get; set; }
+        }
+        private sealed class FilterFixtureRequest : HttpRequestBase
+        {
+            private readonly NameValueCollection _headers = new NameValueCollection();
+            public override NameValueCollection Headers => _headers;
+            public override string[] AcceptTypes => Array.Empty<string>();
+            public override string ContentType => "application/x-www-form-urlencoded";
+            public override Uri Url => new Uri("https://qa.example.invalid/Account/Login");
+            public override UnvalidatedRequestValuesBase Unvalidated => new FilterFixtureForm();
+        }
+        private sealed class FilterFixtureForm : UnvalidatedRequestValuesBase
+        {
+            public override NameValueCollection Form => new NameValueCollection { ["ReturnUrl"] = "/Account/QaSessionProof" };
+            public override NameValueCollection QueryString => new NameValueCollection();
+        }
+
+        [Test]
         public async Task FunctionalAuthUsesRealLocalSqlOnlyForFreshSyntheticStudentAndDoesNotCreateTransfers()
         {
             // Never connect to hosting. CI's LocalDB and a distinct disposable catalog only.
@@ -454,6 +553,16 @@ namespace itexam_v2.Tests
                 target.DatabaseUser = goodUser;
                 using (new FunctionalConfigScope(username, fixtureId + 1, target, now))
                     Assert.That(QaIsolation.VerifyDatabaseMarker(db.Database.Connection, null), Is.False, "Wrong fixture binding.");
+                var beforeCsrf = await db.Users.AsNoTracking().SingleAsync(u => u.Id == fixtureId);
+                AssertFunctionalCsrfDenied();
+                var afterCsrf = await db.Users.AsNoTracking().SingleAsync(u => u.Id == fixtureId);
+                Assert.That(afterCsrf.SecurityStamp, Is.EqualTo(beforeCsrf.SecurityStamp));
+                Assert.That(afterCsrf.ActiveSessionStamp, Is.EqualTo(beforeCsrf.ActiveSessionStamp));
+                Assert.That(afterCsrf.ActiveSessionLastActivityAt, Is.EqualTo(beforeCsrf.ActiveSessionLastActivityAt));
+                Assert.That(afterCsrf.LastSeenAt, Is.EqualTo(beforeCsrf.LastSeenAt));
+                Assert.That(afterCsrf.UpdatedAt, Is.EqualTo(beforeCsrf.UpdatedAt));
+                Assert.That(session.Current, Is.Null);
+                Assert.That(await db.LoginTransferRequests.CountAsync(r => r.UserId == fixtureId), Is.Zero);
                 var auth = new AccountOrchestratorService(db, session, new AuthProviderFactory(),
                     new AuthVerificationService(db, session));
                 var wrongUser = await auth.SignInLocalAsync(new LoginViewModel

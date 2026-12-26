@@ -4,6 +4,7 @@ using System.Web;
 using System.Web.Mvc;
 using System.Web.Routing;
 using itexam_v2.Common.Models;
+using itexam_v2.Services;
 using itexam_v2.Services.Auth;
 
 namespace itexam_v2
@@ -26,6 +27,21 @@ namespace itexam_v2
         public void OnException(ExceptionContext context)
         {
             if (context.ExceptionHandled || !(context.Exception is HttpAntiForgeryException)) return;
+
+            // Functional QA must reject failed anti-forgery checks without TempData/session
+            // mutations or a redirect to an unapproved/query-string route. Keep rejecting if
+            // this admitted run expires while MVC is processing it; ordinary smoke/production
+            // retain their existing recovery behavior.
+            if (QaIsolation.FunctionalRequested)
+            {
+                var response = context.HttpContext.Response;
+                response.StatusCode = 400;
+                response.TrySkipIisCustomErrors = true;
+                response.SuppressFormsAuthenticationRedirect = true;
+                context.Result = new HttpStatusCodeResult(400);
+                context.ExceptionHandled = true;
+                return;
+            }
 
             LoginDeviceGuardService.LogRejection("ExpiredFormFilter", "AntiForgery");
             var request = context.HttpContext.Request;
