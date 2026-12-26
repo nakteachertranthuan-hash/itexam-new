@@ -29,12 +29,22 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/refactor/technical-audit-g1-route-lab') { throw 'One exact disposable hosted lab run only.' }
           $head=(& git rev-parse HEAD).Trim();$parent=(& git rev-parse HEAD^).Trim()
-          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $parent -cne '1d1df5e134ae48a587e8329f54abd1ede388ef86') { throw 'Exact reviewed lab tooling parent mismatch.' }
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $parent -cne '7dc339a8eb6b7719c8a759d4cb3348b87a6d077f') { throw 'Exact reviewed lab tooling parent mismatch.' }
           $delta=@(& git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)
-          $expected=@('tools/g1-route-lab-candidate.lock.json','.github/workflows/itexam-g1-route-lab-offline.yml')
-          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count -or @($delta | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Expected exact two-path lock/workflow activation only.' }
+          $expected=@('.gitattributes','.github/workflows/itexam-g1-route-lab-offline.yml')
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count -or @($delta | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Expected exact two-path lock EOL correction only.' }
           & git diff --quiet HEAD --
           if ($LASTEXITCODE -ne 0) { throw 'Tracked lab source modified.' }
+          # Do not normalize or rewrite any checkout bytes. The exact path EOL attribute
+          # must produce the same LF bytes as the independently reviewed Git blob.
+          $lockPath='tools/g1-route-lab-candidate.lock.json'
+          $attribute=(& git check-attr eol -- $lockPath).Trim()
+          if($LASTEXITCODE -ne 0 -or $attribute -cne 'tools/g1-route-lab-candidate.lock.json: eol: lf'){throw 'Exact lock eol=lf attribute missing.'}
+          $blob=(& git rev-parse ("HEAD:"+$lockPath)).Trim()
+          if($LASTEXITCODE -ne 0 -or $blob -cne '7041f3187ba12c873ff9b76a61a583af613d2298'){throw 'Exact reviewed lock Git blob changed.'}
+          $lockItem=Get-Item -LiteralPath $lockPath
+          if($lockItem.PSIsContainer -or ($lockItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $lockItem.Length -ne 5070 -or (Get-FileHash -LiteralPath $lockPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $env:REVIEWED_G1_LOCK_SHA256){throw 'Exact raw LF lock byte count or hash mismatch.'}
+          Write-Host 'PASS exact reviewed Git lock blob, eol=lf and original raw 5070-byte SHA256; no file rewrite.'
           . .\tools\G1RouteLabPins.ps1
           $approved=Read-ITExamG1ApprovedLock $PWD.Path $env:REVIEWED_G1_LOCK_SHA256
           if ($approved.candidate.source_commit -cne 'e1e0cc9d77e48dbcfc887e11e0e4a9494cafedaa' -or $approved.candidate.source_tree -cne '4e2b0f0439d69124a29923ad99090c218f3703f1' -or $approved.candidate.run_id -ne 51931268355 -or $approved.candidate.run_attempt -ne 1 -or @($approved.schema.migration_ids).Count -ne 44) { throw 'Wrong exact one-user lab candidate.' }

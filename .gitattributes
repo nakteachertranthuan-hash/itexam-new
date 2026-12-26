@@ -64,3 +64,6 @@
 
 # Preserve byte-for-byte reviewed QA SQL checksum on Windows checkout.
 docs/guarded-40-to-42-REVIEW-ONLY.sql text eol=lf
+
+# Preserve the exact reviewed isolated G1 candidate lock bytes on Windows checkout.
+tools/g1-route-lab-candidate.lock.json text eol=lf
