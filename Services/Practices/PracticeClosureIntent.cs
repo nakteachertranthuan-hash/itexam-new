@@ -97,6 +97,7 @@ namespace itexam_v2.Services.Practices
             public int? ActorSchoolId { get; set; }
             public int? ActorClassId { get; set; }
             public bool RequestedSubmit { get; set; }
+            public byte Operation { get; set; }
             public byte State { get; set; }
         }
 
@@ -105,13 +106,13 @@ namespace itexam_v2.Services.Practices
             if (student?.IsStudent != true) return new List<PracticeClosureStatusViewModel>();
             var rows = await db.Database.SqlQuery<PendingProjection>(@"
 SELECT c.PracticeId,c.RequestId,c.OpenGeneration,p.WorkspaceOpenId AS CurrentGeneration,
- c.ActorId,c.ActorRole,c.ActorSchoolId,c.ActorClassId,c.RequestedSubmit,c.State
+ c.ActorId,c.ActorRole,c.ActorSchoolId,c.ActorClassId,c.RequestedSubmit,c.Operation,c.State
 FROM dbo.PracticeClosureIntents c JOIN dbo.StudentPractices p ON p.Id=c.PracticeId
 WHERE c.CompletedAtUtc IS NULL AND c.StudentId=@p0 AND p.StudentId=@p0 AND p.TopicId=c.TopicId;",
                 student.UserId).ToListAsync();
             return rows.Select(c =>
             {
-                bool canRetry = c.ActorId == student.UserId && c.ActorRole == (int)student.Role &&
+                bool canRetry = (c.Operation == 1 || c.Operation == 2) && c.ActorId == student.UserId && c.ActorRole == (int)student.Role &&
                     c.ActorSchoolId == student.SchoolId && c.ActorClassId == student.ClassId && c.OpenGeneration == c.CurrentGeneration;
                 return new PracticeClosureStatusViewModel
                 {
@@ -174,7 +175,7 @@ WHERE TargetKind=1 AND TargetId=@p0 AND TerminalState=0;", practiceId).SingleAsy
         }
 
         internal static bool SameRequest(Intent row, StudentPractice item, UserSessionModel actor, bool requestedSubmit, Guid? openGeneration) =>
-            row != null && item != null && actor != null && row.PracticeId == item.Id && row.StudentId == item.StudentId &&
+            row != null && (row.Operation == 1 || row.Operation == 2) && item != null && actor != null && row.PracticeId == item.Id && row.StudentId == item.StudentId &&
             item.TopicId == row.TopicId && item.Topic?.SchoolId == row.SchoolId &&
             item.Topic.SubjectId == row.SubjectId && (int)item.AppType == row.AppType &&
             item.StorageVersion == row.StorageVersion && item.ClassId == row.ClassId &&
@@ -185,7 +186,7 @@ WHERE TargetKind=1 AND TargetId=@p0 AND TerminalState=0;", practiceId).SingleAsy
             string.Equals(row.PermissionId, item.PermissionId, StringComparison.Ordinal);
 
         internal static Task<Intent> ReadAsync(ItExamDbContext db, Guid requestId, CancellationToken stopping = default) =>
-            db.Database.SqlQuery<Intent>("SELECT * FROM dbo.PracticeClosureIntents WHERE RequestId=@id", GuidArg("@id", requestId))
+            db.Database.SqlQuery<Intent>("SELECT * FROM dbo.PracticeClosureIntents WHERE RequestId=@id AND Operation IN (1,2)", GuidArg("@id", requestId))
                 .SingleOrDefaultAsync(stopping);
 
         // Reload/legacy clients without their old nonce can join the same exact actor/mode
@@ -201,9 +202,13 @@ WHERE TargetKind=1 AND TargetId=@p0 AND TerminalState=0;", practiceId).SingleAsy
                     throw new InvalidOperationException(SameIdentity);
                 return row;
             }
+            if (requestId.HasValue && await db.Database.SqlQuery<int>(
+                "SELECT COUNT(*) FROM dbo.PracticeClosureIntents WHERE RequestId=@id AND Operation NOT IN (1,2)",
+                GuidArg("@id",requestId)).SingleAsync(stopping) != 0)
+                throw new InvalidOperationException(SameIdentity);
             row = await db.Database.SqlQuery<Intent>(@"
 SELECT TOP(1) * FROM dbo.PracticeClosureIntents
-WHERE PracticeId=@practice AND ActorId=@actor AND RequestedSubmit=@submit
+WHERE Operation IN (1,2) AND PracticeId=@practice AND ActorId=@actor AND RequestedSubmit=@submit
  AND ((OpenGeneration IS NULL AND @generation IS NULL) OR OpenGeneration=@generation)
 ORDER BY CreatedAtUtc DESC,RequestId;",
                 Arg("@practice", item.Id), Arg("@actor", actor.UserId), Arg("@submit", requestedSubmit),
@@ -214,6 +219,7 @@ ORDER BY CreatedAtUtc DESC,RequestId;",
         internal static model_Result<bool> Result(Intent receipt)
         {
             if (receipt == null) return model_Result<bool>.Fail(PracticeClosurePolicy.HoldMessage, true);
+            if (receipt.Operation != 1 && receipt.Operation != 2) return model_Result<bool>.Fail(PracticeClosurePolicy.ScopeMessage);
             if (receipt.State == (byte)PracticeClosureState.Applied)
                 return model_Result<bool>.Success(true, "Đã xác minh khóa tệp và đóng bài thực hành.");
             if (receipt.State == (byte)PracticeClosureState.Rejected)
@@ -260,7 +266,7 @@ VALUES(@id,@practice,@student,@school,@topic,@subject,@class,@app,@storage,@open
 
         internal static async Task RearmHeldAsync(ItExamDbContext db, Intent row, CancellationToken stopping = default)
         {
-            if (row.State != (byte)PracticeClosureState.Hold || row.CompletedAtUtc.HasValue ||
+            if ((row.Operation != 1 && row.Operation != 2) || row.State != (byte)PracticeClosureState.Hold || row.CompletedAtUtc.HasValue ||
                 // A previous unclear pause must remain fenced even after a clean proof.
                 (row.Indeterminate && row.Operation == (byte)PracticeClosureOperation.Pause)) return;
             if (row.ErrorCode == WriterHold && await HasUnresolvedWriterAsync(db, row, stopping)) return;
@@ -272,7 +278,7 @@ WHERE TargetKind=1 AND TargetId=@p0 AND CompletedAtUtc IS NULL AND RecoveryLease
                 row.PracticeId).SingleAsync(stopping) != 0) return;
             await db.Database.ExecuteSqlCommandAsync(@"
 UPDATE dbo.PracticeClosureIntents SET State=0,AvailableAtUtc=SYSUTCDATETIME()
-WHERE RequestId=@id AND State=2 AND CompletedAtUtc IS NULL AND LeaseToken IS NULL;",
+WHERE RequestId=@id AND Operation IN (1,2) AND State=2 AND CompletedAtUtc IS NULL AND LeaseToken IS NULL;",
                 stopping, GuidArg("@id", row.RequestId));
         }
 
@@ -284,7 +290,7 @@ WHERE RequestId=@id AND State=2 AND CompletedAtUtc IS NULL AND LeaseToken IS NUL
                 var row = await db.Database.SqlQuery<Intent>(@"
 ;WITH next_close AS (
  SELECT TOP(1) c.* FROM dbo.PracticeClosureIntents c WITH (UPDLOCK,READPAST,READCOMMITTEDLOCK)
- WHERE (@id IS NULL OR c.RequestId=@id) AND c.State=0 AND c.CompletedAtUtc IS NULL
+ WHERE c.Operation IN (1,2) AND (@id IS NULL OR c.RequestId=@id) AND c.State=0 AND c.CompletedAtUtc IS NULL
  AND c.AvailableAtUtc<=SYSUTCDATETIME() AND (c.LeaseUntilUtc IS NULL OR c.LeaseUntilUtc<=SYSUTCDATETIME())
  AND NOT EXISTS (SELECT 1 FROM dbo.PracticeDriveJobs j WITH (READCOMMITTEDLOCK)
    WHERE j.TargetId=c.PracticeId AND j.Kind IN (2,3,4,6) AND j.LeaseToken IS NOT NULL AND j.LeaseUntilUtc>SYSUTCDATETIME())
@@ -306,7 +312,7 @@ OUTPUT inserted.*;", GuidArg("@id", requestId), GuidArg("@token", token), Arg("@
             using (var db = openDb())
                 return await db.Database.ExecuteSqlCommandAsync(@"
 UPDATE dbo.PracticeClosureIntents SET LeaseUntilUtc=DATEADD(second,@seconds,SYSUTCDATETIME())
-WHERE RequestId=@id AND State=0 AND CompletedAtUtc IS NULL AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();",
+WHERE RequestId=@id AND Operation IN (1,2) AND State=0 AND CompletedAtUtc IS NULL AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();",
                     stopping, Arg("@seconds", LeaseSeconds), GuidArg("@id", request), GuidArg("@token", token)) == 1;
         }
 
@@ -355,7 +361,7 @@ WHERE TargetKind=1 AND TargetId=@target AND CompletedAtUtc IS NULL AND
             using (var db = openDb())
             {
                 if (await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeClosureIntents
-WHERE RequestId=@id AND State=0 AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();",
+WHERE RequestId=@id AND Operation IN (1,2) AND State=0 AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();",
                     GuidArg("@id", row.RequestId), GuidArg("@token", token)).SingleAsync(stopping) != 1) return false;
                 var item = await IncludeScope(db.StudentPractices.AsNoTracking()).SingleOrDefaultAsync(p => p.Id == row.PracticeId, stopping);
                 return row.Matches(item) && await NoOtherReferenceAsync(db, row, stopping) &&
@@ -401,7 +407,7 @@ WHERE RequestId=@id AND State=0 AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDA
                         using (var db = openDb())
                             if (await db.Database.ExecuteSqlCommandAsync(@"
 UPDATE dbo.PracticeClosureIntents SET AttemptStartedAtUtc=SYSUTCDATETIME(),ObservedAtUtc=NULL
-WHERE RequestId=@id AND State=0 AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();",
+WHERE RequestId=@id AND Operation IN (1,2) AND State=0 AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();",
                                 operation.Token, GuidArg("@id", row.RequestId), GuidArg("@token", token)) != 1)
                                 throw new DriveMutationLeaseLostException();
                         started = true;
@@ -458,7 +464,7 @@ WHERE RequestId=@id AND State=0 AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDA
                 await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, row.PracticeId);
                 var current = await IncludeScope(db.StudentPractices).SingleOrDefaultAsync(p => p.Id == row.PracticeId, stopping);
                 var owner = await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeClosureIntents WITH (UPDLOCK)
-WHERE RequestId=@id AND State=0 AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();",
+WHERE RequestId=@id AND Operation IN (1,2) AND State=0 AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();",
                     GuidArg("@id", row.RequestId), GuidArg("@token", token)).SingleAsync(stopping);
                 if (owner != 1) return;
 
@@ -505,7 +511,7 @@ UPDATE dbo.PracticeClosureIntents SET State=@state,Indeterminate=@unknown,
  AppliedAtUtc=@applied,CompletedAtUtc=CASE WHEN @state=1 THEN SYSUTCDATETIME() ELSE NULL END,
  AvailableAtUtc=CASE WHEN @state=0 THEN DATEADD(second,@delay,SYSUTCDATETIME()) ELSE NULL END,
  LeaseToken=NULL,LeaseUntilUtc=NULL,ErrorCode=@error
-WHERE RequestId=@id AND State=0 AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();",
+WHERE RequestId=@id AND Operation IN (1,2) AND State=0 AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDATETIME();",
                     stopping, Arg("@state", state), Arg("@unknown", indeterminate), Arg("@observed", observed ? 1 : 0),
                     Arg("@verified", verified ? 1 : 0), new SqlParameter("@applied", SqlDbType.DateTime2)
                     { Scale = 7, Value = apply ? (object)appliedUtc : DBNull.Value },
@@ -522,7 +528,7 @@ WHERE RequestId=@id AND State=0 AND LeaseToken=@token AND LeaseUntilUtc>SYSUTCDA
             using (var db = openDb())
                 await db.Database.ExecuteSqlCommandAsync(@"
 DELETE TOP(200) FROM dbo.PracticeClosureIntents
-WHERE CompletedAtUtc<DATEADD(day,-@p0,SYSUTCDATETIME()) AND State IN(1,3) AND Indeterminate=0 AND LeaseToken IS NULL;",
+WHERE Operation IN (1,2) AND CompletedAtUtc<DATEADD(day,-@p0,SYSUTCDATETIME()) AND State IN(1,3) AND Indeterminate=0 AND LeaseToken IS NULL;",
                     stopping, RetentionDays);
         }
     }
