@@ -8,8 +8,6 @@ using System.Text.RegularExpressions;
 using itexam_v2.Common.Enums;
 using itexam_v2.Data;
 using itexam_v2.Models.Entities;
-using itexam_v2.Helpers.Security;
-using Newtonsoft.Json;
 
 namespace itexam_v2.Services.Admin
 {
@@ -42,10 +40,11 @@ namespace itexam_v2.Services.Admin
     internal sealed class ImportLedgerInput
     {
         internal int Ordinal { get; private set; }
-        internal byte[] Cipher { get; private set; }
+        private readonly byte[] _cipher;
+        internal byte[] Cipher => _cipher==null?null:(byte[])_cipher.Clone();
         internal int ResultReservation { get; private set; }
         internal ImportLedgerInput(int ordinal,byte[] cipher,int resultReservation)
-        { Ordinal=ordinal; Cipher=cipher==null?null:(byte[])cipher.Clone(); ResultReservation=resultReservation; }
+        { Ordinal=ordinal; _cipher=cipher==null?null:(byte[])cipher.Clone(); ResultReservation=resultReservation; }
     }
     internal sealed class ImportLedgerReceipt
     {
@@ -94,7 +93,7 @@ namespace itexam_v2.Services.Admin
                 }
             }
             catch(Exception) { return unavailable; } // no raw SQL/credential/result detail emitted
-            finally { if(c.State!=ConnectionState.Closed) c.Close(); }
+            finally { try { if(c.State!=ConnectionState.Closed) c.Close(); } catch(Exception) { /* no raw provider/config detail escapes cleanup */ } }
         }
 
         private static bool OwnerCurrent(SqlConnection c,SqlTransaction t,ImportLedgerAuthority a)
@@ -162,8 +161,16 @@ FROM dbo.AdminStudentImportJobs j CROSS APPLY(
         private static ImportLedgerAdmissionResult Decision(ImportLedgerDecision d,Guid id=default(Guid)) =>
             new ImportLedgerAdmissionResult{Decision=d,JobId=id};
 
-        internal ImportLedgerAdmissionResult Admit(Guid jobId,Guid nonce,ImportLedgerAuthority a,byte[] workbookDigest,
-            IReadOnlyList<ImportLedgerInput> rows)
+        internal ImportLedgerAdmissionResult Admit(PreparedImportAdmission prepared)
+        {
+            if(prepared==null||prepared.IssuedUtc.Kind!=DateTimeKind.Utc||prepared.ExpiresUtc.Kind!=DateTimeKind.Utc||
+                DateTime.UtcNow<prepared.IssuedUtc||DateTime.UtcNow>=prepared.ExpiresUtc)
+                return Decision(ImportLedgerDecision.Denied);
+            return AdmitProtected(prepared.JobId,prepared.Nonce,prepared.Authority,prepared.WorkbookDigest,prepared.Rows,prepared.IssuedUtc,prepared.ExpiresUtc);
+        }
+
+        private ImportLedgerAdmissionResult AdmitProtected(Guid jobId,Guid nonce,ImportLedgerAuthority a,byte[] workbookDigest,
+            IReadOnlyList<ImportLedgerInput> rows,DateTime issuedUtc,DateTime expiresUtc)
         {
             if(jobId==Guid.Empty||nonce==Guid.Empty||a?.IsValid!=true||workbookDigest?.Length!=32||
                 rows==null||rows.Count<1||rows.Count>1000) return Decision(ImportLedgerDecision.Denied);
@@ -190,6 +197,8 @@ FROM dbo.AdminStudentImportJobs j CROSS APPLY(
                 int locked=(int)Scalar(c,t,@"DECLARE @rc int; EXEC @rc=sys.sp_getapplock @Resource=@resource,@LockMode='Exclusive',
 @LockOwner='Transaction',@LockTimeout=3000; SELECT @rc;",P("@resource",BudgetLock));
                 if(locked<0||!OwnerCurrent(c,t,a)||!DestinationCurrent(c,t,a)) return Decision(ImportLedgerDecision.Denied);
+                var now=(DateTime)Scalar(c,t,"SELECT SYSUTCDATETIME()");
+                if(now.Ticks<issuedUtc.Ticks||now.Ticks>=expiresUtc.Ticks)return Decision(ImportLedgerDecision.Denied);
                 var existing=ReadJob(c,t,null,a.OwnerId,nonce);
                 if(existing!=null)
                     return Matches(existing,a)&&existing.Total==frozen.Count&&Reconciled(c,t,existing.Id)&&AdminStudentImportEnvelopeProtector.SameDigest(existing.Workbook,workbook)
@@ -252,42 +261,39 @@ AND ((State=0 AND AvailableAtUtc<=@now) OR (State=1 AND LeaseUntilUtc<=@now));",
             return (int)Scalar(c,t,"SELECT COUNT(*) FROM dbo.Subjects WITH (HOLDLOCK) WHERE Id=@subject AND IsActive=1",NullableInt("@subject",user.SubjectId))==1;
         }
 
-        // One prepared created-row proof. Future batch/error/cancellation/worker
-        // code must use the same exact owner/lease/pending-ordinal transaction.
-        // No generation of password/activation code in SQL or retry on unknown.
-        internal ImportLedgerDecision CommitCreated(Guid jobId,Guid lease,ImportLedgerAuthority a,int ordinal,byte[] expectedInputDigest,
-            AppUser user,AdminImportRowResult result)
+        // Read only the exact authenticated pending ciphertext under the live lease.
+        // The preparation factory decrypts/validates it and generates account/receipt
+        // outside SQL locks; no arbitrary AppUser/result can enter CommitPrepared.
+        internal PendingImportRow ReadPending(Guid jobId,Guid lease,ImportLedgerAuthority a,int ordinal)
         {
-            // Freeze prepared fields; caller-owned objects cannot change during SQL work.
-            if(user==null||result==null) return ImportLedgerDecision.Denied;
-            user=new AppUser{Username=user.Username,PasswordHash=user.PasswordHash,FullName=user.FullName,Email=user.Email,
-                Role=user.Role,SchoolId=user.SchoolId,ClassId=user.ClassId,SubjectId=user.SubjectId,SecurityStamp=user.SecurityStamp,
-                ActiveSessionStamp=user.ActiveSessionStamp,IsActive=user.IsActive,CreatedAt=user.CreatedAt,
-                GoogleLinkPromptHandled=user.GoogleLinkPromptHandled,ActivationCodeHash=user.ActivationCodeHash};
-            result=new AdminImportRowResult{RowNumber=result.RowNumber,Role=result.Role,Username=result.Username,FullName=result.FullName,
-                ClassOrSubject=result.ClassOrSubject,Status=result.Status,Message=result.Message,ActivationCode=result.ActivationCode};
-            expectedInputDigest=expectedInputDigest==null?null:(byte[])expectedInputDigest.Clone();
+            if(jobId==Guid.Empty||lease==Guid.Empty||a?.IsValid!=true||ordinal<1||ordinal>1000)return null;
+            return Owned<PendingImportRow>((c,t)=>{
+                if(!OwnerCurrent(c,t,a))return null;
+                var j=ReadJob(c,t,jobId,a.OwnerId,null);
+                if(!Matches(j,a)||j.Terminal||j.State!=1||j.Lease!=lease||j.Cancel.HasValue||!DestinationCurrent(c,t,a)||
+                    !Reconciled(c,t,jobId))return null;
+                using(var cmd=Cmd(c,t,@"SELECT r.InputCipher,r.InputCipherSha256 FROM dbo.AdminStudentImportRows r
+JOIN dbo.AdminStudentImportJobs j ON j.JobId=r.JobId WHERE r.JobId=@id AND r.RowOrdinal=@ordinal AND r.Outcome=0
+AND j.State=1 AND j.LeaseToken=@lease AND j.LeaseUntilUtc>SYSUTCDATETIME() AND j.DeadlineUtc>SYSUTCDATETIME()
+AND j.CancelRequestedAtUtc IS NULL;",P("@id",jobId),P("@ordinal",ordinal),P("@lease",lease)))
+                using(var rd=cmd.ExecuteReader())
+                {
+                    if(!rd.Read()||rd.IsDBNull(0))return null;
+                    return new PendingImportRow(jobId,lease,a,ordinal,(byte[])rd[0],(byte[])rd[1]);
+                }
+            },null);
+        }
+
+        // One immutable prepared created-row proof. Source fields are generated
+        // exclusively from authenticated canonical pending bytes by the sealed factory.
+        internal ImportLedgerDecision CommitPrepared(PreparedImportRow prepared)
+        {
+            if(prepared==null)return ImportLedgerDecision.Denied;
+            var jobId=prepared.JobId;var lease=prepared.Lease;var a=prepared.Authority;var ordinal=prepared.Ordinal;
+            var expectedInputDigest=prepared.InputDigest;var user=prepared.Account;var cipher=prepared.ReceiptCipher;
             if(jobId==Guid.Empty||lease==Guid.Empty||a?.IsValid!=true||ordinal<1||ordinal>1000||expectedInputDigest?.Length!=32||
-                user==null||result==null||user.SchoolId!=a.DestinationSchoolId||!user.IsActive||
-                (user.Role!=UserRole.Student&&user.Role!=UserRole.Teacher)||
-                (user.Role==UserRole.Student&&(!user.ClassId.HasValue||user.SubjectId.HasValue))||
-                (user.Role==UserRole.Teacher&&(!user.SubjectId.HasValue||user.ClassId.HasValue))||
-                string.IsNullOrEmpty(user.Username)||user.Username.Length>100||string.IsNullOrEmpty(user.FullName)||user.FullName.Length>256||
-                string.IsNullOrEmpty(user.Email)||user.Email.Length>256||
-                !Guid.TryParseExact(user.SecurityStamp,"N",out _)||!string.IsNullOrEmpty(user.ActiveSessionStamp)||
-                string.IsNullOrEmpty(user.PasswordHash)||user.PasswordHash.Length>512||!user.PasswordHash.StartsWith("10000.",StringComparison.Ordinal)||
-                string.IsNullOrEmpty(user.ActivationCodeHash)||user.ActivationCodeHash.Length>512||result.Status!="created"||result.RowNumber<1||result.RowNumber>1048576||
-                (result.ClassOrSubject?.Length??0)>256||(result.Message?.Length??0)>1024||(result.ActivationCode?.Length??0)>32||
-                !string.Equals(result.Username,user.Username,StringComparison.Ordinal)||!string.Equals(result.FullName,user.FullName,StringComparison.Ordinal)||
-                (user.Role==UserRole.Student?result.Role!="Học sinh":result.Role!="Giáo viên")||
-                AccountActivation.Normalize(result.ActivationCode).Length!=10||
-                !PasswordHasherHelper.VerifyPassword(AccountActivation.Normalize(result.ActivationCode),user.ActivationCodeHash))
-                return ImportLedgerDecision.Denied;
-            byte[] plain=Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(result));
-            byte[] cipher;
-            try{if(!AdminStudentImportEnvelopeProtector.TryProtect(a.Scope(jobId,ordinal,ImportEnvelopeKind.Result),plain,out cipher))
-                return ImportLedgerDecision.Denied;}
-            finally{Array.Clear(plain,0,plain.Length);}
+                cipher==null||cipher.Length<1||cipher.Length>AdminStudentImportEnvelopeProtector.MaxCipherBytes||
+                user==null||user.SchoolId!=a.DestinationSchoolId||!user.IsActive)return ImportLedgerDecision.Denied;
             return Owned((c,t)=>{
                 if(!OwnerCurrent(c,t,a)) return ImportLedgerDecision.Denied;
                 var j=ReadJob(c,t,jobId,a.OwnerId,null);

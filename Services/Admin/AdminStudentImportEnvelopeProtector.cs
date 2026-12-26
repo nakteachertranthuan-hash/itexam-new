@@ -82,6 +82,40 @@ namespace itexam_v2.Services.Admin
             finally { if (decoded!=null) Array.Clear(decoded,0,decoded.Length); }
         }
 
+        // Separate purpose domain for the server-issued 15-minute preview ticket.
+        private static string[] PreviewPurposes(ImportLedgerAuthority a) => new[] {
+            "ITExam.AdminStudentImport.Preview.v1",a.OwnerId.ToString(CultureInfo.InvariantCulture),
+            a.OwnerSchoolId.HasValue?a.OwnerSchoolId.Value.ToString(CultureInfo.InvariantCulture):"global",
+            a.DestinationSchoolId.ToString(CultureInfo.InvariantCulture),"year:"+(a.SchoolYear??"none"),
+            Convert.ToBase64String(a.SessionDigest),Convert.ToBase64String(a.StampDigest) };
+        internal static bool TryProtectPreview(ImportLedgerAuthority a,byte[] plaintext,out byte[] ciphertext)
+        {
+            ciphertext=null;
+            if(a?.IsValid!=true||plaintext==null||plaintext.Length<1||plaintext.Length>1024) return false;
+            try
+            {
+                if(!Configured()) return false;
+                var encoded=MachineKey.Protect(plaintext,PreviewPurposes(a));
+                if(encoded==null||encoded.Length<1||encoded.Length>2048) return false;
+                ciphertext=encoded;return true;
+            }
+            catch(Exception){return false;}
+        }
+        internal static bool TryUnprotectPreview(ImportLedgerAuthority a,byte[] ciphertext,out byte[] plaintext)
+        {
+            plaintext=null;byte[] decoded=null;
+            if(a?.IsValid!=true||ciphertext==null||ciphertext.Length<1||ciphertext.Length>2048) return false;
+            try
+            {
+                if(!Configured()) return false;
+                decoded=MachineKey.Unprotect(ciphertext,PreviewPurposes(a));
+                if(decoded==null||decoded.Length<1||decoded.Length>1024) return false;
+                plaintext=decoded;decoded=null;return true;
+            }
+            catch(Exception){return false;}
+            finally{if(decoded!=null)Array.Clear(decoded,0,decoded.Length);}
+        }
+
         internal static byte[] Digest(byte[] bytes)
         {
             if (bytes==null) return null;

@@ -85,20 +85,60 @@ namespace itexam_v2.Tests
                 return new ImportLedgerAuthority(owner.Id,school,school,year,Hash(Guid.NewGuid().ToString("N")),Hash(stamp));
             }
         }
-        private static ImportLedgerInput Input(Guid job,ImportLedgerAuthority a,int ordinal,int reservation=512)
+        private static ImportCanonicalRow Canonical(ImportLedgerAuthority a,int ordinal,int classId,string username=null,int? display=null)
         {
-            byte[] plain=Encoding.UTF8.GetBytes("synthetic input "+ordinal);
-            Assert.That(AdminStudentImportEnvelopeProtector.TryProtect(a.Scope(job,ordinal,ImportEnvelopeKind.Input),plain,out var cipher),Is.True);
-            return new ImportLedgerInput(ordinal,cipher,reservation);
+            var row=new AdminImportRow{RowNumber=display??ordinal+1,Role=UserRole.Student,Username=username??("ledger.pupil."+Guid.NewGuid().ToString("N")),
+                FullName="Synthetic ledger pupil",ClassId=classId,ClassName="Synthetic class"};
+            Assert.That(ImportCanonicalRow.TryCreate(row,ordinal,a.DestinationSchoolId,a.SchoolYear,out var canonical),Is.True);
+            return canonical;
         }
-        private static void Prepared(int school,int classId,int ordinal,out AppUser account,out AdminImportRowResult receipt)
+        private static PreparedImportAdmission Prepare(ImportLedgerAuthority a,byte[] workbook,IReadOnlyList<ImportCanonicalRow> rows,out byte[] ticket)
         {
-            string username="ledger.pupil."+Guid.NewGuid().ToString("N");string code=AccountActivation.GenerateCode();
-            account=new AppUser{Username=username,FullName="Synthetic ledger pupil",Email=username+"@example.test",
-                Role=UserRole.Student,SchoolId=school,ClassId=classId,PasswordHash=PasswordHasherHelper.HashPassword(AdminUserImport.DefaultPassword),
-                ActivationCodeHash=AccountActivation.HashCode(code)};
-            receipt=new AdminImportRowResult{RowNumber=ordinal+1,Role="Học sinh",Username=username,FullName=account.FullName,
-                ClassOrSubject="Synthetic class",Status="created",Message="Synthetic receipt",ActivationCode=code};
+            var t=DateTime.UtcNow.AddSeconds(-1);
+            Assert.That(PreparedImportAdmission.TryIssue(a,workbook,rows,t,out ticket),Is.True);
+            Assert.That(PreparedImportAdmission.TryPrepare(a,ticket,workbook,rows,DateTime.UtcNow,out var prepared),Is.True);
+            return prepared;
+        }
+
+        [Test]
+        public void DurableImportPreviewTicketBindsExactCanonicalRowsAndExpires()
+        {
+            var a=new ImportLedgerAuthority(123,456,456,"2026-2027",Hash("synthetic session"),Hash("synthetic stamp"));
+            var workbook=Hash("synthetic exact workbook");var now=DateTime.UtcNow;
+            var row=Canonical(a,1,789,"ledger.pupil.A");
+            Assert.That(PreparedImportAdmission.TryIssue(a,workbook,new[]{row},now,out var ticket),Is.True);
+            Assert.That(PreparedImportAdmission.TryPrepare(a,ticket,workbook,new[]{row},now,out var one),Is.True);
+            Assert.That(PreparedImportAdmission.TryPrepare(a,ticket,workbook,new[]{row},now.AddMinutes(14),out var replay),Is.True);
+            Assert.That(replay.Nonce,Is.EqualTo(one.Nonce));Assert.That(replay.JobId,Is.Not.EqualTo(one.JobId));
+            Assert.That(PreparedImportAdmission.TryPrepare(a,ticket,workbook,new[]{Canonical(a,1,789,"ledger.pupil.B")},now,out _),Is.False);
+            Assert.That(PreparedImportAdmission.TryPrepare(a,ticket,workbook,new[]{Canonical(a,1,790,"ledger.pupil.A")},now,out _),Is.False);
+            Assert.That(PreparedImportAdmission.TryPrepare(a,ticket,workbook,new[]{Canonical(a,1,789,"ledger.pupil.A",3)},now,out _),Is.False);
+            var teacherRow=new AdminImportRow{RowNumber=2,Role=UserRole.Teacher,Username="ledger.pupil.A",FullName="Synthetic ledger pupil",
+                SubjectId=789,SubjectCode="Synthetic class"};
+            Assert.That(ImportCanonicalRow.TryCreate(teacherRow,1,456,a.SchoolYear,out var teacher),Is.True);
+            Assert.That(PreparedImportAdmission.TryPrepare(a,ticket,workbook,new[]{teacher},now,out _),Is.False);
+            Assert.That(PreparedImportAdmission.TryPrepare(a,ticket,Hash("different workbook"),new[]{row},now,out _),Is.False);
+            var foreign=new ImportLedgerAuthority(123,456,456,"2026-2027",Hash("different session"),a.StampDigest);
+            Assert.That(PreparedImportAdmission.TryPrepare(foreign,ticket,workbook,new[]{row},now,out _),Is.False);
+            Assert.That(PreparedImportAdmission.TryPrepare(a,ticket,workbook,new[]{row},now.AddMinutes(15),out _),Is.False);
+            Assert.That(PreparedImportAdmission.TryPrepare(a,ticket,workbook,new[]{row},now.AddTicks(-1),out _),Is.False);
+            var tamper=(byte[])ticket.Clone();tamper[tamper.Length/2]^=1;
+            Assert.That(PreparedImportAdmission.TryPrepare(a,tamper,workbook,new[]{row},now,out _),Is.False);
+            var encoded=row.Encode();var trailing=encoded.Concat(new byte[]{0}).ToArray();
+            Assert.That(ImportCanonicalRow.TryDecode(trailing,out _),Is.False);
+            Assert.That(ImportCanonicalRow.TryDecode(encoded,out var decoded),Is.True);
+            Assert.That(decoded.Username,Is.EqualTo(row.Username));
+            // Exact 1,000 bounded canonical rows and protector reservation, not an actual XLSX or 999/29 workload.
+            var rows=new List<ImportCanonicalRow>();
+            for(int i=1;i<=1000;i++)
+            {
+                var r=new AdminImportRow{RowNumber=i+1,Role=UserRole.Student,Username="ledger.max."+i,
+                    FullName=new string('ậ',256),ClassId=789,ClassName=new string('ậ',256)};
+                Assert.That(ImportCanonicalRow.TryCreate(r,i,456,a.SchoolYear,out var c),Is.True);rows.Add(c);
+            }
+            Assert.That(PreparedImportAdmission.TryIssue(a,workbook,rows,now,out var maxTicket),Is.True);
+            Assert.That(PreparedImportAdmission.TryPrepare(a,maxTicket,workbook,rows,now,out var max),Is.True);
+            Assert.That(max.Rows.Count,Is.EqualTo(1000));Assert.That(max.ReservedBytes,Is.LessThanOrEqualTo(AdminStudentImportLedgerStore.MaxJobBytes));
         }
         private static int CountUsers(string cs,string username)
         {using(var db=Open(cs))return db.Users.Count(u=>u.Username==username);}
@@ -109,38 +149,70 @@ namespace itexam_v2.Tests
         [Test]
         public async Task DurableImportLedgerAtomicallyCommitsReceiptAndEnforcesAdmissionBudget()
         {
-            string cs=Fixture();int school,classId;string year;
+            string cs=Fixture();int school,classId,otherClassId,subjectId;string year;
             using(var db=Open(cs))
             {
                 Assert.That(db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.AdminStudentImportJobs").Single(),Is.Zero,"Fresh private ledger fixture.");
                 school=db.Schools.Single().Id;var cls=db.Classes.First(c=>c.SchoolId==school&&c.IsActive);classId=cls.Id;year=cls.SchoolYear;
+                otherClassId=db.Classes.First(c=>c.SchoolId==school&&c.IsActive&&c.Id!=classId&&c.SchoolYear==year).Id;
+                subjectId=db.Subjects.First(x=>x.IsActive).Id;
             }
-            var a=Owner(cs,school,year);var id=Guid.NewGuid();var nonce=Guid.NewGuid();var workbook=Hash("synthetic workbook");
-            var first=Input(id,a,1);var second=Input(id,a,2);
-            Guid lease;
+            var a=Owner(cs,school,year);var workbook=Hash("synthetic workbook");
+            var first=Canonical(a,1,classId);var second=Canonical(a,2,classId);
+            var rows=new[]{first,second};var admission=Prepare(a,workbook,rows,out var ticket);var id=admission.JobId;
+            Guid lease;PendingImportRow p1,p2;
             using(var db=Open(cs))
             {
                 var store=Store(db);
-                Assert.That(store.Admit(id,nonce,a,workbook,new[]{first,second}).Decision,Is.EqualTo(ImportLedgerDecision.Accepted));
-                var replay=store.Admit(id,nonce,a,workbook,new[]{first,second});
-                Assert.That(replay.Decision,Is.EqualTo(ImportLedgerDecision.Existing));Assert.That(replay.JobId,Is.EqualTo(id));
-                Assert.That(store.Admit(id,nonce,a,Hash("not identical"),new[]{first,second}).Decision,Is.EqualTo(ImportLedgerDecision.Denied));
-                Assert.That(store.Admit(id,Guid.NewGuid(),a,workbook,new[]{first,second}).Decision,Is.EqualTo(ImportLedgerDecision.Denied));
-                lease=store.Claim(id,a).Value;
-                Assert.That(store.Claim(id,a),Is.Null);
+                // Even a previously valid prepared ticket cannot start a new job after expiry.
+                var past=DateTime.UtcNow.AddMinutes(-16);
+                Assert.That(PreparedImportAdmission.TryIssue(a,workbook,rows,past,out var expiredTicket),Is.True);
+                Assert.That(PreparedImportAdmission.TryPrepare(a,expiredTicket,workbook,rows,past.AddMinutes(1),out var expired),Is.True);
+                Assert.That(store.Admit(expired).Decision,Is.EqualTo(ImportLedgerDecision.Denied));
+                Assert.That(db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.AdminStudentImportJobs").Single(),Is.Zero);
+                Assert.That(store.Admit(admission).Decision,Is.EqualTo(ImportLedgerDecision.Accepted));
+                Assert.That(PreparedImportAdmission.TryPrepare(a,ticket,workbook,rows,DateTime.UtcNow,out var repeat),Is.True);
+                var replay=store.Admit(repeat);Assert.That(replay.Decision,Is.EqualTo(ImportLedgerDecision.Existing));Assert.That(replay.JobId,Is.EqualTo(id));
+                var different=Prepare(a,workbook,rows,out _);Assert.That(store.Admit(different).Decision,Is.EqualTo(ImportLedgerDecision.Denied));
+                Assert.That(PreparedImportAdmission.TryPrepare(a,ticket,Hash("not identical"),rows,DateTime.UtcNow,out _),Is.False);
+                lease=store.Claim(id,a).Value;Assert.That(store.Claim(id,a),Is.Null);
+                p1=store.ReadPending(id,lease,a,1);p2=store.ReadPending(id,lease,a,2);
+                Assert.That(p1,Is.Not.Null);Assert.That(p2,Is.Not.Null);
             }
-            Prepared(school,classId,1,out var u1,out var r1);
-            Prepared(school,classId,2,out var u2,out var r2);
-            var digest1=AdminStudentImportEnvelopeProtector.Digest(first.Cipher);
-            var digest2=AdminStudentImportEnvelopeProtector.Digest(second.Cipher);
-            // Private SQL-only fault, after account INSERT but before ledger ACK,
-            // proves the same transaction rollback. No injectable runtime hook.
+            Assert.That(PreparedImportRow.TryCreate(p1,out var prepared1),Is.True);
+            Assert.That(PreparedImportRow.TryCreate(p2,out var prepared2),Is.True);
+            var u1=prepared1.Account;var u2=prepared2.Account;
+            Assert.That(u1.Username==first.Username&&u2.Username==second.Username,Is.True);
+            var changed=prepared1.Account;changed.Username="ledger.forged."+Guid.NewGuid().ToString("N");
+            changed.ClassId=null;changed.Role=UserRole.Admin; // independent copy cannot change immutable preparation
+            Assert.That(PreparedImportRow.TryCreate(new PendingImportRow(id,lease,a,2,p1.Cipher,p1.Digest),out _),Is.False);
+            Assert.That(PreparedImportRow.TryCreate(new PendingImportRow(id,lease,a,1,p1.Cipher,p2.Digest),out _),Is.False);
+            Assert.That(PreparedImportRow.TryCreate(new PendingImportRow(id,Guid.NewGuid(),a,1,p1.Cipher,p1.Digest),out var stale),Is.True);
+            // An internally minted authenticated envelope for a different identity
+            // still cannot match the exact stored pending ciphertext digest.
+            var forgedName=Canonical(a,1,classId,"ledger.forged.other");
+            var forgedClass=Canonical(a,1,otherClassId,first.Username);
+            var teacherRow=new AdminImportRow{RowNumber=first.DisplayRow,Role=UserRole.Teacher,Username=first.Username,
+                FullName=first.FullName,SubjectId=subjectId,SubjectCode="Synthetic subject"};
+            Assert.That(ImportCanonicalRow.TryCreate(teacherRow,1,school,year,out var forgedRole),Is.True);
+            using(var db=Open(cs))Assert.That(Store(db).CommitPrepared(stale),Is.EqualTo(ImportLedgerDecision.Denied));
+            foreach(var forged in new[]{forgedName,forgedClass,forgedRole})
+            {
+                var forgedBytes=forged.Encode();
+                Assert.That(AdminStudentImportEnvelopeProtector.TryProtect(a.Scope(id,1,ImportEnvelopeKind.Input),forgedBytes,out var forgedCipher),Is.True);
+                Array.Clear(forgedBytes,0,forgedBytes.Length);
+                Assert.That(PreparedImportRow.TryCreate(new PendingImportRow(id,lease,a,1,forgedCipher,
+                    AdminStudentImportEnvelopeProtector.Digest(forgedCipher)),out var forgedPrepared),Is.True);
+                using(var db=Open(cs))Assert.That(Store(db).CommitPrepared(forgedPrepared),Is.EqualTo(ImportLedgerDecision.Denied));
+                Assert.That(CountUsers(cs,forgedPrepared.Account.Username),Is.Zero);
+            }
+            Assert.That(CountUsers(cs,changed.Username),Is.Zero);
+            // Private fault after user INSERT, before ledger ACK, no runtime hook.
             Execute(cs,@"CREATE TRIGGER dbo.QA_ImportLedgerReceiptFault ON dbo.AdminStudentImportRows AFTER UPDATE AS
 BEGIN IF EXISTS(SELECT 1 FROM inserted WHERE Outcome=1) THROW 51090,'Synthetic ledger receipt fault',1; END;");
             try
             {
-                using(var db=Open(cs))
-                    Assert.That(Store(db).CommitCreated(id,lease,a,1,digest1,u1,r1),Is.EqualTo(ImportLedgerDecision.Unknown));
+                using(var db=Open(cs))Assert.That(Store(db).CommitPrepared(prepared1),Is.EqualTo(ImportLedgerDecision.Unknown));
                 Assert.That(CountUsers(cs,u1.Username),Is.Zero);
                 using(var db=Open(cs))
                     Assert.That(db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.AdminStudentImportRows WHERE JobId=@p0 AND Outcome=0",id).Single(),Is.EqualTo(2));
@@ -148,112 +220,91 @@ BEGIN IF EXISTS(SELECT 1 FROM inserted WHERE Outcome=1) THROW 51090,'Synthetic l
             finally{Execute(cs,"DROP TRIGGER dbo.QA_ImportLedgerReceiptFault;");}
             using(var db=Open(cs))
             {
-                var store=Store(db);
-                Assert.That(store.CommitCreated(id,Guid.NewGuid(),a,1,digest1,u1,r1),Is.EqualTo(ImportLedgerDecision.Denied));
-                Assert.That(store.CommitCreated(id,lease,a,1,digest2,u1,r1),Is.EqualTo(ImportLedgerDecision.Denied));
-                Assert.That(store.CommitCreated(id,lease,a,1,digest1,u1,r1),Is.EqualTo(ImportLedgerDecision.Accepted));
+                var store=Store(db);Assert.That(store.CommitPrepared(prepared1),Is.EqualTo(ImportLedgerDecision.Accepted));
                 Assert.That(store.ReadReceipt(id,a,1),Is.Null,"No sensitive result until terminal.");
+                Assert.That(store.ReadPending(id,lease,a,1),Is.Null,"Committed row cannot be prepared twice.");
             }
             using(var db=Open(cs))
             {
                 var store=Store(db);
-                Assert.That(store.CommitCreated(id,lease,a,1,digest1,u1,r1),Is.EqualTo(ImportLedgerDecision.Existing));
-                Assert.That(store.CommitCreated(id,lease,a,2,digest2,u2,r2),Is.EqualTo(ImportLedgerDecision.Accepted));
+                Assert.That(store.CommitPrepared(prepared1),Is.EqualTo(ImportLedgerDecision.Existing));
+                Assert.That(store.CommitPrepared(prepared2),Is.EqualTo(ImportLedgerDecision.Accepted));
             }
-            // Fresh process-equivalent context after final committed reply lost. Same
-            // ledger receipt recovers original code, and stale claim cannot insert.
             using(var db=Open(cs))
             {
-                var store=Store(db);var firstReceipt=store.ReadReceipt(id,a,1);
-                Assert.That(firstReceipt,Is.Not.Null);
-                Assert.That(AdminStudentImportEnvelopeProtector.TryUnprotect(a.Scope(id,1,ImportEnvelopeKind.Result),firstReceipt.Cipher,out var firstBytes),Is.True);
-                var recoveredFirst=JsonConvert.DeserializeObject<AdminImportRowResult>(Encoding.UTF8.GetString(firstBytes));Array.Clear(firstBytes,0,firstBytes.Length);
-                Assert.That(recoveredFirst.ActivationCode==r1.ActivationCode,Is.True);
-                var receipt=store.ReadReceipt(id,a,2);
-                Assert.That(receipt,Is.Not.Null);
-                Assert.That(AdminStudentImportEnvelopeProtector.TryUnprotect(a.Scope(id,2,ImportEnvelopeKind.Result),receipt.Cipher,out var bytes),Is.True);
-                var original=JsonConvert.DeserializeObject<AdminImportRowResult>(Encoding.UTF8.GetString(bytes));Array.Clear(bytes,0,bytes.Length);
-                Assert.That(original.ActivationCode==r2.ActivationCode,Is.True);
-                var account=db.Users.Single(x=>x.Id==receipt.CreatedUserId);
-                Assert.That(account.Username==u2.Username&&account.PasswordHash==u2.PasswordHash&&account.ActivationCodeHash==u2.ActivationCodeHash,Is.True);
-                Assert.That(PasswordHasherHelper.VerifyPassword(AccountActivation.Normalize(original.ActivationCode),account.ActivationCodeHash),Is.True);
-                Assert.That(store.CommitCreated(id,lease,a,2,digest2,u2,r2),Is.EqualTo(ImportLedgerDecision.Denied));
+                var store=Store(db);var firstReceipt=store.ReadReceipt(id,a,1);var receipt=store.ReadReceipt(id,a,2);
+                Assert.That(firstReceipt,Is.Not.Null);Assert.That(receipt,Is.Not.Null);
+                Assert.That(firstReceipt.Cipher.SequenceEqual(prepared1.ReceiptCipher),Is.True);
+                Assert.That(receipt.Cipher.SequenceEqual(prepared2.ReceiptCipher),Is.True);
+                foreach(var item in new[]{new{Ordinal=1,Receipt=firstReceipt,User=u1},new{Ordinal=2,Receipt=receipt,User=u2}})
+                {
+                    Assert.That(AdminStudentImportEnvelopeProtector.TryUnprotect(a.Scope(id,item.Ordinal,ImportEnvelopeKind.Result),item.Receipt.Cipher,out var bytes),Is.True);
+                    var original=JsonConvert.DeserializeObject<AdminImportRowResult>(Encoding.UTF8.GetString(bytes));Array.Clear(bytes,0,bytes.Length);
+                    var account=db.Users.Single(x=>x.Id==item.Receipt.CreatedUserId);
+                    Assert.That(account.Username==item.User.Username&&account.PasswordHash==item.User.PasswordHash&&account.ActivationCodeHash==item.User.ActivationCodeHash,Is.True);
+                    Assert.That(PasswordHasherHelper.VerifyPassword(AccountActivation.Normalize(original.ActivationCode),account.ActivationCodeHash),Is.True);
+                }
+                Assert.That(store.CommitPrepared(prepared2),Is.EqualTo(ImportLedgerDecision.Denied));
                 var wrong=new ImportLedgerAuthority(a.OwnerId,a.OwnerSchoolId,a.DestinationSchoolId,a.SchoolYear,Hash("different session"),a.StampDigest);
                 Assert.That(store.ReadReceipt(id,wrong,2),Is.Null);
                 Assert.That(db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.AdminStudentImportRows WHERE JobId=@p0 AND Outcome=1 AND InputCipher IS NULL AND ResultCipher IS NOT NULL",id).Single(),Is.EqualTo(2));
-                // Shift only this synthetic fixture's entire terminal timeline to test expiry without waiting.
                 db.Database.ExecuteSqlCommand(@"UPDATE dbo.AdminStudentImportJobs SET CreatedAtUtc=DATEADD(hour,-2,CreatedAtUtc),
 DeadlineUtc=DATEADD(hour,-2,DeadlineUtc),CompletedAtUtc=DATEADD(hour,-2,CompletedAtUtc),
 ReceiptExpiresAtUtc=DATEADD(hour,-2,ReceiptExpiresAtUtc),MetadataExpiresAtUtc=DATEADD(hour,-2,MetadataExpiresAtUtc) WHERE JobId=@p0",id);
                 Assert.That(store.ReadReceipt(id,a,2),Is.Null);
             }
             Assert.That(CountUsers(cs,u1.Username),Is.EqualTo(1));Assert.That(CountUsers(cs,u2.Username),Is.EqualTo(1));
-            // Another job: explicit owner stamp rotation before commit blocks all new rows.
-            var revoked=Owner(cs,school,year);var revokedId=Guid.NewGuid();var pending=Input(revokedId,revoked,1);
-            Prepared(school,classId,1,out var u3,out var r3);Guid revokedLease;
+            Assert.That(CountUsers(cs,changed.Username),Is.Zero);
+            // Another exact prepared row: owner stamp rotation before commit blocks it.
+            var revoked=Owner(cs,school,year);var revokedAdmission=Prepare(revoked,workbook,new[]{Canonical(revoked,1,classId)},out _);
+            PreparedImportRow revokedRow;
             using(var db=Open(cs))
             {
-                var store=Store(db);Assert.That(store.Admit(revokedId,Guid.NewGuid(),revoked,workbook,new[]{pending}).Decision,Is.EqualTo(ImportLedgerDecision.Accepted));
-                revokedLease=store.Claim(revokedId,revoked).Value;
+                var store=Store(db);Assert.That(store.Admit(revokedAdmission).Decision,Is.EqualTo(ImportLedgerDecision.Accepted));
+                var revokedLease=store.Claim(revokedAdmission.JobId,revoked).Value;
+                Assert.That(PreparedImportRow.TryCreate(store.ReadPending(revokedAdmission.JobId,revokedLease,revoked,1),out revokedRow),Is.True);
                 db.Database.ExecuteSqlCommand("UPDATE dbo.Users SET SecurityStamp=@p0,ActiveSessionStamp=NULL WHERE Id=@p1",Guid.NewGuid().ToString("N"),revoked.OwnerId);
             }
-            using(var db=Open(cs))
-                Assert.That(Store(db).CommitCreated(revokedId,revokedLease,revoked,1,AdminStudentImportEnvelopeProtector.Digest(pending.Cipher),u3,r3),Is.EqualTo(ImportLedgerDecision.Denied));
-            Assert.That(CountUsers(cs,u3.Username),Is.Zero);
-            await VerifyBudgets(cs,school,year,workbook);
+            using(var db=Open(cs))Assert.That(Store(db).CommitPrepared(revokedRow),Is.EqualTo(ImportLedgerDecision.Denied));
+            Assert.That(CountUsers(cs,revokedRow.Account.Username),Is.Zero);
+            await VerifyBudgets(cs,school,classId,year,workbook);
         }
 
-        private static async Task VerifyBudgets(string cs,int school,string year,byte[] workbook)
+        private static async Task VerifyBudgets(string cs,int school,int classId,string year,byte[] workbook)
         {
             var a=Owner(cs,school,year);var b=Owner(cs,school,year);
-            var ja=Guid.NewGuid();var jb=Guid.NewGuid();var ra=Input(ja,a,1);var rb=Input(jb,b,1);
-            Assert.That(ra.Cipher.Length,Is.EqualTo(rb.Cipher.Length));
-            long each=ra.Cipher.Length+ra.ResultReservation;
-            // Exact terminal cancelled fixture reservations, no result/raw PII.
-            // Leave room for precisely one actual new admission. This is a test of
-            // the actual store's global lock/check, not a 64 MiB workload benchmark.
+            var pa=Prepare(a,workbook,new[]{Canonical(a,1,classId)},out _);
+            var pb=Prepare(b,workbook,new[]{Canonical(b,1,classId)},out _);
+            Assert.That(pa.ReservedBytes,Is.EqualTo(pb.ReservedBytes));long each=pa.ReservedBytes;
             using(var db=Open(cs))
             {
                 long used=db.Database.SqlQuery<long>("SELECT COALESCE(SUM(ReservedCipherBytes),0) FROM dbo.AdminStudentImportJobs").Single();
                 long need=AdminStudentImportLedgerStore.MaxGlobalBytes-used-each;
-                while(need>0)
-                {
-                    long take=Math.Min(need,AdminStudentImportLedgerStore.MaxJobBytes);
-                    SeedRetained(db,a,take,false);need-=take;
-                }
+                while(need>0){long take=Math.Min(need,AdminStudentImportLedgerStore.MaxJobBytes);SeedRetained(db,a,take,false);need-=take;}
             }
             var gate=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            async Task<ImportLedgerDecision> Admit(ImportLedgerAuthority owner,Guid job,ImportLedgerInput row)
-            {
-                await gate.Task;
-                using(var db=Open(cs))return Store(db).Admit(job,Guid.NewGuid(),owner,workbook,new[]{row}).Decision;
-            }
-            var x=Admit(a,ja,ra);var y=Admit(b,jb,rb);gate.SetResult(true);
-            var results=await Task.WhenAll(x,y);
+            async Task<ImportLedgerDecision> Admit(PreparedImportAdmission p)
+            {await gate.Task;using(var db=Open(cs))return Store(db).Admit(p).Decision;}
+            var x=Admit(pa);var y=Admit(pb);gate.SetResult(true);var results=await Task.WhenAll(x,y);
             Assert.That(results.Count(x1=>x1==ImportLedgerDecision.Accepted),Is.EqualTo(1));
             Assert.That(results.Count(x1=>x1==ImportLedgerDecision.Denied),Is.EqualTo(1));
             using(var db=Open(cs))
             {
                 Assert.That(db.Database.SqlQuery<long>("SELECT SUM(ReservedCipherBytes) FROM dbo.AdminStudentImportJobs").Single(),Is.EqualTo(AdminStudentImportLedgerStore.MaxGlobalBytes));
-                // Only expired fixture-cancelled terminal reservations are released.
                 db.Database.ExecuteSqlCommand("UPDATE dbo.AdminStudentImportJobs SET ReservedCipherBytes=0,PurgedAtUtc=SYSUTCDATETIME() WHERE State=3 AND ReceiptExpiresAtUtc<=SYSUTCDATETIME()");
             }
-            // Actual owner admissions reach exact 16 active jobs (including the held
-            // revoked fixture and winning previous job); the next owner is denied.
             while(true)
             {
                 int active;using(var db=Open(cs))active=db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.AdminStudentImportJobs WHERE IsTerminal=0").Single();
                 if(active>=AdminStudentImportLedgerStore.MaxActive)break;
-                var owner=Owner(cs,school,year);var job=Guid.NewGuid();var row=Input(job,owner,1);
-                using(var db=Open(cs))Assert.That(Store(db).Admit(job,Guid.NewGuid(),owner,workbook,new[]{row}).Decision,Is.EqualTo(ImportLedgerDecision.Accepted));
+                var owner=Owner(cs,school,year);var p=Prepare(owner,workbook,new[]{Canonical(owner,1,classId)},out _);
+                using(var db=Open(cs))Assert.That(Store(db).Admit(p).Decision,Is.EqualTo(ImportLedgerDecision.Accepted));
             }
-            var last=Owner(cs,school,year);var lastId=Guid.NewGuid();var lastRow=Input(lastId,last,1);
+            var last=Owner(cs,school,year);var lastPrepared=Prepare(last,workbook,new[]{Canonical(last,1,classId)},out _);
             using(var db=Open(cs))
             {
-                Assert.That(Store(db).Admit(lastId,Guid.NewGuid(),last,workbook,new[]{lastRow}).Decision,Is.EqualTo(ImportLedgerDecision.Denied));
+                Assert.That(Store(db).Admit(lastPrepared).Decision,Is.EqualTo(ImportLedgerDecision.Denied));
                 Assert.That(db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.AdminStudentImportJobs WHERE IsTerminal=0").Single(),Is.EqualTo(16));
-                // Synthetic fixture teardown only: stop pending rows without deleting accounts,
-                // retain all metadata, then test 128 retained limit independently.
                 db.Database.ExecuteSqlCommand(@"DECLARE @done datetime2=SYSUTCDATETIME();
 UPDATE r SET Outcome=3,InputCipher=NULL,CompletedAtUtc=@done FROM dbo.AdminStudentImportRows r
 JOIN dbo.AdminStudentImportJobs j ON j.JobId=r.JobId WHERE j.IsTerminal=0 AND r.Outcome=0;
@@ -265,7 +316,7 @@ MetadataExpiresAtUtc=DATEADD(day,7,@done),ReasonCode='cancelled' WHERE IsTermina
                 int count=db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.AdminStudentImportJobs").Single();
                 for(int i=count;i<AdminStudentImportLedgerStore.MaxRetained;i++)SeedRetained(db,last,0,true);
                 Assert.That(db.Database.SqlQuery<int>("SELECT COUNT(*) FROM dbo.AdminStudentImportJobs").Single(),Is.EqualTo(128));
-                Assert.That(Store(db).Admit(lastId,Guid.NewGuid(),last,workbook,new[]{lastRow}).Decision,Is.EqualTo(ImportLedgerDecision.Denied));
+                Assert.That(Store(db).Admit(lastPrepared).Decision,Is.EqualTo(ImportLedgerDecision.Denied));
                 Assert.That(db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.AdminStudentImportJobs j CROSS APPLY(
 SELECT COUNT(*) AS Total,COALESCE(SUM(CASE WHEN Outcome=1 THEN 1 ELSE 0 END),0) AS Created,
 COALESCE(SUM(CASE WHEN Outcome=2 THEN 1 ELSE 0 END),0) AS Errors,COALESCE(SUM(CASE WHEN Outcome=3 THEN 1 ELSE 0 END),0) AS Stopped,
