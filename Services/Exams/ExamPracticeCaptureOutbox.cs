@@ -22,6 +22,31 @@ namespace itexam_v2.Services.Exams
             return status == ExamAttemptStatus.Submitted || status == ExamAttemptStatus.TimeoutSubmitted;
         }
 
+        // Capture/publication requires the canonical school/student/attempt relationship.
+        // The historical class snapshot is authoritative across a later student transfer.
+        internal static bool CanContainKnownArtifact(ExamPracticeArtifact artifact, ExamAttempt attempt = null)
+        {
+            attempt = attempt ?? artifact?.Attempt;
+            return artifact != null && attempt?.Exam != null && attempt.Id == artifact.AttemptId &&
+                attempt.StudentId == artifact.StudentId &&
+                (!attempt.Exam.SchoolId.HasValue || attempt.Exam.SchoolId.Value == artifact.SchoolId);
+        }
+
+        internal static bool CanCaptureScopedArtifact(ExamPracticeArtifact artifact, ExamAttempt attempt = null)
+        {
+            attempt = attempt ?? artifact?.Attempt;
+            return CanContainKnownArtifact(artifact, attempt) && attempt.Exam.SchoolId == artifact.SchoolId &&
+                ExamWorkflowService.HasResolvedExpirySchool(attempt) && IsSubmitted(attempt.Status) && !attempt.VoidedAtUtc.HasValue;
+        }
+
+        private static Task<ExamAttempt> LoadAttemptScopeAsync(ItExamDbContext db, ExamPracticeArtifact artifact,
+            CancellationToken stopping = default) =>
+            db.ExamAttempts.Include(a => a.Exam).Include(a => a.Student).Include(a => a.SchoolClass)
+                .SingleOrDefaultAsync(a => a.Id == artifact.AttemptId, stopping);
+
+        internal static IQueryable<ExamPracticeArtifact> IncludeScope(IQueryable<ExamPracticeArtifact> artifacts) =>
+            artifacts.Include(a => a.Attempt.Exam).Include(a => a.Attempt.Student).Include(a => a.Attempt.SchoolClass);
+
         internal static DateTime Cutoff(DateTime? submitTime, DateTime expiresAt)
         {
             return submitTime.HasValue && submitTime.Value < expiresAt ? submitTime.Value : expiresAt;
@@ -39,6 +64,19 @@ namespace itexam_v2.Services.Exams
             DateTime? submitTime, DateTime expiresAt, bool capture, bool retryFailed = false, bool useLegacyCutoff = false)
         {
             QaIsolation.ThrowIfEnabled();
+            if (capture)
+            {
+                // The tracked attempt may have just transitioned to Submitted in this same
+                // transaction; use its canonical scope without reinterpreting old history.
+                var attempt = await LoadAttemptScopeAsync(db, artifact);
+                if (!CanCaptureScopedArtifact(artifact, attempt))
+                {
+                    artifact.SubmittedViewerError = ExamPracticeCaptureWorker.ScopeHoldMessage;
+                    if (!CanContainKnownArtifact(artifact, attempt) || artifact.AppType == WorkspaceAppType.DrawIO)
+                        return false;
+                    capture = false; // known native containment only; preserve prior evidence
+                }
+            }
             await db.Database.SqlQuery<int>("SELECT ArtifactId FROM dbo.ExamPracticeCaptureJobs WITH (UPDLOCK) WHERE ArtifactId = @p0", artifact.Id)
                 .ToListAsync();
             var job = await db.ExamPracticeCaptureJobs.FindAsync(artifact.Id);
@@ -90,6 +128,17 @@ namespace itexam_v2.Services.Exams
             bool capture, CancellationToken stopping)
         {
             QaIsolation.ThrowIfEnabled();
+            var attempt = await LoadAttemptScopeAsync(db, artifact, stopping);
+            if (!CanContainKnownArtifact(artifact, attempt))
+            {
+                artifact.SubmittedViewerError = ExamPracticeCaptureWorker.ScopeHoldMessage;
+                return;
+            }
+            if (capture && !CanCaptureScopedArtifact(artifact, attempt))
+            {
+                artifact.SubmittedViewerError = ExamPracticeCaptureWorker.ScopeHoldMessage;
+                capture = false;
+            }
             await db.Database.SqlQuery<int>("SELECT ArtifactId FROM dbo.ExamPracticeCaptureJobs WITH (UPDLOCK, HOLDLOCK) WHERE ArtifactId=@p0",
                 artifact.Id).ToListAsync(stopping);
             var job = await db.ExamPracticeCaptureJobs.FindAsync(stopping, artifact.Id);
@@ -108,39 +157,45 @@ namespace itexam_v2.Services.Exams
             job.LeaseToken = null;
             job.LeaseUntilUtc = null;
             if (capture)
-                artifact.DriveVerificationCutoff = CaptureCutoff(artifact, artifact.Attempt.SubmitTime, artifact.Attempt.ExpiresAt, useLegacyCutoff: true);
+                artifact.DriveVerificationCutoff = CaptureCutoff(artifact, attempt.SubmitTime, attempt.ExpiresAt, useLegacyCutoff: true);
         }
 
         internal static async Task SweepAsync(CancellationToken stopping)
         {
             if (QaIsolation.Enabled) return;
-            using (var db = new ItExamDbContext())
+            using (var db = ExamPracticeCaptureWorker.OpenDb())
             {
                 DateTime now = DateTime.Now;
                 var candidates = await db.ExamPracticeArtifacts.AsNoTracking()
                     .Where(a => a.AppType != WorkspaceAppType.DrawIO && a.CloudFileId != null &&
+                        a.Attempt.StudentId == a.StudentId &&
+                        (!a.Attempt.Exam.SchoolId.HasValue || a.Attempt.Exam.SchoolId.Value == a.SchoolId) &&
                         ((a.Attempt.Status == ExamAttemptStatus.Doing && a.Attempt.ExpiresAt <= now && a.DriveLockedAt == null) ||
                          ((a.Attempt.Status == ExamAttemptStatus.Submitted || a.Attempt.Status == ExamAttemptStatus.TimeoutSubmitted) &&
-                          a.Attempt.VoidedAtUtc == null && a.CapturedAt == null && a.CaptureError == null)) &&
+                          a.Attempt.VoidedAtUtc == null && (a.DriveLockedAt == null ||
+                           (a.CapturedAt == null && a.CaptureError == null && a.Attempt.Exam.SchoolId == a.SchoolId &&
+                            a.Attempt.Student.Id == a.StudentId && (a.Attempt.ClassId.HasValue
+                              ? a.Attempt.SchoolClass.Id == a.Attempt.ClassId.Value && a.Attempt.SchoolClass.SchoolId == a.SchoolId
+                              : a.Attempt.Student.SchoolId == a.SchoolId))))) &&
                         !db.ExamPracticeCaptureJobs.Any(j => j.ArtifactId == a.Id))
                     .OrderBy(a => a.Id).Take(60).Select(a => new { a.Id, a.AttemptId }).ToListAsync(stopping);
 
                 foreach (var candidate in candidates)
                 {
                     stopping.ThrowIfCancellationRequested();
-                    using (var work = new ItExamDbContext())
+                    using (var work = ExamPracticeCaptureWorker.OpenDb())
                     using (var transaction = work.Database.BeginTransaction())
                     {
                         await LockAttemptAsync(work, candidate.AttemptId, stopping);
-                        var artifact = await DriveArtifacts(work, candidate.AttemptId).Include(a => a.Attempt)
+                        var artifact = await IncludeScope(DriveArtifacts(work, candidate.AttemptId))
                             .SingleOrDefaultAsync(a => a.Id == candidate.Id, stopping);
-                        if (artifact == null)
+                        if (!CanContainKnownArtifact(artifact))
                             continue;
                         var attempt = artifact.Attempt;
-                        bool capture = IsSubmitted(attempt.Status) && !attempt.VoidedAtUtc.HasValue &&
-                            artifact.CapturedAt == null && artifact.CaptureError == null;
-                        bool expiryLock = attempt.Status == ExamAttemptStatus.Doing && attempt.ExpiresAt <= DateTime.Now &&
-                            artifact.DriveLockedAt == null;
+                        bool capture = CanCaptureScopedArtifact(artifact) && artifact.CapturedAt == null && artifact.CaptureError == null;
+                        bool expiryLock = artifact.DriveLockedAt == null &&
+                            ((attempt.Status == ExamAttemptStatus.Doing && attempt.ExpiresAt <= DateTime.Now) ||
+                             (IsSubmitted(attempt.Status) && !attempt.VoidedAtUtc.HasValue));
                         if ((capture || expiryLock) && await EnqueueAsync(work, artifact, attempt.SubmitTime, attempt.ExpiresAt,
                             capture, useLegacyCutoff: capture))
                             await work.SaveChangesAsync(stopping);

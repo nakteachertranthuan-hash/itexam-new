@@ -115,11 +115,18 @@ namespace itexam_v2.Services.Admin
         {
             // Repair is an explicit admin request, not an implicit migration or mass backfill. Drive
             // work stays outside SQL, then a fresh row/lease check prevents stale DB publication claims.
+            if (!await ExamPracticeCaptureWorker.ScopeStillCurrentAsync(row, stopping))
+                throw new InvalidOperationException(ExamPracticeCaptureWorker.ScopeHoldMessage);
             if (row.AppType == WorkspaceAppType.DrawIO)
                 await ExamPracticeService.TryPublishSubmittedArtifactAsync(storage, row);
             else if (row.DriveVerificationCutoff.HasValue && ExamPracticeCaptureWorker.HasCaptureEvidence(row))
-                await ExamPracticeCaptureWorker.ProcessDriveAsync(storage, row, capture: true, archivePdf: false,
-                    stopping: stopping, publicationOnly: true);
+            {
+                string error = await ExamPracticeCaptureWorker.ProcessDriveAsync(storage, row, capture: true, archivePdf: false,
+                    stopping: stopping, publicationOnly: true,
+                    verifyScope: ct => ExamPracticeCaptureWorker.ScopeStillCurrentAsync(row, ct));
+                if (error == ExamPracticeCaptureWorker.ScopeHoldMessage)
+                    throw new InvalidOperationException(error);
+            }
             else
             {
                 row.SubmittedViewerVerifiedAtUtc = null;
@@ -129,8 +136,9 @@ namespace itexam_v2.Services.Admin
             using (var transaction = db.Database.BeginTransaction())
             {
                 await ExamPracticeCaptureOutbox.LockAttemptAsync(db, row.AttemptId, stopping);
-                var current = await ExamCandidates(db.ExamPracticeArtifacts).SingleOrDefaultAsync(a => a.Id == row.Id, stopping);
-                if (current == null || current.CloudFileId != row.CloudFileId || current.DrawingFileId != row.DrawingFileId ||
+                var current = await ExamPracticeCaptureOutbox.IncludeScope(ExamCandidates(db.ExamPracticeArtifacts))
+                    .SingleOrDefaultAsync(a => a.Id == row.Id, stopping);
+                if (!ExamPracticeCaptureOutbox.CanCaptureScopedArtifact(current) || current.CloudFileId != row.CloudFileId || current.DrawingFileId != row.DrawingFileId ||
                     current.DriveVerifiedAtUtc != row.DriveVerifiedAtUtc || current.CapturedAt != row.CapturedAt)
                     throw new InvalidOperationException("Bài làm đã thay đổi; cần xác minh lại.");
                 await db.Database.SqlQuery<int>("SELECT ArtifactId FROM dbo.ExamPracticeCaptureJobs WITH (UPDLOCK, HOLDLOCK) WHERE ArtifactId=@p0",

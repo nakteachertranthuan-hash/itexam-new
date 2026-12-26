@@ -37,10 +37,13 @@ jobs:
             'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.cs' = 'a5c545a27b66582d593723b3acbe7e326511ef06'
             'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.Designer.cs' = '63f84e3e6bf0b7254680f28ce374a894abb5d270'
             'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
+            'Migrations/202612261535000_AddPracticeWriterIntentJournal.cs' = '8d7beea9733e52bcdb66546377b04a6a776530de'
+            'Migrations/202612261535000_AddPracticeWriterIntentJournal.Designer.cs' = '7a1ebf15eff73b665640440853e137cb40737afb'
+            'Migrations/202612261535000_AddPracticeWriterIntentJournal.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
           }
           foreach ($path in $pins.Keys) {
             $blob = (& git rev-parse ("HEAD:" + $path)).Trim()
-            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43/44/45 pin changed.' }
+            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Reviewed migration 43/44/45/46 pin changed.' }
           }
       - uses: microsoft/setup-msbuild@v2
       - name: Verify tracked private-file and secret-shape guard
@@ -201,6 +204,16 @@ jobs:
             }
           }
           $g2Cases = @(
+            'ItExam.Tests.ExamPracticeTests.CaptureScopeUsesHistoricalClassAndRejectsMissingOrMismatchedOwnership',
+            'itexam_v2.Tests.PracticeDriveQueueTests.GoogleWriterWindowIsStrictWhileAnswerTransportGraceIsUnchanged',
+            'itexam_v2.Tests.PracticeDriveQueueTests.WriterWindowSamplesClockAfterDelayedScopeQuery',
+            'itexam_v2.Tests.PracticeDriveTests.ExamWriterWindowDeniesNewGrantAndQuotaRetryAfterCutoff(False)',
+            'itexam_v2.Tests.PracticeDriveTests.ExamWriterWindowDeniesNewGrantAndQuotaRetryAfterCutoff(True)',
+            'itexam_v2.Tests.PracticeDriveTests.WriterRecoveryResolvesExactMarkerAndContainsOrphanOnlyKnownDirectGrants',
+            'itexam_v2.Tests.PracticeDriveTests.WriterRecoveryRejectsWrongMarkerOrOwnerWithoutMutation("other",True)',
+            'itexam_v2.Tests.PracticeDriveTests.WriterRecoveryRejectsWrongMarkerOrOwnerWithoutMutation("request-a",False)',
+            'itexam_v2.Tests.PracticeDriveTests.WriterRecoveryContainsPublicWriterDespiteUnknownInheritedRoleThenFailsClosed',
+            'itexam_v2.Tests.PracticeDriveTests.WriterRecoveryOwnerLock403StillAttemptsKnownLinkAndNeverClaimsProof',
             'itexam_v2.Tests.PracticeDriveTests.DrawingPreallocatedIdRecovers409OnlyForMatchingOwnerHashAndRequest',
             'itexam_v2.Tests.PracticeDriveTests.DrawingNeverUploadsIntoEffectivelySharedFolder',
             'itexam_v2.Tests.PracticeDriveTests.DrawingPreviousParentMustBelongToVerifiedOwnerOnlyPng',

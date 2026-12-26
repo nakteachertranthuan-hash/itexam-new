@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Data.Entity;
 using System.Diagnostics;
 using System.Linq;
@@ -115,11 +116,15 @@ namespace itexam_v2.Services.Practices
             PracticeWorkspaceService.ReopenBlockReason(practice) == null &&
             !(practice.EditExpiresAt <= now);
 
+        // Google writer access ends at the actual exam cutoff. The 30-second answer
+        // transport grace remains solely for existing ordinary/drawing answer acknowledgements.
+        internal static bool CanIssueExamWriter(ExamAttempt attempt, DateTime now) =>
+            attempt != null && attempt.Status == ExamAttemptStatus.Doing && !attempt.VoidedAtUtc.HasValue &&
+            attempt.ExpiresAt > now;
+
         internal static bool CanReopenExam(ExamPracticeArtifact artifact, DateTime now) =>
             artifact != null && artifact.AppType != WorkspaceAppType.DrawIO && artifact.CloudFileId != null &&
-            artifact.EditUrl != null && !artifact.DriveLockedAt.HasValue && artifact.Attempt != null &&
-            artifact.Attempt.Status == ExamAttemptStatus.Doing && !artifact.Attempt.VoidedAtUtc.HasValue &&
-            artifact.Attempt.ExpiresAt > now;
+            artifact.EditUrl != null && !artifact.DriveLockedAt.HasValue && CanIssueExamWriter(artifact.Attempt, now);
 
         internal static async Task CancelPendingAsync(ItExamDbContext db, PracticeDriveJobKind kind, int targetId)
         {
@@ -218,6 +223,12 @@ namespace itexam_v2.Services.Practices
             public string DriveRequestKey { get; set; }
             public PracticeDriveJobKind JobKind => (PracticeDriveJobKind)Kind;
             internal bool KeepCompleted { get; set; }
+            internal Guid? WriterGeneration { get; set; }
+            internal int WriterScopeStudentId { get; set; }
+            internal int WriterScopeSchoolId { get; set; }
+            internal string WriterExpectedFileId { get; set; }
+            internal string WriterObservedFileId { get; set; }
+            internal string WriterObservedPermissionId { get; set; }
         }
 
         private sealed class LeaseLostException : Exception { }
@@ -235,6 +246,7 @@ namespace itexam_v2.Services.Practices
             Guid token = Guid.NewGuid();
             Claim claim;
             using (var db = OpenDb())
+            using (var claimTransaction = db.Database.BeginTransaction(IsolationLevel.ReadCommitted))
             {
                 claim = await db.Database.SqlQuery<Claim>(@"
 ;WITH next_job AS (
@@ -249,6 +261,7 @@ namespace itexam_v2.Services.Practices
 UPDATE next_job SET Attempts=Attempts+1, LeaseToken=@p0, LeaseUntilUtc=DATEADD(second, @p1, SYSUTCDATETIME())
 OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserted.TemplateFileId, inserted.FileName,
     inserted.StudentEmail, inserted.DriveRequestKey;", token, LeaseSeconds).SingleOrDefaultAsync(stopping);
+                claimTransaction.Commit();
             }
             if (claim == null)
                 return false;
@@ -304,7 +317,8 @@ OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserte
         // older lock completion. This is compensation, not a claim of atomicity across SQL/Drive.
         private static async Task ReconcileStaleReopenAsync(Claim claim, CancellationToken stopping)
         {
-            if (claim.JobKind != PracticeDriveJobKind.ReopenExamFile && claim.JobKind != PracticeDriveJobKind.ReopenPracticeFile)
+            if (!claim.WriterGeneration.HasValue ||
+                (claim.JobKind != PracticeDriveJobKind.ReopenExamFile && claim.JobKind != PracticeDriveJobKind.ReopenPracticeFile))
                 return;
             try
             {
@@ -319,8 +333,11 @@ OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserte
                         await ExamPracticeCaptureOutbox.LockAttemptAsync(db, attemptId.Value, stopping);
                         var artifact = await db.ExamPracticeArtifacts.Include(a => a.Attempt.Exam)
                             .SingleOrDefaultAsync(a => a.Id == claim.TargetId, stopping);
-                        if (artifact == null || (CanReopenExam(artifact, DateTime.Now) &&
-                            await ExamStudentStillAuthorizedAsync(db, artifact, stopping))) return;
+                        if (artifact == null || artifact.StudentId != claim.WriterScopeStudentId ||
+                            artifact.SchoolId != claim.WriterScopeSchoolId || artifact.Attempt.StudentId != claim.WriterScopeStudentId ||
+                            (artifact.Attempt.Exam.SchoolId.HasValue && artifact.Attempt.Exam.SchoolId.Value != claim.WriterScopeSchoolId) ||
+                            !string.Equals(artifact.CloudFileId, claim.WriterExpectedFileId, StringComparison.Ordinal) ||
+                            (CanReopenExam(artifact, DateTime.Now) && await ExamStudentStillAuthorizedAsync(db, artifact, stopping))) return;
 
                         artifact.EditUrl = null;
                         artifact.DriveLockedAt = null;
@@ -336,7 +353,9 @@ OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserte
 
                     await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, claim.TargetId);
                     var practice = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == claim.TargetId, stopping);
-                    if (practice == null || practice.Topic == null) return;
+                    if (practice == null || practice.Topic == null || practice.StudentId != claim.WriterScopeStudentId ||
+                        practice.Topic.SchoolId != claim.WriterScopeSchoolId ||
+                        !string.Equals(practice.CloudFileId, claim.WriterExpectedFileId, StringComparison.Ordinal)) return;
                     if (CanResumePractice(practice, DateTime.Now) && practice.Topic.IsPublished &&
                         await PracticeStudentStillAuthorizedAsync(db, practice, stopping)) return;
                     if (practice.Status == PracticeStatus.InProgress && !(practice.EditExpiresAt <= DateTime.Now))
@@ -362,6 +381,62 @@ OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserte
             }
         }
 
+        internal static async Task ReconcileWriterIntentAsync(byte targetKind, int targetId, int studentId, int schoolId,
+            string fileId, CancellationToken stopping)
+        {
+            using (var db = OpenDb())
+            using (var tx = db.Database.BeginTransaction())
+            {
+                if (targetKind == PracticeWriterIntentJournal.ExamKind)
+                {
+                    var aid = await db.ExamPracticeArtifacts.AsNoTracking().Where(a => a.Id == targetId)
+                        .Select(a => (int?)a.AttemptId).SingleOrDefaultAsync(stopping);
+                    if (!aid.HasValue) return;
+                    await ExamPracticeCaptureOutbox.LockAttemptAsync(db, aid.Value, stopping);
+                    var artifact = await db.ExamPracticeArtifacts.Include(a => a.Attempt.Exam).SingleOrDefaultAsync(a => a.Id == targetId, stopping);
+                    if (artifact == null || artifact.StudentId != studentId || artifact.SchoolId != schoolId ||
+                        artifact.Attempt.StudentId != studentId ||
+                        (artifact.Attempt.Exam.SchoolId.HasValue && artifact.Attempt.Exam.SchoolId.Value != schoolId) ||
+                        artifact.CloudFileId != fileId) return;
+                    if (CanReopenExam(artifact, DateTime.Now) && await ExamStudentStillAuthorizedAsync(db, artifact, stopping)) return;
+                    artifact.EditUrl = null;
+                    artifact.DriveLockedAt = null;
+                    artifact.SubmittedViewerVerifiedAtUtc = null;
+                    artifact.SubmittedViewerError = "Quyền chỉnh sửa cần được xác minh lại.";
+                    bool capture = artifact.Attempt.Exam.SchoolId.HasValue &&
+                        ExamPracticeCaptureOutbox.IsSubmitted(artifact.Attempt.Status) && !artifact.Attempt.VoidedAtUtc.HasValue;
+                    await ExamPracticeCaptureOutbox.RearmAfterStaleGrantAsync(db, artifact, capture, stopping);
+                    await db.SaveChangesAsync(stopping);
+                    tx.Commit();
+                    ExamPracticeCaptureWorker.Wake();
+                    return;
+                }
+                await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, targetId);
+                var practice = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == targetId, stopping);
+                if (practice == null || practice.StudentId != studentId ||
+                    (practice.Topic?.SchoolId.HasValue == true && practice.Topic.SchoolId.Value != schoolId) ||
+                    practice.CloudFileId != fileId) return;
+                if (practice.Topic?.SchoolId.HasValue != true)
+                {
+                    if (practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && practice.Status == PracticeStatus.InProgress)
+                        PracticeWorkspaceService.MarkPracticeClosed(practice, DateTime.Now, submitted: false);
+                    await db.SaveChangesAsync(stopping);
+                    tx.Commit();
+                    return; // direct containment succeeded, unresolved school never publishes
+                }
+                if (practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit && practice.EditExpiresAt > DateTime.Now &&
+                    CanResumePractice(practice, DateTime.Now) && practice.Topic.IsPublished &&
+                    await PracticeStudentStillAuthorizedAsync(db, practice, stopping)) return;
+                if (practice.Status == PracticeStatus.InProgress && practice.AccessMode == WorkspaceAccessMode.AnyoneCanEdit &&
+                    !(practice.EditExpiresAt <= DateTime.Now))
+                    PracticeWorkspaceService.MarkPracticeClosed(practice, DateTime.Now, submitted: false);
+                await EnqueueExpiryLockAsync(db, practice.Id);
+                await db.SaveChangesAsync(stopping);
+                tx.Commit();
+                PracticeDriveQueueWorker.Wake();
+            }
+        }
+
         private static Task<ApplyResult> RunAsync(IPracticeFileStorage storage, IPracticeFolderStore folderStore, Claim claim,
             Guid token, CancellationToken stopping)
         {
@@ -372,9 +447,9 @@ OUTPUT inserted.Id, inserted.Kind, inserted.TargetId, inserted.Attempts, inserte
                 case PracticeDriveJobKind.CreatePracticeFile:
                     return CreatePracticeFileAsync(storage, folderStore, claim, token, stopping);
                 case PracticeDriveJobKind.ReopenExamFile:
-                    return ReopenExamFileAsync(storage, claim, stopping);
+                    return ReopenExamFileAsync(storage, claim, token, stopping);
                 case PracticeDriveJobKind.ReopenPracticeFile:
-                    return ReopenPracticeFileAsync(storage, claim, stopping);
+                    return ReopenPracticeFileAsync(storage, claim, token, stopping);
                 case PracticeDriveJobKind.LockPracticeFile:
                 case PracticeDriveJobKind.ShareSubmittedPracticeFile:
                     return LockPracticeFileAsync(storage, claim, stopping);
@@ -421,16 +496,32 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
 
             string requestKey = await EnsureRequestKeyAsync(claim, token, stopping);
             string folderId = folderPath == null ? null : await new PracticeFolderResolver(folderStore, storage).ResolveAsync(folderPath);
-            var (file, permissionId) = await storage.CreatePracticeFileOnceAsync(requestKey, claim.TemplateFileId, claim.FileName,
-                ExamPracticeRules.DocTypeFor(artifact.AppType), claim.StudentEmail, folderId);
+            var recoveryStore = storage as IPracticeWriterRecoveryStorage;
+            var existingFileId = recoveryStore == null ? null :
+                await recoveryStore.ResolveWriterIntentFileAsync(requestKey, null, artifact.AppType, stopping);
+            if (!await PracticeWriterIntentJournal.BeginAsync(claim, token, artifact.StudentId, artifact.SchoolId,
+                artifact.AppType, requestKey, null, null, stopping, existingFileId)) return null;
+            CloudFileMetadata file;
+            string permissionId;
+            using (var window = new PracticeWriterGrantWindow(ct =>
+                PracticeWriterIntentJournal.ExamWriterWindowStillOpenAsync(claim, token, artifact.AttemptId, ct)))
+                (file, permissionId) = await storage.CreatePracticeFileOnceAsync(requestKey, claim.TemplateFileId, claim.FileName,
+                    ExamPracticeRules.DocTypeFor(artifact.AppType), claim.StudentEmail, folderId);
+            await PracticeWriterIntentJournal.ObserveAsync(claim, file.CloudFileId, permissionId, stopping);
 
             return async (db, ct) =>
             {
                 await ExamPracticeCaptureOutbox.LockAttemptAsync(db, artifact.AttemptId, ct);
-                var tracked = await db.ExamPracticeArtifacts.Include(a => a.Attempt).SingleOrDefaultAsync(a => a.Id == artifact.Id, ct);
-                if (tracked == null || tracked.CloudFileId != null)
-                    return false;
-                return await StoreExamFileAsync(db, tracked, file, permissionId, DateTime.Now);
+                var tracked = await ExamPracticeCaptureOutbox.IncludeScope(db.ExamPracticeArtifacts)
+                    .SingleOrDefaultAsync(a => a.Id == artifact.Id, ct);
+                if (tracked == null || tracked.CloudFileId != null || tracked.StudentId != artifact.StudentId ||
+                    tracked.SchoolId != artifact.SchoolId || tracked.AttemptId != artifact.AttemptId || tracked.AppType != artifact.AppType ||
+                    tracked.Attempt.StudentId != artifact.StudentId ||
+                    (tracked.Attempt.Exam.SchoolId.HasValue && tracked.Attempt.Exam.SchoolId.Value != artifact.SchoolId))
+                    return false; // observed detached object remains journaled as an orphan
+                bool authorized = ExamWorkflowService.HasResolvedExpirySchool(tracked.Attempt) &&
+                    await ExamStudentStillAuthorizedAsync(db, tracked, ct);
+                return await StoreExamFileAsync(db, tracked, file, permissionId, DateTime.UtcNow.ToLocalTime(), authorized);
             };
         }
 
@@ -439,11 +530,11 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
         /// Trả về true khi cần đánh thức worker bài thi.
         /// </summary>
         internal static async Task<bool> StoreExamFileAsync(ItExamDbContext db, ExamPracticeArtifact artifact, CloudFileMetadata file,
-            string permissionId, DateTime now)
+            string permissionId, DateTime now, bool authorized = true)
         {
             QaIsolation.ThrowIfEnabled();
             var attempt = artifact.Attempt;
-            bool open = ExamWorkflowService.AcceptsAnswers(attempt, now);
+            bool open = authorized && CanIssueExamWriter(attempt, now);
             artifact.CloudFileId = file.CloudFileId;
             artifact.PermissionId = permissionId;
             artifact.EditUrl = open ? file.EmbedEditUrl ?? file.WebViewLink : null;
@@ -492,16 +583,26 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
 
             string requestKey = await EnsureRequestKeyAsync(claim, token, stopping);
             string folderId = folderPath == null ? null : await new PracticeFolderResolver(folderStore, storage).ResolveAsync(folderPath);
+            var recoveryStore = storage as IPracticeWriterRecoveryStorage;
+            var existingFileId = recoveryStore == null ? null :
+                await recoveryStore.ResolveWriterIntentFileAsync(requestKey, null, practice.AppType, stopping);
+            if (!practice.Topic.SchoolId.HasValue || !await PracticeWriterIntentJournal.BeginAsync(claim, token,
+                practice.StudentId, practice.Topic.SchoolId.Value, practice.AppType, requestKey, null, null, stopping, existingFileId)) return null;
             var (file, permissionId) = await storage.CreatePracticeFileOnceAsync(requestKey, claim.TemplateFileId, claim.FileName,
                 PracticeWorkspaceService.MapWorkspaceAppToDocType(practice.AppType), claim.StudentEmail, folderId);
+            await PracticeWriterIntentJournal.ObserveAsync(claim, file.CloudFileId, permissionId, stopping);
             int durationMins = practice.Topic.DefaultDurationMinutes > 0 ? practice.Topic.DefaultDurationMinutes : 45;
 
             return async (db, ct) =>
             {
                 await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, practice.Id);
-                var tracked = await db.StudentPractices.FindAsync(ct, practice.Id);
-                if (tracked == null || !tracked.IsPreparingFile)
-                    return false;
+                var tracked = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == practice.Id, ct);
+                if (tracked == null || !tracked.IsPreparingFile || tracked.StudentId != practice.StudentId ||
+                    tracked.TopicId != practice.TopicId || tracked.AppType != practice.AppType ||
+                    tracked.Topic?.SchoolId != practice.Topic.SchoolId)
+                    return false; // never attach an old grant to a different scope
+                if (tracked.Topic?.IsPublished != true || !await PracticeStudentStillAuthorizedAsync(db, tracked, ct))
+                    PracticeWorkspaceService.MarkPracticeClosed(tracked, DateTime.Now, submitted: false);
                 if (StorePracticeFile(tracked, file, permissionId, durationMins, DateTime.Now))
                     await EnqueueAsync(db, PracticeDriveJobKind.LockPracticeFile, tracked.Id);
                 return false;
@@ -545,16 +646,16 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
 
         // These grants run outside SQL transactions. The target is rechecked under its row lock before committing
         // readiness; closing exam jobs cannot be claimed until an in-progress reopen has finished.
-        private static Task<bool> ExamStudentStillAuthorizedAsync(ItExamDbContext db, ExamPracticeArtifact artifact, CancellationToken ct) =>
+        internal static Task<bool> ExamStudentStillAuthorizedAsync(ItExamDbContext db, ExamPracticeArtifact artifact, CancellationToken ct) =>
             db.Users.AsNoTracking().AnyAsync(u => u.Id == artifact.StudentId && u.IsActive && u.Role == UserRole.Student &&
                 u.SchoolId.HasValue && u.SchoolId == artifact.Attempt.Exam.SchoolId, ct);
 
-        private static Task<bool> PracticeStudentStillAuthorizedAsync(ItExamDbContext db, StudentPractice practice, CancellationToken ct) =>
+        internal static Task<bool> PracticeStudentStillAuthorizedAsync(ItExamDbContext db, StudentPractice practice, CancellationToken ct) =>
             db.Users.AsNoTracking().AnyAsync(u => u.Id == practice.StudentId && u.IsActive && u.Role == UserRole.Student &&
                 u.SchoolId.HasValue && u.SchoolId == practice.Topic.SchoolId && u.ClassId.HasValue &&
                 u.SchoolClass.Grade == practice.Topic.Grade && (!practice.ClassId.HasValue || u.ClassId == practice.ClassId), ct);
 
-        private static async Task<ApplyResult> ReopenExamFileAsync(IPracticeFileStorage storage, Claim claim, CancellationToken stopping)
+        private static async Task<ApplyResult> ReopenExamFileAsync(IPracticeFileStorage storage, Claim claim, Guid token, CancellationToken stopping)
         {
             ExamPracticeArtifact artifact;
             bool allowed;
@@ -569,20 +670,31 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
             }
 
             string permissionId = null;
-            if (allowed)
-                permissionId = await storage.OpenPracticeFileAsync(artifact.CloudFileId, artifact.PermissionId, claim.StudentEmail);
+            if (allowed && await PracticeWriterIntentJournal.BeginAsync(claim, token, artifact.StudentId, artifact.SchoolId,
+                artifact.AppType, null, artifact.CloudFileId, artifact.PermissionId, stopping))
+            {
+                using (var window = new PracticeWriterGrantWindow(ct =>
+                    PracticeWriterIntentJournal.ExamWriterWindowStillOpenAsync(claim, token, artifact.AttemptId, ct)))
+                    permissionId = await storage.OpenPracticeFileAsync(artifact.CloudFileId, artifact.PermissionId, claim.StudentEmail);
+                await PracticeWriterIntentJournal.ObserveAsync(claim, artifact.CloudFileId, permissionId, stopping);
+            }
 
             return async (db, ct) =>
             {
                 await ExamPracticeCaptureOutbox.LockAttemptAsync(db, artifact.AttemptId, ct);
-                var current = await db.ExamPracticeArtifacts.Include(a => a.Attempt.Exam)
+                var current = await ExamPracticeCaptureOutbox.IncludeScope(db.ExamPracticeArtifacts)
                     .SingleOrDefaultAsync(a => a.Id == artifact.Id, ct);
-                if (current == null)
-                    return false;
+                if (current == null || current.StudentId != artifact.StudentId || current.SchoolId != artifact.SchoolId ||
+                    current.AttemptId != artifact.AttemptId || current.AppType != artifact.AppType ||
+                    current.Attempt.StudentId != artifact.StudentId ||
+                    (current.Attempt.Exam.SchoolId.HasValue && current.Attempt.Exam.SchoolId.Value != artifact.SchoolId) ||
+                    !string.Equals(current.CloudFileId, artifact.CloudFileId, StringComparison.Ordinal))
+                    return false; // journal owns reconciliation of the earlier file
                 if (permissionId != null)
                     current.PermissionId = permissionId;
-                if (permissionId != null && CanReopenExam(current, DateTime.Now) &&
-                    await ExamStudentStillAuthorizedAsync(db, current, ct))
+                bool authorized = ExamWorkflowService.HasResolvedExpirySchool(current.Attempt) &&
+                    await ExamStudentStillAuthorizedAsync(db, current, ct);
+                if (permissionId != null && authorized && CanReopenExam(current, DateTime.UtcNow.ToLocalTime()))
                 {
                     current.UpdatedAt = DateTime.Now;
                     claim.KeepCompleted = true;
@@ -600,7 +712,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
             };
         }
 
-        private static async Task<ApplyResult> ReopenPracticeFileAsync(IPracticeFileStorage storage, Claim claim, CancellationToken stopping)
+        private static async Task<ApplyResult> ReopenPracticeFileAsync(IPracticeFileStorage storage, Claim claim, Guid token, CancellationToken stopping)
         {
             StudentPractice practice;
             bool allowed;
@@ -615,16 +727,22 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME() AND DriveRe
             }
 
             string permissionId = null;
-            if (allowed)
+            if (allowed && practice.Topic.SchoolId.HasValue && await PracticeWriterIntentJournal.BeginAsync(claim, token,
+                practice.StudentId, practice.Topic.SchoolId.Value, practice.AppType, null, practice.CloudFileId, practice.PermissionId, stopping))
+            {
                 permissionId = await storage.OpenPracticeFileAsync(practice.CloudFileId, practice.PermissionId, claim.StudentEmail);
+                await PracticeWriterIntentJournal.ObserveAsync(claim, practice.CloudFileId, permissionId, stopping);
+            }
             int duration = practice.Topic.DefaultDurationMinutes > 0 ? practice.Topic.DefaultDurationMinutes : 45;
 
             return async (db, ct) =>
             {
                 await PracticeWorkspaceService.LockPracticeForUpdateAsync(db, practice.Id);
                 var current = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == practice.Id, ct);
-                if (current == null)
-                    return false;
+                if (current == null || current.StudentId != practice.StudentId || current.TopicId != practice.TopicId ||
+                    current.AppType != practice.AppType || current.Topic?.SchoolId != practice.Topic.SchoolId ||
+                    !string.Equals(current.CloudFileId, practice.CloudFileId, StringComparison.Ordinal))
+                    return false; // old remote writer must not change a newly scoped target
                 if (permissionId != null)
                     current.PermissionId = permissionId;
                 var now = DateTime.Now;
@@ -728,6 +846,44 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", stopping
             }
         }
 
+        private static async Task<bool> FenceUnacknowledgedWriterAsync(ItExamDbContext db, Claim claim, int recorded,
+            CancellationToken stopping)
+        {
+            bool exam = claim.JobKind == PracticeDriveJobKind.CreateExamFile || claim.JobKind == PracticeDriveJobKind.ReopenExamFile;
+            if (exam)
+            {
+                var artifact = await ExamPracticeCaptureOutbox.IncludeScope(db.ExamPracticeArtifacts)
+                    .SingleOrDefaultAsync(a => a.Id == claim.TargetId, stopping);
+                if (artifact == null || artifact.StudentId != claim.WriterScopeStudentId ||
+                    artifact.SchoolId != claim.WriterScopeSchoolId || artifact.Attempt.StudentId != claim.WriterScopeStudentId ||
+                    !string.Equals(artifact.CloudFileId, claim.WriterObservedFileId, StringComparison.Ordinal) ||
+                    !string.Equals(artifact.PermissionId, claim.WriterObservedPermissionId, StringComparison.Ordinal))
+                    return false; // old observed file belongs to its journal, not this target
+                if (artifact.EditUrl == null) return false; // late/closed apply already queued containment
+                if (recorded == 1 && CanIssueExamWriter(artifact.Attempt, DateTime.UtcNow.ToLocalTime())) return false;
+                artifact.EditUrl = null;
+                artifact.DriveLockedAt = null;
+                await PracticeWriterIntentJournal.RevokeUncommittedAckAsync(db, claim.WriterGeneration.Value, stopping);
+                bool capture = ExamPracticeCaptureOutbox.CanCaptureScopedArtifact(artifact);
+                bool wake = await ExamPracticeCaptureOutbox.EnqueueAsync(db, artifact, artifact.Attempt.SubmitTime,
+                    artifact.Attempt.ExpiresAt, capture, retryFailed: true);
+                await db.SaveChangesAsync(stopping);
+                return wake;
+            }
+            var practice = await db.StudentPractices.Include(p => p.Topic).SingleOrDefaultAsync(p => p.Id == claim.TargetId, stopping);
+            if (practice == null || practice.StudentId != claim.WriterScopeStudentId || practice.Topic?.SchoolId != claim.WriterScopeSchoolId ||
+                !string.Equals(practice.CloudFileId, claim.WriterObservedFileId, StringComparison.Ordinal) ||
+                !string.Equals(practice.PermissionId, claim.WriterObservedPermissionId, StringComparison.Ordinal) ||
+                practice.AccessMode != WorkspaceAccessMode.AnyoneCanEdit) return false;
+            if (recorded == 1 && practice.EditExpiresAt > DateTime.UtcNow.ToLocalTime()) return false;
+            if (!(practice.EditExpiresAt <= DateTime.UtcNow.ToLocalTime()))
+                PracticeWorkspaceService.MarkPracticeClosed(practice, DateTime.UtcNow.ToLocalTime(), submitted: false);
+            await PracticeWriterIntentJournal.RevokeUncommittedAckAsync(db, claim.WriterGeneration.Value, stopping);
+            await EnqueueExpiryLockAsync(db, practice.Id);
+            await db.SaveChangesAsync(stopping);
+            return false;
+        }
+
         private static async Task CompleteAsync(Claim claim, Guid token, ApplyResult apply, string error, bool permanent,
             CancellationToken stopping)
         {
@@ -767,6 +923,14 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", claim.Id
                 }
 
                 await db.SaveChangesAsync(stopping);
+                if (error == null && apply != null && claim.WriterGeneration.HasValue)
+                {
+                    int recorded = await PracticeWriterIntentJournal.RecordOpenAckAsync(db, claim.WriterGeneration, stopping);
+                    // If the final exact scoped ACK CAS fails, or SQL work crossed the cutoff,
+                    // never commit an unacknowledged new editor. Only the known same observed
+                    // file may retain its pointer with closure queued in this transaction.
+                    wakeExamWorker |= await FenceUnacknowledgedWriterAsync(db, claim, recorded, stopping);
+                }
                 transaction.Commit();
             }
             if (failed)
@@ -787,6 +951,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", claim.Id
         private static int _running;
         private static int _started;
         private static DateTime _nextSweepUtc;
+        private static DateTime _nextJournalCollectUtc;
         private readonly Timer _timer;
 
         private PracticeDriveQueueWorker()
@@ -837,7 +1002,15 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", claim.Id
                 }
                 var storage = new GoogleDriveStorageProvider();
                 var folders = new SqlPracticeFolderStore();
-                await Task.WhenAll(Enumerable.Range(0, Parallelism).Select(async _ =>
+                // Separate bounded recovery pass alongside normal queue lanes; unresolved intent
+                // cannot block healthy jobs while Drive is slow.
+                if (DateTime.UtcNow >= _nextJournalCollectUtc)
+                {
+                    _nextJournalCollectUtc = DateTime.UtcNow.AddMinutes(15);
+                    await PracticeWriterIntentJournal.CollectAsync(stopping);
+                }
+                var recovery = PracticeWriterIntentJournal.ProcessRecoveryAsync(storage, stopping);
+                var normal = Task.WhenAll(Enumerable.Range(0, Parallelism).Select(async _ =>
                 {
                     for (int i = 0; i < 10 && !stopping.IsCancellationRequested; i++)
                     {
@@ -845,6 +1018,7 @@ WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc > SYSUTCDATETIME();", claim.Id
                             break;
                     }
                 }));
+                await Task.WhenAll(recovery, normal);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Globalization;
@@ -32,6 +32,27 @@ namespace ItExam.Tests
     [TestFixture]
     public class ExamPracticeTests
     {
+        [Test]
+        public void CaptureScopeUsesHistoricalClassAndRejectsMissingOrMismatchedOwnership()
+        {
+            var attempt = new ExamAttempt { Id = 17, StudentId = 23, ClassId = 4, Status = ExamAttemptStatus.Submitted,
+                Exam = new Exam { SchoolId = 9 }, Student = new AppUser { Id = 23, SchoolId = 10 },
+                SchoolClass = new SchoolClass { Id = 4, SchoolId = 9 } };
+            var artifact = new ExamPracticeArtifact { AttemptId = 17, StudentId = 23, SchoolId = 9, Attempt = attempt };
+            Assert.That(ExamPracticeCaptureOutbox.CanCaptureScopedArtifact(artifact), Is.True,
+                "Historical class is authoritative even after an actual student transfer.");
+            artifact.StudentId = 24;
+            Assert.That(ExamPracticeCaptureOutbox.CanContainKnownArtifact(artifact), Is.False);
+            Assert.That(ExamPracticeCaptureOutbox.CanCaptureScopedArtifact(artifact), Is.False);
+            artifact.StudentId = 23;
+            artifact.SchoolId = 10;
+            Assert.That(ExamPracticeCaptureOutbox.CanContainKnownArtifact(artifact), Is.False);
+            artifact.SchoolId = 9;
+            attempt.Exam.SchoolId = null;
+            Assert.That(ExamPracticeCaptureOutbox.CanContainKnownArtifact(artifact), Is.True);
+            Assert.That(ExamPracticeCaptureOutbox.CanCaptureScopedArtifact(artifact), Is.False);
+        }
+
         [Test]
         public void IndependentExpiryCursorAdvancesBeyondABatchOfPermanentlyInvalidRows()
         {

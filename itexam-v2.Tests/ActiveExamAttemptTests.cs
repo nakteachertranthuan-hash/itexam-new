@@ -66,6 +66,7 @@ namespace itexam_v2.Tests
             const string throttle = "202612260815000_AddLocalLoginThrottle";
             const string publication = "202612261515000_AddSubmittedViewerVerification";
             const string drawing = "202612261525000_AddPracticeDrawingUploadOutbox";
+            const string journal = "202612261535000_AddPracticeWriterIntentJournal";
             var migrator = new DbMigrator(new Configuration
             {
                 TargetDatabase = new DbConnectionInfo(sql.ConnectionString, "System.Data.SqlClient")
@@ -74,10 +75,12 @@ namespace itexam_v2.Tests
             const string legacyPayload = "{\"selectedId\":\"A\"}";
             int legacyExamId, legacyAnswerId, legacyArtifactId;
             var ordered = migrator.GetLocalMigrations().ToArray();
-            Assert.That(ordered.Length, Is.EqualTo(45));
-            Assert.That(ordered.Skip(41), Is.EqualTo(new[] { latest, throttle, publication, drawing }));
+            Assert.That(ordered.Length, Is.EqualTo(46));
+            Assert.That(ordered.Skip(41), Is.EqualTo(new[] { latest, throttle, publication, drawing, journal }));
             Assert.That(((IMigrationMetadata)new AddPracticeDrawingUploadOutbox()).Target,
                 Is.EqualTo(((IMigrationMetadata)new AddSubmittedViewerVerification()).Target), "Raw 45 must preserve model44.");
+            Assert.That(((IMigrationMetadata)new AddPracticeWriterIntentJournal()).Target,
+                Is.EqualTo(((IMigrationMetadata)new AddPracticeDrawingUploadOutbox()).Target), "Raw 46 must preserve model45.");
             migrator.Update();
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             // Rehearse the subsequent rollback/upgrade chain at SQL Server 2016 compatibility.
@@ -90,8 +93,13 @@ namespace itexam_v2.Tests
                     command.ExecuteNonQuery();
                 }
             }
+            AssertExactMigrationStage(sql.ConnectionString, 46, journal, true, 4, true, true);
+            AssertWriterRollbackRequiresReconciliation(sql.ConnectionString, migrator, drawing, journal);
+            migrator.Update(drawing);
             AssertExactMigrationStage(sql.ConnectionString, 45, drawing, true, 4, true);
             AssertDrawingRollbackRequiresDrain(sql.ConnectionString, migrator, publication, drawing);
+            migrator.Update(journal);
+            AssertExactMigrationStage(sql.ConnectionString, 46, journal, true, 4, true, true);
             using (var db = OpenContext(sql.ConnectionString))
             {
                 Assert.That(db.Database.CompatibleWithModel(true), Is.True, "Latest EF model must match migration history.");
@@ -157,6 +165,8 @@ namespace itexam_v2.Tests
             AssertExactMigrationStage(sql.ConnectionString, 44, publication, true, 4);
             migrator.Update(drawing);
             AssertExactMigrationStage(sql.ConnectionString, 45, drawing, true, 4, true);
+            migrator.Update(journal);
+            AssertExactMigrationStage(sql.ConnectionString, 46, journal, true, 4, true, true);
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
             using (var db = OpenContext(sql.ConnectionString))
             {
@@ -202,6 +212,50 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
             // contexts. A synthetic failing first row must not prevent a later healthy row, and
             // two independent finalizers of the same remaining row produce exactly one result.
             await AssertIndependentExpiryWorkerAsync(sql.ConnectionString, legacyExamId, newExamId);
+        }
+
+        private static void AssertWriterRollbackRequiresReconciliation(string cs, DbMigrator migrator, string drawing, string journal)
+        {
+            // Private LocalDB, synthetic journal identity only: never a live Drive object/permission.
+            Guid generation = Guid.NewGuid();
+            const string request = "synthetic-writer-intent";
+            DateTime created;
+            using (var conn = new SqlConnection(cs))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    command.CommandText = @"INSERT dbo.PracticeWriterIntents(GenerationId,JobId,TargetKind,TargetId,StudentId,SchoolId,AppType,RequestKey,CreatedAtUtc,AvailableAtUtc)
+VALUES(@id,-1,1,-1,-1,-1,1,@request,SYSUTCDATETIME(),SYSUTCDATETIME());
+SELECT CreatedAtUtc FROM dbo.PracticeWriterIntents WHERE GenerationId=@id;";
+                    command.Parameters.AddWithValue("@id", generation);
+                    command.Parameters.AddWithValue("@request", request);
+                    created = (DateTime)command.ExecuteScalar();
+                }
+            }
+            var blocked = Assert.Catch<Exception>(() => migrator.Update(drawing));
+            Assert.That(blocked.ToString(), Does.Contain("Reconcile unresolved writer intents"));
+            AssertExactMigrationStage(cs, 46, journal, true, 4, true, true);
+            using (var conn = new SqlConnection(cs))
+            {
+                conn.Open();
+                using (var command = conn.CreateCommand())
+                {
+                    command.CommandText = @"SELECT CreatedAtUtc FROM dbo.PracticeWriterIntents
+WHERE GenerationId=@id AND RequestKey=@request AND CompletedAtUtc IS NULL AND ObservedAtUtc IS NULL AND RecoveryUncertain=0;";
+                    command.Parameters.AddWithValue("@id", generation);
+                    command.Parameters.AddWithValue("@request", request);
+                    Assert.That(command.ExecuteScalar(), Is.EqualTo(created), "Unresolved original intent unchanged after refused Down.");
+                    // Drain only the exact synthetic fixture, which has never invoked Drive.
+                    command.CommandText = "DELETE dbo.PracticeWriterIntents WHERE GenerationId=@id AND RequestKey=@request;";
+                    Assert.That(command.ExecuteNonQuery(), Is.EqualTo(1));
+                }
+            }
+            migrator.Update(drawing);
+            AssertExactMigrationStage(cs, 45, drawing, true, 4, true);
+            migrator.Update(journal);
+            AssertExactMigrationStage(cs, 46, journal, true, 4, true, true);
+            Assert.That(migrator.GetPendingMigrations(), Is.Empty);
         }
 
         private static void AssertDrawingRollbackRequiresDrain(string cs, DbMigrator migrator, string publication, string drawing)
@@ -267,7 +321,7 @@ WHERE RequestId=@id;";
         }
 
         private static void AssertExactMigrationStage(string cs, int count, string latest,
-            bool hasThrottle, int publicationColumns, bool hasDrawing = false)
+            bool hasThrottle, int publicationColumns, bool hasDrawing = false, bool hasJournal = false)
         {
             using (var conn = new SqlConnection(cs))
             {
@@ -287,6 +341,9 @@ SELECT COUNT_BIG(*), MAX(MigrationId),
 , CASE WHEN EXISTS (SELECT 1 FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.PracticeDrawingUploadIntents',N'U')
     AND name=N'AppliedAtUtc' AND TYPE_NAME(user_type_id)=N'datetime2' AND scale=7 AND is_nullable=1) THEN 1 ELSE 0 END
 , CASE WHEN COL_LENGTH(N'dbo.PracticeDrawingUploadIntents',N'AppliedAtLocal') IS NULL THEN 0 ELSE 1 END
+, CASE WHEN OBJECT_ID(N'dbo.PracticeWriterIntents',N'U') IS NULL THEN 0 ELSE 1 END
+, (SELECT COUNT(*) FROM sys.columns WHERE object_id=OBJECT_ID(N'dbo.PracticeWriterIntents',N'U') AND TYPE_NAME(user_type_id)=N'datetime2' AND scale=7
+    AND name IN(N'CreatedAtUtc',N'ObservedAtUtc',N'AppliedAtUtc',N'CompletedAtUtc',N'VerifiedAtUtc',N'AvailableAtUtc',N'RecoveryLeaseUntilUtc'))
 FROM dbo.__MigrationHistory;";
                     using (var reader = command.ExecuteReader())
                     {
@@ -300,12 +357,14 @@ FROM dbo.__MigrationHistory;";
                         Assert.That(reader.GetInt32(6), Is.EqualTo(hasDrawing ? 1 : 0));
                         Assert.That(reader.GetInt32(7), Is.EqualTo(hasDrawing ? 1 : 0), "UTC receipt must be nullable datetime2(7).");
                         Assert.That(reader.GetInt32(8), Is.Zero, "Never introduce a new host-local receipt column.");
+                        Assert.That(reader.GetInt32(9), Is.EqualTo(hasJournal ? 1 : 0));
+                        Assert.That(reader.GetInt32(10), Is.EqualTo(hasJournal ? 7 : 0), "Journal uses seven UTC datetime2(7) timestamps.");
                         Assert.That(reader.Read(), Is.False);
                     }
                 }
             }
             TestContext.Progress.WriteLine("Integrated private SQL migration stage: " + count +
-                "; raw throttle=" + hasThrottle + "; publication columns=" + publicationColumns + "; drawing=" + hasDrawing);
+                "; raw throttle=" + hasThrottle + "; publication columns=" + publicationColumns + "; drawing=" + hasDrawing + "; journal=" + hasJournal);
         }
 
         private static async Task AssertIndependentExpiryWorkerAsync(string cs, int examA, int examB)
