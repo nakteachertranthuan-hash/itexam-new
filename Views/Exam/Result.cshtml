@@ -343,6 +343,7 @@
                             }
                             else
                             {
+                            <div class="historical-review-content">
                             <!-- Đề bài câu hỏi -->
                             <div class="question-stem mb-3" id="review-stem-@item.QuestionId">
                                 @Html.Raw(itexam_v2.Helpers.Security.RichTextHtml.Sanitize(item.ContentHtml))
@@ -571,6 +572,7 @@
                                 <div class="alert alert-warning small mt-2">Dữ liệu trả lời lịch sử không tái hiện được an toàn. Điểm đã chấm không bị thay đổi.</div>
                             }
                             <div hidden id="rev-student-@item.QuestionId">@safeHistoricalAnswer</div>
+                            </div>
                             }
                         </div>
                     </div>
