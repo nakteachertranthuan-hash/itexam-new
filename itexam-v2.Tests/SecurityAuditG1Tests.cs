@@ -3,9 +3,12 @@ using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Data.Entity;
 using System.Data.Entity.Infrastructure;
+using System.Data.Entity.Infrastructure.Interception;
 using System.Data.Entity.Migrations;
 using System.Data.Entity.Migrations.Infrastructure;
 using System.Data.SqlClient;
+using System.Data.Common;
+using System.Threading;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
@@ -96,6 +99,14 @@ namespace itexam_v2.Tests
         [Test]
         public void LocalLoginKeyNormalizationDoesNotTrustForwardedLists()
         {
+            Assert.That(LocalLoginThrottle.AccountLimit, Is.EqualTo(5));
+            Assert.That(LocalLoginThrottle.PairLimit, Is.EqualTo(5));
+            Assert.That(LocalLoginThrottle.WindowSeconds, Is.EqualTo(300));
+            Assert.That(LocalLoginThrottle.SuspiciousPairLimit, Is.EqualTo(2));
+            Assert.That(LocalLoginThrottle.NetworkSuspicionThreshold, Is.EqualTo(300));
+            Assert.That(LocalLoginThrottle.NetworkBurstLimit, Is.EqualTo(300));
+            Assert.That(LocalLoginThrottle.SuspiciousBurstLimit, Is.EqualTo(15));
+            Assert.That(LocalLoginThrottle.BurstSeconds, Is.EqualTo(30));
             Assert.That(LocalLoginThrottle.CanonicalPeer("::ffff:192.0.2.1"), Is.EqualTo("192.0.2.1"));
             Assert.That(LocalLoginThrottle.CanonicalPeer("2001:db8:abcd:12::1234"),
                 Is.EqualTo(LocalLoginThrottle.CanonicalPeer("2001:db8:abcd:12::5678")));
@@ -484,7 +495,9 @@ namespace itexam_v2.Tests
             // the same order. Overlap independent processes; every returned proof releases
             // exactly one reservation, and each admitted retry adds exactly one new count.
             var overlap = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var releases = successfulReservations.Skip(1).Take(4).Select(async reservation =>
+            // Keep one genuinely outstanding older reservation for the stale
+            // generation release test below (cap now exactly five).
+            var releases = successfulReservations.Skip(1).Take(LocalLoginThrottle.PairLimit-2).Select(async reservation =>
             {
                 using (var db = Open(cs))
                 {
@@ -760,6 +773,149 @@ namespace itexam_v2.Tests
                 SqlExecute(cs, "EXEC sys.sp_rename N'dbo.LocalLoginThrottleBuckets_FixtureUnavailable', N'LocalLoginThrottleBuckets'");
             }
             Assert.That(migrator.GetPendingMigrations(), Is.Empty);
+        }
+
+        [Test]
+        public async Task ExactlyFiveFailedCanonicalProofsAcrossAliasesAndPeersBlockUntilExistingWindowExpires()
+        {
+            string cs=LocalConnection("_CapFive");
+            Migrator(cs).Update();
+            string secret=Guid.NewGuid().ToString("N");
+            string incorrect=Guid.NewGuid().ToString("N");
+            const string targetName="audit-capfive-target", healthyName="audit-capfive-healthy", missingName="audit-capfive-unknown";
+            string[] peers={"192.0.2.110","192.0.2.111","192.0.2.112","192.0.2.113"};
+            int targetId,healthyId;
+            string targetHash,healthyHash;
+            using(var db=Open(cs))
+            {
+                var cls=await db.Classes.FirstAsync();
+                var target=NewStudent(cls,targetName);
+                var healthy=NewStudent(cls,healthyName);
+                target.PasswordHash=PasswordHasherHelper.HashPassword(secret);
+                healthy.PasswordHash=PasswordHasherHelper.HashPassword(secret);
+                targetHash=target.PasswordHash;
+                healthyHash=healthy.PasswordHash;
+                Assert.That(targetHash,Does.StartWith("10000."));
+                Assert.That(healthyHash,Does.StartWith("10000."));
+                db.Users.Add(target);
+                db.Users.Add(healthy);
+                await db.SaveChangesAsync();
+                targetId=target.Id; healthyId=healthy.Id;
+            }
+
+            string account=LocalLoginThrottle.BucketKeys(targetId,targetName,peers[0])[0];
+            DateTime firstExpiry=default(DateTime);
+            var locks=new LoginUserLockCounter();
+            DbInterception.Add(locks);
+            try
+            {
+                for(int i=0;i<5;i++)
+                {
+                    string alias=i%2==0?" "+targetName.ToUpperInvariant()+" ":targetName+"@example.test";
+                    var wrong=await SignIn(cs,alias,incorrect,peers[i%3]);
+                    Assert.That(wrong.IsSuccess,Is.False);
+                    Assert.That(wrong.Message,Is.EqualTo(LocalLoginThrottle.InvalidCredentials));
+                    using(var db=Open(cs))
+                    {
+                        Assert.That(await ReadCapCount(db,account),Is.EqualTo(i+1),"every one of the first five wrong proofs is admitted");
+                        var expiry=await db.Database.SqlQuery<DateTime>("SELECT ExpiresAtUtc FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0",account).SingleAsync();
+                        if(i==0)
+                        {
+                            firstExpiry=expiry;
+                            int remaining=await db.Database.SqlQuery<int>("SELECT DATEDIFF(second,SYSUTCDATETIME(),ExpiresAtUtc) FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0",account).SingleAsync();
+                            Assert.That(remaining,Is.InRange(295,300),"actual SQL expiry anchored to the 5-minute window");
+                        }
+                        else Assert.That(expiry,Is.EqualTo(firstExpiry),"failed proof must not extend the existing fixed window");
+                    }
+                }
+                // Sixth is a correct proof submitted from a fresh network and alternate
+                // alias. Account-wide cap must stop it before the user row lock/KDF.
+                var sixth=await SignIn(cs,targetName+"@example.test",secret,peers[3]);
+                Assert.That(sixth.IsSuccess,Is.False);
+                Assert.That(sixth.Message,Is.EqualTo(LocalLoginThrottle.InvalidCredentials));
+                Assert.That(locks.Count,Is.EqualTo(5),"sixth account admission did not reach the user row lock/password proof");
+                using(var db=Open(cs))
+                {
+                    Assert.That(await ReadCapCount(db,account),Is.EqualTo(5));
+                    Assert.That(await db.Database.SqlQuery<DateTime>("SELECT ExpiresAtUtc FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0",account).SingleAsync(),Is.EqualTo(firstExpiry));
+                    foreach(string key in LocalLoginThrottle.BucketKeys(targetId,targetName,peers[3]).Skip(1))
+                        Assert.That(await ReadCapCount(db,key),Is.Zero,"blocked account cannot consume a fresh peer's slots");
+                    var user=await db.Users.AsNoTracking().SingleAsync(u=>u.Id==targetId);
+                    Assert.That(user.ActiveSessionStamp,Is.Null);
+                    Assert.That(user.PasswordHash,Is.EqualTo(targetHash));
+                }
+            }
+            finally { DbInterception.Remove(locks); }
+
+            // Unknown canonical identifier gets the same generic text and five account-
+            // wide charges across peers. It cannot reveal existence or consume a sixth.
+            string unknownAccount=LocalLoginThrottle.BucketKeys(0,missingName,peers[0])[0];
+            for(int i=0;i<6;i++)
+            {
+                string alias=i%2==0?" "+missingName.ToUpperInvariant()+" ":missingName;
+                var unknown=await SignIn(cs,alias,incorrect,peers[i==5?3:i%3]);
+                Assert.That(unknown.IsSuccess,Is.False);
+                Assert.That(unknown.Message,Is.EqualTo(LocalLoginThrottle.InvalidCredentials));
+                using(var db=Open(cs))
+                    Assert.That(await ReadCapCount(db,unknownAccount),Is.EqualTo(Math.Min(i+1,5)));
+            }
+            using(var db=Open(cs))
+            {
+                Assert.That(await db.Users.AnyAsync(u=>u.Username==missingName),Is.False);
+                foreach(string key in LocalLoginThrottle.BucketKeys(0,missingName,peers[3]).Skip(1))
+                    Assert.That(await ReadCapCount(db,key),Is.Zero);
+            }
+
+            string[] sharedKeys=LocalLoginThrottle.BucketKeys(0,"",peers[0]).Skip(2).ToArray();
+            int[] sharedBefore;
+            using(var db=Open(cs))
+                sharedBefore=new[]{await ReadCapCount(db,sharedKeys[0]),await ReadCapCount(db,sharedKeys[1])};
+            var sameSchool=await SignIn(cs,healthyName,secret,peers[0]);
+            Assert.That(sameSchool.IsSuccess,Is.True,"targeted account blocking must not lock healthy pupil sharing NAT");
+            using(var db=Open(cs))
+            {
+                Assert.That(await ReadCapCount(db,account),Is.EqualTo(5));
+                Assert.That(await ReadCapCount(db,unknownAccount),Is.EqualTo(5));
+                foreach(var key in LocalLoginThrottle.BucketKeys(healthyId,healthyName,peers[0]).Take(2))
+                    Assert.That(await ReadCapCount(db,key),Is.Zero);
+                Assert.That(new[]{await ReadCapCount(db,sharedKeys[0]),await ReadCapCount(db,sharedKeys[1])},Is.EqualTo(sharedBefore));
+                var healthy=await db.Users.AsNoTracking().SingleAsync(u=>u.Id==healthyId);
+                Assert.That(healthy.PasswordHash,Is.EqualTo(healthyHash));
+                Assert.That(healthy.ActiveSessionStamp,Is.EqualTo(healthy.SecurityStamp));
+
+                // Only simulate expiry of this synthetic target's old account/pair
+                // generations; preserve all other failures and shared network counters.
+                foreach(string key in peers.Take(3).SelectMany(p=>LocalLoginThrottle.BucketKeys(targetId,targetName,p).Take(2)).Distinct())
+                    Assert.That(await db.Database.ExecuteSqlCommandAsync(@"UPDATE dbo.LocalLoginThrottleBuckets
+                        SET ExpiresAtUtc=DATEADD(second,-1,SYSUTCDATETIME()) WHERE BucketKey=@p0",key),Is.EqualTo(1));
+            }
+            var afterCooldown=await SignIn(cs,targetName+"@example.test",secret,peers[0]);
+            Assert.That(afterCooldown.IsSuccess,Is.True,"correct password works after cooldown, without forced reset");
+            using(var db=Open(cs))
+            {
+                Assert.That(await ReadCapCount(db,account),Is.Zero);
+                Assert.That(await ReadCapCount(db,LocalLoginThrottle.BucketKeys(targetId,targetName,peers[0])[1]),Is.Zero);
+                Assert.That(await ReadCapCount(db,unknownAccount),Is.EqualTo(5),"successful proof cannot clear unrelated failures");
+                Assert.That(new[]{await ReadCapCount(db,sharedKeys[0]),await ReadCapCount(db,sharedKeys[1])},Is.EqualTo(sharedBefore));
+                var target=await db.Users.AsNoTracking().SingleAsync(u=>u.Id==targetId);
+                Assert.That(target.PasswordHash,Is.EqualTo(targetHash),"no forced password change/rehash");
+                Assert.That(target.ActiveSessionStamp,Is.EqualTo(target.SecurityStamp));
+            }
+            TestContext.WriteLine("Cap-five actual SQL: five known failures across aliases+peers, sixth correct denied before proof; unknown 5/6 generic; same-NAT valid and correct after old window expiry; unchanged 10k hash and unrelated charges.");
+        }
+
+        private static async Task<int> ReadCapCount(ItExamDbContext db,string key) =>
+            await db.Database.SqlQuery<int>("SELECT COALESCE((SELECT AttemptCount FROM dbo.LocalLoginThrottleBuckets WHERE BucketKey=@p0),0)",key).SingleAsync();
+
+        private sealed class LoginUserLockCounter:DbCommandInterceptor
+        {
+            private int _count;
+            internal int Count=>Volatile.Read(ref _count);
+            public override void ReaderExecuting(DbCommand command,DbCommandInterceptionContext<DbDataReader> context)
+            {
+                if(command.CommandText.IndexOf("dbo.Users WITH (UPDLOCK, ROWLOCK)",StringComparison.OrdinalIgnoreCase)>=0)
+                    Interlocked.Increment(ref _count);
+            }
         }
 
         private static async Task<model_Result<UserSessionModel>> SignIn(string cs, string name, string password, string peer)

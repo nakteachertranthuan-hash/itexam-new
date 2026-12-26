@@ -21,8 +21,8 @@ namespace itexam_v2.Services.Auth
     /// </summary>
     internal sealed class LocalLoginThrottle
     {
-        internal const int PairLimit = 8;
-        internal const int AccountLimit = 30;
+        internal const int PairLimit = 5;
+        internal const int AccountLimit = 5;
         internal const int NetworkSuspicionThreshold = 300; // aggregate failures/in-flight, not a blanket lock
         internal const int NetworkBurstLimit = 300; // normal school NAT can admit a large concurrent login burst
         internal const int SuspiciousBurstLimit = 15;
