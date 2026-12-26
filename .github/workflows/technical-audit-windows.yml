@@ -2,8 +2,7 @@ name: ITExam Windows audit verification
 on:
   push:
     branches:
-      - refactor/technical-audit-g1-throttle-server-batch
-  workflow_dispatch:
+      - qa/technical-audit-g3-current-password-baseline
 permissions:
   contents: read
 concurrency:
@@ -11,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
-    if: github.ref == 'refs/heads/refactor/technical-audit-g1-throttle-server-batch'
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/qa/technical-audit-g3-current-password-baseline' && github.event_name == 'push'
     runs-on: windows-2022
     timeout-minutes: 35
     steps:
@@ -133,7 +132,7 @@ jobs:
               [int]$report.'test-run'.passed -le 0 -or [int]$report.'test-run'.passed -ne [int]$report.'test-run'.total) {
             throw 'NUnit did not pass every test (including skipped/inconclusive cases)'
           }
-          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded','LocalLoginThrottleMigrationAndDistributedAdmissionAreAtomic','LocalPasswordEntryPointThrottlesAliasesReleasesCorrectProofAndFailsClosedWithoutTable','SqlAuthorizationMatrixAppliesSchoolClassSubjectOwnerAndHistoricalScope','ThrottleSqlBatchCommitsBeforeResultAndDoesNotOwnCallerTransaction')) {
+          foreach ($test in @('ConcurrentStartsResumeOneAttemptOnSeparateSqlConnections','QueueCreatesOneFileAcrossRetriesAndLocksExpiredPracticesOutsideTransactions','ResultPolicyAndAnswerRevisionMigrationSupportsUpgradeAndRollback','ImportAtRowLimitReportsProgressAndPreservesPerRowErrors','OnlyOneStudentCanJoinTheLastSeatOnSeparateConnections','CountsSqlCommandsForPingAutosaveAndProtectedGet','TeacherSecondDeviceCreatesPendingTransferBeforeTheSixtyMinuteCutoff','SubmitAuthorizationPipelineVerifiesOnceAndRejectsInvalidCsrfBeforeAction','SubmitAuthorizationDefersOnlyTheExactTaskPostAndKeepsCsrfAfterTheActionPolicy','PinnedOrdinarySubmitFastPathRequiresEveryQuestionTypeAndMaximum','PinnedOrdinaryGradeIsIdenticalWhenCurrentExamQuestionIsNotLoaded','LocalLoginThrottleMigrationAndDistributedAdmissionAreAtomic','LocalPasswordEntryPointThrottlesAliasesReleasesCorrectProofAndFailsClosedWithoutTable','SqlAuthorizationMatrixAppliesSchoolClassSubjectOwnerAndHistoricalScope','ThrottleSqlBatchCommitsBeforeResultAndDoesNotOwnCallerTransaction','ExistingPasswordSameNatBurstPreservesHashAndRateLimits')) {
             $node = $report.SelectSingleNode("//test-case[@name='$test']")
             if (-not $node -or $node.result -ne 'Passed') { throw "Mandatory SQL test did not pass: $test" }
           }
@@ -157,30 +156,3 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Create offline QA overlay
-        if: github.ref == 'refs/heads/refactor/technical-audit-phase-1'
-        shell: powershell
-        run: |
-          & .\tools\New-QAOverlay.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'itexam-qa-overlay') -SourceCommit $env:GITHUB_SHA
-      - name: Publish offline QA overlay (no deployment)
-        if: github.ref == 'refs/heads/refactor/technical-audit-phase-1'
-        uses: actions/upload-artifact@v4
-        with:
-          name: itexam-qa-overlay
-          path: ${{ runner.temp }}/itexam-qa-overlay
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Compile offline QA SQL tools and generate review scripts
-        if: github.ref == 'refs/heads/refactor/technical-audit-phase-1'
-        shell: powershell
-        run: |
-          & .\tools\Build-QASqlTools.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'itexam-qa-sql-tools')
-      - name: Publish QA SQL tools and review-only scripts
-        if: github.ref == 'refs/heads/refactor/technical-audit-phase-1'
-        uses: actions/upload-artifact@v4
-        with:
-          name: itexam-qa-sql-tools
-          path: ${{ runner.temp }}/itexam-qa-sql-tools
-          if-no-files-found: error
-          retention-days: 7
