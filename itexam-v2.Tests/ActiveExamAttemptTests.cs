@@ -728,6 +728,90 @@ AND NOT EXISTS(SELECT 1 FROM sys.foreign_key_columns f WHERE f.parent_object_id=
             }
         }
 
+        [Test]
+        public async Task MalformedStoredMatrixHoldsNewStartAndTeacherPreviewButKeepsPinnedAttempt()
+        {
+            string cs=RouteSqlFixture();
+            var student=new UserSessionModel {Role=UserRole.Student,Grade=GradeLevel.Grade6};
+            var teacher=new UserSessionModel {Role=UserRole.Teacher};
+            const string a="{\"selectedId\":\"A\"}";
+            const string options="{\"options\":[{\"id\":\"A\",\"text\":\"Yes\"},{\"id\":\"B\",\"text\":\"No\"}]}";
+            int examId,attemptId,questionId,otherId;
+            using(var db=OpenContext(cs))
+            {
+                var st=db.Users.Single(x=>x.Username=="hs_khoi6"); var t=db.Users.Single(x=>x.Username=="gv_tinhoc");
+                student.UserId=st.Id; student.SchoolId=st.SchoolId; student.ClassId=st.ClassId;
+                teacher.UserId=t.Id; teacher.SchoolId=t.SchoolId;
+                var exam=new Exam {Title="QA matrix history",Grade=GradeLevel.Grade6,SchoolId=student.SchoolId,SubjectId=1,
+                    CreatedByUserId=teacher.UserId,IsPublished=true,MaxAttempts=3,QuestionMatrixJson="{\"1\":1}",AllowStudentViewResult=true};
+                for(int i=1;i<=2;i++)
+                    exam.ExamQuestions.Add(new ExamQuestion {Question=new Question {Grade=GradeLevel.Grade6,SchoolId=student.SchoolId,
+                        CreatedByUserId=teacher.UserId,SubjectId=1,QuestionType=QuestionType.SingleChoice,ContentHtml="<p>Matrix "+i+"</p>",
+                        OptionsJson=options,AnswerKeyJson=a},Score=1m,OrderIndex=i});
+                db.Exams.Add(exam); await db.SaveChangesAsync(); examId=exam.Id;
+            }
+            using(var db=OpenContext(cs))
+            {
+                var svc=Service(db,student);
+                var start=await svc.StartOrResumeAttemptAsync(examId);
+                Assert.That(start.IsSuccess,Is.True,start.Message); Assert.That(start.Data.Questions.Count,Is.EqualTo(1));
+                attemptId=start.Data.AttemptId; questionId=start.Data.Questions.Single().QuestionId;
+                otherId=db.ExamQuestions.Single(x=>x.ExamId==examId&&x.QuestionId!=questionId).QuestionId;
+                var save=await svc.SaveSingleAnswerAsync(new SaveAnswerInputModel {AttemptId=attemptId,QuestionId=questionId,
+                    StudentAnswerJson=a,ExpectedAnswerRevision=0});
+                Assert.That(save.IsSuccess,Is.True,save.Message);
+            }
+            foreach(var malformed in new[]{"{\"1\":\"1\"}","{\"1\":1,\"1\":2}","{}","not json"})
+            {
+                using(var db=OpenContext(cs))
+                {
+                    var exam=db.Exams.Single(x=>x.Id==examId); exam.QuestionMatrixJson=malformed; await db.SaveChangesAsync();
+                    var svc=Service(db,student);
+                    var stranger=new UserSessionModel {Role=UserRole.Student,Grade=GradeLevel.Grade6,SchoolId=student.SchoolId,
+                        ClassId=student.ClassId,UserId=student.UserId+1000000};
+                    var denied=await Service(db,stranger).StartOrResumeAttemptAsync(examId);
+                    Assert.That(denied.IsSuccess,Is.False); Assert.That(denied.Message,Does.Contain("Ma trận"));
+                    var preview=await Service(db,teacher).BuildExamPreviewForTeacherAsync(examId,teacher);
+                    Assert.That(preview.IsSuccess,Is.False); Assert.That(preview.Message,Does.Contain("Ma trận"));
+                    var grade=await Service(db,teacher).GradeExamPreviewAsync(new TeacherPreviewGradeInputModel
+                    {ExamId=examId,Answers=new System.Collections.Generic.List<TeacherPreviewAnswerItem>
+                        {new TeacherPreviewAnswerItem {QuestionId=otherId,StudentAnswerJson=a}}},teacher);
+                    Assert.That(grade.IsSuccess,Is.False); Assert.That(grade.Message,Does.Contain("Ma trận"));
+                    var resumed=await svc.ReadExistingAttemptAsync(examId);
+                    Assert.That(resumed.IsSuccess,Is.True,resumed.Message); Assert.That(resumed.Data.AttemptId,Is.EqualTo(attemptId));
+                    Assert.That(resumed.Data.Questions.Single().QuestionId,Is.EqualTo(questionId));
+                    Assert.That(resumed.Data.Questions.Single().SavedAnswerVersion,Is.EqualTo("1"));
+                    Assert.That(db.ExamAttempts.Count(x=>x.ExamId==examId),Is.EqualTo(1));
+                    Assert.That(db.Exams.AsNoTracking().Single(x=>x.Id==examId).QuestionMatrixJson,Is.EqualTo(malformed));
+                }
+            }
+            using(var db=OpenContext(cs))
+            {
+                var svc=Service(db,student);
+                var submitted=await svc.SubmitAndGradeExamAsync(new SubmitExamInputModel {AttemptId=attemptId});
+                Assert.That(submitted.IsSuccess,Is.True,submitted.Message); Assert.That(submitted.Data.TotalScore,Is.EqualTo(1m));
+                var held=await svc.StartOrResumeAttemptAsync(examId);
+                Assert.That(held.IsSuccess,Is.False); Assert.That(held.Message,Does.Contain("Ma trận"));
+                Assert.That(db.ExamAttempts.Count(x=>x.ExamId==examId),Is.EqualTo(1));
+                var saved=db.ExamAttemptAnswers.AsNoTracking().Single(x=>x.AttemptId==attemptId);
+                Assert.That(saved.StudentAnswerJson,Is.EqualTo(a)); Assert.That(saved.AnswerRevision,Is.EqualTo(1L)); Assert.That(saved.EarnedScore,Is.EqualTo(1m));
+            }
+            using(var db=OpenContext(cs))
+            {
+                var edit=db.Exams.Single(x=>x.Id==examId);
+                foreach(var valid in new[]{null,"  ","{\"1\":3}"})
+                {
+                    edit.QuestionMatrixJson=valid; await db.SaveChangesAsync();
+                    var preview=await Service(db,teacher).BuildExamPreviewForTeacherAsync(examId,teacher);
+                    Assert.That(preview.IsSuccess,Is.True,preview.Message); Assert.That(preview.Data.Questions.Count,Is.EqualTo(2));
+                }
+                var second=await Service(db,student).StartOrResumeAttemptAsync(examId);
+                Assert.That(second.IsSuccess,Is.True,second.Message); Assert.That(second.Data.Questions.Count,Is.EqualTo(2));
+                Assert.That(db.ExamAttempts.Count(x=>x.ExamId==examId),Is.EqualTo(2));
+                TestContext.WriteLine("EXAM01 malformed stored matrix new start/teacher preview HOLD, pinned ACK/score remain immutable, valid full-pool/quota-shortage unchanged.");
+            }
+        }
+
         [TestCase("retired")]
         [TestCase("removed")]
         [TestCase("expired")]

@@ -247,6 +247,8 @@ namespace itexam_v2.Services.Exams
 
             var attempts = _db.ExamAttempts.Where(a => a.ExamId == examId && a.StudentId == student.UserId);
             var orderedExamQuestions = BuildAttemptQuestionList(exam, activeQuestions);
+            if (orderedExamQuestions == null)
+                return model_Result<ExamPaperViewModel>.Fail("Ma trận đề kiểm tra lịch sử không hợp lệ. Hãy liên hệ giáo viên để xác minh.");
             var practiceQuestionIds = orderedExamQuestions.Where(eq => ExamPracticeRules.IsPractice(eq.Question.QuestionType))
                 .Select(eq => eq.QuestionId).ToList();
             var isolationLevel = practiceQuestionIds.Count > 0 ? IsolationLevel.RepeatableRead : IsolationLevel.ReadCommitted;
@@ -609,6 +611,8 @@ SET @inserted += @@ROWCOUNT;
             }
 
             var selectedQuestions = BuildAttemptQuestionList(exam, activeQuestions);
+            if (selectedQuestions == null)
+                return model_Result<ExamPaperViewModel>.Fail("Ma trận đề kiểm tra lịch sử không hợp lệ. Hãy xác minh ma trận trước khi xem thử.");
             var paper = BuildPreviewExamPaperViewModel(exam, selectedQuestions, _questionStrategyFactory, _clock.LegacyLocalNow());
             return model_Result<ExamPaperViewModel>.Success(paper, "Đang mở chế độ xem thử đề kiểm tra.");
         }
@@ -645,6 +649,8 @@ SET @inserted += @@ROWCOUNT;
                 .Where(eq => eq.Question != null && eq.Question.IsActive)
                 .ToList();
 
+            if (!ExamQuestionMatrix.TryParse(exam.QuestionMatrixJson, out _))
+                return model_Result<TeacherPreviewGradeResultViewModel>.Fail("Ma trận đề kiểm tra lịch sử không hợp lệ. Hãy xác minh ma trận trước khi chấm thử.");
             if (!ValidPreviewAnswers(activeQuestions, input.Answers))
                 return model_Result<TeacherPreviewGradeResultViewModel>.Fail("Dữ liệu chấm thử không hợp lệ.");
             if (activeQuestions.Any(eq => !QuestionJson.KeyMatchesOptions(eq.Question.QuestionType,
@@ -2365,7 +2371,11 @@ SET @inserted += @@ROWCOUNT;
 
         internal static List<ExamQuestion> BuildAttemptQuestionList(Exam exam, IList<ExamQuestion> activeQuestions)
         {
-            if (!ExamQuestionMatrix.TryParse(exam.QuestionMatrixJson, out var counts) || counts == null)
+            // Null/blank means intentionally use the full pool. A malformed
+            // nonempty stored matrix is not permission to invent a full-pool exam.
+            if (!ExamQuestionMatrix.TryParse(exam.QuestionMatrixJson, out var counts))
+                return null;
+            if (counts == null)
             {
                 var fullPool = activeQuestions.ToList();
                 if (exam.ShuffleQuestions)
