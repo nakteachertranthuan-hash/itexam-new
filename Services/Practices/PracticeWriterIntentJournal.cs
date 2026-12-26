@@ -193,23 +193,34 @@ WHERE EXISTS (SELECT 1 FROM dbo.PracticeDriveJobs WITH (UPDLOCK) WHERE Id=@job A
             }
         }
 
+        // Sample only AFTER the awaited scope/lease SQL has returned. A blocked query
+        // crossing the cutoff must not authorize an enabling HTTP retry using a stale now.
+        internal static async Task<bool> AfterScopedExpiryQueryAsync(Func<CancellationToken, Task<DateTime?>> query,
+            Func<DateTime> legacyNow, CancellationToken stopping)
+        {
+            DateTime? expiry = await query(stopping);
+            stopping.ThrowIfCancellationRequested();
+            return expiry.HasValue && expiry.Value > legacyNow();
+        }
+
         internal static async Task<bool> ExamWriterWindowStillOpenAsync(PracticeDriveQueue.Claim claim, Guid generation,
             int attemptId, CancellationToken stopping)
         {
             using (var db = PracticeDriveQueue.OpenDb())
             {
-                DateTime utc = DateTime.UtcNow;
-                DateTime local = utc.ToLocalTime();
-                return await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeDriveJobs
-WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc>SYSUTCDATETIME()", claim.Id, generation).SingleAsync(stopping) == 1 &&
-                    await db.ExamPracticeArtifacts.AsNoTracking().AnyAsync(a => a.Id == claim.TargetId &&
-                        a.AttemptId == attemptId && a.StudentId == claim.WriterScopeStudentId && a.SchoolId == claim.WriterScopeSchoolId &&
-                        a.Attempt.StudentId == claim.WriterScopeStudentId && a.Attempt.Exam.SchoolId == claim.WriterScopeSchoolId &&
-                        a.Attempt.Status == ExamAttemptStatus.Doing && a.Attempt.VoidedAtUtc == null &&
-                        a.Attempt.ExpiresAt > local && a.Attempt.Student.IsActive && a.Attempt.Student.Role == UserRole.Student &&
+                if (await db.Database.SqlQuery<int>(@"SELECT COUNT(*) FROM dbo.PracticeDriveJobs
+WHERE Id=@p0 AND LeaseToken=@p1 AND LeaseUntilUtc>SYSUTCDATETIME()", claim.Id, generation).SingleAsync(stopping) != 1)
+                    return false;
+                return await AfterScopedExpiryQueryAsync(ct => db.ExamPracticeArtifacts.AsNoTracking().Where(a =>
+                        a.Id == claim.TargetId && a.AttemptId == attemptId && a.StudentId == claim.WriterScopeStudentId &&
+                        a.SchoolId == claim.WriterScopeSchoolId && a.Attempt.StudentId == claim.WriterScopeStudentId &&
+                        a.Attempt.Exam.SchoolId == claim.WriterScopeSchoolId && a.Attempt.Status == ExamAttemptStatus.Doing &&
+                        a.Attempt.VoidedAtUtc == null && a.Attempt.Student.IsActive && a.Attempt.Student.Role == UserRole.Student &&
                         a.Attempt.Student.SchoolId == claim.WriterScopeSchoolId &&
                         (!a.Attempt.ClassId.HasValue || a.Attempt.SchoolClass.SchoolId == claim.WriterScopeSchoolId) &&
-                        (claim.WriterExpectedFileId == null ? a.CloudFileId == null : a.CloudFileId == claim.WriterExpectedFileId), stopping);
+                        (claim.WriterExpectedFileId == null ? a.CloudFileId == null : a.CloudFileId == claim.WriterExpectedFileId))
+                    .Select(a => (DateTime?)a.Attempt.ExpiresAt).SingleOrDefaultAsync(ct),
+                    () => DateTime.UtcNow.ToLocalTime(), stopping);
             }
         }
 
@@ -226,6 +237,8 @@ WHERE GenerationId=@generation AND ObservedAtUtc IS NULL AND CompletedAtUtc IS N
 AND (ExpectedFileId IS NULL OR ExpectedFileId COLLATE Latin1_General_100_BIN2=@file COLLATE Latin1_General_100_BIN2);", stopping,
                     Arg("@file", fileId), Arg("@permission", permissionId), Arg("@generation", claim.WriterGeneration.Value));
                 if (updated != 1) throw new DriveMutationLeaseLostException();
+                claim.WriterObservedFileId = fileId;
+                claim.WriterObservedPermissionId = permissionId;
             }
         }
 
@@ -262,6 +275,10 @@ AND j.RecoveryLeaseToken IS NULL AND j.RecoveryUncertain=0 AND (
                 Arg("@edit", (int)WorkspaceAccessMode.AnyoneCanEdit), Arg("@doing", (int)ExamAttemptStatus.Doing),
                 Arg("@localNow", DateTime.Now), Arg("@delay", RescanSeconds), Arg("@studentRole", (int)UserRole.Student));
         }
+
+        internal static Task<int> RevokeUncommittedAckAsync(ItExamDbContext db, Guid generation, CancellationToken stopping) =>
+            db.Database.ExecuteSqlCommandAsync(@"UPDATE dbo.PracticeWriterIntents SET AppliedAtUtc=NULL,AvailableAtUtc=SYSUTCDATETIME()
+WHERE GenerationId=@generation AND CompletedAtUtc IS NULL;", stopping, Arg("@generation", generation));
 
         private static async Task<Intent> ClaimRecoveryAsync(Guid token, CancellationToken stopping)
         {

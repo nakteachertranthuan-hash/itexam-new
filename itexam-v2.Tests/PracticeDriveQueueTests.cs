@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Data.Entity;
+using System.Data.Entity.Infrastructure.Interception;
 using System.Data.Entity.Infrastructure;
 using System.Data.Entity.Migrations;
 using System.Data.Entity.Migrations.Infrastructure;
@@ -138,6 +140,22 @@ namespace itexam_v2.Tests
             Assert.That(ExamWorkflowService.AcceptsAnswers(attempt, cutoff.AddSeconds(30)), Is.True);
             attempt.VoidedAtUtc = DateTime.UtcNow;
             Assert.That(PracticeDriveQueue.CanIssueExamWriter(attempt, cutoff.AddTicks(-1)), Is.False);
+        }
+
+        [Test]
+        public async Task WriterWindowSamplesClockAfterDelayedScopeQuery()
+        {
+            var cutoff = new DateTime(2026, 12, 26, 8, 0, 0);
+            DateTime legacyNow = cutoff.AddMilliseconds(-1);
+            var delayed = new TaskCompletionSource<DateTime?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var check = PracticeWriterIntentJournal.AfterScopedExpiryQueryAsync(_ => delayed.Task, () => legacyNow, CancellationToken.None);
+            Assert.That(check.IsCompleted, Is.False);
+            legacyNow = cutoff; // DB query returns only after strict deadline
+            delayed.SetResult(cutoff);
+            Assert.That(await check, Is.False);
+            legacyNow = cutoff.AddTicks(-1);
+            Assert.That(await PracticeWriterIntentJournal.AfterScopedExpiryQueryAsync(_ => Task.FromResult<DateTime?>(cutoff),
+                () => legacyNow, CancellationToken.None), Is.True);
         }
 
         [Test]
@@ -858,6 +876,43 @@ WHERE TargetKind=2 AND TargetId=@p0 AND ObservedAtUtc IS NOT NULL AND AppliedAtU
                         observedGeneration);
                 Assert.That(await PracticeWriterIntentJournal.ProcessRecoveryAsync(drive, CancellationToken.None), Is.True);
 
+                // Remote grant itself returns in time, but the final SQL ACK is delayed
+                // until after cutoff. The stale SQL parameter alone must not preserve EditUrl.
+                var delayedAck = await SeedAsync("QA Google writer ACK crosses cutoff", false);
+                DateTime ackCutoff = DateTime.MinValue;
+                drive.OnCreate = async () =>
+                {
+                    using (var db = OpenContext(cs))
+                    {
+                        var attempt = db.ExamAttempts.Find(delayedAck.Attempt);
+                        attempt.ExpiresAt = DateTime.UtcNow.ToLocalTime().AddSeconds(5);
+                        await db.SaveChangesAsync();
+                        // Read the actual legacy SQL datetime precision for the interceptor.
+                        ackCutoff = await db.Database.SqlQuery<DateTime>("SELECT ExpiresAt FROM dbo.ExamAttempts WHERE Id=@p0",
+                            delayedAck.Attempt).SingleAsync();
+                    }
+                };
+                var delayed = new DelayWriterAckAcrossCutoff(() => ackCutoff);
+                DbInterception.Add(delayed);
+                try { Assert.That(await PracticeDriveQueue.ProcessNextAsync(drive, null, CancellationToken.None), Is.True); }
+                finally { DbInterception.Remove(delayed); }
+                Assert.That(delayed.ObservedBeforeCutoff, Is.True, "Exercise a real stale SQL ACK parameter sampled before cutoff.");
+                Guid delayedGeneration;
+                using (var db = OpenContext(cs))
+                {
+                    var artifact = db.ExamPracticeArtifacts.Find(delayedAck.Artifact);
+                    Assert.That(artifact.CloudFileId, Is.Not.Null.And.Not.Empty);
+                    Assert.That(artifact.EditUrl, Is.Null, "Fresh final fence must revoke the uncommitted editor ACK.");
+                    Assert.That(db.ExamPracticeCaptureJobs.Find(artifact.Id).CaptureRequested, Is.False);
+                    delayedGeneration = await db.Database.SqlQuery<Guid>(@"SELECT GenerationId FROM dbo.PracticeWriterIntents
+WHERE TargetKind=2 AND TargetId=@p0 AND ObservedAtUtc IS NOT NULL AND AppliedAtUtc IS NULL AND CompletedAtUtc IS NULL",
+                        delayedAck.Artifact).SingleAsync();
+                }
+                Assert.That(await ExamPracticeCaptureWorker.ProcessNextAsync(drive, CancellationToken.None), Is.True);
+                using (var db = OpenContext(cs))
+                    await db.Database.ExecuteSqlCommandAsync("UPDATE dbo.PracticeWriterIntents SET AvailableAtUtc=SYSUTCDATETIME() WHERE GenerationId=@p0", delayedGeneration);
+                Assert.That(await PracticeWriterIntentJournal.ProcessRecoveryAsync(drive, CancellationToken.None), Is.True);
+
                 var lostReply = await SeedAsync("QA Google writer lost at cutoff", false);
                 drive.FailAfterCreate = true;
                 drive.OnCreate = () => ExpireAsync(lostReply.Attempt);
@@ -903,6 +958,25 @@ WHERE GenerationId=@p0 AND ObservedAtUtc IS NULL AND VerifiedAtUtc IS NOT NULL A
                 }
             }
             finally { ExamPracticeCaptureWorker.OpenDb = previousCaptureOpen; }
+        }
+
+        private sealed class DelayWriterAckAcrossCutoff : DbCommandInterceptor
+        {
+            private readonly Func<DateTime> cutoff;
+            internal bool ObservedBeforeCutoff { get; private set; }
+            internal DelayWriterAckAcrossCutoff(Func<DateTime> cutoff) { this.cutoff = cutoff; }
+
+            public override void NonQueryExecuting(DbCommand command, DbCommandInterceptionContext<int> interceptionContext)
+            {
+                if (ObservedBeforeCutoff || command.Transaction == null ||
+                    !command.CommandText.Contains("UPDATE j SET AppliedAtUtc=SYSUTCDATETIME()")) return;
+                DateTime deadline = cutoff();
+                if (deadline == DateTime.MinValue) return;
+                DateTime sampled = (DateTime)command.Parameters["@localNow"].Value;
+                ObservedBeforeCutoff = sampled < deadline;
+                TimeSpan wait = deadline - DateTime.UtcNow.ToLocalTime() + TimeSpan.FromMilliseconds(120);
+                if (wait > TimeSpan.Zero) Thread.Sleep(wait);
+            }
         }
 
         private static async Task AssertConcurrentStudentTopicStartsAsync(string cs)
