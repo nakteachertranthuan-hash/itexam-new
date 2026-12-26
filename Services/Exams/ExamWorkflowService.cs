@@ -20,6 +20,7 @@ using itexam_v2.Models.Entities;
 using itexam_v2.Models.Exams;
 using itexam_v2.Services.Auth;
 using itexam_v2.Services.Questions;
+using itexam_v2.Services.Questions.Strategies;
 using Newtonsoft.Json;
 
 namespace itexam_v2.Services.Exams
@@ -2084,8 +2085,12 @@ SET @inserted += @@ROWCOUNT;
                 Enum.IsDefined(typeof(QuestionType), answer.QuestionTypeAtStart.Value) &&
                 Enum.IsDefined(typeof(QuestionScoringRule), answer.ScoringRuleAtStart.Value) &&
                 !string.IsNullOrWhiteSpace(answer.ContentHtmlAtStart) &&
-                QuestionJson.KeyMatchesOptions(answer.QuestionTypeAtStart.Value,
-                    answer.OptionsJsonAtStart, answer.AnswerKeyJsonAtStart));
+                (answer.QuestionTypeAtStart.Value == QuestionType.CloudPractice
+                    ? QuestionJson.ValidPracticeKey(answer.AnswerKeyJsonAtStart) &&
+                      QuestionJson.ValidAuthoringOptions(QuestionType.CloudPractice, answer.OptionsJsonAtStart) &&
+                      CloudPracticeQuestionHelper.TryReadOptions(answer.OptionsJsonAtStart, out _)
+                    : QuestionJson.KeyMatchesOptions(answer.QuestionTypeAtStart.Value,
+                        answer.OptionsJsonAtStart, answer.AnswerKeyJsonAtStart)));
         }
 
         internal static bool CanGradeOrdinarySubmissionFromPinnedAnswers(ICollection<ExamAttemptAnswer> answers)
