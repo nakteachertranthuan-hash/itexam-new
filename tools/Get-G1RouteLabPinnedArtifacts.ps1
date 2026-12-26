@@ -34,10 +34,16 @@ function Read-ITExamG1RawGitBlob([string]$gitRepo,[string]$blob,[long]$expectedB
  Assert-ITExamG1Condition ($expectedBytes -gt 0 -and $expectedBytes -le 4194304) 'Raw blob byte bound invalid.'
  $script:supplementReason='raw-git-start'
  Assert-ITExamG1Condition ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable('CI_G1_ARTIFACT_TOKEN','Process'))) 'Artifact token must be cleared before raw blob recovery.'
- $git=(Get-Command git.exe -CommandType Application -ErrorAction Stop).Source
- Assert-ITExamG1Condition (-not [string]::IsNullOrEmpty($git) -and (Test-Path -LiteralPath $git -PathType Leaf)) 'Git binary unavailable.'
+ # Match the fixed Git-for-Windows executable observed in the hosted checkout
+ # log. Never coerce an ambiguous Get-Command.Source array to a process path.
+ [string]$git='C:\Program Files\Git\bin\git.exe'
+ $gitItem=Get-Item -LiteralPath $git -ErrorAction Stop
+ Assert-ITExamG1Condition (-not $gitItem.PSIsContainer -and -not ($gitItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $gitItem.FullName -ieq $git -and $gitItem.Length -gt 0) 'Fixed Git-for-Windows executable unavailable.'
+ $repoItem=Get-Item -LiteralPath $gitRepo -ErrorAction Stop
+ Assert-ITExamG1Condition ($repoItem.PSIsContainer -and -not ($repoItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Raw Git working directory refused.'
  $psi=[Diagnostics.ProcessStartInfo]::new()
- $psi.FileName=$git;$psi.WorkingDirectory=$gitRepo;$psi.Arguments=('cat-file blob '+$blob)
+ $psi.FileName=$git;$psi.WorkingDirectory=$repoItem.FullName;$psi.Arguments=('cat-file blob '+$blob)
+ Assert-ITExamG1Condition ($psi.FileName -ceq $git -and [IO.Directory]::Exists($psi.WorkingDirectory)) 'Fixed Git scalar launcher preflight refused.'
  $psi.UseShellExecute=$false;$psi.CreateNoWindow=$true
  $psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true
  $process=$null;$memory=New-Object IO.MemoryStream

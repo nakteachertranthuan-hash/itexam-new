@@ -29,10 +29,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or $env:GITHUB_REF -cne 'refs/heads/refactor/technical-audit-g1-route-lab') { throw 'One exact disposable hosted lab run only.' }
           $head=(& git rev-parse HEAD).Trim();$parent=(& git rev-parse HEAD^).Trim()
-          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $parent -cne 'b42b939cb381c8fbe610ea590697d50a30ff7279') { throw 'Exact reviewed lab tooling parent mismatch.' }
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $parent -cne '76c1b4f3b0b4ea3d68f88256a0f73ed5ee867298') { throw 'Exact reviewed lab tooling parent mismatch.' }
           $delta=@(& git diff-tree --no-commit-id --name-only -r HEAD^ HEAD)
           $expected=@('tools/Get-G1RouteLabPinnedArtifacts.ps1','.github/workflows/itexam-g1-route-lab-offline.yml')
-          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count -or @($delta | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Expected exact two-path raw supplementary blob correction only.' }
+          if ($LASTEXITCODE -ne 0 -or $delta.Count -ne $expected.Count -or @($delta | Where-Object { $_ -cnotin $expected }).Count -ne 0) { throw 'Expected exact two-path fixed raw Git launcher correction only.' }
           & git diff --quiet HEAD --
           if ($LASTEXITCODE -ne 0) { throw 'Tracked lab source modified.' }
           # Do not normalize or rewrite any checkout bytes. The exact path EOL attribute
@@ -79,6 +79,18 @@ jobs:
           $helper=@($materializerAst.FindAll({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq 'Read-ITExamG1RawGitBlob'},$true))
           if($helper.Count -ne 1){throw 'Expected exactly one raw Git helper.'}
           . ([scriptblock]::Create($helper[0].Extent.Text))
+          # Characterize the prior Get-Command expression without logging any
+          # arbitrary resolved path or using it to launch a process.
+          $priorCommand=Get-Command git.exe -CommandType Application -ErrorAction Stop
+          $priorSources=@($priorCommand.Source)
+          $priorShape=if($priorSources.Count -ne 1){'non-singleton'}elseif($priorSources[0] -ieq 'C:\Program Files\Git\bin\git.exe'){'fixed-bin'}elseif($priorSources[0] -ieq 'C:\Program Files\Git\cmd\git.exe'){'cmd-shim'}elseif([string]$priorSources[0] -ilike 'C:\Program Files\Git\*'){'other-git-install-entry'}else{'other-category'}
+          Write-Host ('Prior Get-Command metadata: commands='+@($priorCommand).Count+' sources='+$priorSources.Count+' category='+$priorShape)
+          [string]$fixedGit='C:\Program Files\Git\bin\git.exe'
+          $fixedItem=Get-Item -LiteralPath $fixedGit -ErrorAction Stop
+          if($fixedItem.PSIsContainer -or ($fixedItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $fixedItem.FullName -ine $fixedGit -or $fixedItem.Length -le 0){throw 'Fixed Git-for-Windows executable unavailable.'}
+          $fixedVersion=@(& $fixedGit --version)
+          if($LASTEXITCODE -ne 0 -or $fixedVersion.Count -ne 1 -or $fixedVersion[0] -cnotmatch '^git version [0-9]+\.[0-9]+\.[0-9]+\.windows\.[0-9]+$'){throw 'Fixed Git-for-Windows version refused.'}
+          Write-Host ('PASS fixed Git-for-Windows executable category; '+$fixedVersion[0])
           $rawFixture=Join-Path $env:RUNNER_TEMP 'itexam-g1-raw-git-blob-fixture'
           if(Test-Path -LiteralPath $rawFixture){throw 'Raw Git fixture root must be fresh.'}
           New-Item -ItemType Directory -Path $rawFixture|Out-Null
