@@ -1,0 +1,234 @@
+name: ITExam paired current-password LocalDB capacity diagnostic
+on:
+  push:
+    branches:
+      - qa/technical-audit-g3-current-login-image-pair
+permissions:
+  contents: read
+concurrency:
+  group: itexam-g3-current-login-image-pair-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  windows:
+    if: github.repository == 'nakteachertranthuan-hash/itexam-new' && github.ref == 'refs/heads/qa/technical-audit-g3-current-login-image-pair' && github.event_name == 'push'
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 20
+    env:
+      ITEXAM_EXPECTED_IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          ref: ${{ github.sha }}
+      - name: Verify workflow-only diagnostic and exact frozen source
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -cne 'nakteachertranthuan-hash/itexam-new' -or
+              $env:GITHUB_REF -cne 'refs/heads/qa/technical-audit-g3-current-login-image-pair' -or
+              $env:GITHUB_EVENT_NAME -cne 'push' -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or
+              $env:RUNNER_OS -cne 'Windows' -or $env:ITEXAM_EXPECTED_IMAGE -cnotin @('windows-2022','windows-2025')) {
+            throw 'Only exact paired hosted Windows diagnostics are authorized.'
+          }
+          if ((& git rev-parse HEAD).Trim() -cne $env:GITHUB_SHA -or $LASTEXITCODE -ne 0) { throw 'Source SHA mismatch.' }
+          if ((& git status --porcelain --untracked-files=no)) { throw 'Tracked checkout must be clean.' }
+          $parent = (& git rev-parse 'HEAD^').Trim()
+          if ($LASTEXITCODE -ne 0 -or $parent -cne 'c81f740aa0716e326d3903418c76cef6d885fb81') { throw 'Exact frozen runtime parent mismatch.' }
+          $changed = @(& git diff --name-only $parent HEAD)
+          if ($LASTEXITCODE -ne 0 -or $changed.Count -ne 1 -or
+              $changed[0] -cne '.github/workflows/technical-audit-g3-current-login-image-pair.yml') { throw 'Workflow-only diagnostic, no runtime or test changes.' }
+          $pins = @{
+            'itexam-v2.Tests/CurrentPasswordLoginBenchmarkTests.cs' = 'c29ce0b4f88cd404ed823ac4323731dc1b8fb266'
+            'itexam-v2.Tests/SecurityAuditG1Tests.cs' = '7f78d87ffbf5947ef208a867b917231d9b7b2acc'
+            'itexam-v2.Tests/itexam-v2.Tests.csproj' = '7675ab7fab11c95e9e467227d98cf03fdafc34a8'
+            'Services/Auth/LocalLoginThrottle.cs' = 'e9735b04fe9d77fb3c4f88afd728df7b8fc6a4dc'
+            'Services/Auth/AccountOrchestratorService.cs' = '7e24b7d6cd65e756873a53a7bfc4f05feffc8fe1'
+            'Helpers/Security/PasswordHasherHelper.cs' = 'bd368490d2f1ca42559d4169071a672af8c85b8c'
+            'Migrations/202612260815000_AddLocalLoginThrottle.cs' = '9087464bac2a723dd1d16340941ba12b48e150b7'
+            'Migrations/202612260815000_AddLocalLoginThrottle.Designer.cs' = '42a86d37631c07139be09c303431d58595db6b20'
+            'Migrations/202612260815000_AddLocalLoginThrottle.resx' = '266d20e6c59105a688734d5a085b691f40a24363'
+            'Migrations/202612261515000_AddSubmittedViewerVerification.cs' = 'f08fa35f930d520ade636abde8d059a8c97c3609'
+            'Migrations/202612261515000_AddSubmittedViewerVerification.Designer.cs' = '1c508c2a882d7f176a05fe8e81a37cf3a42dd4b0'
+            'Migrations/202612261515000_AddSubmittedViewerVerification.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
+            'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.cs' = 'a5c545a27b66582d593723b3acbe7e326511ef06'
+            'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.Designer.cs' = '63f84e3e6bf0b7254680f28ce374a894abb5d270'
+            'Migrations/202612261525000_AddPracticeDrawingUploadOutbox.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
+            'Migrations/202612261535000_AddPracticeWriterIntentJournal.cs' = '8d7beea9733e52bcdb66546377b04a6a776530de'
+            'Migrations/202612261535000_AddPracticeWriterIntentJournal.Designer.cs' = '7a1ebf15eff73b665640440853e137cb40737afb'
+            'Migrations/202612261535000_AddPracticeWriterIntentJournal.resx' = '31fa54c24645f2f7c511ab5caab14d1bd0dc9059'
+            'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.cs' = 'de95bcabca13f43dd1fcf646d1e78a12402255fe'
+            'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.Designer.cs' = 'c2e248a975221fc78074292b32f314f1ab1ea552'
+            'Migrations/202612261545000_AddWrongPracticeSnapshotIdentity.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
+            'Migrations/202612261555000_AddPracticeClosureIntents.cs' = 'd7f4d465c9c1e9f870dd3083e2637bfcee05918c'
+            'Migrations/202612261555000_AddPracticeClosureIntents.Designer.cs' = '1b58f1f38fb47dfb82e2ab23a8e8821aa0d59d02'
+            'Migrations/202612261555000_AddPracticeClosureIntents.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
+            'Migrations/202612261605000_AddDurableStudentImportJobs.cs' = '78ade2df79697b9bc2429e808d0725b27b38aa93'
+            'Migrations/202612261605000_AddDurableStudentImportJobs.Designer.cs' = 'aab499e5ef96f4ef8cecbffde35b55f002c1e2b1'
+            'Migrations/202612261605000_AddDurableStudentImportJobs.resx' = 'fbdeeb05ba8eec5bdfde01ff5dbc9b19b476f9ab'
+          }
+          foreach ($path in $pins.Keys) {
+            $blob = (& git rev-parse ("HEAD:" + $path)).Trim()
+            if ($LASTEXITCODE -ne 0 -or $blob -cne $pins[$path]) { throw 'Exact benchmark, runtime or migration pin changed.' }
+          }
+      - name: Record actual runner environment (aggregate only)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = 'LoginImageDiagnostic.txt'
+          $os = Get-CimInstance Win32_OperatingSystem
+          $expectedYear = if ($env:ITEXAM_EXPECTED_IMAGE -ceq 'windows-2022') { '2022' } else { '2025' }
+          if ($os.Caption -notmatch ("Windows Server " + $expectedYear + "(?: |$)")) { throw 'Actual OS does not match requested hosted image.' }
+          @(
+            "requested-image=$env:ITEXAM_EXPECTED_IMAGE",
+            "image-os=$env:ImageOS",
+            "image-version=$env:ImageVersion",
+            "actual-os=$($os.Caption)",
+            "os-version=$($os.Version)",
+            "os-build=$($os.BuildNumber)",
+            "logical-cpu=$([Environment]::ProcessorCount)",
+            "is-64-bit=$([Environment]::Is64BitOperatingSystem)",
+            "source-sha=$env:GITHUB_SHA",
+            "run-id=$env:GITHUB_RUN_ID",
+            "run-attempt=$env:GITHUB_RUN_ATTEMPT",
+            'phase=runner-verified'
+          ) | Set-Content -LiteralPath $report -Encoding UTF8
+          Get-Content -LiteralPath $report
+      - uses: microsoft/setup-msbuild@v2
+      - name: Verify tracked private-file and secret-shape guard
+        shell: powershell
+        run: |
+          python -B tools/check_tracked_secrets.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tools/check_tracked_secrets.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify read-only QA config guard offline
+        shell: powershell
+        run: |
+          & .\tools\Test-QAConfig-ReadOnlyFixture.ps1
+      - name: Prepare disposable configuration
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Copy-Item AppSettings.example.config AppSettings.config
+          $cs = 'Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_CI_Unused;Integrated Security=True;Connect Timeout=30'
+          Set-Content -Path App_Data/ITExamConfig/connectionStrings.config -Value "<connectionStrings><add name=`"ItExamDbConnection`" connectionString=`"$cs`" providerName=`"System.Data.SqlClient`" /></connectionStrings>" -Encoding UTF8
+          $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+          $validation = New-Object byte[] 64
+          $decryption = New-Object byte[] 32
+          $rng.GetBytes($validation)
+          $rng.GetBytes($decryption)
+          $rng.Dispose()
+          $vk = [BitConverter]::ToString($validation).Replace('-', '')
+          $dk = [BitConverter]::ToString($decryption).Replace('-', '')
+          Set-Content -Path App_Data/ITExamConfig/machineKey.config -Value "<machineKey validationKey=`"$vk`" decryptionKey=`"$dk`" validation=`"HMACSHA256`" decryption=`"AES`" />" -Encoding UTF8
+      - name: Restore NuGet packages
+        run: nuget restore itexam-v2.sln -NonInteractive
+      - name: Build exact frozen Release with Razor compilation
+        run: msbuild itexam-v2.sln /m /p:Configuration=Release /p:MvcBuildViews=true /verbosity:minimal
+      - name: Start fresh private LocalDB once and record actual engine
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = 'LoginImageDiagnostic.txt'
+          'phase=localdb-starting' | Add-Content -LiteralPath $report
+          # Neither image may install, select a fallback version, change registry/storage,
+          # delete/recreate an instance, increase timeouts or retry a failed startup.
+          $localdb = Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue
+          if (-not $localdb) { throw 'SqlLocalDB executable unavailable on this hosted image; no benchmark.' }
+          $exe = $localdb.Source
+          $versions = @(& $exe versions)
+          if ($LASTEXITCODE -ne 0 -or $versions.Count -eq 0) { throw 'Cannot identify installed LocalDB versions.' }
+          'installed-localdb-versions:' | Add-Content -LiteralPath $report
+          $versions | Add-Content -LiteralPath $report
+          $versions | Write-Host
+          $existing = @(& $exe info)
+          if ($LASTEXITCODE -ne 0 -or @($existing | Where-Object { $_.Trim() -ceq 'ITExam_CI' }).Count -ne 0) { throw 'Fresh diagnostic instance required.' }
+          & $exe create ITExam_CI
+          if ($LASTEXITCODE -ne 0) { throw 'LocalDB create failed; no benchmark.' }
+          & $exe start ITExam_CI
+          if ($LASTEXITCODE -ne 0) { throw 'LocalDB start failed; no benchmark.' }
+          # The tool may report success despite startup failure. Require real SQL proof,
+          # once only; no secondary engine, no restart and no synthetic prewarm.
+          $cs = 'Data Source=(localdb)\ITExam_CI;Initial Catalog=master;Integrated Security=True;Connect Timeout=10;Pooling=False'
+          $probe = [System.Data.SqlClient.SqlConnection]::new($cs)
+          try {
+            $probe.Open()
+            $cmd = $probe.CreateCommand()
+            try {
+              $cmd.CommandTimeout = 10
+              $cmd.CommandText = "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128)), CAST(SERVERPROPERTY('Edition') AS nvarchar(128)), CAST(SERVERPROPERTY('EngineEdition') AS int)"
+              $reader = $cmd.ExecuteReader()
+              try {
+                if (-not $reader.Read()) { throw 'LocalDB engine proof missing; no benchmark.' }
+                $engine = @("sql-version=$($reader.GetString(0))", "sql-edition=$($reader.GetString(1))", "sql-engine-edition=$($reader.GetInt32(2))")
+                $engine | Add-Content -LiteralPath $report
+                $engine | Write-Host
+              } finally { $reader.Dispose() }
+            } finally { $cmd.Dispose() }
+          } finally { $probe.Dispose() }
+          'phase=localdb-sql-verified' | Add-Content -LiteralPath $report
+          $suffix = "${{ github.run_id }}_${{ github.run_attempt }}"
+          $prefix = 'Data Source=(localdb)\ITExam_CI;Integrated Security=True;Connect Timeout=30;Initial Catalog='
+          "ITEXAM_SECURITY_TEST_SQL=${prefix}ITExam_Security_${suffix}" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          if (-not (Test-Path 'itexam-v2.Tests/bin/Release/EntityFramework.SqlServer.dll')) { throw 'EF SQL provider missing from regression output' }
+          $cfg = @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <configuration>
+            <configSections>
+              <section name="entityFramework" type="System.Data.Entity.Internal.ConfigFile.EntityFrameworkSection, EntityFramework" requirePermission="false"/>
+            </configSections>
+            <connectionStrings>
+              <add name="ItExamDbConnection" connectionString="Data Source=(localdb)\ITExam_CI;Initial Catalog=ITExam_CI_Unused;Integrated Security=True" providerName="System.Data.SqlClient" />
+            </connectionStrings>
+            <entityFramework><providers><provider invariantName="System.Data.SqlClient" type="System.Data.Entity.SqlServer.SqlProviderServices, EntityFramework.SqlServer"/></providers></entityFramework>
+          </configuration>
+          '@
+          Set-Content -Path 'itexam-v2.Tests/bin/Release/itexam-v2.Tests.exe.config' -Value $cfg -Encoding UTF8
+      - name: Run unchanged current10k/cap5 benchmark and two mandatory SQL cases once
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $report = 'LoginImageDiagnostic.txt'
+          'phase=benchmark-and-functional-sql-starting' | Add-Content -LiteralPath $report
+          $required = @(
+            'itexam_v2.Tests.CurrentPasswordLoginBenchmarkTests.ExistingPasswordSameNatBurstPreservesHashAndRateLimits',
+            'itexam_v2.Tests.SecurityAuditG1Tests.ExactlyFiveFailedCanonicalProofsAcrossAliasesAndPeersBlockUntilExistingWindowExpires',
+            'itexam_v2.Tests.SecurityAuditG1Tests.ThrottleSqlBatchCommitsBeforeResultAndDoesNotOwnCallerTransaction'
+          )
+          $filter = '--test=' + ($required -join ',')
+          & .\itexam-v2.Tests\bin\Release\itexam-v2.Tests.exe $filter --result=TestResult.xml --labels=On
+          $testExit = $LASTEXITCODE
+          "nunit-exit=$testExit" | Add-Content -LiteralPath $report
+          if (-not (Test-Path -LiteralPath 'TestResult.xml')) { throw 'Exact NUnit evidence missing.' }
+          [xml]$xml = Get-Content -LiteralPath 'TestResult.xml'
+          $cases = @($xml.SelectNodes('//test-case'))
+          $names = @($cases | ForEach-Object { $_.fullname })
+          if ($cases.Count -ne $required.Count -or @(Compare-Object $required $names -CaseSensitive).Count -ne 0) { throw 'Unexpected NUnit test selection.' }
+          foreach ($case in $cases) {
+            "$($case.fullname): $($case.result); assertions=$($case.asserts)" | Add-Content -LiteralPath $report
+          }
+          Get-Content -LiteralPath $report
+          # Keep both image results independently. A failed or skipped benchmark
+          # must stay failed, even if the two functional SQL checks pass.
+          if ($testExit -ne 0 -or [int]$xml.'test-run'.total -ne 3 -or [int]$xml.'test-run'.passed -ne 3 -or
+              [int]$xml.'test-run'.failed -ne 0 -or [int]$xml.'test-run'.warnings -ne 0 -or
+              [int]$xml.'test-run'.skipped -ne 0 -or [int]$xml.'test-run'.inconclusive -ne 0) {
+            throw 'One or more fixed image-pair cases failed; preserve the evidence, do not rerun.'
+          }
+          if (@($cases | Where-Object { $_.result -cne 'Passed' }).Count -ne 0) { throw 'Mandatory case did not pass.' }
+          'phase=all-three-cases-passed' | Add-Content -LiteralPath $report
+      - name: Publish exact per-image aggregate and NUnit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: itexam-g3-current-login-image-pair-${{ matrix.image }}
+          path: |
+            LoginImageDiagnostic.txt
+            TestResult.xml
+          if-no-files-found: ignore
+          retention-days: 7
