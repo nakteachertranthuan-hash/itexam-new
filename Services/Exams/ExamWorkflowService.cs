@@ -2281,8 +2281,10 @@ SELECT 1;",
                 // using only Google sign-in still retire old operational buckets.
                 if ((Interlocked.Increment(ref _cleanupCounter) & 31) == 0)
                 {
+                    int? priorTimeout = db.Database.CommandTimeout;
                     try
                     {
+                        db.Database.CommandTimeout = 2;
                         await db.Database.ExecuteSqlCommandAsync(@"
 DELETE TOP(32) FROM dbo.LocalLoginThrottleBuckets WITH (READPAST, READCOMMITTEDLOCK)
 WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());");
@@ -2291,6 +2293,7 @@ WHERE ExpiresAtUtc < DATEADD(hour,-1,SYSUTCDATETIME());");
                     {
                         Trace.TraceWarning("Room code throttle cleanup failed ({0}).", ex.GetType().Name);
                     }
+                    finally { db.Database.CommandTimeout = priorTimeout; }
                 }
                 return outcome == 0 ? Decision.Allowed : outcome == 1 ? Decision.Incorrect :
                     outcome == 2 ? Decision.Throttled : Decision.Unavailable;

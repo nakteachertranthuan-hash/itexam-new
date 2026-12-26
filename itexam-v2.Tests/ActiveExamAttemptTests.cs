@@ -592,10 +592,10 @@ OUTPUT INSERTED.Id SELECT Grade,N'Migration default fixture',DurationMinutes,Max
                 "Teacher code search must not bind query parameters.");
             var filterForm = new System.Collections.Specialized.NameValueCollection
                 { { "Grade", "6" }, { "IsPublished", "true" }, { "Keyword", "qa fixture" } };
-            Assert.That(TeacherExamController.TryReadExamFilterForm(filterForm, out var filter), Is.True);
-            Assert.That(filter.Grade, Is.EqualTo(GradeLevel.Grade6));
-            Assert.That(filter.IsPublished, Is.True);
-            Assert.That(filter.Keyword, Is.EqualTo("qa fixture"));
+            Assert.That(TeacherExamController.TryReadExamFilterForm(filterForm, out var parsedFilter), Is.True);
+            Assert.That(parsedFilter.Grade, Is.EqualTo(GradeLevel.Grade6));
+            Assert.That(parsedFilter.IsPublished, Is.True);
+            Assert.That(parsedFilter.Keyword, Is.EqualTo("qa fixture"));
             filterForm.Add("Keyword", "other");
             Assert.That(TeacherExamController.TryReadExamFilterForm(filterForm, out _), Is.False);
 
